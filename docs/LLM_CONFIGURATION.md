@@ -277,6 +277,11 @@ memory:
   hybrid_search: true
 ```
 
+The selected profile decides the embedding backend: `local: true` (or `enabled: false`)
+clears a remote provider inherited from `defaults` or from `[memory]` in `phoenix.toml`,
+while naming `provider`/`model`/`base_url` selects the remote backend and wins over a local
+default. When the profile says nothing, `defaults` applies, then the host configuration.
+
 ## Vision and image generation
 
 ```yaml

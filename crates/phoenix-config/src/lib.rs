@@ -2386,7 +2386,11 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
     }
     let profiles = object.remove("profiles");
 
-    let mut layer = if let Some(profiles) = profiles {
+    let mut layer;
+    // The selected profile (or the flat document) decides first; `defaults` only applies
+    // when the more specific layer says nothing about embeddings.
+    let specific_intent;
+    if let Some(profiles) = profiles {
         if !object.is_empty() {
             let mut keys = object.keys().cloned().collect::<Vec<_>>();
             keys.sort();
@@ -2426,15 +2430,25 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
                 "a profile must be a mapping",
             ));
         }
-        deep_merge_json(defaults, profile.clone())
+        specific_intent = embeddings_intent(profile);
+        layer = deep_merge_json(defaults.clone(), profile.clone());
     } else {
         // A flat document is a single profile. `defaults` still applies underneath it.
-        deep_merge_json(defaults, JsonValue::Object(object.clone()))
+        let specific = JsonValue::Object(object.clone());
+        specific_intent = embeddings_intent(&specific);
+        layer = deep_merge_json(defaults.clone(), specific);
+    }
+
+    let force_local_embeddings = match specific_intent {
+        EmbeddingIntent::Local => true,
+        EmbeddingIntent::Remote => false,
+        EmbeddingIntent::Unspecified => {
+            embeddings_intent(&defaults) == EmbeddingIntent::Local
+        }
     };
 
     // TOML cannot represent a deleted key, so the intent is captured before the layer is
     // normalized and the host configuration is cleared after the merge.
-    let force_local_embeddings = embeddings_force_local(&layer);
     normalize_llm_layer(&mut layer, &path, require_env_keys)?;
     drop_json_nulls(&mut layer);
     let layer: toml::Value = serde_json::from_value(layer).map_err(|error| {
@@ -2520,21 +2534,34 @@ fn drop_json_nulls(value: &mut JsonValue) {
     }
 }
 
-/// Whether the document says "use the local embedder", which must also remove a remote
-/// embedding provider inherited from `phoenix.toml`.
-fn embeddings_force_local(layer: &JsonValue) -> bool {
+/// What one layer of the LLM document says about embedding backends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EmbeddingIntent {
+    /// Use the built-in local embedder; any inherited remote provider must be removed.
+    Local,
+    /// Use the remote provider named by this layer.
+    Remote,
+    /// Say nothing; inherit the decision from `defaults` or the host configuration.
+    Unspecified,
+}
+
+fn embeddings_intent(layer: &JsonValue) -> EmbeddingIntent {
     let Some(embeddings) = layer.get("embeddings").and_then(JsonValue::as_object) else {
-        return false;
+        return EmbeddingIntent::Unspecified;
     };
-    let enabled = embeddings.get("enabled").and_then(JsonValue::as_bool);
-    if enabled == Some(false) {
-        return true;
+    if embeddings.get("enabled").and_then(JsonValue::as_bool) == Some(false) {
+        return EmbeddingIntent::Local;
     }
-    let local = embeddings.get("local").and_then(JsonValue::as_bool) == Some(true);
     let remote = ["provider", "model", "base_url"]
         .iter()
         .any(|key| embeddings.contains_key(*key));
-    local && !remote
+    if embeddings.get("local").and_then(JsonValue::as_bool) == Some(true) && !remote {
+        return EmbeddingIntent::Local;
+    }
+    if remote {
+        return EmbeddingIntent::Remote;
+    }
+    EmbeddingIntent::Unspecified
 }
 
 fn clear_remote_embeddings(root: &mut toml::Value) {
@@ -6919,6 +6946,84 @@ models:
         assert_eq!(config.models[0].model, "gpt-4o-mini");
         assert_eq!(config.default_model.as_deref(), Some("mini"));
         std::env::remove_var(LLM_FLAT_TEST_KEY);
+    }
+
+    #[test]
+    fn choosing_the_local_embedder_clears_an_inherited_remote_provider() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, body) in [
+            ("local", "embeddings:\n      local: true\n"),
+            ("enabled", "embeddings:\n      enabled: false\n"),
+        ] {
+            let (path, mut phoenix) = write_llm_case(
+                &dir,
+                &format!(
+                    "version: 1\nprofiles:\n  fast:\n    {body}"
+                ),
+            );
+            phoenix.push_str(
+                "\n[memory]\n\
+                 embedding_provider = \"remote\"\n\
+                 embedding_model = \"text-embedding-3-small\"\n\
+                 embedding_base_url = \"https://api.example.com/v1\"\n\
+                 local_embedder = false\n",
+            );
+            let config =
+                Config::from_toml_layers(&path, &phoenix, &ConfigLoadOptions::default())
+                    .unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!(
+                config.memory.embedding_provider, None,
+                "{name}: the remote provider inherited from phoenix.toml must be cleared"
+            );
+            assert_eq!(config.memory.embedding_model, None, "{name}");
+            assert_eq!(config.memory.embedding_base_url, None, "{name}");
+            assert!(config.memory.local_embedder, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_remote_profile_keeps_the_remote_embedder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, mut phoenix) = write_llm_case(
+            &dir,
+            "version: 1\nprofiles:\n  fast:\n    embeddings:\n      provider: openai\n      model: text-embedding-3-small\n",
+        );
+        phoenix.push_str(
+            "\n[memory]\n\
+             embedding_provider = \"remote\"\n\
+             embedding_model = \"legacy\"\n\
+             local_embedder = true\n",
+        );
+        let config = Config::from_toml_layers(&path, &phoenix, &ConfigLoadOptions::default())
+            .unwrap();
+        assert_eq!(config.memory.embedding_provider.as_deref(), Some("openai"));
+        assert_eq!(
+            config.memory.embedding_model.as_deref(),
+            Some("text-embedding-3-small")
+        );
+        // The local embedder stays the fallback if the remote provider cannot be built.
+    }
+
+    #[test]
+    fn a_profile_local_embedder_beats_a_remote_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, phoenix) = write_llm_case(
+            &dir,
+            "version: 1\n\
+             defaults:\n\
+             \x20 embeddings:\n\
+             \x20   provider: openai\n\
+             \x20   model: text-embedding-3-small\n\
+             profiles:\n\
+             \x20 fast:\n\
+             \x20   embeddings:\n\
+             \x20     local: true\n",
+        );
+        let config = Config::from_toml_layers(&path, &phoenix, &ConfigLoadOptions::default())
+            .unwrap();
+        assert_eq!(config.memory.embedding_provider, None);
+        assert_eq!(config.memory.embedding_model, None);
+        assert!(config.memory.local_embedder);
     }
 
     #[test]
