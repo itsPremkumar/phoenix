@@ -92,7 +92,7 @@ impl crate::Store {
                            m.summary, m.source_kind, m.source_ref, m.confidence, m.salience, \
                            m.tags, m.created_at, m.updated_at, m.expires_at, m.content_hash, \
                            m.superseded_by, m.metadata \
-                           FROM memory_fts f JOIN memory_items m ON m.rowid = f.rowid \
+                           FROM memory_fts f JOIN memory_items m ON m.id = f.record_id \
                            WHERE memory_fts MATCH ?1 AND (?2 IS NULL OR m.scope = ?2) \
                            AND (m.expires_at IS NULL OR julianday(m.expires_at) > julianday(?3)) \
                            AND m.superseded_by IS NULL \
