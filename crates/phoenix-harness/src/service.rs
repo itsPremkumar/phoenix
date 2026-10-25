@@ -91,6 +91,7 @@ impl HarnessRunSettings {
 pub struct HarnessService {
     adapter: Arc<dyn BenchmarkAdapter>,
     proposer: Arc<dyn Proposer>,
+    selector: Option<Arc<dyn Proposer>>,
     settings: HarnessRunSettings,
     store: Option<Arc<phoenix_storage::Store>>,
 }
@@ -105,9 +106,25 @@ impl HarnessService {
         Self {
             adapter,
             proposer,
+            selector: None,
             settings,
             store: None,
         }
+    }
+
+    /// Give selection and reflection their own channel.
+    ///
+    /// The reference method's channel table carries a separate `selector` role, and the
+    /// blind chooser is a different job from the editor: a smaller or a different model
+    /// often does it better. When no selector is attached, the proposer serves both roles.
+    pub fn with_selector(mut self, selector: Arc<dyn Proposer>) -> Self {
+        self.selector = Some(selector);
+        self
+    }
+
+    /// The selector the service uses, when one is attached.
+    pub fn selector(&self) -> Option<&Arc<dyn Proposer>> {
+        self.selector.as_ref()
     }
 
     /// Attach the store the run record is written to.
@@ -182,6 +199,7 @@ impl HarnessService {
             self.settings.k,
             self.adapter.clone(),
             self.proposer.clone(),
+            self.selector.clone(),
             &self.settings.runs_root,
             &modes,
             self.settings.seed,
@@ -313,13 +331,38 @@ impl HarnessService {
     }
 
     /// Run a whole sweep.
+    ///
+    /// The run's identity is committed to the runs directory first: a sweep that would mix
+    /// two configurations' caches is refused before the first rollout is paid for, not
+    /// discovered afterwards. The sweep record is written under `_sweeps/` when it finishes.
     pub async fn run_sweep(&self) -> Result<serde_json::Value> {
         self.settings.validate()?;
         let modes = self.settings.mode_tokens()?;
-        report::run_sweep(
+        let ordered = self.task_stream()?;
+        if ordered.is_empty() {
+            return Err(HarnessError::Config(
+                "the resolved task stream is empty; nothing would run".to_string(),
+            ));
+        }
+        crate::identity::RunIdentity::of(
+            &self.adapter.spec().name,
+            self.adapter.substrate().name(),
+            self.settings.k,
+            &modes,
+            self.settings.seed,
+            &self.settings.tag,
+            &self.settings.split,
+            &ordered,
+            &self.proposer_channel(),
+            &self.proposer_model(),
+            &self.selector_model(),
+        )
+        .commit(&self.settings.runs_root)?;
+        let record = report::run_sweep(
             self.settings.k,
             self.adapter.clone(),
             self.proposer.clone(),
+            self.selector.clone(),
             &self.settings.runs_root,
             &self.settings.library_root,
             &self.settings.split,
@@ -330,7 +373,48 @@ impl HarnessService {
             &self.settings.only_tasks,
             self.settings.max_tasks,
         )
-        .await
+        .await?;
+        self.write_sweep_record(&record)?;
+        Ok(record)
+    }
+
+    /// Write the finished sweep's record under `_sweeps/`, stamped with the time.
+    fn write_sweep_record(&self, record: &serde_json::Value) -> Result<()> {
+        let directory = self.settings.runs_root.join("_sweeps");
+        std::fs::create_dir_all(&directory)?;
+        let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
+        let name = format!("{}-{stamp}.json", self.namespace("agg").as_namespace());
+        let path = directory.join(name);
+        let temporary = path.with_extension("json.tmp");
+        std::fs::write(&temporary, serde_json::to_string_pretty(record)?)?;
+        std::fs::rename(&temporary, &path)?;
+        Ok(())
+    }
+
+    /// The proposer channel's kind, as the identity records it.
+    fn proposer_channel(&self) -> String {
+        self.adapter
+            .spec()
+            .channels
+            .get("proposer")
+            .map(|channel| channel.kind.clone())
+            .unwrap_or_else(|| "phoenix".to_string())
+    }
+
+    /// The model the proposer resolves to, as the identity records it.
+    fn proposer_model(&self) -> String {
+        self.proposer
+            .as_ref()
+            .model_id()
+            .unwrap_or_else(|| self.adapter.spec().channels.get("proposer").map(|channel| channel.model.clone()).unwrap_or_default())
+    }
+
+    /// The model the selector resolves to, when one is attached and differs.
+    fn selector_model(&self) -> String {
+        match &self.selector {
+            None => self.proposer_model(),
+            Some(selector) => selector.model_id().unwrap_or_default(),
+        }
     }
 
     /// The task stream the settings resolve to.
@@ -387,11 +471,66 @@ impl HarnessService {
     }
 
     /// Judge every selection and summarise the result.
+    ///
+    /// The rows are merged into `judged.json` under the base namespace before they are
+    /// summarised, so a re-judge accumulates instead of overwriting: a failed re-judge never
+    /// erases a grade an earlier session already paid for.
     pub fn judge(&self) -> Result<(Vec<Scored>, Vec<Summary>)> {
         let selections = self.selections()?;
         let rows = judge_selections(self.adapter.clone(), &selections);
-        let summaries = report::summarise(&rows);
-        Ok((rows, summaries))
+        let path = self.judged_path("judged.json");
+        let merged = crate::judge::merge_rows(crate::judge::read_rows(&path), rows);
+        crate::judge::write_rows(&path, &merged).map_err(|error| {
+            HarnessError::Storage(format!("could not write judged.json: {error}"))
+        })?;
+        let summaries = report::summarise(&merged);
+        Ok((merged, summaries))
+    }
+
+    /// Judge the base rollouts the summaries record, into `base_judged.json`.
+    ///
+    /// A sweep's claim is that its adapted harness beats the base one; the base's own grades
+    /// are what make that claim checkable.
+    pub fn judge_bases(&self) -> Result<Vec<Scored>> {
+        let summaries = self.summaries()?;
+        let rows = crate::judge::judge_bases(self.adapter.as_ref(), &summaries);
+        let path = self.judged_path("base_judged.json");
+        let merged = crate::judge::merge_rows(crate::judge::read_rows(&path), rows);
+        crate::judge::write_rows(&path, &merged).map_err(|error| {
+            HarnessError::Storage(format!("could not write base_judged.json: {error}"))
+        })?;
+        Ok(merged)
+    }
+
+    /// Every summary.json under the runs root, verbatim.
+    fn summaries(&self) -> Result<Vec<serde_json::Value>> {
+        let mut out = Vec::new();
+        if !self.settings.runs_root.is_dir() {
+            return Ok(out);
+        }
+        for entry in walkdir::WalkDir::new(&self.settings.runs_root)
+            .sort_by_file_name()
+            .into_iter()
+            .filter_map(|entry| entry.ok())
+        {
+            if !entry.file_type().is_file() || entry.file_name() != "summary.json" {
+                continue;
+            }
+            if let Ok(body) = std::fs::read_to_string(entry.path()) {
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) {
+                    out.push(value);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Where one judged file lives: under the base namespace's run directory.
+    fn judged_path(&self, name: &str) -> PathBuf {
+        self.settings
+            .runs_root
+            .join(self.namespace("agg").as_namespace())
+            .join(name)
     }
 
     /// The library index of one mode and one domain.

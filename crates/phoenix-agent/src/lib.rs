@@ -31,6 +31,7 @@ mod browser;
 pub mod compaction;
 pub mod context_archive;
 pub mod context_files;
+pub mod delegation;
 pub mod experts;
 mod interim;
 pub mod letta;

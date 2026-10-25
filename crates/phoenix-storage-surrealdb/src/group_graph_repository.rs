@@ -4,7 +4,10 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::{
     GroupGraphRepository,
-    groups::GroupRow,
+    groups::{
+        GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow,
+        GroupMemberRow, GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,
+    },
     nested::{GroupParentRow, GroupRelayRow, KIND_AUTHORITY, KIND_VISIBILITY},
 };
 use surrealdb::types::{RecordId, SurrealValue};

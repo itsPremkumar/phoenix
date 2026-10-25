@@ -267,12 +267,17 @@ fn shuffle_with_seed<T>(items: &mut [T], key: &str) {
 
 /// Run one task: `k` shared reference executions, then every mode, then a blind selection per
 /// mode.
+///
+/// `selector` is the channel that picks and reflects, when it differs from the one that
+/// proposes. The reference method separates the two roles in its channel table; passing
+/// `None` keeps one channel for both, which is the cheaper configuration.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_task(
     task_id: &str,
     k: usize,
     adapter: Arc<dyn BenchmarkAdapter>,
     proposer: Arc<dyn Proposer>,
+    selector: Option<Arc<dyn Proposer>>,
     runs_root: &Path,
     modes: &[&str],
     seed: Option<i64>,
@@ -349,47 +354,56 @@ pub async fn run_task(
         .map(|label| base_namespace.run_id(task_id, label))
         .collect();
     let mut base: Vec<RunView> = Vec::new();
-    // The base rollouts are batched when the substrate can batch them.
-    let rolled: Vec<PathBuf> = match adapter.execute_many(task_id, None, &run_ids, None).await {
-        Ok(dirs) => dirs,
-        Err(_) => Vec::new(),
-    };
+    // The base rollouts are batched when the adapter can batch them. A failed batch is not
+    // swallowed: it is recorded, and the per-run fallback still runs, because a silent
+    // fallback would make the batch seam untestable from its results alone.
+    let rolled: Vec<crate::spec::RunExecution> =
+        match adapter.execute_many(task_id, None, &run_ids, None).await {
+            Ok(executions) => executions,
+            Err(error) => {
+                tracing::warn!(
+                    task = task_id,
+                    "batched base rollouts failed ({error}); falling back to one run at a time"
+                );
+                Vec::new()
+            }
+        };
     for (index, label) in labels.iter().enumerate() {
         let run_id = run_ids[index].clone();
         let view = match rolled.get(index) {
-            Some(run_dir) => {
-                let exists = run_dir.exists();
+            Some(execution) => {
+                let exists = execution.run_dir.exists();
                 RunView {
                     label: label.clone(),
                     run_id,
                     ok: exists,
-                    delivered: exists && adapter.delivered(run_dir),
-                    cost_usd: 0.0,
-                    wall_s: 0.0,
+                    delivered: exists && adapter.delivered(&execution.run_dir),
+                    cost_usd: execution.cost_usd,
+                    wall_s: execution.wall_s,
                     error: if exists {
                         String::new()
                     } else {
                         "the adapter returned a missing run directory".to_string()
                     },
-                    run_dir: run_dir.clone(),
+                    run_dir: execution.run_dir.clone(),
                 }
             }
             None => match adapter.execute(task_id, None, &run_id, None).await {
-                Ok(run_dir) => {
-                    let exists = run_dir.exists();
+                Ok(execution) => {
+                    let exists = execution.run_dir.exists();
                     RunView {
                         label: label.clone(),
                         run_id,
                         ok: exists,
-                        delivered: exists && adapter.delivered(&run_dir),
-                        cost_usd: 0.0,
-                        wall_s: 0.0,
+                        delivered: exists && adapter.delivered(&execution.run_dir),
+                        cost_usd: execution.cost_usd,
+                        wall_s: execution.wall_s,
                         error: if exists {
                             String::new()
                         } else {
                             "the adapter returned a missing run directory".to_string()
                         },
-                        run_dir,
+                        run_dir: execution.run_dir,
                     }
                 }
                 Err(error) => RunView::dead(
@@ -473,6 +487,7 @@ pub async fn run_task(
             .insert(mode.to_string(), mode_result.to_record());
 
         let candidates = selection::selection_pool(mode, k, &mode_result.rollouts);
+        let chooser = selector.clone().unwrap_or_else(|| proposer.clone());
         let mut selection = if k == 1 {
             selection::trivial_selection(
                 task_id,
@@ -489,7 +504,7 @@ pub async fn run_task(
                 mode,
                 &candidates,
                 adapter.clone(),
-                proposer.clone(),
+                chooser.clone(),
                 &work_dir,
                 "finals",
             )
@@ -521,7 +536,7 @@ pub async fn run_task(
                 &mut selection,
                 &mode_result.rollouts,
                 adapter.clone(),
-                proposer.clone(),
+                chooser,
                 &work_dir,
                 &decisions,
                 &chosen_tree,
@@ -880,6 +895,7 @@ pub async fn run_domain(
     k: usize,
     adapter: Arc<dyn BenchmarkAdapter>,
     proposer: Arc<dyn Proposer>,
+    selector: Option<Arc<dyn Proposer>>,
     runs_root: &Path,
     library_root: &Path,
     modes: &[&str],
@@ -913,6 +929,7 @@ pub async fn run_domain(
             k,
             adapter.clone(),
             proposer.clone(),
+            selector.clone(),
             runs_root,
             modes,
             seed,
@@ -966,6 +983,7 @@ pub async fn run_sweep(
     k: usize,
     adapter: Arc<dyn BenchmarkAdapter>,
     proposer: Arc<dyn Proposer>,
+    selector: Option<Arc<dyn Proposer>>,
     runs_root: &Path,
     library_root: &Path,
     split: &str,
@@ -992,6 +1010,7 @@ pub async fn run_sweep(
             k,
             adapter.clone(),
             proposer.clone(),
+            selector.clone(),
             runs_root,
             library_root,
             modes,

@@ -241,6 +241,7 @@ pub fn to_task_set(
             domain: domain.clone(),
             prompt,
             source,
+            criteria: Vec::new(),
         });
     }
     Ok(crate::benchmark::FileTaskSet { tasks })

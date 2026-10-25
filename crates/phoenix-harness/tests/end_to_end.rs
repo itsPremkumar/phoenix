@@ -71,6 +71,10 @@ impl Substrate for DemoSubstrate {
         ))
     }
 
+    fn run_root(&self, _run_id: &str) -> std::path::PathBuf {
+        std::path::PathBuf::new()
+    }
+
     async fn execute(
         &self,
         _request: &phoenix_harness::spec::RunRequest,
@@ -165,7 +169,7 @@ impl BenchmarkAdapter for DemoAdapter {
         harness_dir: Option<&Path>,
         run_id: &str,
         _timeout: Option<u64>,
-    ) -> Result<PathBuf> {
+    ) -> Result<phoenix_harness::spec::RunExecution> {
         let run_dir = self.runs_root.join(sanitize(run_id));
         std::fs::create_dir_all(&run_dir)?;
 
@@ -191,7 +195,11 @@ impl BenchmarkAdapter for DemoAdapter {
                 body.len()
             ),
         )?;
-        Ok(run_dir)
+        Ok(phoenix_harness::spec::RunExecution {
+            run_dir,
+            cost_usd: 0.0,
+            wall_s: 0.0,
+        })
     }
 
     fn delivered(&self, run_dir: &Path) -> bool {
@@ -437,7 +445,7 @@ async fn a_base_rollout_is_scored_lower_than_an_adapted_one() {
         .execute("legal/task-1", None, "demo/base1", None)
         .await
         .unwrap();
-    let base_score = adapter.score(&base_run, "legal/task-1").unwrap();
+    let base_score = adapter.score(&base_run.run_dir, "legal/task-1").unwrap();
 
     let adapted_dir = dir.path().join("adapted");
     phoenix_harness::tree::write_tree(&phoenix_surface(), &improved_tree(), &adapted_dir, true)
@@ -446,7 +454,7 @@ async fn a_base_rollout_is_scored_lower_than_an_adapted_one() {
         .execute("legal/task-1", Some(&adapted_dir), "demo/agg1", None)
         .await
         .unwrap();
-    let adapted_score = adapter.score(&adapted_run, "legal/task-1").unwrap();
+    let adapted_score = adapter.score(&adapted_run.run_dir, "legal/task-1").unwrap();
 
     assert_eq!(base_score.n_passed, Some(1));
     assert_eq!(adapted_score.n_passed, Some(2));
@@ -638,4 +646,328 @@ async fn an_offline_proposer_honours_the_harvest_path() {
         .join("doc_review")
         .join("SKILL.md")
         .is_file());
+}
+
+/// A proposer that records the labels it is asked to run, so a test can tell which channel
+/// a session ran on.
+struct CountingProposer {
+    inner: Arc<dyn Proposer>,
+    calls: std::sync::Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl Proposer for CountingProposer {
+    async fn call(
+        &self,
+        mission: &str,
+        context_dir: Option<&Path>,
+        label: &str,
+        options: CallOptions,
+    ) -> Result<phoenix_harness::proposer::Reply> {
+        self.calls.lock().unwrap().push(label.to_string());
+        self.inner.call(mission, context_dir, label, options).await
+    }
+}
+
+/// A substrate whose rollouts take longer than any test budget should.
+struct SleepingSubstrate {
+    workspace: PathBuf,
+    seconds: u64,
+}
+
+#[async_trait]
+impl Substrate for SleepingSubstrate {
+    fn name(&self) -> &str {
+        "demo"
+    }
+
+    fn surface(&self) -> &SurfaceSpec {
+        static SURFACE: std::sync::OnceLock<SurfaceSpec> = std::sync::OnceLock::new();
+        SURFACE.get_or_init(phoenix_surface)
+    }
+
+    async fn materialise(&self, tree: &HarnessTree) -> Result<phoenix_harness::spec::Install> {
+        let staging = self.workspace.join("staging");
+        std::fs::create_dir_all(&staging)?;
+        phoenix_harness::tree::write_tree(self.surface(), tree, &staging, true)?;
+        Ok(phoenix_harness::spec::Install {
+            fingerprint: "sleeping".to_string(),
+            staging_dir: staging,
+            system_prompt: String::new(),
+            skills: BTreeMap::new(),
+            subagents: BTreeMap::new(),
+            hooks: Vec::new(),
+            extras: BTreeMap::new(),
+        })
+    }
+
+    fn run_root(&self, run_id: &str) -> PathBuf {
+        self.workspace.join("runs").join(run_id.replace('/', "__"))
+    }
+
+    async fn execute(
+        &self,
+        request: &phoenix_harness::spec::RunRequest,
+        _install: &phoenix_harness::spec::Install,
+    ) -> Result<phoenix_harness::spec::RunOutcome> {
+        let run_dir = self.run_root(&request.run_id);
+        std::fs::create_dir_all(&run_dir)?;
+        tokio::time::sleep(std::time::Duration::from_secs(self.seconds)).await;
+        std::fs::write(run_dir.join("deliverable.md"), "late")?;
+        Ok(phoenix_harness::spec::RunOutcome {
+            run_dir,
+            deliverable: "late".to_string(),
+            trajectory: "[ASSISTANT] late".to_string(),
+            files: Vec::new(),
+            cost_usd: 0.0,
+            wall_s: self.seconds as f64,
+        })
+    }
+
+    fn read_trajectory(&self, _run_dir: &Path, _obs_trunc: usize) -> Result<String> {
+        Ok(String::new())
+    }
+}
+
+fn file_adapter(
+    root: &Path,
+    substrate: Arc<dyn Substrate>,
+) -> phoenix_harness::FileTaskAdapter {
+    let tasks = phoenix_harness::FileTaskSet {
+        tasks: vec![phoenix_harness::FileTask {
+            id: "legal/task-1".to_string(),
+            domain: "legal".to_string(),
+            prompt: "Review the document.".to_string(),
+            source: None,
+            criteria: vec!["names every requested section".to_string()],
+        }],
+    };
+    phoenix_harness::FileTaskAdapter::new(
+        "demo",
+        tasks,
+        root.to_path_buf(),
+        substrate,
+        BenchPrompts::default(),
+        None,
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_finished_rollout_is_not_paid_for_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(base.join("systemprompt.md"), "You are Phoenix.").unwrap();
+    let adapter = file_adapter(
+        dir.path(),
+        Arc::new(phoenix_harness::benchmark::DemoSubstrate::new(
+            dir.path().join("workspace"),
+        )),
+    );
+
+    let first = adapter
+        .execute("legal/task-1", None, "ns/task/base1", None)
+        .await
+        .unwrap();
+    assert!(
+        first.run_dir.join(".adapt_complete").is_file(),
+        "a finished rollout is marked"
+    );
+
+    // The second call is served from the marker: the artefacts are not rewritten.
+    let sentinel = first.run_dir.join("deliverable.md");
+    std::fs::write(&sentinel, "sentinel").unwrap();
+    let second = adapter
+        .execute("legal/task-1", None, "ns/task/base1", None)
+        .await
+        .unwrap();
+    assert_eq!(second.run_dir, first.run_dir);
+    assert_eq!(
+        std::fs::read_to_string(&sentinel).unwrap(),
+        "sentinel",
+        "the memoized rollout must not run again"
+    );
+
+    // A different configuration re-rolls: the marker does not match its harness.
+    let harness_dir = dir.path().join("other-harness");
+    std::fs::create_dir_all(&harness_dir).unwrap();
+    std::fs::write(harness_dir.join("systemprompt.md"), "Different.").unwrap();
+    let third = adapter
+        .execute("legal/task-1", Some(&harness_dir), "ns/task/base1", None)
+        .await
+        .unwrap();
+    assert!(
+        std::fs::read_to_string(third.run_dir.join("deliverable.md"))
+            .unwrap()
+            .starts_with("# Review"),
+        "a stale marker re-rolls"
+    );
+}
+
+#[tokio::test]
+async fn a_rollout_past_its_budget_is_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(base.join("systemprompt.md"), "You are Phoenix.").unwrap();
+    let adapter = file_adapter(
+        dir.path(),
+        Arc::new(SleepingSubstrate {
+            workspace: dir.path().join("workspace"),
+            seconds: 30,
+        }),
+    )
+    .with_rollout_timeout(1);
+
+    let error = adapter
+        .execute("legal/task-1", None, "ns/task/base1", None)
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("wall-clock budget"),
+        "the error names the budget: {error}"
+    );
+    assert!(
+        !adapter
+            .execute("legal/task-1", None, "ns/task/base1", None)
+            .await
+            .is_ok(),
+        "the stopped rollout was not marked complete"
+    );
+}
+
+#[tokio::test]
+async fn the_selector_channel_serves_selection_and_reflection() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_dir = dir.path().join("base");
+    std::fs::create_dir_all(&base_dir).unwrap();
+    phoenix_harness::tree::write_tree(&phoenix_surface(), &base_tree(), &base_dir, true).unwrap();
+
+    let runs_root = dir.path().join("runs");
+    let adapter = Arc::new(DemoAdapter::new(base_dir, runs_root.clone()));
+    let choice = anon_for(&["agg1", "agg2"], "agg1", "legal/task-1", 2, "agg");
+    let editor = Arc::new(CountingProposer {
+        inner: proposer(&choice),
+        calls: std::sync::Mutex::new(Vec::new()),
+    });
+    let chooser = Arc::new(CountingProposer {
+        inner: proposer(&choice),
+        calls: std::sync::Mutex::new(Vec::new()),
+    });
+
+    let service = HarnessService::new(
+        adapter,
+        editor.clone(),
+        HarnessRunSettings {
+            k: 2,
+            modes: vec!["agg".to_string()],
+            runs_root: runs_root.clone(),
+            library_root: dir.path().join("library"),
+            ..Default::default()
+        },
+    )
+    .with_selector(chooser.clone());
+
+    let result = service.run_task("legal/task-1").await.unwrap();
+    assert_eq!(result.status, "ok", "errors: {:?}", result.errors);
+
+    let selector_labels = chooser.calls.lock().unwrap().clone();
+    assert!(
+        selector_labels
+            .iter()
+            .any(|label| label.starts_with("select.")),
+        "the selector served the blind choice: {selector_labels:?}"
+    );
+    assert!(
+        selector_labels
+            .iter()
+            .any(|label| label.starts_with("experience.")),
+        "the selector served the reflection: {selector_labels:?}"
+    );
+    let editor_labels = editor.calls.lock().unwrap().clone();
+    assert!(
+        !editor_labels
+            .iter()
+            .any(|label| label.starts_with("select.")),
+        "the proposer must not serve selection when a selector exists: {editor_labels:?}"
+    );
+}
+
+#[test]
+fn a_failed_rejudge_never_erases_a_graded_row() {
+    use phoenix_harness::judge::merge_rows;
+
+    let graded = phoenix_harness::Scored {
+        task_id: "t".to_string(),
+        mode: "agg".to_string(),
+        k: 1,
+        label: "agg1".to_string(),
+        run_id: "run-a".to_string(),
+        n_passed: Some(9),
+        n_criteria: Some(10),
+        all_pass: false,
+        ..Default::default()
+    };
+    let failed = phoenix_harness::Scored {
+        task_id: "t".to_string(),
+        mode: "agg".to_string(),
+        k: 1,
+        label: "agg1".to_string(),
+        run_id: "run-a".to_string(),
+        error: "the judge broke".to_string(),
+        ..Default::default()
+    };
+    // The same run, re-judged unsuccessfully: the earlier grade survives.
+    let merged = merge_rows(vec![graded.clone()], vec![failed.clone()]);
+    assert_eq!(merged[0].n_criteria, Some(10));
+
+    // A different run id means different data: it replaces.
+    let fresh = phoenix_harness::Scored {
+        run_id: "run-b".to_string(),
+        ..graded.clone()
+    };
+    let merged = merge_rows(vec![graded.clone()], vec![fresh]);
+    assert_eq!(merged[0].run_id, "run-b");
+
+    // An ungraded row is replaced by a graded one.
+    let merged = merge_rows(vec![failed], vec![graded]);
+    assert_eq!(merged[0].n_criteria, Some(10));
+}
+
+#[tokio::test]
+async fn a_recorded_run_can_be_judged_from_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_dir = dir.path().join("base");
+    std::fs::create_dir_all(&base_dir).unwrap();
+    phoenix_harness::tree::write_tree(&phoenix_surface(), &base_tree(), &base_dir, true).unwrap();
+
+    let runs_root = dir.path().join("runs");
+    let adapter = Arc::new(DemoAdapter::new(base_dir, runs_root.clone()));
+    let service = HarnessService::new(
+        adapter.clone(),
+        proposer("A"),
+        HarnessRunSettings {
+            k: 1,
+            modes: vec!["agg".to_string()],
+            runs_root: runs_root.clone(),
+            library_root: dir.path().join("library"),
+            ..Default::default()
+        },
+    );
+    let result = service.run_task("legal/task-1").await.unwrap();
+    assert_eq!(result.status, "ok", "errors: {:?}", result.errors);
+
+    let (rows, _summaries) = service.judge().unwrap();
+    assert!(!rows.is_empty(), "the selection was judged");
+    let judged_path = runs_root
+        .join(service.namespace("agg").as_namespace())
+        .join("judged.json");
+    assert!(judged_path.is_file(), "the grades are persisted");
+
+    // The base rollouts are judged too, so the finals can be compared against the base.
+    let bases = service.judge_bases().unwrap();
+    assert!(!bases.is_empty(), "the base rollouts were judged");
+    assert_eq!(bases[0].mode, "base");
+    assert!(bases[0].graded(), "the demo judge scores the base runs");
 }

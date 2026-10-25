@@ -356,21 +356,21 @@ async fn roll(
         .execute(&task_id, harness_dir.as_deref(), &run_id, None)
         .await
     {
-        Ok(run_dir) => {
-            let exists = run_dir.exists();
+        Ok(execution) => {
+            let exists = execution.run_dir.exists();
             RunView {
                 label,
                 run_id,
                 ok: exists,
-                delivered: exists && adapter.delivered(&run_dir),
-                cost_usd: 0.0,
-                wall_s: 0.0,
+                delivered: exists && adapter.delivered(&execution.run_dir),
+                cost_usd: execution.cost_usd,
+                wall_s: execution.wall_s,
                 error: if exists {
                     String::new()
                 } else {
                     "the adapter returned a missing run directory".to_string()
                 },
-                run_dir,
+                run_dir: execution.run_dir,
             }
         }
         Err(error) => RunView::dead(label, run_id, work_dir.join("missing"), error.to_string()),

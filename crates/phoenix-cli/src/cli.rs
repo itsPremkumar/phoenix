@@ -581,6 +581,10 @@ pub enum HarnessSubcommand {
         /// The model that proposes the harness edits.
         #[arg(long)]
         model: Option<String>,
+        /// The model that picks the final output and reflects, when it differs from the
+        /// proposer's. The same model serves both roles when omitted.
+        #[arg(long)]
+        selector_model: Option<String>,
         /// Where the runs are written.
         #[arg(long)]
         runs: Option<String>,
@@ -697,6 +701,10 @@ pub enum HarnessSubcommand {
         /// The model that proposes the harness edits.
         #[arg(long)]
         model: Option<String>,
+        /// The model that picks the final output and reflects, when it differs from the
+        /// proposer's. The same model serves both roles when omitted.
+        #[arg(long)]
+        selector_model: Option<String>,
         /// Where the runs are written.
         #[arg(long)]
         runs: Option<String>,
@@ -712,6 +720,10 @@ pub enum HarnessSubcommand {
         /// The base harness directory.
         #[arg(long)]
         base: Option<String>,
+        /// Also judge the base rollouts, into `base_judged.json`, so the adapted finals can
+        /// be compared against the harness they started from.
+        #[arg(long, default_value_t = false)]
+        bases: bool,
         /// Where the runs are written.
         #[arg(long)]
         runs: Option<String>,
