@@ -262,10 +262,14 @@ impl ProjectRepository for SurrealProjectRepository {
             Ok(value)
         }).collect::<Result<Vec<_>>>()?;
         if kind != "events" {
-            let date = |value: &serde_json::Value| value.get("created_at")
-                .or_else(|| value.get("joined_at")).or_else(|| value.get("last_seen_at"))
-                .and_then(serde_json::Value::as_str).unwrap_or("");
-            values.sort_by(|a, b| date(a).cmp(date(b)));
+            fn stamp(value: &serde_json::Value) -> &str {
+                value.get("created_at")
+                    .or_else(|| value.get("joined_at"))
+                    .or_else(|| value.get("last_seen_at"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+            }
+            values.sort_by(|a, b| stamp(a).cmp(stamp(b)));
         }
         Ok(values)
     }
@@ -304,6 +308,7 @@ impl ProjectRepository for SurrealProjectRepository {
             record_id: record_id.clone(),
             owner_id: self.owner_id.clone(),
             project_id,
+            sequence: row.get("seq").and_then(serde_json::Value::as_i64),
             payload: serde_json::to_string(&row)
                 .map_err(|e| PhoenixError::Storage(e.to_string()))?,
         };

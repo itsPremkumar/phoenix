@@ -3553,6 +3553,148 @@ pub struct MemoryConfig {
     /// summarizer.
     #[serde(default)]
     pub model_summarization: bool,
+    /// The cognition superstructure: the bi-temporal knowledge graph, hippocampal
+    /// retrieval, reflection, forgetting, the retrieval bandit, affect, metamemory,
+    /// the swarm blackboard and the sensory/working buffers.
+    #[serde(default)]
+    pub cognition: CognitionConfig,
+}
+
+/// The cognition superstructure's configuration, under `[memory.cognition]`.
+///
+/// Every pure-Rust subsystem defaults on; every subsystem that needs a model call
+/// defaults off, so the memory layer costs nothing extra out of the box.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CognitionConfig {
+    /// Master switch for the whole superstructure.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// The bi-temporal entity knowledge graph (Zep/Graphiti style).
+    #[serde(default = "default_true")]
+    pub knowledge_graph: bool,
+    /// HippoRAG-style personalized PageRank retrieval over the graph.
+    #[serde(default = "default_true")]
+    pub ppr_retrieval: bool,
+    /// Label-propagation communities over the graph.
+    #[serde(default = "default_true")]
+    pub communities: bool,
+    /// A-MEM style agentic linking and evolution.
+    #[serde(default = "default_true")]
+    pub zettel: bool,
+    /// Generative-Agents memory-stream scoring on every recall.
+    #[serde(default = "default_true")]
+    pub stream_scoring: bool,
+    /// The reflection tree, grown by the dream orchestrator.
+    #[serde(default)]
+    pub reflection: bool,
+    /// Ebbinghaus decay, SM-2 scheduling and capacity eviction.
+    #[serde(default = "default_true")]
+    pub forgetting: bool,
+    /// The adaptive retrieval bandit (UCB1 over strategies).
+    #[serde(default = "default_true")]
+    pub bandit: bool,
+    /// Affect state and mood-congruent recall biasing.
+    #[serde(default = "default_true")]
+    pub affect: bool,
+    /// Metamemory: calibration, known-unknowns, the health report.
+    #[serde(default = "default_true")]
+    pub metamemory: bool,
+    /// The prospective cue engine.
+    #[serde(default = "default_true")]
+    pub prospective: bool,
+    /// The swarm blackboard.
+    #[serde(default = "default_true")]
+    pub blackboard: bool,
+    /// Distilled entity/user/bot/project profiles.
+    #[serde(default = "default_true")]
+    pub profiles: bool,
+    /// The in-process sensory ring buffer.
+    #[serde(default = "default_true")]
+    pub sensory: bool,
+    /// The paged working set.
+    #[serde(default = "default_true")]
+    pub working: bool,
+    /// Generic memory handoffs between agents.
+    #[serde(default = "default_true")]
+    pub handoff: bool,
+    /// The sleep-time (dream) orchestrator. Needs model calls for reflection and
+    /// profile distillation; heuristics still run when off or when no model answers.
+    #[serde(default)]
+    pub dreaming: bool,
+    /// The memory-stream recency weight.
+    #[serde(default = "default_cognition_w_recency")]
+    pub stream_w_recency: f64,
+    /// The memory-stream importance weight.
+    #[serde(default = "default_cognition_w_importance")]
+    pub stream_w_importance: f64,
+    /// The memory-stream relevance weight.
+    #[serde(default = "default_cognition_w_relevance")]
+    pub stream_w_relevance: f64,
+    /// The recency half-life, in days.
+    #[serde(default = "default_cognition_half_life_days")]
+    pub recency_half_life_days: f64,
+    /// The Ebbinghaus stability used before a record has reinforcement history, in days.
+    #[serde(default = "default_cognition_stability_days")]
+    pub default_stability_days: f64,
+    /// The bandit's exploration constant.
+    #[serde(default = "default_cognition_bandit_c")]
+    pub bandit_c: f64,
+    /// The mood-congruence recall bias in `[0, 1]`; 0 disables biasing.
+    #[serde(default = "default_cognition_affect_bias")]
+    pub affect_bias: f64,
+    /// The sensory buffer capacity, in entries.
+    #[serde(default = "default_cognition_sensory_capacity")]
+    pub sensory_capacity: usize,
+    /// The sensory entries promoted to the working set per turn.
+    #[serde(default = "default_cognition_sensory_top_k")]
+    pub sensory_top_k: usize,
+    /// The working set's byte budget before spilling.
+    #[serde(default = "default_cognition_working_budget_bytes")]
+    pub working_budget_bytes: usize,
+    /// Reflections grow when the top-K importance average crosses this threshold.
+    #[serde(default = "default_cognition_reflection_threshold")]
+    pub reflection_threshold: f64,
+    /// Reflections need at least this many unevidenced episodes since the last one.
+    #[serde(default = "default_cognition_reflection_min_episodes")]
+    pub reflection_min_episodes: usize,
+}
+
+impl Default for CognitionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            knowledge_graph: true,
+            ppr_retrieval: true,
+            communities: true,
+            zettel: true,
+            stream_scoring: true,
+            reflection: false,
+            forgetting: true,
+            bandit: true,
+            affect: true,
+            metamemory: true,
+            prospective: true,
+            blackboard: true,
+            profiles: true,
+            sensory: true,
+            working: true,
+            handoff: true,
+            dreaming: false,
+            stream_w_recency: 0.2,
+            stream_w_importance: 0.3,
+            stream_w_relevance: 0.5,
+            recency_half_life_days: 7.0,
+            default_stability_days: 7.0,
+            bandit_c: 1.2,
+            affect_bias: 0.15,
+            sensory_capacity: 256,
+            sensory_top_k: 6,
+            working_budget_bytes: 12_288,
+            reflection_threshold: 0.65,
+            reflection_min_episodes: 5,
+        }
+    }
 }
 
 impl MemoryConfig {
@@ -3592,6 +3734,7 @@ impl Default for MemoryConfig {
             decay_enabled: true,
             model_conflict_detection: false,
             model_summarization: false,
+            cognition: CognitionConfig::default(),
         }
     }
 }
@@ -4228,6 +4371,42 @@ fn default_memory_consolidation_interval_hours() -> u64 {
 }
 fn default_memory_embedding_timeout_ms() -> u64 {
     30_000
+}
+fn default_cognition_w_recency() -> f64 {
+    0.2
+}
+fn default_cognition_w_importance() -> f64 {
+    0.3
+}
+fn default_cognition_w_relevance() -> f64 {
+    0.5
+}
+fn default_cognition_half_life_days() -> f64 {
+    7.0
+}
+fn default_cognition_stability_days() -> f64 {
+    7.0
+}
+fn default_cognition_bandit_c() -> f64 {
+    1.2
+}
+fn default_cognition_affect_bias() -> f64 {
+    0.15
+}
+fn default_cognition_sensory_capacity() -> usize {
+    256
+}
+fn default_cognition_sensory_top_k() -> usize {
+    6
+}
+fn default_cognition_working_budget_bytes() -> usize {
+    12_288
+}
+fn default_cognition_reflection_threshold() -> f64 {
+    0.65
+}
+fn default_cognition_reflection_min_episodes() -> usize {
+    5
 }
 fn default_log_level() -> String {
     "info".into()

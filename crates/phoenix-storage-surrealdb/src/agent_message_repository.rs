@@ -150,7 +150,7 @@ impl AgentMessageRepository for SurrealAgentMessageRepository {
         ];
         self.core.engine().execute_with(
             "BEGIN TRANSACTION; LET $sender = SELECT * FROM bot WHERE id = $from AND owner_id = $owner AND state != 'archived'; IF array::len($sender) = 0 { THROW 'sender bot unavailable'; }; IF $to != NONE { LET $recipient = SELECT * FROM bot WHERE id = $to AND owner_id = $owner AND state IN ['active', 'sleeping']; IF array::len($recipient) = 0 { THROW 'recipient bot unavailable'; }; }; IF $swarm != NONE { LET $sw = SELECT * FROM swarm WHERE id = $swarm AND owner_id = $owner; IF array::len($sw) = 0 { THROW 'swarm not found'; }; LET $member = SELECT * FROM swarm_member WHERE in = $swarm AND out = $from AND in.owner_id = $owner; IF array::len($member) = 0 { THROW 'sender is not a swarm member'; }; }; CREATE $id CONTENT { record_id: $record_id, owner_id: $owner, from_bot: $from, to_bot: $to, swarm_id: $swarm, topic: $topic, kind: $kind, content: $content, payload: $payload, correlation_id: $correlation, status: 'unread', read_at: NONE, acked_at: NONE, created_at: time::now() } RETURN AFTER; COMMIT TRANSACTION;",
-            params.drain(..),
+            params.drain(..).collect(),
         ).await.map_err(Self::storage_error)?;
         let inserted: Vec<MessageRecord> = self
             .core

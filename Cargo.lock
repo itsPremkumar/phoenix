@@ -4719,6 +4719,7 @@ dependencies = [
  "hex",
  "phoenix-apply-patch",
  "phoenix-brain",
+ "phoenix-cognition",
  "phoenix-config",
  "phoenix-core",
  "phoenix-execpolicy",
@@ -4933,6 +4934,7 @@ dependencies = [
  "phoenix-browser",
  "phoenix-channels",
  "phoenix-checkpoint",
+ "phoenix-cognition",
  "phoenix-config",
  "phoenix-core",
  "phoenix-cron",
@@ -5003,6 +5005,28 @@ dependencies = [
  "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",
+]
+
+[[package]]
+name = "phoenix-cognition"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-memory",
+ "phoenix-models",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "sha2",
+ "surrealdb",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

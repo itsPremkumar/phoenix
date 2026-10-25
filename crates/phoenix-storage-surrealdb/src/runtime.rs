@@ -310,6 +310,10 @@ impl SurrealRepositories {
                 self.core.clone(),
                 owner_id.clone(),
             )),
+            scorecards: Arc::new(SurrealScorecardRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
             tool_ledger: Arc::new(SurrealToolLedgerRepository::new(
                 self.core.clone(),
                 owner_id.clone(),

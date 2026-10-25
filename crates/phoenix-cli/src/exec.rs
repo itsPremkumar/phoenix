@@ -736,6 +736,15 @@ async fn execute_turn(
             tracing::warn!(%error, "the stateful-agent layer could not be opened; it stays unavailable");
         }
     }
+    // The cognition superstructure is opt-in the same way: without it a turn has
+    // no knowledge-graph expansion, no stream scoring and no cue engine.
+    match phoenix_cognition::service_from_config(config, "local", "default").await {
+        Ok(Some(service)) => agent = agent.with_cognition(service),
+        Ok(None) => {}
+        Err(error) => {
+            tracing::warn!(%error, "the cognition layer could not be opened; it stays unavailable");
+        }
+    }
     if let Some(reviewer) = reviewer {
         agent = agent.with_approval_reviewer(reviewer);
     }

@@ -207,6 +207,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             Some(service) => agent.with_letta(service),
             None => agent,
         };
+        // The cognition superstructure shares the SurrealDB datastore the repos
+        // selected; a failure to open leaves the scheduled agent without it.
+        let agent = match phoenix_cognition::service_from_config(config, "local", "default").await {
+            Ok(Some(service)) => agent.with_cognition(service),
+            Ok(None) => agent,
+            Err(error) => {
+                tracing::warn!(%error, "the cognition layer could not be opened; it stays unavailable");
+                agent
+            }
+        };
         let verifier = phoenix_orchestrator::acceptance::AcceptanceTaskVerifier::new(
             Arc::new(phoenix_orchestrator::acceptance::NoEvidenceCollector),
             "phoenix.no_evidence_configured",

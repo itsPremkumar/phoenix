@@ -418,12 +418,12 @@ impl RunRepository for SurrealRunRepository {
                         .query("SELECT owner_id FROM $run;")
                         .bind(("run", value(run_record.clone())))
                         .await
-                        .map_err(SurrealRunRepository::storage_error)?
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
                         .check()
-                        .map_err(SurrealRunRepository::storage_error)?;
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
                     let runs: Vec<ProgressRunOwner> = run_response
                         .take(0)
-                        .map_err(SurrealRunRepository::storage_error)?;
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
                     if runs.first().is_none_or(|run| run.owner_id != owner) {
                         return Err(crate::SurrealError::Record("run not found".into()));
                     }
@@ -433,12 +433,12 @@ impl RunRepository for SurrealRunRepository {
                         .bind(("run", value(run_record.clone())))
                         .bind(("owner", value(owner.clone())))
                         .await
-                        .map_err(SurrealRunRepository::storage_error)?
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
                         .check()
-                        .map_err(SurrealRunRepository::storage_error)?;
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
                     let progress: Vec<ProgressEventCursor> = progress_response
                         .take(0)
-                        .map_err(SurrealRunRepository::storage_error)?;
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
                     if progress.len() >= MAX_NOTES_PER_RUN {
                         return Ok(false);
                     }
@@ -460,12 +460,12 @@ impl RunRepository for SurrealRunRepository {
                         .query("SELECT seq FROM run_event WHERE run_id = $run ORDER BY seq DESC LIMIT 1;")
                         .bind(("run", value(run_record.clone())))
                         .await
-                        .map_err(SurrealRunRepository::storage_error)?
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
                         .check()
-                        .map_err(SurrealRunRepository::storage_error)?;
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
                     let latest: Vec<ProgressSeq> = latest_response
                         .take(0)
-                        .map_err(SurrealRunRepository::storage_error)?;
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
                     let seq = latest.first().map_or(1, |event| event.seq + 1);
                     let record = RunEventRecord {
                         id: RecordId::new("run_event", event_id.clone()),
@@ -489,9 +489,9 @@ impl RunRepository for SurrealRunRepository {
                         .bind(("id", value(record.id.clone())))
                         .bind(("event", value(record)))
                         .await
-                        .map_err(SurrealRunRepository::storage_error)?
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
                         .check()
-                        .map_err(SurrealRunRepository::storage_error)?;
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
                     Ok(true)
                 })
             })

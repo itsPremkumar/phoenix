@@ -11,6 +11,7 @@ phoenix-core.workspace = true
 phoenix-config.workspace = true
 phoenix-apply-patch.workspace = true
 phoenix-brain.workspace = true
+phoenix-cognition.workspace = true
 phoenix-skills.workspace = true
 phoenix-hooks.workspace = true
 phoenix-memory.workspace = true
