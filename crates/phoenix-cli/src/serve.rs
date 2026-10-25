@@ -593,21 +593,21 @@ impl EngineRepos {
 
     fn memory(&self) -> Arc<dyn phoenix_storage::MemoryRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.memory.clone(),
         }
     }
 
     fn conversations(&self) -> Arc<dyn phoenix_storage::ConversationRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.conversations.clone(),
         }
     }
 
     fn cross_session(&self) -> Arc<dyn phoenix_storage::CrossSessionRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.cross_session.clone(),
         }
     }
@@ -622,63 +622,63 @@ impl EngineRepos {
 
     fn runs(&self) -> Arc<dyn phoenix_storage::RunRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.runs.clone(),
         }
     }
 
     fn bots(&self) -> Arc<dyn phoenix_storage::BotRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.bots.clone(),
         }
     }
 
     fn tasks(&self) -> Arc<dyn phoenix_storage::TaskRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.tasks.clone(),
         }
     }
 
     fn routing(&self) -> Arc<dyn phoenix_storage::RoutingRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.routing.clone(),
         }
     }
 
     fn goals(&self) -> Arc<dyn phoenix_storage::GoalRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.goals.clone(),
         }
     }
 
     fn tool_ledger(&self) -> Arc<dyn phoenix_storage::ToolLedgerRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.tool_ledger.clone(),
         }
     }
 
     fn usage(&self) -> Arc<dyn phoenix_storage::UsageRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.usage.clone(),
         }
     }
 
     fn audit(&self) -> Arc<dyn phoenix_storage::AuditReadRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.audit.clone(),
         }
     }
 
     fn automations(&self) -> Arc<dyn phoenix_storage::AutomationRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.automations.clone(),
         }
     }
@@ -713,24 +713,24 @@ impl EngineRepos {
             Self::Sqlite(store) => {
                 // The seams the compatibility path has no separate repository for
                 // keep falling back to the router's embedded store.
-                extras.agent_message_repository = Some(Arc::new(store.clone()));
-                extras.bot_config_repository = Some(Arc::new(store.clone()));
-                extras.managed_subagent_repository = Some(Arc::new(store.clone()));
-                extras.approval_repository = Some(Arc::new(store.clone()));
-                extras.scheduled_job_repository = Some(Arc::new(store.clone()));
-                extras.notification_repository = Some(Arc::new(store.clone()));
-                extras.operations_repository = Some(Arc::new(store.clone()));
-                extras.repair_repository = Some(Arc::new(store.clone()));
-                extras.estop_repository = Some(Arc::new(store.clone()));
-                extras.mod_repository = Some(Arc::new(store.clone()));
-                extras.skill_repository = Some(Arc::new(store.clone()));
-                extras.assistant_repository = Some(Arc::new(store.clone()));
-                extras.evolution_repository = Some(Arc::new(store.clone()));
-                extras.capability_repository = Some(Arc::new(store.clone()));
-                extras.learning_repository = Some(Arc::new(store.clone()));
-                extras.workflow_repository = Some(Arc::new(store.clone()));
-                extras.group_graph_repository = Some(Arc::new(store.clone()));
-                extras.health_repository = Some(Arc::new(store.clone()));
+                extras.agent_message_repository = Some(store.clone());
+                extras.bot_config_repository = Some(store.clone());
+                extras.managed_subagent_repository = Some(store.clone());
+                extras.approval_repository = Some(store.clone());
+                extras.scheduled_job_repository = Some(store.clone());
+                extras.notification_repository = Some(store.clone());
+                extras.operations_repository = Some(store.clone());
+                extras.repair_repository = Some(store.clone());
+                extras.estop_repository = Some(store.clone());
+                extras.mod_repository = Some(store.clone());
+                extras.skill_repository = Some(store.clone());
+                extras.assistant_repository = Some(store.clone());
+                extras.evolution_repository = Some(store.clone());
+                extras.capability_repository = Some(store.clone());
+                extras.learning_repository = Some(store.clone());
+                extras.workflow_repository = Some(store.clone());
+                extras.group_graph_repository = Some(store.clone());
+                extras.health_repository = Some(store.clone());
             }
             Self::Surreal(repos) => {
                 extras.conversation_repository = Some(repos.conversations.clone());
