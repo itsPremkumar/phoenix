@@ -127,6 +127,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     spawn_skill_curator(&config, cancellation.clone());
     spawn_memory_maintenance(&config, &memory_repository, cancellation.clone());
     spawn_memory_sentinel(&config, &memory_repository, cancellation.clone());
+    tracing::info!("startup checkpoint 1: background workers spawned");
     // The scheduler and the HTTP API share one automation service, so a job the API runs is
     // recorded exactly like a job the scheduler runs.
     let automations = build_automation_service_with_repositories(
@@ -142,11 +143,13 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         models.clone(),
         tools.clone(),
     );
+    tracing::info!("startup checkpoint 2: automation service built");
     let automation_worker = spawn_automation_scheduler(
         automations.clone(),
         config.automations.tick_seconds,
         cancellation.clone(),
     );
+    tracing::info!("startup checkpoint 3: automation scheduler spawned");
     let subagent_worker = if config.orchestrator.enable_subagents {
         let mut scheduler = phoenix_orchestrator::TaskScheduler::with_repository(
             task_repository.clone(),
@@ -232,6 +235,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
+    tracing::info!("startup checkpoint 4: subagent worker configured");
     let mut extras = phoenix_api::Extras {
         automations: Some(automations),
         capture: capture_sink,
@@ -239,12 +243,21 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
     repos.configure_extras(&mut extras);
-    let server = axum::serve(
-        listener,
-        phoenix_api::router_with_extras(store.clone(), config, models, tools, plugin_statuses, extras),
-    )
-    .with_graceful_shutdown(cancellation.clone().cancelled_owned())
-    .into_future();
+    tracing::info!("startup checkpoint 5: extras configured");
+    tracing::info!("startup checkpoint 6: building router");
+    let router = phoenix_api::router_with_extras(
+        store.clone(),
+        config,
+        models,
+        tools,
+        plugin_statuses,
+        extras,
+    );
+    tracing::info!("startup checkpoint 7: router built");
+    let server = axum::serve(listener, router)
+        .with_graceful_shutdown(cancellation.clone().cancelled_owned())
+        .into_future();
+    tracing::info!("startup checkpoint 8: entering supervise");
     let server_result = phoenix_runtime::supervise(
         server,
         phoenix_runtime::shutdown_signal(),

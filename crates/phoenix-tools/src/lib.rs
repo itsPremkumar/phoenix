@@ -5811,6 +5811,26 @@ pub struct FilesystemPlugin {
 impl FilesystemPlugin {
     pub const ID: &'static str = "phoenix.tools.filesystem";
 
+    // This linked plugin is only the filesystem extension. Its backing registry is built
+    // with the normal operator policy so filesystem operations share the same path jail,
+    // approval gates and audit hooks, but that registry also contains unrelated built-ins
+    // such as memory_read. Expose only the filesystem surface here or activation collides
+    // with the main tool registry (and could accidentally re-export unrelated capabilities).
+    fn is_filesystem_tool(name: &str) -> bool {
+        matches!(
+            name,
+            "fs_read"
+                | "fs_list_dir"
+                | "fs_find"
+                | "fs_grep"
+                | "fs_write"
+                | "fs_mkdir"
+                | "fs_copy"
+                | "apply_patch"
+                | "shell_exec"
+        )
+    }
+
     pub fn new(
         roots: &[PathBuf],
         read_only: bool,
@@ -5836,7 +5856,12 @@ impl FilesystemPlugin {
 impl PhoenixPlugin for FilesystemPlugin {
     fn manifest(&self) -> PluginManifest {
         let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
-        let specs = self.tools.specs();
+        let specs = self
+            .tools
+            .specs()
+            .into_iter()
+            .filter(|spec| Self::is_filesystem_tool(&spec.name))
+            .collect::<Vec<_>>();
         manifest.capabilities = vec!["workspace.filesystem.read".into()];
         if specs.iter().any(|spec| spec.name == "fs_write") {
             manifest
@@ -5853,7 +5878,12 @@ impl PhoenixPlugin for FilesystemPlugin {
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
-        for spec in self.tools.specs() {
+        for spec in self
+            .tools
+            .specs()
+            .into_iter()
+            .filter(|spec| Self::is_filesystem_tool(&spec.name))
+        {
             context
                 .register_tool(Arc::new(DelegatedFilesystemTool {
                     registry: self.tools.clone(),
