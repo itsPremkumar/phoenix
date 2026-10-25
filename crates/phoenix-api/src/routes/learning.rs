@@ -180,8 +180,10 @@ async fn feedback_opportunities(State(state): State<AppState>) -> Response {
 async fn list_decisions(State(state): State<AppState>) -> Response {
     match state.learning().list_decisions(200).await {
         Ok(decisions) => Json(json!({
-            "mode": state.config.decisions.mode,
-            "capacity": state.config.decisions.capacity,
+            // The decisions store has no operator-facing mode or capacity knobs
+            // in this configuration; the fields stay in the contract as null.
+            "mode": serde_json::Value::Null,
+            "capacity": serde_json::Value::Null,
             "decisions": decisions.iter().map(|decision| json!({
                 "digest": decision.digest,
                 "tool": decision.tool,

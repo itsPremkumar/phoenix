@@ -5,9 +5,10 @@
 //! holds raw credential strings.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value as JsonValue;
 
 use phoenix_core::{Budget, Capabilities, FallbackMode, Pricing, ProcessSandboxMode, ProviderKind};
 use phoenix_hooks::HookConfig;
@@ -73,6 +74,13 @@ pub struct Config {
     pub models: Vec<ModelConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
+    /// The separate LLM configuration file.
+    ///
+    /// The file owns providers, models, routing, auxiliary slots and model budgets, so the
+    /// main TOML stays about the host. Credentials are never written there: providers name an
+    /// environment variable (`api_key_env`) and the value comes from `.env`.
+    #[serde(default)]
+    pub llm: LlmSettings,
     #[serde(default)]
     pub tools: ToolsConfig,
     /// Workspace-local slash command settings.
@@ -165,6 +173,42 @@ pub struct Config {
     /// The webhook automations: the events that start a turn without an operator present.
     #[serde(default)]
     pub webhooks: WebhooksConfig,
+}
+
+/// Settings for the separate LLM configuration file.
+///
+/// The file is opt-in. Keeping it out of `phoenix.toml` means a profile can be swapped by
+/// changing one line here (or `PHOENIX_LLM_PROFILE`) without touching the host configuration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LlmSettings {
+    /// Whether the external file is loaded at all.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Path to the file, relative to the directory holding `phoenix.toml` unless absolute.
+    #[serde(default = "default_llm_file")]
+    pub file: String,
+    /// Profile selected from the file's `profiles` map. `PHOENIX_LLM_PROFILE` wins over this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Refuse inline `api_key` values so credentials stay in `.env`.
+    #[serde(default = "default_true")]
+    pub require_env_keys: bool,
+}
+
+impl Default for LlmSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            file: default_llm_file(),
+            profile: None,
+            require_env_keys: true,
+        }
+    }
+}
+
+fn default_llm_file() -> String {
+    "llm.yaml".into()
 }
 
 /// Workspace-local slash command catalogue settings.
@@ -1380,6 +1424,9 @@ impl Config {
             }
         };
         let mut merged = toml::Value::Table(table);
+        // The external LLM file is authoritative for the sections it defines. It is merged
+        // before `[profiles.*]` and `-c` overrides so those still have the last word.
+        apply_llm_file(path, &mut merged)?;
         if let Some(name) = options.profile.as_deref() {
             if let Some(layer) = profiles.get(name) {
                 merged = deep_merge(merged, layer.clone());
@@ -2218,6 +2265,1509 @@ fn deep_merge(base: toml::Value, layer: toml::Value) -> toml::Value {
         }
         (_, layer) => layer,
     }
+}
+
+// ---------------------------------------------------------------------------
+// Separate LLM configuration file
+// ---------------------------------------------------------------------------
+
+const LLM_FILE_VERSION: u64 = 1;
+
+fn llm_validation(field: &str, message: impl Into<String>) -> ConfigError {
+    ConfigError::Validation(vec![ValidationError {
+        path: format!("llm.{field}"),
+        message: message.into(),
+    }])
+}
+
+fn llm_error(path: &Path, field: &str, message: impl Into<String>) -> ConfigError {
+    ConfigError::Validation(vec![ValidationError {
+        path: format!("llm.{field}"),
+        message: format!("{}: {}", path.display(), message.into()),
+    }])
+}
+
+/// Load the external LLM document named by `[llm]` and merge it over `root`.
+fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), ConfigError> {
+    let Some(llm) = root.get("llm") else {
+        return Ok(());
+    };
+    let table = llm
+        .as_table()
+        .ok_or_else(|| llm_validation("llm", "`[llm]` must be a table"))?;
+    let enabled = match table.get("enabled") {
+        None => false,
+        Some(toml::Value::Boolean(value)) => *value,
+        Some(_) => return Err(llm_validation("enabled", "`llm.enabled` must be true or false")),
+    };
+    if !enabled {
+        return Ok(());
+    }
+    let file = match table.get("file") {
+        None => "llm.yaml".to_string(),
+        Some(toml::Value::String(value)) if !value.trim().is_empty() => value.clone(),
+        Some(_) => {
+            return Err(llm_validation(
+                "file",
+                "`llm.file` must be a non-empty path string",
+            ))
+        }
+    };
+    let settings_profile = match table.get("profile") {
+        None => None,
+        Some(toml::Value::String(value)) => Some(value.clone()),
+        Some(_) => return Err(llm_validation("profile", "`llm.profile` must be a string")),
+    };
+    let require_env_keys = match table.get("require_env_keys") {
+        None => true,
+        Some(toml::Value::Boolean(value)) => *value,
+        Some(_) => {
+            return Err(llm_validation(
+                "require_env_keys",
+                "`llm.require_env_keys` must be true or false",
+            ))
+        }
+    };
+
+    let configured = Path::new(&file);
+    let path = if configured.is_absolute() {
+        configured.to_path_buf()
+    } else {
+        config_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(configured)
+    };
+    let contents = std::fs::read_to_string(&path).map_err(|error| ConfigError::Io {
+        path: path.display().to_string(),
+        message: format!(
+            "{error}; the separate LLM file is enabled by `[llm] enabled = true`"
+        ),
+    })?;
+    let mut document = parse_llm_document(&path, &contents)?;
+    let object = document.as_object_mut().ok_or_else(|| {
+        llm_error(
+            &path,
+            "root",
+            "the document root must be a mapping/object",
+        )
+    })?;
+
+    if let Some(version) = object.remove("version") {
+        let version = version.as_u64().ok_or_else(|| {
+            llm_error(&path, "version", "`version` must be an integer")
+        })?;
+        if version != LLM_FILE_VERSION {
+            return Err(llm_error(
+                &path,
+                "version",
+                format!(
+                    "unsupported version {version}; this Phoenix understands version {LLM_FILE_VERSION}"
+                ),
+            ));
+        }
+    }
+    let file_profile = match object.remove("profile") {
+        None | Some(JsonValue::Null) => None,
+        Some(JsonValue::String(value)) if !value.trim().is_empty() => Some(value),
+        Some(_) => {
+            return Err(llm_error(
+                &path,
+                "profile",
+                "`profile` must be a non-empty string",
+            ))
+        }
+    };
+    let defaults = object
+        .remove("defaults")
+        .unwrap_or_else(|| JsonValue::Object(serde_json::Map::new()));
+    if !defaults.is_object() {
+        return Err(llm_error(&path, "defaults", "`defaults` must be a mapping"));
+    }
+    let profiles = object.remove("profiles");
+
+    let mut layer = if let Some(profiles) = profiles {
+        if !object.is_empty() {
+            let mut keys = object.keys().cloned().collect::<Vec<_>>();
+            keys.sort();
+            return Err(llm_error(
+                &path,
+                &keys[0],
+                "when `profiles` is used, shared settings belong under `defaults` and \
+                 profile-specific settings under `profiles.<name>`",
+            ));
+        }
+        let profiles = profiles.as_object().ok_or_else(|| {
+            llm_error(&path, "profiles", "`profiles` must be a mapping of profiles")
+        })?;
+        let selected = std::env::var("PHOENIX_LLM_PROFILE")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .or(settings_profile)
+            .or(file_profile)
+            .unwrap_or_else(|| "default".to_string());
+        let profile = profiles.get(&selected).ok_or_else(|| {
+            let mut names = profiles.keys().cloned().collect::<Vec<_>>();
+            names.sort();
+            llm_error(
+                &path,
+                "profiles",
+                format!(
+                    "profile `{selected}` does not exist; available profiles: {}",
+                    names.join(", ")
+                ),
+            )
+        })?;
+        if !profile.is_object() {
+            return Err(llm_error(
+                &path,
+                &format!("profiles.{selected}"),
+                "a profile must be a mapping",
+            ));
+        }
+        deep_merge_json(defaults, profile.clone())
+    } else {
+        // A flat document is a single profile. `defaults` still applies underneath it.
+        deep_merge_json(defaults, JsonValue::Object(object.clone()))
+    };
+
+    // TOML cannot represent a deleted key, so the intent is captured before the layer is
+    // normalized and the host configuration is cleared after the merge.
+    let force_local_embeddings = embeddings_force_local(&layer);
+    normalize_llm_layer(&mut layer, &path, require_env_keys)?;
+    drop_json_nulls(&mut layer);
+    let layer: toml::Value = serde_json::from_value(layer).map_err(|error| {
+        llm_error(
+            &path,
+            "root",
+            format!("the document cannot be represented as configuration: {error}"),
+        )
+    })?;
+    *root = deep_merge(root.clone(), layer);
+    if force_local_embeddings {
+        clear_remote_embeddings(root);
+    }
+    Ok(())
+}
+
+fn parse_llm_document(path: &Path, contents: &str) -> Result<JsonValue, ConfigError> {
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "yaml" | "yml" => serde_yaml::from_str(contents).map_err(|error| ConfigError::Parse {
+            path: path.display().to_string(),
+            message: error.to_string(),
+        }),
+        "json" => serde_json::from_str(contents).map_err(|error| ConfigError::Parse {
+            path: path.display().to_string(),
+            message: error.to_string(),
+        }),
+        "toml" => {
+            let value = contents
+                .parse::<toml::Value>()
+                .map_err(|error| ConfigError::Parse {
+                    path: path.display().to_string(),
+                    message: error.to_string(),
+                })?;
+            serde_json::to_value(value).map_err(|error| ConfigError::Parse {
+                path: path.display().to_string(),
+                message: error.to_string(),
+            })
+        }
+        _ => Err(llm_error(
+            path,
+            "file",
+            "unsupported extension; use `.yaml`, `.yml`, `.json` or `.toml`",
+        )),
+    }
+}
+
+fn deep_merge_json(base: JsonValue, layer: JsonValue) -> JsonValue {
+    match (base, layer) {
+        (JsonValue::Object(mut base), JsonValue::Object(layer)) => {
+            for (key, value) in layer {
+                let merged = match base.remove(&key) {
+                    Some(existing) => deep_merge_json(existing, value),
+                    None => value,
+                };
+                base.insert(key, merged);
+            }
+            JsonValue::Object(base)
+        }
+        (_, layer) => layer,
+    }
+}
+
+fn drop_json_nulls(value: &mut JsonValue) {
+    match value {
+        JsonValue::Object(object) => {
+            object.retain(|_, value| !value.is_null());
+            for value in object.values_mut() {
+                drop_json_nulls(value);
+            }
+        }
+        JsonValue::Array(items) => {
+            items.retain(|value| !value.is_null());
+            for value in items {
+                drop_json_nulls(value);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether the document says "use the local embedder", which must also remove a remote
+/// embedding provider inherited from `phoenix.toml`.
+fn embeddings_force_local(layer: &JsonValue) -> bool {
+    let Some(embeddings) = layer.get("embeddings").and_then(JsonValue::as_object) else {
+        return false;
+    };
+    let enabled = embeddings.get("enabled").and_then(JsonValue::as_bool);
+    if enabled == Some(false) {
+        return true;
+    }
+    let local = embeddings.get("local").and_then(JsonValue::as_bool) == Some(true);
+    let remote = ["provider", "model", "base_url"]
+        .iter()
+        .any(|key| embeddings.contains_key(*key));
+    local && !remote
+}
+
+fn clear_remote_embeddings(root: &mut toml::Value) {
+    let Some(root) = root.as_table_mut() else {
+        return;
+    };
+    let Some(toml::Value::Table(memory)) = root.get_mut("memory") else {
+        return;
+    };
+    memory.remove("embedding_provider");
+    memory.remove("embedding_model");
+    memory.remove("embedding_base_url");
+}
+
+fn json_string(
+    object: &serde_json::Map<String, JsonValue>,
+    key: &str,
+) -> Result<Option<String>, String> {
+    match object.get(key) {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(JsonValue::String(value)) => Ok(Some(value.clone())),
+        Some(_) => Err(format!("`{key}` must be a string")),
+    }
+}
+
+fn json_bool(
+    object: &serde_json::Map<String, JsonValue>,
+    key: &str,
+) -> Result<Option<bool>, String> {
+    match object.get(key) {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(JsonValue::Bool(value)) => Ok(Some(*value)),
+        Some(_) => Err(format!("`{key}` must be true or false")),
+    }
+}
+
+fn json_string_list(
+    object: &serde_json::Map<String, JsonValue>,
+    key: &str,
+) -> Result<Option<Vec<String>>, String> {
+    match object.get(key) {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(JsonValue::String(value)) => Ok(Some(vec![value.clone()])),
+        Some(JsonValue::Array(items)) => items
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("`{key}` must contain only strings"))
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some),
+        Some(_) => Err(format!("`{key}` must be a string or a list of strings")),
+    }
+}
+
+fn nested_object<'a>(
+    object: &'a mut serde_json::Map<String, JsonValue>,
+    key: &str,
+    path: &Path,
+) -> Result<&'a mut serde_json::Map<String, JsonValue>, ConfigError> {
+    if !object.contains_key(key) {
+        object.insert(key.to_string(), JsonValue::Object(serde_json::Map::new()));
+    }
+    object
+        .get_mut(key)
+        .and_then(JsonValue::as_object_mut)
+        .ok_or_else(|| llm_error(path, key, format!("`{key}` must be a mapping")))
+}
+
+#[derive(Clone, Copy)]
+struct ProviderPreset {
+    kind: &'static str,
+    base_url: &'static str,
+    api_key_env: &'static str,
+}
+
+fn provider_preset(name: &str) -> Option<ProviderPreset> {
+    let preset = match name {
+        "openrouter" => ProviderPreset {
+            kind: "open_ai_compatible",
+            base_url: "https://openrouter.ai/api",
+            api_key_env: "OPENROUTER_API_KEY",
+        },
+        "openai" => ProviderPreset {
+            kind: "open_ai_compatible",
+            base_url: "https://api.openai.com",
+            api_key_env: "OPENAI_API_KEY",
+        },
+        "anthropic" => ProviderPreset {
+            kind: "anthropic",
+            base_url: "https://api.anthropic.com",
+            api_key_env: "ANTHROPIC_API_KEY",
+        },
+        "gemini" | "google" => ProviderPreset {
+            kind: "gemini",
+            base_url: "https://generativelanguage.googleapis.com",
+            api_key_env: "GEMINI_API_KEY",
+        },
+        "ollama" => ProviderPreset {
+            kind: "ollama",
+            base_url: "http://127.0.0.1:11434",
+            api_key_env: "",
+        },
+        "lmstudio" => ProviderPreset {
+            kind: "open_ai_compatible",
+            base_url: "http://127.0.0.1:1234",
+            api_key_env: "",
+        },
+        "groq" => ProviderPreset {
+            kind: "open_ai_compatible",
+            base_url: "https://api.groq.com/openai",
+            api_key_env: "GROQ_API_KEY",
+        },
+        "deepseek" => ProviderPreset {
+            kind: "open_ai_compatible",
+            base_url: "https://api.deepseek.com",
+            api_key_env: "DEEPSEEK_API_KEY",
+        },
+        "mistral" => ProviderPreset {
+            kind: "open_ai_compatible",
+            base_url: "https://api.mistral.ai",
+            api_key_env: "MISTRAL_API_KEY",
+        },
+        "together" => ProviderPreset {
+            kind: "open_ai_compatible",
+            base_url: "https://api.together.xyz",
+            api_key_env: "TOGETHER_API_KEY",
+        },
+        "fireworks" => ProviderPreset {
+            kind: "open_ai_compatible",
+            base_url: "https://api.fireworks.ai/inference",
+            api_key_env: "FIREWORKS_API_KEY",
+        },
+        "xai" => ProviderPreset {
+            kind: "open_ai_compatible",
+            base_url: "https://api.x.ai",
+            api_key_env: "XAI_API_KEY",
+        },
+        "cerebras" => ProviderPreset {
+            kind: "open_ai_compatible",
+            base_url: "https://api.cerebras.ai",
+            api_key_env: "CEREBRAS_API_KEY",
+        },
+        "perplexity" => ProviderPreset {
+            kind: "open_ai_compatible",
+            base_url: "https://api.perplexity.ai",
+            api_key_env: "PERPLEXITY_API_KEY",
+        },
+        "openai_compatible" | "custom" => ProviderPreset {
+            kind: "open_ai_compatible",
+            base_url: "",
+            api_key_env: "",
+        },
+        _ => return None,
+    };
+    Some(preset)
+}
+
+const PROVIDER_KEYS: &[&str] = &[
+    "id",
+    "enabled",
+    "kind",
+    "wire_api",
+    "profile",
+    "base_url",
+    "api_key",
+    "api_key_env",
+    "timeout_ms",
+    "max_retries",
+    "retry_base_delay_ms",
+    "retry_max_delay_ms",
+    "retry_jitter",
+    "headers",
+    "cache_enabled",
+    "cache_ttl_secs",
+    "context_window",
+    "vision_model",
+    "generation_model",
+];
+
+fn normalize_providers(
+    value: JsonValue,
+    defaults: &serde_json::Map<String, JsonValue>,
+    path: &Path,
+    require_env_keys: bool,
+) -> Result<(Vec<JsonValue>, BTreeMap<String, Vec<String>>), ConfigError> {
+    let mut entries: Vec<(String, JsonValue)> = Vec::new();
+    match value {
+        JsonValue::Null => {}
+        JsonValue::Object(map) => {
+            for (id, entry) in map {
+                entries.push((id, entry));
+            }
+        }
+        JsonValue::Array(items) => {
+            for item in items {
+                let object = item.as_object().ok_or_else(|| {
+                    llm_error(path, "providers", "each provider must be a mapping")
+                })?;
+                let id = json_string(object, "id")
+                    .map_err(|message| llm_error(path, "providers", message))?
+                    .ok_or_else(|| {
+                        llm_error(path, "providers", "a provider in list form needs an `id`")
+                    })?;
+                entries.push((id, item));
+            }
+        }
+        _ => {
+            return Err(llm_error(
+                path,
+                "providers",
+                "`providers` must be a mapping of id -> provider, or a list",
+            ))
+        }
+    }
+
+    let mut providers = Vec::new();
+    let mut extra_keys: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (id, entry) in entries {
+        if id.trim().is_empty() {
+            return Err(llm_error(path, "providers", "a provider id must not be empty"));
+        }
+        if !seen.insert(id.clone()) {
+            return Err(llm_error(
+                path,
+                &format!("providers.{id}"),
+                "the provider id appears more than once",
+            ));
+        }
+        let entry = match entry {
+            JsonValue::String(preset) => {
+                let mut object = serde_json::Map::new();
+                object.insert("preset".into(), JsonValue::String(preset));
+                JsonValue::Object(object)
+            }
+            other => other,
+        };
+        let entry = entry.as_object().ok_or_else(|| {
+            llm_error(
+                path,
+                &format!("providers.{id}"),
+                "a provider must be a mapping (or a preset name)",
+            )
+        })?;
+
+        let mut object = defaults.clone();
+        for (key, value) in entry {
+            object.insert(key.clone(), value.clone());
+        }
+
+        let preset_value = match object.remove("preset") {
+            Some(value) => Some(value),
+            None => object.remove("type"),
+        };
+        let preset_name = match preset_value {
+            None => None,
+            Some(JsonValue::String(value)) => Some(value),
+            Some(_) => {
+                return Err(llm_error(
+                    path,
+                    &format!("providers.{id}.preset"),
+                    "`preset` must be a string",
+                ))
+            }
+        };
+        let preset = match preset_name.as_deref() {
+            None => None,
+            Some(name) => Some(provider_preset(name).ok_or_else(|| {
+                llm_error(
+                    path,
+                    &format!("providers.{id}.preset"),
+                    format!(
+                        "unknown preset `{name}`; known presets: openrouter, openai, anthropic, \
+                         gemini, ollama, lmstudio, groq, deepseek, mistral, together, fireworks, \
+                         xai, cerebras, perplexity, openai_compatible, custom"
+                    ),
+                )
+            })?),
+        };
+
+        object.insert("id".into(), JsonValue::String(id.clone()));
+        if !object.contains_key("enabled") {
+            object.insert("enabled".into(), JsonValue::Bool(true));
+        }
+        if let Some(preset) = preset {
+            if !object.contains_key("kind") {
+                object.insert("kind".into(), JsonValue::String(preset.kind.into()));
+            }
+            if !object.contains_key("base_url") && !preset.base_url.is_empty() {
+                object.insert(
+                    "base_url".into(),
+                    JsonValue::String(preset.base_url.into()),
+                );
+            }
+        }
+
+        let mut key_envs: Vec<String> = Vec::new();
+        if let Some(value) = object.remove("api_key_env") {
+            match value {
+                JsonValue::String(name) => key_envs.push(normalize_env_reference(&name)),
+                JsonValue::Array(items) => {
+                    for item in items {
+                        let name = item.as_str().ok_or_else(|| {
+                            llm_error(
+                                path,
+                                &format!("providers.{id}.api_key_env"),
+                                "every entry must be an environment variable name",
+                            )
+                        })?;
+                        key_envs.push(normalize_env_reference(name));
+                    }
+                }
+                _ => {
+                    return Err(llm_error(
+                        path,
+                        &format!("providers.{id}.api_key_env"),
+                        "`api_key_env` must be a name or a list of names",
+                    ))
+                }
+            }
+        } else if let Some(preset) = preset {
+            if !preset.api_key_env.is_empty() {
+                key_envs.push(preset.api_key_env.to_string());
+            }
+        }
+
+        if let Some(inline) = object.get("api_key") {
+            if !inline.is_string() {
+                return Err(llm_error(
+                    path,
+                    &format!("providers.{id}.api_key"),
+                    "`api_key` must be a string",
+                ));
+            }
+            if require_env_keys {
+                return Err(llm_error(
+                    path,
+                    &format!("providers.{id}.api_key"),
+                    "inline API keys are refused; put the secret in `.env` and use \
+                     `api_key_env: ENV_NAME` instead",
+                ));
+            }
+        } else if let Some(first) = key_envs.first() {
+            let enabled = object
+                .get("enabled")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(true);
+            let present =
+                std::env::var(first).is_ok_and(|value| !value.trim().is_empty());
+            if !present && enabled {
+                return Err(llm_error(
+                    path,
+                    &format!("providers.{id}.api_key_env"),
+                    format!(
+                        "environment variable `{first}` is not set; add `{first}=...` to `.env` \
+                         (or export it) and restart"
+                    ),
+                ));
+            }
+            // A disabled provider may legitimately have no credential yet. Leaving `api_key`
+            // unset keeps deserialization from resolving a missing environment variable.
+            if present {
+                object.insert(
+                    "api_key".into(),
+                    JsonValue::String(format!("env:{first}")),
+                );
+                if key_envs.len() > 1 {
+                    extra_keys.insert(
+                        id.clone(),
+                        key_envs[1..]
+                            .iter()
+                            .map(|name| format!("env:{name}"))
+                            .collect(),
+                    );
+                }
+            }
+        }
+
+        for key in object.keys() {
+            if !PROVIDER_KEYS.contains(&key.as_str()) {
+                return Err(llm_error(
+                    path,
+                    &format!("providers.{id}.{key}"),
+                    format!(
+                        "unrecognized provider key `{key}`; recognized keys: {}",
+                        PROVIDER_KEYS.join(", ")
+                    ),
+                ));
+            }
+        }
+        providers.push(JsonValue::Object(object));
+    }
+    Ok((providers, extra_keys))
+}
+
+fn normalize_env_reference(raw: &str) -> String {
+    let raw = raw.trim();
+    if let Some(name) = raw.strip_prefix("env:") {
+        return name.trim().to_string();
+    }
+    if let Some(name) = raw.strip_prefix("${").and_then(|rest| rest.strip_suffix('}')) {
+        return name.trim().to_string();
+    }
+    raw.strip_prefix('$').unwrap_or(raw).trim().to_string()
+}
+
+const MODEL_KEYS: &[&str] = &[
+    "id",
+    "enabled",
+    "provider",
+    "model",
+    "display_name",
+    "aliases",
+    "context_window",
+    "max_output_tokens",
+    "capabilities",
+    "pricing",
+    "tags",
+    "fallbacks",
+    "fallback_mode",
+    // Friendly capability shorthands.
+    "vision",
+    "tools",
+    "reasoning",
+    "json",
+    "embeddings",
+    "streaming",
+    "audio",
+    "video",
+    "files",
+];
+
+fn capability_state(value: &JsonValue, field: &str, path: &Path) -> Result<String, ConfigError> {
+    let state = match value {
+        JsonValue::Bool(true) => "supported",
+        JsonValue::Bool(false) => "unsupported",
+        JsonValue::String(value) => value.as_str(),
+        _ => {
+            return Err(llm_error(
+                path,
+                field,
+                "a capability must be true, false, or one of supported/unsupported/unknown/not_verified",
+            ))
+        }
+    };
+    match state {
+        "supported" | "unsupported" | "unknown" | "not_verified" => Ok(state.to_string()),
+        other => Err(llm_error(
+            path,
+            field,
+            format!(
+                "unknown capability state `{other}`; use supported, unsupported, unknown or not_verified"
+            ),
+        )),
+    }
+}
+
+fn normalize_model(
+    id: String,
+    entry: JsonValue,
+    defaults: &serde_json::Map<String, JsonValue>,
+    default_provider: Option<&str>,
+    provider_ids: &[String],
+    path: &Path,
+) -> Result<Option<JsonValue>, ConfigError> {
+    let field = |name: &str| format!("models.{id}.{name}");
+    let entry = match entry {
+        JsonValue::String(model) => {
+            let mut object = serde_json::Map::new();
+            object.insert("model".into(), JsonValue::String(model));
+            JsonValue::Object(object)
+        }
+        other => other,
+    };
+    let entry = entry.as_object().ok_or_else(|| {
+        llm_error(
+            path,
+            &format!("models.{id}"),
+            "a model must be a mapping (or a model name string)",
+        )
+    })?;
+    let mut object = defaults.clone();
+    for (key, value) in entry {
+        object.insert(key.clone(), value.clone());
+    }
+
+    if let Some(enabled) = json_bool(&object, "enabled")
+        .map_err(|message| llm_error(path, &field("enabled"), message))?
+    {
+        if !enabled {
+            return Ok(None);
+        }
+    }
+    object.remove("enabled");
+    object.insert("id".into(), JsonValue::String(id.clone()));
+
+    let provider = match json_string(&object, "provider")
+        .map_err(|message| llm_error(path, &field("provider"), message))?
+    {
+        Some(provider) if !provider.trim().is_empty() => provider,
+        _ => default_provider
+            .map(str::to_string)
+            .or_else(|| {
+                (provider_ids.len() == 1).then(|| provider_ids[0].clone())
+            })
+            .ok_or_else(|| {
+                llm_error(
+                    path,
+                    &field("provider"),
+                    "a model needs `provider`, or a `default_provider` shared by all models",
+                )
+            })?,
+    };
+    object.insert("provider".into(), JsonValue::String(provider));
+    if object
+        .get("model")
+        .and_then(JsonValue::as_str)
+        .map_or(true, str::is_empty)
+    {
+        object.insert("model".into(), JsonValue::String(id.clone()));
+    }
+    if object
+        .get("display_name")
+        .and_then(JsonValue::as_str)
+        .map_or(true, str::is_empty)
+    {
+        object.insert("display_name".into(), JsonValue::String(id.clone()));
+    }
+
+    for list in ["aliases", "tags", "fallbacks"] {
+        if let Some(values) = json_string_list(&object, list)
+            .map_err(|message| llm_error(path, &field(list), message))?
+        {
+            object.insert(
+                list.into(),
+                JsonValue::Array(values.into_iter().map(JsonValue::String).collect()),
+            );
+        }
+    }
+
+    // Partial capability maps are filled from the Phoenix defaults so a document can say
+    // `vision: true` without listing all fourteen capabilities.
+    let shorthand = [
+        ("vision", "image_input"),
+        ("tools", "tool_calling"),
+        ("reasoning", "reasoning"),
+        ("json", "structured_output"),
+        ("embeddings", "embeddings"),
+        ("streaming", "streaming"),
+        ("audio", "audio_input"),
+        ("video", "video_input"),
+        ("files", "file_input"),
+    ];
+    let has_capabilities = object.contains_key("capabilities");
+    let has_shorthand = shorthand.iter().any(|(key, _)| object.contains_key(*key));
+    if has_capabilities || has_shorthand {
+        let mut capabilities = match object.remove("capabilities") {
+            Some(JsonValue::Object(map)) => map,
+            None => serde_json::Map::new(),
+            Some(_) => {
+                return Err(llm_error(
+                    path,
+                    &field("capabilities"),
+                    "`capabilities` must be a mapping",
+                ))
+            }
+        };
+        for (key, target) in shorthand {
+            if let Some(value) = object.remove(key) {
+                capabilities.insert(
+                    target.to_string(),
+                    JsonValue::String(capability_state(&value, &field(key), path)?),
+                );
+            }
+        }
+        let preset = Capabilities::default();
+        let known = [
+            ("text_input", preset.text_input),
+            ("text_output", preset.text_output),
+            ("image_input", preset.image_input),
+            ("image_output", preset.image_output),
+            ("audio_input", preset.audio_input),
+            ("audio_output", preset.audio_output),
+            ("video_input", preset.video_input),
+            ("file_input", preset.file_input),
+            ("tool_calling", preset.tool_calling),
+            ("structured_output", preset.structured_output),
+            ("embeddings", preset.embeddings),
+            ("rerank", preset.rerank),
+            ("reasoning", preset.reasoning),
+            ("streaming", preset.streaming),
+        ];
+        for &(name, state) in &known {
+            capabilities
+                .entry(name.to_string())
+                .or_insert_with(|| JsonValue::String(state.as_str().to_string()));
+        }
+        let names = capabilities.keys().cloned().collect::<Vec<_>>();
+        for name in names {
+            if !known.iter().any(|(known, _)| *known == name.as_str()) {
+                return Err(llm_error(
+                    path,
+                    &field(&format!("capabilities.{name}")),
+                    "unrecognized capability",
+                ));
+            }
+            // `entry().or_insert_with` above only fills absent values; a present value still
+            // needs to be validated and normalized from a bool.
+            let value = capabilities
+                .get(&name)
+                .cloned()
+                .expect("the key came from the same map");
+            let normalized =
+                capability_state(&value, &field(&format!("capabilities.{name}")), path)?;
+            capabilities.insert(name, JsonValue::String(normalized));
+        }
+        object.insert("capabilities".into(), JsonValue::Object(capabilities));
+    }
+
+    if let Some(pricing) = object.remove("pricing") {
+        let pricing = match pricing {
+            JsonValue::Object(map) => map,
+            _ => {
+                return Err(llm_error(
+                    path,
+                    &field("pricing"),
+                    "`pricing` must be a mapping",
+                ))
+            }
+        };
+        let mut normalized = serde_json::Map::new();
+        for (key, value) in pricing {
+            match key.as_str() {
+                "input_per_million" | "output_per_million" | "cached_input_per_million" => {
+                    if !value.is_number() {
+                        return Err(llm_error(
+                            path,
+                            &field(&format!("pricing.{key}")),
+                            "a price must be a number of USD per million tokens",
+                        ));
+                    }
+                    normalized.insert(key, value);
+                }
+                other => {
+                    return Err(llm_error(
+                        path,
+                        &field(&format!("pricing.{other}")),
+                        "unrecognized price; use input_per_million, output_per_million or cached_input_per_million",
+                    ))
+                }
+            }
+        }
+        normalized
+            .entry("input_per_million".to_string())
+            .or_insert_with(|| JsonValue::from(0.0));
+        normalized
+            .entry("output_per_million".to_string())
+            .or_insert_with(|| JsonValue::from(0.0));
+        object.insert("pricing".into(), JsonValue::Object(normalized));
+    }
+
+    for key in object.keys() {
+        if !MODEL_KEYS.contains(&key.as_str()) {
+            return Err(llm_error(
+                path,
+                &field(key),
+                format!(
+                    "unrecognized model key `{key}`; recognized keys: {}",
+                    MODEL_KEYS.join(", ")
+                ),
+            ));
+        }
+    }
+    Ok(Some(JsonValue::Object(object)))
+}
+
+fn normalize_models(
+    value: JsonValue,
+    defaults: &serde_json::Map<String, JsonValue>,
+    default_provider: Option<&str>,
+    provider_ids: &[String],
+    path: &Path,
+) -> Result<Vec<JsonValue>, ConfigError> {
+    let mut entries: Vec<(String, JsonValue)> = Vec::new();
+    match value {
+        JsonValue::Null => {}
+        JsonValue::Object(map) => {
+            for (id, entry) in map {
+                entries.push((id, entry));
+            }
+        }
+        JsonValue::Array(items) => {
+            for item in items {
+                let object = item.as_object().ok_or_else(|| {
+                    llm_error(path, "models", "each model must be a mapping")
+                })?;
+                let id = json_string(object, "id")
+                    .map_err(|message| llm_error(path, "models", message))?
+                    .ok_or_else(|| {
+                        llm_error(path, "models", "a model in list form needs an `id`")
+                    })?;
+                entries.push((id, item));
+            }
+        }
+        _ => {
+            return Err(llm_error(
+                path,
+                "models",
+                "`models` must be a mapping of id -> model, or a list",
+            ))
+        }
+    }
+
+    let mut models = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (id, entry) in entries {
+        if id.trim().is_empty() {
+            return Err(llm_error(path, "models", "a model id must not be empty"));
+        }
+        if !seen.insert(id.clone()) {
+            return Err(llm_error(
+                path,
+                &format!("models.{id}"),
+                "the model id appears more than once",
+            ));
+        }
+        if let Some(model) =
+            normalize_model(id, entry, defaults, default_provider, provider_ids, path)?
+        {
+            models.push(model);
+        }
+    }
+    Ok(models)
+}
+
+const BUDGET_KEYS: &[&str] = &[
+    "max_input_tokens",
+    "max_output_tokens",
+    "max_total_tokens",
+    "max_cost_micros",
+    "max_cost_usd",
+    "max_steps",
+    "max_tool_calls",
+    "max_wall_clock_secs",
+];
+
+fn normalize_budget(value: JsonValue, path: &Path) -> Result<JsonValue, ConfigError> {
+    let budget = value
+        .as_object()
+        .ok_or_else(|| llm_error(path, "budgets", "`budgets` must be a mapping"))?;
+    let mut normalized = serde_json::Map::new();
+    for (key, value) in budget {
+        if !BUDGET_KEYS.contains(&key.as_str()) {
+            return Err(llm_error(
+                path,
+                &format!("budgets.{key}"),
+                format!(
+                    "unrecognized budget `{key}`; recognized budgets: {}",
+                    BUDGET_KEYS.join(", ")
+                ),
+            ));
+        }
+        if key == "max_cost_usd" {
+            let usd = value.as_f64().ok_or_else(|| {
+                llm_error(
+                    path,
+                    "budgets.max_cost_usd",
+                    "the cost budget must be a number of USD",
+                )
+            })?;
+            if !usd.is_finite() || usd < 0.0 {
+                return Err(llm_error(
+                    path,
+                    "budgets.max_cost_usd",
+                    "the cost budget must be a non-negative number",
+                ));
+            }
+            if budget.contains_key("max_cost_micros") {
+                return Err(llm_error(
+                    path,
+                    "budgets",
+                    "set `max_cost_usd` or `max_cost_micros`, not both",
+                ));
+            }
+            normalized.insert(
+                "max_cost_micros".into(),
+                JsonValue::from((usd * 1_000_000.0).round() as u64),
+            );
+            continue;
+        }
+        let number = value.as_u64().ok_or_else(|| {
+            llm_error(
+                path,
+                &format!("budgets.{key}"),
+                "a token, step, call or wall-clock budget must be a non-negative integer",
+            )
+        })?;
+        normalized.insert(key.clone(), JsonValue::from(number));
+    }
+    Ok(JsonValue::Object(normalized))
+}
+
+const LLM_SECTIONS: &[&str] = &[
+    "agent",
+    "auxiliary",
+    "memory",
+    "tools",
+    "delegation",
+    "orchestrator",
+    "provider_profiles",
+];
+
+fn normalize_llm_layer(
+    layer: &mut JsonValue,
+    path: &Path,
+    require_env_keys: bool,
+) -> Result<(), ConfigError> {
+    let object = layer
+        .as_object_mut()
+        .ok_or_else(|| llm_error(path, "root", "the selected profile must be a mapping"))?;
+
+    const ALLOWED: &[&str] = &[
+        "default_model",
+        "default_provider",
+        "provider_defaults",
+        "model_defaults",
+        "providers",
+        "models",
+        "budgets",
+        "embeddings",
+        "vision",
+        "image_generation",
+        "agent",
+        "auxiliary",
+        "memory",
+        "tools",
+        "delegation",
+        "orchestrator",
+        "provider_profiles",
+    ];
+    for key in object.keys() {
+        if !ALLOWED.contains(&key.as_str()) {
+            return Err(llm_error(
+                path,
+                key,
+                format!(
+                    "unrecognized LLM section `{key}`; recognized sections: {}",
+                    ALLOWED.join(", ")
+                ),
+            ));
+        }
+    }
+
+    let default_provider = match object.remove("default_provider") {
+        None | Some(JsonValue::Null) => None,
+        Some(JsonValue::String(value)) if !value.trim().is_empty() => Some(value),
+        Some(_) => {
+            return Err(llm_error(
+                path,
+                "default_provider",
+                "`default_provider` must be a provider id",
+            ))
+        }
+    };
+    let provider_defaults = match object.remove("provider_defaults") {
+        None | Some(JsonValue::Null) => serde_json::Map::new(),
+        Some(JsonValue::Object(map)) => map,
+        Some(_) => {
+            return Err(llm_error(
+                path,
+                "provider_defaults",
+                "`provider_defaults` must be a mapping",
+            ))
+        }
+    };
+    let model_defaults = match object.remove("model_defaults") {
+        None | Some(JsonValue::Null) => serde_json::Map::new(),
+        Some(JsonValue::Object(map)) => map,
+        Some(_) => {
+            return Err(llm_error(
+                path,
+                "model_defaults",
+                "`model_defaults` must be a mapping",
+            ))
+        }
+    };
+
+    let providers = object
+        .remove("providers")
+        .unwrap_or_else(|| JsonValue::Array(Vec::new()));
+    let (providers, extra_keys) =
+        normalize_providers(providers, &provider_defaults, path, require_env_keys)?;
+    let provider_ids = providers
+        .iter()
+        .filter_map(|provider| {
+            provider
+                .get("id")
+                .and_then(JsonValue::as_str)
+                .map(str::to_string)
+        })
+        .collect::<Vec<_>>();
+    object.insert("providers".into(), JsonValue::Array(providers));
+
+    let models = object
+        .remove("models")
+        .unwrap_or_else(|| JsonValue::Array(Vec::new()));
+    let models = normalize_models(
+        models,
+        &model_defaults,
+        default_provider.as_deref(),
+        &provider_ids,
+        path,
+    )?;
+
+    if !object.contains_key("default_model") && !models.is_empty() {
+        let candidate = models
+            .iter()
+            .find(|model| {
+                model
+                    .get("tags")
+                    .and_then(JsonValue::as_array)
+                    .is_some_and(|tags| tags.iter().any(|tag| tag == "chat"))
+            })
+            .or_else(|| models.first())
+            .and_then(|model| model.get("id"))
+            .and_then(JsonValue::as_str)
+            .map(str::to_string);
+        if let Some(candidate) = candidate {
+            object.insert("default_model".into(), JsonValue::String(candidate));
+        }
+    }
+    object.insert("models".into(), JsonValue::Array(models));
+
+    if let Some(budgets) = object.remove("budgets") {
+        let budgets = normalize_budget(budgets, path)?;
+        let agent = nested_object(object, "agent", path)?;
+        let existing = agent
+            .remove("budget")
+            .unwrap_or_else(|| JsonValue::Object(serde_json::Map::new()));
+        agent.insert("budget".into(), deep_merge_json(existing, budgets));
+    }
+
+    if let Some(embeddings) = object.remove("embeddings") {
+        let embeddings = embeddings.as_object().ok_or_else(|| {
+            llm_error(path, "embeddings", "`embeddings` must be a mapping")
+        })?;
+        let memory = nested_object(object, "memory", path)?;
+        for (key, target) in [
+            ("provider", "embedding_provider"),
+            ("model", "embedding_model"),
+            ("base_url", "embedding_base_url"),
+            ("dimensions", "vector_dim"),
+            ("timeout_ms", "embedding_timeout_ms"),
+            ("local", "local_embedder"),
+            ("enabled", "local_embedder"),
+        ] {
+            if let Some(value) = embeddings.get(key) {
+                match key {
+                    "enabled" if value == &JsonValue::Bool(false) => {
+                        memory.insert("embedding_provider".into(), JsonValue::Null);
+                        memory.insert("embedding_model".into(), JsonValue::Null);
+                        memory.insert("local_embedder".into(), JsonValue::Bool(true));
+                    }
+                    "enabled" if value == &JsonValue::Bool(true) => {}
+                    "enabled" => {
+                        return Err(llm_error(
+                            path,
+                            "embeddings.enabled",
+                            "`enabled` must be true or false",
+                        ))
+                    }
+                    _ => {
+                        memory.insert(target.into(), value.clone());
+                    }
+                }
+            }
+        }
+        for key in embeddings.keys() {
+            if ![
+                "provider",
+                "model",
+                "base_url",
+                "dimensions",
+                "timeout_ms",
+                "local",
+                "enabled",
+            ]
+            .contains(&key.as_str())
+            {
+                return Err(llm_error(
+                    path,
+                    &format!("embeddings.{key}"),
+                    "unrecognized embedding key; use provider, model, base_url, dimensions, \
+                     timeout_ms, local or enabled",
+                ));
+            }
+        }
+    }
+
+    for (section, target, enabled_target, label) in [
+        ("vision", "vision_model", "vision", "vision"),
+        (
+            "image_generation",
+            "image_model",
+            "image_generation",
+            "image_generation",
+        ),
+    ] {
+        let Some(value) = object.remove(section) else {
+            continue;
+        };
+        let value = value.as_object().ok_or_else(|| {
+            llm_error(path, section, format!("`{section}` must be a mapping"))
+        })?;
+        let tools = nested_object(object, "tools", path)?;
+        if let Some(enabled) = value.get("enabled") {
+            let enabled = enabled.as_bool().ok_or_else(|| {
+                llm_error(
+                    path,
+                    &format!("{section}.enabled"),
+                    "`enabled` must be true or false",
+                )
+            })?;
+            tools.insert(enabled_target.into(), JsonValue::Bool(enabled));
+        }
+        if let Some(model) = value.get("model") {
+            if !model.is_string() {
+                return Err(llm_error(
+                    path,
+                    &format!("{section}.model"),
+                    "`model` must be the id of a model defined in this file",
+                ));
+            }
+            tools.insert(target.into(), model.clone());
+            tools
+                .entry(enabled_target.to_string())
+                .or_insert(JsonValue::Bool(true));
+        }
+        for key in value.keys() {
+            if !["enabled", "model"].contains(&key.as_str()) {
+                return Err(llm_error(
+                    path,
+                    &format!("{label}.{key}"),
+                    "unrecognized key; use enabled or model",
+                ));
+            }
+        }
+    }
+
+    if !extra_keys.is_empty() {
+        let auxiliary = nested_object(object, "auxiliary", path)?;
+        let credentials = nested_object(auxiliary, "credentials", path)?;
+        let extras = nested_object(credentials, "extra_keys", path)?;
+        for (provider, keys) in extra_keys {
+            match extras.get_mut(&provider) {
+                Some(JsonValue::Array(existing)) => {
+                    existing.extend(keys.into_iter().map(JsonValue::String));
+                }
+                Some(_) => {
+                    return Err(llm_error(
+                        path,
+                        &format!("auxiliary.credentials.extra_keys.{provider}"),
+                        "the credential pool entry must be a list of environment references",
+                    ))
+                }
+                None => {
+                    extras.insert(
+                        provider,
+                        JsonValue::Array(keys.into_iter().map(JsonValue::String).collect()),
+                    );
+                }
+            }
+        }
+    }
+
+    for section in LLM_SECTIONS {
+        if let Some(value) = object.get(*section) {
+            if !value.is_object() {
+                return Err(llm_error(
+                    path,
+                    section,
+                    format!("`{section}` must be a mapping"),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// `.env` loading
+// ---------------------------------------------------------------------------
+
+/// Load `.env` files into the process environment without overriding existing variables.
+///
+/// `PHOENIX_ENV_FILE` selects one explicit file. Otherwise `./.env` and then the Phoenix home
+/// `.env` (`%APPDATA%\phoenix\.env`, `$XDG_CONFIG_HOME/phoenix/.env` or
+/// `~/.config/phoenix/.env`) are tried. A variable already present in the environment always
+/// wins, so `OPENROUTER_API_KEY=... phoenix serve` beats a stale file.
+///
+/// Returns the files that were read. Missing files are not an error: `.env` is optional.
+pub fn load_dotenv() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(explicit) = std::env::var_os("PHOENIX_ENV_FILE") {
+        candidates.push(PathBuf::from(explicit));
+    } else {
+        candidates.push(PathBuf::from(".env"));
+        if let Some(home) = phoenix_home_dir() {
+            candidates.push(home.join(".env"));
+        }
+    }
+
+    let mut loaded = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for path in candidates {
+        if !path.is_file() {
+            continue;
+        }
+        let identity = path.canonicalize().unwrap_or_else(|_| path.clone());
+        if !seen.insert(identity) {
+            continue;
+        }
+        let contents = match std::fs::read_to_string(&path) {
+            Ok(contents) => contents,
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "cannot read .env file");
+                continue;
+            }
+        };
+        let mut applied = 0usize;
+        for (key, value) in parse_dotenv(&contents) {
+            if std::env::var_os(&key).is_some() {
+                continue;
+            }
+            std::env::set_var(&key, &value);
+            applied += 1;
+        }
+        tracing::debug!(path = %path.display(), applied, "loaded .env file");
+        loaded.push(path);
+    }
+    loaded
+}
+
+fn phoenix_home_dir() -> Option<PathBuf> {
+    std::env::var_os("PHOENIX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("APPDATA").map(|appdata| PathBuf::from(appdata).join("phoenix"))
+        })
+        .or_else(|| {
+            std::env::var_os("XDG_CONFIG_HOME")
+                .map(|xdg| PathBuf::from(xdg).join("phoenix"))
+        })
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| {
+                PathBuf::from(home)
+                    .join(".config")
+                    .join("phoenix")
+            })
+        })
+}
+
+fn parse_dotenv(contents: &str) -> Vec<(String, String)> {
+    let mut values = Vec::new();
+    for raw_line in contents.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").map(str::trim_start).unwrap_or(line);
+        let Some((key, raw_value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if !is_env_key(key) {
+            continue;
+        }
+        let raw_value = raw_value.trim();
+        let value = if let Some(inner) = raw_value
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+        {
+            unescape_double_quoted(inner)
+        } else if let Some(inner) = raw_value
+            .strip_prefix('\'')
+            .and_then(|rest| rest.strip_suffix('\''))
+        {
+            inner.to_string()
+        } else {
+            raw_value
+                .split_once(" #")
+                .map(|(value, _)| value.trim_end())
+                .unwrap_or(raw_value)
+                .to_string()
+        };
+        values.push((key.to_string(), value));
+    }
+    values
+}
+
+fn is_env_key(key: &str) -> bool {
+    let mut chars = key.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
+        _ => return false,
+    }
+    chars.all(|character| character.is_ascii_alphanumeric() || character == '_')
+}
+
+fn unescape_double_quoted(value: &str) -> String {
+    let mut output = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(character) = chars.next() {
+        if character != '\\' {
+            output.push(character);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => output.push('\n'),
+            Some('r') => output.push('\r'),
+            Some('t') => output.push('\t'),
+            Some('\\') => output.push('\\'),
+            Some('"') => output.push('"'),
+            Some(other) => {
+                output.push('\\');
+                output.push(other);
+            }
+            None => output.push('\\'),
+        }
+    }
+    output
 }
 
 /// Parse one override value the way Codex's `-c` does: as a TOML literal, falling back to a
@@ -5247,5 +6797,235 @@ read_only = true
         let config = Config::load_with_options(options).unwrap();
         assert!(config.providers.is_empty());
         assert!(config.default_model.is_none());
+    }
+
+    // Each test uses its own variable: tests run in parallel and environment variables are
+    // process-wide.
+    const LLM_TEST_KEY: &str = "PHOENIX_TEST_LLM_API_KEY_7C1F";
+    const LLM_FLAT_TEST_KEY: &str = "PHOENIX_TEST_LLM_FLAT_KEY_3A9D";
+
+    fn write_llm_case(dir: &tempfile::TempDir, llm: &str) -> (PathBuf, String) {
+        std::fs::write(dir.path().join("llm.yaml"), llm).unwrap();
+        let path = dir.path().join("phoenix.toml");
+        let phoenix = "[llm]\nenabled = true\nfile = \"llm.yaml\"\nprofile = \"fast\"\n";
+        (path, phoenix.to_string())
+    }
+
+    #[test]
+    fn the_llm_file_selects_a_profile_and_normalizes_maps_and_shorthands() {
+        std::env::set_var(LLM_TEST_KEY, "test-secret");
+        let dir = tempfile::tempdir().unwrap();
+        let (path, phoenix) = write_llm_case(
+            &dir,
+            r#"
+version: 1
+profile: default
+defaults:
+  default_provider: openrouter
+  providers:
+    openrouter:
+      preset: openrouter
+      api_key_env: PHOENIX_TEST_LLM_API_KEY_7C1F
+  budgets:
+    max_cost_usd: 1.5
+    max_steps: 20
+  model_defaults:
+    context_window: 64000
+    tags: [chat]
+profiles:
+  default:
+    default_model: chat
+    models:
+      chat:
+        model: openai/gpt-4o-mini
+        max_output_tokens: 1024
+  fast:
+    models:
+      chat:
+        model: openai/gpt-4o-mini
+        max_output_tokens: 256
+        aliases: quick
+        vision: true
+        pricing:
+          input_per_million: 0.15
+    vision:
+      model: chat
+"#,
+        );
+        let config =
+            Config::from_toml_layers(&path, &phoenix, &ConfigLoadOptions::default()).unwrap();
+
+        assert!(config.llm.enabled);
+        assert_eq!(config.llm.profile.as_deref(), Some("fast"));
+        assert_eq!(config.default_model.as_deref(), Some("chat"));
+
+        assert_eq!(config.providers.len(), 1);
+        let provider = &config.providers[0];
+        assert_eq!(provider.id, "openrouter");
+        assert_eq!(provider.base_url, "https://openrouter.ai/api");
+        assert_eq!(provider.kind, ProviderKind::OpenAiCompatible);
+        assert_eq!(provider.api_key.expose(), "test-secret");
+
+        let model = config
+            .models
+            .iter()
+            .find(|model| model.id == "chat")
+            .expect("the selected profile's model");
+        assert_eq!(model.provider, "openrouter");
+        assert_eq!(model.model, "openai/gpt-4o-mini");
+        assert_eq!(model.max_output_tokens, Some(256));
+        assert_eq!(model.context_window, Some(64000));
+        assert_eq!(model.aliases, vec!["quick"]);
+        assert_eq!(model.tags, vec!["chat"]);
+        let capabilities = model.capabilities.as_ref().expect("shorthand capabilities");
+        assert!(capabilities.image_input.is_supported());
+        assert!(capabilities.tool_calling.is_supported());
+        assert_eq!(model.pricing.input_per_million, 0.15);
+        // The profile only overrides the input price; the inherited output price survives.
+        assert_eq!(model.pricing.output_per_million, 0.60);
+
+        assert!(config.tools.vision);
+        assert_eq!(config.tools.vision_model.as_deref(), Some("chat"));
+        assert_eq!(config.agent.budget.max_cost_micros, Some(1_500_000));
+        assert_eq!(config.agent.budget.max_steps, Some(20));
+
+        std::env::remove_var(LLM_TEST_KEY);
+    }
+
+    #[test]
+    fn a_flat_llm_file_accepts_a_model_name_shorthand() {
+        std::env::set_var(LLM_FLAT_TEST_KEY, "test-secret");
+        let dir = tempfile::tempdir().unwrap();
+        let (path, phoenix) = write_llm_case(
+            &dir,
+            r#"
+default_provider: openai
+providers:
+  openai:
+    preset: openai
+    api_key_env: PHOENIX_TEST_LLM_FLAT_KEY_3A9D
+models:
+  mini: gpt-4o-mini
+"#,
+        );
+        let mut options = ConfigLoadOptions::default();
+        // The helper writes a `profile = "fast"` line; a flat document has no profiles.
+        let phoenix = phoenix.replace("profile = \"fast\"\n", "");
+        options.profile = None;
+        let config = Config::from_toml_layers(&path, &phoenix, &options).unwrap();
+        assert_eq!(config.providers[0].base_url, "https://api.openai.com");
+        assert_eq!(config.models[0].id, "mini");
+        assert_eq!(config.models[0].provider, "openai");
+        assert_eq!(config.models[0].model, "gpt-4o-mini");
+        assert_eq!(config.default_model.as_deref(), Some("mini"));
+        std::env::remove_var(LLM_FLAT_TEST_KEY);
+    }
+
+    #[test]
+    fn inline_provider_keys_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, phoenix) = write_llm_case(
+            &dir,
+            r#"
+providers:
+  openai:
+    preset: openai
+    api_key: sk-literal-secret
+models:
+  mini:
+    model: gpt-4o-mini
+"#,
+        );
+        let error =
+            Config::from_toml_layers(&path, &phoenix, &ConfigLoadOptions::default()).unwrap_err();
+        let ConfigError::Validation(errors) = error else {
+            panic!("expected a validation error");
+        };
+        assert!(
+            errors[0].path.contains("providers.openai.api_key"),
+            "{:?}",
+            errors
+        );
+        assert!(errors[0].message.contains(".env"));
+    }
+
+    #[test]
+    fn a_missing_provider_secret_names_the_environment_variable() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, phoenix) = write_llm_case(
+            &dir,
+            r#"
+providers:
+  openrouter:
+    preset: openrouter
+    api_key_env: PHOENIX_TEST_LLM_DEFINITELY_MISSING_4B2A
+models:
+  chat:
+    provider: openrouter
+    model: openai/gpt-4o-mini
+"#,
+        );
+        std::env::remove_var("PHOENIX_TEST_LLM_DEFINITELY_MISSING_4B2A");
+        let error =
+            Config::from_toml_layers(&path, &phoenix, &ConfigLoadOptions::default()).unwrap_err();
+        let ConfigError::Validation(errors) = error else {
+            panic!("expected a validation error");
+        };
+        assert!(
+            errors[0]
+                .message
+                .contains("PHOENIX_TEST_LLM_DEFINITELY_MISSING_4B2A"),
+            "{:?}",
+            errors
+        );
+    }
+
+    #[test]
+    fn dotenv_parsing_handles_quotes_comments_and_exports() {
+        let values = parse_dotenv(
+            "# a comment\n\
+             OPENROUTER_API_KEY=sk-plain # trailing comment\n\
+             export ANTHROPIC_API_KEY=\"line\\nvalue\"\n\
+             GEMINI_API_KEY='single quoted'\n\
+             not a variable\n",
+        );
+        assert_eq!(
+            values,
+            vec![
+                ("OPENROUTER_API_KEY".to_string(), "sk-plain".to_string()),
+                (
+                    "ANTHROPIC_API_KEY".to_string(),
+                    "line\nvalue".to_string()
+                ),
+                ("GEMINI_API_KEY".to_string(), "single quoted".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn load_dotenv_does_not_override_the_process_environment() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".env");
+        std::fs::write(
+            &path,
+            "PHOENIX_TEST_DOTENV_KEEP=from-file\nPHOENIX_TEST_DOTENV_NEW=\"from file\"\n",
+        )
+        .unwrap();
+        std::env::set_var("PHOENIX_TEST_DOTENV_KEEP", "from-shell");
+        std::env::remove_var("PHOENIX_TEST_DOTENV_NEW");
+        std::env::set_var("PHOENIX_ENV_FILE", &path);
+        let loaded = load_dotenv();
+        std::env::remove_var("PHOENIX_ENV_FILE");
+        assert_eq!(loaded, vec![path]);
+        assert_eq!(
+            std::env::var("PHOENIX_TEST_DOTENV_KEEP").as_deref(),
+            Ok("from-shell")
+        );
+        assert_eq!(
+            std::env::var("PHOENIX_TEST_DOTENV_NEW").as_deref(),
+            Ok("from file")
+        );
+        std::env::remove_var("PHOENIX_TEST_DOTENV_KEEP");
+        std::env::remove_var("PHOENIX_TEST_DOTENV_NEW");
     }
 }

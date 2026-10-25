@@ -3,6 +3,21 @@ default_model = "default-chat"
 [server]
 bind = "127.0.0.1"
 port = 8181
+
+# The separate LLM configuration file. It owns providers, models, routing, auxiliary
+# slots and model budgets, leaving this file about the host. The recommended setup is
+# `llm.yaml` (copy `llm.example.yaml`) plus credentials in `.env`; the file is authoritative
+# for every section it defines. `PHOENIX_LLM_PROFILE` switches profiles without editing.
+#
+# The legacy `[[providers]]` / `[[models]]` tables at the bottom still work when this is
+# disabled. Enabling the file and keeping both is allowed but confusing: the file wins.
+[llm]
+enabled = false
+file = "llm.yaml"
+# profile = "default"
+# Refuse inline secrets; providers must use `api_key_env` and the value comes from `.env`.
+require_env_keys = true
+
 # Optional API auth. Set to "env:PHOENIX_API_TOKEN" for non-browser clients.
 # api_token = "env:PHOENIX_API_TOKEN"
 # Use a random high-entropy token (32+ random bytes); do not commit literal secrets.

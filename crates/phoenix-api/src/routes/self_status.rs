@@ -5,15 +5,14 @@
 //! scattered across JSON sidecars (`skill_usage`, curator state) and its
 //! review fork keeps no verdict history. Phoenix composes the picture from
 //! the durable stores: the turn scorecards' rolling efficacy, the learning
-//! flags, the staged memory proposals awaiting an operator, the delegation
-//! backend picture, and the active goal loops.
+//! flags, the staged memory proposals awaiting an operator, and the active
+//! goal loops.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use phoenix_agent::delegation;
 use phoenix_storage::ScorecardRepository;
 use serde::Deserialize;
 use serde_json::json;
@@ -80,11 +79,6 @@ async fn self_status(
     // The staged memory proposals awaiting an operator decision.
     let pending_proposals = state.memory.pending_proposals().await.unwrap_or_default();
 
-    // The delegation picture: which backend children route through.
-    let switch = state.agent.delegation_switch();
-    let configured = switch.current();
-    let active = delegation::global_registry().backend_info(&configured);
-
     // The learning posture.
     let learning = &state.config.learning;
 
@@ -103,13 +97,6 @@ async fn self_status(
             "scorecards_enabled": learning.scorecards_enabled,
             "curator_enabled": learning.curator_enabled,
             "staged_memory_proposals": pending_proposals.len(),
-        },
-        "delegation": {
-            "configured": configured,
-            "available": active.available,
-            "blocked_reason": if active.available { serde_json::Value::Null } else {
-                serde_json::Value::String(active.reason)
-            },
         },
     }))
     .into_response()

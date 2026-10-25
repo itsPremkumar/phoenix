@@ -17,6 +17,7 @@ phoenix-hooks.workspace = true
 phoenix-trust.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_yaml = "0.9"
 thiserror.workspace = true
 toml.workspace = true
 tracing.workspace = true

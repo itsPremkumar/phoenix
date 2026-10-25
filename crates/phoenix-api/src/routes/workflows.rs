@@ -842,15 +842,13 @@ async fn bind_project(
     if project_id.is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the project id is required");
     }
-    if state
-        .workflows()
-        .get_project(project_id)
-        .await
-        .ok()
-        .flatten()
-        .is_none()
-    {
-        return api_error(StatusCode::NOT_FOUND, "project not found");
+    // The project registry is backend-neutral and optional: when one is
+    // configured the link is validated against it, and without one the run
+    // still records the project id the caller asked for.
+    if let Some(projects) = state.project_repository.as_ref() {
+        if projects.get_project(project_id).await.ok().flatten().is_none() {
+            return api_error(StatusCode::NOT_FOUND, "project not found");
+        }
     }
     let _ = state
         .workflows()

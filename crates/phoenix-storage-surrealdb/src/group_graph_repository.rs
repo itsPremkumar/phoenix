@@ -247,7 +247,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         if let Some(policy) = policy { row.policy = policy.to_owned(); }
         if let Some(state) = state { row.state = state.to_owned(); }
         row.updated_at = Some(chrono::Utc::now().to_rfc3339());
-        self.save_group(&row).await?;
+        self.save_group(&row.into_row()).await?;
         Ok(true)
     }
 
@@ -255,7 +255,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         let Some(mut row) = self.group_by_id(id).await? else { return Ok(false) };
         row.project_id = project_id.map(str::to_owned);
         row.updated_at = Some(chrono::Utc::now().to_rfc3339());
-        self.save_group(&row).await?;
+        self.save_group(&row.into_row()).await?;
         Ok(true)
     }
 
@@ -268,7 +268,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         let Some(mut row) = self.group_by_id(id).await? else { return Ok(false) };
         row.parent_id = parent_id.map(str::to_owned);
         row.updated_at = Some(chrono::Utc::now().to_rfc3339());
-        self.save_group(&row).await?;
+        self.save_group(&row.into_row()).await?;
         Ok(true)
     }
 

@@ -12,6 +12,7 @@ phoenix.toml
 *.sqlite
 *.sqlite3
 .env
+phoenix.surrealdb/
 
 # Logs and editor noise
 *.log

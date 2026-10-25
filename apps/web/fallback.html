@@ -47,17 +47,22 @@
     </style>
   </head>
   <body>
-    <h1>The Phoenix browser application is not built</h1>
+    <h1>The Phoenix operator UI is not running</h1>
     <p class="muted">
-      The API is running, but the browser interface has not been compiled. Build it once:
+      The main UI is the Next.js/TypeScript application in <code>apps/frontend</code>.
+      Start it on port 3000:
+    </p>
+    <pre>cd apps/frontend
+npm install
+$env:PHOENIX_API_URL = "http://127.0.0.1:8181"
+npm run dev</pre>
+    <p class="muted">
+      Then open <a href="http://127.0.0.1:3000">http://127.0.0.1:3000</a>. This page is the
+      lightweight built-in console; to use it instead, build <code>apps/web</code> once:
     </p>
     <pre>cd apps/web
 npm install
 npm run build</pre>
-    <p class="muted">
-      The server serves <code>apps/web/dist</code> at run time, so a rebuild takes effect
-      immediately — the server does not need to be rebuilt.
-    </p>
     <p>
       The API is still available at <code>/api/health</code>, and the headless interface
       works through <code>phoenix exec</code>.

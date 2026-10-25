@@ -103,6 +103,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = cli::Cli::parse();
     init_tracing(&cli);
+    // Credentials live in `.env`, never in a tracked configuration file. Loading here (and
+    // not inside `Config::load`) keeps library and test behaviour deterministic while every
+    // CLI path gets the same environment.
+    let env_files = phoenix_config::load_dotenv();
+    if !env_files.is_empty() {
+        tracing::debug!(files = ?env_files, "loaded environment files");
+    }
 
     match cli.command {
         None | Some(cli::Command::Serve(_)) => {
