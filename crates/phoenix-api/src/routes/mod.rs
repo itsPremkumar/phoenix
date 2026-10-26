@@ -35,6 +35,7 @@ pub mod evolution_adaptive;
 pub mod experience;
 pub mod experts;
 pub mod goal_integrity;
+pub mod graph;
 pub mod groups;
 pub mod groups_nested;
 pub mod harness;

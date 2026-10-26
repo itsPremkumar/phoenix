@@ -192,6 +192,17 @@ The surfaces are `phoenix learn`, `phoenix jobs`, `phoenix acp`, `phoenix models
 
 The external plugins live in the plugin directory (`$PHOENIX_PLUGIN_DIR`, or `phoenix/plugins` under the Phoenix home). Each is a directory with a `plugin.toml` and a command that speaks the host protocol over stdio.
 
+## The graph-engineering layer
+
+Phoenix carries a graph-engineering subsystem — knowledge-graph construction, maintenance and GraphRAG retrieval — implemented in Rust on SurrealDB. The full design brief and the survey of the systems it draws from are in [`GRAPH_ENGINEERING.md`](GRAPH_ENGINEERING.md); the implementation is [`crates/phoenix-graphrag/`](crates/phoenix-graphrag/) with its storage half in [`crates/phoenix-storage-surrealdb/src/graph_repository.rs`](crates/phoenix-storage-surrealdb/src/graph_repository.rs). The HTTP surface is `/api/graph/*` (ingest, query, analyze, stats, entities, communities), and the engine is opt-in via `[graph] enabled = true`.
+
+What has landed:
+
+- **The full construction pipeline.** Chunking with overlap, entity/relation/claim extraction (an offline heuristic extractor by default, an LLM extractor through the `GraphLlm` trait when a model is configured, with a gleaning pass), LightRAG-style merge-upsert (descriptions, source chunks and weights accumulate; the graph is never rebuilt), and episode provenance (`graph_mentions` edges from every chunk to the entities it yielded).
+- **Bi-temporal facts.** Every relation carries domain validity (`valid_at`/`invalid_at`) and system validity (`created_at`/`expired_at`). A contradiction expires the prior edge instead of deleting it, so an entity's timeline stays queryable.
+- **Analysis.** Global PageRank, degree counts, and hierarchical Leiden-style communities with per-community reports (structural by default, LLM-narrated when configured).
+- **Four retrieval modes.** `local` (hybrid entity seeds → graph walk → source chunks), `global` (community map-reduce), `drift` (community seeds expanded by a local walk) and `ppr` (HippoRAG-2-style Personalized PageRank). Hybrid candidate generation — BM25 fused with an HNSW vector search by `search::rrf` — runs inside SurrealDB, and every query writes an audit trace.
+
 ## The Letta Code layer
 
 Phoenix carries a Rust-native port of the ideas behind [Letta Code](https://github.com/letta-ai/letta-code) (Apache-2.0, Letta Inc.) — the memory-first coding agent from the creators of MemGPT and sleep-time compute. The reference checkout is in `letta-reference/`; the implementation is in [`crates/phoenix-letta/`](crates/phoenix-letta/), and the full write-up is [`docs/LETTA_CODE_LAYER.md`](docs/LETTA_CODE_LAYER.md). Everything it stores lives in **SurrealDB**, Phoenix's primary engine.

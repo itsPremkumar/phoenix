@@ -60,6 +60,7 @@ tower-http.workspace = true
 tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
+phoenix-graphrag.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true

@@ -1,0 +1,23 @@
+[package]
+name = "phoenix-graphrag"
+description = "Graph engineering: knowledge-graph construction, communities, temporal facts and GraphRAG retrieval on SurrealDB"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-core.workspace = true
+phoenix-models.workspace = true
+phoenix-storage-surrealdb.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+surrealdb.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

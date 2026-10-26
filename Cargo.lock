@@ -4776,6 +4776,7 @@ dependencies = [
  "phoenix-epistemic",
  "phoenix-evals",
  "phoenix-evolution",
+ "phoenix-graphrag",
  "phoenix-identity",
  "phoenix-learning",
  "phoenix-letta",
@@ -4941,6 +4942,7 @@ dependencies = [
  "phoenix-decisions",
  "phoenix-evolution",
  "phoenix-execpolicy",
+ "phoenix-graphrag",
  "phoenix-harness",
  "phoenix-hooks",
  "phoenix-identity",
@@ -5204,6 +5206,23 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "phoenix-graphrag"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-models",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "sha2",
+ "surrealdb",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

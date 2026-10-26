@@ -139,6 +139,39 @@ pub const LEARNING_DECISION_TABLE: &str = "learning_decision";
     /// The fact-invalidation audit sink written by the schema event (phase 2).
     pub const MEMORY_FACT_EVENT_TABLE: &str = "memory_fact_event";
 
+// ---------------------------------------------------------- the graph engine
+//
+// The Phoenix Graph Engine (see `GRAPH_ENGINEERING.md`) stores every stage of
+// graph engineering here: documents, text-unit chunks, entities, bi-temporal
+// relations, claims, communities and retrieval traces. Vectors live apart
+// from their records, in the derived `graph_*_vec` tables, per the schema's
+// standing rule.
+
+/// An ingested source document.
+pub const GRAPH_DOCUMENT_TABLE: &str = "graph_document";
+/// A text unit — the atomic chunk an extraction reads.
+pub const GRAPH_CHUNK_TABLE: &str = "graph_chunk";
+/// The derived vector table over chunk text.
+pub const GRAPH_CHUNK_VECTOR_TABLE: &str = "graph_chunk_vec";
+/// A knowledge-graph entity (node).
+pub const GRAPH_ENTITY_TABLE: &str = "graph_entity";
+/// The derived vector table over entity name + description.
+pub const GRAPH_ENTITY_VECTOR_TABLE: &str = "graph_entity_vec";
+/// A knowledge-graph relation (edge), a SurrealDB relation table.
+pub const GRAPH_RELATION_TABLE: &str = "graph_rel";
+/// The derived vector table over relation facts.
+pub const GRAPH_RELATION_VECTOR_TABLE: &str = "graph_rel_vec";
+/// A claim (GraphRAG covariate) attached to the graph.
+pub const GRAPH_CLAIM_TABLE: &str = "graph_claim";
+/// Episode provenance: which chunk mentions which entity.
+pub const GRAPH_MENTION_TABLE: &str = "graph_mentions";
+/// A Leiden community at one level of the hierarchy.
+pub const GRAPH_COMMUNITY_TABLE: &str = "graph_community";
+/// Community membership, a SurrealDB relation table.
+pub const GRAPH_MEMBER_TABLE: &str = "graph_member";
+/// The retrieval audit trail.
+pub const GRAPH_TRACE_TABLE: &str = "graph_query_trace";
+
 /// The analyzer used by the memory and session full-text indexes.
 ///
 /// `blank` and `class` tokenize on whitespace and on word classes, and `lowercase` and
@@ -3174,161 +3207,249 @@ pub const PROJECT_DOMAIN_SCHEMA: &[&str] = &[r#"
     DEFINE INDEX IF NOT EXISTS phoenix_project_trajectory_scope ON TABLE phoenix_project_trajectory COLUMNS owner_id, project_id, record_id UNIQUE;
 "#];
 
-/// Durable proactive agenda candidates, append-only decision history and
-/// idempotency receipts for event ingestion.
-const PROACTIVE_SCHEMA: &[&str] = &[r#"
-    DEFINE TABLE IF NOT EXISTS proactive_candidate SCHEMAFULL CHANGEFEED 30d;
-    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_candidate TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_candidate TYPE string;
-    DEFINE FIELD IF NOT EXISTS dedup_key ON TABLE proactive_candidate TYPE string;
-    DEFINE FIELD IF NOT EXISTS title ON TABLE proactive_candidate TYPE string ASSERT string::len($value) <= 240;
-    DEFINE FIELD IF NOT EXISTS summary ON TABLE proactive_candidate TYPE string ASSERT string::len($value) <= 4000;
-    DEFINE FIELD IF NOT EXISTS status ON TABLE proactive_candidate TYPE string ASSERT $value IN ['proposed','accepted','dismissed','snoozed','completed','expired'];
-    DEFINE FIELD IF NOT EXISTS confidence ON TABLE proactive_candidate TYPE float ASSERT $value >= 0.0 AND $value <= 1.0;
-    DEFINE FIELD IF NOT EXISTS urgency ON TABLE proactive_candidate TYPE float ASSERT $value >= 0.0 AND $value <= 1.0;
-    DEFINE FIELD IF NOT EXISTS impact ON TABLE proactive_candidate TYPE float ASSERT $value >= 0.0 AND $value <= 1.0;
-    DEFINE FIELD IF NOT EXISTS risk ON TABLE proactive_candidate TYPE float ASSERT $value >= 0.0 AND $value <= 1.0;
-    DEFINE FIELD IF NOT EXISTS evidence_json ON TABLE proactive_candidate TYPE string;
-    DEFINE FIELD IF NOT EXISTS priority ON TABLE proactive_candidate TYPE float;
-    DEFINE FIELD IF NOT EXISTS rationale ON TABLE proactive_candidate TYPE string;
-    DEFINE FIELD IF NOT EXISTS goal_id ON TABLE proactive_candidate TYPE option<string>;
-    DEFINE FIELD IF NOT EXISTS promoted_goal_id ON TABLE proactive_candidate TYPE option<string>;
-    DEFINE FIELD IF NOT EXISTS decision_reason ON TABLE proactive_candidate TYPE option<string>;
-    DEFINE FIELD IF NOT EXISTS source ON TABLE proactive_candidate TYPE string;
-    DEFINE FIELD IF NOT EXISTS source_event_id ON TABLE proactive_candidate TYPE string;
-    DEFINE FIELD IF NOT EXISTS created_at ON TABLE proactive_candidate TYPE datetime;
-    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE proactive_candidate TYPE datetime;
-    DEFINE FIELD IF NOT EXISTS last_seen_at ON TABLE proactive_candidate TYPE datetime;
-    DEFINE FIELD IF NOT EXISTS score_version ON TABLE proactive_candidate TYPE int;
-    DEFINE FIELD IF NOT EXISTS expires_at ON TABLE proactive_candidate TYPE datetime;
-    DEFINE FIELD IF NOT EXISTS snoozed_until ON TABLE proactive_candidate TYPE option<datetime>;
-    DEFINE FIELD IF NOT EXISTS suppress_until ON TABLE proactive_candidate TYPE option<datetime>;
-    DEFINE INDEX IF NOT EXISTS proactive_candidate_owner_dedup ON TABLE proactive_candidate COLUMNS owner_id, dedup_key UNIQUE;
-    DEFINE INDEX IF NOT EXISTS proactive_candidate_owner_status ON TABLE proactive_candidate COLUMNS owner_id, status, updated_at;
-    DEFINE INDEX IF NOT EXISTS proactive_candidate_owner_priority ON TABLE proactive_candidate COLUMNS owner_id, status, priority;
-    DEFINE INDEX IF NOT EXISTS proactive_candidate_owner_expiry ON TABLE proactive_candidate COLUMNS owner_id, status, expires_at;
-
-    DEFINE TABLE IF NOT EXISTS proactive_candidate_event SCHEMAFULL CHANGEFEED 30d;
-    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_candidate_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_candidate_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS candidate_id ON TABLE proactive_candidate_event TYPE record<proactive_candidate>;
-    DEFINE FIELD IF NOT EXISTS event_type ON TABLE proactive_candidate_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS from_status ON TABLE proactive_candidate_event TYPE option<string>;
-    DEFINE FIELD IF NOT EXISTS to_status ON TABLE proactive_candidate_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS detail ON TABLE proactive_candidate_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS details_json ON TABLE proactive_candidate_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS created_at ON TABLE proactive_candidate_event TYPE datetime;
-    DEFINE INDEX IF NOT EXISTS proactive_candidate_event_scope ON TABLE proactive_candidate_event COLUMNS owner_id, candidate_id, created_at;
-
-    DEFINE TABLE IF NOT EXISTS proactive_signal_receipt SCHEMAFULL;
-    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_signal_receipt TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_signal_receipt TYPE string;
-    DEFINE FIELD IF NOT EXISTS source ON TABLE proactive_signal_receipt TYPE string;
-    DEFINE FIELD IF NOT EXISTS source_event_id ON TABLE proactive_signal_receipt TYPE string;
-    DEFINE FIELD IF NOT EXISTS candidate_id ON TABLE proactive_signal_receipt TYPE option<record<proactive_candidate>>;
-    DEFINE FIELD IF NOT EXISTS outcome ON TABLE proactive_signal_receipt TYPE string;
-    DEFINE FIELD IF NOT EXISTS created_at ON TABLE proactive_signal_receipt TYPE datetime;
-    DEFINE INDEX IF NOT EXISTS proactive_signal_receipt_event ON TABLE proactive_signal_receipt COLUMNS owner_id, source, source_event_id UNIQUE;
-
-    DEFINE TABLE IF NOT EXISTS proactive_signal_inbox SCHEMAFULL CHANGEFEED 30d;
-    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_signal_inbox TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_signal_inbox TYPE string;
-    DEFINE FIELD IF NOT EXISTS source ON TABLE proactive_signal_inbox TYPE string;
-    DEFINE FIELD IF NOT EXISTS origin ON TABLE proactive_signal_inbox TYPE option<string> ASSERT $value = NONE OR $value IN ['api','internal'];
-    DEFINE FIELD IF NOT EXISTS source_event_id ON TABLE proactive_signal_inbox TYPE string;
-    DEFINE FIELD IF NOT EXISTS input_json ON TABLE proactive_signal_inbox TYPE string;
-    DEFINE FIELD IF NOT EXISTS status ON TABLE proactive_signal_inbox TYPE string ASSERT $value IN ['queued','leased','completed','dead'];
-    DEFINE FIELD IF NOT EXISTS attempts ON TABLE proactive_signal_inbox TYPE int ASSERT $value >= 0;
-    DEFINE FIELD IF NOT EXISTS cycle_attempts ON TABLE proactive_signal_inbox TYPE int ASSERT $value >= 0 AND $value <= 8 DEFAULT 0;
-    DEFINE FIELD IF NOT EXISTS retry_cycles ON TABLE proactive_signal_inbox TYPE int ASSERT $value >= 0 AND $value <= 3 DEFAULT 0;
-    DEFINE FIELD IF NOT EXISTS available_at ON TABLE proactive_signal_inbox TYPE datetime;
-    DEFINE FIELD IF NOT EXISTS lease_until ON TABLE proactive_signal_inbox TYPE option<datetime>;
-    DEFINE FIELD IF NOT EXISTS lease_token ON TABLE proactive_signal_inbox TYPE option<string>;
-    DEFINE FIELD IF NOT EXISTS last_error ON TABLE proactive_signal_inbox TYPE option<string>;
-    DEFINE FIELD IF NOT EXISTS created_at ON TABLE proactive_signal_inbox TYPE datetime;
-    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE proactive_signal_inbox TYPE datetime;
-    DEFINE INDEX IF NOT EXISTS proactive_signal_inbox_owner_event ON TABLE proactive_signal_inbox COLUMNS owner_id, source, source_event_id UNIQUE;
-    DEFINE INDEX IF NOT EXISTS proactive_signal_inbox_ready ON TABLE proactive_signal_inbox COLUMNS status, available_at, created_at;
-
-    DEFINE TABLE IF NOT EXISTS proactive_signal_event SCHEMAFULL CHANGEFEED 30d;
-    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_signal_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_signal_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS signal_id ON TABLE proactive_signal_event TYPE record<proactive_signal_inbox>;
-    DEFINE FIELD IF NOT EXISTS event_type ON TABLE proactive_signal_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS details_json ON TABLE proactive_signal_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS created_at ON TABLE proactive_signal_event TYPE datetime;
-    DEFINE INDEX IF NOT EXISTS proactive_signal_event_owner_signal ON TABLE proactive_signal_event COLUMNS owner_id, signal_id, created_at;
-
-    DEFINE TABLE IF NOT EXISTS proactive_source_cursor SCHEMAFULL;
-    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_source_cursor TYPE string;
-    DEFINE FIELD IF NOT EXISTS source ON TABLE proactive_source_cursor TYPE string;
-    DEFINE FIELD IF NOT EXISTS last_event_at ON TABLE proactive_source_cursor TYPE option<datetime>;
-    DEFINE FIELD IF NOT EXISTS last_event_id ON TABLE proactive_source_cursor TYPE option<string>;
-    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE proactive_source_cursor TYPE datetime;
-
-    DEFINE TABLE IF NOT EXISTS proactive_notification_preference SCHEMAFULL;
-    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_notification_preference TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_notification_preference TYPE string;
-    DEFINE FIELD IF NOT EXISTS enabled ON TABLE proactive_notification_preference TYPE bool;
-    DEFINE FIELD IF NOT EXISTS minimum_priority ON TABLE proactive_notification_preference TYPE float ASSERT $value >= 0.0 AND $value <= 100.0;
-    DEFINE FIELD IF NOT EXISTS quiet_start ON TABLE proactive_notification_preference TYPE option<string>;
-    DEFINE FIELD IF NOT EXISTS quiet_end ON TABLE proactive_notification_preference TYPE option<string>;
-    DEFINE FIELD IF NOT EXISTS timezone ON TABLE proactive_notification_preference TYPE string;
-    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE proactive_notification_preference TYPE datetime;
-    DEFINE INDEX IF NOT EXISTS proactive_notification_preference_owner ON TABLE proactive_notification_preference COLUMNS owner_id UNIQUE;
-
-    DEFINE TABLE IF NOT EXISTS proactive_notification_outbox SCHEMAFULL CHANGEFEED 30d;
-    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_notification_outbox TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_notification_outbox TYPE string;
-    DEFINE FIELD IF NOT EXISTS candidate_id ON TABLE proactive_notification_outbox TYPE record<proactive_candidate>;
-    DEFINE FIELD IF NOT EXISTS state ON TABLE proactive_notification_outbox TYPE string ASSERT $value IN ['queued','leased','delivered','failed','suppressed'];
-    DEFINE FIELD IF NOT EXISTS attempts ON TABLE proactive_notification_outbox TYPE int ASSERT $value >= 0;
-    DEFINE FIELD IF NOT EXISTS cycle_attempts ON TABLE proactive_notification_outbox TYPE int ASSERT $value >= 0 AND $value <= 8;
-    DEFINE FIELD IF NOT EXISTS channel ON TABLE proactive_notification_outbox TYPE string;
-    DEFINE FIELD IF NOT EXISTS available_at ON TABLE proactive_notification_outbox TYPE datetime;
-    DEFINE FIELD IF NOT EXISTS lease_until ON TABLE proactive_notification_outbox TYPE option<datetime>;
-    DEFINE FIELD IF NOT EXISTS lease_token ON TABLE proactive_notification_outbox TYPE option<string>;
-    DEFINE FIELD IF NOT EXISTS delivered_at ON TABLE proactive_notification_outbox TYPE option<datetime>;
-    DEFINE FIELD IF NOT EXISTS last_error ON TABLE proactive_notification_outbox TYPE option<string>;
-    DEFINE FIELD IF NOT EXISTS created_at ON TABLE proactive_notification_outbox TYPE datetime;
-    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE proactive_notification_outbox TYPE datetime;
-    DEFINE INDEX IF NOT EXISTS proactive_notification_outbox_owner_candidate ON TABLE proactive_notification_outbox COLUMNS owner_id, candidate_id UNIQUE;
-    DEFINE INDEX IF NOT EXISTS proactive_notification_outbox_ready ON TABLE proactive_notification_outbox COLUMNS state, available_at;
-
-    DEFINE TABLE IF NOT EXISTS proactive_plan_approval SCHEMAFULL CHANGEFEED 30d;
-    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_plan_approval TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_plan_approval TYPE string;
-    DEFINE FIELD IF NOT EXISTS candidate_id ON TABLE proactive_plan_approval TYPE record<proactive_candidate>;
-    DEFINE FIELD IF NOT EXISTS goal_id ON TABLE proactive_plan_approval TYPE record<goal>;
-    DEFINE FIELD IF NOT EXISTS plan_digest ON TABLE proactive_plan_approval TYPE string;
-    DEFINE FIELD IF NOT EXISTS state ON TABLE proactive_plan_approval TYPE string ASSERT $value IN ['approved','activated','superseded'];
-    DEFINE FIELD IF NOT EXISTS approved_at ON TABLE proactive_plan_approval TYPE datetime;
-    DEFINE FIELD IF NOT EXISTS activated_at ON TABLE proactive_plan_approval TYPE option<datetime>;
-    DEFINE INDEX IF NOT EXISTS proactive_plan_approval_owner_candidate ON TABLE proactive_plan_approval COLUMNS owner_id, candidate_id, state;
-
-    DEFINE TABLE IF NOT EXISTS proactive_goal_event SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
-    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_goal_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_goal_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS goal_id ON TABLE proactive_goal_event TYPE record<goal> REFERENCE ON DELETE CASCADE;
-    DEFINE FIELD IF NOT EXISTS seq ON TABLE proactive_goal_event TYPE number;
-    DEFINE FIELD IF NOT EXISTS kind ON TABLE proactive_goal_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS from_state ON TABLE proactive_goal_event TYPE option<string>;
-    DEFINE FIELD IF NOT EXISTS to_state ON TABLE proactive_goal_event TYPE option<string>;
-    DEFINE FIELD IF NOT EXISTS detail ON TABLE proactive_goal_event TYPE string DEFAULT '{}';
-    DEFINE FIELD IF NOT EXISTS created_at ON TABLE proactive_goal_event TYPE datetime;
-    DEFINE INDEX IF NOT EXISTS proactive_goal_event_goal_seq ON TABLE proactive_goal_event COLUMNS goal_id, seq UNIQUE;
-
-    DEFINE TABLE IF NOT EXISTS proactive_outcome SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
-    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_outcome TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_outcome TYPE string;
-    DEFINE FIELD IF NOT EXISTS candidate_id ON TABLE proactive_outcome TYPE record<proactive_candidate> REFERENCE ON DELETE CASCADE;
-    DEFINE FIELD IF NOT EXISTS kind ON TABLE proactive_outcome TYPE string ASSERT $value IN ['useful','not_useful','false_positive','verified_success','verified_partial','verified_failure','unverified'];
-    DEFINE FIELD IF NOT EXISTS source ON TABLE proactive_outcome TYPE string ASSERT $value IN ['owner_feedback','independent_verifier','system'];
-    DEFINE FIELD IF NOT EXISTS rating ON TABLE proactive_outcome TYPE option<int> ASSERT $value = NONE OR ($value >= -2 AND $value <= 2);
-    DEFINE FIELD IF NOT EXISTS detail ON TABLE proactive_outcome TYPE string;
-    DEFINE FIELD IF NOT EXISTS created_at ON TABLE proactive_outcome TYPE datetime;
-    DEFINE INDEX IF NOT EXISTS proactive_outcome_owner_candidate ON TABLE proactive_outcome COLUMNS owner_id, candidate_id, created_at;
-"#];
+/// The Phoenix Graph Engine schema.
+///
+/// Design notes, in the order the statements appear:
+///
+/// * Every table carries `owner_id` and `workspace`, and every access path
+///   indexes them, so one datastore can host several isolated graphs.
+/// * `graph_rel` is a native relation `graph_entity -> graph_entity` with
+///   bi-temporal fields: `valid_at`/`invalid_at` describe when the fact was
+///   true in the world, `expired_at`/`created_at` describe when Phoenix
+///   learned and invalidated it. Contradictions expire edges; they never
+///   delete them.
+/// * `graph_mentions` is the episode-provenance edge from a chunk to the
+///   entities extracted from it, so source tracking is a traversal.
+/// * The vector tables mirror the record tables and carry the HNSW indexes,
+///   so an embedding model can be replaced by rebuilding only those tables.
+pub const GRAPH_SCHEMA: &[&str] = &[
+    // The documents the graph was built from.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_document SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS document_id ON TABLE graph_document TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_document TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_document TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS title ON TABLE graph_document TYPE string;
+    DEFINE FIELD IF NOT EXISTS source_kind ON TABLE graph_document TYPE string DEFAULT 'text';
+    DEFINE FIELD IF NOT EXISTS source_ref ON TABLE graph_document TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS content_hash ON TABLE graph_document TYPE string;
+    DEFINE FIELD IF NOT EXISTS chunk_count ON TABLE graph_document TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS entity_count ON TABLE graph_document TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS relation_count ON TABLE graph_document TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE graph_document TYPE string DEFAULT 'indexed';
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE graph_document TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE graph_document TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS graph_document_scope ON TABLE graph_document FIELDS owner_id, workspace, document_id UNIQUE;
+    "#,
+    // The text units.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_chunk SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS chunk_id ON TABLE graph_chunk TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_chunk TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_chunk TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS document_id ON TABLE graph_chunk TYPE string;
+    DEFINE FIELD IF NOT EXISTS ordinal ON TABLE graph_chunk TYPE int;
+    DEFINE FIELD IF NOT EXISTS text ON TABLE graph_chunk TYPE string;
+    DEFINE FIELD IF NOT EXISTS token_estimate ON TABLE graph_chunk TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS content_hash ON TABLE graph_chunk TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE graph_chunk TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS graph_chunk_scope ON TABLE graph_chunk FIELDS owner_id, workspace, chunk_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS graph_chunk_document ON TABLE graph_chunk FIELDS document_id, ordinal;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_chunk_fts
+        ON TABLE graph_chunk
+        FIELDS text
+        FULLTEXT ANALYZER phoenix_prose
+        BM25;
+    "#,
+    // The derived chunk vectors.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_chunk_vec SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS chunk_id ON TABLE graph_chunk_vec TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_chunk_vec TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_chunk_vec TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS embedding ON TABLE graph_chunk_vec TYPE array<float>;
+    DEFINE FIELD IF NOT EXISTS embedding_model ON TABLE graph_chunk_vec TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE graph_chunk_vec TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_chunk_vec_hnsw
+        ON TABLE graph_chunk_vec
+        FIELDS embedding
+        HNSW DIMENSION 384 DIST COSINE;
+    "#,
+    // The entities.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_entity SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS entity_id ON TABLE graph_entity TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_entity TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_entity TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS name ON TABLE graph_entity TYPE string;
+    DEFINE FIELD IF NOT EXISTS normalized_name ON TABLE graph_entity TYPE string;
+    DEFINE FIELD IF NOT EXISTS entity_type ON TABLE graph_entity TYPE string DEFAULT 'unknown';
+    DEFINE FIELD IF NOT EXISTS description ON TABLE graph_entity TYPE string DEFAULT '';
+    DEFINE FIELD IF NOT EXISTS source_chunk_ids ON TABLE graph_entity TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS source_count ON TABLE graph_entity TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS degree ON TABLE graph_entity TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS pagerank ON TABLE graph_entity TYPE float DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS community_id ON TABLE graph_entity TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS valid_from ON TABLE graph_entity TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS valid_to ON TABLE graph_entity TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE graph_entity TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE graph_entity TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS search_text ON TABLE graph_entity TYPE string
+        VALUE string::concat(name, ' ', entity_type, ' ', description);
+    DEFINE INDEX IF NOT EXISTS graph_entity_scope ON TABLE graph_entity FIELDS owner_id, workspace, entity_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS graph_entity_name ON TABLE graph_entity FIELDS owner_id, workspace, normalized_name UNIQUE;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_entity_fts
+        ON TABLE graph_entity
+        FIELDS search_text
+        FULLTEXT ANALYZER phoenix_prose
+        BM25;
+    "#,
+    // The derived entity vectors.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_entity_vec SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS entity_id ON TABLE graph_entity_vec TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_entity_vec TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_entity_vec TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS embedding ON TABLE graph_entity_vec TYPE array<float>;
+    DEFINE FIELD IF NOT EXISTS embedding_model ON TABLE graph_entity_vec TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE graph_entity_vec TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_entity_vec_hnsw
+        ON TABLE graph_entity_vec
+        FIELDS embedding
+        HNSW DIMENSION 384 DIST COSINE;
+    "#,
+    // The relations. `graph_rel` is a native relation with typed endpoints and
+    // bi-temporal validity; contradiction resolution expires, never deletes.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_rel TYPE RELATION IN graph_entity OUT graph_entity;
+    DEFINE FIELD IF NOT EXISTS relation_id ON TABLE graph_rel TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_rel TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_rel TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS predicate ON TABLE graph_rel TYPE string DEFAULT 'related';
+    DEFINE FIELD IF NOT EXISTS fact ON TABLE graph_rel TYPE string;
+    DEFINE FIELD IF NOT EXISTS weight ON TABLE graph_rel TYPE float DEFAULT 1;
+    DEFINE FIELD IF NOT EXISTS confidence ON TABLE graph_rel TYPE float DEFAULT 0.5;
+    DEFINE FIELD IF NOT EXISTS polarity ON TABLE graph_rel TYPE string DEFAULT 'positive';
+    DEFINE FIELD IF NOT EXISTS source_chunk_ids ON TABLE graph_rel TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS source_count ON TABLE graph_rel TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS valid_at ON TABLE graph_rel TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS invalid_at ON TABLE graph_rel TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS expired_at ON TABLE graph_rel TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE graph_rel TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE graph_rel TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_rel_scope ON TABLE graph_rel FIELDS owner_id, workspace, relation_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS graph_rel_out ON TABLE graph_rel FIELDS out;
+    DEFINE INDEX IF NOT EXISTS graph_rel_in ON TABLE graph_rel FIELDS in;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_rel_fts
+        ON TABLE graph_rel
+        FIELDS fact
+        FULLTEXT ANALYZER phoenix_prose
+        BM25;
+    "#,
+    // The derived relation vectors.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_rel_vec SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS relation_id ON TABLE graph_rel_vec TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_rel_vec TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_rel_vec TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS embedding ON TABLE graph_rel_vec TYPE array<float>;
+    DEFINE FIELD IF NOT EXISTS embedding_model ON TABLE graph_rel_vec TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE graph_rel_vec TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_rel_vec_hnsw
+        ON TABLE graph_rel_vec
+        FIELDS embedding
+        HNSW DIMENSION 384 DIST COSINE;
+    "#,
+    // The claims (GraphRAG covariates).
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_claim SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS claim_id ON TABLE graph_claim TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_claim TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_claim TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS subject_id ON TABLE graph_claim TYPE string;
+    DEFINE FIELD IF NOT EXISTS predicate ON TABLE graph_claim TYPE string;
+    DEFINE FIELD IF NOT EXISTS object_id ON TABLE graph_claim TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS claim_text ON TABLE graph_claim TYPE string;
+    DEFINE FIELD IF NOT EXISTS claim_type ON TABLE graph_claim TYPE string DEFAULT 'fact';
+    DEFINE FIELD IF NOT EXISTS status ON TABLE graph_claim TYPE string DEFAULT 'open';
+    DEFINE FIELD IF NOT EXISTS source_chunk_id ON TABLE graph_claim TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE graph_claim TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS graph_claim_scope ON TABLE graph_claim FIELDS owner_id, workspace, claim_id UNIQUE;
+    "#,
+    // Episode provenance: chunk -> entity mentions.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_mentions TYPE RELATION IN graph_chunk OUT graph_entity;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_mentions TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_mentions TYPE string DEFAULT 'default';
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_mentions_out ON TABLE graph_mentions FIELDS out;
+    "#,
+    // The communities.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_community SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS community_id ON TABLE graph_community TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_community TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_community TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS level ON TABLE graph_community TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS parent_id ON TABLE graph_community TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS title ON TABLE graph_community TYPE string;
+    DEFINE FIELD IF NOT EXISTS summary ON TABLE graph_community TYPE string DEFAULT '';
+    DEFINE FIELD IF NOT EXISTS report ON TABLE graph_community TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS rank ON TABLE graph_community TYPE float DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS node_count ON TABLE graph_community TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS edge_count ON TABLE graph_community TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS member_ids ON TABLE graph_community TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE graph_community TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE graph_community TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS search_text ON TABLE graph_community TYPE string
+        VALUE string::concat(title, ' ', summary);
+    DEFINE INDEX IF NOT EXISTS graph_community_scope ON TABLE graph_community FIELDS owner_id, workspace, community_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS graph_community_level ON TABLE graph_community FIELDS owner_id, workspace, level;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_community_fts
+        ON TABLE graph_community
+        FIELDS search_text
+        FULLTEXT ANALYZER phoenix_prose
+        BM25;
+    "#,
+    // Community membership.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_member TYPE RELATION IN graph_community OUT graph_entity;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_member TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_member TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS level ON TABLE graph_member TYPE int DEFAULT 0;
+    "#,
+    // The retrieval audit trail.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_query_trace SCHEMAFULL
+        CHANGEFEED 3d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS trace_id ON TABLE graph_query_trace TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_query_trace TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_query_trace TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS mode ON TABLE graph_query_trace TYPE string;
+    DEFINE FIELD IF NOT EXISTS query ON TABLE graph_query_trace TYPE string;
+    DEFINE FIELD IF NOT EXISTS duration_ms ON TABLE graph_query_trace TYPE int;
+    DEFINE FIELD IF NOT EXISTS candidates ON TABLE graph_query_trace TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE graph_query_trace TYPE datetime;
+    "#,
+];
 
 pub fn all_statements() -> Vec<&'static str> {
     let mut out = Vec::new();
@@ -3344,7 +3465,7 @@ pub fn all_statements() -> Vec<&'static str> {
     out.extend_from_slice(LEARNING_SCHEMA);
     out.extend_from_slice(GROUP_GRAPH_SCHEMA);
     out.extend_from_slice(PROJECT_DOMAIN_SCHEMA);
-    out.extend_from_slice(PROACTIVE_SCHEMA);
+    out.extend_from_slice(GRAPH_SCHEMA);
     out.extend_from_slice(EVENT_SCHEMA);
     out
 }
