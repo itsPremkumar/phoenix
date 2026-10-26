@@ -610,6 +610,9 @@ pub struct Extras {
     pub usage_repository: Option<std::sync::Arc<dyn phoenix_storage::UsageRepository>>,
     /// Optional backend for the cursor-addressable audit stream.
     pub audit_repository: Option<std::sync::Arc<dyn phoenix_storage::AuditReadRepository>>,
+    /// The durable agent harness (`phoenix.durable` plugin), when enabled.
+    /// Mounts the `/api/durable/*` REST + SSE surface.
+    pub durable: Option<std::sync::Arc<phoenix_durable_api::DurableState>>,
     /// Optional backend for unattended scheduled jobs.
     pub scheduled_job_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ScheduledJobRepository>>,
@@ -1049,6 +1052,11 @@ pub fn router_with_extras(
             letta: extras.letta,
             graph: extras.graph,
         });
+    // The durable agent harness mounts its own /api/durable/* surface.
+    let app = match extras.durable {
+        Some(durable) => app.merge(phoenix_durable_api::router(durable)),
+        None => app,
+    };
     app
 }
 

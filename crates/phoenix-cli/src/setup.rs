@@ -531,6 +531,24 @@ pub async fn build_tooling(
     ),
     Box<dyn std::error::Error + Send + Sync>,
 > {
+    build_tooling_with(config, store, ignore_rules, Vec::new()).await
+}
+
+/// [`build_tooling`] with host-constructed linked plugins appended (e.g. the
+/// durable harness, which needs the model router built by the caller).
+pub async fn build_tooling_with(
+    config: &Config,
+    store: Store,
+    ignore_rules: bool,
+    extra_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>>,
+) -> Result<
+    (
+        phoenix_tools::ToolRegistry,
+        phoenix_plugins::PluginHost,
+        Vec<phoenix_plugins::PluginStatus>,
+    ),
+    Box<dyn std::error::Error + Send + Sync>,
+> {
     let (rules, _rule_warnings) = load_exec_policy(ignore_rules)?;
     let mut tool_policy = tool_policy_config(config)?;
     tool_policy.rules = rules;
@@ -617,6 +635,16 @@ pub async fn build_tooling(
         linked_plugins.push(std::sync::Arc::new(
             phoenix_plugins::DeclarativePlugin::new(manifest),
         ));
+    }
+    // Host-constructed plugins (e.g. phoenix.durable) join last: their
+    // settings were resolved by the caller with the full config in hand.
+    for plugin in extra_plugins {
+        let id = plugin.manifest().id;
+        if plugin_config.contains_key(&id) {
+            linked_plugins.push(plugin);
+        } else {
+            tracing::warn!(plugin = %id, "durable-style plugin has no config entry; skipping");
+        }
     }
     plugin_host.mount(linked_plugins, &plugin_config).await?;
     let mut tools = phoenix_tools::ToolRegistry::plugin_host(&tool_policy)?;

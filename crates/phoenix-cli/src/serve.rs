@@ -95,10 +95,57 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         None => phoenix_models::build_router(&config, Some(usage_sink), None)?,
     };
     let capture_sink = capture.as_ref().map(|(sink, _)| sink.clone());
+    // The durable agent harness (phoenix.durable): opt-in via [plugins."phoenix.durable"].
+    // SurrealDB is its only persistent backend (ADR-012); settings come from the
+    // plugin's TOML settings and the model client adapts the router built above.
+    let mut durable_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>> = Vec::new();
+    let durable_plugin = if config
+        .plugins
+        .get("phoenix.durable")
+        .map(|activation| activation.enabled)
+        .unwrap_or(false)
+    {
+        let settings_value = config
+            .plugins
+            .get("phoenix.durable")
+            .map(|activation| activation.settings.clone())
+            .unwrap_or_default();
+        match phoenix_durable_plugin::DurablePluginSettings::from_value(&settings_value) {
+            Ok(settings) => {
+                let model_client: Arc<dyn phoenix_durable_agent::model::ModelClient> = Arc::new(
+                    phoenix_durable_agent::model::PhoenixModelsClient::new(Arc::new(models.clone())),
+                );
+                let plugin = Arc::new(phoenix_durable_plugin::DurablePlugin::new(
+                    settings,
+                    Some(model_client),
+                ));
+                durable_plugins.push(plugin.clone());
+                Some(plugin)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "phoenix.durable settings invalid; the durable harness stays off");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let (tools, mut plugin_host, plugin_statuses) =
-        setup::build_tooling(&config, store.clone(), /*ignore_rules*/ false)
+        setup::build_tooling_with(&config, store.clone(), /*ignore_rules*/ false, durable_plugins)
             .await
             .map_err(|error| error.to_string())?;
+    // The plugin mounted (and therefore activated) above; re-acquire the
+    // harness handle for the API surface and the supervised host loop.
+    let durable_harness = match &durable_plugin {
+        Some(plugin) => match plugin.try_harness().await {
+            Ok(harness) => Some(harness),
+            Err(error) => {
+                tracing::warn!(%error, "the durable harness did not activate");
+                None
+            }
+        },
+        None => None,
+    };
     let tools = tools.with_session_repositories(repos.cross_session(), repos.conversations());
     let tools = match repos.session_search() {
         Some(search) => tools.with_session_search_repository(search),
@@ -323,17 +370,44 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         automations: Some(automations),
         capture: capture_sink,
         letta,
-        graph,
+        durable: durable_harness
+            .clone()
+            .map(|harness| Arc::new(phoenix_durable_api::DurableState::new(harness))),
         ..Default::default()
     };
     repos.configure_extras(&mut extras);
-    extras.autopilot = autopilot_engine;
-    let server = axum::serve(
-        listener,
-        phoenix_api::router_with_extras(store.clone(), config, models, tools, plugin_statuses, extras),
-    )
-    .with_graceful_shutdown(cancellation.clone().cancelled_owned())
-    .into_future();
+    tracing::info!("startup checkpoint 5: extras configured");
+    // The durable harness runs as a supervised background host: it drives the
+    // task scheduler until shutdown, then settles and releases its lease.
+    if let Some(harness) = &durable_harness {
+        let harness = harness.clone();
+        tokio::spawn(async move {
+            let reason = harness.run_until_closed().await;
+            tracing::info!(?reason, "durable harness host exited");
+        });
+        let shutdown = cancellation.clone();
+        let harness_for_close = harness.clone();
+        tokio::spawn(async move {
+            shutdown.cancelled().await;
+            let _ = harness_for_close
+                .close(&phoenix_durable_core::Ctx::background())
+                .await;
+        });
+    }
+    tracing::info!("startup checkpoint 6: building router");
+    let router = phoenix_api::router_with_extras(
+        store.clone(),
+        config,
+        models,
+        tools,
+        plugin_statuses,
+        extras,
+    );
+    tracing::info!("startup checkpoint 7: router built");
+    let server = axum::serve(listener, router)
+        .with_graceful_shutdown(cancellation.clone().cancelled_owned())
+        .into_future();
+    tracing::info!("startup checkpoint 8: entering supervise");
     let server_result = phoenix_runtime::supervise(
         server,
         phoenix_runtime::shutdown_signal(),
