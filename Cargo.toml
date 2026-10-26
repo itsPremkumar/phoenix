@@ -62,6 +62,7 @@ members = [
     "crates/phoenix-letta",
     "crates/phoenix-vitals",
     "crates/phoenix-supervisor",
+    "crates/phoenix-swarm",
 ]
 
 [workspace.package]

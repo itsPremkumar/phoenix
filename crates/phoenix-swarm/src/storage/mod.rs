@@ -48,6 +48,8 @@ pub trait SwarmStore: Send + Sync + std::fmt::Debug {
     async fn get_session(&self, id: &str) -> Result<Option<WorkerSession>>;
     async fn session_by_worker(&self, swarm_id: &str, worker_id: &str) -> Result<Option<WorkerSession>>;
     async fn active_sessions(&self, swarm_id: &str) -> Result<Vec<WorkerSession>>;
+    /// Look up a session by its reconnect token (used to resume a dropped connection).
+    async fn session_by_reconnect_token(&self, token: &str) -> Result<Option<WorkerSession>>;
 
     // --- Leases (atomic, fenced) -------------------------------------------
     async fn put_lease(&self, l: &TaskLease) -> Result<()>;
@@ -97,6 +99,14 @@ pub trait SwarmStore: Send + Sync + std::fmt::Debug {
     async fn put_proposal(&self, p: &PlanProposal) -> Result<()>;
     async fn get_proposal(&self, id: &str) -> Result<Option<PlanProposal>>;
     async fn proposals_for_swarm(&self, swarm_id: &str) -> Result<Vec<PlanProposal>>;
+
+    // --- Enumeration (reconciliation + operator views) ---------------------
+    /// Every lease known to the store regardless of state. Used for startup/shutdown
+    /// reconciliation, which must enumerate all claimed/held leases.
+    async fn all_leases(&self) -> Result<Vec<TaskLease>>;
+    /// Every lease currently bound to a swarm, regardless of state. Powers the operator
+    /// "active task leases" view.
+    async fn active_leases(&self, swarm_id: &str) -> Result<Vec<TaskLease>>;
 }
 
 /// An in-memory [`SwarmStore`] used for tests and as a development fallback.
@@ -172,6 +182,15 @@ impl SwarmStore for MemorySwarmStore {
             .filter(|s| s.swarm_id == swarm_id && s.status.accepts_work())
             .cloned()
             .collect())
+    }
+
+    async fn session_by_reconnect_token(&self, token: &str) -> Result<Option<WorkerSession>> {
+        Ok(self
+            .sessions
+            .lock()
+            .values()
+            .find(|s| s.reconnect_token.as_deref() == Some(token))
+            .cloned())
     }
 
     async fn put_lease(&self, l: &TaskLease) -> Result<()> {
@@ -367,6 +386,20 @@ impl SwarmStore for MemorySwarmStore {
             .cloned()
             .collect())
     }
+
+    async fn all_leases(&self) -> Result<Vec<TaskLease>> {
+        Ok(self.leases.lock().values().cloned().collect())
+    }
+
+    async fn active_leases(&self, swarm_id: &str) -> Result<Vec<TaskLease>> {
+        Ok(self
+            .leases
+            .lock()
+            .values()
+            .filter(|l| l.swarm_id == swarm_id)
+            .cloned()
+            .collect())
+    }
 }
 
 /// Add `secs` seconds to an RFC3339 timestamp, returning RFC3339.
@@ -374,6 +407,11 @@ impl SwarmStore for MemorySwarmStore {
 /// Parsing is delegated to `chrono` at runtime; if the input is malformed the original
 /// string is returned unchanged (the caller validates timestamps separately).
 fn add_secs_rfc3339(now: &str, secs: u64) -> String {
+    add_secs_rfc3339_pub(now, secs)
+}
+
+/// Public (crate-internal) variant of [`add_secs_rfc3339`] callable from sibling modules.
+pub(crate) fn add_secs_rfc3339_pub(now: &str, secs: u64) -> String {
     match chrono::DateTime::parse_from_rfc3339(now) {
         Ok(dt) => (dt + chrono::Duration::seconds(secs as i64))
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
