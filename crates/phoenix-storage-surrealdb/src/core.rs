@@ -343,6 +343,34 @@ pub struct TaskRecord {
     pub updated_at: Datetime,
 }
 
+#[derive(Debug, Clone, SurrealValue)]
+struct TaskSwarmDispatchRecord {
+    swarm_id: String,
+    state: String,
+    max_concurrency: i64,
+    budget: Option<String>,
+    started_at: Option<Datetime>,
+}
+
+#[derive(Debug, Clone, SurrealValue)]
+struct KillSwitchFlag {
+    active: bool,
+}
+
+#[derive(Debug, Clone, SurrealValue)]
+struct TaskRouteDispatchRecord {
+    resolved: bool,
+    taken: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, SurrealValue)]
+struct SwarmBudgetUsage {
+    tokens_in: i64,
+    tokens_out: i64,
+    cost_micros: i64,
+    steps: i64,
+}
+
 /// A routing decision recorded for operator review.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct RoutingDecisionRecord {
@@ -1208,8 +1236,8 @@ impl SurrealCoreStore {
     }
 
     /// Atomically claim the highest-priority eligible task for one owner. Native
-    /// dependency edges are traversed and every prerequisite must be completed or
-    /// skipped. Assigned bot/swarm and conditional route policy is still fail-closed.
+    /// dependency edges, assigned bot state, swarm lifecycle/capacity and the global
+    /// kill switch are checked in the same transaction as the lease write.
     pub async fn claim_next_unassigned_task(
         &self,
         owner_id: &str,
@@ -1231,6 +1259,16 @@ impl SurrealCoreStore {
         let worker_id = worker_id.to_string();
         self.engine.transaction(move |transaction| {
             Box::pin(async move {
+                let mut kill_response = transaction.query(
+                    "SELECT active FROM kill_switch WHERE id = 'global' LIMIT 1;"
+                ).await
+                    .map_err(|error| SurrealError::Query(format!("cannot read fleet kill switch: {error}")))?
+                    .check()
+                    .map_err(|error| SurrealError::Query(format!("cannot read fleet kill switch: {error}")))?;
+                let kill: Vec<KillSwitchFlag> = kill_response.take(0)
+                    .map_err(|error| SurrealError::Query(format!("cannot decode fleet kill switch: {error}")))?;
+                if kill.iter().any(|row| row.active) { return Ok(None); }
+
                 let mut active_response = transaction.query(
                     "SELECT count() AS total FROM task WHERE owner_id = $owner AND state = 'running' AND lease_expires > time::now() GROUP ALL;"
                 ).bind(("owner", value(owner_id.clone()))).await
@@ -1240,12 +1278,148 @@ impl SurrealCoreStore {
                 if active.first().is_some_and(|count| count.total >= max_concurrency as i64) { return Ok(None); }
 
                 let mut candidates_response = transaction.query(
-                    "SELECT * FROM task WHERE owner_id = $owner AND goal_id.state = 'active' AND state IN ['pending','ready','waiting_dependency','retrying'] AND cancel_requested = false AND attempt < max_attempts AND assigned_bot = NONE ORDER BY priority DESC, created_at ASC LIMIT 64;"
+                    "SELECT * FROM task WHERE owner_id = $owner AND goal_id.state = 'active' AND state IN ['pending','ready','waiting_dependency','retrying'] AND cancel_requested = false AND attempt < max_attempts ORDER BY priority DESC, created_at ASC LIMIT 64;"
                 ).bind(("owner", value(owner_id.clone()))).await
                     .map_err(|error| SurrealError::Query(format!("cannot find ready tasks: {error}")))?
                     .check().map_err(|error| SurrealError::Query(format!("cannot find ready tasks: {error}")))?;
                 let candidates: Vec<TaskRecord> = candidates_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode ready tasks: {error}")))?;
                 for candidate in candidates {
+                    if let Some(bot_id) = candidate.assigned_bot.as_ref() {
+                        let mut bot_response = transaction.query(
+                            "SELECT * FROM bot WHERE id = $bot AND owner_id = $owner LIMIT 1;"
+                        ).bind(("bot", value(bot_id.clone())))
+                            .bind(("owner", value(owner_id.clone())))
+                            .await
+                            .map_err(|error| SurrealError::Query(format!("cannot inspect assigned bot: {error}")))?
+                            .check()
+                            .map_err(|error| SurrealError::Query(format!("cannot inspect assigned bot: {error}")))?;
+                        let bots: Vec<BotRecord> = bot_response.take(0)
+                            .map_err(|error| SurrealError::Query(format!("cannot decode assigned bot: {error}")))?;
+                        let Some(bot) = bots.first() else { continue; };
+                        if bot.state != "active" || bot.paused_at.is_some() { continue; }
+
+                        let mut bot_load_response = transaction.query(
+                            "SELECT count() AS total FROM task WHERE owner_id = $owner AND assigned_bot = $bot AND state = 'running' AND lease_expires > time::now() GROUP ALL;"
+                        ).bind(("owner", value(owner_id.clone())))
+                            .bind(("bot", value(bot.id.clone())))
+                            .await
+                            .map_err(|error| SurrealError::Query(format!("cannot count assigned bot work: {error}")))?
+                            .check()
+                            .map_err(|error| SurrealError::Query(format!("cannot count assigned bot work: {error}")))?;
+                        let bot_load: Vec<Count> = bot_load_response.take(0)
+                            .map_err(|error| SurrealError::Query(format!("cannot decode assigned bot work count: {error}")))?;
+                        if bot_load.first().is_some_and(|count| count.total >= bot.max_concurrency.max(1)) { continue; }
+
+                        let mut swarm_response = transaction.query(
+                            "SELECT in.record_id AS swarm_id, in.state AS state, in.max_concurrency AS max_concurrency, in.budget AS budget, in.started_at AS started_at FROM task_swarm WHERE out = $task AND in.owner_id = $owner;"
+                        ).bind(("task", value(candidate.id.clone())))
+                            .bind(("owner", value(owner_id.clone())))
+                            .await
+                            .map_err(|error| SurrealError::Query(format!("cannot inspect task swarm gates: {error}")))?
+                            .check()
+                            .map_err(|error| SurrealError::Query(format!("cannot inspect task swarm gates: {error}")))?;
+                        let swarms: Vec<TaskSwarmDispatchRecord> = swarm_response.take(0)
+                            .map_err(|error| SurrealError::Query(format!("cannot decode task swarm gates: {error}")))?;
+                        let mut swarm_blocked = false;
+                        for swarm in swarms {
+                            if !matches!(swarm.state.as_str(), "running" | "aggregating") { continue; }
+                            let mut load_response = transaction.query(
+                                "SELECT count() AS total FROM task_swarm WHERE in = type::record('swarm', $swarm_id) AND in.owner_id = $owner AND out.state = 'running' AND out.lease_expires > time::now() AND out.id != $task GROUP ALL;"
+                            ).bind(("swarm_id", value(swarm.swarm_id.clone())))
+                                .bind(("owner", value(owner_id.clone())))
+                                .bind(("task", value(candidate.id.clone())))
+                                .await
+                                .map_err(|error| SurrealError::Query(format!("cannot count swarm work: {error}")))?
+                                .check()
+                                .map_err(|error| SurrealError::Query(format!("cannot count swarm work: {error}")))?;
+                            let load: Vec<Count> = load_response.take(0)
+                                .map_err(|error| SurrealError::Query(format!("cannot decode swarm work count: {error}")))?;
+                            if load.first().is_some_and(|count| count.total >= swarm.max_concurrency.max(1)) {
+                                swarm_blocked = true;
+                                break;
+                            }
+                            if let Some(raw_budget) = swarm.budget.as_deref() {
+                                if let Ok(budget) = serde_json::from_str::<SwarmBudget>(raw_budget) {
+                                    if let Some(max_tasks) = budget.max_tasks {
+                                        let mut spent_response = transaction.query(
+                                            "SELECT count() AS total FROM task_swarm WHERE in = type::record('swarm', $swarm_id) AND in.owner_id = $owner AND out.attempt > 0 GROUP ALL;"
+                                        ).bind(("swarm_id", value(swarm.swarm_id.clone())))
+                                            .bind(("owner", value(owner_id.clone())))
+                                            .await
+                                            .map_err(|error| SurrealError::Query(format!("cannot count swarm task budget: {error}")))?
+                                            .check()
+                                            .map_err(|error| SurrealError::Query(format!("cannot count swarm task budget: {error}")))?;
+                                        let spent: Vec<Count> = spent_response.take(0)
+                                            .map_err(|error| SurrealError::Query(format!("cannot decode swarm task budget: {error}")))?;
+                                        if spent.first().is_some_and(|count| count.total >= i64::from(max_tasks)) {
+                                            swarm_blocked = true;
+                                            break;
+                                        }
+                                    }
+                                    let mut usage_response = transaction.query(
+                                        "SELECT math::sum(tokens_in) AS tokens_in, math::sum(tokens_out) AS tokens_out, math::sum(cost_micros) AS cost_micros, math::sum(steps) AS steps FROM run WHERE owner_id = $owner AND id IN (SELECT VALUE out FROM task_run WHERE owner_id = $owner AND in IN (SELECT VALUE out FROM task_swarm WHERE owner_id = $owner AND in = type::record('swarm', $swarm_id))) GROUP ALL;"
+                                    ).bind(("owner", value(owner_id.clone())))
+                                        .bind(("swarm_id", value(swarm.swarm_id.clone())))
+                                        .await
+                                        .map_err(|error| SurrealError::Query(format!("cannot read swarm usage: {error}")))?
+                                        .check()
+                                        .map_err(|error| SurrealError::Query(format!("cannot read swarm usage: {error}")))?;
+                                    let usage: Vec<SwarmBudgetUsage> = usage_response.take(0)
+                                        .map_err(|error| SurrealError::Query(format!("cannot decode swarm usage: {error}")))?;
+                                    let usage = usage.first().cloned().unwrap_or_default();
+                                    let mut tools_response = transaction.query(
+                                        "SELECT count() AS total FROM tool_invocation WHERE owner_id = $owner AND status = 'succeeded' AND run_id IN (SELECT VALUE out FROM task_run WHERE owner_id = $owner AND in IN (SELECT VALUE out FROM task_swarm WHERE owner_id = $owner AND in = type::record('swarm', $swarm_id))) GROUP ALL;"
+                                    ).bind(("owner", value(owner_id.clone())))
+                                        .bind(("swarm_id", value(swarm.swarm_id.clone())))
+                                        .await
+                                        .map_err(|error| SurrealError::Query(format!("cannot count swarm tool calls: {error}")))?
+                                        .check()
+                                        .map_err(|error| SurrealError::Query(format!("cannot count swarm tool calls: {error}")))?;
+                                    let tool_calls: Vec<Count> = tools_response.take(0)
+                                        .map_err(|error| SurrealError::Query(format!("cannot decode swarm tool-call count: {error}")))?;
+                                    let tools = tool_calls.first().map_or(0, |count| count.total.max(0) as u64);
+                                    let total_tokens = usage.tokens_in.max(0).saturating_add(usage.tokens_out.max(0));
+                                    let exhausted = [
+                                        (usage.tokens_in, budget.run.max_input_tokens),
+                                        (usage.tokens_out, budget.run.max_output_tokens),
+                                        (total_tokens, budget.run.max_total_tokens),
+                                        (usage.cost_micros, budget.run.max_cost_micros),
+                                        (usage.steps, budget.run.max_steps),
+                                    ].iter().any(|(used, limit)| limit.is_some_and(|limit| *used >= i64::try_from(limit).unwrap_or(i64::MAX)))
+                                        || budget.run.max_tool_calls.is_some_and(|limit| tools >= limit);
+                                    if exhausted { swarm_blocked = true; break; }
+                                }
+                            }
+                            if let (Some(limit), Some(started)) = (swarm.budget.as_deref().and_then(|raw| serde_json::from_str::<SwarmBudget>(raw).ok()).and_then(|budget| budget.run.max_wall_clock_secs), swarm.started_at.as_ref()) {
+                                if chrono::DateTime::parse_from_rfc3339(&started.to_string())
+                                    .ok()
+                                    .is_some_and(|started| chrono::Utc::now().signed_duration_since(started.with_timezone(&chrono::Utc)).num_seconds() >= i64::from(limit))
+                                {
+                                    swarm_blocked = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if swarm_blocked { continue; }
+                    }
+
+                    let mut route_response = transaction.query(
+                        "SELECT resolved, taken FROM task_route WHERE owner_id = $owner AND target_task_id = $task;"
+                    ).bind(("owner", value(owner_id.clone())))
+                        .bind(("task", value(candidate.id.clone())))
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("cannot inspect task routes: {error}")))?
+                        .check()
+                        .map_err(|error| SurrealError::Query(format!("cannot inspect task routes: {error}")))?;
+                    let routes: Vec<TaskRouteDispatchRecord> = route_response.take(0)
+                        .map_err(|error| SurrealError::Query(format!("cannot decode task routes: {error}")))?;
+                    if !routes.is_empty()
+                        && (routes.iter().any(|route| !route.resolved)
+                            || !routes.iter().any(|route| route.taken == Some(true)))
+                    {
+                        continue;
+                    }
+
                     let mut dependency_response = transaction.query(
                         "SELECT * FROM $task->task_dep->task;"
                     ).bind(("task", value(candidate.id.clone()))).await

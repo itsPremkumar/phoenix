@@ -37,9 +37,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // the compatibility store serves every seam itself.
     let repos = match config.database.engine {
         DatabaseEngine::Surreal => {
-            let surreal = phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(
-                &config.database,
-            )?;
+            let surreal =
+                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)?;
             let repositories =
                 phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
             EngineRepos::Surreal(Arc::new(repositories))
@@ -718,6 +717,10 @@ impl EngineRepos {
         extras.routing_repository = Some(self.routing());
         extras.bot_repository = Some(self.bots());
         extras.task_repository = Some(self.tasks());
+        extras.swarm_repository = Some(match self {
+            Self::Sqlite(store) => store.clone(),
+            Self::Surreal(repos) => repos.swarms.clone(),
+        });
         extras.goal_repository = Some(self.goals());
         extras.tool_ledger_repository = Some(self.tool_ledger());
         extras.usage_repository = Some(self.usage());

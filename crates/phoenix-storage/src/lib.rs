@@ -217,7 +217,7 @@ pub use workflow_repository::WorkflowRepository;
 pub use workforce::{
     AgentMessageRow, BotPatch, BotProfileProposalRow, BotProfileRevisionRow, BotRow,
     BotUsageTotals, KillSwitchRow, SwarmBudget, SwarmBudgetState, SwarmMemberRow, SwarmRow,
-    SwarmStrategy, SwarmTaskRow, WorkforceEventRow,
+    SwarmStrategy, SwarmTaskRow, WorkforceEventRow, MAX_SWARM_CONCURRENCY, MAX_SWARM_MEMBERS,
 };
 pub use workforce_surface::{
     BotModelConfigRow, BotRoutineRow, ManagedSubagentRow, SwarmIncidentRow,

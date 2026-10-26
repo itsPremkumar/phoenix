@@ -48,8 +48,7 @@ pub struct AppState {
     pub(crate) memory: MemoryService,
     /// The outbound-message channel fleet, shared across channel routes and the
     /// webhook adapter. Behind a lock because adapters reconnect and mutate config.
-    pub(crate) channels:
-        std::sync::Arc<tokio::sync::RwLock<phoenix_channels::ChannelManager>>,
+    pub(crate) channels: std::sync::Arc<tokio::sync::RwLock<phoenix_channels::ChannelManager>>,
     pub(crate) a2a_cards: routes::a2a::CardRegistry,
     pub(crate) council_cases: routes::council::CouncilRegistry,
     /// Whether the memory service is backed by an injected repository.
@@ -234,6 +233,12 @@ impl AppState {
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
+    pub(crate) fn tasks(&self) -> std::sync::Arc<dyn phoenix_storage::TaskRepository> {
+        self.task_repository
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
+    }
+
     pub(crate) fn agent_messages(
         &self,
     ) -> std::sync::Arc<dyn phoenix_storage::AgentMessageRepository> {
@@ -248,8 +253,12 @@ impl AppState {
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn managed_subagents(&self) -> std::sync::Arc<dyn phoenix_storage::ManagedSubagentRepository> {
-        self.managed_subagent_repository.clone().unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
+    pub(crate) fn managed_subagents(
+        &self,
+    ) -> std::sync::Arc<dyn phoenix_storage::ManagedSubagentRepository> {
+        self.managed_subagent_repository
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
     pub(crate) fn audit_events(&self) -> std::sync::Arc<dyn phoenix_storage::AuditReadRepository> {
@@ -371,6 +380,15 @@ impl FromRequestParts<AppState> for ScopedAppState {
         let owner = memory_owner_for_principal(&principal);
         let mut scoped = state.clone();
         scoped.memory = state.memory.for_owner(&owner);
+        if let Some(repository) = state.swarm_repository.as_ref() {
+            scoped.swarm_repository = Some(repository.scoped_to(&owner));
+        }
+        if let Some(repository) = state.task_repository.as_ref() {
+            scoped.task_repository = Some(repository.scoped_to(&owner));
+        }
+        if let Some(repository) = state.bot_repository.as_ref() {
+            scoped.bot_repository = Some(repository.scoped_to(&owner));
+        }
         Ok(ScopedAppState(scoped))
     }
 }
@@ -487,11 +505,11 @@ pub fn router_with_automations(
             run_repository: None,
             routing_repository: None,
             bot_repository: None,
-            swarm_repository: None,
             agent_message_repository: None,
             bot_config_repository: None,
             managed_subagent_repository: None,
             task_repository: None,
+            swarm_repository: None,
             goal_repository: None,
             goal_contract_repository: None,
             tool_ledger_repository: None,
@@ -559,9 +577,8 @@ pub struct Extras {
     /// Optional backend for workforce bot settings and routines.
     pub bot_config_repository: Option<std::sync::Arc<dyn phoenix_storage::BotConfigRepository>>,
     /// Optional backend for adopted and managed subagent records.
-    pub managed_subagent_repository: Option<std::sync::Arc<dyn phoenix_storage::ManagedSubagentRepository>>,
-    /// Optional owner-scoped durable goal/task repository.
-    pub task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
+    pub managed_subagent_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::ManagedSubagentRepository>>,
     /// Optional owner-scoped goal loop repository shared with agent turns.
     pub goal_repository: Option<std::sync::Arc<dyn phoenix_storage::GoalRepository>>,
     /// Optional owner-scoped goal contract and evidence repository.
@@ -770,6 +787,12 @@ pub fn router_with_extras(
             get(get_goal_task_events),
         )
         .route("/api/tasks", get(list_tasks))
+        .route("/api/workers/claim", axum::routing::post(claim_worker_task))
+        .route("/api/workers/leases/{task_id}/renew", axum::routing::post(renew_worker_lease))
+        .route("/api/workers/leases/{task_id}/complete", axum::routing::post(complete_worker_task))
+        .route("/api/workers/leases/{task_id}/fail", axum::routing::post(fail_worker_task))
+        .route("/api/workers/leases/{task_id}/cancellation", get(worker_cancellation_status).post(acknowledge_worker_cancellation))
+        .route("/api/workers/recover-expired", axum::routing::post(recover_worker_leases))
         .route("/api/threads", get(list_threads).post(create_thread))
         .route(
             "/api/threads/{thread_id}/messages",
@@ -956,8 +979,8 @@ pub fn router_with_extras(
             run_repository: extras.run_repository,
             routing_repository: extras.routing_repository,
             task_repository: extras.task_repository,
-            bot_repository: extras.bot_repository,
             swarm_repository: extras.swarm_repository,
+            bot_repository: extras.bot_repository,
             agent_message_repository: extras.agent_message_repository,
             bot_config_repository: extras.bot_config_repository,
             managed_subagent_repository: extras.managed_subagent_repository,
@@ -2903,6 +2926,194 @@ async fn list_tasks(
         Ok(tasks) => Json(json!({"data":tasks.into_iter().map(task_json).collect::<Vec<_>>()}))
             .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerClaimRequest {
+    worker_id: String,
+    #[serde(default = "default_worker_concurrency")]
+    max_concurrency: usize,
+    #[serde(default = "default_worker_lease")]
+    lease_seconds: u64,
+}
+
+fn default_worker_concurrency() -> usize { 1 }
+fn default_worker_lease() -> u64 { 60 }
+
+async fn claim_worker_task(
+    state: ScopedAppState,
+    principal: Principal,
+    Json(input): Json<WorkerClaimRequest>,
+) -> Response {
+    if !principal.can_own_resources() {
+        return api_error(StatusCode::UNAUTHORIZED, "authenticated worker identity required");
+    }
+    let worker_id = input.worker_id.trim();
+    if worker_id.is_empty() || worker_id.len() > 128 {
+        return api_error(StatusCode::BAD_REQUEST, "worker_id must contain 1 to 128 bytes");
+    }
+    if !(1..=128).contains(&input.max_concurrency) || !(5..=3600).contains(&input.lease_seconds) {
+        return api_error(StatusCode::BAD_REQUEST, "max_concurrency must be 1..128 and lease_seconds 5..3600");
+    }
+    match state.tasks().claim_next_task(worker_id, input.max_concurrency, input.lease_seconds).await {
+        Ok(Some(claim)) => Json(json!({"data": task_json(claim.task), "lease_expires_at": claim.lease_expires_at})).into_response(),
+        Ok(None) => (StatusCode::NO_CONTENT, "").into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn renew_worker_lease(
+    state: ScopedAppState,
+    principal: Principal,
+    Path(raw_task_id): Path<String>,
+    Json(input): Json<WorkerLeaseRenewRequest>,
+) -> Response {
+    if !principal.can_own_resources() {
+        return api_error(StatusCode::UNAUTHORIZED, "authenticated worker identity required");
+    }
+    let task_id = match TaskId::from_str(&raw_task_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid task id"),
+    };
+    let worker_id = input.worker_id.trim();
+    if worker_id.is_empty() || worker_id.len() > 128 || !(5..=3600).contains(&input.lease_seconds) {
+        return api_error(StatusCode::BAD_REQUEST, "worker_id must contain 1 to 128 bytes and lease_seconds must be 5..3600");
+    }
+    match state.tasks().renew_task_lease(task_id, worker_id, input.lease_seconds).await {
+        Ok(Some(lease_expires_at)) => Json(json!({"task_id":task_id,"lease_expires_at":lease_expires_at})).into_response(),
+        Ok(None) => api_error(StatusCode::CONFLICT, "task lease is not owned by this worker or has expired"),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerLeaseRenewRequest {
+    worker_id: String,
+    #[serde(default = "default_worker_lease")]
+    lease_seconds: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerTaskResultRequest {
+    worker_id: String,
+    result: String,
+    #[serde(default)]
+    evidence: Value,
+}
+
+async fn complete_worker_task(
+    state: ScopedAppState,
+    principal: Principal,
+    Path(raw_task_id): Path<String>,
+    Json(input): Json<WorkerTaskResultRequest>,
+) -> Response {
+    if !principal.can_own_resources() {
+        return api_error(StatusCode::UNAUTHORIZED, "authenticated worker identity required");
+    }
+    let task_id = match TaskId::from_str(&raw_task_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid task id"),
+    };
+    if input.worker_id.trim().is_empty() || input.worker_id.len() > 128 || input.result.len() > 1_000_000 {
+        return api_error(StatusCode::BAD_REQUEST, "worker_id and result exceed allowed bounds");
+    }
+    match state.tasks().complete_task_claim(task_id, input.worker_id.trim(), &input.result, &input.evidence).await {
+        Ok(()) => Json(json!({"task_id":task_id,"accepted":true})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerTaskFailureRequest {
+    worker_id: String,
+    error: String,
+}
+
+async fn fail_worker_task(
+    state: ScopedAppState,
+    principal: Principal,
+    Path(raw_task_id): Path<String>,
+    Json(input): Json<WorkerTaskFailureRequest>,
+) -> Response {
+    if !principal.can_own_resources() {
+        return api_error(StatusCode::UNAUTHORIZED, "authenticated worker identity required");
+    }
+    let task_id = match TaskId::from_str(&raw_task_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid task id"),
+    };
+    if input.worker_id.trim().is_empty() || input.worker_id.len() > 128 || input.error.len() > 16_384 {
+        return api_error(StatusCode::BAD_REQUEST, "worker_id and error exceed allowed bounds");
+    }
+    match state.tasks().fail_task_claim(task_id, input.worker_id.trim(), &input.error).await {
+        Ok(()) => Json(json!({"task_id":task_id,"failed":true})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerCancellationQuery {
+    worker_id: String,
+    attempt: i64,
+}
+
+async fn worker_cancellation_status(
+    state: ScopedAppState,
+    principal: Principal,
+    Path(raw_task_id): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<WorkerCancellationQuery>,
+) -> Response {
+    if !principal.can_own_resources() {
+        return api_error(StatusCode::UNAUTHORIZED, "authenticated worker identity required");
+    }
+    let task_id = match TaskId::from_str(&raw_task_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid task id"),
+    };
+    if query.worker_id.trim().is_empty() || query.worker_id.len() > 128 || query.attempt < 1 {
+        return api_error(StatusCode::BAD_REQUEST, "worker_id and attempt are invalid");
+    }
+    match state.tasks().task_cancellation_requested(task_id, query.worker_id.trim(), query.attempt).await {
+        Ok(requested) => Json(json!({"task_id":task_id,"attempt":query.attempt,"cancellation_requested":requested})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn acknowledge_worker_cancellation(
+    state: ScopedAppState,
+    principal: Principal,
+    Path(raw_task_id): Path<String>,
+    Json(query): Json<WorkerCancellationQuery>,
+) -> Response {
+    if !principal.can_own_resources() {
+        return api_error(StatusCode::UNAUTHORIZED, "authenticated worker identity required");
+    }
+    let task_id = match TaskId::from_str(&raw_task_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid task id"),
+    };
+    if query.worker_id.trim().is_empty() || query.worker_id.len() > 128 || query.attempt < 1 {
+        return api_error(StatusCode::BAD_REQUEST, "worker_id and attempt are invalid");
+    }
+    match state.tasks().finish_task_cancellation(task_id, query.worker_id.trim(), query.attempt).await {
+        Ok(()) => Json(json!({"task_id":task_id,"attempt":query.attempt,"acknowledged":true})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn recover_worker_leases(state: ScopedAppState, principal: Principal) -> Response {
+    if !principal.can_own_resources() {
+        return api_error(StatusCode::UNAUTHORIZED, "authenticated owner identity required");
+    }
+    match state.tasks().recover_expired_task_leases().await {
+        Ok(recovered) => Json(json!({"recovered":recovered})).into_response(),
+        Err(error) => phoenix_error(error),
     }
 }
 
