@@ -45,6 +45,8 @@ fn resolve_settings(config: &Config, overrides: &Overrides) -> HarnessRunSetting
             .modes
             .clone()
             .unwrap_or_else(|| harness.modes.clone()),
+        probes: overrides.probes.unwrap_or(1).max(1),
+        max_usd: overrides.max_usd,
         seed: overrides.seed.or(harness.seed),
         tag: overrides.tag.clone().unwrap_or_else(|| harness.tag.clone()),
         split: harness.split.clone(),
@@ -74,6 +76,10 @@ pub struct Overrides {
     pub k: Option<usize>,
     /// The recursion modes.
     pub modes: Option<Vec<String>>,
+    /// How many replicates each candidate and final is rolled.
+    pub probes: Option<usize>,
+    /// The spend ceiling of one task, in dollars.
+    pub max_usd: Option<f64>,
     /// The seed.
     pub seed: Option<i64>,
     /// The tag.

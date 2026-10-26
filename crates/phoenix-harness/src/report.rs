@@ -283,6 +283,8 @@ pub async fn run_task(
     seed: Option<i64>,
     tag: &str,
     libraries: &mut BTreeMap<String, Library>,
+    probes: usize,
+    max_usd: Option<f64>,
 ) -> Result<TaskResult> {
     if k < 1 {
         return Err(HarnessError::Config(format!("k must be positive, got {k}")));
@@ -467,6 +469,8 @@ pub async fn run_task(
             run_id_of,
             &base_tree,
             library_dir.as_deref(),
+            probes,
+            max_usd,
         )
         .await
         {
@@ -901,6 +905,8 @@ pub async fn run_domain(
     modes: &[&str],
     seed: Option<i64>,
     tag: &str,
+    probes: usize,
+    max_usd: Option<f64>,
 ) -> Result<serde_json::Value> {
     let surface = adapter.substrate().surface().clone();
     let mut libraries: BTreeMap<String, Library> = modes
@@ -935,6 +941,8 @@ pub async fn run_domain(
             seed,
             tag,
             &mut libraries,
+            probes,
+            max_usd,
         )
         .await
         {
@@ -993,6 +1001,8 @@ pub async fn run_sweep(
     only_domains: &[String],
     only_tasks: &[String],
     max_tasks: Option<usize>,
+    probes: usize,
+    max_usd: Option<f64>,
 ) -> Result<serde_json::Value> {
     let ordered = task_stream(
         adapter.as_ref(),
@@ -1016,6 +1026,8 @@ pub async fn run_sweep(
             modes,
             seed,
             tag,
+            probes,
+            max_usd,
         )
         .await?;
         rows.push(row);
@@ -1024,6 +1036,7 @@ pub async fn run_sweep(
         "benchmark": adapter.spec().name,
         "substrate": adapter.substrate().name(),
         "k": k,
+        "probes": probes,
         "modes": modes,
         "seed": seed,
         "tag": tag,

@@ -563,6 +563,13 @@ pub enum HarnessSubcommand {
         /// The recursion modes: `agg` (parallel) and `seq` (sequential).
         #[arg(long, value_delimiter = ',')]
         modes: Option<Vec<String>>,
+        /// How many replicates each candidate and final is rolled. One is the published
+        /// budget; more separate a good edit from a lucky rollout.
+        #[arg(long, default_value_t = 1)]
+        probes: usize,
+        /// The spend ceiling of one task, in dollars. Phases stop when the ledger reaches it.
+        #[arg(long)]
+        max_usd: Option<f64>,
         /// The seed that fixes the task-stream order.
         #[arg(long)]
         seed: Option<i64>,
@@ -677,6 +684,12 @@ pub enum HarnessSubcommand {
         /// The recursion modes: `agg` (parallel) and `seq` (sequential).
         #[arg(long, value_delimiter = ',')]
         modes: Option<Vec<String>>,
+        /// How many replicates each candidate and final is rolled.
+        #[arg(long, default_value_t = 1)]
+        probes: usize,
+        /// The spend ceiling of one task, in dollars.
+        #[arg(long)]
+        max_usd: Option<f64>,
         /// The seed that fixes the task-stream order.
         #[arg(long)]
         seed: Option<i64>,

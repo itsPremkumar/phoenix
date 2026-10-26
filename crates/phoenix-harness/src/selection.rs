@@ -41,6 +41,9 @@ pub struct Selection {
     pub id_map: BTreeMap<String, String>,
     /// The candidates that were dropped, and why.
     pub dropped: Vec<String>,
+    /// The candidates a deterministic screen removed before the chooser ran, with the gate
+    /// that removed them. A free regex is worth more than a paid session.
+    pub screened: Vec<String>,
     /// How many candidates were in the pool.
     pub n_candidates: usize,
     /// Whether the selection committed.
@@ -73,6 +76,7 @@ impl Selection {
             "why": self.why,
             "id_map": self.id_map,
             "dropped": self.dropped,
+            "screened": self.screened,
             "n_candidates": self.n_candidates,
             "ok": self.ok,
             "fallback": self.fallback,
@@ -83,6 +87,40 @@ impl Selection {
             "evidence": self.evidence,
         })
     }
+}
+
+/// The deterministic screens a candidate must clear before the chooser sees it.
+///
+/// These are free, and every candidate that fails one would have wasted a paid session.
+/// The screens judge the *deliverable*, never the harness that produced it.
+pub fn screen_deliverable(label: &str, body: &str) -> Option<String> {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return Some("empty".to_string());
+    }
+    if trimmed.chars().count() < 200 {
+        return Some(format!(
+            "deliverable is only {} characters, under the 200-character floor",
+            trimmed.chars().count()
+        ));
+    }
+    let markers = ["TODO", "FIXME", "<placeholder>", "[placeholder]", "lorem ipsum"];
+    let lowered = trimmed.to_ascii_lowercase();
+    let lines: Vec<&str> = lowered.lines().filter(|line| !line.trim().is_empty()).collect();
+    if !lines.is_empty() {
+        let flagged = lines
+            .iter()
+            .filter(|line| markers.iter().any(|marker| line.contains(&marker.to_ascii_lowercase())))
+            .count();
+        if flagged * 5 > lines.len() * 2 {
+            return Some(format!(
+                "{flagged} of {} lines are placeholders",
+                lines.len()
+            ));
+        }
+    }
+    let _ = label;
+    None
 }
 
 /// A deterministic PRNG, so a seeded shuffle is stable across runs and machines.
@@ -176,7 +214,12 @@ pub fn selection_pool(
         .collect()
 }
 
-/// Drop the candidates that produced nothing, recording each drop and its cause.
+/// Drop the candidates that produced nothing or fail the deterministic screens, recording
+/// each drop and its cause.
+///
+/// The length screen is soft: if every candidate fails it, the length-screened ones are
+/// restored, because a screen must never leave the chooser with an empty pool -- it would
+/// turn a weak field into no answer at all. The placeholder screen is hard.
 fn render_pool(
     candidates: &BTreeMap<String, RunView>,
     adapter: &dyn BenchmarkAdapter,
@@ -184,6 +227,7 @@ fn render_pool(
 ) -> (BTreeMap<String, RunView>, BTreeMap<String, String>) {
     let mut pool = BTreeMap::new();
     let mut artifacts = BTreeMap::new();
+    let mut soft: Vec<(String, RunView, String)> = Vec::new();
     for (label, view) in candidates {
         if !(view.ok && view.delivered) {
             selection.dropped.push(label.clone());
@@ -194,8 +238,30 @@ fn render_pool(
             selection.dropped.push(label.clone());
             continue;
         }
-        pool.insert(label.clone(), view.clone());
-        artifacts.insert(label.clone(), rendered);
+        // The screen runs after the emptiness drop so the record stays readable: a dropped
+        // candidate was never delivered, a screened one was delivered and rejected on sight.
+        let Some(gate) = screen_deliverable(label, &rendered) else {
+            pool.insert(label.clone(), view.clone());
+            artifacts.insert(label.clone(), rendered);
+            continue;
+        };
+        if gate.starts_with("deliverable is only") {
+            soft.push((label.clone(), view.clone(), gate));
+        } else {
+            selection.screened.push(format!("{label} ({gate})"));
+        }
+    }
+    if pool.is_empty() && !soft.is_empty() {
+        for (label, view, gate) in soft {
+            selection
+                .screened
+                .push(format!("{label} ({gate}) -- restored: the whole field screened short"));
+            pool.insert(label.clone(), view.clone());
+        }
+    } else {
+        for (label, _view, gate) in soft {
+            selection.screened.push(format!("{label} ({gate})"));
+        }
     }
     if pool.is_empty() && !candidates.is_empty() && adapter.spec().state_deliverable {
         for (label, view) in candidates {
@@ -715,6 +781,35 @@ mod tests {
         assert_eq!(anon_id(26), "AA");
         assert_eq!(anon_id(51), "AZ");
         assert_eq!(anon_id(52), "BA");
+    }
+
+    #[test]
+    fn the_screen_rejects_what_a_regex_can_see() {
+        assert_eq!(
+            screen_deliverable("a", "   "),
+            Some("empty".to_string()),
+            "an empty deliverable is screened"
+        );
+        assert!(
+            screen_deliverable("a", "short").is_some(),
+            "a deliverable under the floor is screened"
+        );
+        let placeholders = (0..10)
+            .map(|index| format!("row {index}: TODO confirm"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            screen_deliverable("a", &placeholders)
+                .map(|gate| gate.contains("placeholders"))
+                .unwrap_or(false),
+            "a placeholder-heavy deliverable is screened: {:?}",
+            screen_deliverable("a", &placeholders)
+        );
+        let solid = "# Review\n\n## Coverage\nEvery requested section is present and every \
+             finding is grounded in the source material the work was done against.\n\n\
+             ## Findings\nNone. The deliverable is complete, consistent and finishes every \
+             section the request named, with values delivered as values.\n";
+        assert_eq!(screen_deliverable("a", solid), None,);
     }
 
     #[test]

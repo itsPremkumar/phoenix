@@ -971,3 +971,86 @@ async fn a_recorded_run_can_be_judged_from_disk() {
     assert_eq!(bases[0].mode, "base");
     assert!(bases[0].graded(), "the demo judge scores the base runs");
 }
+
+#[tokio::test]
+async fn probes_replicate_every_candidate_and_the_identity_follows() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_dir = dir.path().join("base");
+    std::fs::create_dir_all(&base_dir).unwrap();
+    phoenix_harness::tree::write_tree(&phoenix_surface(), &base_tree(), &base_dir, true).unwrap();
+
+    let runs_root = dir.path().join("runs");
+    let adapter = Arc::new(DemoAdapter::new(base_dir, runs_root.clone()));
+    let service = HarnessService::new(
+        adapter,
+        proposer("A"),
+        HarnessRunSettings {
+            k: 1,
+            probes: 2,
+            modes: vec!["agg".to_string()],
+            runs_root: runs_root.clone(),
+            library_root: dir.path().join("library"),
+            ..Default::default()
+        },
+    );
+
+    let result = service.run_task("legal/task-1").await.unwrap();
+    assert_eq!(result.status, "ok", "errors: {:?}", result.errors);
+
+    // The generalised identity: R = k + 3k.probes = 1 + 6 = 7, P = 3.
+    let mode = result.modes.get("agg").unwrap();
+    let ledger = mode.get("ledger").unwrap();
+    assert_eq!(ledger.get("probes").unwrap().as_u64(), Some(2));
+    assert_eq!(ledger.get("R").unwrap().as_u64(), Some(7));
+    assert_eq!(ledger.get("expected_R").unwrap().as_u64(), Some(7));
+    assert_eq!(ledger.get("P").unwrap().as_u64(), Some(3));
+
+    // The merged rollouts are keyed by the primary label; the replicates exist on disk.
+    let rollouts = mode
+        .get("rollouts")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        rollouts
+            .iter()
+            .filter_map(|value| value.as_str())
+            .any(|label| label == "inv1#2"),
+        "replicate sub-labels are recorded: {rollouts:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_spend_cap_stops_the_phases_and_records_the_cap() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_dir = dir.path().join("base");
+    std::fs::create_dir_all(&base_dir).unwrap();
+    phoenix_harness::tree::write_tree(&phoenix_surface(), &base_tree(), &base_dir, true).unwrap();
+
+    let runs_root = dir.path().join("runs");
+    let adapter = Arc::new(DemoAdapter::new(base_dir, runs_root.clone()));
+    let service = HarnessService::new(
+        adapter,
+        proposer("A"),
+        HarnessRunSettings {
+            k: 1,
+            modes: vec!["agg".to_string()],
+            runs_root: runs_root.clone(),
+            library_root: dir.path().join("library"),
+            // A zero cap is spent the moment the run starts: the candidate and final
+            // probes are skipped, the mode records the cap, and the task completes
+            // honestly as partial instead of pretending nothing happened.
+            max_usd: Some(0.0),
+            ..Default::default()
+        },
+    );
+
+    let result = service.run_task("legal/task-1").await.unwrap();
+    assert_eq!(result.status, "partial");
+    let mode = result.modes.get("agg").unwrap();
+    assert_eq!(mode.get("capped").unwrap().as_bool(), Some(true));
+    assert!(
+        !result.selections.get("agg").map(|selection| selection.get("ok").and_then(serde_json::Value::as_bool).unwrap_or(false)).unwrap_or(false),
+        "a capped run that probed nothing must not claim a selection"
+    );
+}

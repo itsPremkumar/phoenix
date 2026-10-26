@@ -24,6 +24,15 @@ pub struct HarnessRunSettings {
     pub k: usize,
     /// The modes to run.
     pub modes: Vec<String>,
+    /// How many replicates each candidate and final is rolled. One is the published
+    /// method's budget; more separate a good edit from a lucky rollout, at `3k` extra
+    /// rollouts per extra probe.
+    #[serde(default = "default_probes")]
+    pub probes: usize,
+    /// The spend ceiling of one task. When the ledger reaches it, the remaining phases
+    /// fall back instead of spending, and the mode is recorded `capped`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_usd: Option<f64>,
     /// The seed.
     pub seed: Option<i64>,
     /// The tag.
@@ -42,11 +51,17 @@ pub struct HarnessRunSettings {
     pub library_root: PathBuf,
 }
 
+fn default_probes() -> usize {
+    1
+}
+
 impl Default for HarnessRunSettings {
     fn default() -> Self {
         Self {
             k: 1,
             modes: vec!["agg".to_string()],
+            probes: 1,
+            max_usd: None,
             seed: None,
             tag: String::new(),
             split: "all".to_string(),
@@ -65,6 +80,11 @@ impl HarnessRunSettings {
         if self.k < 1 {
             return Err(crate::error::HarnessError::Config(
                 "k must be positive".to_string(),
+            ));
+        }
+        if self.probes < 1 {
+            return Err(crate::error::HarnessError::Config(
+                "probes must be at least 1".to_string(),
             ));
         }
         if self.modes.is_empty() {
@@ -205,6 +225,8 @@ impl HarnessService {
             self.settings.seed,
             &self.settings.tag,
             &mut libraries,
+            self.settings.probes,
+            self.settings.max_usd,
         )
         .await?;
         self.persist(&result).await?;
@@ -372,6 +394,8 @@ impl HarnessService {
             &self.settings.only_domains,
             &self.settings.only_tasks,
             self.settings.max_tasks,
+            self.settings.probes,
+            self.settings.max_usd,
         )
         .await?;
         self.write_sweep_record(&record)?;
@@ -483,8 +507,65 @@ impl HarnessService {
         crate::judge::write_rows(&path, &merged).map_err(|error| {
             HarnessError::Storage(format!("could not write judged.json: {error}"))
         })?;
+        self.retract_regressions(&merged)?;
         let summaries = report::summarise(&merged);
         Ok((merged, summaries))
+    }
+
+    /// Retract every adopted entry whose grade came in below its own base rollouts.
+    ///
+    /// A library that can only grow will keep a measured regression as if it were knowledge:
+    /// the entry is dropped from the domain and the retraction is recorded in
+    /// `REGRESSIONS.md`, so the next task neither inherits the lesson nor loses the history.
+    fn retract_regressions(&self, rows: &[Scored]) -> Result<()> {
+        let mut base_fracs: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+        for row in rows {
+            if row.mode != "base" {
+                continue;
+            }
+            if let Some(frac) = row.frac() {
+                base_fracs.entry(row.task_id.clone()).or_default().push(frac);
+            }
+        }
+        if base_fracs.is_empty() {
+            return Ok(());
+        }
+        let mut retracted_by: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+        for row in rows {
+            if row.mode != "agg" && row.mode != "seq" {
+                continue;
+            }
+            let Some(adopted) = row.frac() else {
+                continue;
+            };
+            let Some(bases) = base_fracs.get(&row.task_id) else {
+                continue;
+            };
+            if bases.is_empty() {
+                continue;
+            }
+            let base_mean = bases.iter().sum::<f64>() / bases.len() as f64;
+            if adopted >= base_mean {
+                continue;
+            }
+            let domain = self.adapter.domain_of(&row.task_id);
+            let mut library = self.library(&row.mode, &domain);
+            if library.retract_regression(&row.task_id, adopted, base_mean)? {
+                retracted_by
+                    .entry((row.mode.to_string(), domain))
+                    .or_default()
+                    .push(row.task_id.clone());
+            }
+        }
+        for ((mode, domain), tasks) in retracted_by {
+            tracing::info!(
+                mode = %mode,
+                domain = %domain,
+                tasks = %tasks.join(", "),
+                "retracted library entries that graded below their own base rollouts"
+            );
+        }
+        Ok(())
     }
 
     /// Judge the base rollouts the summaries record, into `base_judged.json`.

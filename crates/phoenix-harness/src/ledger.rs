@@ -1,19 +1,27 @@
-//! Budget accounting: `R = 4k` rollouts and `P = 3k` improvement stages.
+//! Budget accounting: `R = k + 3k·probes` rollouts and `P = 3k` improvement stages.
 //!
 //! The base executions count toward each mode. Retries are separate invocation counts;
 //! selection and reflection are recorded outside this ledger, because they are not part of
-//! the improvement procedure.
+//! the improvement procedure. At the paper's default of one probe per harness the identity
+//! is the published `R = 4k, P = 3k`; more probes replicate each candidate and each final to
+//! separate a good edit from a lucky rollout.
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{HarnessError, Result};
 
-/// `R = 4k`: `k` shared base + `2k` candidates + `k` finals.
+/// `R = k + 3k·probes`: `k` shared base + `2k·probes` candidate rollouts + `k·probes`
+/// final rollouts. At `probes = 1` this is the published `R = 4k`.
 pub fn expected_rollouts(k: usize) -> usize {
-    4 * k
+    expected_rollouts_with_probes(k, 1)
 }
 
-/// `P = 3k`: `k` INV + `k` DOM + `k` compositions.
+/// The generalised rollout budget for a run with `probes` replicates per harness.
+pub fn expected_rollouts_with_probes(k: usize, probes: usize) -> usize {
+    k + 3 * k * probes.max(1)
+}
+
+/// `P = 3k`: `k` INV + `k` DOM + `k` compositions. Replicates do not add sessions.
 pub fn expected_sessions(k: usize) -> usize {
     3 * k
 }
@@ -42,19 +50,28 @@ pub struct Ledger {
     pub task_id: String,
     /// The width or depth of the recursion.
     pub k: usize,
+    /// How many replicates each candidate and final is rolled.
+    pub probes: usize,
     /// The recorded events, in order.
     pub entries: Vec<Entry>,
 }
 
 impl Ledger {
-    /// A fresh ledger.
+    /// A fresh ledger at the published budget (one probe per harness).
     pub fn new(mode: impl Into<String>, task_id: impl Into<String>, k: usize) -> Self {
         Self {
             mode: mode.into(),
             task_id: task_id.into(),
             k,
+            probes: 1,
             entries: Vec::new(),
         }
+    }
+
+    /// Set the replicate count the identity is checked against.
+    pub fn with_probes(mut self, probes: usize) -> Self {
+        self.probes = probes.max(1);
+        self
     }
 
     /// Record a rollout.
@@ -138,14 +155,14 @@ impl Ledger {
             .sum()
     }
 
-    /// Refuse to close unless the recorded events show exactly `R = 4k` and `P = 3k`, with no
-    /// duplicate label.
+    /// Refuse to close unless the recorded events show exactly `R = k + 3k·probes` and
+    /// `P = 3k`, with no duplicate label.
     ///
     /// Duplicates are checked before the counts, because a duplicate can satisfy them: a
     /// repeated label means two stages wrote the same run id and one silently overwrote the
     /// other, so a candidate the ledger counts was never actually produced.
     pub fn assert_identity(&self) -> Result<()> {
-        let want_r = expected_rollouts(self.k);
+        let want_r = expected_rollouts_with_probes(self.k, self.probes);
         let want_p = expected_sessions(self.k);
         let rollouts = self.labels("rollout");
         let sessions = self.labels("session");
@@ -191,8 +208,9 @@ impl Ledger {
             "mode": self.mode,
             "task_id": self.task_id,
             "k": self.k,
+            "probes": self.probes,
             "R": self.r(),
-            "expected_R": expected_rollouts(self.k),
+            "expected_R": expected_rollouts_with_probes(self.k, self.probes),
             "P": self.p(),
             "expected_P": expected_sessions(self.k),
             "session_attempts": self.session_attempts(),
@@ -246,6 +264,25 @@ mod tests {
         closed_ledger(2).assert_identity().unwrap();
         assert_eq!(expected_rollouts(2), 8);
         assert_eq!(expected_sessions(2), 6);
+    }
+
+    #[test]
+    fn the_identity_generalises_with_probes() {
+        // R = k + 3k·probes: one base, two candidates and one final, each probed twice.
+        let mut ledger = Ledger::new("agg", "task-1", 1).with_probes(2);
+        ledger.rollout("base1", 0.0, false);
+        for probe in 1..=2 {
+            ledger.rollout(format!("inv1#{probe}"), 0.0, false);
+            ledger.rollout(format!("dom1#{probe}"), 0.0, false);
+            ledger.rollout(format!("agg1#{probe}"), 0.0, false);
+        }
+        ledger.session("inv1", 0.0, false, 1);
+        ledger.session("dom1", 0.0, false, 1);
+        ledger.session("agg1", 0.0, false, 1);
+        ledger.assert_identity().unwrap();
+        assert_eq!(expected_rollouts_with_probes(1, 2), 7);
+        assert_eq!(expected_rollouts_with_probes(2, 1), 8);
+        assert_eq!(expected_rollouts_with_probes(3, 0), 4 * 3, "probes floors at 1");
     }
 
     #[test]
