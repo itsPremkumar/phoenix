@@ -212,34 +212,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             Some(service) => agent.with_letta(service),
             None => agent,
         };
-        let verification_root = config
-            .security
-            .workspace_roots
-            .first()
-            .cloned()
-            .unwrap_or(std::env::current_dir()?);
-        let verification_recipes = config
-            .orchestrator
-            .verification_recipes
-            .iter()
-            .map(|recipe| phoenix_orchestrator::acceptance::CommandRecipe {
-                criterion: recipe.criterion.clone(),
-                program: recipe.program.clone(),
-                args: recipe.args.clone(),
-                cwd: recipe.cwd.clone(),
-                timeout_ms: recipe.timeout_ms,
-                expected_exit_code: recipe.expected_exit_code,
-            })
-            .collect();
-        let evidence_collector: Arc<dyn phoenix_orchestrator::acceptance::TaskEvidenceCollector> =
-            if verification_recipes.is_empty() {
-                Arc::new(phoenix_orchestrator::acceptance::NoEvidenceCollector)
-            } else {
-                Arc::new(phoenix_orchestrator::acceptance::CommandRecipeCollector::new(
-                    verification_root,
-                    verification_recipes,
-                )?)
-            };
+        // The cognition superstructure shares the SurrealDB datastore the repos
+        // selected; a failure to open leaves the scheduled agent without it.
+        let agent = match phoenix_cognition::service_from_config(config, "local", "default").await {
+            Ok(Some(service)) => agent.with_cognition(service),
+            Ok(None) => agent,
+            Err(error) => {
+                tracing::warn!(%error, "the cognition layer could not be opened; it stays unavailable");
+                agent
+            }
+        };
         let verifier = phoenix_orchestrator::acceptance::AcceptanceTaskVerifier::new(
             evidence_collector,
             if config.orchestrator.verification_recipes.is_empty() {

@@ -37,6 +37,7 @@ depends_on = [
 [crates.phoenix-agent]
 depends_on = [
     "phoenix-apply-patch",
+    "phoenix-cognition",
     "phoenix-config",
     "phoenix-core",
     "phoenix-hooks",
@@ -106,6 +107,7 @@ depends_on = [
     "phoenix-a2a",
     "phoenix-acp",
     "phoenix-agent",
+    "phoenix-cognition",
     "phoenix-api",
     "phoenix-apply-patch",
     "phoenix-automations",
@@ -226,6 +228,15 @@ depends_on = [
     "phoenix-core",
     "phoenix-skills",
     "phoenix-storage",
+]
+
+[crates.phoenix-cognition]
+depends_on = [
+    "phoenix-config",
+    "phoenix-core",
+    "phoenix-memory",
+    "phoenix-models",
+    "phoenix-storage-surrealdb",
 ]
 
 [crates.phoenix-letta]

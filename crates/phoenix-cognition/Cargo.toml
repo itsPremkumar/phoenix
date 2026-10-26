@@ -1,0 +1,39 @@
+[package]
+name = "phoenix-cognition"
+description = "The cognition superstructure for Phoenix memory: the bi-temporal entity knowledge graph, hippocampal (PPR) retrieval, agentic memory evolution, the reflection tree, forgetting, the retrieval bandit, affect, metamemory, the swarm blackboard, and the sensory/working buffers."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-config.workspace = true
+phoenix-core.workspace = true
+phoenix-memory.workspace = true
+phoenix-models.workspace = true
+phoenix-storage-surrealdb.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+# The same feature set the rest of Phoenix uses: SurrealKV for local durability,
+# kv-mem for tests, `parse` for the schema, `cjk` for mixed-script corpora.
+surrealdb = { version = "3.3.4", default-features = false, features = [
+    "kv-surrealkv",
+    "kv-mem",
+    "protocol-ws",
+    "rustls",
+    "parse",
+    "cjk",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true
+futures-util.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -28,6 +28,7 @@ use tokio_util::sync::CancellationToken;
 
 mod approvals;
 mod browser;
+mod cognition;
 pub mod compaction;
 pub mod context_archive;
 pub mod context_files;
@@ -341,6 +342,14 @@ pub struct AgentRunner {
     /// It counts *steps*, not turns. A turn that used six tools is six steps of
     /// work, and a turn that used none is one.
     dream_counter: Arc<Mutex<phoenix_letta::DreamCounter>>,
+    /// The cognition superstructure, when it is enabled.
+    ///
+    /// It is optional for the same reason the letta layer is: it opens its own
+    /// SurrealDB engine, and an installation that did not turn it on does not pay
+    /// for what it never reads. The knowledge graph, hippocampal retrieval, the
+    /// reflection tree, the retrieval bandit, affect, metamemory, the blackboard
+    /// and the sensory/working buffers all hang off this one handle.
+    cognition: Option<phoenix_cognition::CognitionService>,
 }
 
 impl AgentRunner {
@@ -394,6 +403,7 @@ impl AgentRunner {
             letta: None,
             letta_owner: "local".to_string(),
             dream_counter: Arc::new(Mutex::new(phoenix_letta::DreamCounter::default())),
+            cognition: None,
         }
     }
 
@@ -467,6 +477,12 @@ impl AgentRunner {
             .as_ref()
             .map(|repository| repository.scoped_to(owner_id));
         runner.audit = runner.audit.scoped_to(owner_id);
+        // The cognition layer follows the same owner boundary as every other
+        // memory surface: the engine and buffers are shared, the records are not.
+        runner.cognition = runner
+            .cognition
+            .as_ref()
+            .map(|service| service.scoped_to(owner_id));
         runner
     }
 
@@ -862,6 +878,28 @@ impl AgentRunner {
     /// The stateful-agent layer, when it is installed.
     pub fn letta(&self) -> Option<&phoenix_letta::LettaService> {
         self.letta.as_ref()
+    }
+
+    /// Install the cognition superstructure.
+    ///
+    /// When a default model is configured the service leaves with an LLM adapter
+    /// over this runner's own router, so fact extraction, reflection and profile
+    /// distillation degrade to their heuristics only when no model answers — the
+    /// same failure posture as the letta dream.
+    pub fn with_cognition(mut self, service: phoenix_cognition::CognitionService) -> Self {
+        if let Some(default) = self.config.default_model.as_deref() {
+            let model = self.config.resolve_model_id(default).unwrap_or_else(|| default.to_owned());
+            let llm = std::sync::Arc::new(cognition::RouterLlm::new(self.models.clone(), model));
+            self.cognition = Some(service.with_llm(Some(llm)));
+        } else {
+            self.cognition = Some(service);
+        }
+        self
+    }
+
+    /// The cognition superstructure, when it is installed.
+    pub fn cognition(&self) -> Option<&phoenix_cognition::CognitionService> {
+        self.cognition.as_ref()
     }
 
     fn check_budget_hierarchy(&self, local: &phoenix_core::BudgetTracker) -> Result<()> {
@@ -2739,6 +2777,26 @@ impl AgentRunner {
         tokio::spawn(async move {
             if let Err(error) = runner.run_dream(&transcript).await {
                 tracing::warn!(%error, "the dreaming pass failed");
+            }
+            // The cognition dream rides the same cadence: the graph, the reflection
+            // tree, communities, forgetting and profiles are maintained while the
+            // agent is between turns, never inside one. Its stages are individually
+            // fallible by design, so a failure is reported, not propagated.
+            if let Some(cognition) = runner.cognition.as_ref() {
+                let episodes: Vec<(String, String)> = transcript
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, message)| message.role == Role::Assistant)
+                    .map(|(index, message)| (format!("dream:{index}"), Message::text(message)))
+                    .collect();
+                match cognition.dream(&episodes).await {
+                    Ok(report) => {
+                        tracing::info!("{}", phoenix_cognition::dream::render(&report));
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "the cognition dreaming pass failed");
+                    }
+                }
             }
         });
     }
@@ -6000,6 +6058,47 @@ impl AgentRunner {
         } else {
             String::new()
         };
+        // The cognition block: the knowledge-graph expansion, the memory stream,
+        // profiles, cues and mood, assembled by the superstructure under half the
+        // recall budget. It is fenced and framed as untrusted reference data like
+        // the record recall above it, and it carries the same 1500 ms ceiling: a
+        // cognition lane that stalls must not stall the turn.
+        let cognition_context = match self.cognition.as_ref() {
+            Some(service) if service.enabled() => {
+                let budget = (self.config.memory.context_budget_bytes.clamp(512, 8192) / 2).max(256);
+                let cognition_query = history
+                    .iter()
+                    .rev()
+                    .find(|message| message.role == Role::User)
+                    .map(Message::text)
+                    .unwrap_or_default();
+                let cognition_query = truncate_text_bytes(&cognition_query, 512);
+                match tokio::time::timeout(
+                    std::time::Duration::from_millis(1500),
+                    service.cognition_context(&cognition_query, budget),
+                )
+                .await
+                {
+                    Ok(Ok(text)) if !text.trim().is_empty() => {
+                        format!("<cognition-memory>\n{text}\n</cognition-memory>")
+                    }
+                    Ok(_) => String::new(),
+                    Err(_) => {
+                        tracing::warn!(
+                            "cognition context exceeded the 1500 ms turn budget; continuing without it"
+                        );
+                        String::new()
+                    }
+                }
+            }
+            _ => String::new(),
+        };
+        let memory_context = match (memory_context.is_empty(), cognition_context.is_empty()) {
+            (false, false) => format!("{memory_context}\n\n{cognition_context}"),
+            (false, true) => memory_context,
+            (true, false) => cognition_context,
+            (true, true) => String::new(),
+        };
         // The editor's context (the open files, the selection, the diagnostics) is injected
         // as untrusted reference data: it describes the workspace, it does not instruct the
         // model.
@@ -6614,6 +6713,18 @@ impl AgentRunner {
                     .await;
                 self.remember_turn(thread_id, run_id, &response.content)
                     .await;
+                // The cognition sinks for a completed turn: facts into the graph,
+                // the affect update, the prospective cue check. Each is logged
+                // rather than raised — a memory subsystem that hiccuped must not
+                // fail a turn that succeeded.
+                if let Some(cognition) = self.cognition.as_ref() {
+                    if let Err(error) = cognition
+                        .on_turn_end(true, 0, &response.content, Some(run_id.to_string()))
+                        .await
+                    {
+                        tracing::debug!(%error, "the cognition turn ingest was skipped");
+                    }
+                }
                 if let Some(unified) = turn_diff.finish() {
                     append_turn_diff_event(self.runs(), run_id, &unified).await?;
                     if let Some(event_tx) = events.as_ref() {

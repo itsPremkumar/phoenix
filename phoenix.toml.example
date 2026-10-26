@@ -126,6 +126,76 @@ consolidation_interval_hours = 24
 # The maximum number of live records of one type in one scope. Zero is unbounded.
 max_items_per_type = 0
 
+# The cognition superstructure: the research-grade memory systems layered on top of
+# the record store. See docs/MEMORY_MATRIX_PLAN.md for the full matrix. Everything
+# pure-Rust defaults on; everything that needs a model call defaults off, so the
+# memory layer costs nothing extra out of the box.
+[memory.cognition]
+# Master switch. When false, none of the subsystems below run.
+enabled = true
+# The bi-temporal entity knowledge graph (Zep/Graphiti style): entity nodes, typed
+# fact edges with event time (`t_valid`/`t_invalid`) and ingestion time, invalidation
+# instead of deletion.
+knowledge_graph = true
+# HippoRAG-style multi-hop retrieval: personalized PageRank over the fact graph,
+# seeded by the entities of the current query.
+ppr_retrieval = true
+# Label-propagation communities over the fact graph, for topic maps.
+communities = true
+# A-MEM style agentic memory: new notes link to their neighbors and evolve them.
+zettel = true
+# Generative-Agents memory-stream scoring: recency x importance x relevance on
+# every recall.
+stream_scoring = true
+# The reflection tree, grown by the dream orchestrator. Needs a model call, so it
+# is off by default.
+reflection = false
+# Ebbinghaus decay, SM-2 spaced repetition and capacity eviction.
+forgetting = true
+# The adaptive retrieval bandit: UCB1 over the lexical / vector / hybrid / graph /
+# ppr strategies, learning from recall usefulness feedback.
+bandit = true
+# Affect: the agent's mood state, and mood-congruent recall biasing.
+affect = true
+# Metamemory: known unknowns, calibration and the memory health report.
+metamemory = true
+# The prospective cue engine: intentions fire when their trigger matches.
+prospective = true
+# The swarm blackboard: shared, keyed, revisioned writes between agents.
+blackboard = true
+# Distilled entity/user/bot/project profiles.
+profiles = true
+# The in-process sensory (echoic) ring buffer with an attention gate.
+sensory = true
+# The paged working set with pinning and spilling.
+working = true
+# Generic memory handoffs between agents (delegations, subagent handovers).
+handoff = true
+# The sleep-time (dream) orchestrator: extract, reconcile, reflect, generalize,
+# forget. Needs model calls for the reflection and profile steps.
+dreaming = false
+# The memory-stream weights and recency half-life, in days.
+stream_w_recency = 0.2
+stream_w_importance = 0.3
+stream_w_relevance = 0.5
+recency_half_life_days = 7.0
+# The Ebbinghaus stability used before a record has reinforcement history, in days.
+default_stability_days = 7.0
+# The bandit's exploration constant.
+bandit_c = 1.2
+# The mood-congruence recall bias, in [0, 1]. Zero disables biasing.
+affect_bias = 0.15
+# The sensory buffer capacity, in entries, and how many entries are promoted to
+# the working set per turn.
+sensory_capacity = 256
+sensory_top_k = 6
+# The working set's byte budget before spilling.
+working_budget_bytes = 12288
+# Reflections grow when the average importance of recent reflections crosses this
+# threshold, after at least reflection_min_episodes new episodes.
+reflection_threshold = 0.65
+reflection_min_episodes = 5
+
 # The stateful-agent layer.
 #
 # This is the part that gives an agent a memory it *owns*: named memory blocks it
