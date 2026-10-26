@@ -562,6 +562,9 @@ shell_allowlist = []
 # tool_costs = { read_file = 1, search = [1, 4] }
 # spend_limit = 100.0
 # cost_unit = "credits"
+# The trust tier: `full` (default) or `untrusted`. An untrusted server's tools
+# fail closed unless their annotations declare readOnlyHint: true.
+# trust = "full"
 
 # Hooks run around tool calls and turns. A hook receives a JSON payload on stdin and may
 # answer `{"decision": "deny", "reason": "..."}` to block a call. A failing hook is
@@ -617,6 +620,17 @@ shell_allowlist = []
 # ranges, `.lan`/`.internal` names). Off by default; the cloud metadata endpoints
 # stay blocked even when this is on.
 # browser_allow_private_urls = false
+
+# Desktop control (computer use). Off by default: it reads the operator's real
+# screen and moves the operator's real pointer. The model never names a
+# coordinate, a selector, a key or typed text — it names a numbered element from
+# the latest observation, the action is resolved against a FRESH observation at
+# dispatch time, and a stale sentinel is refused. Paste forwards only the
+# operator's own clipboard and needs its own opt-in. The Windows backend
+# captures one element per visible window and can save a BMP screenshot.
+# computer_control = true
+# computer_allow_paste = false
+# computer_allowed_windows = []
 
 # Deep research. Off by default: it reaches the network and spends model calls. The tool
 # runs a staged search (discovery, specific evidence, adversarial contradiction, fact

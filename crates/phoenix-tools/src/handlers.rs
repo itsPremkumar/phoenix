@@ -406,6 +406,24 @@ async fn browser(request: HandlerRequest<'_>) -> ToolOutput {
     }
 }
 
+async fn computer_observe(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    registry.execute_computer_observe(arguments).await
+}
+
+async fn computer_act(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    registry.execute_computer_act(arguments).await
+}
+
 async fn utility(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         registry,
@@ -640,6 +658,8 @@ builtin_handler!(
     utility
 );
 builtin_handler!(DeepResearch, ["deep_research"], deep_research);
+builtin_handler!(ComputerObserve, ["computer_observe"], computer_observe);
+builtin_handler!(ComputerAct, ["computer_act"], computer_act);
 builtin_handler!(Checkpoint, ["checkpoint"], checkpoint);
 builtin_handler!(CodeIndex, ["code_index"], code_index);
 builtin_handler!(

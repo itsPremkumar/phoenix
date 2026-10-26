@@ -64,6 +64,12 @@ pub struct McpServerConfig {
     /// progress events (the experimental Triggers & Events posture upstream).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub events: Option<bool>,
+    /// The operator's trust tier: `full` (default) or `untrusted`. An untrusted
+    /// server's tools are gated: only tools whose annotations declare
+    /// `readOnlyHint: true` run without an operator decision; everything else
+    /// fails closed with the fix named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -179,6 +185,10 @@ pub struct McpTool {
     pub name: String,
     pub description: String,
     pub input_schema: Value,
+    /// The server's declared annotations (`readOnlyHint`, and friends), when
+    /// it sent any. The trust tier reads `readOnlyHint` from here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotations: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -775,6 +785,7 @@ mod tests {
             spend_limit: None,
             cost_unit: None,
             events: None,
+            trust: None,
         };
         // A server that cannot start has no catalog, and the failure is reported.
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -822,6 +833,8 @@ mod tests {
                 spend_limit: None,
                 cost_unit: None,
                 events: None,
+            trust: None,
+                trust: None,
             })
             .await;
 

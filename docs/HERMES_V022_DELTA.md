@@ -183,3 +183,48 @@ implemented on this branch:
 | 8.3 | The scorecard judge: fail-open auxiliary call, independent of the learning fork, `[learning] scorecards_enabled` (default off) | `background_review.py` (fork) — exceeded: upstream never scores the turn | `phoenix-agent/src/scorecard.rs` + `file_turn_scorecard` | IMPLEMENTED (parse/clamp tests) |
 | 8.4 | The self-awareness surface: rolling efficacy, the live next-turn improvement cue, staged proposals, learning posture, delegation picture | — (C.5: no aggregate self-view upstream) | `phoenix-api/src/routes/self_status.rs`: `GET /api/self/status`, `GET /api/threads/{id}/scorecards` | IMPLEMENTED |
 | 8.5 | Phases 2–5 (improvement nudges riding the next turn, efficacy-linked curation, temporal learning graph, goal+scorecard roll-up, evolution consuming ineffective turns) | — | sequenced in the mastery plan | PLANNED |
+
+---
+
+## 9. Phase 3 — the full capability audit (every major Hermes capability vs Phoenix)
+
+A complete source-level read of Hermes v0.22.5's runtime and interaction
+families, mapped against Phoenix. Status: `MATCHED` (Phoenix has the
+capability), `BEYOND` (Phoenix strictly exceeds it), `NEW` (implemented in
+this phase), `GAP-DEFERRED` (named, sequenced, not built).
+
+| Family | Hermes contract (source) | Phoenix | Status |
+|---|---|---|---|
+| **Bot mode / teammates** | eternal "Bot Chat" sessions per profile, `message_agent` DMs, capability-epoch prompt invalidation (`tools/bot_mode_*.py`) | workforce bots + per-bot delegation tools + channels/DMs | MATCHED (the roster is bot-registry based; epoch invalidation rides the per-turn toolset rebuild) |
+| **Subagents / delegation** | tasks/goal/context/output_schema/groups; depth-derived roles; background completion queue; per-child budgets (`delegate_tool*.py`, `async_delegation.py`) | delegation v3 + routes + tiers + batch groups + background queue + per-child budget + worktree isolation + heartbeats + the durable route audit Hermes lacks | BEYOND (§1, B.1) |
+| **Deep research** | none — composed from web_search/web_extract + the grounded-citations skill; no engine | `phoenix-research`: five bounded stages (discovery, evidence, adversarial contradiction, fact verification, synthesis) with deterministic `[S1]…` anchors and per-source verification status, plus the adversarial `Council` | BEYOND (a real engine vs composed prompts) |
+| **Kanban boards** | 15 verbs, review flow, worker log, CAS fences (`kanban_tools.py`) | 13 tools + CLI + review flow + attachments; the board never declares a card complete | MATCHED |
+| **Goal loop ("Ralph")** | 4-verdict judge, WAIT directives, gates-before-judge, 20-turn budget (`goals.py`) | 3-verdict fail-open judge + deterministic acceptance recipes + turn budget | MATCHED (core loop); WAIT/BLOCKED directives GAP-DEFERRED |
+| **Skills** | tiers, quarantine, staged writes + ledger, curator, optional-skills loader | skill library + staging + ledger + curator + usage telemetry | MATCHED |
+| **Browser use** | v0.22.5 **removed** the action tools: one `browser_exec` (Python-in-browser-harness) + `browser_cdp` + dialog tool + session v2 layers | 15 CDP action tools + the URL policy floors (§3) + a read-only raw CDP escape hatch | BEYOND (a real action model vs a code-injection harness — Phoenix refuses in-page script execution on purpose) |
+| **Computer use** | `computer_use` via cua-driver: SOM/vision/AX capture, coordinate + element actions, blocked keys, approval gates (`tools/computer_use/`) | `computer.rs` decision layer (sentinel + semantic index + re-observation; no coordinates, no typed text, no raw keys **by construction**) + the NEW Windows backend: window enumeration observation, BMP screenshot, SendInput for click/right-click/hover/focus/scroll/clipboard-paste, window allowlist, opt-in config | NEW — stricter than upstream: the model cannot leak an address because the action type has no address field |
+| **Vision / media** | `vision_analyze` (region crop, native-or-aux, embed budget), `video_analyze`, image gen/edit, TTS/STT | `vision_analyze` native inline (accepts BMP for desktop screenshots), image gen + edit, TTS/STT | MATCHED (region crop + history embed budget GAP-DEFERRED; video_analyze GAP-DEFERRED) |
+| **Web** | 11 provider plugins + rescue ring + TTL memo; extract 5-URL/head+tail | web_search (keyless DDG + endpoint) + web_extract with private-address floors + spill | MATCHED (provider registry GAP-DEFERRED; Phoenix is keyless-first by design) |
+| **Code execution** | persistent kernels; the code CAN call agent tools (`hermes_tools`) | Code Mode (the model writes a program that calls the tools) + `execute_code` fresh-process Node/Python | MATCHED (kernel persistence across calls GAP-DEFERRED; tools-in-code exists as Code Mode) |
+| **Connectors** | `manage_connections` hosted accounts + MCP install; data-use governance | EXCLUDED (vendor account plumbing) — MCP servers carry integrations instead | EXCLUDED |
+| **MCP client** | stdio+HTTP+SSE, OAuth, sampling, elicitation, trust tiers, costs, events, keepalive | stdio + costs + spend limits (§2) + live progress (§2.6) + the NEW trust tiers: `trust = "untrusted"` fails closed on any tool without `readOnlyHint: true` | MATCHED core + NEW trust tier; HTTP/SSE transports + OAuth + sampling GAP-DEFERRED |
+| **Curator / self-improvement** | file-shaped telemetry; idle-based staleness | turn scorecards + `/api/self/status` + the mastery plan's efficacy-linked phases | BEYOND (§8) |
+
+### Phase 3 implementation notes
+
+* `computer_observe` / `computer_act` (privileged, opt-in `[tools]
+  computer_control`, paste needs `computer_allow_paste`, window allowlist
+  `computer_allowed_windows`): observe returns the numbered window elements +
+  a fresh sentinel (+ optional BMP screenshot under `.phoenix/outputs/`,
+  viewable by `vision_analyze`); act resolves the model's semantic element
+  action against a **fresh** capture — stale sentinel, gone element,
+  non-actionable element, off-allowlist window: all refused, and a refusal is
+  reported as a refusal. The backend is Windows (`computer_windows.rs`, raw
+  FFI, no new dependencies); other platforms keep the fully-tested decision
+  layer and report that no backend is compiled in. The deliberate deltas vs
+  upstream's `computer_use`: no coordinate actions, no raw key actions, no
+  model-typed text — the type system forbids them.
+* MCP trust tiers: `trust = "untrusted"` on a server gates every tool whose
+  annotations do not declare `readOnlyHint: true` (missing annotations count
+  as write-capable, because discovery-time hints are not proof). The refusal
+  names the operator fix; `trust = "full"` (the default) is unchanged.

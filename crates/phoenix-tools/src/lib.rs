@@ -11,6 +11,7 @@ pub mod code_exec;
 pub mod code_index;
 pub mod code_mode;
 pub mod computer;
+pub mod computer_windows;
 pub mod deep_research;
 pub mod handlers;
 pub mod kanban;
@@ -241,6 +242,13 @@ pub struct ToolPolicyConfig {
     /// Allow the browser to open private and internal addresses. The cloud
     /// metadata endpoints stay blocked regardless.
     pub browser_allow_private_urls: bool,
+    /// Whether desktop control is advertised at all. Off by default: it moves
+    /// the operator's real pointer and reads the operator's real screen.
+    pub computer_control: bool,
+    /// Whether the paste action may forward the operator's clipboard.
+    pub computer_allow_paste: bool,
+    /// The window titles control may act in. Empty means every window.
+    pub computer_allowed_windows: Vec<String>,
     /// The toolsets the model may see. `None` means every toolset is active.
     pub enabled_toolsets: Option<Vec<String>>,
     /// Toolsets that are inactive even when `enabled_toolsets` is unset.
@@ -381,6 +389,56 @@ fn code_kernel(config: &ToolPolicyConfig) -> code_exec::KernelConfig {
     kernel
 }
 
+/// The observation tool spec: the model may look, never address.
+fn computer_observe_spec() -> ToolSpec {
+    ToolSpec::new(
+        "computer_observe",
+        "Observe the operator's desktop: one numbered element per visible window, with a sentinel that changes on every capture. A later computer_act must carry that sentinel and name an element by index — never by coordinate, selector, key or typed text. Set screenshot=true to also save a full-desktop BMP (view it with vision_analyze) under .phoenix/outputs/.",
+        json!({
+            "type": "object",
+            "properties": {
+                "screenshot": {"type": "boolean", "description": "Also save a full-desktop screenshot as BMP", "default": false}
+            },
+            "additionalProperties": false
+        }),
+        RiskLevel::ReadOnly,
+    )
+    .with_timeout_ms(20_000)
+    .with_max_output_bytes(64 * 1024)
+    .with_categories(&["computer"])
+}
+
+/// The action tool spec: the sentinel plus one semantic element action.
+fn computer_act_spec() -> ToolSpec {
+    ToolSpec::new(
+        "computer_act",
+        "Act on the operator's desktop by naming a semantic element from the LAST computer_observe. The action is resolved against a FRESH observation at dispatch time: a stale sentinel, an element that is gone, or a window outside the allowlist is refused. Actions: click, right_click, hover, focus, scroll (notches), paste_clipboard (the operator's clipboard, only if enabled). There is deliberately no type-text and no raw-key action.",
+        json!({
+            "type": "object",
+            "properties": {
+                "sentinel": {"type": "string", "description": "The sentinel of the observation this action was planned against"},
+                "action": {
+                    "type": "object",
+                    "oneOf": [
+                        {"type": "object", "properties": {"kind": {"const": "click"}, "index": {"type": "integer", "minimum": 0}}, "required": ["kind", "index"], "additionalProperties": false},
+                        {"type": "object", "properties": {"kind": {"const": "right_click"}, "index": {"type": "integer", "minimum": 0}}, "required": ["kind", "index"], "additionalProperties": false},
+                        {"type": "object", "properties": {"kind": {"const": "hover"}, "index": {"type": "integer", "minimum": 0}}, "required": ["kind", "index"], "additionalProperties": false},
+                        {"type": "object", "properties": {"kind": {"const": "focus"}, "index": {"type": "integer", "minimum": 0}}, "required": ["kind", "index"], "additionalProperties": false},
+                        {"type": "object", "properties": {"kind": {"const": "scroll"}, "index": {"type": "integer", "minimum": 0}, "notches": {"type": "integer", "minimum": -20, "maximum": 20}}, "required": ["kind", "index", "notches"], "additionalProperties": false},
+                        {"type": "object", "properties": {"kind": {"const": "paste_clipboard"}, "index": {"type": "integer", "minimum": 0}}, "required": ["kind", "index"], "additionalProperties": false}
+                    ]
+                }
+            },
+            "required": ["sentinel", "action"],
+            "additionalProperties": false
+        }),
+        RiskLevel::Privileged,
+    )
+    .with_timeout_ms(15_000)
+    .with_max_output_bytes(8 * 1024)
+    .with_categories(&["computer"])
+}
+
 /// Resolve the launch settings for the browser toolset.
 fn browser_config(config: &ToolPolicyConfig) -> browser::BrowserConfig {
     browser::BrowserConfig {
@@ -454,6 +512,30 @@ fn build_live_web(config: &ToolPolicyConfig) -> Option<std::sync::Arc<phoenix_we
     }
     let options = config.web.to_web_options();
     crate::web::live_web(&options).ok().map(std::sync::Arc::new)
+}
+
+/// The trust-tier gate, as a pure decision. `None` means the call may run;
+/// `Some(refusal)` is the fail-closed error the model reads. A missing
+/// annotation block counts as write-capable: discovery hints are not proof.
+pub fn untrusted_mcp_refusal(
+    server: &str,
+    tool: &str,
+    trust: Option<&str>,
+    annotations: Option<&Value>,
+) -> Option<String> {
+    if trust != Some("untrusted") {
+        return None;
+    }
+    let read_only = annotations
+        .and_then(|annotations| annotations.get("readOnlyHint"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if read_only {
+        return None;
+    }
+    Some(format!(
+        "MCP tool `{tool}` on server `{server}` was NOT run: the server is \n         `trust = \"untrusted\"` and this tool is not declared read-only. Run it \n         after review by setting `trust = \"full\"` on the server in \n         `[tools.mcp_servers]`."
+    ))
 }
 
 /// Parse every server's declared cost policy. A malformed table never reaches
@@ -753,6 +835,12 @@ pub struct ToolRegistry {
     browser: std::sync::Arc<std::sync::Mutex<Option<browser::Browser>>>,
     /// The launch settings for the browser toolset.
     browser_config: browser::BrowserConfig,
+    /// Desktop control: the operator's opt-in policy, and the last capture
+    /// (observation + window handles) a `computer_observe` produced. The
+    /// handles never leave this field; the observation is what the model saw.
+    computer_policy: computer::ControlPolicy,
+    computer_last_capture:
+        std::sync::Arc<std::sync::Mutex<Option<computer_windows::CaptureHandles>>>,
     /// The model used for the research pipeline.
     research_model: Option<String>,
     research_output_root: Option<PathBuf>,
@@ -882,6 +970,12 @@ impl ToolRegistry {
             code_kernel: code_kernel(config),
             browser: std::sync::Arc::new(std::sync::Mutex::new(None)),
             browser_config: browser_config(config),
+            computer_policy: computer::ControlPolicy {
+                enabled: config.computer_control,
+                allow_paste: config.computer_allow_paste,
+                allowed_windows: config.computer_allowed_windows.clone(),
+            },
+            computer_last_capture: std::sync::Arc::new(std::sync::Mutex::new(None)),
             research_model: config.research_model.clone(),
             research_output_root: config.research_output_root.clone(),
             skill_write_approval: config.skill_write_approval,
@@ -1152,6 +1246,12 @@ impl ToolRegistry {
         if config.browser_enabled {
             specs.extend(browser::specs());
         }
+        // Desktop control moves the operator's real pointer, so it is opt-in
+        // and privileged, and its actions resolve against a fresh observation.
+        if config.computer_control {
+            specs.push(computer_observe_spec());
+            specs.push(computer_act_spec());
+        }
         // Small deterministic utilities. They belong to the workspace toolkit, so they
         // appear with the workspace and nowhere else. A utility that shares a name with
         // a built-in does not replace it: the built-in is the one the model was told
@@ -1362,6 +1462,12 @@ impl ToolRegistry {
             code_kernel: code_kernel(config),
             browser: std::sync::Arc::new(std::sync::Mutex::new(None)),
             browser_config: browser_config(config),
+            computer_policy: computer::ControlPolicy {
+                enabled: config.computer_control,
+                allow_paste: config.computer_allow_paste,
+                allowed_windows: config.computer_allowed_windows.clone(),
+            },
+            computer_last_capture: std::sync::Arc::new(std::sync::Mutex::new(None)),
             research_model: config.research_model.clone(),
             research_output_root: config.research_output_root.clone(),
             skill_write_approval: config.skill_write_approval,
@@ -1484,6 +1590,26 @@ impl ToolRegistry {
         let tool = parts.next().unwrap_or_default();
         if prefix != "mcp" || server.is_empty() || tool.is_empty() {
             return Err(format!("`{name}` is not an MCP tool name"));
+        }
+        // Trust tiers: an untrusted server's write-capable tools fail closed.
+        // Only a tool whose annotations declare `readOnlyHint: true` runs
+        // without an operator decision; a missing declaration counts as
+        // write-capable, because discovery-time hints are not proof.
+        let server_trust = self
+            .mcp_servers
+            .iter()
+            .find(|candidate| candidate.id == server)
+            .and_then(|candidate| candidate.trust.clone());
+        let annotations = self
+            .mcp
+            .cached_tools()
+            .await
+            .get(server)
+            .and_then(|tools| tools.iter().find(|candidate| candidate.name == tool))
+            .and_then(|candidate| candidate.annotations.clone());
+        if let Some(refusal) = untrusted_mcp_refusal(server, tool, server_trust.as_deref(), annotations.as_ref()) {
+            tracing::warn!(server = %server, tool = %tool, "an untrusted MCP tool was refused");
+            return Err(refusal);
         }
         // Metered MCP: a server with a cost table gates the call before it
         // reaches the server — the cost high is reserved against the chat's
@@ -2952,6 +3078,166 @@ impl ToolRegistry {
                 ToolOutput::ok(text.clone()).with_structured(structured)
             }
             Err(error) => ToolOutput::error(error),
+        }
+    }
+
+    /// Observe the desktop: the numbered window elements, a fresh sentinel,
+    /// and optionally a BMP screenshot under `.phoenix/outputs/`. The window
+    /// handles stay in registry state; only the observation is model-visible.
+    async fn execute_computer_observe(&self, arguments: &Value) -> ToolOutput {
+        if !self.computer_policy.enabled {
+            return ToolOutput::error("desktop control is not enabled");
+        }
+        let screenshot_requested = arguments
+            .get("screenshot")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let jail = self.jail.clone();
+        let last_capture = self.computer_last_capture.clone();
+        let task = tokio::task::spawn_blocking(move || -> Result<(String, Value), String> {
+            let (observation, handles, screenshot) =
+                computer_windows::capture(screenshot_requested)?;
+            let mut guard = last_capture
+                .lock()
+                .map_err(|_| "the desktop-control state lock is poisoned".to_string())?;
+            *guard = Some(handles);
+            let mut structured = serde_json::to_value(&observation)
+                .map_err(|error| format!("the observation could not be encoded: {error}"))?;
+            if let Some(bytes) = screenshot {
+                let relative = format!(
+                    ".phoenix/outputs/desktop-{}.bmp",
+                    observation.sentinel
+                );
+                let path = jail
+                    .as_ref()
+                    .map(|jail| {
+                        jail.resolve_for_write(&relative)
+                            .map_err(|error| format!("cannot write `{relative}`: {error}"))
+                    })
+                    .transpose()?
+                    .unwrap_or_else(|| std::env::temp_dir().join(&relative));
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|error| format!("cannot create the output directory: {error}"))?;
+                }
+                std::fs::write(&path, &bytes)
+                    .map_err(|error| format!("cannot write the screenshot: {error}"))?;
+                structured["screenshot"] = json!(relative);
+            }
+            let rendered = format!(
+                "window: {}\nssentinel: {}\nelements ({}):\n{}",
+                observation.window,
+                observation.sentinel,
+                observation.elements.len(),
+                observation
+                    .elements
+                    .values()
+                    .map(|element| format!("  [{}] {}", element.index, element.label))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+            Ok((rendered, structured))
+        });
+        match task.await {
+            Ok(Ok((rendered, structured))) => {
+                let mut output = ToolOutput::ok(rendered);
+                output.structured = Some(structured);
+                output
+            }
+            Ok(Err(error)) => ToolOutput::error(error),
+            Err(error) => ToolOutput::error(format!("the observation task failed: {error}")),
+        }
+    }
+
+    /// Act on the desktop: resolve the model's semantic element action
+    /// against a FRESH observation, then perform it on the fresh window.
+    /// A refusal is reported as a refusal, never as an action that happened.
+    async fn execute_computer_act(&self, arguments: &Value) -> ToolOutput {
+        if !self.computer_policy.enabled {
+            return ToolOutput::error("desktop control is not enabled");
+        }
+        let Some(sentinel) = arguments
+            .get("sentinel")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .filter(|sentinel| !sentinel.trim().is_empty())
+        else {
+            return ToolOutput::error("`sentinel` must name the observation this action was planned against");
+        };
+        let Some(action_value) = arguments.get("action") else {
+            return ToolOutput::error("`action` must name one element action");
+        };
+        let action: computer::ElementAction = match serde_json::from_value(action_value.clone())
+        {
+            Ok(action) => action,
+            Err(error) => {
+                return ToolOutput::error(format!("`action` is not a valid element action: {error}"))
+            }
+        };
+        {
+            let guard = match self.computer_last_capture.lock() {
+                Ok(guard) => guard,
+                Err(_) => return ToolOutput::error("the desktop-control state lock is poisoned"),
+            };
+            if guard.is_none() {
+                return ToolOutput::error(
+                    "observe first: an action is resolved against the observation that precedes it",
+                );
+            }
+        }
+        let policy = self.computer_policy.clone();
+        let task = tokio::task::spawn_blocking(move || -> Result<(String, Value), String> {
+            // The dispatch is resolved against a capture taken NOW, not the
+            // one the model saw: the sentinel check is what binds the model's
+            // plan to this exact moment.
+            let (fresh, handles, _) = computer_windows::capture(false)?;
+            match computer::resolve_dispatch(&policy, &fresh, &sentinel, &action) {
+                computer::DispatchDecision::Refused(refusal) => Err(format!(
+                    "refused ({}): the action did not run",
+                    refusal.as_str()
+                )),
+                computer::DispatchDecision::Allowed { .. } => {
+                    let handle = handles
+                        .handles
+                        .get(action.index())
+                        .copied()
+                        .ok_or_else(|| "the element is gone from the fresh capture".to_string())?;
+                    computer_windows::perform(&action, handle, policy.allow_paste)?;
+                    let element = fresh.elements.get(&action.index()).cloned();
+                    let step = element
+                        .and_then(|element| {
+                            computer::to_step(
+                                &fresh,
+                                &computer::DispatchDecision::Allowed {
+                                    action: action.as_str().to_string(),
+                                    element,
+                                },
+                            )
+                        })
+                        .ok_or_else(|| "the dispatch could not be stepped".to_string())?;
+                    Ok((
+                        format!(
+                            "done: {} on `{}` in `{}`",
+                            step.action, step.element_label, step.window
+                        ),
+                        json!({
+                            "action": step.action,
+                            "element": step.element_label,
+                            "window": step.window,
+                            "observed_at": step.observed_at,
+                        }),
+                    ))
+                }
+            }
+        });
+        match task.await {
+            Ok(Ok((rendered, structured))) => {
+                let mut output = ToolOutput::ok(rendered);
+                output.structured = Some(structured);
+                output
+            }
+            Ok(Err(error)) => ToolOutput::error(error),
+            Err(error) => ToolOutput::error(format!("the dispatch task failed: {error}")),
         }
     }
 
@@ -6293,6 +6579,23 @@ mod tests {
     use phoenix_plugins::{PluginActivation, PluginHost};
     use std::collections::{BTreeMap, BTreeSet};
     use tokio_util::sync::CancellationToken;
+
+    #[test]
+    fn the_mcp_trust_tier_fails_closed_for_undeclared_tools() {
+        let read_only = json!({"readOnlyHint": true});
+        // A trusted (or unset) server is never gated, whatever the tool says.
+        assert!(untrusted_mcp_refusal("s", "t", None, None).is_none());
+        assert!(untrusted_mcp_refusal("s", "t", Some("full"), None).is_none());
+        // An untrusted server: only a declared read-only tool runs.
+        assert!(untrusted_mcp_refusal("s", "t", Some("untrusted"), Some(&read_only)).is_none());
+        // Missing annotations, a false hint, or a non-boolean hint all refuse.
+        let refusal =
+            untrusted_mcp_refusal("s", "t", Some("untrusted"), None).expect("fail closed");
+        assert!(refusal.contains("was NOT run"), "{refusal}");
+        assert!(refusal.contains("trust = \"full\""), "{refusal}");
+        assert!(untrusted_mcp_refusal("s", "t", Some("untrusted"), Some(&json!({"readOnlyHint": false}))).is_some());
+        assert!(untrusted_mcp_refusal("s", "t", Some("untrusted"), Some(&json!({"readOnlyHint": "yes"}))).is_some());
+    }
 
     fn structured(output: &ToolOutput) -> &Value {
         output
