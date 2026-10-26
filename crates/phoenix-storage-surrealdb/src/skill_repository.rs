@@ -224,7 +224,7 @@ impl SkillRepository for SurrealSkillRepository {
                 record_id: format!("skl_{}", phoenix_core::MemoryId::new().simple()),
                 name: name.to_owned(),
                 version: "1".into(),
-                path: path.map(str::to_owned()),
+                path: path.map(str::to_owned),
                 description: Some(description.to_owned()),
                 manifest: "{}".into(),
                 enabled: true,

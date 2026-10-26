@@ -295,6 +295,38 @@ max_delegation_depth = 2
 # theme = "default"     # default | mono | night
 # keymap = { newline = "alt+enter", toggle_diff = "ctrl+d" }
 
+# Goal-driven autopilot: enrolled goals are reconnoitered (tool-using live
+# research), decomposed into a cycle-checked task DAG, staffed with bots
+# (reusing existing ones, creating only what is missing) and supervised until
+# the goal is verified complete. Off by default; the engine never widens tool
+# or permission surfaces, and the fleet kill switch freezes it.
+[autonomy]
+# The engine runs only when this is true.
+# enabled = false
+# supervised: the engine plans and staffs but an operator activates the goal.
+# autonomous: the engine activates planned goals itself.
+# mode = "supervised"
+# How often the supervision loop observes its goals, in seconds.
+# tick_seconds = 15
+# How many goals the engine drives at once.
+# max_goals_in_flight = 8
+# Reuse active bots per role and create only the missing ones, then start a
+# swarm that assigns tasks (role match first, then least loaded).
+# auto_staff = true
+# The most bots one goal may create.
+# max_bots_per_goal = 8
+# The recon turn may use live web search and page extraction.
+# allow_web_research = true
+# Rotate strategy (repair tasks with a different specialist role) when tasks
+# exhaust their attempts.
+# allow_replan = true
+# How many repair rounds one goal may have before it is failed.
+# max_replans_per_goal = 3
+# The most repair tasks one repair round may add.
+# max_repair_tasks_per_replan = 8
+# How many supervision ticks without task progress count as stalled.
+# stalled_ticks_before_flag = 8
+
 # Delegation v3: the backend `delegate_task` routes through, the per-backend settings
 # blocks its providers own, and the per-child execution knobs. The shape mirrors the
 # Hermes Agent `delegation` section.

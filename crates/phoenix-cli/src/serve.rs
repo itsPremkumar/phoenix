@@ -232,6 +232,57 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
+    // The goal-driven autopilot: enrolled goals are reconnoitered, planned,
+    // staffed and supervised without operator babysitting. Off by default; it
+    // never widens tool or permission surfaces, and the fleet kill switch
+    // freezes it exactly like it freezes task claims.
+    let autopilot_engine = if config.autonomy.enabled {
+        let autopilot_agent = phoenix_agent::AgentRunner::new(
+            store.clone(),
+            config.clone(),
+            models.clone(),
+            tools.clone(),
+        )
+        .with_memory_repository(memory_repository.clone())
+        .with_conversation_repository(repos.conversations())
+        .with_cross_session_repository(repos.cross_session())
+        .with_bot_repository(repos.bots())
+        .with_goal_repository(repos.goals())
+        .with_run_repository(run_repository.clone())
+        .with_routing_repository(repos.routing())
+        .with_task_repository(task_repository.clone())
+        .with_tool_ledger_repository(tool_ledger_repository.clone());
+        let autopilot_agent = match repos.scorecard() {
+            Some(repository) => autopilot_agent.with_scorecard_repository(repository),
+            None => autopilot_agent,
+        };
+        let autopilot_agent = match letta.clone() {
+            Some(service) => autopilot_agent.with_letta(service),
+            None => autopilot_agent,
+        };
+        let engine = std::sync::Arc::new(phoenix_orchestrator::goal_engine::GoalEngine::new(
+            phoenix_orchestrator::goal_engine::GoalEngineParams {
+                config: config.clone(),
+                store: store.clone(),
+                tasks: task_repository.clone(),
+                bots: repos.bots(),
+                conversations: repos.conversations(),
+                contracts: Some(std::sync::Arc::new(store.clone())),
+                agent: autopilot_agent,
+                tool_names: tools.specs().into_iter().map(|spec| spec.name).collect(),
+                toolsets: tools.toolsets().names(),
+            },
+        ));
+        engine.spawn(cancellation.clone());
+        tracing::info!(
+            mode = %config.autonomy.mode,
+            tick_seconds = config.autonomy.tick_seconds,
+            "the goal autopilot is running"
+        );
+        Some(engine)
+    } else {
+        None
+    };
     let mut extras = phoenix_api::Extras {
         automations: Some(automations),
         capture: capture_sink,
@@ -239,6 +290,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
     repos.configure_extras(&mut extras);
+    extras.autopilot = autopilot_engine;
     let server = axum::serve(
         listener,
         phoenix_api::router_with_extras(store.clone(), config, models, tools, plugin_statuses, extras),

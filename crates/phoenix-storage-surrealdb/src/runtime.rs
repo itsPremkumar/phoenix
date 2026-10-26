@@ -306,6 +306,10 @@ impl SurrealRepositories {
                 self.core.clone(),
                 owner_id.clone(),
             )),
+            scorecards: Arc::new(SurrealScorecardRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
             goal_contracts: Arc::new(SurrealGoalContractRepository::new(
                 self.core.clone(),
                 owner_id.clone(),

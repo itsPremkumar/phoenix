@@ -14,6 +14,7 @@ phoenix-cron.workspace = true
 phoenix-models.workspace = true
 phoenix-runtime.workspace = true
 phoenix-storage.workspace = true
+phoenix-config.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 hex.workspace = true
@@ -27,7 +28,6 @@ tracing.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
-phoenix-config.workspace = true
 phoenix-tools.workspace = true
 phoenix-storage-surrealdb.workspace = true
 tempfile.workspace = true

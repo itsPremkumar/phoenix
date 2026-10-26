@@ -143,6 +143,9 @@ pub struct AppState {
     /// Optional persistence for the turn scorecards.
     pub(crate) scorecard_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ScorecardRepository>>,
+    /// The goal-driven autopilot, when `[autonomy] enabled` is set.
+    pub(crate) autopilot:
+        Option<std::sync::Arc<phoenix_orchestrator::goal_engine::GoalEngine>>,
     /// The universal provider abstraction.
     ///
     /// The self-evolution subsystem uses it to generate and judge candidates, so it shares
@@ -367,7 +370,7 @@ impl FromRequestParts<AppState> for ScopedAppState {
     }
 }
 
-fn memory_owner_for_principal(principal: &Principal) -> String {
+pub(crate) fn memory_owner_for_principal(principal: &Principal) -> String {
     // The static service token and local unauthenticated mode operate on the
     // single local workspace. Human sessions and PATs get a stable user owner ID.
     if principal.can_own_resources() {
@@ -607,6 +610,10 @@ pub struct Extras {
     /// Optional backend for the turn scorecards. Without one the SQLite store
     /// facade records them.
     pub scorecard_repository: Option<std::sync::Arc<dyn phoenix_storage::ScorecardRepository>>,
+    /// The goal-driven autopilot engine, when `[autonomy] enabled = true` is
+    /// set in the serving configuration. Without it the autopilot routes
+    /// answer "unavailable" instead of driving goals.
+    pub autopilot: Option<std::sync::Arc<phoenix_orchestrator::goal_engine::GoalEngine>>,
 }
 
 /// Construct the local HTTP transport with every optional service.
@@ -815,6 +822,7 @@ pub fn router_with_extras(
         .merge(routes::agent_memory::router())
         .merge(routes::audit::router())
         .merge(routes::automations::router())
+        .merge(routes::autopilot::router())
         .merge(routes::captures::router())
         .merge(routes::sessions::router())
         .merge(routes::skills::router())
@@ -976,6 +984,7 @@ pub fn router_with_extras(
             peer_repository: extras.peer_repository,
             health_repository: extras.health_repository,
             scorecard_repository: extras.scorecard_repository.clone(),
+            autopilot: extras.autopilot,
             models: model_router,
             auth,
             automations: extras.automations.unwrap_or_else(|| {
@@ -3813,7 +3822,7 @@ fn parse_goal_task_ids(raw_goal_id: &str, raw_task_id: &str) -> Result<(GoalId, 
     Ok((goal_id, task_id))
 }
 
-fn goal_json(goal: GoalRow) -> Value {
+pub(crate) fn goal_json(goal: GoalRow) -> Value {
     json!({"id":goal.id,"title":goal.title,"description":goal.description,"state":goal.state,"plan":goal.plan,"created_at":goal.created_at,"updated_at":goal.updated_at,"completed_at":goal.completed_at,"budget":goal.budget,"result":goal.result})
 }
 
@@ -4063,7 +4072,7 @@ fn message_json(row: MessageRow) -> Value {
     json!({"id":row.id,"thread_id":row.thread_id,"role":row.role,"parts":parts,"tool_calls":tool_calls,"created_at":row.created_at,"run_id":row.run_id})
 }
 
-fn phoenix_error(error: PhoenixError) -> Response {
+pub(crate) fn phoenix_error(error: PhoenixError) -> Response {
     let status = match error {
         PhoenixError::Invalid(_) | PhoenixError::UnsupportedCapability { .. } => {
             StatusCode::BAD_REQUEST

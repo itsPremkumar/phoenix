@@ -26,6 +26,10 @@ pub enum SurrealError {
     /// A backup could not be written, or a restore could not be read.
     #[error("the backup failed: {0}")]
     Backup(String),
+    /// Anything a repository surfaced while working through Phoenix's own
+    /// error type inside a closure that reports `SurrealError`.
+    #[error("{0}")]
+    Other(String),
 }
 
 impl From<SurrealError> for PhoenixError {
@@ -36,8 +40,15 @@ impl From<SurrealError> for PhoenixError {
             | SurrealError::Transaction(message)
             | SurrealError::Record(message)
             | SurrealError::Health(message)
-            | SurrealError::Backup(message) => PhoenixError::Storage(message),
+            | SurrealError::Backup(message)
+            | SurrealError::Other(message) => PhoenixError::Storage(message),
         }
+    }
+}
+
+impl From<PhoenixError> for SurrealError {
+    fn from(error: PhoenixError) -> Self {
+        SurrealError::Other(error.to_string())
     }
 }
 
