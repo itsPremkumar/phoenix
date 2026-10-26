@@ -4445,6 +4445,17 @@ pub struct ToolsConfig {
     /// metadata endpoints stay blocked even when this is on.
     #[serde(default)]
     pub browser_allow_private_urls: bool,
+    /// Desktop control: the model may observe the screen and act on windows
+    /// by semantic element index. Off by default; when on, `computer_act` is
+    /// privileged and paste needs its own opt-in.
+    #[serde(default)]
+    pub computer_control: bool,
+    /// Allow the paste action to forward the operator's clipboard.
+    #[serde(default)]
+    pub computer_allow_paste: bool,
+    /// The window titles desktop control may act in. Empty means every window.
+    #[serde(default)]
+    pub computer_allowed_windows: Vec<String>,
 }
 /// The webhook automations.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -4525,6 +4536,9 @@ impl Default for ToolsConfig {
             browser_headless: default_browser_headless(),
             browser_timeout_ms: default_browser_timeout_ms(),
             browser_allow_private_urls: false,
+            computer_control: false,
+            computer_allow_paste: false,
+            computer_allowed_windows: Vec::new(),
         }
     }
 }

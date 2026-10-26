@@ -7,33 +7,21 @@
 --
 -- Two lanes fix that:
 --
--- * `memory_fts` is an FTS5 index over the memory content. It is maintained by triggers,
---   so it is never stale, and it ranks by BM25 rather than by a term count.
--- * `memory_vectors` holds the persisted embeddings. A vector is computed once, at write
---   time, and reused for every later query.
+-- * `memory_fts` is an FTS5 index over the memory bodies, keyed by the memory id.
+--   It is maintained by the store's own write paths (insert, keyed update, delete
+--   and rebuild), which index the same `record_id`/`body` pair on every operation,
+--   so the index follows the records without triggers.
+-- * `memory_vectors` holds the persisted embeddings. A vector is computed once, at
+--   write time, and reused for every later query.
 --
 -- The two lanes are fused with Reciprocal Rank Fusion, which needs no score calibration
--- between them: the BM25 scale and the cosine scale are not comparable, but the *ranks*
--- are.
+-- between them: the BM25 scale and the cosine scale are not comparable, but the
+-- ranks are.
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
-    content,
-    content='memory_items',
-    content_rowid='rowid',
+    record_id UNINDEXED,
+    body,
     tokenize='unicode61'
 );
-
-CREATE TRIGGER IF NOT EXISTS memory_fts_insert AFTER INSERT ON memory_items BEGIN
-    INSERT INTO memory_fts(rowid, content) VALUES (new.rowid, new.content);
-END;
-
-CREATE TRIGGER IF NOT EXISTS memory_fts_delete AFTER DELETE ON memory_items BEGIN
-    INSERT INTO memory_fts(memory_fts, rowid, content) VALUES ('delete', old.rowid, old.content);
-END;
-
-CREATE TRIGGER IF NOT EXISTS memory_fts_update AFTER UPDATE ON memory_items BEGIN
-    INSERT INTO memory_fts(memory_fts, rowid, content) VALUES ('delete', old.rowid, old.content);
-    INSERT INTO memory_fts(rowid, content) VALUES (new.rowid, new.content);
-END;
 
 -- The persisted embeddings. A vector is a blob of f32 values, with the dimension
 -- recorded so a change of model is visible rather than silently wrong.

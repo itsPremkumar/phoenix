@@ -159,6 +159,9 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         browser_headless: Some(config.tools.browser_headless),
         browser_timeout_ms: config.tools.browser_timeout_ms,
         browser_allow_private_urls: config.tools.browser_allow_private_urls,
+        computer_control: config.tools.computer_control,
+        computer_allow_paste: config.tools.computer_allow_paste,
+        computer_allowed_windows: config.tools.computer_allowed_windows.clone(),
         syntax_guard: config.security.syntax_guard,
         checkpoint_root: config
             .security
