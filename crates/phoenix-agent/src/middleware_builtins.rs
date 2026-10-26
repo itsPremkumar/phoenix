@@ -72,12 +72,7 @@ impl AgentMiddleware for LoopDetectionMiddleware {
         ToolGate::Allow
     }
 
-    fn on_tool_result(
-        &self,
-        _context: &MiddlewareContext,
-        _call: &ToolCall,
-        output: &ToolOutput,
-    ) {
+    fn on_tool_result(&self, _context: &MiddlewareContext, _call: &ToolCall, output: &ToolOutput) {
         // A denied or failed call still counts toward the loop; a *changed* outcome on
         // the same fingerprint is impossible because the fingerprint covers the
         // arguments. Nothing else to do here.
@@ -114,9 +109,19 @@ impl TokenBudgetMiddleware {
 }
 
 impl AgentMiddleware for TokenBudgetMiddleware {
-    fn on_model_response(&self, _context: &MiddlewareContext, response: &phoenix_models::ChatResponse) {
-        let tokens = response.usage.input_tokens.saturating_add(response.usage.output_tokens);
-        let mut used = self.used.lock().unwrap_or_else(|poison| poison.into_inner());
+    fn on_model_response(
+        &self,
+        _context: &MiddlewareContext,
+        response: &phoenix_models::ChatResponse,
+    ) {
+        let tokens = response
+            .usage
+            .input_tokens
+            .saturating_add(response.usage.output_tokens);
+        let mut used = self
+            .used
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         *used = used.saturating_add(tokens);
     }
 
@@ -231,8 +236,9 @@ impl AgentMiddleware for SystemMessageCoalescingMiddleware {
         let mut merged: Vec<phoenix_core::Message> = Vec::with_capacity(request.messages.len());
         for message in request.messages.drain(..) {
             let is_system = message.role == Role::System;
-            let previous_is_system =
-                merged.last().is_some_and(|previous| previous.role == Role::System);
+            let previous_is_system = merged
+                .last()
+                .is_some_and(|previous| previous.role == Role::System);
             if is_system && previous_is_system {
                 let previous_index = merged.len() - 1;
                 let previous = &mut merged[previous_index];
@@ -324,10 +330,7 @@ mod tests {
     fn subagent_limit_tracks_in_flight_calls() {
         let middleware = SubagentLimitMiddleware::new(vec!["batch".into()], 1);
         let first = call("batch", json!({}));
-        assert_eq!(
-            middleware.on_tool_call(&context(), &first),
-            ToolGate::Allow
-        );
+        assert_eq!(middleware.on_tool_call(&context(), &first), ToolGate::Allow);
         assert!(matches!(
             middleware.on_tool_call(&context(), &call("batch", json!({}))),
             ToolGate::Deny(_)
@@ -345,7 +348,10 @@ mod tests {
         let middleware = InputSanitizationMiddleware;
         let mut request = ChatRequest::new(
             "test-model",
-            vec![Message::new(Role::User, "he\u{0000}llo\u{0007}wo\u{0001}rld")],
+            vec![Message::new(
+                Role::User,
+                "he\u{0000}llo\u{0007}wo\u{0001}rld",
+            )],
         );
         middleware.on_model_request(&context(), &mut request);
         let ContentPart::Text { text } = &request.messages[0].parts[0] else {

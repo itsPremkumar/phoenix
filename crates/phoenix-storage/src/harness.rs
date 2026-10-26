@@ -7,7 +7,7 @@
 //! tree it names, and read the lesson that came out of it.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{params, OptionalExtension};
 
 use crate::store::Store;
 

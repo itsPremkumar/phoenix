@@ -9,7 +9,7 @@
 //! restores an active chat reads the bot back from that metadata rather than guessing.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{params, OptionalExtension, Row};
 
 /// The roles the crew takes.
 pub const ROLE_LEAD: &str = "lead";
@@ -356,19 +356,15 @@ mod tests {
         assert_eq!(lead.bot_id, alpha);
 
         // A second lead is refused.
-        assert!(
-            store
-                .assign_project_member(&project, &beta, ROLE_LEAD, None)
-                .await
-                .is_err()
-        );
+        assert!(store
+            .assign_project_member(&project, &beta, ROLE_LEAD, None)
+            .await
+            .is_err());
         // The same lead may be re-assigned without a fuss.
-        assert!(
-            store
-                .assign_project_member(&project, &alpha, ROLE_LEAD, Some(&alpha))
-                .await
-                .is_ok()
-        );
+        assert!(store
+            .assign_project_member(&project, &alpha, ROLE_LEAD, Some(&alpha))
+            .await
+            .is_ok());
 
         let crew = store.list_project_members(&project).await.unwrap();
         assert_eq!(crew.len(), 2);
@@ -378,12 +374,10 @@ mod tests {
     async fn a_member_who_does_not_exist_is_refused() {
         let store = store().await;
         let project = a_project(&store, "Orbit").await;
-        assert!(
-            store
-                .assign_project_member(&project, "ghost", ROLE_ENGINEER, None)
-                .await
-                .is_err()
-        );
+        assert!(store
+            .assign_project_member(&project, "ghost", ROLE_ENGINEER, None)
+            .await
+            .is_err());
     }
 
     #[tokio::test]
@@ -391,12 +385,10 @@ mod tests {
         let store = store().await;
         let bot = a_bot(&store, "gamma").await;
         let project = a_project(&store, "Delta").await;
-        assert!(
-            store
-                .assign_project_member(&project, &bot, "emperor", None)
-                .await
-                .is_err()
-        );
+        assert!(store
+            .assign_project_member(&project, &bot, "emperor", None)
+            .await
+            .is_err());
     }
 
     #[tokio::test]
@@ -410,12 +402,10 @@ mod tests {
             .create_thread(thread_id, Some("research chat"), None)
             .await
             .unwrap();
-        assert!(
-            store
-                .set_thread_bot(&thread_id.to_string(), &bot)
-                .await
-                .unwrap()
-        );
+        assert!(store
+            .set_thread_bot(&thread_id.to_string(), &bot)
+            .await
+            .unwrap());
         assert_eq!(
             store
                 .thread_bot(&thread_id.to_string())
@@ -426,12 +416,10 @@ mod tests {
         );
 
         // And a chat with an unknown specialist cannot be opened.
-        assert!(
-            store
-                .set_thread_bot(&thread_id.to_string(), "ghost")
-                .await
-                .is_err()
-        );
+        assert!(store
+            .set_thread_bot(&thread_id.to_string(), "ghost")
+            .await
+            .is_err());
 
         let scoped = store.list_bot_scoped_threads(&bot, 10).await.unwrap();
         assert_eq!(scoped.len(), 1);

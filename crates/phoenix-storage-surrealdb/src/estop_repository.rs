@@ -3,14 +3,14 @@
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::{
-    EstopRepository,
     estop::{Estop, SCOPE_GLOBAL, SCOPE_OWNER, STATE_ACTIVE, STATE_CLEARED},
+    EstopRepository,
 };
 use surrealdb::types::{RecordId, SurrealValue};
 
 use crate::{
-    SurrealEngine,
     engine::{optional, value},
+    SurrealEngine,
 };
 
 #[derive(Debug, Clone, SurrealValue)]

@@ -14,7 +14,7 @@
 //! is measured from what was recorded, not from a model's opinion.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{Row, params};
+use rusqlite::{params, Row};
 
 /// A war room.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -397,12 +397,10 @@ mod tests {
     async fn an_unknown_policy_is_refused() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("war.db")).unwrap();
-        assert!(
-            store
-                .create_war_room("question", "unanimous")
-                .await
-                .is_err()
-        );
+        assert!(store
+            .create_war_room("question", "unanimous")
+            .await
+            .is_err());
     }
 
     #[tokio::test]
@@ -410,11 +408,9 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("war.db")).unwrap();
         let room = store.create_war_room("question", "any").await.unwrap();
-        assert!(
-            store
-                .add_war_contribution(&room.id, "a", "abstain", "body")
-                .await
-                .is_err()
-        );
+        assert!(store
+            .add_war_contribution(&room.id, "a", "abstain", "body")
+            .await
+            .is_err());
     }
 }

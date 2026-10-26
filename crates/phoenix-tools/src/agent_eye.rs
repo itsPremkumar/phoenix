@@ -696,10 +696,11 @@ mod tests {
         };
         let plan = plan("anything", &config);
         assert!(!plan.sources.is_empty());
-        assert!(plan
-            .sources
-            .iter()
-            .all(|source| source.category == SourceCategory::Academic));
+        assert!(
+            plan.sources
+                .iter()
+                .all(|source| source.category == SourceCategory::Academic)
+        );
     }
 
     #[test]

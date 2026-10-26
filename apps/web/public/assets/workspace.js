@@ -374,6 +374,22 @@ $("newThread").onclick = async () => {
 $("runHistory").onchange = () => void selectRun($("runHistory").value, true);
 $("reconnectButton").onclick = () => { if (projection) void watchRun(projection.runId); };
 $("inspectorRefresh").onclick = () => { if (projection) void loadInspector(projection.runId, true); };
+async function refreshRecoveryRuns() {
+  try {
+    const result = await api("/api/runs/recovery");
+    const rows = result.data || [];
+    $("recoveryRuns").innerHTML = rows.map((run) => '<div class="model"><div><strong>' + esc(run.state) + ' · ' + esc(run.id) + '</strong><div class="tag">' + esc(run.latest_event?.kind || "no journal event") + ' · ' + esc(run.latest_event?.message || run.error || "No interruption detail") + '</div></div><button class="secondary" data-resume-run="' + esc(run.id) + '">Resume</button></div>').join("") || '<div class="state">No active runs need recovery.</div>';
+  } catch (error) { $("recoveryRuns").textContent = error.message; }
+}
+$("recoveryRefresh").onclick = () => void refreshRecoveryRuns();
+$("recoveryRuns").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-resume-run]"); if (!button) return;
+  button.disabled = true;
+  try {
+    await api("/api/runs/" + encodeURIComponent(button.dataset.resumeRun) + "/resume", { method: "POST" });
+    await refreshRecoveryRuns();
+  } catch (error) { button.disabled = false; $("recoveryRuns").insertAdjacentHTML("afterbegin", '<div class="state">' + esc(error.message) + '</div>'); }
+});
 $("approvalRefresh").onclick = () => void refreshApprovals();
 $("cancelButton").onclick = async () => {
   if (!projection || !window.confirm(`Stop run ${projection.runId}? Already committed changes are not rolled back.`)) return;
@@ -397,6 +413,7 @@ $("downloadDiff").onclick = () => {
 // Keep the existing memory, planning, workforce and automation surfaces while moving chat
 // transport to a tested module. None of these helpers invent execution/verification results.
 let plannedGoalId = null;
+let activeAssessmentId = null;
 let wfBotCache = new Map();
 let wfRolesReady = false;
 
@@ -438,9 +455,37 @@ async function savePlan(generate = false) {
     $("swarmStatus").textContent = `Saved ${result.tasks.length} tasks. Review before activating.`;
     $("swarmResult").innerHTML = result.tasks.map((task) => `<div class="swarm-task"><strong>${esc(task.title)}</strong><div class="tag">${esc(task.role)} · ${esc(task.state)}</div><p>${esc(task.acceptance || "No acceptance criteria")}</p></div>`).join("");
     $("swarmActivate").classList.remove("hidden");
+    $("assessmentCreate").disabled = false;
   } catch (error) { $("swarmStatus").textContent = `${error.message}${plannedGoalId ? `; draft goal ${plannedGoalId} remains unactivated.` : ""}`; }
 }
 $("swarmForm").onsubmit = (event) => { event.preventDefault(); void savePlan(); };
+$("assessmentCreate").onclick = async () => {
+  if (!plannedGoalId) return;
+  const name = $("assessmentName").value.trim(), metric = $("assessmentMetric").value.trim();
+  const baseline = Number($("assessmentBaseline").value), target = Number($("assessmentTarget").value);
+  if (!name || !metric || !Number.isFinite(baseline) || !Number.isFinite(target)) {
+    $("swarmStatus").textContent = "Enter an assessment name, metric, baseline, and target."; return;
+  }
+  try {
+    const response = await api("/api/goals/" + encodeURIComponent(plannedGoalId) + "/assessments", { method: "POST", body: JSON.stringify({ name, metric, direction: $("assessmentDirection").value, baseline, target }) });
+    activeAssessmentId = response.data.id;
+    $("swarmResult").insertAdjacentHTML("beforeend", '<div class="swarm-task" data-assessment="' + esc(activeAssessmentId) + '"><strong>' + esc(name) + ' · ' + esc(metric) + '</strong><div class="tag">Baseline ' + esc(baseline) + ' · target ' + esc(target) + ' · active</div><input data-assessment-value type="number" step="any" placeholder="Measured value" aria-label="Measured value"><textarea data-assessment-evidence maxlength="16000" placeholder=\'Evidence JSON, for example {"source":"..."}\' aria-label="Assessment evidence">{"source":""}</textarea><button class="secondary" data-assessment-record type="button">Record evidence and measurement</button><div data-assessment-history></div></div>');
+    $("swarmStatus").textContent = "Assessment created. Record each measured iteration with evidence.";
+  } catch (error) { $("swarmStatus").textContent = error.message; }
+};
+$("swarmResult").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-assessment-record]"); if (!button) return;
+  const card = button.closest("[data-assessment]");
+  try {
+    const evidence = JSON.parse(card.querySelector("[data-assessment-evidence]").value);
+    const value = Number(card.querySelector("[data-assessment-value]").value);
+    if (!Number.isFinite(value)) throw new Error("Enter a finite measured value.");
+    const result = await api("/api/goals/" + encodeURIComponent(plannedGoalId) + "/assessments/" + encodeURIComponent(card.dataset.assessment) + "/iterations", { method: "POST", body: JSON.stringify({ value, evidence }) });
+    const row = result.data;
+    card.querySelector("[data-assessment-history]").insertAdjacentHTML("afterbegin", '<div class="tag">Iteration ' + esc(row.sequence) + ' · value ' + esc(row.value) + ' · best ' + esc(row.best_value) + ' · ' + esc(row.state) + (row.stop_reason ? ' (' + esc(row.stop_reason) + ')' : '') + '</div>');
+    if (row.state !== "active") button.disabled = true;
+  } catch (error) { $("swarmStatus").textContent = error.message; }
+});
 $("swarmGenerate").onclick = () => void savePlan(true);
 $("swarmActivate").onclick = async () => {
   if (!plannedGoalId || !window.confirm("Activate this reviewed goal? Workers may start its tasks.")) return;
@@ -457,7 +502,7 @@ async function refreshWorkforce() {
     $("wfSwarmGoal").innerHTML = (goalsResult.data || []).filter((goal) => goal.state === "active").map((goal) => `<option value="${esc(goal.id)}">${esc(goal.title)}</option>`).join("");
     $("wfSwarmMembers").innerHTML = bots.filter((bot) => bot.dispatchable).map((bot) => `<option value="${esc(bot.id)}">${esc(bot.name)} (${esc(bot.role)})</option>`).join("");
     $("wfBots").innerHTML = bots.map((bot) => `<div class="model"><div><strong>${esc(bot.name)}</strong><div class="tag">${esc(bot.role)} · ${esc(bot.state)}${bot.paused ? " · paused" : ""}</div></div><div class="swarm-actions"><button class="secondary" data-bot="${esc(bot.id)}" data-bot-action="pause">${bot.paused ? "Resume" : "Pause"}</button><button class="secondary" data-bot="${esc(bot.id)}" data-bot-action="sleep">${bot.state === "sleeping" ? "Wake" : "Sleep"}</button><button class="secondary" data-bot="${esc(bot.id)}" data-bot-action="suspend">${bot.state === "suspended" ? "Activate" : "Suspend"}</button><button class="secondary" data-bot="${esc(bot.id)}" data-bot-action="inbox">Inbox</button><button class="danger" data-bot="${esc(bot.id)}" data-bot-action="archive">Archive</button></div></div>`).join("") || '<div class="state">No bots yet.</div>';
-    $("wfSwarms").innerHTML = (swarmsResult.data || []).map((swarm) => `<div class="model"><div><strong>${esc(swarm.name || swarm.id)}</strong><div class="tag">${esc(swarm.state)} · concurrency ${swarm.max_concurrency}</div></div><div class="swarm-actions">${(swarm.state === "planning" ? ["start", "cancel"] : swarm.state === "running" ? ["pause", "cancel"] : swarm.state === "paused" ? ["resume", "cancel"] : []).map((action) => `<button class="secondary" data-swarm="${esc(swarm.id)}" data-swarm-action="${action}">${action}</button>`).join("")}</div></div>`).join("") || '<div class="state">No swarms yet.</div>';
+    $("wfSwarms").innerHTML = (swarmsResult.data || []).map((swarm) => `<div class="model" data-swarm-card="${esc(swarm.id)}"><div><strong>${esc(swarm.name || swarm.id)}</strong><div class="tag">${esc(swarm.state)} · concurrency ${swarm.max_concurrency}</div></div><div class="swarm-actions"><button class="secondary" data-swarm="${esc(swarm.id)}" data-swarm-action="tasks">Tasks & handoff</button><button class="secondary" data-swarm="${esc(swarm.id)}" data-swarm-action="plan">Plan & revisions</button>${(swarm.state === "planning" ? ["start", "cancel"] : swarm.state === "running" ? ["pause", "cancel"] : swarm.state === "paused" ? ["resume", "cancel"] : []).map((action) => `<button class="secondary" data-swarm="${esc(swarm.id)}" data-swarm-action="${action}">${action}</button>`).join("")}</div><div class="swarm-result" data-swarm-task-panel hidden></div><div class="swarm-result" data-swarm-plan-panel hidden></div></div>`).join("") || '<div class="state">No swarms yet.</div>';
     $("wfStatus").textContent = "Workforce loaded.";
   } catch (error) { $("wfStatus").textContent = error.message; }
 }
@@ -498,12 +543,158 @@ $("wfSwarmForm").onsubmit = async (event) => {
   try { await api("/api/swarms", { method: "POST", body: JSON.stringify({ goal_id: $("wfSwarmGoal").value, members: Array.from($("wfSwarmMembers").selectedOptions).map((option) => ({ bot_id: option.value })), name: $("wfSwarmName").value.trim() || null, max_concurrency: Number($("wfSwarmConcurrency").value) || 1 }) }); await refreshWorkforce(); } catch (error) { $("wfStatus").textContent = error.message; }
 };
 $("wfSwarms").onclick = async (event) => {
+  const handoff = event.target.closest("[data-task-handoff], [data-task-salvage]");
+  if (handoff) {
+    const card = handoff.closest("[data-swarm-card]");
+    const row = handoff.closest("[data-swarm-task]");
+    const botId = row?.querySelector("[data-handoff-bot]")?.value;
+    const reason = row?.querySelector("[data-handoff-reason]")?.value.trim();
+    if (!botId || !reason) { $("wfStatus").textContent = "Choose a target bot and enter a handoff reason."; return; }
+    const salvage = handoff.hasAttribute("data-task-salvage");
+    const confirmation = salvage ? "Salvage this exhausted task and grant one additional attempt? Previous task/run events remain in history." : "Reassign this task to the selected bot? The handoff will be recorded in task and swarm history.";
+    if (!window.confirm(confirmation)) return;
+    handoff.disabled = true;
+    try {
+      const action = salvage ? "salvage" : "reassign";
+      await api(`/api/swarms/${encodeURIComponent(card.dataset.swarmCard)}/tasks/${encodeURIComponent(row.dataset.swarmTask)}/${action}`, { method: "POST", body: JSON.stringify({ bot_id: botId, reason }) });
+      $("wfStatus").textContent = salvage ? "Task salvaged and one attempt added." : "Task handoff recorded.";
+      await refreshWorkforce();
+      await showSwarmTasks(card.dataset.swarmCard);
+    } catch (error) { $("wfStatus").textContent = error.message; handoff.disabled = false; }
+    return;
+  }
   const button = event.target.closest("[data-swarm-action]"); if (!button) return;
-  const action = button.dataset.swarmAction; if (!window.confirm(`${action} this swarm?`)) return;
+  const action = button.dataset.swarmAction;
+  if (action === "tasks") { await showSwarmTasks(button.dataset.swarm); return; }
+  if (action === "plan") { await showSwarmPlan(button.dataset.swarm); return; }
+  if (!window.confirm(`${action} this swarm?`)) return;
   const reason = ["pause", "cancel"].includes(action) ? window.prompt("Reason:") : null;
   if (action === "pause" && !reason) return;
   try { await api(`/api/swarms/${encodeURIComponent(button.dataset.swarm)}/${action}`, { method: "POST", body: JSON.stringify(reason ? { reason } : {}) }); await refreshWorkforce(); } catch (error) { $("wfStatus").textContent = error.message; }
 };
+
+async function showSwarmTasks(swarmId) {
+  const card = [...document.querySelectorAll("[data-swarm-card]")].find((item) => item.dataset.swarmCard === swarmId);
+  const panel = card?.querySelector("[data-swarm-task-panel]");
+  if (!panel) return;
+  if (!panel.hidden) { panel.hidden = true; panel.replaceChildren(); return; }
+  panel.hidden = false;
+  panel.textContent = "Loading tasks…";
+  try {
+    const result = await api(`/api/swarms/${encodeURIComponent(swarmId)}/tasks?limit=100`);
+    const tasks = result.data || [];
+    if (!tasks.length) { panel.textContent = "This swarm has no assigned tasks."; return; }
+    const bots = [...wfBotCache.values()].filter((bot) => bot.dispatchable && !bot.paused);
+    panel.innerHTML = tasks.map((task) => {
+      const handoffable = ["pending", "ready", "waiting_dependency", "retrying", "failed"].includes(task.state);
+      const exhausted = task.state === "failed" && Number(task.attempts) >= Number(task.max_attempts);
+      const targets = bots.filter((bot) => bot.id !== task.assigned_bot);
+      return `<div class="swarm-task" data-swarm-task="${esc(task.id)}"><strong>${esc(task.title)} · ${esc(task.state)}</strong><div class="tag">${esc(task.role || "general")} · attempt ${task.attempts}/${task.max_attempts} · assigned ${esc(wfBotCache.get(task.assigned_bot)?.name || task.assigned_bot || "unassigned")}</div>${handoffable && targets.length ? `<div class="swarm-actions"><select data-handoff-bot aria-label="Target bot">${targets.map((bot) => `<option value="${esc(bot.id)}">${esc(bot.name)} · ${esc(bot.role)}</option>`).join("")}</select><input data-handoff-reason maxlength="2048" placeholder="Reason for handoff or salvage" aria-label="Reason for handoff or salvage">${exhausted ? '<button class="danger" data-task-salvage>Salvage +1 attempt</button>' : '<button class="secondary" data-task-handoff>Reassign</button>'}</div>` : handoffable ? '<p class="tag">No other dispatchable member bot is available.</p>' : ""}<details><summary>Checkpoint and task result</summary><pre>${esc(task.result || task.last_checkpoint?.summary || task.error || "No result or checkpoint recorded")}</pre></details></div>`;
+    }).join("");
+  } catch (error) { panel.textContent = `Tasks could not be loaded: ${error.message}`; }
+}
+
+async function showSwarmPlan(swarmId) {
+  const card = [...document.querySelectorAll("[data-swarm-card]")].find((item) => item.dataset.swarmCard === swarmId);
+  const panel = card && card.querySelector("[data-swarm-plan-panel]");
+  if (!panel) return;
+  if (!panel.hidden) { panel.hidden = true; panel.replaceChildren(); return; }
+  panel.hidden = false;
+  panel.textContent = "Loading plan revisions…";
+  try {
+    const result = await api("/api/swarms/" + encodeURIComponent(swarmId) + "/plan");
+    panel.replaceChildren();
+    const heading = document.createElement("h4");
+    heading.textContent = result.current ? "Approved plan · version " + result.current.version : "No approved plan";
+    panel.append(heading);
+    if (result.current && result.current.plan) {
+      const current = document.createElement("pre");
+      current.textContent = JSON.stringify(result.current.plan, null, 2);
+      panel.append(current);
+    }
+    const editorHeading = document.createElement("h4");
+    editorHeading.textContent = "Propose a plan revision";
+    panel.append(editorHeading);
+    const form = document.createElement("form");
+    form.className = "swarm-form";
+    const planInput = document.createElement("textarea");
+    planInput.required = true;
+    planInput.spellcheck = false;
+    planInput.setAttribute("aria-label", "Hierarchical plan JSON");
+    planInput.value = JSON.stringify((result.current && result.current.plan) || {
+      summary: "Describe the swarm plan",
+      phases: [{ id: "phase-1", title: "Phase 1", lanes: [{ id: "lane-1", title: "Lane 1", items: [{ id: "task-1", title: "First task", role: "general", acceptance: "Describe observable completion evidence" }] }] }],
+    }, null, 2);
+    const rationale = document.createElement("input");
+    rationale.required = true;
+    rationale.maxLength = 2048;
+    rationale.placeholder = "Why is this plan changing?";
+    rationale.setAttribute("aria-label", "Plan revision rationale");
+    const submit = document.createElement("button");
+    submit.className = "primary";
+    submit.type = "submit";
+    submit.textContent = "Save proposal";
+    const status = document.createElement("span");
+    status.className = "tag";
+    form.append(planInput, rationale, submit, status);
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      submit.disabled = true;
+      status.textContent = "Saving proposal…";
+      try {
+        const plan = JSON.parse(planInput.value);
+        await api("/api/swarms/" + encodeURIComponent(swarmId) + "/plan/proposals", {
+          method: "POST",
+          body: JSON.stringify({ base_version: Number((result.current && result.current.version) || 0), plan, rationale: rationale.value.trim() }),
+        });
+        panel.hidden = true;
+        await showSwarmPlan(swarmId);
+        $("wfStatus").textContent = "Plan proposal saved. Review it below before approval.";
+      } catch (error) {
+        status.textContent = error instanceof SyntaxError ? "Plan JSON is invalid." : error.message;
+        submit.disabled = false;
+      }
+    };
+    panel.append(form);
+    const historyHeading = document.createElement("h4");
+    historyHeading.textContent = "Revision history";
+    panel.append(historyHeading);
+    for (const revision of result.revisions || []) {
+      const row = document.createElement("div");
+      row.className = "swarm-task";
+      const title = document.createElement("strong");
+      title.textContent = "v" + revision.version + " · " + revision.state;
+      const detail = document.createElement("p");
+      detail.textContent = "Base v" + revision.base_version + " · " + (revision.rationale || "No rationale provided") + (revision.review_note ? " · " + revision.review_note : "");
+      row.append(title, detail);
+      if (revision.state === "proposed") {
+        for (const decision of ["approve", "reject"]) {
+          const review = document.createElement("button");
+          review.className = decision === "approve" ? "secondary" : "danger";
+          review.type = "button";
+          review.textContent = decision === "approve" ? "Approve and install" : "Reject";
+          review.onclick = async () => {
+            if (decision === "approve" && !window.confirm("Approve and install this plan? Stale or unsafe DAG changes will be rejected.")) return;
+            const note = window.prompt(decision === "approve" ? "Approval note (optional):" : "Reason for rejecting this plan:", "");
+            if (note === null || (decision === "reject" && !note.trim())) return;
+            review.disabled = true;
+            try {
+              await api("/api/swarms/" + encodeURIComponent(swarmId) + "/plan/proposals/" + encodeURIComponent(revision.id) + "/review", {
+                method: "POST",
+                body: JSON.stringify({ decision, note: note.trim() || null }),
+              });
+              panel.hidden = true;
+              await showSwarmPlan(swarmId);
+              $("wfStatus").textContent = decision === "approve" ? "Plan approved and installed." : "Plan proposal rejected.";
+            } catch (error) { $("wfStatus").textContent = error.message; review.disabled = false; }
+          };
+          row.append(review);
+        }
+      }
+      panel.append(row);
+    }
+  } catch (error) { panel.textContent = "Plan revisions could not be loaded: " + error.message; }
+}
 
 async function refreshAutomations() {
   try {
@@ -525,7 +716,7 @@ $("automationList").onclick = async (event) => {
 };
 
 async function initialize() {
-  await Promise.allSettled([refreshHealth(), refreshModels(), refreshTools(), refreshThreads(), refreshMemory(), refreshReviews(), refreshWorkforce(), refreshAutomations()]);
+  await Promise.allSettled([refreshHealth(), refreshModels(), refreshTools(), refreshThreads(), refreshMemory(), refreshReviews(), refreshWorkforce(), refreshAutomations(), refreshRecoveryRuns()]);
   const saved = storageGet("phoenix_active_thread");
   if (saved && threads.some((thread) => thread.id === saved)) await openThread(saved);
 }

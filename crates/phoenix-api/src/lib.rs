@@ -6,15 +6,15 @@ pub mod routes;
 mod workforce;
 
 use axum::{
-    Json, Router,
     extract::{FromRequestParts, Path, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{header, HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{
-        Html, IntoResponse, Response, Sse,
         sse::{Event, KeepAlive},
+        Html, IntoResponse, Response, Sse,
     },
     routing::get,
+    Json, Router,
 };
 use futures_util::StreamExt;
 use phoenix_agent::AgentRunner;
@@ -29,7 +29,7 @@ use phoenix_storage::{
 };
 use phoenix_tools::ToolRegistry;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::str::FromStr;
@@ -53,6 +53,34 @@ pub struct AppState {
     pub(crate) council_cases: routes::council::CouncilRegistry,
     /// Whether the memory service is backed by an injected repository.
     pub(crate) memory_repository_injected: bool,
+    /// Owner-scoped artifact lineage backend from the selected persistence engine.
+    pub(crate) artifact_repository: Option<std::sync::Arc<dyn phoenix_storage::ArtifactRepository>>,
+    /// SurrealDB-only durable file-write intent and conflict inspection backend.
+    pub(crate) file_intent_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::FileIntentRepository>>,
+    /// SurrealDB-only versioned plan evolution during execution.
+    pub(crate) plan_evolution_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::PlanEvolutionRepository>>,
+    /// SurrealDB-only goal assessment and hill-climbing ledger.
+    pub(crate) assessment_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::AssessmentRepository>>,
+    /// SurrealDB-only declared file/artifact scope registry and enforcement.
+    pub(crate) scope_repository: Option<std::sync::Arc<dyn phoenix_storage::ScopeRepository>>,
+    /// SurrealDB-only isolated worktree tracking and integration.
+    pub(crate) worktree_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::WorktreeRepository>>,
+    /// SurrealDB-only durable session snapshots and import adapters.
+    pub(crate) session_snapshot_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::SessionSnapshotRepository>>,
+    /// SurrealDB-only provider diagnostics and routing.
+    pub(crate) provider_diagnostics_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::ProviderDiagnosticsRepository>>,
+    /// SurrealDB-only persistent run recovery and reconciliation.
+    pub(crate) run_recovery_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::RunRecoveryRepository>>,
+    /// SurrealDB-only background/overnight run control.
+    pub(crate) overnight_run_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::OvernightRunRepository>>,
     /// Optional backend for threads and transcripts, shared with the agent runtime.
     pub(crate) conversation_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ConversationRepository>>,
@@ -73,7 +101,7 @@ pub struct AppState {
     pub(crate) task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
     /// Optional backend for bot profiles and operator-visible agent catalogs.
     pub(crate) bot_repository: Option<std::sync::Arc<dyn phoenix_storage::BotRepository>>,
-    /// Optional owner-scoped backend for workforce swarms.
+    /// Optional owner-scoped backend for durable swarm lifecycle and membership.
     pub(crate) swarm_repository: Option<std::sync::Arc<dyn phoenix_storage::SwarmRepository>>,
     /// Optional backend for workforce direct and swarm messages.
     pub(crate) agent_message_repository:
@@ -239,12 +267,6 @@ impl AppState {
 
     pub(crate) fn swarms(&self) -> std::sync::Arc<dyn phoenix_storage::SwarmRepository> {
         self.swarm_repository
-            .clone()
-            .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
-    }
-
-    pub(crate) fn tasks(&self) -> std::sync::Arc<dyn phoenix_storage::TaskRepository> {
-        self.task_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
@@ -516,6 +538,7 @@ pub fn router_with_automations(
             run_repository: None,
             routing_repository: None,
             bot_repository: None,
+            swarm_repository: None,
             agent_message_repository: None,
             bot_config_repository: None,
             managed_subagent_repository: None,
@@ -548,6 +571,16 @@ pub fn router_with_automations(
             peer_repository: None,
             health_repository: None,
             scorecard_repository: None,
+            artifact_repository: None,
+            file_intent_repository: None,
+            plan_evolution_repository: None,
+            assessment_repository: None,
+            scope_repository: None,
+            worktree_repository: None,
+            session_snapshot_repository: None,
+            provider_diagnostics_repository: None,
+            run_recovery_repository: None,
+            overnight_run_repository: None,
         },
     )
 }
@@ -583,7 +616,7 @@ pub struct Extras {
     pub routing_repository: Option<std::sync::Arc<dyn phoenix_storage::RoutingRepository>>,
     /// Optional backend for agent profile and delegation target reads.
     pub bot_repository: Option<std::sync::Arc<dyn phoenix_storage::BotRepository>>,
-    /// Optional owner-scoped backend for workforce swarms.
+    /// Optional owner-scoped backend for durable swarm lifecycle and membership.
     pub swarm_repository: Option<std::sync::Arc<dyn phoenix_storage::SwarmRepository>>,
     /// Optional backend for workforce direct and swarm messages.
     pub agent_message_repository:
@@ -593,6 +626,8 @@ pub struct Extras {
     /// Optional backend for adopted and managed subagent records.
     pub managed_subagent_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ManagedSubagentRepository>>,
+    /// Optional owner-scoped durable goal/task repository.
+    pub task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
     /// Optional owner-scoped goal loop repository shared with agent turns.
     pub goal_repository: Option<std::sync::Arc<dyn phoenix_storage::GoalRepository>>,
     /// Optional owner-scoped goal contract and evidence repository.
@@ -654,10 +689,30 @@ pub struct Extras {
     /// Optional backend for the turn scorecards. Without one the SQLite store
     /// facade records them.
     pub scorecard_repository: Option<std::sync::Arc<dyn phoenix_storage::ScorecardRepository>>,
-    /// The goal-driven autopilot engine, when `[autonomy] enabled = true` is
-    /// set in the serving configuration. Without it the autopilot routes
-    /// answer "unavailable" instead of driving goals.
-    pub autopilot: Option<std::sync::Arc<phoenix_orchestrator::goal_engine::GoalEngine>>,
+    /// Owner-scoped artifact lineage backend.
+    pub artifact_repository: Option<std::sync::Arc<dyn phoenix_storage::ArtifactRepository>>,
+    /// SurrealDB-only file write reservations and conflict detection.
+    pub file_intent_repository: Option<std::sync::Arc<dyn phoenix_storage::FileIntentRepository>>,
+    /// SurrealDB-only versioned plan evolution during execution.
+    pub plan_evolution_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::PlanEvolutionRepository>>,
+    /// SurrealDB-only goal assessment and hill-climbing ledger.
+    pub assessment_repository: Option<std::sync::Arc<dyn phoenix_storage::AssessmentRepository>>,
+    /// SurrealDB-only declared file/artifact scope registry and enforcement.
+    pub scope_repository: Option<std::sync::Arc<dyn phoenix_storage::ScopeRepository>>,
+    /// SurrealDB-only isolated worktree tracking and integration.
+    pub worktree_repository: Option<std::sync::Arc<dyn phoenix_storage::WorktreeRepository>>,
+    /// SurrealDB-only durable session snapshots and import adapters.
+    pub session_snapshot_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::SessionSnapshotRepository>>,
+    /// SurrealDB-only provider diagnostics and routing.
+    pub provider_diagnostics_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::ProviderDiagnosticsRepository>>,
+    /// SurrealDB-only persistent run recovery and reconciliation.
+    pub run_recovery_repository: Option<std::sync::Arc<dyn phoenix_storage::RunRecoveryRepository>>,
+    /// SurrealDB-only background/overnight run control.
+    pub overnight_run_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::OvernightRunRepository>>,
 }
 
 /// Construct the local HTTP transport with every optional service.
@@ -671,6 +726,12 @@ pub fn router_with_extras(
 ) -> Router {
     if let Some(repository) = extras.session_search_repository.clone() {
         tools = tools.with_session_search_repository(repository);
+    }
+    if let Some(repository) = extras.artifact_repository.clone() {
+        tools = tools.with_artifact_repository(repository);
+    }
+    if let Some(repository) = extras.file_intent_repository.clone() {
+        tools = tools.with_file_intent_repository(repository);
     }
     let origins = config
         .server
@@ -714,6 +775,7 @@ pub fn router_with_extras(
         .route("/", get(index))
         .route("/assets/{*path}", get(web_asset))
         .route("/api/health", get(health))
+        .route("/api/providers/diagnostics", get(provider_diagnostics))
         .route("/api/live", get(live))
         .route("/api/ready", get(ready))
         .route("/api/vitals", get(vitals))
@@ -737,6 +799,7 @@ pub fn router_with_extras(
             axum::routing::delete(delete_memory),
         )
         .route("/api/runs", get(list_active_runs))
+        .route("/api/runs/recovery", get(run_recovery_snapshot))
         .route("/api/runs/{run_id}", get(get_run))
         .route("/api/runs/{run_id}/messages", get(list_run_messages))
         .route("/api/runs/{run_id}/children", get(list_child_runs))
@@ -783,6 +846,10 @@ pub fn router_with_extras(
         .route(
             "/api/goals/{goal_id}/plan/flow",
             axum::routing::post(apply_goal_flow),
+        )
+        .route(
+            "/api/goals/{goal_id}/plan/hierarchical",
+            get(get_hierarchical_goal_plan).post(apply_goal_hierarchical_plan),
         )
         .route(
             "/api/goals/{goal_id}/plan/analysis",
@@ -884,6 +951,7 @@ pub fn router_with_extras(
         .merge(routes::recipes::router())
         .merge(routes::threads::router())
         .merge(routes::context_windows::router())
+        .merge(routes::control_plane::router())
         .merge(routes::self_status::router())
         .merge(routes::teams::router())
         .merge(routes::tool_permissions::router())
@@ -1011,6 +1079,7 @@ pub fn router_with_extras(
             task_repository: extras.task_repository,
             swarm_repository: extras.swarm_repository,
             bot_repository: extras.bot_repository,
+            swarm_repository: extras.swarm_repository,
             agent_message_repository: extras.agent_message_repository,
             bot_config_repository: extras.bot_config_repository,
             managed_subagent_repository: extras.managed_subagent_repository,
@@ -1042,7 +1111,16 @@ pub fn router_with_extras(
             peer_repository: extras.peer_repository,
             health_repository: extras.health_repository,
             scorecard_repository: extras.scorecard_repository.clone(),
-            autopilot: extras.autopilot,
+            artifact_repository: extras.artifact_repository.clone(),
+            file_intent_repository: extras.file_intent_repository.clone(),
+            plan_evolution_repository: extras.plan_evolution_repository.clone(),
+            assessment_repository: extras.assessment_repository.clone(),
+            scope_repository: extras.scope_repository.clone(),
+            worktree_repository: extras.worktree_repository.clone(),
+            session_snapshot_repository: extras.session_snapshot_repository.clone(),
+            provider_diagnostics_repository: extras.provider_diagnostics_repository.clone(),
+            run_recovery_repository: extras.run_recovery_repository.clone(),
+            overnight_run_repository: extras.overnight_run_repository.clone(),
             models: model_router,
             auth,
             automations: extras.automations.unwrap_or_else(|| {
@@ -1286,6 +1364,28 @@ async fn health(State(state): State<AppState>) -> Response {
         Ok(()) => Json(json!({"status":"ok", "version": phoenix_core::VERSION})).into_response(),
         Err(error) => api_error(StatusCode::SERVICE_UNAVAILABLE, error.to_string()),
     }
+}
+
+/// Secret-free snapshot of configured model/provider capability and routing metadata.
+async fn provider_diagnostics(State(state): State<AppState>) -> Response {
+    let configured = state.config.providers.iter().filter(|provider| provider.enabled).map(|provider| provider.id.as_str()).collect::<std::collections::BTreeSet<_>>();
+    let data = state.config.models.iter().map(|model| {
+        let provider_configured = configured.contains(model.provider.as_str());
+        json!({
+            "model_id": model.id,
+            "provider": model.provider,
+            "upstream_model": model.model,
+            "display_name": model.display_name,
+            "configured": provider_configured,
+            "capabilities": model.capabilities,
+            "context_window": model.context_window,
+            "max_output_tokens": model.max_output_tokens,
+            "fallbacks": model.fallbacks,
+            "fallback_mode": model.fallback_mode,
+            "pricing_configured": !model.pricing.is_zero()
+        })
+    }).collect::<Vec<_>>();
+    Json(json!({"data": data, "default_model": state.config.default_model})).into_response()
 }
 
 /// The liveness probe.
@@ -2250,6 +2350,45 @@ async fn list_active_runs(State(state): State<AppState>, principal: Principal) -
         .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
+}
+
+/// Owner-scoped active run recovery view assembled from the selected durable journal.
+async fn run_recovery_snapshot(State(state): State<AppState>, principal: Principal) -> Response {
+    let Some(repository) = state.run_repository.as_ref() else {
+        return api_error(StatusCode::SERVICE_UNAVAILABLE, "durable run recovery requires the selected run repository");
+    };
+    let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
+    let runs = match repository.list_active_runs().await {
+        Ok(rows) => rows,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    };
+    let mut data = Vec::with_capacity(runs.len());
+    for run in runs {
+        let Ok(id) = RunId::from_str(&run.id) else { continue };
+        let latest = match repository.latest_event_seq(id).await {
+            Ok(seq) if seq > 0 => repository.list_events_after(id, seq - 1, 1).await.ok().and_then(|mut rows| rows.pop()),
+            _ => None,
+        };
+        data.push(json!({
+            "id": run.id,
+            "thread_id": run.thread_id,
+            "state": run.state,
+            "model": run.model,
+            "created_at": run.created_at,
+            "started_at": run.started_at,
+            "cancel_requested": run.cancel_requested,
+            "error": run.error,
+            "failure_class": run.failure_class,
+            "latest_event": latest.map(|event| json!({
+                "sequence": event.seq,
+                "kind": event.kind,
+                "severity": event.severity,
+                "message": event.message,
+                "created_at": event.created_at,
+            })),
+        }));
+    }
+    Json(json!({"data": data})).into_response()
 }
 
 async fn cancel_run(
@@ -3298,6 +3437,125 @@ struct GoalPlanRequest {
     routes: Option<Vec<PlannedRoute>>,
     #[serde(skip)]
     workflow_analysis: Option<phoenix_orchestrator::flow::FlowGraphAnalysis>,
+    #[serde(skip)]
+    plan_metadata: Option<Value>,
+}
+
+async fn apply_goal_hierarchical_plan(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+    Json(input): Json<phoenix_orchestrator::hierarchical_plan::HierarchicalPlan>,
+) -> Response {
+    let compiled = match phoenix_orchestrator::hierarchical_plan::compile_hierarchical_plan(&input)
+    {
+        Ok(compiled) => compiled,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, error.public_message()),
+    };
+    let metadata =
+        match phoenix_orchestrator::hierarchical_plan::hierarchy_metadata(&input, &compiled) {
+            Ok(metadata) => metadata,
+            Err(error) => return api_error(StatusCode::BAD_REQUEST, error.public_message()),
+        };
+    let plan = GoalPlanRequest {
+        summary: compiled.summary,
+        tasks: compiled
+            .tasks
+            .into_iter()
+            .map(|task| PlannedTask {
+                key: task.key,
+                title: task.title,
+                description: task.description,
+                role: task.role,
+                depends_on: task.depends_on,
+                acceptance: task.acceptance,
+                priority: Some(task.priority),
+            })
+            .collect(),
+        routes: None,
+        workflow_analysis: None,
+        plan_metadata: Some(metadata),
+    };
+    apply_goal_plan(State(state), principal, Path(raw_id), Json(plan)).await
+}
+
+async fn get_hierarchical_goal_plan(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
+    let goal_id = match GoalId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
+    };
+    let repository = state
+        .task_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
+    let goal = match if let Some(repository) = &repository {
+        repository.get_goal(goal_id).await
+    } else {
+        state.store.get_goal(goal_id).await
+    } {
+        Ok(Some(goal)) => goal,
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "goal not found"),
+        Err(error) => return phoenix_error(error),
+    };
+    let Some(plan_json) = goal.plan.as_deref() else {
+        return api_error(StatusCode::CONFLICT, "goal has no persisted plan");
+    };
+    let plan: Value = match serde_json::from_str(plan_json) {
+        Ok(plan) => plan,
+        Err(_) => return api_error(StatusCode::CONFLICT, "persisted goal plan is invalid"),
+    };
+    let Some(hierarchy) = plan.get("hierarchy") else {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "goal plan has no phase/lane hierarchy",
+        );
+    };
+    let tasks = match if let Some(repository) = &repository {
+        repository.list_tasks_by_goal(goal_id).await
+    } else {
+        state.store.list_tasks_by_goal(goal_id).await
+    } {
+        Ok(tasks) => tasks,
+        Err(error) => return phoenix_error(error),
+    };
+    let task_by_id: std::collections::HashMap<_, _> = tasks
+        .into_iter()
+        .map(|task| (task.id.clone(), task))
+        .collect();
+    let mut links = hierarchy
+        .get("task_links")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    for link in links.values_mut() {
+        let task_id = link.get("task_id").and_then(Value::as_str);
+        let task = task_id.and_then(|id| task_by_id.get(id));
+        link["task"] = task
+            .map(|task| {
+                json!({
+                    "id": task.id,
+                    "title": task.title,
+                    "state": task.state,
+                    "attempts": task.attempts,
+                    "owner_agent": task.owner_agent,
+                    "started_at": task.started_at,
+                    "ended_at": task.ended_at,
+                })
+            })
+            .unwrap_or(Value::Null);
+    }
+    let mut hierarchy = hierarchy.clone();
+    hierarchy["task_links"] = Value::Object(links);
+    Json(json!({
+        "goal_id": goal_id.to_string(),
+        "summary": plan.get("summary").cloned().unwrap_or(Value::Null),
+        "hierarchy": hierarchy,
+    }))
+    .into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -3336,6 +3594,7 @@ async fn apply_goal_flow(
             .collect(),
         routes: None,
         workflow_analysis: Some(workflow_analysis),
+        plan_metadata: None,
     };
     apply_goal_plan(State(state), principal, Path(raw_id), Json(plan)).await
 }
@@ -3649,6 +3908,18 @@ async fn apply_goal_plan(
         }
         edges.push((task_id, parents));
     }
+    let mut plan_metadata = input.plan_metadata.clone();
+    if let Some(links) = plan_metadata
+        .as_mut()
+        .and_then(|metadata| metadata.get_mut("task_links"))
+        .and_then(Value::as_object_mut)
+    {
+        for (key, link) in links {
+            if let Some(task_id) = keys.get(key) {
+                link["task_id"] = Value::String(task_id.to_string());
+            }
+        }
+    }
     let mut routes = Vec::new();
     if let Some(planned_routes) = &input.routes {
         let mut expected = std::collections::HashSet::new();
@@ -3701,14 +3972,29 @@ async fn apply_goal_plan(
         }
         None => json!({"version":1,"summary":input.summary.trim(),"tasks":input.tasks}),
     };
+    let plan = if let Some(metadata) = plan_metadata.as_ref() {
+        let mut plan = plan;
+        plan["hierarchy"] = metadata.clone();
+        plan
+    } else {
+        plan
+    };
     let plan_json = match serde_json::to_string(&plan) {
         Ok(value) => value,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "plan could not be serialized"),
     };
+    // SurrealDB stores the executable task graph and goal plan in one bounded
+    // owner-scoped transaction. Keep hierarchical metadata inside that same cap.
+    if plan_metadata.is_some() && plan_json.len() > 60 * 1024 {
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "hierarchical plan exceeds the 60 KiB persisted-plan limit",
+        );
+    }
     if let Some(scoped) = &task_repository {
         match scoped.apply_goal_task_plan(goal_id, plan_json, task_rows, edges, routes).await {
             Ok(()) => return match scoped.list_tasks_by_goal(goal_id).await {
-                Ok(tasks) => (StatusCode::CREATED, Json(json!({"goal_id":goal_id,"summary":input.summary.trim(),"tasks":tasks.into_iter().map(task_json).collect::<Vec<_>>(),"workflow":workflow_analysis,"next_state":"planning","requires_operator_activation":true}))).into_response(),
+                Ok(tasks) => (StatusCode::CREATED, Json(json!({"goal_id":goal_id,"summary":input.summary.trim(),"tasks":tasks.into_iter().map(task_json).collect::<Vec<_>>(),"workflow":workflow_analysis,"hierarchy":plan_metadata,"next_state":"planning","requires_operator_activation":true}))).into_response(),
                 Err(error) => phoenix_error(error),
             },
             Err(error) => return phoenix_error(error),
@@ -3727,7 +4013,7 @@ async fn apply_goal_plan(
     };
     match applied {
         Ok(()) => match state.store.list_tasks_by_goal(goal_id).await {
-            Ok(tasks) => (StatusCode::CREATED, Json(json!({"goal_id":goal_id,"summary":input.summary.trim(),"tasks":tasks.into_iter().map(task_json).collect::<Vec<_>>(),"workflow":workflow_analysis,"next_state":"planning","requires_operator_activation":true}))).into_response(),
+            Ok(tasks) => (StatusCode::CREATED, Json(json!({"goal_id":goal_id,"summary":input.summary.trim(),"tasks":tasks.into_iter().map(task_json).collect::<Vec<_>>(),"workflow":workflow_analysis,"hierarchy":plan_metadata,"next_state":"planning","requires_operator_activation":true}))).into_response(),
             Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
         },
         Err(error) => phoenix_error(error),
@@ -4473,12 +4759,12 @@ pub(crate) fn api_error(status: StatusCode, detail: impl Into<String>) -> Respon
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use axum::body::{Body, to_bytes};
+    use axum::body::{to_bytes, Body};
     use http::Request;
     use phoenix_core::{FinishReason, ProviderKind};
     use phoenix_models::{
-        ChatChunk, ChatProvider, ChatRequest, ChatResponse, ChatStream, ModelRegistry,
-        UpstreamModel, build_router,
+        build_router, ChatChunk, ChatProvider, ChatRequest, ChatResponse, ChatStream,
+        ModelRegistry, UpstreamModel,
     };
     use std::path::PathBuf;
     use tempfile::tempdir;
@@ -4856,12 +5142,10 @@ mod tests {
         assert_eq!(body["workflow"]["roots"].as_array().unwrap().len(), 2);
         assert_eq!(body["workflow"]["terminals"], json!(["draft"]));
         assert_eq!(body["workflow"]["paths"].as_array().unwrap().len(), 2);
-        assert!(
-            body["workflow"]["dot"]
-                .as_str()
-                .unwrap()
-                .contains("fact_check")
-        );
+        assert!(body["workflow"]["dot"]
+            .as_str()
+            .unwrap()
+            .contains("fact_check"));
         assert_eq!(store.list_tasks_by_goal(goal_id).await.unwrap().len(), 3);
 
         let persisted_analysis = app
@@ -5109,15 +5393,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        assert!(
-            response
-                .headers()
-                .get("content-type")
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .starts_with("text/event-stream")
-        );
+        assert!(response
+            .headers()
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("text/event-stream"));
         assert_eq!(response.headers().get("cache-control").unwrap(), "no-cache");
         let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
         let body = String::from_utf8(body.to_vec()).unwrap();
@@ -5284,13 +5566,11 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
         let active: Value = serde_json::from_slice(&body).unwrap();
-        assert!(
-            active["data"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|run| run["id"] == run_id.to_string())
-        );
+        assert!(active["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|run| run["id"] == run_id.to_string()));
 
         let response = app
             .clone()
@@ -5345,12 +5625,10 @@ mod tests {
             .create_run_with_parent(child_id, thread_id, "child", Some(parent_id))
             .await
             .unwrap();
-        assert!(
-            store
-                .append_agent_progress(child_id, "Reviewing the source tree")
-                .await
-                .unwrap()
-        );
+        assert!(store
+            .append_agent_progress(child_id, "Reviewing the source tree")
+            .await
+            .unwrap());
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -6197,12 +6475,10 @@ mod tests {
                 .len(),
             1
         );
-        assert!(
-            analysis["workflow"]["dot"]
-                .as_str()
-                .unwrap()
-                .contains("contains:continue")
-        );
+        assert!(analysis["workflow"]["dot"]
+            .as_str()
+            .unwrap()
+            .contains("contains:continue"));
 
         // The swarm graph is scoped to the swarm's own task assignment.
         let bot = store
@@ -6267,13 +6543,11 @@ mod tests {
         assert_eq!(graph["nodes"].as_array().unwrap().len(), 3);
         assert_eq!(graph["edges"].as_array().unwrap().len(), 2);
         assert_eq!(graph["workflow"]["node_count"], 3);
-        assert!(
-            graph["edges"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|edge| edge["condition"] == "contains:continue")
-        );
+        assert!(graph["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|edge| edge["condition"] == "contains:continue"));
 
         // Routing decisions are reviewable without exposing the task text.
         let thread_id = ThreadId::new();

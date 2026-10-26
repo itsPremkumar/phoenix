@@ -762,12 +762,10 @@ mod tests {
             .insert_session_message(&message)
             .await
             .expect("the message is recorded");
-        assert!(
-            store
-                .mark_session_message_read("message-1")
-                .await
-                .expect("the message is marked")
-        );
+        assert!(store
+            .mark_session_message_read("message-1")
+            .await
+            .expect("the message is marked"));
         let unread = store
             .list_unread_session_messages("thread-2")
             .await

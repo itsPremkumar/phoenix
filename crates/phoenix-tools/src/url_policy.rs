@@ -72,10 +72,8 @@ pub fn host_is_private(host: &str) -> bool {
     {
         return true;
     }
-    let address = lower
-        .trim_start_matches('[')
-        .trim_end_matches(']');
-        // IPv6 literals: loopback and unique-local prefixes.
+    let address = lower.trim_start_matches('[').trim_end_matches(']');
+    // IPv6 literals: loopback and unique-local prefixes.
     if address.contains(':') {
         if address == "::1" || address.starts_with("fc") || address.starts_with("fd") {
             return true;
@@ -184,7 +182,9 @@ fn host_of(url: &str) -> Option<String> {
         let end = authority.find(']')?;
         &authority[..=end]
     } else {
-        authority.rsplit_once(':').map_or(authority, |(host, _)| host)
+        authority
+            .rsplit_once(':')
+            .map_or(authority, |(host, _)| host)
     };
     let host = host_port.trim_start_matches('[').trim_end_matches(']');
     (!host.trim().is_empty()).then(|| host.to_string())
@@ -287,8 +287,7 @@ mod tests {
             "https://example.com/fetch?api_key=k",
             "https://example.com/fetch?x=1&signature=s",
         ] {
-            let error =
-                evaluate_url_safety(url, false).expect("a secret in the URL is refused");
+            let error = evaluate_url_safety(url, false).expect("a secret in the URL is refused");
             assert_eq!(error.rule, "secret");
         }
         // A credential-named empty parameter is still a secret riding a URL;
@@ -299,7 +298,10 @@ mod tests {
 
     #[test]
     fn hosts_extract_from_urls_with_ports_users_and_paths() {
-        assert_eq!(host_of("https://example.com/a?b=1").as_deref(), Some("example.com"));
+        assert_eq!(
+            host_of("https://example.com/a?b=1").as_deref(),
+            Some("example.com")
+        );
         assert_eq!(
             host_of("http://user:pass@10.0.0.5:9000/x").as_deref(),
             Some("10.0.0.5")

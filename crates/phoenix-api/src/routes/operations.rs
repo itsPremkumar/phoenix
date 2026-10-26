@@ -138,6 +138,12 @@ pub fn router() -> Router<AppState> {
         // Artifact lineage.
         .route("/api/artifacts", get(artifact_lineage))
         .route("/api/runs/{run_id}/artifacts", get(run_artifacts))
+        // SurrealDB-backed concurrent file-write coordination.
+        .route("/api/file-write-intents", get(file_write_intents))
+        .route(
+            "/api/file-write-intents/{intent_id}/reconcile",
+            post(reconcile_file_write_intent),
+        )
         // System monitor.
         .route("/api/system/vitals", get(system_vitals))
         .route("/api/system/capabilities", get(system_capabilities))
@@ -866,20 +872,104 @@ struct ArtifactQuery {
     limit: Option<usize>,
 }
 
+#[derive(Debug, Deserialize)]
+struct FileWriteIntentQuery {
+    active: Option<bool>,
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FileWriteIntentReconciliation {
+    succeeded: bool,
+    reason: String,
+}
+
+async fn file_write_intents(
+    State(state): State<AppState>,
+    principal: Principal,
+    Query(query): Query<FileWriteIntentQuery>,
+) -> Response {
+    let Some(repository) = state.file_intent_repository.as_ref() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "file-write intent inspection requires the SurrealDB repository",
+        );
+    };
+    match repository
+        .scoped_to(&memory_owner_for_principal(&principal))
+        .list_file_write_intents(query.active.unwrap_or(true), query.limit.unwrap_or(100))
+        .await
+    {
+        Ok(intents) => Json(json!({ "data": intents, "count": intents.len() })).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+async fn reconcile_file_write_intent(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(intent_id): Path<String>,
+    Json(input): Json<FileWriteIntentReconciliation>,
+) -> Response {
+    let reason = input.reason.trim();
+    if reason.is_empty() || reason.len() > 2048 {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "reconciliation requires a 1-2048 byte reason",
+        );
+    }
+    let Some(repository) = state.file_intent_repository.as_ref() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "file-write intent reconciliation requires the SurrealDB repository",
+        );
+    };
+    match repository
+        .scoped_to(&memory_owner_for_principal(&principal))
+        .reconcile_file_write_intent(
+            &intent_id,
+            input.succeeded,
+            &principal.id.to_string(),
+            reason,
+        )
+        .await
+    {
+        Ok(true) => Json(json!({
+            "intent_id": intent_id,
+            "state": if input.succeeded { "reconciled_succeeded" } else { "reconciled_failed" },
+            "actor": principal.id.to_string(),
+            "reason": reason,
+        }))
+        .into_response(),
+        Ok(false) => api_error(
+            StatusCode::CONFLICT,
+            "intent is not owned by this principal, is no longer active, or its lease has not expired",
+        ),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
 /// The lineage of one path: every write, oldest first.
 ///
 /// The chain is what makes an artifact auditable: each record names the digest of the
 /// content that was written and the digest of the content that was there before.
 async fn artifact_lineage(
     State(state): State<AppState>,
+    principal: Principal,
     Query(query): Query<ArtifactQuery>,
 ) -> Response {
     let path = query.path.trim();
     if path.is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the path must not be empty");
     }
-    match state
-        .store
+    let Some(repository) = state.artifact_repository.as_ref() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "artifact lineage requires the SurrealDB repository",
+        );
+    };
+    match repository
+        .scoped_to(&memory_owner_for_principal(&principal))
         .list_artifact_lineage(path, query.limit.unwrap_or(100))
         .await
     {
@@ -895,6 +985,7 @@ async fn artifact_lineage(
 /// The artifacts one run produced.
 async fn run_artifacts(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
     Query(query): Query<ArtifactQuery>,
 ) -> Response {
@@ -902,8 +993,14 @@ async fn run_artifacts(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
-    match state
-        .store
+    let Some(repository) = state.artifact_repository.as_ref() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "artifact lineage requires the SurrealDB repository",
+        );
+    };
+    match repository
+        .scoped_to(&memory_owner_for_principal(&principal))
         .list_run_artifacts(run_id, query.limit.unwrap_or(100))
         .await
     {

@@ -28,14 +28,12 @@ async fn compat_assistants_threads_messages_and_runs_use_surreal_records() {
         .open_compat_thread(Some(&assistant.id))
         .await
         .expect("open mapped thread");
-    assert!(
-        repositories
-            .assistants
-            .get_compat_thread(&thread.compat_id)
-            .await
-            .unwrap()
-            .is_some()
-    );
+    assert!(repositories
+        .assistants
+        .get_compat_thread(&thread.compat_id)
+        .await
+        .unwrap()
+        .is_some());
     repositories
         .assistants
         .add_compat_message(&thread.thread_id, "user", "hello")
@@ -66,21 +64,17 @@ async fn compat_assistants_threads_messages_and_runs_use_surreal_records() {
     assert_eq!(mapped.run_id, run.run_id);
     assert_eq!(state, "created");
 
-    assert!(
-        repositories
-            .assistants
-            .delete_assistant(&assistant.id)
-            .await
-            .unwrap()
-    );
-    assert!(
-        repositories
-            .assistants
-            .get_assistant(&assistant.id)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(repositories
+        .assistants
+        .delete_assistant(&assistant.id)
+        .await
+        .unwrap());
+    assert!(repositories
+        .assistants
+        .get_assistant(&assistant.id)
+        .await
+        .unwrap()
+        .is_none());
 }
 
 #[tokio::test]
@@ -94,12 +88,10 @@ async fn compat_assistant_mappings_are_owner_scoped() {
         .await
         .expect("create owner A assistant");
     let owner_b = repositories.scoped_to("owner-b");
-    assert!(
-        owner_b
-            .assistants
-            .get_assistant(&assistant.id)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(owner_b
+        .assistants
+        .get_assistant(&assistant.id)
+        .await
+        .unwrap()
+        .is_none());
 }

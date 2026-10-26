@@ -2,11 +2,13 @@
 
 use async_trait::async_trait;
 use phoenix_core::{Budget, GoalId, PhoenixError, Result, SwarmState};
+use std::str::FromStr;
 use std::sync::Arc;
 
 use crate::{
     BotPatch, BotProfileRevisionRow, BotRow, BotUsageTotals, KillSwitchRow, Store, SwarmBudget,
-    SwarmMemberRow, SwarmRow, SwarmStrategy, SwarmTaskRow, WorkforceEventRow,
+    SwarmMemberRow, SwarmPlanRevisionRow, SwarmRow, SwarmStrategy, SwarmTaskHandoffRow,
+    SwarmTaskRow, WorkforceEventRow,
 };
 
 #[async_trait]
@@ -373,6 +375,56 @@ pub trait SwarmRepository: Send + Sync {
     ) -> Result<Vec<SwarmRow>>;
     async fn list_swarm_members(&self, swarm_id: &str) -> Result<Vec<SwarmMemberRow>>;
     async fn list_swarm_tasks(&self, swarm_id: &str) -> Result<Vec<SwarmTaskRow>>;
+    async fn list_swarm_plan_revisions(
+        &self,
+        swarm_id: &str,
+        limit: usize,
+    ) -> Result<Vec<SwarmPlanRevisionRow>>;
+    async fn propose_swarm_plan(
+        &self,
+        swarm_id: &str,
+        base_version: i64,
+        plan_json: &str,
+        rationale: &str,
+        proposer: &str,
+    ) -> Result<SwarmPlanRevisionRow>;
+    async fn review_swarm_plan(
+        &self,
+        swarm_id: &str,
+        revision_id: &str,
+        approve: bool,
+        reviewer: &str,
+        note: Option<&str>,
+    ) -> Result<SwarmPlanRevisionRow>;
+    /// Approve a plan revision and atomically install its executable task DAG.
+    async fn approve_swarm_plan_with_tasks(
+        &self,
+        swarm_id: &str,
+        revision_id: &str,
+        reviewer: &str,
+        note: Option<&str>,
+        plan_json: String,
+        tasks: Vec<crate::TaskRow>,
+        dependencies: Vec<(phoenix_core::TaskId, Vec<phoenix_core::TaskId>)>,
+    ) -> Result<SwarmPlanRevisionRow>;
+    /// Append an immutable task progress checkpoint to the swarm event stream.
+    async fn record_swarm_task_checkpoint(
+        &self,
+        swarm_id: &str,
+        task_id: &str,
+        actor: &str,
+        summary: &str,
+        artifacts: &serde_json::Value,
+    ) -> Result<()>;
+    async fn reassign_swarm_task(
+        &self,
+        swarm_id: &str,
+        task_id: &str,
+        bot_id: &str,
+        actor: &str,
+        reason: &str,
+        salvage_exhausted: bool,
+    ) -> Result<SwarmTaskHandoffRow>;
     async fn add_swarm_member(
         &self,
         swarm_id: &str,
@@ -446,6 +498,103 @@ impl SwarmRepository for Store {
 
     async fn list_swarm_tasks(&self, swarm_id: &str) -> Result<Vec<SwarmTaskRow>> {
         Store::list_swarm_tasks(self, swarm_id).await
+    }
+
+    async fn list_swarm_plan_revisions(
+        &self,
+        swarm_id: &str,
+        limit: usize,
+    ) -> Result<Vec<SwarmPlanRevisionRow>> {
+        Store::list_swarm_plan_revisions(self, swarm_id, limit).await
+    }
+
+    async fn propose_swarm_plan(
+        &self,
+        swarm_id: &str,
+        base_version: i64,
+        plan_json: &str,
+        rationale: &str,
+        proposer: &str,
+    ) -> Result<SwarmPlanRevisionRow> {
+        Store::propose_swarm_plan(self, swarm_id, base_version, plan_json, rationale, proposer)
+            .await
+    }
+
+    async fn review_swarm_plan(
+        &self,
+        swarm_id: &str,
+        revision_id: &str,
+        approve: bool,
+        reviewer: &str,
+        note: Option<&str>,
+    ) -> Result<SwarmPlanRevisionRow> {
+        Store::review_swarm_plan(self, swarm_id, revision_id, approve, reviewer, note).await
+    }
+
+    async fn approve_swarm_plan_with_tasks(
+        &self,
+        swarm_id: &str,
+        revision_id: &str,
+        reviewer: &str,
+        note: Option<&str>,
+        plan_json: String,
+        tasks: Vec<crate::TaskRow>,
+        dependencies: Vec<(phoenix_core::TaskId, Vec<phoenix_core::TaskId>)>,
+    ) -> Result<SwarmPlanRevisionRow> {
+        let swarm =
+            Store::get_swarm(self, swarm_id)
+                .await?
+                .ok_or_else(|| PhoenixError::NotFound {
+                    entity: "swarm",
+                    id: swarm_id.to_owned(),
+                })?;
+        let goal_id = GoalId::from_str(&swarm.goal_id)
+            .map_err(|_| PhoenixError::Invalid("swarm has an invalid goal id".into()))?;
+        Store::approve_swarm_plan_with_tasks(
+            self,
+            swarm_id,
+            revision_id,
+            reviewer,
+            note,
+            goal_id,
+            plan_json,
+            tasks,
+            dependencies,
+        )
+        .await
+    }
+
+    async fn record_swarm_task_checkpoint(
+        &self,
+        swarm_id: &str,
+        task_id: &str,
+        actor: &str,
+        summary: &str,
+        artifacts: &serde_json::Value,
+    ) -> Result<()> {
+        Store::record_swarm_task_checkpoint(self, swarm_id, task_id, actor, summary, artifacts)
+            .await
+    }
+
+    async fn reassign_swarm_task(
+        &self,
+        swarm_id: &str,
+        task_id: &str,
+        bot_id: &str,
+        actor: &str,
+        reason: &str,
+        salvage_exhausted: bool,
+    ) -> Result<SwarmTaskHandoffRow> {
+        Store::reassign_swarm_task(
+            self,
+            swarm_id,
+            task_id,
+            bot_id,
+            actor,
+            reason,
+            salvage_exhausted,
+        )
+        .await
     }
 
     async fn add_swarm_member(
@@ -623,6 +772,107 @@ impl SwarmRepository for ScopedSqliteSwarmRepository {
     async fn list_swarm_tasks(&self, swarm_id: &str) -> Result<Vec<SwarmTaskRow>> {
         self.ensure_swarm_owned(swarm_id).await?;
         self.store.list_swarm_tasks(swarm_id).await
+    }
+
+    async fn list_swarm_plan_revisions(
+        &self,
+        swarm_id: &str,
+        limit: usize,
+    ) -> Result<Vec<SwarmPlanRevisionRow>> {
+        self.ensure_swarm_owned(swarm_id).await?;
+        self.store.list_swarm_plan_revisions(swarm_id, limit).await
+    }
+
+    async fn propose_swarm_plan(
+        &self,
+        swarm_id: &str,
+        base_version: i64,
+        plan_json: &str,
+        rationale: &str,
+        proposer: &str,
+    ) -> Result<SwarmPlanRevisionRow> {
+        self.ensure_swarm_owned(swarm_id).await?;
+        self.store
+            .propose_swarm_plan(swarm_id, base_version, plan_json, rationale, proposer)
+            .await
+    }
+
+    async fn review_swarm_plan(
+        &self,
+        swarm_id: &str,
+        revision_id: &str,
+        approve: bool,
+        reviewer: &str,
+        note: Option<&str>,
+    ) -> Result<SwarmPlanRevisionRow> {
+        self.ensure_swarm_owned(swarm_id).await?;
+        self.store
+            .review_swarm_plan(swarm_id, revision_id, approve, reviewer, note)
+            .await
+    }
+
+    async fn approve_swarm_plan_with_tasks(
+        &self,
+        swarm_id: &str,
+        revision_id: &str,
+        reviewer: &str,
+        note: Option<&str>,
+        plan_json: String,
+        tasks: Vec<crate::TaskRow>,
+        dependencies: Vec<(phoenix_core::TaskId, Vec<phoenix_core::TaskId>)>,
+    ) -> Result<SwarmPlanRevisionRow> {
+        self.ensure_swarm_owned(swarm_id).await?;
+        self.store
+            .approve_swarm_plan_with_tasks(
+                swarm_id,
+                revision_id,
+                reviewer,
+                note,
+                self.store
+                    .get_swarm(swarm_id)
+                    .await?
+                    .ok_or_else(|| PhoenixError::NotFound {
+                        entity: "swarm",
+                        id: swarm_id.to_owned(),
+                    })?
+                    .goal_id
+                    .parse()
+                    .map_err(|_| PhoenixError::Invalid("swarm has an invalid goal id".into()))?,
+                plan_json,
+                tasks,
+                dependencies,
+            )
+            .await
+    }
+
+    async fn record_swarm_task_checkpoint(
+        &self,
+        swarm_id: &str,
+        task_id: &str,
+        actor: &str,
+        summary: &str,
+        artifacts: &serde_json::Value,
+    ) -> Result<()> {
+        self.ensure_swarm_owned(swarm_id).await?;
+        self.store
+            .record_swarm_task_checkpoint(swarm_id, task_id, actor, summary, artifacts)
+            .await
+    }
+
+    async fn reassign_swarm_task(
+        &self,
+        swarm_id: &str,
+        task_id: &str,
+        bot_id: &str,
+        actor: &str,
+        reason: &str,
+        salvage_exhausted: bool,
+    ) -> Result<SwarmTaskHandoffRow> {
+        self.ensure_swarm_owned(swarm_id).await?;
+        self.ensure_bot_owned(bot_id).await?;
+        self.store
+            .reassign_swarm_task(swarm_id, task_id, bot_id, actor, reason, salvage_exhausted)
+            .await
     }
 
     async fn add_swarm_member(

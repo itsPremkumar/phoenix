@@ -24,7 +24,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/brain/files/{name}", get(get_file).put(put_file))
         .route("/api/brain/seed", post(seed))
         .route("/api/brain/backups/{name}", get(list_backups))
-        .route("/api/brain/proposals", get(list_proposals).post(create_proposal))
+        .route(
+            "/api/brain/proposals",
+            get(list_proposals).post(create_proposal),
+        )
         .route(
             "/api/brain/proposals/{proposal_id}/approve",
             post(approve_proposal),
@@ -122,7 +125,10 @@ async fn get_file(State(state): State<AppState>, Path(name): Path<String>) -> Re
             "digest": phoenix_brain::content_digest(&content),
         }))
         .into_response(),
-        Err(error) => (StatusCode::NOT_FOUND, Json(json!({"error": error.to_string()})))
+        Err(error) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": error.to_string()})),
+        )
             .into_response(),
     }
 }
@@ -162,7 +168,11 @@ async fn put_file(
                     None,
                     &outcome.digest,
                     outcome.bytes,
-                    outcome.backup.as_ref().map(|backup| backup.path.to_string_lossy().to_string()).as_deref(),
+                    outcome
+                        .backup
+                        .as_ref()
+                        .map(|backup| backup.path.to_string_lossy().to_string())
+                        .as_deref(),
                 )
                 .await;
             Json(json!({
@@ -199,7 +209,10 @@ async fn seed(State(state): State<AppState>) -> Response {
             "preserved": report.preserved,
         }))
         .into_response(),
-        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error.to_string()})),
+        )
             .into_response(),
     }
 }
@@ -270,11 +283,17 @@ async fn create_proposal(
     {
         Ok(proposal) => proposal,
         Err(error) => {
-            return (StatusCode::BAD_REQUEST, Json(json!({"error": error.to_string()})))
-                .into_response()
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": error.to_string()})),
+            )
+                .into_response();
         }
     };
-    (StatusCode::CREATED, Json(json!({"id": proposal.id, "status": proposal.status})))
+    (
+        StatusCode::CREATED,
+        Json(json!({"id": proposal.id, "status": proposal.status})),
+    )
         .into_response()
 }
 
@@ -307,7 +326,10 @@ async fn decide(state: AppState, proposal_id: String, decision: &str) -> Respons
             "decided_at": proposal.decided_at,
         }))
         .into_response(),
-        Err(error) => (StatusCode::CONFLICT, Json(json!({"error": error.to_string()})))
+        Err(error) => (
+            StatusCode::CONFLICT,
+            Json(json!({"error": error.to_string()})),
+        )
             .into_response(),
     }
 }

@@ -13,7 +13,7 @@ use phoenix_research::{
     CitationStatus, Completer, CompletionRequest, CompletionResponse, ResearchEngine,
     ResearchError, ResearchLimits, ResearchPass, ResearchRequest, Searcher, Source, SourceContent,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::web_search::{self, SearchBackend};
 

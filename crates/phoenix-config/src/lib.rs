@@ -2106,7 +2106,9 @@ impl Config {
         if !effort.is_empty()
             && !matches!(
                 effort,
-                "none" | "false" | "disabled"
+                "none"
+                    | "false"
+                    | "disabled"
                     | "minimal"
                     | "low"
                     | "medium"
@@ -2388,7 +2390,12 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
     let enabled = match table.get("enabled") {
         None => false,
         Some(toml::Value::Boolean(value)) => *value,
-        Some(_) => return Err(llm_validation("enabled", "`llm.enabled` must be true or false")),
+        Some(_) => {
+            return Err(llm_validation(
+                "enabled",
+                "`llm.enabled` must be true or false",
+            ))
+        }
     };
     if !enabled {
         return Ok(());
@@ -2430,23 +2437,17 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
     };
     let contents = std::fs::read_to_string(&path).map_err(|error| ConfigError::Io {
         path: path.display().to_string(),
-        message: format!(
-            "{error}; the separate LLM file is enabled by `[llm] enabled = true`"
-        ),
+        message: format!("{error}; the separate LLM file is enabled by `[llm] enabled = true`"),
     })?;
     let mut document = parse_llm_document(&path, &contents)?;
-    let object = document.as_object_mut().ok_or_else(|| {
-        llm_error(
-            &path,
-            "root",
-            "the document root must be a mapping/object",
-        )
-    })?;
+    let object = document
+        .as_object_mut()
+        .ok_or_else(|| llm_error(&path, "root", "the document root must be a mapping/object"))?;
 
     if let Some(version) = object.remove("version") {
-        let version = version.as_u64().ok_or_else(|| {
-            llm_error(&path, "version", "`version` must be an integer")
-        })?;
+        let version = version
+            .as_u64()
+            .ok_or_else(|| llm_error(&path, "version", "`version` must be an integer"))?;
         if version != LLM_FILE_VERSION {
             return Err(llm_error(
                 &path,
@@ -2492,7 +2493,11 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
             ));
         }
         let profiles = profiles.as_object().ok_or_else(|| {
-            llm_error(&path, "profiles", "`profiles` must be a mapping of profiles")
+            llm_error(
+                &path,
+                "profiles",
+                "`profiles` must be a mapping of profiles",
+            )
         })?;
         let selected = std::env::var("PHOENIX_LLM_PROFILE")
             .ok()
@@ -2532,9 +2537,7 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
     let force_local_embeddings = match specific_intent {
         EmbeddingIntent::Local => true,
         EmbeddingIntent::Remote => false,
-        EmbeddingIntent::Unspecified => {
-            embeddings_intent(&defaults) == EmbeddingIntent::Local
-        }
+        EmbeddingIntent::Unspecified => embeddings_intent(&defaults) == EmbeddingIntent::Local,
     };
 
     // TOML cannot represent a deleted key, so the intent is captured before the layer is
@@ -2874,7 +2877,11 @@ fn normalize_providers(
     let mut seen = std::collections::BTreeSet::new();
     for (id, entry) in entries {
         if id.trim().is_empty() {
-            return Err(llm_error(path, "providers", "a provider id must not be empty"));
+            return Err(llm_error(
+                path,
+                "providers",
+                "a provider id must not be empty",
+            ));
         }
         if !seen.insert(id.clone()) {
             return Err(llm_error(
@@ -2943,10 +2950,7 @@ fn normalize_providers(
                 object.insert("kind".into(), JsonValue::String(preset.kind.into()));
             }
             if !object.contains_key("base_url") && !preset.base_url.is_empty() {
-                object.insert(
-                    "base_url".into(),
-                    JsonValue::String(preset.base_url.into()),
-                );
+                object.insert("base_url".into(), JsonValue::String(preset.base_url.into()));
             }
         }
 
@@ -3001,8 +3005,7 @@ fn normalize_providers(
                 .get("enabled")
                 .and_then(JsonValue::as_bool)
                 .unwrap_or(true);
-            let present =
-                std::env::var(first).is_ok_and(|value| !value.trim().is_empty());
+            let present = std::env::var(first).is_ok_and(|value| !value.trim().is_empty());
             if !present && enabled {
                 return Err(llm_error(
                     path,
@@ -3016,10 +3019,7 @@ fn normalize_providers(
             // A disabled provider may legitimately have no credential yet. Leaving `api_key`
             // unset keeps deserialization from resolving a missing environment variable.
             if present {
-                object.insert(
-                    "api_key".into(),
-                    JsonValue::String(format!("env:{first}")),
-                );
+                object.insert("api_key".into(), JsonValue::String(format!("env:{first}")));
                 if key_envs.len() > 1 {
                     extra_keys.insert(
                         id.clone(),
@@ -3054,7 +3054,10 @@ fn normalize_env_reference(raw: &str) -> String {
     if let Some(name) = raw.strip_prefix("env:") {
         return name.trim().to_string();
     }
-    if let Some(name) = raw.strip_prefix("${").and_then(|rest| rest.strip_suffix('}')) {
+    if let Some(name) = raw
+        .strip_prefix("${")
+        .and_then(|rest| rest.strip_suffix('}'))
+    {
         return name.trim().to_string();
     }
     raw.strip_prefix('$').unwrap_or(raw).trim().to_string()
@@ -3156,9 +3159,7 @@ fn normalize_model(
         Some(provider) if !provider.trim().is_empty() => provider,
         _ => default_provider
             .map(str::to_string)
-            .or_else(|| {
-                (provider_ids.len() == 1).then(|| provider_ids[0].clone())
-            })
+            .or_else(|| (provider_ids.len() == 1).then(|| provider_ids[0].clone()))
             .ok_or_else(|| {
                 llm_error(
                     path,
@@ -3347,9 +3348,9 @@ fn normalize_models(
         }
         JsonValue::Array(items) => {
             for item in items {
-                let object = item.as_object().ok_or_else(|| {
-                    llm_error(path, "models", "each model must be a mapping")
-                })?;
+                let object = item
+                    .as_object()
+                    .ok_or_else(|| llm_error(path, "models", "each model must be a mapping"))?;
                 let id = json_string(object, "id")
                     .map_err(|message| llm_error(path, "models", message))?
                     .ok_or_else(|| {
@@ -3597,9 +3598,9 @@ fn normalize_llm_layer(
     }
 
     if let Some(embeddings) = object.remove("embeddings") {
-        let embeddings = embeddings.as_object().ok_or_else(|| {
-            llm_error(path, "embeddings", "`embeddings` must be a mapping")
-        })?;
+        let embeddings = embeddings
+            .as_object()
+            .ok_or_else(|| llm_error(path, "embeddings", "`embeddings` must be a mapping"))?;
         let memory = nested_object(object, "memory", path)?;
         for (key, target) in [
             ("provider", "embedding_provider"),
@@ -3665,9 +3666,9 @@ fn normalize_llm_layer(
         let Some(value) = object.remove(section) else {
             continue;
         };
-        let value = value.as_object().ok_or_else(|| {
-            llm_error(path, section, format!("`{section}` must be a mapping"))
-        })?;
+        let value = value
+            .as_object()
+            .ok_or_else(|| llm_error(path, section, format!("`{section}` must be a mapping")))?;
         let tools = nested_object(object, "tools", path)?;
         if let Some(enabled) = value.get("enabled") {
             let enabled = enabled.as_bool().ok_or_else(|| {
@@ -3804,15 +3805,10 @@ fn phoenix_home_dir() -> Option<PathBuf> {
             std::env::var_os("APPDATA").map(|appdata| PathBuf::from(appdata).join("phoenix"))
         })
         .or_else(|| {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .map(|xdg| PathBuf::from(xdg).join("phoenix"))
+            std::env::var_os("XDG_CONFIG_HOME").map(|xdg| PathBuf::from(xdg).join("phoenix"))
         })
         .or_else(|| {
-            std::env::var_os("HOME").map(|home| {
-                PathBuf::from(home)
-                    .join(".config")
-                    .join("phoenix")
-            })
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config").join("phoenix"))
         })
 }
 
@@ -3823,7 +3819,10 @@ fn parse_dotenv(contents: &str) -> Vec<(String, String)> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let line = line.strip_prefix("export ").map(str::trim_start).unwrap_or(line);
+        let line = line
+            .strip_prefix("export ")
+            .map(str::trim_start)
+            .unwrap_or(line);
         let Some((key, raw_value)) = line.split_once('=') else {
             continue;
         };
@@ -7416,12 +7415,8 @@ models:
             ("local", "embeddings:\n      local: true\n"),
             ("enabled", "embeddings:\n      enabled: false\n"),
         ] {
-            let (path, mut phoenix) = write_llm_case(
-                &dir,
-                &format!(
-                    "version: 1\nprofiles:\n  fast:\n    {body}"
-                ),
-            );
+            let (path, mut phoenix) =
+                write_llm_case(&dir, &format!("version: 1\nprofiles:\n  fast:\n    {body}"));
             phoenix.push_str(
                 "\n[memory]\n\
                  embedding_provider = \"remote\"\n\
@@ -7429,9 +7424,8 @@ models:
                  embedding_base_url = \"https://api.example.com/v1\"\n\
                  local_embedder = false\n",
             );
-            let config =
-                Config::from_toml_layers(&path, &phoenix, &ConfigLoadOptions::default())
-                    .unwrap_or_else(|error| panic!("{name}: {error}"));
+            let config = Config::from_toml_layers(&path, &phoenix, &ConfigLoadOptions::default())
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
             assert_eq!(
                 config.memory.embedding_provider, None,
                 "{name}: the remote provider inherited from phoenix.toml must be cleared"
@@ -7455,8 +7449,8 @@ models:
              embedding_model = \"legacy\"\n\
              local_embedder = true\n",
         );
-        let config = Config::from_toml_layers(&path, &phoenix, &ConfigLoadOptions::default())
-            .unwrap();
+        let config =
+            Config::from_toml_layers(&path, &phoenix, &ConfigLoadOptions::default()).unwrap();
         assert_eq!(config.memory.embedding_provider.as_deref(), Some("openai"));
         assert_eq!(
             config.memory.embedding_model.as_deref(),
@@ -7480,8 +7474,8 @@ models:
              \x20   embeddings:\n\
              \x20     local: true\n",
         );
-        let config = Config::from_toml_layers(&path, &phoenix, &ConfigLoadOptions::default())
-            .unwrap();
+        let config =
+            Config::from_toml_layers(&path, &phoenix, &ConfigLoadOptions::default()).unwrap();
         assert_eq!(config.memory.embedding_provider, None);
         assert_eq!(config.memory.embedding_model, None);
         assert!(config.memory.local_embedder);
@@ -7559,10 +7553,7 @@ models:
             values,
             vec![
                 ("OPENROUTER_API_KEY".to_string(), "sk-plain".to_string()),
-                (
-                    "ANTHROPIC_API_KEY".to_string(),
-                    "line\nvalue".to_string()
-                ),
+                ("ANTHROPIC_API_KEY".to_string(), "line\nvalue".to_string()),
                 ("GEMINI_API_KEY".to_string(), "single quoted".to_string()),
             ]
         );

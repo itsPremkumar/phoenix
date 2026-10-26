@@ -1,13 +1,13 @@
 //! End-to-end tests for the thread surface.
 
-use axum::body::{Body, to_bytes};
-use axum::http::{StatusCode, header};
+use axum::body::{to_bytes, Body};
+use axum::http::{header, StatusCode};
 use http::Request;
 use phoenix_config::Config;
 use phoenix_models::build_router;
 use phoenix_storage::Store;
 use phoenix_tools::ToolRegistry;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tempfile::tempdir;
 use tower::ServiceExt;
 

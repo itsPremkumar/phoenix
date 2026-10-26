@@ -3,15 +3,15 @@
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::{
-    RepairHandoff, RepairRepository,
     repair::{
-        HANDOFF_OPEN, HANDOFF_RESOLVED, OUTCOME_ERROR, OUTCOME_FAILED, OUTCOME_PASSED,
-        RepairAttempt,
+        RepairAttempt, HANDOFF_OPEN, HANDOFF_RESOLVED, OUTCOME_ERROR, OUTCOME_FAILED,
+        OUTCOME_PASSED,
     },
+    RepairHandoff, RepairRepository,
 };
 use surrealdb::types::{RecordId, SurrealValue};
 
-use crate::{SurrealEngine, engine::value};
+use crate::{engine::value, SurrealEngine};
 
 #[derive(Debug, Clone, SurrealValue)]
 struct AttemptRecord {

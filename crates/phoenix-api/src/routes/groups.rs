@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use phoenix_storage::{
     GroupActivityRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow, GroupMessageRow,
@@ -314,11 +314,15 @@ async fn create_group(State(state): State<AppState>, Json(body): Json<CreateGrou
         );
     }
     let parent_id = match body.parent.as_deref() {
-        Some(parent) if !parent.is_empty() => match state.groups().get_group_by_name(parent).await {
-            Ok(Some(group)) => Some(group.id),
-            Ok(None) => return api_error(StatusCode::NOT_FOUND, "parent group not found"),
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-        },
+        Some(parent) if !parent.is_empty() => {
+            match state.groups().get_group_by_name(parent).await {
+                Ok(Some(group)) => Some(group.id),
+                Ok(None) => return api_error(StatusCode::NOT_FOUND, "parent group not found"),
+                Err(error) => {
+                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+                }
+            }
+        }
         _ => None,
     };
     let group = GroupRow {
@@ -344,7 +348,11 @@ async fn create_group(State(state): State<AppState>, Json(body): Json<CreateGrou
         return api_error(status, &message);
     }
     for member in &body.members {
-        if let Err(error) = state.groups().add_group_member(&group.id, member, None).await {
+        if let Err(error) = state
+            .groups()
+            .add_group_member(&group.id, member, None)
+            .await
+        {
             tracing::warn!(%error, bot = member, "failed to add a group member");
         }
     }
@@ -413,7 +421,8 @@ async fn update_lifecycle(
             "state must be active, paused or archived",
         );
     }
-    match state.groups()
+    match state
+        .groups()
         .update_group(&group.id, None, None, None, Some(requested))
         .await
     {
@@ -428,7 +437,8 @@ async fn get_profile(State(state): State<AppState>, Path(name): Path<String>) ->
         Ok(group) => group,
         Err(response) => return response,
     };
-    let members = state.groups()
+    let members = state
+        .groups()
         .list_group_members(&group.id)
         .await
         .unwrap_or_default();
@@ -456,7 +466,8 @@ async fn update_profile(
     };
     let new_name = body.get("name").and_then(Value::as_str);
     let description = body.get("description").and_then(Value::as_str);
-    match state.groups()
+    match state
+        .groups()
         .update_group(&group.id, new_name, description, None, None)
         .await
     {
@@ -471,11 +482,13 @@ async fn get_roster(State(state): State<AppState>, Path(name): Path<String>) -> 
         Ok(group) => group,
         Err(response) => return response,
     };
-    let members = state.groups()
+    let members = state
+        .groups()
         .list_group_members(&group.id)
         .await
         .unwrap_or_default();
-    let presence = state.groups()
+    let presence = state
+        .groups()
         .list_group_presence(&group.id)
         .await
         .unwrap_or_default();
@@ -523,7 +536,8 @@ async fn add_member(
     if body.bot_name.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the bot name must not be empty");
     }
-    match state.groups()
+    match state
+        .groups()
         .add_group_member(&group.id, body.bot_name.trim(), body.role.as_deref())
         .await
     {
@@ -540,7 +554,11 @@ async fn remove_member(
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.groups().remove_group_member(&group.id, &bot_name).await {
+    match state
+        .groups()
+        .remove_group_member(&group.id, &bot_name)
+        .await
+    {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "member not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -555,7 +573,11 @@ async fn exclude_member(
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.groups().exclude_group_member(&group.id, &bot_name).await {
+    match state
+        .groups()
+        .exclude_group_member(&group.id, &bot_name)
+        .await
+    {
         Ok(true) => Json(json!({"excluded": bot_name})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "member not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -599,7 +621,8 @@ async fn post_message(
     }
     let from_bot = body.from_bot.clone().unwrap_or_else(|| "operator".into());
     if let Some(to_bot) = body.to_bot.as_deref() {
-        if !state.groups()
+        if !state
+            .groups()
             .is_group_member(&group.id, to_bot)
             .await
             .unwrap_or(false)
@@ -629,7 +652,8 @@ async fn post_message(
     if let Err(error) = state.groups().insert_group_message(&message).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    let _ = state.groups()
+    let _ = state
+        .groups()
         .append_group_event(&GroupEventRow {
             id: format!("gevt_{}", uuid::Uuid::now_v7().simple()),
             group_id: group.id.clone(),
@@ -680,7 +704,8 @@ async fn add_reaction(
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
     let bot_name = body.bot_name.clone().unwrap_or_else(|| "operator".into());
-    if let Err(error) = state.groups()
+    if let Err(error) = state
+        .groups()
         .react_to_group_message(&message_id, &bot_name, body.reaction.trim())
         .await
     {
@@ -713,7 +738,8 @@ async fn set_pinned(state: &AppState, name: &str, message_id: &str, pinned: bool
         Ok(_) => return api_error(StatusCode::NOT_FOUND, "message not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
-    match state.groups()
+    match state
+        .groups()
         .update_group_message(message_id, None, Some(pinned), None)
         .await
     {
@@ -737,13 +763,15 @@ async fn mark_read(
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
     let now = chrono::Utc::now().to_rfc3339();
-    if let Err(error) = state.groups()
+    if let Err(error) = state
+        .groups()
         .update_group_message(&message_id, Some("read"), None, Some(Some(now.clone())))
         .await
     {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    let _ = state.groups()
+    let _ = state
+        .groups()
         .mark_group_message_read(&message_id, "operator")
         .await;
     Json(json!({"read": true, "at": now})).into_response()
@@ -776,7 +804,8 @@ async fn message_thread(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let messages = state.groups()
+    let messages = state
+        .groups()
         .list_group_messages(&group.id, 1000)
         .await
         .unwrap_or_default();
@@ -802,7 +831,8 @@ async fn forward_message(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let Some(original) = state.groups()
+    let Some(original) = state
+        .groups()
         .get_group_message(&message_id)
         .await
         .ok()
@@ -869,7 +899,8 @@ async fn pinned_messages(State(state): State<AppState>, Path(name): Path<String>
         Ok(group) => group,
         Err(response) => return response,
     };
-    let messages = state.groups()
+    let messages = state
+        .groups()
         .list_group_messages(&group.id, 1000)
         .await
         .unwrap_or_default();
@@ -886,7 +917,8 @@ async fn unread_count(State(state): State<AppState>, Path(name): Path<String>) -
         Ok(group) => group,
         Err(response) => return response,
     };
-    let count = state.groups()
+    let count = state
+        .groups()
         .count_group_unread(&group.id, "operator")
         .await
         .unwrap_or(0);
@@ -917,7 +949,8 @@ async fn list_activity(
         Err(response) => return response,
     };
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
-    match state.groups()
+    match state
+        .groups()
         .list_group_activity(&group.id, query.bot.as_deref(), limit)
         .await
     {
@@ -938,7 +971,8 @@ async fn activity_for_bot(
         Err(response) => return response,
     };
     let limit = 100usize;
-    match state.groups()
+    match state
+        .groups()
         .list_group_activity(&group.id, Some(&bot_name), limit)
         .await
     {
@@ -961,13 +995,15 @@ async fn heartbeat(
     };
     let bot_name = body.bot_name.clone().unwrap_or_else(|| "operator".into());
     let status = body.status.clone().unwrap_or_else(|| "online".into());
-    if let Err(error) = state.groups()
+    if let Err(error) = state
+        .groups()
         .set_group_presence(&group.id, &bot_name, &status, body.note.as_deref())
         .await
     {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    let _ = state.groups()
+    let _ = state
+        .groups()
         .insert_group_activity(&GroupActivityRow {
             id: format!("gact_{}", uuid::Uuid::now_v7().simple()),
             group_id: group.id.clone(),
@@ -986,11 +1022,13 @@ async fn reconcile(State(state): State<AppState>, Path(name): Path<String>) -> R
         Ok(group) => group,
         Err(response) => return response,
     };
-    let members = state.groups()
+    let members = state
+        .groups()
         .list_group_members(&group.id)
         .await
         .unwrap_or_default();
-    let presence = state.groups()
+    let presence = state
+        .groups()
         .list_group_presence(&group.id)
         .await
         .unwrap_or_default();
@@ -1011,11 +1049,13 @@ async fn attendance(State(state): State<AppState>, Path(name): Path<String>) -> 
         Ok(group) => group,
         Err(response) => return response,
     };
-    let members = state.groups()
+    let members = state
+        .groups()
         .list_group_members(&group.id)
         .await
         .unwrap_or_default();
-    let presence = state.groups()
+    let presence = state
+        .groups()
         .list_group_presence(&group.id)
         .await
         .unwrap_or_default();
@@ -1040,11 +1080,13 @@ async fn roll_call(State(state): State<AppState>, Path(name): Path<String>) -> R
         Ok(group) => group,
         Err(response) => return response,
     };
-    let members = state.groups()
+    let members = state
+        .groups()
         .list_group_members(&group.id)
         .await
         .unwrap_or_default();
-    let presence = state.groups()
+    let presence = state
+        .groups()
         .list_group_presence(&group.id)
         .await
         .unwrap_or_default();
@@ -1092,7 +1134,8 @@ async fn claim_resource(
     }
     let bot_name = body.bot_name.clone().unwrap_or_else(|| "operator".into());
     let id = format!("gclm_{}", uuid::Uuid::now_v7().simple());
-    if let Err(error) = state.groups()
+    if let Err(error) = state
+        .groups()
         .claim_group_resource(
             &id,
             &group.id,
@@ -1119,14 +1162,16 @@ async fn release_claim(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let claims = state.groups()
+    let claims = state
+        .groups()
         .list_group_claims(&group.id)
         .await
         .unwrap_or_default();
     let Some(claim) = claims.into_iter().find(|claim| claim.id == claim_id) else {
         return api_error(StatusCode::NOT_FOUND, "claim not found");
     };
-    match state.groups()
+    match state
+        .groups()
         .release_group_claim(&group.id, &claim.resource)
         .await
     {
@@ -1196,7 +1241,8 @@ async fn preview_rules(State(state): State<AppState>, Path(name): Path<String>) 
         Ok(group) => group,
         Err(response) => return response,
     };
-    let rules = state.groups()
+    let rules = state
+        .groups()
         .list_group_rules(&group.id)
         .await
         .unwrap_or_default();
@@ -1223,7 +1269,8 @@ async fn delete_rule(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let rules = state.groups()
+    let rules = state
+        .groups()
         .list_group_rules(&group.id)
         .await
         .unwrap_or_default();
@@ -1259,7 +1306,8 @@ async fn create_link(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let Some(target) = state.groups()
+    let Some(target) = state
+        .groups()
         .get_group_by_name(body.target.trim())
         .await
         .ok()
@@ -1292,7 +1340,8 @@ async fn delete_link(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let links = state.groups()
+    let links = state
+        .groups()
         .list_group_links(&group.id)
         .await
         .unwrap_or_default();
@@ -1356,7 +1405,8 @@ async fn update_goal_state(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let goals = state.groups()
+    let goals = state
+        .groups()
         .list_group_goals(&group.id)
         .await
         .unwrap_or_default();
@@ -1370,7 +1420,8 @@ async fn update_goal_state(
             "state must be draft, active, completed or cancelled",
         );
     }
-    match state.groups()
+    match state
+        .groups()
         .update_group_goal_state(&goal_id, requested)
         .await
     {
@@ -1449,12 +1500,14 @@ async fn clone_group(
     if let Err(error) = state.groups().insert_group(&clone).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    for member in state.groups()
+    for member in state
+        .groups()
         .list_group_members(&group.id)
         .await
         .unwrap_or_default()
     {
-        let _ = state.groups()
+        let _ = state
+            .groups()
             .add_group_member(&clone.id, &member.bot_name, member.role.as_deref())
             .await;
     }
@@ -1486,7 +1539,8 @@ async fn move_group(
         }
         _ => None,
     };
-    match state.groups()
+    match state
+        .groups()
         .move_group(&group.id, parent_id.as_deref())
         .await
     {
@@ -1509,7 +1563,8 @@ async fn promote_group(
     if bot_name.is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "bot_name is required");
     }
-    if !state.groups()
+    if !state
+        .groups()
         .is_group_member(&group.id, bot_name)
         .await
         .unwrap_or(false)
@@ -1519,7 +1574,8 @@ async fn promote_group(
             "only a member can be promoted to group lead",
         );
     }
-    match state.groups()
+    match state
+        .groups()
         .add_group_member(&group.id, bot_name, Some("lead"))
         .await
     {
@@ -1582,7 +1638,8 @@ async fn set_policy(
     if policy.len() > 16 * 1024 {
         return api_error(StatusCode::BAD_REQUEST, "the policy must be at most 16 KiB");
     }
-    match state.groups()
+    match state
+        .groups()
         .update_group(&group.id, None, None, Some(&policy), None)
         .await
     {
@@ -1611,7 +1668,8 @@ async fn set_project_link(
     };
     let project_id = body.get("project_id").and_then(Value::as_str).unwrap_or("");
     // The project binding is stored through the group's own column.
-    match state.groups()
+    match state
+        .groups()
         .set_group_project(&group.id, Some(project_id))
         .await
     {
@@ -1660,7 +1718,8 @@ async fn search(
         return Json(json!({"data": []})).into_response();
     }
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
-    let messages = state.groups()
+    let messages = state
+        .groups()
         .list_group_messages(&group.id, 1000)
         .await
         .unwrap_or_default();
@@ -1681,7 +1740,8 @@ async fn preview_mentions(State(state): State<AppState>, Json(body): Json<Value>
         if candidate.is_empty() {
             continue;
         }
-        if state.groups()
+        if state
+            .groups()
             .list_groups(None, 1000)
             .await
             .unwrap_or_default()
@@ -1707,17 +1767,16 @@ async fn resolve(state: &AppState, name: &str) -> Result<GroupRow, Response> {
 }
 
 async fn node_json(state: &AppState, group: &GroupRow) -> Value {
-    let children = state.groups()
+    let children = state
+        .groups()
         .list_groups(Some(&group.id), 1000)
         .await
         .unwrap_or_default();
     let mut node = group_json(&group);
-    node["children"] = json!(
-        children
-            .iter()
-            .map(|child| group_json(child))
-            .collect::<Vec<_>>()
-    );
+    node["children"] = json!(children
+        .iter()
+        .map(|child| group_json(child))
+        .collect::<Vec<_>>());
     node
 }
 

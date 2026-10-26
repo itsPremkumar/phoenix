@@ -70,45 +70,35 @@ async fn bot_configs_and_routines_round_trip_with_owner_isolation() {
             .unwrap(),
         vec![routine]
     );
-    assert!(
-        repositories
-            .bot_config
-            .delete_routine(&bot.id, "review")
-            .await
-            .unwrap()
-    );
-    assert!(
-        !repositories
-            .bot_config
-            .delete_routine(&bot.id, "review")
-            .await
-            .unwrap()
-    );
-    assert!(
-        repositories
-            .bot_config
-            .delete_model_config(&bot.id)
-            .await
-            .unwrap()
-    );
-    assert!(
-        !repositories
-            .bot_config
-            .delete_model_config(&bot.id)
-            .await
-            .unwrap()
-    );
+    assert!(repositories
+        .bot_config
+        .delete_routine(&bot.id, "review")
+        .await
+        .unwrap());
+    assert!(!repositories
+        .bot_config
+        .delete_routine(&bot.id, "review")
+        .await
+        .unwrap());
+    assert!(repositories
+        .bot_config
+        .delete_model_config(&bot.id)
+        .await
+        .unwrap());
+    assert!(!repositories
+        .bot_config
+        .delete_model_config(&bot.id)
+        .await
+        .unwrap());
 
     let other_owner = phoenix_storage_surrealdb::SurrealBotConfigRepository::new(
         repositories.core.clone(),
         "workforce-owner-b",
     );
-    assert!(
-        other_owner
-            .get_model_config(&bot.id)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(other_owner
+        .get_model_config(&bot.id)
+        .await
+        .unwrap()
+        .is_none());
     assert!(other_owner.list_routines(&bot.id).await.unwrap().is_empty());
 }

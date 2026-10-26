@@ -4,7 +4,7 @@
 //! epistemic claims with evidence, approvals, a crew, presence, a journal and trajectories.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use crate::store::Store;

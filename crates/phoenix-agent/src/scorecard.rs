@@ -147,8 +147,10 @@ mod tests {
         assert!(parse_scorecard("no json here", "r", "t", None).is_none());
         assert!(parse_scorecard("{\"verdict\":\"unknown\"}", "r", "t", None).is_none());
         assert!(parse_scorecard("[]", "r", "t", None).is_none());
-        assert!(parse_scorecard("{\"verdict\":\"partial\"}", "r", "t", None).is_some(),
-            "missing scores default to 50, missing notes to empty");
+        assert!(
+            parse_scorecard("{\"verdict\":\"partial\"}", "r", "t", None).is_some(),
+            "missing scores default to 50, missing notes to empty"
+        );
     }
 
     #[test]

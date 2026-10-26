@@ -8,8 +8,8 @@ use phoenix_storage::{
 use surrealdb::types::SurrealValue;
 
 use crate::{
-    SurrealEngine,
     engine::{optional, value},
+    SurrealEngine,
 };
 
 #[derive(Debug, Clone, SurrealValue)]

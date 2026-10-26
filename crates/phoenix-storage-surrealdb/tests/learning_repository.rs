@@ -55,11 +55,9 @@ async fn learning_feedback_decisions_and_beliefs_persist_and_update() {
         .feedback_opportunities(30)
         .await
         .unwrap();
-    assert!(
-        opportunities
-            .iter()
-            .any(|item| item.kind == "tool_failure_rate" && item.subject == "search")
-    );
+    assert!(opportunities
+        .iter()
+        .any(|item| item.kind == "tool_failure_rate" && item.subject == "search"));
 
     let decision = StoredDecision {
         digest: "digest-a".into(),
@@ -110,13 +108,11 @@ async fn learning_feedback_decisions_and_beliefs_persist_and_update() {
         })
         .await
         .unwrap();
-    assert!(
-        repositories
-            .learning
-            .touch_belief("preferred_editor")
-            .await
-            .unwrap()
-    );
+    assert!(repositories
+        .learning
+        .touch_belief("preferred_editor")
+        .await
+        .unwrap());
     assert!(!repositories.learning.touch_belief("absent").await.unwrap());
     let beliefs = repositories
         .learning

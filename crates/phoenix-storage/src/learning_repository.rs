@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use phoenix_core::Result;
 
 use crate::{
-    FeedbackKind,
     feedback::{FeedbackEvent, FeedbackOpportunity, FeedbackStats, StoredBelief, StoredDecision},
+    FeedbackKind,
 };
 
 #[async_trait]

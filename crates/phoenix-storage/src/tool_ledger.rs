@@ -529,8 +529,8 @@ impl Store {
 mod tests {
     use super::*;
 
-    use phoenix_core::RunState;
     use phoenix_core::ids::ThreadId;
+    use phoenix_core::RunState;
 
     async fn store_with_run() -> (Store, RunId) {
         let directory = tempfile::tempdir().unwrap();
@@ -638,13 +638,11 @@ mod tests {
     async fn the_newest_row_for_a_digest_wins() {
         let (store, run_id) = store_with_run().await;
         let digest = args_digest(&serde_json::json!({"value":"payload"}));
-        assert!(
-            store
-                .latest_invocation_for_digest(run_id, "write_marker", &digest)
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(store
+            .latest_invocation_for_digest(run_id, "write_marker", &digest)
+            .await
+            .unwrap()
+            .is_none());
         store
             .begin_tool_invocation(run_id, "call-1", "write_marker", &digest, false)
             .await
@@ -687,11 +685,9 @@ mod tests {
             .begin_tool_invocation(run_id, "call-1", "read_file", &digest, true)
             .await
             .unwrap();
-        assert!(
-            store
-                .finish_tool_invocation(run_id, "call-1", ToolInvocationStatus::Pending)
-                .await
-                .is_err()
-        );
+        assert!(store
+            .finish_tool_invocation(run_id, "call-1", ToolInvocationStatus::Pending)
+            .await
+            .is_err());
     }
 }

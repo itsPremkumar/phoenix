@@ -44,22 +44,31 @@ async fn dashboard(State(state): State<AppState>, Query(query): Query<DashboardQ
     let model_rows = match state.store.usage_by_model(since).await {
         Ok(rows) => rows,
         Err(error) => {
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": error.to_string()})),
+            )
+                .into_response();
         }
     };
     let daily_rows = match state.store.usage_by_day(since).await {
         Ok(rows) => rows,
         Err(error) => {
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": error.to_string()})),
+            )
+                .into_response();
         }
     };
     let sessions = match state.store.session_usage(since, 500).await {
         Ok(rows) => rows,
         Err(error) => {
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": error.to_string()})),
+            )
+                .into_response();
         }
     };
 

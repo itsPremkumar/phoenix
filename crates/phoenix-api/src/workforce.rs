@@ -6,20 +6,24 @@
 //! `phoenix-storage` so the same rules apply to the API, the worker and the tests.
 
 use axum::{
-    Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{delete, get, post},
+    Json, Router,
 };
-use phoenix_core::{BotState, Budget, GoalId, SwarmState};
+use phoenix_core::{BotState, Budget, GoalId, SwarmState, TaskId};
+use phoenix_identity::Principal;
 use phoenix_storage::{
-    AgentMessageRow, BotPatch, BotRow, SwarmBudget, SwarmStrategy, WorkforceEventRow,
+    AgentMessageRow, BotPatch, BotRow, SwarmBudget, SwarmRepository, SwarmStrategy, TaskRow,
+    WorkforceEventRow,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::str::FromStr;
 
-use crate::{AppState, ScopedAppState, api_error, phoenix_error};
+use crate::{api_error, phoenix_error, AppState};
 
 const ACTOR: &str = "operator";
 
@@ -79,11 +83,32 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route("/api/swarms/{swarm_id}/events", get(swarm_events))
         .route(
+            "/api/swarms/{swarm_id}/tasks/{task_id}/checkpoints",
+            post(record_swarm_task_checkpoint),
+        )
+        .route(
+            "/api/swarms/{swarm_id}/tasks/{task_id}/reassign",
+            post(reassign_swarm_task),
+        )
+        .route(
+            "/api/swarms/{swarm_id}/tasks/{task_id}/salvage",
+            post(salvage_swarm_task),
+        )
+        .route(
             "/api/swarms/{swarm_id}/messages",
             get(swarm_messages).post(post_swarm_message),
         )
         .route("/api/swarms/{swarm_id}/tasks", get(swarm_tasks))
         .route("/api/swarms/{swarm_id}/graph", get(swarm_graph))
+        .route("/api/swarms/{swarm_id}/plan", get(get_swarm_plan))
+        .route(
+            "/api/swarms/{swarm_id}/plan/proposals",
+            post(propose_swarm_plan),
+        )
+        .route(
+            "/api/swarms/{swarm_id}/plan/proposals/{revision_id}/review",
+            post(review_swarm_plan),
+        )
 }
 
 // ------------------------------------------------------------------ json shapes
@@ -211,6 +236,23 @@ async fn resolve_bot_id(state: &AppState, reference: &str) -> Result<String, Res
     }
 }
 
+async fn resolve_bot_id_for_owner(
+    state: &AppState,
+    reference: &str,
+    principal: &Principal,
+) -> Result<String, Response> {
+    let owner = crate::memory_owner_for_principal(principal);
+    let bots = state.bots().scoped_to(&owner);
+    if let Some(bot) = bots.get_bot(reference).await.map_err(phoenix_error)? {
+        return Ok(bot.id);
+    }
+    bots.get_bot_by_name(reference)
+        .await
+        .map_err(phoenix_error)?
+        .map(|bot| bot.id)
+        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "bot not found"))
+}
+
 async fn bot_or_404(state: &AppState, bot_id: &str) -> Result<BotRow, Response> {
     match state.bots().get_bot(bot_id).await {
         Ok(Some(bot)) => Ok(bot),
@@ -222,12 +264,22 @@ async fn bot_or_404(state: &AppState, bot_id: &str) -> Result<BotRow, Response> 
 async fn swarm_or_404(
     state: &AppState,
     swarm_id: &str,
+    principal: &Principal,
 ) -> Result<phoenix_storage::SwarmRow, Response> {
-    match state.swarms().get_swarm(swarm_id).await {
+    match swarm_repository(state, principal).get_swarm(swarm_id).await {
         Ok(Some(swarm)) => Ok(swarm),
         Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "swarm not found")),
         Err(error) => Err(phoenix_error(error)),
     }
+}
+
+fn swarm_repository(
+    state: &AppState,
+    principal: &Principal,
+) -> std::sync::Arc<dyn SwarmRepository> {
+    state
+        .swarms()
+        .scoped_to(&crate::memory_owner_for_principal(principal))
 }
 
 // ------------------------------------------------------------------ bot handlers
@@ -875,7 +927,11 @@ struct CreateSwarmRequest {
     members: Vec<SwarmMemberInput>,
 }
 
-async fn create_swarm(state: ScopedAppState, Json(input): Json<CreateSwarmRequest>) -> Response {
+async fn create_swarm(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(input): Json<CreateSwarmRequest>,
+) -> Response {
     let Ok(goal_id) = input.goal_id.parse::<GoalId>() else {
         return api_error(StatusCode::BAD_REQUEST, "invalid goal id");
     };
@@ -892,8 +948,7 @@ async fn create_swarm(state: ScopedAppState, Json(input): Json<CreateSwarmReques
             return api_error(StatusCode::CONFLICT, &reason);
         }
     }
-    match state
-        .swarms()
+    match swarm_repository(&state, &principal)
         .create_swarm(
             goal_id,
             input.strategy,
@@ -1197,7 +1252,11 @@ struct ListSwarmsQuery {
     limit: Option<usize>,
 }
 
-async fn list_swarms(state: ScopedAppState, Query(query): Query<ListSwarmsQuery>) -> Response {
+async fn list_swarms(
+    State(state): State<AppState>,
+    principal: Principal,
+    Query(query): Query<ListSwarmsQuery>,
+) -> Response {
     let goal_id = match query.goal_id.as_deref() {
         Some(raw) => match raw.parse::<GoalId>() {
             Ok(goal_id) => Some(goal_id),
@@ -1205,8 +1264,7 @@ async fn list_swarms(state: ScopedAppState, Query(query): Query<ListSwarmsQuery>
         },
         None => None,
     };
-    match state
-        .swarms()
+    match swarm_repository(&state, &principal)
         .list_swarms(goal_id, query.state.as_deref(), query.limit.unwrap_or(200))
         .await
     {
@@ -1217,18 +1275,26 @@ async fn list_swarms(state: ScopedAppState, Query(query): Query<ListSwarmsQuery>
     }
 }
 
-async fn get_swarm(state: ScopedAppState, Path(swarm_id): Path<String>) -> Response {
-    let swarm = match swarm_or_404(&state, &swarm_id).await {
+async fn get_swarm(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(swarm_id): Path<String>,
+) -> Response {
+    let repository = swarm_repository(&state, &principal);
+    let bots = state
+        .bots()
+        .scoped_to(&crate::memory_owner_for_principal(&principal));
+    let swarm = match swarm_or_404(&state, &swarm_id, &principal).await {
         Ok(swarm) => swarm,
         Err(response) => return response,
     };
-    let members = match state.swarms().list_swarm_members(&swarm.id).await {
+    let members = match repository.list_swarm_members(&swarm.id).await {
         Ok(members) => members,
         Err(error) => return phoenix_error(error),
     };
     let mut member_json = Vec::new();
     for member in &members {
-        let bot = state.bots().get_bot(&member.bot_id).await.ok().flatten();
+        let bot = bots.get_bot(&member.bot_id).await.ok().flatten();
         member_json.push(json!({
             "bot_id": member.bot_id,
             "name": bot.as_ref().map(|bot| bot.name.clone()),
@@ -1238,7 +1304,7 @@ async fn get_swarm(state: ScopedAppState, Path(swarm_id): Path<String>) -> Respo
             "joined_at": member.joined_at,
         }));
     }
-    let tasks = match state.swarms().list_swarm_tasks(&swarm.id).await {
+    let tasks = match repository.list_swarm_tasks(&swarm.id).await {
         Ok(tasks) => tasks,
         Err(error) => return phoenix_error(error),
     };
@@ -1262,8 +1328,15 @@ async fn get_swarm(state: ScopedAppState, Path(swarm_id): Path<String>) -> Respo
     .into_response()
 }
 
-async fn start_swarm(state: ScopedAppState, Path(swarm_id): Path<String>) -> Response {
-    match state.swarms().start_swarm(&swarm_id, ACTOR).await {
+async fn start_swarm(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(swarm_id): Path<String>,
+) -> Response {
+    match swarm_repository(&state, &principal)
+        .start_swarm(&swarm_id, ACTOR)
+        .await
+    {
         Ok((swarm, assigned)) => Json(json!({
             "data": swarm_json(&swarm),
             "assigned_tasks": assigned,
@@ -1274,12 +1347,12 @@ async fn start_swarm(state: ScopedAppState, Path(swarm_id): Path<String>) -> Res
 }
 
 async fn pause_swarm(
-    state: ScopedAppState,
+    State(state): State<AppState>,
+    principal: Principal,
     Path(swarm_id): Path<String>,
     Json(input): Json<OptionalReason>,
 ) -> Response {
-    match state
-        .swarms()
+    match swarm_repository(&state, &principal)
         .transition_swarm_state(
             &swarm_id,
             SwarmState::Paused,
@@ -1293,9 +1366,12 @@ async fn pause_swarm(
     }
 }
 
-async fn resume_swarm(state: ScopedAppState, Path(swarm_id): Path<String>) -> Response {
-    match state
-        .swarms()
+async fn resume_swarm(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(swarm_id): Path<String>,
+) -> Response {
+    match swarm_repository(&state, &principal)
         .transition_swarm_state(&swarm_id, SwarmState::Running, ACTOR, None)
         .await
     {
@@ -1305,12 +1381,12 @@ async fn resume_swarm(state: ScopedAppState, Path(swarm_id): Path<String>) -> Re
 }
 
 async fn cancel_swarm(
-    state: ScopedAppState,
+    State(state): State<AppState>,
+    principal: Principal,
     Path(swarm_id): Path<String>,
     Json(input): Json<OptionalReason>,
 ) -> Response {
-    match state
-        .swarms()
+    match swarm_repository(&state, &principal)
         .transition_swarm_state(
             &swarm_id,
             SwarmState::Cancelled,
@@ -1325,12 +1401,12 @@ async fn cancel_swarm(
 }
 
 async fn add_swarm_member(
-    state: ScopedAppState,
+    State(state): State<AppState>,
+    principal: Principal,
     Path(swarm_id): Path<String>,
     Json(input): Json<SwarmMemberInput>,
 ) -> Response {
-    match state
-        .swarms()
+    match swarm_repository(&state, &principal)
         .add_swarm_member(&swarm_id, &input.bot_id, input.role.as_deref(), ACTOR)
         .await
     {
@@ -1352,25 +1428,30 @@ async fn add_swarm_member(
 }
 
 async fn remove_swarm_member(
-    state: ScopedAppState,
+    State(state): State<AppState>,
+    principal: Principal,
     Path((swarm_id, bot_id)): Path<(String, String)>,
 ) -> Response {
-    match state.swarms().remove_swarm_member(&swarm_id, &bot_id).await {
+    match swarm_repository(&state, &principal)
+        .remove_swarm_member(&swarm_id, &bot_id)
+        .await
+    {
         Ok(()) => Json(json!({"data": true})).into_response(),
         Err(error) => phoenix_error(error),
     }
 }
 
 async fn swarm_events(
-    state: ScopedAppState,
+    State(state): State<AppState>,
+    principal: Principal,
     Path(swarm_id): Path<String>,
     Query(query): Query<LimitQuery>,
 ) -> Response {
-    if let Err(response) = swarm_or_404(&state, &swarm_id).await {
+    let repository = swarm_repository(&state, &principal);
+    if let Err(response) = swarm_or_404(&state, &swarm_id, &principal).await {
         return response;
     }
-    match state
-        .swarms()
+    match repository
         .swarm_events(&swarm_id, query.limit.unwrap_or(100))
         .await
     {
@@ -1381,12 +1462,175 @@ async fn swarm_events(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SwarmTaskCheckpointRequest {
+    summary: String,
+    #[serde(default = "empty_artifact_list")]
+    artifacts: Vec<Value>,
+}
+
+fn empty_artifact_list() -> Vec<Value> {
+    Vec::new()
+}
+
+async fn record_swarm_task_checkpoint(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((swarm_id, task_id)): Path<(String, String)>,
+    Json(input): Json<SwarmTaskCheckpointRequest>,
+) -> Response {
+    if let Err(response) = swarm_or_404(&state, &swarm_id, &principal).await {
+        return response;
+    }
+    let Some(artifact_repository) = state.artifact_repository.as_ref() else {
+        return crate::api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "checkpoint artifact verification requires the SurrealDB repository",
+        );
+    };
+    let scoped_artifacts =
+        artifact_repository.scoped_to(&crate::memory_owner_for_principal(&principal));
+    for (index, artifact) in input.artifacts.iter().enumerate() {
+        let Some(fields) = artifact.as_object() else {
+            return crate::api_error(
+                StatusCode::BAD_REQUEST,
+                "checkpoint artifacts must be objects with path and digest fields",
+            );
+        };
+        if fields.len() != 2 {
+            return crate::api_error(
+                StatusCode::BAD_REQUEST,
+                "checkpoint artifact objects must contain exactly path and digest",
+            );
+        }
+        let (Some(path), Some(digest)) = (
+            fields.get("path").and_then(Value::as_str),
+            fields.get("digest").and_then(Value::as_str),
+        ) else {
+            return crate::api_error(
+                StatusCode::BAD_REQUEST,
+                "checkpoint artifact path and digest must be strings",
+            );
+        };
+        let safe_relative_path = !path.trim().is_empty()
+            && path.len() <= 4096
+            && !path.contains('\\')
+            && !path.contains(':')
+            && !path.contains('\0')
+            && !path.starts_with('/')
+            && !path
+                .split('/')
+                .any(|part| part.is_empty() || part == "." || part == "..");
+        let valid_digest = digest.len() == 64
+            && digest
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        if !safe_relative_path || !valid_digest {
+            return crate::api_error(
+                StatusCode::BAD_REQUEST,
+                "checkpoint artifact paths must be normalized relative paths and digests must be lowercase SHA-256 hex",
+            );
+        }
+        match scoped_artifacts
+            .contains_artifact_digest(path, digest)
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => {
+                return crate::api_error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &format!(
+                        "checkpoint artifact {index} has no matching SurrealDB lineage record"
+                    ),
+                );
+            }
+            Err(error) => return phoenix_error(error),
+        }
+    }
+    let actor = crate::memory_owner_for_principal(&principal);
+    match swarm_repository(&state, &principal)
+        .record_swarm_task_checkpoint(
+            &swarm_id,
+            &task_id,
+            &actor,
+            &input.summary,
+            &Value::Array(input.artifacts),
+        )
+        .await
+    {
+        Ok(()) => (
+            StatusCode::CREATED,
+            Json(json!({"data":{"swarm_id":swarm_id,"task_id":task_id,"recorded":true}})),
+        )
+            .into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReassignSwarmTaskRequest {
+    bot_id: String,
+    reason: String,
+}
+
+async fn reassign_swarm_task(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((swarm_id, task_id)): Path<(String, String)>,
+    Json(input): Json<ReassignSwarmTaskRequest>,
+) -> Response {
+    reassign_swarm_task_inner(state, principal, swarm_id, task_id, input, false).await
+}
+
+async fn salvage_swarm_task(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((swarm_id, task_id)): Path<(String, String)>,
+    Json(input): Json<ReassignSwarmTaskRequest>,
+) -> Response {
+    reassign_swarm_task_inner(state, principal, swarm_id, task_id, input, true).await
+}
+
+async fn reassign_swarm_task_inner(
+    state: AppState,
+    principal: Principal,
+    swarm_id: String,
+    task_id: String,
+    input: ReassignSwarmTaskRequest,
+    salvage_exhausted: bool,
+) -> Response {
+    if let Err(response) = swarm_or_404(&state, &swarm_id, &principal).await {
+        return response;
+    }
+    if TaskId::from_str(&task_id).is_err() {
+        return api_error(StatusCode::BAD_REQUEST, "invalid task id");
+    }
+    let actor = crate::memory_owner_for_principal(&principal);
+    match swarm_repository(&state, &principal)
+        .reassign_swarm_task(
+            &swarm_id,
+            &task_id,
+            &input.bot_id,
+            &actor,
+            &input.reason,
+            salvage_exhausted,
+        )
+        .await
+    {
+        Ok(handoff) => Json(json!({"data": handoff})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
 async fn swarm_messages(
-    state: ScopedAppState,
+    State(state): State<AppState>,
+    principal: Principal,
     Path(swarm_id): Path<String>,
     Query(query): Query<LimitQuery>,
 ) -> Response {
-    if let Err(response) = swarm_or_404(&state, &swarm_id).await {
+    if let Err(response) = swarm_or_404(&state, &swarm_id, &principal).await {
         return response;
     }
     match state
@@ -1419,19 +1663,20 @@ struct SwarmMessageRequest {
 }
 
 async fn post_swarm_message(
-    state: ScopedAppState,
+    State(state): State<AppState>,
+    principal: Principal,
     Path(swarm_id): Path<String>,
     Json(input): Json<SwarmMessageRequest>,
 ) -> Response {
-    if let Err(response) = swarm_or_404(&state, &swarm_id).await {
+    if let Err(response) = swarm_or_404(&state, &swarm_id, &principal).await {
         return response;
     }
-    let sender = match resolve_bot_id(&state, &input.from).await {
+    let sender = match resolve_bot_id_for_owner(&state, &input.from, &principal).await {
         Ok(sender) => sender,
         Err(response) => return response,
     };
     let recipient = match input.to.as_deref() {
-        Some(reference) => match resolve_bot_id(&state, reference).await {
+        Some(reference) => match resolve_bot_id_for_owner(&state, reference, &principal).await {
             Ok(recipient) => Some(recipient),
             Err(response) => return response,
         },
@@ -1460,15 +1705,25 @@ async fn post_swarm_message(
     }
 }
 
-async fn swarm_tasks(state: ScopedAppState, Path(swarm_id): Path<String>) -> Response {
-    let swarm = match swarm_or_404(&state, &swarm_id).await {
+async fn swarm_tasks(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(swarm_id): Path<String>,
+) -> Response {
+    let repository = swarm_repository(&state, &principal);
+    let swarm = match swarm_or_404(&state, &swarm_id, &principal).await {
         Ok(swarm) => swarm,
         Err(response) => return response,
     };
-    let tasks = match state.swarms().list_swarm_tasks(&swarm.id).await {
+    let tasks = match repository.list_swarm_tasks(&swarm.id).await {
         Ok(tasks) => tasks,
         Err(error) => return phoenix_error(error),
     };
+    let events = match repository.swarm_events(&swarm.id, 500).await {
+        Ok(events) => events,
+        Err(error) => return phoenix_error(error),
+    };
+    let checkpoints = latest_swarm_checkpoints(&events);
     let data = tasks
         .into_iter()
         .map(|swarm_task| {
@@ -1480,25 +1735,61 @@ async fn swarm_tasks(state: ScopedAppState, Path(swarm_id): Path<String>) -> Res
                 "state": task.state,
                 "attempts": task.attempts,
                 "max_attempts": task.max_attempts,
+                "result": task.result,
+                "error": task.error,
                 "assigned_bot": swarm_task.assigned_bot,
                 "owner_agent": task.owner_agent,
+                "last_checkpoint": checkpoints.get(&task.id),
                 "updated_at": task.updated_at,
             })
         })
         .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+    Json(json!({"data": data, "checkpoint_history_truncated": events.len() == 500})).into_response()
+}
+
+/// Project the newest checkpoint per task from the bounded, reverse-sequenced swarm event page.
+/// The response carries an explicit truncation bit so clients do not interpret an omitted older
+/// checkpoint as proof that no checkpoint was ever recorded.
+fn latest_swarm_checkpoints(events: &[WorkforceEventRow]) -> HashMap<String, Value> {
+    let mut checkpoints = HashMap::new();
+    for event in events
+        .iter()
+        .filter(|event| event.kind == "task.checkpoint")
+    {
+        let Ok(payload) = serde_json::from_str::<Value>(&event.payload) else {
+            continue;
+        };
+        let Some(task_id) = payload.get("task_id").and_then(Value::as_str) else {
+            continue;
+        };
+        checkpoints.entry(task_id.to_owned()).or_insert_with(|| {
+            json!({
+                "summary": payload.get("summary"),
+                "artifacts": payload.get("artifacts").cloned().unwrap_or_else(|| json!([])),
+                "event_id": event.id,
+                "seq": event.seq,
+                "created_at": event.created_at,
+            })
+        });
+    }
+    checkpoints
 }
 
 /// Inspect the workflow graph of the tasks this swarm owns.
 ///
 /// The report is scoped to the swarm's explicit task assignments, so it shows the shape of the
 /// work this swarm is responsible for rather than the whole goal plan.
-async fn swarm_graph(state: ScopedAppState, Path(swarm_id): Path<String>) -> Response {
-    let swarm = match swarm_or_404(&state, &swarm_id).await {
+async fn swarm_graph(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(swarm_id): Path<String>,
+) -> Response {
+    let repository = swarm_repository(&state, &principal);
+    let swarm = match swarm_or_404(&state, &swarm_id, &principal).await {
         Ok(swarm) => swarm,
         Err(response) => return response,
     };
-    let tasks = match state.swarms().list_swarm_tasks(&swarm.id).await {
+    let tasks = match repository.list_swarm_tasks(&swarm.id).await {
         Ok(tasks) => tasks,
         Err(error) => return phoenix_error(error),
     };
@@ -1521,7 +1812,15 @@ async fn swarm_graph(state: ScopedAppState, Path(swarm_id): Path<String>) -> Res
         .iter()
         .map(|swarm_task| swarm_task.task.id.clone())
         .collect::<std::collections::HashSet<_>>();
-    let all_edges = match state.tasks().list_goal_task_dependency_edges(goal_id).await {
+    let task_repository: std::sync::Arc<dyn phoenix_storage::TaskRepository> = state
+        .task_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&crate::memory_owner_for_principal(&principal)))
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+    let all_edges = match task_repository
+        .list_goal_task_dependency_edges(goal_id)
+        .await
+    {
         Ok(edges) => edges,
         Err(error) => return phoenix_error(error),
     };
@@ -1530,7 +1829,7 @@ async fn swarm_graph(state: ScopedAppState, Path(swarm_id): Path<String>) -> Res
         .into_iter()
         .filter(|(task_id, depends_on)| owned.contains(task_id) && owned.contains(depends_on))
         .collect::<Vec<_>>();
-    let all_routes = match state.tasks().list_goal_task_routes(goal_id).await {
+    let all_routes = match task_repository.list_goal_task_routes(goal_id).await {
         Ok(routes) => routes,
         Err(error) => return phoenix_error(error),
     };
@@ -1549,16 +1848,386 @@ async fn swarm_graph(state: ScopedAppState, Path(swarm_id): Path<String>) -> Res
             attempts: swarm_task.task.attempts,
         })
         .collect::<Vec<_>>();
+    let checkpoint_events = match repository.swarm_events(&swarm.id, 500).await {
+        Ok(events) => events,
+        Err(error) => return phoenix_error(error),
+    };
+    let checkpoints = latest_swarm_checkpoints(&checkpoint_events);
     match phoenix_orchestrator::inspect_goal_plan(&graph_rows, &edges, &routes) {
-        Ok(graph) => Json(json!({
-            "swarm_id": swarm.id,
-            "goal_id": swarm.goal_id,
-            "nodes": graph.nodes,
-            "edges": graph.edges,
-            "workflow": graph.analysis,
-        }))
-        .into_response(),
+        Ok(graph) => {
+            let mut nodes = serde_json::to_value(graph.nodes).unwrap_or_else(|_| json!([]));
+            if let Some(nodes) = nodes.as_array_mut() {
+                for node in nodes {
+                    let Some(task_id) = node.get("id").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    node["last_checkpoint"] =
+                        checkpoints.get(task_id).cloned().unwrap_or(Value::Null);
+                }
+            }
+            Json(json!({
+                "swarm_id": swarm.id,
+                "goal_id": swarm.goal_id,
+                "nodes": nodes,
+                "edges": graph.edges,
+                "workflow": graph.analysis,
+                "checkpoint_history_truncated": checkpoint_events.len() == 500,
+            }))
+            .into_response()
+        }
         Err(error) => api_error(StatusCode::UNPROCESSABLE_ENTITY, error.public_message()),
+    }
+}
+
+#[derive(Deserialize)]
+struct ProposeSwarmPlan {
+    base_version: i64,
+    plan: Value,
+    rationale: String,
+}
+
+#[derive(Deserialize)]
+struct ReviewSwarmPlan {
+    decision: String,
+    note: Option<String>,
+}
+
+async fn get_swarm_plan(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(swarm_id): Path<String>,
+) -> Response {
+    let repository = swarm_repository(&state, &principal);
+    if let Err(response) = swarm_or_404(&state, &swarm_id, &principal).await {
+        return response;
+    }
+    match repository.list_swarm_plan_revisions(&swarm_id, 100).await {
+        Ok(revisions) => {
+            let current = revisions
+                .iter()
+                .filter(|revision| revision.state == "approved")
+                .max_by_key(|revision| revision.version);
+            Json(json!({
+                "current": current.map(|revision| json!({"version":revision.version,"plan":serde_json::from_str::<Value>(&revision.plan_json).unwrap_or(Value::Null),"rationale":revision.rationale,"approved_at":revision.reviewed_at})),
+                    "revisions": revisions.iter().map(|revision| json!({"id":revision.id,"version":revision.version,"base_version":revision.base_version,"state":revision.state,"plan":serde_json::from_str::<Value>(&revision.plan_json).unwrap_or(Value::Null),"rationale":revision.rationale,"proposer":revision.proposer,"reviewer":revision.reviewer,"review_note":revision.review_note,"created_at":revision.created_at,"reviewed_at":revision.reviewed_at})).collect::<Vec<_>>(),
+            })).into_response()
+        }
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn propose_swarm_plan(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(swarm_id): Path<String>,
+    Json(body): Json<ProposeSwarmPlan>,
+) -> Response {
+    if let Err(response) = swarm_or_404(&state, &swarm_id, &principal).await {
+        return response;
+    }
+    let encoded = match serde_json::to_string(&body.plan) {
+        Ok(value) => value,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    };
+    if !body.plan.is_object() || encoded.len() > 128 * 1024 {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "plan must be a JSON object no larger than 128 KiB",
+        );
+    }
+    match swarm_repository(&state, &principal)
+        .propose_swarm_plan(
+            &swarm_id,
+            body.base_version,
+            &encoded,
+            &body.rationale,
+            ACTOR,
+        )
+        .await
+    {
+        Ok(revision) => (StatusCode::CREATED, Json(json!({"data":revision}))).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn review_swarm_plan(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((swarm_id, revision_id)): Path<(String, String)>,
+    Json(body): Json<ReviewSwarmPlan>,
+) -> Response {
+    if let Err(response) = swarm_or_404(&state, &swarm_id, &principal).await {
+        return response;
+    }
+    let approve = match body.decision.trim().to_ascii_lowercase().as_str() {
+        "approve" | "approved" | "accept" => true,
+        "reject" | "rejected" | "deny" => false,
+        _ => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "decision must be approve or reject",
+            );
+        }
+    };
+    // An approved swarm plan is the executable goal plan. Compile and validate it
+    // before allowing the repository to mark the revision approved. Storage repeats
+    // all reconciliation checks inside the installation transaction.
+    let mut executable_plan = None;
+    if approve {
+        let revisions = match swarm_repository(&state, &principal)
+            .list_swarm_plan_revisions(&swarm_id, 500)
+            .await
+        {
+            Ok(revisions) => revisions,
+            Err(error) => return phoenix_error(error),
+        };
+        let Some(revision) = revisions.iter().find(|revision| revision.id == revision_id) else {
+            return api_error(StatusCode::NOT_FOUND, "swarm plan revision not found");
+        };
+        let input = match serde_json::from_str::<
+            phoenix_orchestrator::hierarchical_plan::HierarchicalPlan,
+        >(&revision.plan_json)
+        {
+            Ok(input) => input,
+            Err(_) => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "plan must use the hierarchical task-plan format",
+                );
+            }
+        };
+        let compiled =
+            match phoenix_orchestrator::hierarchical_plan::compile_hierarchical_plan(&input) {
+                Ok(compiled) => compiled,
+                Err(error) => return api_error(StatusCode::BAD_REQUEST, error.public_message()),
+            };
+        let mut metadata =
+            match phoenix_orchestrator::hierarchical_plan::hierarchy_metadata(&input, &compiled) {
+                Ok(metadata) => metadata,
+                Err(error) => return api_error(StatusCode::BAD_REQUEST, error.public_message()),
+            };
+        let goal_id = match GoalId::from_str(&match swarm_repository(&state, &principal)
+            .get_swarm(&swarm_id)
+            .await
+        {
+            Ok(Some(swarm)) => swarm.goal_id,
+            Ok(None) => return api_error(StatusCode::NOT_FOUND, "swarm not found"),
+            Err(error) => return phoenix_error(error),
+        }) {
+            Ok(id) => id,
+            Err(_) => return api_error(StatusCode::BAD_REQUEST, "swarm has an invalid goal id"),
+        };
+        let owner_id = crate::memory_owner_for_principal(&principal);
+        let task_repository = state
+            .task_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(&owner_id));
+        let goal = match if let Some(repository) = &task_repository {
+            repository.get_goal(goal_id).await
+        } else {
+            state.store.get_goal(goal_id).await
+        } {
+            Ok(Some(goal)) => goal,
+            Ok(None) => return api_error(StatusCode::NOT_FOUND, "goal not found"),
+            Err(error) => return phoenix_error(error),
+        };
+        let existing_tasks = match if let Some(repository) = &task_repository {
+            repository.list_tasks_by_goal(goal_id).await
+        } else {
+            state.store.list_tasks_by_goal(goal_id).await
+        } {
+            Ok(tasks) => tasks,
+            Err(error) => return phoenix_error(error),
+        };
+        let mut previous_task_ids = HashMap::<String, TaskId>::new();
+        if !existing_tasks.is_empty() {
+            let persisted_plan = goal
+                .plan
+                .as_deref()
+                .and_then(|plan| serde_json::from_str::<Value>(plan).ok());
+            let Some(task_ids) = persisted_plan
+                .as_ref()
+                .and_then(|plan| plan.get("task_ids"))
+                .and_then(Value::as_object)
+            else {
+                return api_error(
+                    StatusCode::CONFLICT,
+                    "existing tasks lack stable plan identity metadata and cannot be reconciled safely",
+                );
+            };
+            for (key, value) in task_ids {
+                let Some(raw_id) = value.as_str() else {
+                    return api_error(
+                        StatusCode::CONFLICT,
+                        "persisted plan task identities are invalid",
+                    );
+                };
+                let id = match TaskId::from_str(raw_id) {
+                    Ok(id) => id,
+                    Err(_) => {
+                        return api_error(
+                            StatusCode::CONFLICT,
+                            "persisted plan task identities are invalid",
+                        );
+                    }
+                };
+                if previous_task_ids.insert(key.clone(), id).is_some() {
+                    return api_error(
+                        StatusCode::CONFLICT,
+                        "persisted plan task identities are duplicated",
+                    );
+                }
+            }
+            let mapped_ids = previous_task_ids
+                .values()
+                .map(ToString::to_string)
+                .collect::<std::collections::HashSet<_>>();
+            let stored_ids = existing_tasks
+                .iter()
+                .map(|task| task.id.clone())
+                .collect::<std::collections::HashSet<_>>();
+            if mapped_ids.len() != previous_task_ids.len() || mapped_ids != stored_ids {
+                return api_error(
+                    StatusCode::CONFLICT,
+                    "persisted plan identities no longer match the goal task set",
+                );
+            }
+        }
+        let tasks = compiled
+            .tasks
+            .iter()
+            .map(|task| {
+                let id = previous_task_ids
+                    .get(&task.key)
+                    .copied()
+                    .unwrap_or_else(TaskId::new);
+                (
+                    task.key.clone(),
+                    TaskRow {
+                        id: id.to_string(),
+                        goal_id: goal_id.to_string(),
+                        parent_id: None,
+                        title: task.title.clone(),
+                        description: task.description.clone(),
+                        role: task.role.clone(),
+                        state: phoenix_core::TaskState::Pending.as_str().to_owned(),
+                        priority: task.priority,
+                        acceptance: task.acceptance.clone(),
+                        result: None,
+                        error: None,
+                        attempts: 0,
+                        max_attempts: 2,
+                        model: None,
+                        created_at: chrono::Utc::now().to_rfc3339(),
+                        updated_at: None,
+                        started_at: None,
+                        ended_at: None,
+                        tokens_in: 0,
+                        tokens_out: 0,
+                        cost_micros: 0,
+                        owner_agent: None,
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        let key_ids = tasks
+            .iter()
+            .map(|(key, row)| {
+                (
+                    key.clone(),
+                    TaskId::from_str(&row.id).expect("new task id is valid"),
+                )
+            })
+            .collect::<std::collections::HashMap<_, _>>();
+        let task_id_map = tasks
+            .iter()
+            .map(|(key, row)| (key.clone(), row.id.clone()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        if let Some(links) = metadata
+            .get_mut("task_links")
+            .and_then(Value::as_object_mut)
+        {
+            for (key, link) in links {
+                if let Some(link) = link.as_object_mut() {
+                    if let Some(id) = task_id_map.get(key) {
+                        link.insert("task_id".into(), Value::String(id.clone()));
+                    }
+                }
+            }
+        }
+        let plan_json = match serde_json::to_string(&json!({
+            "version": 1,
+            "summary": compiled.summary.clone(),
+            "tasks": input,
+            "task_ids": task_id_map,
+            "hierarchy": metadata,
+        })) {
+            Ok(plan) if plan.len() <= 60 * 1024 => plan,
+            Ok(_) => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "compiled task plan exceeds the storage limit",
+                );
+            }
+            Err(_) => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "compiled task plan could not be serialized",
+                );
+            }
+        };
+        let task_rows = tasks.iter().map(|(_, row)| row.clone()).collect::<Vec<_>>();
+        let dependencies = compiled
+            .tasks
+            .iter()
+            .map(|task| {
+                let id = key_ids[&task.key];
+                let parents = task
+                    .depends_on
+                    .iter()
+                    .map(|key| key_ids[key])
+                    .collect::<Vec<_>>();
+                (id, parents)
+            })
+            .collect::<Vec<_>>();
+        executable_plan = Some((goal_id, plan_json, task_rows, dependencies));
+    }
+    let repository = swarm_repository(&state, &principal);
+    if approve {
+        let Some((_goal_id, plan_json, tasks, dependencies)) = executable_plan else {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "approved plan could not be compiled",
+            );
+        };
+        return match repository
+            .approve_swarm_plan_with_tasks(
+                &swarm_id,
+                &revision_id,
+                ACTOR,
+                body.note.as_deref(),
+                plan_json,
+                tasks,
+                dependencies,
+            )
+            .await
+        {
+            Ok(revision) => Json(json!({"data":revision})).into_response(),
+            Err(error) => phoenix_error(error),
+        };
+    }
+    match repository
+        .review_swarm_plan(
+            &swarm_id,
+            &revision_id,
+            approve,
+            ACTOR,
+            body.note.as_deref(),
+        )
+        .await
+    {
+        Ok(revision) => Json(json!({"data":revision})).into_response(),
+        Err(error) => phoenix_error(error),
     }
 }
 
@@ -1566,7 +2235,7 @@ async fn swarm_graph(state: ScopedAppState, Path(swarm_id): Path<String>) -> Res
 mod tests {
     use super::*;
     use crate::router;
-    use axum::body::{Body, to_bytes};
+    use axum::body::{to_bytes, Body};
     use http::Request;
     use phoenix_config::Config;
     use phoenix_models::build_router;
@@ -1619,11 +2288,9 @@ mod tests {
             serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
                 .unwrap();
         let findings = body["data"].as_array().expect("the findings are listed");
-        assert!(
-            findings
-                .iter()
-                .any(|finding| finding["finding"] == "shell_capable_on_the_real_host")
-        );
+        assert!(findings
+            .iter()
+            .any(|finding| finding["finding"] == "shell_capable_on_the_real_host"));
 
         // A template that holds a secret is refused at the door, and the refusal names
         // the field rather than repeating the value.

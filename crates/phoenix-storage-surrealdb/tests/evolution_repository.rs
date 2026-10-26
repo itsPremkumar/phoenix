@@ -168,62 +168,46 @@ async fn evolution_records_are_isolated_by_repository_owner() {
         .await
         .unwrap();
 
-    assert!(
-        owner_a
-            .get_evolution_experiment("private-exp")
-            .await
-            .unwrap()
-            .is_some()
-    );
-    assert!(
-        owner_b
-            .get_evolution_experiment("private-exp")
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        owner_b
-            .list_evolution_candidates("private-exp")
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        owner_b
-            .list_evolution_versions("prompt", "secret")
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        owner_b
-            .list_evolution_evaluations("private-exp")
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        owner_b
-            .list_evolution_examples("private-exp")
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        owner_b
-            .list_evolution_traces("private-exp", 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        owner_b
-            .list_evolution_decisions("private-exp")
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(owner_a
+        .get_evolution_experiment("private-exp")
+        .await
+        .unwrap()
+        .is_some());
+    assert!(owner_b
+        .get_evolution_experiment("private-exp")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(owner_b
+        .list_evolution_candidates("private-exp")
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(owner_b
+        .list_evolution_versions("prompt", "secret")
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(owner_b
+        .list_evolution_evaluations("private-exp")
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(owner_b
+        .list_evolution_examples("private-exp")
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(owner_b
+        .list_evolution_traces("private-exp", 10)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(owner_b
+        .list_evolution_decisions("private-exp")
+        .await
+        .unwrap()
+        .is_empty());
     owner_b
         .set_evolution_candidate_state("private-candidate", "rejected", None, None, None)
         .await
@@ -236,13 +220,11 @@ async fn evolution_records_are_isolated_by_repository_owner() {
             .state,
         "proposed"
     );
-    assert!(
-        owner_b
-            .set_evolution_live_version("prompt", "secret", 1)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(owner_b
+        .set_evolution_live_version("prompt", "secret", 1)
+        .await
+        .unwrap()
+        .is_none());
     assert!(
         owner_a
             .list_evolution_versions("prompt", "secret")

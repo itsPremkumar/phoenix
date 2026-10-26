@@ -11,7 +11,7 @@
 //! round the hierarchy twice.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{Row, params};
+use rusqlite::{params, Row};
 
 /// The kind of a parent link.
 pub const KIND_VISIBILITY: &str = "visibility";
@@ -378,31 +378,23 @@ mod tests {
         seed_group(&store, "child").await;
         seed_group(&store, "p1").await;
         seed_group(&store, "p2").await;
-        assert!(
-            store
-                .add_group_parent("child", "p1", KIND_VISIBILITY)
-                .await
-                .unwrap()
-        );
-        assert!(
-            store
-                .add_group_parent("child", "p2", KIND_VISIBILITY)
-                .await
-                .unwrap()
-        );
-        assert!(
-            store
-                .add_group_parent("child", "p1", KIND_AUTHORITY)
-                .await
-                .unwrap()
-        );
+        assert!(store
+            .add_group_parent("child", "p1", KIND_VISIBILITY)
+            .await
+            .unwrap());
+        assert!(store
+            .add_group_parent("child", "p2", KIND_VISIBILITY)
+            .await
+            .unwrap());
+        assert!(store
+            .add_group_parent("child", "p1", KIND_AUTHORITY)
+            .await
+            .unwrap());
         // A second authority parent is refused.
-        assert!(
-            store
-                .add_group_parent("child", "p2", KIND_AUTHORITY)
-                .await
-                .is_err()
-        );
+        assert!(store
+            .add_group_parent("child", "p2", KIND_AUTHORITY)
+            .await
+            .is_err());
         assert_eq!(
             store.authority_parent("child").await.unwrap().as_deref(),
             Some("p1")
@@ -415,12 +407,10 @@ mod tests {
     async fn a_group_cannot_be_its_own_parent() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("nested.db")).unwrap();
-        assert!(
-            store
-                .add_group_parent("g", "g", KIND_VISIBILITY)
-                .await
-                .is_err()
-        );
+        assert!(store
+            .add_group_parent("g", "g", KIND_VISIBILITY)
+            .await
+            .is_err());
     }
 
     #[tokio::test]

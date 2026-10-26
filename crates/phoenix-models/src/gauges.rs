@@ -225,8 +225,7 @@ mod tests {
         assert!(parse_gauges(&json!([])).is_none());
         assert!(parse_gauges(&json!({})).is_none());
         let as_string = serde_json::to_string(&json!([{"id": "day", "used_bp": 1000}])).unwrap();
-        let gauges =
-            parse_gauges(&Value::String(as_string)).expect("the string form parses");
+        let gauges = parse_gauges(&Value::String(as_string)).expect("the string form parses");
         assert_eq!(gauges[0].id, "day");
     }
 

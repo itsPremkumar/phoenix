@@ -10,7 +10,7 @@
 //! effect: retrying it could apply it twice.
 
 use phoenix_core::{PhoenixError, Result, RunId, ThreadId};
-use rusqlite::{Row, params};
+use rusqlite::{params, Row};
 use sha2::{Digest, Sha256};
 
 /// The state of a recorded effect.
@@ -535,24 +535,20 @@ mod tests {
             .unwrap()
             .expect("the effect is reconciled");
         assert_eq!(reconciled.verdict.as_deref(), Some("failed"));
-        assert!(
-            store
-                .list_unaccounted_side_effects(10)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(store
+            .list_unaccounted_side_effects(10)
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     #[tokio::test]
     async fn an_effect_without_a_tool_is_refused() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("effects.db")).unwrap();
-        assert!(
-            store
-                .begin_side_effect(None, None, None, "  ", "mutating", "{}")
-                .await
-                .is_err()
-        );
+        assert!(store
+            .begin_side_effect(None, None, None, "  ", "mutating", "{}")
+            .await
+            .is_err());
     }
 }

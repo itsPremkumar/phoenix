@@ -8,7 +8,7 @@
 //! compat surface reads it and maps it, it does not keep a second opinion.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{params, OptionalExtension, Row};
 use std::str::FromStr;
 
 /// The external id prefixes.
@@ -628,12 +628,10 @@ mod tests {
     async fn a_wrong_role_is_refused_and_a_run_maps_its_state() {
         let store = store().await;
         let thread = store.open_compat_thread(None).await.unwrap();
-        assert!(
-            store
-                .add_compat_message(&thread.thread_id, "wizard", "hmm")
-                .await
-                .is_err()
-        );
+        assert!(store
+            .add_compat_message(&thread.thread_id, "wizard", "hmm")
+            .await
+            .is_err());
 
         let run = store
             .open_compat_run(&thread.thread_id, None, "do the thing")

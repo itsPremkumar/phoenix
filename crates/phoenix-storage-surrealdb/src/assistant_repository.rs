@@ -11,7 +11,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use surrealdb::types::SurrealValue;
 
-use crate::{SurrealEngine, engine::value};
+use crate::{engine::value, SurrealEngine};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct AssistantRecord {

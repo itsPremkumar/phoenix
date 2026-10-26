@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use phoenix_storage::{
     WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow,
@@ -846,7 +846,13 @@ async fn bind_project(
     // configured the link is validated against it, and without one the run
     // still records the project id the caller asked for.
     if let Some(projects) = state.project_repository.as_ref() {
-        if projects.get_project(project_id).await.ok().flatten().is_none() {
+        if projects
+            .get_project(project_id)
+            .await
+            .ok()
+            .flatten()
+            .is_none()
+        {
             return api_error(StatusCode::NOT_FOUND, "project not found");
         }
     }

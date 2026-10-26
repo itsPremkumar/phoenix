@@ -268,7 +268,7 @@ pub fn parse_guardian_decision(answer: &str) -> Result<GuardianDecision, Phoenix
         _ => {
             return Ok(GuardianDecision::Rejected(
                 "the guardian reviewer did not answer with a JSON object".into(),
-            ))
+            ));
         }
     };
     let value: serde_json::Value = match serde_json::from_str(&trimmed[start..=end]) {
@@ -276,7 +276,7 @@ pub fn parse_guardian_decision(answer: &str) -> Result<GuardianDecision, Phoenix
         Err(error) => {
             return Ok(GuardianDecision::Rejected(format!(
                 "the guardian reviewer's answer is not valid JSON: {error}"
-            )))
+            )));
         }
     };
     match value.get("decision").and_then(|decision| decision.as_str()) {

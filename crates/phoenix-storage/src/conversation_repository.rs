@@ -5,9 +5,9 @@ use phoenix_core::{PhoenixError, Result, ThreadId};
 use std::sync::Arc;
 
 use crate::{
-    LEGACY_OWNER, MessageRow, OwnedResource, QueuedMessage, Store, ThreadAgentMessageRow,
-    ThreadAgentRosterRow, ThreadArtifactRow, ThreadBranchRow, ThreadFeedbackRow, ThreadHistoryRow,
-    ThreadRow, ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow,
+    MessageRow, OwnedResource, QueuedMessage, Store, ThreadAgentMessageRow, ThreadAgentRosterRow,
+    ThreadArtifactRow, ThreadBranchRow, ThreadFeedbackRow, ThreadHistoryRow, ThreadRow,
+    ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow, LEGACY_OWNER,
 };
 
 #[async_trait]

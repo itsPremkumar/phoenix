@@ -11,6 +11,24 @@ phoenix.toml
 *.db-wal
 *.sqlite
 *.sqlite3
+
+# Downloaded upstream/reference repositories and archives (local analysis only)
+/agensh-reference/
+/graphrag-reference/
+/harness2-reference/
+/jcode-reference/
+/jcode-upstream/
+/jcode-master.tar.gz
+/jcode-repo.json
+
+# Local assistant/workspace memory; never publish personal task context
+/.workbuddy-ai/
+
+# Local environment and credential files
+.env
+.env.*
+!.env.example
+!.env.*.example
 .env
 phoenix.surrealdb/
 

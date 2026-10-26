@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// The languages the index understands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,7 +1,7 @@
 //! Browser runs reuse the normal run/event journal, without a second execution engine.
 
 use phoenix_core::{EventId, PhoenixError, Result, RunId, Severity, TaskId, ThreadId};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{params, OptionalExtension};
 
 use crate::{EventRow, Store, TaskRow};
 
@@ -250,18 +250,14 @@ mod tests {
             store.prepare_browser_run(run, thread, "hi", "model")
         );
         assert_ne!(a.unwrap(), b.unwrap());
-        assert!(
-            store
-                .prepare_browser_run(RunId::new(), thread, "hi", "model")
-                .await
-                .is_err()
-        );
-        assert!(
-            store
-                .prepare_browser_run(run, thread, "changed", "model")
-                .await
-                .is_err()
-        );
+        assert!(store
+            .prepare_browser_run(RunId::new(), thread, "hi", "model")
+            .await
+            .is_err());
+        assert!(store
+            .prepare_browser_run(run, thread, "changed", "model")
+            .await
+            .is_err());
         let events = store.list_events(run, 100).await.unwrap();
         assert_eq!(events.len(), 1);
     }

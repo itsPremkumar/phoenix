@@ -1,4 +1,4 @@
-use axum::body::{Body, to_bytes};
+use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
@@ -130,18 +130,14 @@ async fn evolution_routes_scope_surreal_records_and_keep_sqlite_empty() {
             .unwrap();
     assert_eq!(body["data"].as_array().unwrap().len(), 1);
     assert_eq!(body["data"][0]["id"], "local-exp");
-    assert!(
-        sqlite
-            .get_evolution_experiment("surreal-exp")
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        sqlite
-            .get_evolution_experiment("local-exp")
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(sqlite
+        .get_evolution_experiment("surreal-exp")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(sqlite
+        .get_evolution_experiment("local-exp")
+        .await
+        .unwrap()
+        .is_none());
 }

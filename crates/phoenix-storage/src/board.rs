@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use phoenix_core::{PhoenixError, Result, TaskId, ThreadId};
-use rusqlite::{Row, params};
+use rusqlite::{params, Row};
 
 /// One board message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,12 +187,10 @@ mod tests {
         assert_eq!(messages[0].content, "second");
         assert_eq!(messages[1].from_agent.as_deref(), Some("worker"));
 
-        assert!(
-            store
-                .mark_board_message_read(&messages[0].id)
-                .await
-                .unwrap()
-        );
+        assert!(store
+            .mark_board_message_read(&messages[0].id)
+            .await
+            .unwrap());
         let messages = store
             .list_board_messages(Some(thread), None, 10)
             .await
@@ -204,18 +202,14 @@ mod tests {
     async fn board_messages_need_a_target_and_content() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("board.db")).unwrap();
-        assert!(
-            store
-                .post_board_message(None, None, "general", None, "orphan")
-                .await
-                .is_err()
-        );
+        assert!(store
+            .post_board_message(None, None, "general", None, "orphan")
+            .await
+            .is_err());
         let thread = ThreadId::new();
-        assert!(
-            store
-                .post_board_message(Some(thread), None, "general", None, "   ")
-                .await
-                .is_err()
-        );
+        assert!(store
+            .post_board_message(Some(thread), None, "general", None, "   ")
+            .await
+            .is_err());
     }
 }

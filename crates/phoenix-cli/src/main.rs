@@ -85,7 +85,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .stack_size(STACK_BYTES)
         // The error crosses the join boundary as a String: `Box<dyn Error>`
         // is not `Send`.
-        .spawn(move || handle.block_on(cli_main()).map_err(|error| error.to_string()))?;
+        .spawn(move || {
+            handle
+                .block_on(cli_main())
+                .map_err(|error| error.to_string())
+        })?;
     let result = worker.join();
     runtime.shutdown_timeout(std::time::Duration::from_secs(5));
     let inner = result.map_err(|panic| -> Box<dyn std::error::Error> {

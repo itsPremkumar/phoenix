@@ -7,7 +7,7 @@
 //! happened in between.
 
 use phoenix_core::{PhoenixError, Result, RunId, ThreadId};
-use rusqlite::{Row, params};
+use rusqlite::{params, Row};
 use sha2::{Digest, Sha256};
 
 /// One recorded write.
@@ -279,11 +279,9 @@ mod tests {
     async fn an_artifact_without_a_path_is_refused() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("artifacts.db")).unwrap();
-        assert!(
-            store
-                .record_artifact_lineage(None, None, "  ", "file", b"x", None)
-                .await
-                .is_err()
-        );
+        assert!(store
+            .record_artifact_lineage(None, None, "  ", "file", b"x", None)
+            .await
+            .is_err());
     }
 }

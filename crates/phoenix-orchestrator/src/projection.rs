@@ -240,7 +240,9 @@ pub fn lint_plan(tasks: &[PlanTask], workspace_root: Option<&Path>) -> Vec<LintF
                     severity: LintSeverity::Warn,
                     task: task.id.clone(),
                     message: format!("the directive `{title}` is too short to be specific"),
-                    rule: format!("a directive shorter than {MIN_DIRECTIVE_CHARS} characters is a placeholder"),
+                    rule: format!(
+                        "a directive shorter than {MIN_DIRECTIVE_CHARS} characters is a placeholder"
+                    ),
                 });
             }
             titles

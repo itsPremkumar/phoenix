@@ -17,7 +17,7 @@ use axum::{Json, Router};
 use phoenix_core::{GoalId, RunId};
 use phoenix_identity::Principal;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::str::FromStr;
 
 use crate::AppState;
@@ -28,6 +28,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/goals/{goal_id}/contract",
             get(goal_contract).post(set_goal_contract),
+        )
+        .route(
+            "/api/goals/{goal_id}/assessments",
+            get(list_goal_assessments).post(create_goal_assessment),
+        )
+        .route(
+            "/api/goals/{goal_id}/assessments/{assessment_id}/iterations",
+            get(list_assessment_iterations).post(record_assessment_iteration),
         )
         // The tracked jobs live under `/api/contracts/jobs`: `/api/jobs` is the
         // scheduled-job surface the web client and the CLI read, and the two record
@@ -48,6 +56,148 @@ pub struct ContractRequest {
     /// How the criterion is verified.
     #[serde(default)]
     pub verification: Option<String>,
+}
+
+/// A measurable goal assessment and its stopping policy.
+#[derive(Debug, Deserialize)]
+pub struct GoalAssessmentRequest {
+    pub name: String,
+    pub metric: String,
+    pub direction: String,
+    pub baseline: f64,
+    pub target: f64,
+    #[serde(default)]
+    pub tolerance: f64,
+    #[serde(default)]
+    pub min_improvement: f64,
+    #[serde(default = "default_assessment_iterations")]
+    pub max_iterations: u32,
+    #[serde(default = "default_assessment_patience")]
+    pub patience: u32,
+}
+
+fn default_assessment_iterations() -> u32 { 10 }
+fn default_assessment_patience() -> u32 { 3 }
+
+#[derive(Debug, Deserialize)]
+pub struct GoalAssessmentIterationRequest {
+    pub value: f64,
+    pub evidence: Value,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AssessmentIterationQuery {
+    limit: Option<usize>,
+}
+
+async fn list_goal_assessments(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
+    let goal_id = match GoalId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return crate::api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
+    };
+    let Some(repository) = state.goal_contract_repository.as_ref() else {
+        return crate::api_error(StatusCode::SERVICE_UNAVAILABLE, "goal assessments require SurrealDB storage");
+    };
+    match repository.scoped_to(&crate::memory_owner_for_principal(&principal)).list_goal_assessments(goal_id).await {
+        Ok(rows) => Json(json!({"data": rows.iter().map(assessment_json).collect::<Vec<_>>()})).into_response(),
+        Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+async fn create_goal_assessment(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+    Json(body): Json<GoalAssessmentRequest>,
+) -> Response {
+    let goal_id = match GoalId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return crate::api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
+    };
+    let Some(repository) = state.goal_contract_repository.as_ref() else {
+        return crate::api_error(StatusCode::SERVICE_UNAVAILABLE, "goal assessments require SurrealDB storage");
+    };
+    match repository.scoped_to(&crate::memory_owner_for_principal(&principal)).create_goal_assessment(
+        goal_id, &body.name, &body.metric, &body.direction, body.baseline, body.target,
+        body.tolerance, body.min_improvement, body.max_iterations, body.patience,
+    ).await {
+        Ok(row) => (StatusCode::CREATED, Json(json!({"data": assessment_json(&row)}))).into_response(),
+        Err(error) => crate::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+    }
+}
+
+async fn list_assessment_iterations(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((raw_goal_id, assessment_id)): Path<(String, String)>,
+    Query(query): Query<AssessmentIterationQuery>,
+) -> Response {
+    let goal_id = match GoalId::from_str(&raw_goal_id) {
+        Ok(id) => id,
+        Err(_) => return crate::api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
+    };
+    let Some(repository) = state.goal_contract_repository.as_ref() else {
+        return crate::api_error(StatusCode::SERVICE_UNAVAILABLE, "goal assessments require SurrealDB storage");
+    };
+    let repository = repository.scoped_to(&crate::memory_owner_for_principal(&principal));
+    match repository.goal_assessment_belongs_to(goal_id, &assessment_id).await {
+        Ok(true) => {}
+        Ok(false) => return crate::api_error(StatusCode::NOT_FOUND, "goal assessment not found"),
+        Err(error) => return crate::api_error(StatusCode::NOT_FOUND, &error.public_message()),
+    }
+    match repository.list_goal_assessment_iterations(&assessment_id, query.limit.unwrap_or(100).clamp(1, 100)).await {
+        Ok(rows) => Json(json!({"data": rows.iter().map(assessment_iteration_json).collect::<Vec<_>>()})).into_response(),
+        Err(error) => crate::api_error(StatusCode::NOT_FOUND, &error.public_message()),
+    }
+}
+
+async fn record_assessment_iteration(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((raw_goal_id, assessment_id)): Path<(String, String)>,
+    Json(body): Json<GoalAssessmentIterationRequest>,
+) -> Response {
+    let goal_id = match GoalId::from_str(&raw_goal_id) {
+        Ok(id) => id,
+        Err(_) => return crate::api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
+    };
+    if body.evidence.is_null() || serde_json::to_vec(&body.evidence).map_or(true, |bytes| bytes.len() > 16 * 1024) {
+        return crate::api_error(StatusCode::BAD_REQUEST, "evidence must be non-null JSON no larger than 16 KiB");
+    }
+    let Some(repository) = state.goal_contract_repository.as_ref() else {
+        return crate::api_error(StatusCode::SERVICE_UNAVAILABLE, "goal assessments require SurrealDB storage");
+    };
+    let repository = repository.scoped_to(&crate::memory_owner_for_principal(&principal));
+    match repository.goal_assessment_belongs_to(goal_id, &assessment_id).await {
+        Ok(true) => {}
+        Ok(false) => return crate::api_error(StatusCode::NOT_FOUND, "goal assessment not found"),
+        Err(error) => return crate::api_error(StatusCode::NOT_FOUND, &error.public_message()),
+    }
+    match repository.record_goal_assessment_iteration(&assessment_id, body.value, &body.evidence).await {
+        Ok(row) => (StatusCode::CREATED, Json(json!({"data": assessment_iteration_json(&row)}))).into_response(),
+        Err(error) => crate::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
+    }
+}
+
+fn assessment_json(row: &phoenix_storage::GoalAssessment) -> Value {
+    json!({"id": row.id, "goal_id": row.goal_id, "name": row.name, "metric": row.metric,
+        "direction": row.direction, "baseline": row.baseline, "target": row.target,
+        "tolerance": row.tolerance, "min_improvement": row.min_improvement,
+        "max_iterations": row.max_iterations, "patience": row.patience,
+        "iteration_count": row.iteration_count, "stale_iterations": row.stale_iterations,
+        "best_value": row.best_value, "state": row.state, "stop_reason": row.stop_reason,
+        "created_at": row.created_at, "updated_at": row.updated_at})
+}
+
+fn assessment_iteration_json(row: &phoenix_storage::GoalAssessmentIteration) -> Value {
+    json!({"id": row.id, "assessment_id": row.assessment_id, "sequence": row.sequence,
+        "value": row.value, "improved": row.improved, "best_value": row.best_value,
+        "state": row.state, "stop_reason": row.stop_reason, "evidence": row.evidence,
+        "created_at": row.created_at})
 }
 
 /// The body of a job.

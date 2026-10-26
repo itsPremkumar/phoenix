@@ -221,16 +221,12 @@ mod tests {
             .unwrap();
 
         assert!(backup.bytes > 0);
-        assert!(
-            backup_path
-                .join(phoenix_storage_surrealdb::backup::SNAPSHOT_NAME)
-                .is_file()
-        );
-        assert!(
-            backup_path
-                .join(phoenix_storage_surrealdb::backup::MANIFEST_NAME)
-                .is_file()
-        );
+        assert!(backup_path
+            .join(phoenix_storage_surrealdb::backup::SNAPSHOT_NAME)
+            .is_file());
+        assert!(backup_path
+            .join(phoenix_storage_surrealdb::backup::MANIFEST_NAME)
+            .is_file());
         assert!(!phoenix_storage::backup::snapshot_path(&backup_path).exists());
         assert!(!phoenix_storage::backup::manifest_path(&backup_path).exists());
 

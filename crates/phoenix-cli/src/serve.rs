@@ -77,6 +77,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             "reconciled runs interrupted by an earlier process stop"
         );
     }
+    // Lease recovery must use the selected durable task backend. The supervisor's
+    // legacy periodic pass is SQLite-backed; keep SurrealDB leases recoverable
+    // through the same repository that claims and settles those tasks.
+    let recovered_task_leases = task_repository.recover_expired_task_leases().await?;
+    if recovered_task_leases > 0 {
+        tracing::warn!(
+            count = recovered_task_leases,
+            "reclaimed expired task leases at startup"
+        );
+    }
     let listener = tokio::net::TcpListener::bind(&address).await?;
     // The model router reports one usage observation per provider request; the sink folds each
     // into durable run accounting.
@@ -147,6 +157,14 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         None => None,
     };
     let tools = tools.with_session_repositories(repos.cross_session(), repos.conversations());
+    let tools = match repos.artifacts() {
+        Some(repository) => tools.with_artifact_repository(repository),
+        None => tools,
+    };
+    let tools = match repos.file_intents() {
+        Some(repository) => tools.with_file_intent_repository(repository),
+        None => tools,
+    };
     let tools = match repos.session_search() {
         Some(search) => tools.with_session_search_repository(search),
         None => tools,
@@ -187,6 +205,26 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         "Phoenix local workspace listening"
     );
     let cancellation = tokio_util::sync::CancellationToken::new();
+    let task_lease_recovery_worker = if config.database.engine == DatabaseEngine::Surreal {
+        let repository = task_repository.clone();
+        let shutdown = cancellation.clone();
+        Some(tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(5));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    _ = interval.tick() => match repository.recover_expired_task_leases().await {
+                        Ok(count) if count > 0 => tracing::warn!(count, "reclaimed expired task leases"),
+                        Ok(_) => {},
+                        Err(error) => tracing::error!(%error, "could not reclaim expired task leases"),
+                    }
+                }
+            }
+        }))
+    } else {
+        None
+    };
     spawn_skill_curator(&config, cancellation.clone());
     spawn_memory_maintenance(&config, &memory_repository, cancellation.clone());
     spawn_memory_sentinel(&config, &memory_repository, cancellation.clone());
@@ -294,11 +332,15 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 "phoenix.configured_command_recipes"
             },
         )?;
-        let executor = Arc::new(
+        let executor =
             phoenix_orchestrator::AgentTaskExecutor::new(agent, Arc::new(verifier), store.clone())
                 .with_task_repository(task_repository.clone())
-                .with_collaboration(collaboration),
-        );
+                .with_swarm_repository(repos.swarms());
+        let executor = match repos.artifacts() {
+            Some(repository) => executor.with_artifact_repository(repository),
+            None => executor,
+        };
+        let executor = Arc::new(executor.with_collaboration(collaboration));
         let worker_shutdown = cancellation.clone();
         let concurrency = config.orchestrator.max_concurrency;
         Some(tokio::spawn(async move {
@@ -377,23 +419,25 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     };
     repos.configure_extras(&mut extras);
     tracing::info!("startup checkpoint 5: extras configured");
-    // The durable harness runs as a supervised background host: it drives the
-    // task scheduler until shutdown, then settles and releases its lease.
-    if let Some(harness) = &durable_harness {
-        let harness = harness.clone();
-        tokio::spawn(async move {
-            let reason = harness.run_until_closed().await;
-            tracing::info!(?reason, "durable harness host exited");
-        });
-        let shutdown = cancellation.clone();
-        let harness_for_close = harness.clone();
-        tokio::spawn(async move {
-            shutdown.cancelled().await;
-            let _ = harness_for_close
-                .close(&phoenix_durable_core::Ctx::background())
-                .await;
-        });
-    }
+    // Bind the JCode-inspired control-plane features into the runtime lifecycle
+    // and start the supervisor that enforces background-run budgets and
+    // reconciles interrupted runs. On the SQLite path every accessor returns
+    // `None`, so the control plane (and its supervisor) are a safe no-op there.
+    let control_plane = std::sync::Arc::new(
+        phoenix_orchestrator::ControlPlane::new("local")
+            .with_plan_evolution(repos.plan_evolution())
+            .with_assessments(repos.assessments())
+            .with_scopes(repos.scopes())
+            .with_worktrees(repos.worktrees())
+            .with_session_snapshots(repos.session_snapshots())
+            .with_provider_diagnostics(repos.provider_diagnostics())
+            .with_run_recovery(repos.run_recovery())
+            .with_overnight_runs(repos.overnight_runs()),
+    );
+    control_plane
+        .clone()
+        .spawn_supervisor(Duration::from_secs(10), cancellation.clone());
+    tracing::info!("startup checkpoint 5b: control plane supervisor spawned");
     tracing::info!("startup checkpoint 6: building router");
     let router = phoenix_api::router_with_extras(
         store.clone(),
@@ -419,6 +463,11 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(worker) = automation_worker {
         if let Err(error) = worker.await {
             tracing::error!(%error, "automation scheduler task panicked");
+        }
+    }
+    if let Some(worker) = task_lease_recovery_worker {
+        if let Err(error) = worker.await {
+            tracing::error!(%error, "task lease recovery worker panicked");
         }
     }
     if let Some(worker) = subagent_worker {
@@ -823,6 +872,76 @@ impl EngineRepos {
         }
     }
 
+    fn artifacts(&self) -> Option<Arc<dyn phoenix_storage::ArtifactRepository>> {
+        match self {
+            Self::Sqlite(_) => None,
+            Self::Surreal(repos) => Some(repos.artifacts.clone()),
+        }
+    }
+
+    fn file_intents(&self) -> Option<Arc<dyn phoenix_storage::FileIntentRepository>> {
+        match self {
+            Self::Sqlite(_) => None,
+            Self::Surreal(repos) => Some(repos.file_intents.clone()),
+        }
+    }
+
+    fn plan_evolution(&self) -> Option<Arc<dyn phoenix_storage::PlanEvolutionRepository>> {
+        match self {
+            Self::Sqlite(_) => None,
+            Self::Surreal(repos) => Some(repos.plan_evolution.clone()),
+        }
+    }
+
+    fn assessments(&self) -> Option<Arc<dyn phoenix_storage::AssessmentRepository>> {
+        match self {
+            Self::Sqlite(_) => None,
+            Self::Surreal(repos) => Some(repos.assessments.clone()),
+        }
+    }
+
+    fn scopes(&self) -> Option<Arc<dyn phoenix_storage::ScopeRepository>> {
+        match self {
+            Self::Sqlite(_) => None,
+            Self::Surreal(repos) => Some(repos.scopes.clone()),
+        }
+    }
+
+    fn worktrees(&self) -> Option<Arc<dyn phoenix_storage::WorktreeRepository>> {
+        match self {
+            Self::Sqlite(_) => None,
+            Self::Surreal(repos) => Some(repos.worktrees.clone()),
+        }
+    }
+
+    fn session_snapshots(&self) -> Option<Arc<dyn phoenix_storage::SessionSnapshotRepository>> {
+        match self {
+            Self::Sqlite(_) => None,
+            Self::Surreal(repos) => Some(repos.session_snapshots.clone()),
+        }
+    }
+
+    fn provider_diagnostics(&self) -> Option<Arc<dyn phoenix_storage::ProviderDiagnosticsRepository>> {
+        match self {
+            Self::Sqlite(_) => None,
+            Self::Surreal(repos) => Some(repos.provider_diagnostics.clone()),
+        }
+    }
+
+    fn run_recovery(&self) -> Option<Arc<dyn phoenix_storage::RunRecoveryRepository>> {
+        match self {
+            Self::Sqlite(_) => None,
+            Self::Surreal(repos) => Some(repos.run_recovery.clone()),
+        }
+    }
+
+    fn overnight_runs(&self) -> Option<Arc<dyn phoenix_storage::OvernightRunRepository>> {
+        match self {
+            Self::Sqlite(_) => None,
+            Self::Surreal(repos) => Some(repos.overnight_runs.clone()),
+        }
+    }
+
     fn runs(&self) -> Arc<dyn phoenix_storage::RunRepository> {
         match self {
             Self::Sqlite(store) => store.clone(),
@@ -841,6 +960,13 @@ impl EngineRepos {
         match self {
             Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.tasks.clone(),
+        }
+    }
+
+    fn swarms(&self) -> Arc<dyn phoenix_storage::SwarmRepository> {
+        match self {
+            Self::Sqlite(store) => store.clone(),
+            Self::Surreal(repos) => repos.swarms.clone(),
         }
     }
 
@@ -902,6 +1028,8 @@ impl EngineRepos {
     /// its owner-scoped adapter.
     fn configure_extras(&self, extras: &mut phoenix_api::Extras) {
         extras.memory_repository = Some(self.memory());
+        extras.artifact_repository = self.artifacts();
+        extras.file_intent_repository = self.file_intents();
         extras.cross_session_repository = Some(self.cross_session());
         extras.session_search_repository = self.session_search();
         extras.run_repository = Some(self.runs());
@@ -968,6 +1096,14 @@ impl EngineRepos {
                 extras.peer_repository = Some(repos.peers.clone());
                 extras.health_repository = Some(repos.health.clone());
                 extras.scorecard_repository = Some(repos.scorecards.clone());
+                extras.plan_evolution_repository = self.plan_evolution();
+                extras.assessment_repository = self.assessments();
+                extras.scope_repository = self.scopes();
+                extras.worktree_repository = self.worktrees();
+                extras.session_snapshot_repository = self.session_snapshots();
+                extras.provider_diagnostics_repository = self.provider_diagnostics();
+                extras.run_recovery_repository = self.run_recovery();
+                extras.overnight_run_repository = self.overnight_runs();
             }
         }
     }

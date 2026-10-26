@@ -63,13 +63,7 @@ members = [
     "crates/phoenix-letta",
     "crates/phoenix-vitals",
     "crates/phoenix-supervisor",
-    "crates/phoenix-durable-core",
-    "crates/phoenix-durable-storage",
-    "crates/phoenix-durable-env",
-    "crates/phoenix-durable-agent",
-    "crates/phoenix-durable-ext",
-    "crates/phoenix-durable-plugin",
-    "crates/phoenix-durable-api",
+    "crates/phoenix-swarm",
 ]
 
 [workspace.package]

@@ -6,7 +6,7 @@ use phoenix_storage::{AgentMessageRepository, AgentMessageRow};
 use serde_json::Value as JsonValue;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
-use crate::{SurrealCoreStore, engine::value};
+use crate::{engine::value, SurrealCoreStore};
 
 #[derive(Debug, Clone, SurrealValue)]
 struct MessageRecord {

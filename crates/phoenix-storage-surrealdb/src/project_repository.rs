@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use surrealdb::types::{RecordId, SurrealValue};
 
-use crate::{SurrealEngine, engine::value};
+use crate::{engine::value, SurrealEngine};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct ProjectRecord {
@@ -269,9 +269,7 @@ impl ProjectRepository for SurrealProjectRepository {
             })
             .collect::<Result<Vec<_>>>()?;
         if kind != "events" {
-            // A nested fn rather than a closure: the closure form cannot name
-            // the single input lifetime its three `.get` branches share.
-            fn date(value: &serde_json::Value) -> &str {
+            fn stamp(value: &serde_json::Value) -> &str {
                 value
                     .get("created_at")
                     .or_else(|| value.get("joined_at"))
