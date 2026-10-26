@@ -336,6 +336,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0066_memory_chunks",
         include_str!("../../../migrations/0033_memory_chunks.sql"),
     ),
+    (
+        "0071_autopilot_goals",
+        include_str!("../../../migrations/0071_autopilot_goals.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.

@@ -118,6 +118,10 @@ pub struct Config {
     pub python: PythonConfig,
     #[serde(default)]
     pub orchestrator: OrchestratorConfig,
+    /// The goal-driven autopilot: enrolled goals are reconnoitered, planned,
+    /// staffed and supervised without operator babysitting. Off by default.
+    #[serde(default)]
+    pub autonomy: AutonomyConfig,
     /// Delegation v3 settings: the named backend `delegate_task` routes through, the
     /// per-backend settings blocks its providers own, and the per-child execution
     /// knobs. The shape mirrors Hermes Agent's `delegation` section.
@@ -5790,20 +5794,97 @@ pub struct OrchestratorConfig {
     pub tui: TuiConfig,
 }
 
-/// One operator-configured acceptance measurement. Recipes are run directly, inside the
-/// configured workspace, with a bounded timeout and a minimal environment.
+/// Goal-driven autopilot settings.
+///
+/// When enabled, the goal engine takes enrolled goals through recon, planning,
+/// staffing and supervised execution on its own. It never widens tool or
+/// permission surfaces: staffing only picks roles, models and bot metadata,
+/// and every loop below is bounded so an unachievable goal cannot spin forever.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VerificationRecipeConfig {
-    pub criterion: String,
-    pub program: String,
+#[serde(deny_unknown_fields)]
+pub struct AutonomyConfig {
+    /// Run the goal engine at all. Off by default; an installation that never
+    /// asked for autonomous orchestration must not get one.
     #[serde(default)]
-    pub args: Vec<String>,
-    #[serde(default)]
-    pub cwd: Option<String>,
-    #[serde(default = "default_verification_timeout_ms")]
-    pub timeout_ms: u64,
-    #[serde(default)]
-    pub expected_exit_code: i32,
+    pub enabled: bool,
+    /// `supervised` plans and staffs but leaves goal activation to the
+    /// operator; `autonomous` activates planned goals itself.
+    #[serde(default = "default_autonomy_mode")]
+    pub mode: String,
+    /// How often the supervision loop observes its goals.
+    #[serde(default = "default_autonomy_tick_seconds")]
+    pub tick_seconds: u64,
+    /// How many goals the engine drives at once.
+    #[serde(default = "default_autonomy_max_goals")]
+    pub max_goals_in_flight: usize,
+    /// Reuse and create bots, then start a swarm for each planned goal.
+    #[serde(default = "default_true")]
+    pub auto_staff: bool,
+    /// The most bots one goal may create. Reused bots do not count.
+    #[serde(default = "default_autonomy_max_bots")]
+    pub max_bots_per_goal: usize,
+    /// The recon turn may use live web research tools.
+    #[serde(default = "default_true")]
+    pub allow_web_research: bool,
+    /// Rotate strategy (repair tasks, alternate roles) when tasks exhaust
+    /// their attempts.
+    #[serde(default = "default_true")]
+    pub allow_replan: bool,
+    /// How many repair rounds one goal may have before it is failed.
+    #[serde(default = "default_autonomy_max_replans")]
+    pub max_replans_per_goal: u32,
+    /// The most repair tasks one repair round may add.
+    #[serde(default = "default_autonomy_max_repair_tasks")]
+    pub max_repair_tasks_per_replan: usize,
+    /// How many supervision ticks without worker progress count as stalled.
+    #[serde(default = "default_autonomy_stalled_ticks")]
+    pub stalled_ticks_before_flag: u32,
+}
+
+impl Default for AutonomyConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: default_autonomy_mode(),
+            tick_seconds: default_autonomy_tick_seconds(),
+            max_goals_in_flight: default_autonomy_max_goals(),
+            auto_staff: true,
+            max_bots_per_goal: default_autonomy_max_bots(),
+            allow_web_research: true,
+            allow_replan: true,
+            max_replans_per_goal: default_autonomy_max_replans(),
+            max_repair_tasks_per_replan: default_autonomy_max_repair_tasks(),
+            stalled_ticks_before_flag: default_autonomy_stalled_ticks(),
+        }
+    }
+}
+
+fn default_autonomy_mode() -> String {
+    "supervised".to_string()
+}
+
+fn default_autonomy_tick_seconds() -> u64 {
+    15
+}
+
+fn default_autonomy_max_goals() -> usize {
+    8
+}
+
+fn default_autonomy_max_bots() -> usize {
+    8
+}
+
+fn default_autonomy_max_replans() -> u32 {
+    3
+}
+
+fn default_autonomy_max_repair_tasks() -> usize {
+    8
+}
+
+fn default_autonomy_stalled_ticks() -> u32 {
+    8
 }
 
 /// Delegation v3: the backend registry's configuration surface.

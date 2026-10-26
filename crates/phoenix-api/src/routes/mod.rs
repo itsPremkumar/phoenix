@@ -12,6 +12,7 @@ pub mod assistants;
 pub mod audit;
 pub mod auth;
 pub mod automations;
+pub mod autopilot;
 pub mod batches;
 pub mod brain;
 pub mod channels;

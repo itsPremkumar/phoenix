@@ -8,6 +8,7 @@ pub mod audit;
 pub mod audit_recorder;
 pub mod audit_repository;
 pub mod automations;
+pub mod autopilot;
 pub mod backup;
 pub mod batches;
 pub mod board;

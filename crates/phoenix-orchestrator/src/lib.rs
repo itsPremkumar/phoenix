@@ -21,6 +21,7 @@ pub mod contrast;
 pub mod decisions;
 pub mod enterprise;
 pub mod flow;
+pub mod goal_engine;
 pub mod graph;
 pub mod guardian;
 pub mod mods;
