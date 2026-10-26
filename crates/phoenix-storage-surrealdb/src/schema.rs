@@ -345,6 +345,7 @@ pub const SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_prospective TYPE datetime;
     DEFINE FIELD IF NOT EXISTS completed_at ON TABLE memory_prospective TYPE option<datetime>;
     DEFINE INDEX IF NOT EXISTS memory_prospective_scope ON TABLE memory_prospective FIELDS owner_id, scope, state;
+    DEFINE INDEX IF NOT EXISTS memory_prospective_proactive_due_v2 ON TABLE memory_prospective FIELDS owner_id, state, due_at;
     "#,
     // The full-text index over the record's prose.
     r#"
@@ -1087,6 +1088,7 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS plan ON TABLE goal TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS completed_at ON TABLE goal TYPE option<datetime>;
     DEFINE FIELD IF NOT EXISTS budget ON TABLE goal TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS budget_dispatch_epoch ON TABLE goal TYPE int DEFAULT 0;
     DEFINE FIELD IF NOT EXISTS result ON TABLE goal TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE goal TYPE datetime;
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE goal TYPE datetime;
@@ -1143,6 +1145,7 @@ pub const CORE_SCHEMA: &[&str] = &[
     "#,
     r#"
     DEFINE INDEX IF NOT EXISTS task_state ON TABLE task FIELDS state, created_at;
+    DEFINE INDEX IF NOT EXISTS task_proactive_stall_scan_v2 ON TABLE task FIELDS owner_id, state, updated_at;
     DEFINE INDEX IF NOT EXISTS task_goal ON TABLE task FIELDS goal_id;
     "#,
     r#"
@@ -1158,6 +1161,8 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS detail ON TABLE task_event TYPE string DEFAULT '{}';
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE task_event TYPE datetime;
     DEFINE INDEX IF NOT EXISTS task_event_task_seq ON TABLE task_event FIELDS task_id, seq UNIQUE;
+    DEFINE INDEX IF NOT EXISTS task_event_proactive_failure_scan ON TABLE task_event FIELDS kind, to_state, created_at, record_id;
+    DEFINE INDEX IF NOT EXISTS task_event_proactive_ready_scan ON TABLE task_event FIELDS kind, created_at, record_id;
     "#,
     // The task graph. The edges are record links, so the dependency walk is a
     // traversal and a delete of a task removes its edges with it. As with every
@@ -1372,6 +1377,22 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS status ON TABLE tool_invocation TYPE string DEFAULT 'pending';
     DEFINE FIELD IF NOT EXISTS started_at ON TABLE tool_invocation TYPE datetime;
     DEFINE FIELD IF NOT EXISTS finished_at ON TABLE tool_invocation TYPE option<datetime>;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS tool_effect_reconciliation SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE tool_effect_reconciliation TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE tool_effect_reconciliation TYPE string;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE tool_effect_reconciliation TYPE record<run>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS call_id ON TABLE tool_effect_reconciliation TYPE string;
+    DEFINE FIELD IF NOT EXISTS disposition ON TABLE tool_effect_reconciliation TYPE string ASSERT $value IN ['applied','not_applied','still_uncertain'];
+    DEFINE FIELD IF NOT EXISTS reviewer ON TABLE tool_effect_reconciliation TYPE string;
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE tool_effect_reconciliation TYPE string;
+    DEFINE FIELD IF NOT EXISTS evidence_json ON TABLE tool_effect_reconciliation TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE tool_effect_reconciliation TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS tool_effect_reconciliation_lookup ON TABLE tool_effect_reconciliation FIELDS owner_id, run_id, call_id, created_at;
     "#,
     r#"
     DEFINE INDEX IF NOT EXISTS tool_invocation_call ON TABLE tool_invocation
@@ -2633,6 +2654,162 @@ pub const PROJECT_DOMAIN_SCHEMA: &[&str] = &[r#"
     DEFINE INDEX IF NOT EXISTS phoenix_project_trajectory_scope ON TABLE phoenix_project_trajectory COLUMNS owner_id, project_id, record_id UNIQUE;
 "#];
 
+/// Durable proactive agenda candidates, append-only decision history and
+/// idempotency receipts for event ingestion.
+const PROACTIVE_SCHEMA: &[&str] = &[r#"
+    DEFINE TABLE IF NOT EXISTS proactive_candidate SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_candidate TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_candidate TYPE string;
+    DEFINE FIELD IF NOT EXISTS dedup_key ON TABLE proactive_candidate TYPE string;
+    DEFINE FIELD IF NOT EXISTS title ON TABLE proactive_candidate TYPE string ASSERT string::len($value) <= 240;
+    DEFINE FIELD IF NOT EXISTS summary ON TABLE proactive_candidate TYPE string ASSERT string::len($value) <= 4000;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE proactive_candidate TYPE string ASSERT $value IN ['proposed','accepted','dismissed','snoozed','completed','expired'];
+    DEFINE FIELD IF NOT EXISTS confidence ON TABLE proactive_candidate TYPE float ASSERT $value >= 0.0 AND $value <= 1.0;
+    DEFINE FIELD IF NOT EXISTS urgency ON TABLE proactive_candidate TYPE float ASSERT $value >= 0.0 AND $value <= 1.0;
+    DEFINE FIELD IF NOT EXISTS impact ON TABLE proactive_candidate TYPE float ASSERT $value >= 0.0 AND $value <= 1.0;
+    DEFINE FIELD IF NOT EXISTS risk ON TABLE proactive_candidate TYPE float ASSERT $value >= 0.0 AND $value <= 1.0;
+    DEFINE FIELD IF NOT EXISTS evidence_json ON TABLE proactive_candidate TYPE string;
+    DEFINE FIELD IF NOT EXISTS priority ON TABLE proactive_candidate TYPE float;
+    DEFINE FIELD IF NOT EXISTS rationale ON TABLE proactive_candidate TYPE string;
+    DEFINE FIELD IF NOT EXISTS goal_id ON TABLE proactive_candidate TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS promoted_goal_id ON TABLE proactive_candidate TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS decision_reason ON TABLE proactive_candidate TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS source ON TABLE proactive_candidate TYPE string;
+    DEFINE FIELD IF NOT EXISTS source_event_id ON TABLE proactive_candidate TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE proactive_candidate TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE proactive_candidate TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS last_seen_at ON TABLE proactive_candidate TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS score_version ON TABLE proactive_candidate TYPE int;
+    DEFINE FIELD IF NOT EXISTS expires_at ON TABLE proactive_candidate TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS snoozed_until ON TABLE proactive_candidate TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS suppress_until ON TABLE proactive_candidate TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS proactive_candidate_owner_dedup ON TABLE proactive_candidate COLUMNS owner_id, dedup_key UNIQUE;
+    DEFINE INDEX IF NOT EXISTS proactive_candidate_owner_status ON TABLE proactive_candidate COLUMNS owner_id, status, updated_at;
+    DEFINE INDEX IF NOT EXISTS proactive_candidate_owner_priority ON TABLE proactive_candidate COLUMNS owner_id, status, priority;
+    DEFINE INDEX IF NOT EXISTS proactive_candidate_owner_expiry ON TABLE proactive_candidate COLUMNS owner_id, status, expires_at;
+
+    DEFINE TABLE IF NOT EXISTS proactive_candidate_event SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_candidate_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_candidate_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS candidate_id ON TABLE proactive_candidate_event TYPE record<proactive_candidate>;
+    DEFINE FIELD IF NOT EXISTS event_type ON TABLE proactive_candidate_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS from_status ON TABLE proactive_candidate_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS to_status ON TABLE proactive_candidate_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS detail ON TABLE proactive_candidate_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS details_json ON TABLE proactive_candidate_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE proactive_candidate_event TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS proactive_candidate_event_scope ON TABLE proactive_candidate_event COLUMNS owner_id, candidate_id, created_at;
+
+    DEFINE TABLE IF NOT EXISTS proactive_signal_receipt SCHEMAFULL;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_signal_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_signal_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS source ON TABLE proactive_signal_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS source_event_id ON TABLE proactive_signal_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS candidate_id ON TABLE proactive_signal_receipt TYPE option<record<proactive_candidate>>;
+    DEFINE FIELD IF NOT EXISTS outcome ON TABLE proactive_signal_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE proactive_signal_receipt TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS proactive_signal_receipt_event ON TABLE proactive_signal_receipt COLUMNS owner_id, source, source_event_id UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS proactive_signal_inbox SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_signal_inbox TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_signal_inbox TYPE string;
+    DEFINE FIELD IF NOT EXISTS source ON TABLE proactive_signal_inbox TYPE string;
+    DEFINE FIELD IF NOT EXISTS origin ON TABLE proactive_signal_inbox TYPE option<string> ASSERT $value = NONE OR $value IN ['api','internal'];
+    DEFINE FIELD IF NOT EXISTS source_event_id ON TABLE proactive_signal_inbox TYPE string;
+    DEFINE FIELD IF NOT EXISTS input_json ON TABLE proactive_signal_inbox TYPE string;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE proactive_signal_inbox TYPE string ASSERT $value IN ['queued','leased','completed','dead'];
+    DEFINE FIELD IF NOT EXISTS attempts ON TABLE proactive_signal_inbox TYPE int ASSERT $value >= 0;
+    DEFINE FIELD IF NOT EXISTS cycle_attempts ON TABLE proactive_signal_inbox TYPE int ASSERT $value >= 0 AND $value <= 8 DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS retry_cycles ON TABLE proactive_signal_inbox TYPE int ASSERT $value >= 0 AND $value <= 3 DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS available_at ON TABLE proactive_signal_inbox TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS lease_until ON TABLE proactive_signal_inbox TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS lease_token ON TABLE proactive_signal_inbox TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS last_error ON TABLE proactive_signal_inbox TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE proactive_signal_inbox TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE proactive_signal_inbox TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS proactive_signal_inbox_owner_event ON TABLE proactive_signal_inbox COLUMNS owner_id, source, source_event_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS proactive_signal_inbox_ready ON TABLE proactive_signal_inbox COLUMNS status, available_at, created_at;
+
+    DEFINE TABLE IF NOT EXISTS proactive_signal_event SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_signal_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_signal_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS signal_id ON TABLE proactive_signal_event TYPE record<proactive_signal_inbox>;
+    DEFINE FIELD IF NOT EXISTS event_type ON TABLE proactive_signal_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS details_json ON TABLE proactive_signal_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE proactive_signal_event TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS proactive_signal_event_owner_signal ON TABLE proactive_signal_event COLUMNS owner_id, signal_id, created_at;
+
+    DEFINE TABLE IF NOT EXISTS proactive_source_cursor SCHEMAFULL;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_source_cursor TYPE string;
+    DEFINE FIELD IF NOT EXISTS source ON TABLE proactive_source_cursor TYPE string;
+    DEFINE FIELD IF NOT EXISTS last_event_at ON TABLE proactive_source_cursor TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS last_event_id ON TABLE proactive_source_cursor TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE proactive_source_cursor TYPE datetime;
+
+    DEFINE TABLE IF NOT EXISTS proactive_notification_preference SCHEMAFULL;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_notification_preference TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_notification_preference TYPE string;
+    DEFINE FIELD IF NOT EXISTS enabled ON TABLE proactive_notification_preference TYPE bool;
+    DEFINE FIELD IF NOT EXISTS minimum_priority ON TABLE proactive_notification_preference TYPE float ASSERT $value >= 0.0 AND $value <= 100.0;
+    DEFINE FIELD IF NOT EXISTS quiet_start ON TABLE proactive_notification_preference TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS quiet_end ON TABLE proactive_notification_preference TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS timezone ON TABLE proactive_notification_preference TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE proactive_notification_preference TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS proactive_notification_preference_owner ON TABLE proactive_notification_preference COLUMNS owner_id UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS proactive_notification_outbox SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_notification_outbox TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_notification_outbox TYPE string;
+    DEFINE FIELD IF NOT EXISTS candidate_id ON TABLE proactive_notification_outbox TYPE record<proactive_candidate>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE proactive_notification_outbox TYPE string ASSERT $value IN ['queued','leased','delivered','failed','suppressed'];
+    DEFINE FIELD IF NOT EXISTS attempts ON TABLE proactive_notification_outbox TYPE int ASSERT $value >= 0;
+    DEFINE FIELD IF NOT EXISTS cycle_attempts ON TABLE proactive_notification_outbox TYPE int ASSERT $value >= 0 AND $value <= 8;
+    DEFINE FIELD IF NOT EXISTS channel ON TABLE proactive_notification_outbox TYPE string;
+    DEFINE FIELD IF NOT EXISTS available_at ON TABLE proactive_notification_outbox TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS lease_until ON TABLE proactive_notification_outbox TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS lease_token ON TABLE proactive_notification_outbox TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS delivered_at ON TABLE proactive_notification_outbox TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS last_error ON TABLE proactive_notification_outbox TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE proactive_notification_outbox TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE proactive_notification_outbox TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS proactive_notification_outbox_owner_candidate ON TABLE proactive_notification_outbox COLUMNS owner_id, candidate_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS proactive_notification_outbox_ready ON TABLE proactive_notification_outbox COLUMNS state, available_at;
+
+    DEFINE TABLE IF NOT EXISTS proactive_plan_approval SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_plan_approval TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_plan_approval TYPE string;
+    DEFINE FIELD IF NOT EXISTS candidate_id ON TABLE proactive_plan_approval TYPE record<proactive_candidate>;
+    DEFINE FIELD IF NOT EXISTS goal_id ON TABLE proactive_plan_approval TYPE record<goal>;
+    DEFINE FIELD IF NOT EXISTS plan_digest ON TABLE proactive_plan_approval TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE proactive_plan_approval TYPE string ASSERT $value IN ['approved','activated','superseded'];
+    DEFINE FIELD IF NOT EXISTS approved_at ON TABLE proactive_plan_approval TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS activated_at ON TABLE proactive_plan_approval TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS proactive_plan_approval_owner_candidate ON TABLE proactive_plan_approval COLUMNS owner_id, candidate_id, state;
+
+    DEFINE TABLE IF NOT EXISTS proactive_goal_event SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_goal_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_goal_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS goal_id ON TABLE proactive_goal_event TYPE record<goal> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE proactive_goal_event TYPE number;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE proactive_goal_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS from_state ON TABLE proactive_goal_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS to_state ON TABLE proactive_goal_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS detail ON TABLE proactive_goal_event TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE proactive_goal_event TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS proactive_goal_event_goal_seq ON TABLE proactive_goal_event COLUMNS goal_id, seq UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS proactive_outcome SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE proactive_outcome TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE proactive_outcome TYPE string;
+    DEFINE FIELD IF NOT EXISTS candidate_id ON TABLE proactive_outcome TYPE record<proactive_candidate> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE proactive_outcome TYPE string ASSERT $value IN ['useful','not_useful','false_positive','verified_success','verified_partial','verified_failure','unverified'];
+    DEFINE FIELD IF NOT EXISTS source ON TABLE proactive_outcome TYPE string ASSERT $value IN ['owner_feedback','independent_verifier','system'];
+    DEFINE FIELD IF NOT EXISTS rating ON TABLE proactive_outcome TYPE option<int> ASSERT $value = NONE OR ($value >= -2 AND $value <= 2);
+    DEFINE FIELD IF NOT EXISTS detail ON TABLE proactive_outcome TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE proactive_outcome TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS proactive_outcome_owner_candidate ON TABLE proactive_outcome COLUMNS owner_id, candidate_id, created_at;
+"#];
+
 pub fn all_statements() -> Vec<&'static str> {
     let mut out = Vec::new();
     out.extend_from_slice(SCHEMA);
@@ -2646,6 +2823,7 @@ pub fn all_statements() -> Vec<&'static str> {
     out.extend_from_slice(LEARNING_SCHEMA);
     out.extend_from_slice(GROUP_GRAPH_SCHEMA);
     out.extend_from_slice(PROJECT_DOMAIN_SCHEMA);
+    out.extend_from_slice(PROACTIVE_SCHEMA);
     out.extend_from_slice(EVENT_SCHEMA);
     out
 }

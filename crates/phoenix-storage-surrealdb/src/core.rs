@@ -626,6 +626,21 @@ pub struct ToolInvocationRecord {
     pub finished_at: Option<Datetime>,
 }
 
+/// Append-only reviewer decision for an invocation whose external side effect is uncertain.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct ToolEffectReconciliationRecord {
+    pub id: RecordId,
+    pub record_id: String,
+    pub owner_id: String,
+    pub run_id: RecordId,
+    pub call_id: String,
+    pub disposition: String,
+    pub reviewer: String,
+    pub reason: String,
+    pub evidence_json: String,
+    pub created_at: Datetime,
+}
+
 /// A project record.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct ProjectRecord {
@@ -915,6 +930,14 @@ struct Count {
 #[derive(Deserialize, SurrealValue)]
 struct RunOwner {
     owner_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize, SurrealValue)]
+struct ToolInvocationIdentity {
+    record_id: String,
+    tool_name: String,
+    args_digest: String,
+    retry_safe: bool,
 }
 
 #[derive(Deserialize, SurrealValue)]
@@ -1257,7 +1280,10 @@ impl SurrealCoreStore {
         }
         let owner_id = owner_id.to_string();
         let worker_id = worker_id.to_string();
-        self.engine.transaction(move |transaction| {
+        for attempt in 0..4 {
+            let owner_id = owner_id.clone();
+            let worker_id = worker_id.clone();
+            let result = self.engine.transaction(move |transaction| {
             Box::pin(async move {
                 let mut kill_response = transaction.query(
                     "SELECT active FROM kill_switch WHERE id = 'global' LIMIT 1;"
@@ -1420,6 +1446,34 @@ impl SurrealCoreStore {
                         continue;
                     }
 
+                    let mut goal_budget_guard = None;
+                    if let Some(goal_id) = candidate.goal_id.clone() {
+                        let mut goal_response = transaction.query(
+                            "SELECT * FROM $goal WHERE owner_id = $owner AND state = 'active' LIMIT 1;"
+                        ).bind(("goal", value(goal_id.clone()))).bind(("owner", value(owner_id.clone()))).await
+                            .map_err(|error| SurrealError::Query(format!("cannot read task goal budget: {error}")))?
+                            .check().map_err(|error| SurrealError::Query(format!("cannot read task goal budget: {error}")))?;
+                        let goals: Vec<GoalRecord> = goal_response.take(0)
+                            .map_err(|error| SurrealError::Query(format!("cannot decode task goal budget: {error}")))?;
+                        if let Some(goal) = goals.first() {
+                            if let Some(budget_json) = goal.budget.as_deref() {
+                                let budget: phoenix_core::Budget = serde_json::from_str(budget_json)
+                                    .map_err(|error| SurrealError::Record(format!("invalid persisted goal budget: {error}")))?;
+                                if !budget.is_unlimited() {
+                                    let mut active_goal_task = transaction.query(
+                                        "SELECT record_id FROM task WHERE owner_id = $owner AND goal_id = $goal AND id != $task AND state = 'running' AND lease_expires > time::now() LIMIT 1;"
+                                    ).bind(("owner", value(owner_id.clone()))).bind(("goal", value(goal_id.clone()))).bind(("task", value(candidate.id.clone()))).await
+                                        .map_err(|error| SurrealError::Query(format!("cannot check goal execution concurrency: {error}")))?
+                                        .check().map_err(|error| SurrealError::Query(format!("cannot check goal execution concurrency: {error}")))?;
+                                    if !active_goal_task.take::<Vec<Claimed>>(0)
+                                        .map_err(|error| SurrealError::Query(format!("cannot decode goal execution concurrency: {error}")))?.is_empty() {
+                                        continue;
+                                    }
+                                    goal_budget_guard = Some(goal_id);
+                                }
+                            }
+                        }
+                    }
                     let mut dependency_response = transaction.query(
                         "SELECT * FROM $task->task_dep->task;"
                     ).bind(("task", value(candidate.id.clone()))).await
@@ -1470,6 +1524,22 @@ impl SurrealCoreStore {
                     let updated: Vec<TaskRecord> = updated_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode claimed task: {error}")))?;
                     let Some(task) = updated.into_iter().next() else { continue; };
 
+                    // Every finite-budget goal claim writes the same goal record. Under
+                    // SurrealDB snapshot isolation, concurrent claims for independent tasks
+                    // in one goal then conflict at commit instead of bypassing the single-run
+                    // budget observer in another worker process.
+                    if let Some(goal_id) = goal_budget_guard {
+                        let mut guard = transaction.query(
+                            "UPDATE $goal SET budget_dispatch_epoch = (budget_dispatch_epoch ?? 0) + 1 WHERE owner_id = $owner RETURN AFTER;"
+                        ).bind(("goal", value(goal_id))).bind(("owner", value(owner_id.clone()))).await
+                            .map_err(|error| SurrealError::Query(format!("cannot reserve goal execution budget: {error}")))?
+                            .check().map_err(|error| SurrealError::Query(format!("cannot reserve goal execution budget: {error}")))?;
+                        if guard.take::<Vec<GoalRecord>>(0)
+                            .map_err(|error| SurrealError::Query(format!("cannot decode goal execution budget reservation: {error}")))?.is_empty() {
+                            return Err(SurrealError::Record("goal budget reservation was rejected".into()));
+                        }
+                    }
+
                     let event_id = format!("task_event_{}", uuid::Uuid::now_v7());
                     let mut cursor_response = transaction.query("SELECT seq FROM task_event WHERE task_id = $task ORDER BY seq DESC LIMIT 1;")
                         .bind(("task", value(task.id.clone()))).await
@@ -1491,7 +1561,15 @@ impl SurrealCoreStore {
                 }
                 Ok(None)
             })
-        }).await
+            }).await;
+            match result {
+                Err(error) if attempt < 3 && error.to_string().to_lowercase().contains("conflict") => {
+                    tokio::time::sleep(std::time::Duration::from_millis(10_u64 << attempt)).await;
+                }
+                result => return result,
+            }
+        }
+        unreachable!("bounded SurrealDB task-claim retry always returns")
     }
 
     /// Extend a task lease only while the worker still owns a live, uncancelled
@@ -4205,8 +4283,11 @@ impl SurrealCoreStore {
                     }
 
                     let mut existing_response = transaction
-                        .query("SELECT record_id FROM $id;")
+                        .query("SELECT record_id, tool_name, args_digest, retry_safe FROM $id WHERE owner_id = $owner AND run_id = $run AND call_id = $call;")
                         .bind(("id", value(id.clone())))
+                        .bind(("owner", value(owner_id.clone())))
+                        .bind(("run", value(run_id.clone())))
+                        .bind(("call", value(call_id.clone())))
                         .await
                         .map_err(|error| {
                             SurrealError::Query(format!("cannot read tool invocation: {error}"))
@@ -4215,11 +4296,19 @@ impl SurrealCoreStore {
                         .map_err(|error| {
                             SurrealError::Query(format!("cannot read tool invocation: {error}"))
                         })?;
-                    let existing: Vec<RecordIdentity> =
+                    let existing: Vec<ToolInvocationIdentity> =
                         existing_response.take(0).map_err(|error| {
                             SurrealError::Query(format!("cannot decode tool invocation: {error}"))
                         })?;
                     if let Some(existing) = existing.first() {
+                        if existing.tool_name != tool
+                            || existing.args_digest != args_digest
+                            || existing.retry_safe != retry_safe
+                        {
+                            return Err(SurrealError::Record(
+                                "tool call id was reused with a different effect identity".into(),
+                            ));
+                        }
                         return Ok(existing.record_id.clone());
                     }
 
@@ -4260,14 +4349,20 @@ impl SurrealCoreStore {
         call_id: &str,
         status: &str,
     ) -> SurrealResult<()> {
+        if !matches!(status, "completed" | "failed" | "denied" | "aborted" | "indeterminate") {
+            return Err(SurrealError::Record("tool invocation terminal status is invalid".into()));
+        }
         let id = Self::id("tool_invocation", &format!("ti_{run_record_id}_{call_id}"));
         self.engine
             .execute_with(
                 "UPDATE $id SET status = $status, finished_at = time::now() \
-                 WHERE owner_id = $owner RETURN NONE;",
+                 WHERE owner_id = $owner AND run_id = $run AND call_id = $call \
+                 AND status = 'pending' RETURN NONE;",
                 vec![
                     ("id", value(id)),
                     ("owner", value(owner_id.to_string())),
+                    ("run", value(Self::id("run", run_record_id))),
+                    ("call", value(call_id.to_string())),
                     ("status", value(status.to_string())),
                 ],
             )
@@ -4431,6 +4526,103 @@ impl SurrealCoreStore {
                 ],
             )
             .await
+    }
+
+    /// Append a reviewer decision for a tool call whose external effect is uncertain.
+    /// The invocation remains indeterminate, so this audit record never enables replay.
+    pub async fn reconcile_indeterminate_tool_invocation_for_owner(
+        &self,
+        run_record_id: &str,
+        owner_id: &str,
+        call_id: &str,
+        disposition: &str,
+        reviewer: &str,
+        reason: &str,
+        evidence: &serde_json::Value,
+    ) -> SurrealResult<ToolEffectReconciliationRecord> {
+        if !matches!(disposition, "applied" | "not_applied" | "still_uncertain")
+            || owner_id.trim().is_empty()
+            || reviewer.trim().is_empty()
+            || reviewer.len() > 256
+            || call_id.trim().is_empty()
+            || call_id.len() > 256
+            || reason.trim().is_empty()
+            || reason.len() > 2_000
+            || serde_json::to_vec(evidence).map_or(true, |bytes| bytes.len() > 8_000)
+        {
+            return Err(SurrealError::Record(
+                "invalid tool-effect reconciliation decision".into(),
+            ));
+        }
+        let owner = owner_id.to_owned();
+        let run_key = run_record_id.to_owned();
+        let run = Self::id("run", run_record_id);
+        let call = call_id.to_owned();
+        let reviewer = reviewer.to_owned();
+        let reason = reason.to_owned();
+        let disposition = disposition.to_owned();
+        let evidence_json = serde_json::to_string(evidence)
+            .map_err(|error| SurrealError::Record(error.to_string()))?;
+        self.engine.transaction(move |transaction| {
+            Box::pin(async move {
+                let invocation_id = Self::id("tool_invocation", &format!("ti_{run_key}_{call}"));
+                let mut invocation = transaction
+                    .query("SELECT record_id FROM $id WHERE owner_id = $owner AND run_id = $run AND call_id = $call AND status = 'indeterminate' LIMIT 1 FOR UPDATE;")
+                    .bind(("id", value(invocation_id)))
+                    .bind(("owner", value(owner.clone())))
+                    .bind(("run", value(run.clone())))
+                    .bind(("call", value(call.clone())))
+                    .await
+                    .map_err(|error| SurrealError::Query(error.to_string()))?
+                    .check()
+                    .map_err(|error| SurrealError::Query(error.to_string()))?;
+                if invocation.take::<Vec<RecordIdentity>>(0)
+                    .map_err(|error| SurrealError::Record(error.to_string()))?.is_empty()
+                {
+                    return Err(SurrealError::Record(
+                        "only an owner-scoped indeterminate tool invocation can be reconciled".into(),
+                    ));
+                }
+                let record_id = format!("ter_{}", uuid::Uuid::now_v7());
+                let record = ToolEffectReconciliationRecord {
+                    id: Self::id("tool_effect_reconciliation", &record_id),
+                    record_id,
+                    owner_id: owner,
+                    run_id: run,
+                    call_id: call,
+                    disposition,
+                    reviewer,
+                    reason,
+                    evidence_json,
+                    created_at: Datetime::now(),
+                };
+                transaction.query("CREATE $id CONTENT $record RETURN AFTER;")
+                    .bind(("id", value(record.id.clone())))
+                    .bind(("record", value(record.clone())))
+                    .await
+                    .map_err(|error| SurrealError::Query(error.to_string()))?
+                    .check()
+                    .map_err(|error| SurrealError::Query(error.to_string()))?;
+                Ok(record)
+            })
+        }).await
+    }
+
+    /// Read append-only reconciliation decisions for one owner-scoped tool call.
+    pub async fn list_tool_effect_reconciliations_for_owner(
+        &self,
+        run_record_id: &str,
+        owner_id: &str,
+        call_id: &str,
+    ) -> SurrealResult<Vec<ToolEffectReconciliationRecord>> {
+        self.engine.query_with(
+            "SELECT * FROM tool_effect_reconciliation WHERE owner_id = $owner AND run_id = $run AND call_id = $call ORDER BY created_at ASC, record_id ASC;",
+            vec![
+                ("owner", value(owner_id.to_owned())),
+                ("run", value(Self::id("run", run_record_id))),
+                ("call", value(call_id.to_owned())),
+            ],
+        ).await
     }
 
     // ----------------------------------------------------------------- approvals

@@ -158,6 +158,74 @@ body {
   color: var(--muted);
 }
 
+.proactive-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.proactive-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  background: var(--bg);
+}
+
+.proactive-card h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.proactive-card p {
+  margin: 6px 0;
+}
+
+.proactive-meta,
+.proactive-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 10px 0;
+}
+
+.proactive-plan-approval {
+  flex-basis: 100%;
+  padding: 0.8rem;
+  border: 1px solid var(--line, #d7dce2);
+  border-radius: 0.6rem;
+  overflow-wrap: anywhere;
+}
+
+.proactive-meta {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.proactive-card details {
+  margin: 8px 0;
+}
+
+.proactive-card pre,
+.proactive-events pre {
+  max-width: 100%;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.proactive-events {
+  padding-left: 24px;
+}
+
+.proactive-events li {
+  margin: 10px 0;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
@@ -340,3 +408,19 @@ button.secondary:hover {
   background: var(--bg);
   font-weight: 600;
 }
+.proactive-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 0.6rem;
+  margin: 1rem 0;
+}
+.proactive-metrics > div {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border, #30343b);
+  border-radius: 0.65rem;
+  background: var(--surface, #17191e);
+}
+.proactive-metrics strong { font-size: 1.25rem; }
+.proactive-metrics span { color: var(--muted, #a2a7b0); font-size: 0.8rem; }

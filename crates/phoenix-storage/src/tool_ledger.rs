@@ -95,6 +95,20 @@ pub struct ToolInvocationRow {
     pub finished_at: Option<String>,
 }
 
+/// Append-only human review of an invocation whose external effect is uncertain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolEffectReconciliation {
+    pub id: String,
+    pub run_id: String,
+    pub call_id: String,
+    /// `applied`, `not_applied`, or `still_uncertain`.
+    pub disposition: String,
+    pub reviewer: String,
+    pub reason: String,
+    pub evidence: serde_json::Value,
+    pub created_at: String,
+}
+
 /// Canonical, order-independent serialization of tool arguments.
 ///
 /// `serde_json::Value` preserves insertion order when the `preserve_order` feature is enabled by
@@ -197,6 +211,20 @@ pub trait ToolLedgerRepository: Send + Sync {
         run_id: RunId,
     ) -> Result<usize>;
     async fn list_tool_invocations(&self, run_id: RunId) -> Result<Vec<ToolInvocationRow>>;
+    async fn reconcile_indeterminate_invocation(
+        &self,
+        run_id: RunId,
+        call_id: &str,
+        disposition: &str,
+        reviewer: &str,
+        reason: &str,
+        evidence: &serde_json::Value,
+    ) -> Result<ToolEffectReconciliation>;
+    async fn list_tool_effect_reconciliations(
+        &self,
+        run_id: RunId,
+        call_id: &str,
+    ) -> Result<Vec<ToolEffectReconciliation>>;
 }
 
 #[async_trait]
@@ -256,6 +284,30 @@ impl ToolLedgerRepository for Store {
 
     async fn list_tool_invocations(&self, run_id: RunId) -> Result<Vec<ToolInvocationRow>> {
         Store::list_tool_invocations(self, run_id).await
+    }
+
+    async fn reconcile_indeterminate_invocation(
+        &self,
+        _run_id: RunId,
+        _call_id: &str,
+        _disposition: &str,
+        _reviewer: &str,
+        _reason: &str,
+        _evidence: &serde_json::Value,
+    ) -> Result<ToolEffectReconciliation> {
+        Err(PhoenixError::Storage(
+            "tool-effect reconciliation requires the SurrealDB primary backend".into(),
+        ))
+    }
+
+    async fn list_tool_effect_reconciliations(
+        &self,
+        _run_id: RunId,
+        _call_id: &str,
+    ) -> Result<Vec<ToolEffectReconciliation>> {
+        Err(PhoenixError::Storage(
+            "tool-effect reconciliation requires the SurrealDB primary backend".into(),
+        ))
     }
 }
 

@@ -8,6 +8,7 @@ import { Memory } from "./pages/Memory";
 import { Jobs } from "./pages/Jobs";
 import { Tools } from "./pages/Tools";
 import { Learning } from "./pages/Learning";
+import { Proactive } from "./pages/Proactive";
 import { Login } from "./pages/Login";
 
 type Page =
@@ -18,7 +19,8 @@ type Page =
   | "memory"
   | "jobs"
   | "tools"
-  | "learning";
+  | "learning"
+  | "proactive";
 
 const PAGES: Array<{ id: Page; label: string }> = [
   { id: "sessions", label: "Sessions" },
@@ -29,6 +31,7 @@ const PAGES: Array<{ id: Page; label: string }> = [
   { id: "jobs", label: "Jobs" },
   { id: "tools", label: "Tools" },
   { id: "learning", label: "Learning" },
+  { id: "proactive", label: "Proactive" },
 ];
 
 export function App() {
@@ -88,6 +91,8 @@ export function App() {
         return <Tools />;
       case "learning":
         return <Learning />;
+      case "proactive":
+        return <Proactive />;
     }
   }, [page, threadId]);
 

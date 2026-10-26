@@ -86,6 +86,7 @@ pub mod notification_repository;
 pub mod operations_repository;
 pub mod peer_repository;
 pub mod project_repository;
+pub mod proactive_repository;
 pub mod repair_repository;
 pub mod routing_repository;
 pub mod run_repository;
@@ -118,7 +119,7 @@ pub use core::{
     ProjectHandoffRecord, ProjectJournalRecord, ProjectLockRecord, ProjectLockRequestRecord,
     ProjectPresenceRecord, ProjectRecord, ProjectTrajectoryRecord, RoutingDecisionRecord,
     RunEventRecord, RunRecord, SurrealCoreStore, SwarmRecord, TaskDependencyEdgeRecord,
-    TaskEventRecord, TaskRecord, TaskRouteRecord, ThreadRecord, ToolInvocationRecord,
+    TaskEventRecord, TaskRecord, TaskRouteRecord, ThreadRecord, ToolEffectReconciliationRecord, ToolInvocationRecord,
     UsageRecordRow, UsageTotalsRecord,
 };
 pub use cron_repository::SurrealCronRepository;
@@ -142,6 +143,7 @@ pub use notification_repository::SurrealNotificationRepository;
 pub use operations_repository::SurrealOperationsRepository;
 pub use peer_repository::SurrealPeerRepository;
 pub use project_repository::SurrealProjectRepository;
+pub use proactive_repository::SurrealProactiveCandidateRepository;
 pub use repair_repository::SurrealRepairRepository;
 pub use routing_repository::SurrealRoutingRepository;
 pub use run_repository::SurrealRunRepository;

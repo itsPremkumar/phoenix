@@ -163,6 +163,159 @@ export interface Job {
   last_status: string | null;
 }
 
+/** An evidence-backed candidate in the proactive agenda. */
+export interface ProactiveCandidate {
+  id: string;
+  dedup_key: string;
+  source: string;
+  source_event_id: string | null;
+  title: string;
+  summary: string;
+  evidence: unknown;
+  confidence: number;
+  urgency: number;
+  impact: number;
+  risk: number;
+  priority: number;
+  rationale: string;
+  status: "proposed" | "accepted" | "dismissed" | "snoozed" | "completed" | "expired";
+  goal_id: string | null;
+  promoted_goal_id: string | null;
+  decision_reason: string | null;
+  snoozed_until: string | null;
+  expires_at: string;
+  created_at: string;
+  updated_at: string;
+  last_seen_at: string;
+}
+
+/** One durable proactive-candidate lifecycle event. */
+export interface ProactiveCandidateEvent {
+  id: string;
+  candidate_id: string;
+  event_type: string;
+  from_status: string | null;
+  to_status: string | null;
+  details: unknown;
+  created_at: string;
+}
+
+/** Owner-visible durable receipt for an asynchronously processed signal. */
+export interface ProactiveSignalReceipt {
+  id: string;
+  source: string;
+  source_event_id: string;
+  status: "queued" | "leased" | "completed" | "dead";
+  attempts: number;
+  cycle_attempts: number;
+  retry_cycles: number;
+  available_at: string;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+  deduplicated: boolean;
+}
+
+export interface ProactiveSignalEvent {
+  id: string;
+  signal_id: string;
+  event_type: string;
+  details: unknown;
+  created_at: string;
+}
+
+export interface ProactiveNotificationPreferences {
+  owner_id: string;
+  enabled: boolean;
+  minimum_priority: number;
+  quiet_start: string | null;
+  quiet_end: string | null;
+  timezone: string;
+  updated_at: string;
+}
+
+export interface ProactiveNotificationReceipt {
+  id: string;
+  candidate_id: string;
+  state: string;
+  channel: string;
+  available_at: string;
+  delivered_at: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProactivePlanApproval {
+  id: string;
+  candidate_id: string;
+  goal_id: string;
+  plan_digest: string;
+  approved_at: string;
+}
+
+export interface ProactiveExecutionBudget {
+  max_input_tokens: number | null;
+  max_output_tokens: number | null;
+  max_total_tokens: number | null;
+  max_cost_micros: number | null;
+  max_steps: number | null;
+  max_tool_calls: number | null;
+  max_wall_clock_secs: number | null;
+}
+
+export interface ProactiveMetrics {
+  candidates_total: number;
+  candidates_proposed: number;
+  candidates_accepted: number;
+  candidates_dismissed: number;
+  candidates_snoozed: number;
+  candidates_completed: number;
+  candidates_expired: number;
+  signals_queued: number;
+  signals_dead: number;
+  notifications_delivered: number;
+  notifications_suppressed: number;
+  candidate_decisions: number;
+  feedback_total: number;
+  feedback_useful: number;
+  feedback_not_useful: number;
+  feedback_false_positive: number;
+  verified_successes: number;
+  acceptance_rate: number;
+  dismissal_rate: number;
+  completion_rate: number;
+}
+
+export interface ProactiveGoalEvent {
+  id: string;
+  goal_id: string;
+  sequence: number;
+  kind: string;
+  from_state: string | null;
+  to_state: string | null;
+  detail: unknown;
+  created_at: string;
+}
+
+export interface ProactiveOutcome {
+  id: string;
+  candidate_id: string;
+  kind: string;
+  source: string;
+  rating: number | null;
+  detail: unknown;
+  created_at: string;
+}
+
+export interface ProactivePlanApproval {
+  id: string;
+  candidate_id: string;
+  goal_id: string;
+  plan_digest: string;
+  approved_at: string;
+}
+
 /** An archived context window. */
 export interface ContextWindow {
   id: string;
