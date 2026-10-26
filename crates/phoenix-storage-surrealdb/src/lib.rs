@@ -75,6 +75,7 @@ pub mod estop_repository;
 pub mod evolution_repository;
 pub mod goal_contract_repository;
 pub mod goal_repository;
+pub mod graph_repository;
 pub mod group_graph_repository;
 pub mod identity;
 pub mod learning_repository;
@@ -128,6 +129,11 @@ pub use estop_repository::SurrealEstopRepository;
 pub use evolution_repository::SurrealEvolutionRepository;
 pub use goal_contract_repository::SurrealGoalContractRepository;
 pub use goal_repository::SurrealGoalRepository;
+pub use graph_repository::{
+    FusedGraphRow, GraphChunkRow, GraphClaimRow, GraphCommunityRow, GraphDocumentRow,
+    GraphEntityRow, GraphRelationRow, GraphScope, GraphStats, MentionHitRow,
+    SurrealGraphRepository,
+};
 pub use group_graph_repository::SurrealGroupGraphRepository;
 pub use identity::SurrealIdentityRepository;
 pub use learning_repository::SurrealLearningRepository;

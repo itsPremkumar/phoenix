@@ -59,6 +59,7 @@ members = [
     "crates/phoenix-harness",
     "crates/phoenix-turso-bench",
     "crates/phoenix-storage-surrealdb",
+    "crates/phoenix-graphrag",
     "crates/phoenix-letta",
     "crates/phoenix-vitals",
     "crates/phoenix-supervisor",
@@ -130,6 +131,7 @@ phoenix-api = { path = "crates/phoenix-api" }
 phoenix-harness = { path = "crates/phoenix-harness" }
 phoenix-turso-bench = { path = "crates/phoenix-turso-bench" }
 phoenix-storage-surrealdb = { path = "crates/phoenix-storage-surrealdb" }
+phoenix-graphrag = { path = "crates/phoenix-graphrag" }
 phoenix-letta = { path = "crates/phoenix-letta" }
 phoenix-vitals = { path = "crates/phoenix-vitals" }
 phoenix-supervisor = { path = "crates/phoenix-supervisor" }

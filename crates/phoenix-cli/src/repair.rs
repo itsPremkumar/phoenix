@@ -18,7 +18,7 @@ async fn repository(config: &Config) -> Result<Arc<dyn RepairRepository>> {
         }
         DatabaseEngine::Surreal => {
             let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)?;
+                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database).map_err(phoenix_core::PhoenixError::Config)?;
             let repositories =
                 phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
             Ok(repositories.repair)

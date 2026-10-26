@@ -117,6 +117,23 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(service) = letta.as_ref() {
         tracing::info!(root = %service.memory_root().display(), "the stateful-agent layer is on");
     }
+    // The graph engine is opt-in. On SurrealDB it reuses the primary engine's
+    // open handle; on SQLite it opens its own datastore next to the database
+    // file, so the graph still stores its data in SurrealDB per the storage rule.
+    let graph = if config.graph.enabled {
+        match build_graph_engine(&config, &repos).await {
+            Ok(engine) => {
+                tracing::info!("the graph engine is on");
+                Some(engine)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the graph engine could not be opened; it stays unavailable");
+                None
+            }
+        }
+    } else {
+        None
+    };
     tracing::info!(
         %address,
         database = %database.display(),
@@ -236,6 +253,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         automations: Some(automations),
         capture: capture_sink,
         letta,
+        graph,
         ..Default::default()
     };
     repos.configure_extras(&mut extras);
@@ -593,21 +611,21 @@ impl EngineRepos {
 
     fn memory(&self) -> Arc<dyn phoenix_storage::MemoryRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.memory.clone(),
         }
     }
 
     fn conversations(&self) -> Arc<dyn phoenix_storage::ConversationRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.conversations.clone(),
         }
     }
 
     fn cross_session(&self) -> Arc<dyn phoenix_storage::CrossSessionRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.cross_session.clone(),
         }
     }
@@ -622,63 +640,63 @@ impl EngineRepos {
 
     fn runs(&self) -> Arc<dyn phoenix_storage::RunRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.runs.clone(),
         }
     }
 
     fn bots(&self) -> Arc<dyn phoenix_storage::BotRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.bots.clone(),
         }
     }
 
     fn tasks(&self) -> Arc<dyn phoenix_storage::TaskRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.tasks.clone(),
         }
     }
 
     fn routing(&self) -> Arc<dyn phoenix_storage::RoutingRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.routing.clone(),
         }
     }
 
     fn goals(&self) -> Arc<dyn phoenix_storage::GoalRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.goals.clone(),
         }
     }
 
     fn tool_ledger(&self) -> Arc<dyn phoenix_storage::ToolLedgerRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.tool_ledger.clone(),
         }
     }
 
     fn usage(&self) -> Arc<dyn phoenix_storage::UsageRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.usage.clone(),
         }
     }
 
     fn audit(&self) -> Arc<dyn phoenix_storage::AuditReadRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.audit.clone(),
         }
     }
 
     fn automations(&self) -> Arc<dyn phoenix_storage::AutomationRepository> {
         match self {
-            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.automations.clone(),
         }
     }
@@ -713,24 +731,24 @@ impl EngineRepos {
             Self::Sqlite(store) => {
                 // The seams the compatibility path has no separate repository for
                 // keep falling back to the router's embedded store.
-                extras.agent_message_repository = Some(Arc::new(store.clone()));
-                extras.bot_config_repository = Some(Arc::new(store.clone()));
-                extras.managed_subagent_repository = Some(Arc::new(store.clone()));
-                extras.approval_repository = Some(Arc::new(store.clone()));
-                extras.scheduled_job_repository = Some(Arc::new(store.clone()));
-                extras.notification_repository = Some(Arc::new(store.clone()));
-                extras.operations_repository = Some(Arc::new(store.clone()));
-                extras.repair_repository = Some(Arc::new(store.clone()));
-                extras.estop_repository = Some(Arc::new(store.clone()));
-                extras.mod_repository = Some(Arc::new(store.clone()));
-                extras.skill_repository = Some(Arc::new(store.clone()));
-                extras.assistant_repository = Some(Arc::new(store.clone()));
-                extras.evolution_repository = Some(Arc::new(store.clone()));
-                extras.capability_repository = Some(Arc::new(store.clone()));
-                extras.learning_repository = Some(Arc::new(store.clone()));
-                extras.workflow_repository = Some(Arc::new(store.clone()));
-                extras.group_graph_repository = Some(Arc::new(store.clone()));
-                extras.health_repository = Some(Arc::new(store.clone()));
+                extras.agent_message_repository = Some(store.clone());
+                extras.bot_config_repository = Some(store.clone());
+                extras.managed_subagent_repository = Some(store.clone());
+                extras.approval_repository = Some(store.clone());
+                extras.scheduled_job_repository = Some(store.clone());
+                extras.notification_repository = Some(store.clone());
+                extras.operations_repository = Some(store.clone());
+                extras.repair_repository = Some(store.clone());
+                extras.estop_repository = Some(store.clone());
+                extras.mod_repository = Some(store.clone());
+                extras.skill_repository = Some(store.clone());
+                extras.assistant_repository = Some(store.clone());
+                extras.evolution_repository = Some(store.clone());
+                extras.capability_repository = Some(store.clone());
+                extras.learning_repository = Some(store.clone());
+                extras.workflow_repository = Some(store.clone());
+                extras.group_graph_repository = Some(store.clone());
+                extras.health_repository = Some(store.clone());
             }
             Self::Surreal(repos) => {
                 extras.conversation_repository = Some(repos.conversations.clone());
@@ -761,6 +779,44 @@ impl EngineRepos {
                 extras.health_repository = Some(repos.health.clone());
                 extras.scorecard_repository = Some(repos.scorecards.clone());
             }
+        }
+    }
+}
+
+/// Build the graph engine for the selected database engine.
+///
+/// On SurrealDB the engine reuses the primary datastore's open handle —
+/// SurrealKV locks its directory to one process, and a second open would
+/// fail. On SQLite it opens its own SurrealDB datastore next to the database
+/// file, because the storage rule keeps the graph in SurrealDB regardless of
+/// what serves the rest of the application.
+async fn build_graph_engine(
+    config: &Config,
+    repos: &EngineRepos,
+) -> Result<phoenix_graphrag::GraphEngine, String> {
+    match repos {
+        EngineRepos::Surreal(repositories) => phoenix_graphrag::GraphEngine::offline(
+            phoenix_storage_surrealdb::SurrealGraphRepository::from_engine(
+                repositories.engine.clone(),
+            ),
+        )
+        .map_err(|error| error.to_string()),
+        EngineRepos::Sqlite(_) => {
+            let path = config.graph.path.clone().unwrap_or_else(|| {
+                std::path::PathBuf::from(&config.database.url)
+                    .with_extension("graph.surrealdb")
+                    .display()
+                    .to_string()
+            });
+            let surreal = phoenix_storage_surrealdb::SurrealConfig {
+                endpoint: phoenix_storage_surrealdb::SurrealEndpoint::Local {
+                    path: std::path::PathBuf::from(path),
+                },
+                ..phoenix_storage_surrealdb::SurrealConfig::default()
+            };
+            phoenix_graphrag::GraphEngine::open(&surreal)
+                .await
+                .map_err(|error| error.to_string())
         }
     }
 }

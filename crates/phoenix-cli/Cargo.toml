@@ -54,6 +54,7 @@ crossterm = "0.28"
 phoenix-security.workspace = true
 phoenix-storage.workspace = true
 phoenix-storage-surrealdb.workspace = true
+phoenix-graphrag.workspace = true
 phoenix-supervisor.workspace = true
 phoenix-tools.workspace = true
 phoenix-trust.workspace = true

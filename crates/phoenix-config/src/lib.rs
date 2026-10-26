@@ -104,6 +104,14 @@ pub struct Config {
     /// not get them.
     #[serde(default)]
     pub letta: LettaConfig,
+    /// The graph-engineering settings: the knowledge graph, its communities and
+    /// the GraphRAG retrieval modes.
+    ///
+    /// The engine is off unless it is turned on, for the same reason as the
+    /// stateful-agent layer. On a SurrealDB installation it reuses the primary
+    /// engine; on SQLite it opens its own SurrealDB datastore.
+    #[serde(default)]
+    pub graph: GraphConfig,
     #[serde(default)]
     pub security: SecurityConfig,
     /// The permission posture sessions run under.
@@ -4808,6 +4816,34 @@ impl Default for AgentConfig {
 /// than a memory it merely has: named blocks it can rewrite, a filesystem of
 /// memories with a history, subagents with their own identity, and a background
 /// pass that turns a conversation into a lesson.
+/// The graph-engineering settings.
+///
+/// The engine stores the knowledge graph in SurrealDB: documents, chunks,
+/// entities, bi-temporal relations, claims and Leiden communities. On a
+/// SurrealDB installation it reuses the primary engine; otherwise it opens its
+/// own datastore, so an installation that did not turn it on does not get one.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GraphConfig {
+    /// Whether the engine runs at all.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The SurrealDB datastore directory for the graph when the primary engine
+    /// is SQLite. When this is `None`, a `*.graph.surrealdb` path next to the
+    /// database file is used.
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+impl Default for GraphConfig {
+    fn default() -> Self {
+        GraphConfig {
+            enabled: false,
+            path: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LettaConfig {

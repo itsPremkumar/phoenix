@@ -161,6 +161,11 @@ pub struct AppState {
     /// repository. An installation that did not turn it on does not get one, and
     /// the routes that need it answer "unavailable" rather than pretending.
     pub(crate) letta: Option<phoenix_letta::LettaService>,
+    /// The graph-engineering engine, when it is enabled.
+    ///
+    /// Optional for the same reason: an installation that did not turn it on
+    /// does not get one, and `/api/graph/*` answers `501` rather than pretending.
+    pub(crate) graph: Option<phoenix_graphrag::GraphEngine>,
 }
 
 impl AppState {
@@ -471,6 +476,7 @@ pub fn router_with_automations(
             automations: Some(automations),
             capture: None,
             letta: None,
+            graph: None,
             memory_repository: None,
             conversation_repository: None,
             cross_session_repository: None,
@@ -522,6 +528,8 @@ pub struct Extras {
     pub capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
     /// The stateful-agent layer, when it is enabled.
     pub letta: Option<phoenix_letta::LettaService>,
+    /// The graph-engineering engine, when it is enabled.
+    pub graph: Option<phoenix_graphrag::GraphEngine>,
     /// Optional memory repository shared by API routes and the agent runtime.
     pub memory_repository: Option<std::sync::Arc<dyn phoenix_storage::MemoryRepository>>,
     /// Optional backend for threads and transcripts, shared with the agent runtime.
@@ -833,6 +841,7 @@ pub fn router_with_extras(
         .merge(routes::harness::router())
         .merge(routes::learning::router())
         .merge(routes::letta::router())
+        .merge(routes::graph::router())
         .merge(workforce::router())
         .layer(middleware::from_fn(
             move |headers: HeaderMap, request, next: Next| {
@@ -983,6 +992,7 @@ pub fn router_with_extras(
             }),
             capture: extras.capture,
             letta: extras.letta,
+            graph: extras.graph,
         });
     app
 }

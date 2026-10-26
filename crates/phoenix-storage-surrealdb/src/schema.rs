@@ -99,6 +99,39 @@ pub const LEARNING_DECISION_TABLE: &str = "learning_decision";
 /// Legacy key/value beliefs exposed by the learning endpoints.
 pub const LEARNING_BELIEF_TABLE: &str = "learning_belief";
 
+// ---------------------------------------------------------- the graph engine
+//
+// The Phoenix Graph Engine (see `GRAPH_ENGINEERING.md`) stores every stage of
+// graph engineering here: documents, text-unit chunks, entities, bi-temporal
+// relations, claims, communities and retrieval traces. Vectors live apart
+// from their records, in the derived `graph_*_vec` tables, per the schema's
+// standing rule.
+
+/// An ingested source document.
+pub const GRAPH_DOCUMENT_TABLE: &str = "graph_document";
+/// A text unit — the atomic chunk an extraction reads.
+pub const GRAPH_CHUNK_TABLE: &str = "graph_chunk";
+/// The derived vector table over chunk text.
+pub const GRAPH_CHUNK_VECTOR_TABLE: &str = "graph_chunk_vec";
+/// A knowledge-graph entity (node).
+pub const GRAPH_ENTITY_TABLE: &str = "graph_entity";
+/// The derived vector table over entity name + description.
+pub const GRAPH_ENTITY_VECTOR_TABLE: &str = "graph_entity_vec";
+/// A knowledge-graph relation (edge), a SurrealDB relation table.
+pub const GRAPH_RELATION_TABLE: &str = "graph_rel";
+/// The derived vector table over relation facts.
+pub const GRAPH_RELATION_VECTOR_TABLE: &str = "graph_rel_vec";
+/// A claim (GraphRAG covariate) attached to the graph.
+pub const GRAPH_CLAIM_TABLE: &str = "graph_claim";
+/// Episode provenance: which chunk mentions which entity.
+pub const GRAPH_MENTION_TABLE: &str = "graph_mentions";
+/// A Leiden community at one level of the hierarchy.
+pub const GRAPH_COMMUNITY_TABLE: &str = "graph_community";
+/// Community membership, a SurrealDB relation table.
+pub const GRAPH_MEMBER_TABLE: &str = "graph_member";
+/// The retrieval audit trail.
+pub const GRAPH_TRACE_TABLE: &str = "graph_query_trace";
+
 /// The analyzer used by the memory and session full-text indexes.
 ///
 /// `blank` and `class` tokenize on whitespace and on word classes, and `lowercase` and
@@ -2625,6 +2658,250 @@ pub const PROJECT_DOMAIN_SCHEMA: &[&str] = &[r#"
     DEFINE INDEX IF NOT EXISTS phoenix_project_trajectory_scope ON TABLE phoenix_project_trajectory COLUMNS owner_id, project_id, record_id UNIQUE;
 "#];
 
+/// The Phoenix Graph Engine schema.
+///
+/// Design notes, in the order the statements appear:
+///
+/// * Every table carries `owner_id` and `workspace`, and every access path
+///   indexes them, so one datastore can host several isolated graphs.
+/// * `graph_rel` is a native relation `graph_entity -> graph_entity` with
+///   bi-temporal fields: `valid_at`/`invalid_at` describe when the fact was
+///   true in the world, `expired_at`/`created_at` describe when Phoenix
+///   learned and invalidated it. Contradictions expire edges; they never
+///   delete them.
+/// * `graph_mentions` is the episode-provenance edge from a chunk to the
+///   entities extracted from it, so source tracking is a traversal.
+/// * The vector tables mirror the record tables and carry the HNSW indexes,
+///   so an embedding model can be replaced by rebuilding only those tables.
+pub const GRAPH_SCHEMA: &[&str] = &[
+    // The documents the graph was built from.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_document SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS document_id ON TABLE graph_document TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_document TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_document TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS title ON TABLE graph_document TYPE string;
+    DEFINE FIELD IF NOT EXISTS source_kind ON TABLE graph_document TYPE string DEFAULT 'text';
+    DEFINE FIELD IF NOT EXISTS source_ref ON TABLE graph_document TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS content_hash ON TABLE graph_document TYPE string;
+    DEFINE FIELD IF NOT EXISTS chunk_count ON TABLE graph_document TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS entity_count ON TABLE graph_document TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS relation_count ON TABLE graph_document TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE graph_document TYPE string DEFAULT 'indexed';
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE graph_document TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE graph_document TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS graph_document_scope ON TABLE graph_document FIELDS owner_id, workspace, document_id UNIQUE;
+    "#,
+    // The text units.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_chunk SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS chunk_id ON TABLE graph_chunk TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_chunk TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_chunk TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS document_id ON TABLE graph_chunk TYPE string;
+    DEFINE FIELD IF NOT EXISTS ordinal ON TABLE graph_chunk TYPE int;
+    DEFINE FIELD IF NOT EXISTS text ON TABLE graph_chunk TYPE string;
+    DEFINE FIELD IF NOT EXISTS token_estimate ON TABLE graph_chunk TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS content_hash ON TABLE graph_chunk TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE graph_chunk TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS graph_chunk_scope ON TABLE graph_chunk FIELDS owner_id, workspace, chunk_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS graph_chunk_document ON TABLE graph_chunk FIELDS document_id, ordinal;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_chunk_fts
+        ON TABLE graph_chunk
+        FIELDS text
+        FULLTEXT ANALYZER phoenix_prose
+        BM25;
+    "#,
+    // The derived chunk vectors.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_chunk_vec SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS chunk_id ON TABLE graph_chunk_vec TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_chunk_vec TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_chunk_vec TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS embedding ON TABLE graph_chunk_vec TYPE array<float>;
+    DEFINE FIELD IF NOT EXISTS embedding_model ON TABLE graph_chunk_vec TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE graph_chunk_vec TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_chunk_vec_hnsw
+        ON TABLE graph_chunk_vec
+        FIELDS embedding
+        HNSW DIMENSION 384 DIST COSINE;
+    "#,
+    // The entities.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_entity SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS entity_id ON TABLE graph_entity TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_entity TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_entity TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS name ON TABLE graph_entity TYPE string;
+    DEFINE FIELD IF NOT EXISTS normalized_name ON TABLE graph_entity TYPE string;
+    DEFINE FIELD IF NOT EXISTS entity_type ON TABLE graph_entity TYPE string DEFAULT 'unknown';
+    DEFINE FIELD IF NOT EXISTS description ON TABLE graph_entity TYPE string DEFAULT '';
+    DEFINE FIELD IF NOT EXISTS source_chunk_ids ON TABLE graph_entity TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS source_count ON TABLE graph_entity TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS degree ON TABLE graph_entity TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS pagerank ON TABLE graph_entity TYPE float DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS community_id ON TABLE graph_entity TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS valid_from ON TABLE graph_entity TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS valid_to ON TABLE graph_entity TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE graph_entity TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE graph_entity TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS search_text ON TABLE graph_entity TYPE string
+        VALUE string::concat(name, ' ', entity_type, ' ', description);
+    DEFINE INDEX IF NOT EXISTS graph_entity_scope ON TABLE graph_entity FIELDS owner_id, workspace, entity_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS graph_entity_name ON TABLE graph_entity FIELDS owner_id, workspace, normalized_name UNIQUE;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_entity_fts
+        ON TABLE graph_entity
+        FIELDS search_text
+        FULLTEXT ANALYZER phoenix_prose
+        BM25;
+    "#,
+    // The derived entity vectors.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_entity_vec SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS entity_id ON TABLE graph_entity_vec TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_entity_vec TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_entity_vec TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS embedding ON TABLE graph_entity_vec TYPE array<float>;
+    DEFINE FIELD IF NOT EXISTS embedding_model ON TABLE graph_entity_vec TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE graph_entity_vec TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_entity_vec_hnsw
+        ON TABLE graph_entity_vec
+        FIELDS embedding
+        HNSW DIMENSION 384 DIST COSINE;
+    "#,
+    // The relations. `graph_rel` is a native relation with typed endpoints and
+    // bi-temporal validity; contradiction resolution expires, never deletes.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_rel TYPE RELATION IN graph_entity OUT graph_entity;
+    DEFINE FIELD IF NOT EXISTS relation_id ON TABLE graph_rel TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_rel TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_rel TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS predicate ON TABLE graph_rel TYPE string DEFAULT 'related';
+    DEFINE FIELD IF NOT EXISTS fact ON TABLE graph_rel TYPE string;
+    DEFINE FIELD IF NOT EXISTS weight ON TABLE graph_rel TYPE float DEFAULT 1;
+    DEFINE FIELD IF NOT EXISTS confidence ON TABLE graph_rel TYPE float DEFAULT 0.5;
+    DEFINE FIELD IF NOT EXISTS polarity ON TABLE graph_rel TYPE string DEFAULT 'positive';
+    DEFINE FIELD IF NOT EXISTS source_chunk_ids ON TABLE graph_rel TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS source_count ON TABLE graph_rel TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS valid_at ON TABLE graph_rel TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS invalid_at ON TABLE graph_rel TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS expired_at ON TABLE graph_rel TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE graph_rel TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE graph_rel TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_rel_scope ON TABLE graph_rel FIELDS owner_id, workspace, relation_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS graph_rel_out ON TABLE graph_rel FIELDS out;
+    DEFINE INDEX IF NOT EXISTS graph_rel_in ON TABLE graph_rel FIELDS in;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_rel_fts
+        ON TABLE graph_rel
+        FIELDS fact
+        FULLTEXT ANALYZER phoenix_prose
+        BM25;
+    "#,
+    // The derived relation vectors.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_rel_vec SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS relation_id ON TABLE graph_rel_vec TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_rel_vec TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_rel_vec TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS embedding ON TABLE graph_rel_vec TYPE array<float>;
+    DEFINE FIELD IF NOT EXISTS embedding_model ON TABLE graph_rel_vec TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE graph_rel_vec TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_rel_vec_hnsw
+        ON TABLE graph_rel_vec
+        FIELDS embedding
+        HNSW DIMENSION 384 DIST COSINE;
+    "#,
+    // The claims (GraphRAG covariates).
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_claim SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS claim_id ON TABLE graph_claim TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_claim TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_claim TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS subject_id ON TABLE graph_claim TYPE string;
+    DEFINE FIELD IF NOT EXISTS predicate ON TABLE graph_claim TYPE string;
+    DEFINE FIELD IF NOT EXISTS object_id ON TABLE graph_claim TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS claim_text ON TABLE graph_claim TYPE string;
+    DEFINE FIELD IF NOT EXISTS claim_type ON TABLE graph_claim TYPE string DEFAULT 'fact';
+    DEFINE FIELD IF NOT EXISTS status ON TABLE graph_claim TYPE string DEFAULT 'open';
+    DEFINE FIELD IF NOT EXISTS source_chunk_id ON TABLE graph_claim TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE graph_claim TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS graph_claim_scope ON TABLE graph_claim FIELDS owner_id, workspace, claim_id UNIQUE;
+    "#,
+    // Episode provenance: chunk -> entity mentions.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_mentions TYPE RELATION IN graph_chunk OUT graph_entity;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_mentions TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_mentions TYPE string DEFAULT 'default';
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_mentions_out ON TABLE graph_mentions FIELDS out;
+    "#,
+    // The communities.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_community SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS community_id ON TABLE graph_community TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_community TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_community TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS level ON TABLE graph_community TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS parent_id ON TABLE graph_community TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS title ON TABLE graph_community TYPE string;
+    DEFINE FIELD IF NOT EXISTS summary ON TABLE graph_community TYPE string DEFAULT '';
+    DEFINE FIELD IF NOT EXISTS report ON TABLE graph_community TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS rank ON TABLE graph_community TYPE float DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS node_count ON TABLE graph_community TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS edge_count ON TABLE graph_community TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS member_ids ON TABLE graph_community TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE graph_community TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE graph_community TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS search_text ON TABLE graph_community TYPE string
+        VALUE string::concat(title, ' ', summary);
+    DEFINE INDEX IF NOT EXISTS graph_community_scope ON TABLE graph_community FIELDS owner_id, workspace, community_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS graph_community_level ON TABLE graph_community FIELDS owner_id, workspace, level;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS graph_community_fts
+        ON TABLE graph_community
+        FIELDS search_text
+        FULLTEXT ANALYZER phoenix_prose
+        BM25;
+    "#,
+    // Community membership.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_member TYPE RELATION IN graph_community OUT graph_entity;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_member TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_member TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS level ON TABLE graph_member TYPE int DEFAULT 0;
+    "#,
+    // The retrieval audit trail.
+    r#"
+    DEFINE TABLE IF NOT EXISTS graph_query_trace SCHEMAFULL
+        CHANGEFEED 3d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS trace_id ON TABLE graph_query_trace TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE graph_query_trace TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE graph_query_trace TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS mode ON TABLE graph_query_trace TYPE string;
+    DEFINE FIELD IF NOT EXISTS query ON TABLE graph_query_trace TYPE string;
+    DEFINE FIELD IF NOT EXISTS duration_ms ON TABLE graph_query_trace TYPE int;
+    DEFINE FIELD IF NOT EXISTS candidates ON TABLE graph_query_trace TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE graph_query_trace TYPE datetime;
+    "#,
+];
+
 pub fn all_statements() -> Vec<&'static str> {
     let mut out = Vec::new();
     out.extend_from_slice(SCHEMA);
@@ -2638,6 +2915,7 @@ pub fn all_statements() -> Vec<&'static str> {
     out.extend_from_slice(LEARNING_SCHEMA);
     out.extend_from_slice(GROUP_GRAPH_SCHEMA);
     out.extend_from_slice(PROJECT_DOMAIN_SCHEMA);
+    out.extend_from_slice(GRAPH_SCHEMA);
     out.extend_from_slice(EVENT_SCHEMA);
     out
 }
