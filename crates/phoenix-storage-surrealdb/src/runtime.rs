@@ -19,7 +19,7 @@ use phoenix_storage::{
     EstopRepository, EvolutionRepository, GoalContractRepository, GoalRepository,
     GroupGraphRepository, IdentityRepository, LearningRepository, ManagedSubagentRepository, MemoryRepository, ModRepository,
     NotificationRepository, OperationsRepository, OwnershipRepository, PeerRepository,
-    ProjectRepository, RepairRepository, RoutingRepository, RunRepository, ScheduledJobRepository,
+    ProjectRepository, ProactiveCandidateRepository, RepairRepository, RoutingRepository, RunRepository, ScheduledJobRepository,
     ScorecardRepository, SessionSearchRepository, SkillRepository, StorageHealthRepository,
     TaskRepository, ToolLedgerRepository, UsageRepository, WorkflowRepository,
 };
@@ -34,6 +34,7 @@ use crate::{
     SurrealGroupGraphRepository, SurrealIdentityRepository, SurrealLearningRepository,
     SurrealMemoryStore, SurrealManagedSubagentRepository, SurrealModRepository, SurrealNotificationRepository,
     SurrealOperationsRepository, SurrealPeerRepository, SurrealProjectRepository,
+    SurrealProactiveCandidateRepository,
     SurrealRepairRepository, SurrealResult, SurrealRoutingRepository, SurrealRunRepository,
     SurrealScheduledJobRepository, SurrealScorecardRepository, SurrealSessionSearchRepository,
     SurrealSkillRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
@@ -115,6 +116,8 @@ pub struct SurrealRepositories {
     pub peers: Arc<dyn PeerRepository>,
     /// Owner-scoped project CRUD persistence.
     pub projects: Arc<dyn ProjectRepository>,
+    /// Owner-scoped proactive candidate agenda.
+    pub proactive_candidates: Arc<dyn ProactiveCandidateRepository>,
     /// Ordered mod policy rules, the durable hold queue, and its audit ledger.
     pub mods: Arc<dyn ModRepository>,
     /// Installed skill metadata and its curation, version, usage and graph records.
@@ -228,6 +231,7 @@ impl SurrealRepositories {
                 engine.clone(),
                 owner_id.clone(),
             )),
+            proactive_candidates: Arc::new(SurrealProactiveCandidateRepository::new(engine.clone())),
             mods: Arc::new(SurrealModRepository::new(engine.clone())),
             skills: Arc::new(SurrealSkillRepository::new(engine.clone())),
             evolution: SurrealEvolutionRepository::new(engine.clone()).scoped_to(&owner_id),
@@ -348,6 +352,7 @@ impl SurrealRepositories {
                 self.engine.clone(),
                 owner_id.clone(),
             )),
+            proactive_candidates: Arc::new(SurrealProactiveCandidateRepository::new(self.engine.clone())),
             mods: self.mods.clone(),
             skills: self.skills.clone(),
             evolution: self.evolution.scoped_to(&owner_id),

@@ -37,9 +37,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // the compatibility store serves every seam itself.
     let repos = match config.database.engine {
         DatabaseEngine::Surreal => {
-            let surreal = phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(
-                &config.database,
-            )?;
+            let surreal =
+                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)?;
             let repositories =
                 phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
             EngineRepos::Surreal(Arc::new(repositories))
@@ -127,6 +126,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     spawn_skill_curator(&config, cancellation.clone());
     spawn_memory_maintenance(&config, &memory_repository, cancellation.clone());
     spawn_memory_sentinel(&config, &memory_repository, cancellation.clone());
+    if let Some(repository) = repos.proactive_candidate_repository() {
+        spawn_proactive_signal_worker(repository, cancellation.clone());
+    }
     tracing::info!("startup checkpoint 1: background workers spawned");
     // The scheduler and the HTTP API share one automation service, so a job the API runs is
     // recorded exactly like a job the scheduler runs.
@@ -210,9 +212,41 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             Some(service) => agent.with_letta(service),
             None => agent,
         };
+        let verification_root = config
+            .security
+            .workspace_roots
+            .first()
+            .cloned()
+            .unwrap_or(std::env::current_dir()?);
+        let verification_recipes = config
+            .orchestrator
+            .verification_recipes
+            .iter()
+            .map(|recipe| phoenix_orchestrator::acceptance::CommandRecipe {
+                criterion: recipe.criterion.clone(),
+                program: recipe.program.clone(),
+                args: recipe.args.clone(),
+                cwd: recipe.cwd.clone(),
+                timeout_ms: recipe.timeout_ms,
+                expected_exit_code: recipe.expected_exit_code,
+            })
+            .collect();
+        let evidence_collector: Arc<dyn phoenix_orchestrator::acceptance::TaskEvidenceCollector> =
+            if verification_recipes.is_empty() {
+                Arc::new(phoenix_orchestrator::acceptance::NoEvidenceCollector)
+            } else {
+                Arc::new(phoenix_orchestrator::acceptance::CommandRecipeCollector::new(
+                    verification_root,
+                    verification_recipes,
+                )?)
+            };
         let verifier = phoenix_orchestrator::acceptance::AcceptanceTaskVerifier::new(
-            Arc::new(phoenix_orchestrator::acceptance::NoEvidenceCollector),
-            "phoenix.no_evidence_configured",
+            evidence_collector,
+            if config.orchestrator.verification_recipes.is_empty() {
+                "phoenix.no_evidence_configured"
+            } else {
+                "phoenix.configured_command_recipes"
+            },
         )?;
         let executor = Arc::new(
             phoenix_orchestrator::AgentTaskExecutor::new(agent, Arc::new(verifier), store.clone())
@@ -487,6 +521,37 @@ fn spawn_memory_maintenance(
     });
 }
 
+fn spawn_proactive_signal_worker(
+    repository: Arc<dyn phoenix_storage::ProactiveCandidateRepository>,
+    shutdown: tokio_util::sync::CancellationToken,
+) {
+    spawn_supervised("proactive-signal-inbox", shutdown.clone(), move || {
+        let repository = repository.clone();
+        let shutdown = shutdown.clone();
+        Box::pin(async move {
+            let mut ticker = tokio::time::interval(Duration::from_secs(2));
+            ticker.tick().await;
+            loop {
+                tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    _ = ticker.tick() => {
+                        match repository.reconcile_candidates().await {
+                            Ok(report) if report.expired > 0 || report.unsnoozed > 0 => tracing::info!(expired=report.expired, unsnoozed=report.unsnoozed, "reconciled proactive candidates"),
+                            Ok(_) => {},
+                            Err(error) => tracing::warn!(%error, "proactive candidate reconciliation failed"),
+                        }
+                        match repository.process_pending_signals(20).await {
+                            Ok(0) => {},
+                            Ok(count) => tracing::info!(count, "processed proactive signals"),
+                            Err(error) => tracing::warn!(%error, "proactive signal inbox pass failed"),
+                        }
+                    }
+                }
+            }
+        })
+    });
+}
+
 /// Spawn the memory sentinel.
 ///
 /// The sentinel is the memory subsystem repairing itself: it rebuilds the
@@ -601,6 +666,15 @@ impl EngineRepos {
         match self {
             Self::Sqlite(_) => "sqlite",
             Self::Surreal(_) => "surreal",
+        }
+    }
+
+    fn proactive_candidate_repository(
+        &self,
+    ) -> Option<Arc<dyn phoenix_storage::ProactiveCandidateRepository>> {
+        match self {
+            Self::Sqlite(_) => None,
+            Self::Surreal(repos) => Some(repos.proactive_candidates.clone()),
         }
     }
 
@@ -770,6 +844,7 @@ impl EngineRepos {
                 extras.workflow_repository = Some(repos.workflows.clone());
                 extras.group_graph_repository = Some(repos.group_graph.clone());
                 extras.project_repository = Some(repos.projects.clone());
+                extras.proactive_candidate_repository = self.proactive_candidate_repository();
                 extras.peer_repository = Some(repos.peers.clone());
                 extras.health_repository = Some(repos.health.clone());
                 extras.scorecard_repository = Some(repos.scorecards.clone());

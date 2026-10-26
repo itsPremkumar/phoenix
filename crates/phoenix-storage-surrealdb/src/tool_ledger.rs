@@ -2,11 +2,13 @@
 
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, RunId};
-use phoenix_storage::{ToolInvocationRow, ToolInvocationStatus, ToolLedgerRepository};
+use phoenix_storage::{
+    ToolEffectReconciliation, ToolInvocationRow, ToolInvocationStatus, ToolLedgerRepository,
+};
 use std::sync::Arc;
 use surrealdb::types::RecordIdKey;
 
-use crate::{SurrealCoreStore, ToolInvocationRecord};
+use crate::{SurrealCoreStore, ToolEffectReconciliationRecord, ToolInvocationRecord};
 
 #[derive(Clone)]
 pub struct SurrealToolLedgerRepository {
@@ -48,6 +50,22 @@ impl SurrealToolLedgerRepository {
             started_at: invocation.started_at.to_string(),
             finished_at: invocation.finished_at.map(|time| time.to_string()),
         }
+    }
+
+    fn reconciliation_row(
+        record: ToolEffectReconciliationRecord,
+    ) -> Result<ToolEffectReconciliation> {
+        Ok(ToolEffectReconciliation {
+            id: record.record_id,
+            run_id: Self::key(&record.run_id.key),
+            call_id: record.call_id,
+            disposition: record.disposition,
+            reviewer: record.reviewer,
+            reason: record.reason,
+            evidence: serde_json::from_str(&record.evidence_json)
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+            created_at: record.created_at.to_string(),
+        })
     }
 }
 
@@ -162,5 +180,47 @@ impl ToolLedgerRepository for SurrealToolLedgerRepository {
             .await
             .map(|rows| rows.into_iter().map(Self::invocation_row).collect())
             .map_err(Self::storage_error)
+    }
+
+    async fn reconcile_indeterminate_invocation(
+        &self,
+        run_id: RunId,
+        call_id: &str,
+        disposition: &str,
+        reviewer: &str,
+        reason: &str,
+        evidence: &serde_json::Value,
+    ) -> Result<ToolEffectReconciliation> {
+        self.core
+            .reconcile_indeterminate_tool_invocation_for_owner(
+                &run_id.to_string(),
+                &self.owner_id,
+                call_id,
+                disposition,
+                reviewer,
+                reason,
+                evidence,
+            )
+            .await
+            .map(Self::reconciliation_row)
+            .map_err(Self::storage_error)?
+    }
+
+    async fn list_tool_effect_reconciliations(
+        &self,
+        run_id: RunId,
+        call_id: &str,
+    ) -> Result<Vec<ToolEffectReconciliation>> {
+        self.core
+            .list_tool_effect_reconciliations_for_owner(
+                &run_id.to_string(),
+                &self.owner_id,
+                call_id,
+            )
+            .await
+            .map_err(Self::storage_error)?
+            .into_iter()
+            .map(Self::reconciliation_row)
+            .collect()
     }
 }

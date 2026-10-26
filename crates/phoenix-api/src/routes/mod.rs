@@ -50,6 +50,7 @@ pub mod operator;
 pub mod peers;
 pub mod project_instructions;
 pub mod projects;
+pub mod proactive;
 pub mod quality;
 pub mod recipes;
 pub mod repair;

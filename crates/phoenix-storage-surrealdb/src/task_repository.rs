@@ -14,6 +14,16 @@ use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 use crate::{SurrealCoreStore, TaskRecord};
 
 #[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
+struct TaskRunReference {
+    run_id: RecordId,
+}
+
+#[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
+struct ToolMessageCount {
+    total: i64,
+}
+
+#[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
 struct DependencyTaskMeta {
     record_id: String,
     goal_id: Option<RecordId>,
@@ -359,6 +369,136 @@ impl TaskRepository for SurrealTaskRepository {
             });
         }
         Ok(None)
+    }
+
+    async fn task_goal_budget(
+        &self,
+        task_id: TaskId,
+    ) -> Result<Option<phoenix_storage::TaskGoalBudgetState>> {
+        let Some(task) = self
+            .core
+            .get_task_for_owner(&task_id.to_string(), &self.owner_id)
+            .await
+            .map_err(Self::error)?
+        else {
+            return Err(PhoenixError::NotFound {
+                entity: "task",
+                id: task_id.to_string(),
+            });
+        };
+        let Some(goal_id) = task.goal_id.clone() else {
+            return Ok(None);
+        };
+        let Some(goal) = self
+            .core
+            .get_goal_for_owner(&Self::key(&goal_id), &self.owner_id)
+            .await
+            .map_err(Self::error)?
+        else {
+            return Err(PhoenixError::NotFound {
+                entity: "goal",
+                id: Self::key(&goal_id),
+            });
+        };
+        let Some(budget) = goal
+            .budget
+            .as_deref()
+            .map(serde_json::from_str::<phoenix_core::Budget>)
+            .transpose()
+            .map_err(|error| {
+                PhoenixError::Storage(format!("goal execution budget is invalid: {error}"))
+            })?
+        else {
+            return Ok(None);
+        };
+        if budget.is_unlimited() {
+            return Ok(None);
+        }
+
+        let tasks = self
+            .core
+            .list_tasks_for_goal_owner(&Self::key(&goal_id), &self.owner_id)
+            .await
+            .map_err(Self::error)?;
+        let mut snapshot = phoenix_core::BudgetSnapshot {
+            input_tokens: 0,
+            output_tokens: 0,
+            cost_micros: 0,
+            steps: 0,
+            tool_calls: 0,
+            elapsed_ms: 0,
+        };
+        for task in tasks {
+            let run_links = self
+                .core
+                .engine()
+                .query_with::<TaskRunReference>(
+                    "SELECT out AS run_id FROM task_run WHERE in = $task AND owner_id = $owner;",
+                    vec![
+                        ("task", crate::engine::value(task.id.clone())),
+                        ("owner", crate::engine::value(self.owner_id.clone())),
+                    ],
+                )
+                .await
+                .map_err(Self::error)?;
+            for link in run_links {
+                let Some(run) = self
+                    .core
+                    .engine()
+                    .query_with::<crate::RunRecord>(
+                        "SELECT * FROM $id WHERE owner_id = $owner LIMIT 1;",
+                        vec![
+                            ("id", crate::engine::value(link.run_id)),
+                            ("owner", crate::engine::value(self.owner_id.clone())),
+                        ],
+                    )
+                    .await
+                    .map_err(Self::error)?
+                    .into_iter()
+                    .next()
+                else {
+                    continue;
+                };
+                snapshot.input_tokens = snapshot
+                    .input_tokens
+                    .saturating_add(run.tokens_in.max(0) as u64);
+                snapshot.output_tokens = snapshot
+                    .output_tokens
+                    .saturating_add(run.tokens_out.max(0) as u64);
+                snapshot.cost_micros = snapshot
+                    .cost_micros
+                    .saturating_add(run.cost_micros.max(0) as u64);
+                snapshot.steps = snapshot.steps.saturating_add(run.steps.max(0) as u64);
+                let ended = run
+                    .finished_at
+                    .or(run.ended_at)
+                    .unwrap_or_else(surrealdb::types::Datetime::now);
+                if let (Ok(ended), Ok(started)) = (
+                    chrono::DateTime::parse_from_rfc3339(&ended.to_string()),
+                    chrono::DateTime::parse_from_rfc3339(&run.started_at.to_string()),
+                ) {
+                    snapshot.elapsed_ms = snapshot.elapsed_ms.saturating_add(
+                        ended.signed_duration_since(started).num_milliseconds().max(0) as u64,
+                    );
+                }
+                if let Some(thread_id) = run.thread_id {
+                    let counts = self.core.engine().query_with::<ToolMessageCount>(
+                        "SELECT count() AS total FROM message WHERE owner_id = $owner AND thread_id = $thread AND run_id = $run AND role = 'tool' GROUP ALL;",
+                        vec![("owner", crate::engine::value(self.owner_id.clone())), ("thread", crate::engine::value(thread_id)), ("run", crate::engine::value(run.id))],
+                    ).await.map_err(Self::error)?;
+                    if let Some(count) = counts.first() {
+                        snapshot.tool_calls = snapshot
+                            .tool_calls
+                            .saturating_add(count.total.max(0) as u64);
+                    }
+                }
+            }
+        }
+        Ok(Some(phoenix_storage::TaskGoalBudgetState {
+            goal_id: Self::key(&goal_id.key),
+            budget,
+            snapshot,
+        }))
     }
 
     async fn list_goal_task_graph_rows(

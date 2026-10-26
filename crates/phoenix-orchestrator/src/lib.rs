@@ -41,6 +41,28 @@ pub use phoenix_core::SpecialistRole;
 const MAX_PREREQUISITE_CONTEXT_BYTES: usize = 32 * 1024 - 128;
 const MAX_PREREQUISITE_RESULT_CHARS: usize = 4096;
 
+/// Per-specialist caps are always merged with host, goal, and bot budgets using the
+/// most restrictive value for each dimension. Focus profiles never grant tool access.
+fn specialist_budget(role: Option<&str>) -> Option<Budget> {
+    let (tokens, cost, steps, tool_calls, wall_clock) = match role.and_then(phoenix_core::SpecialistRole::parse) {
+        Some(phoenix_core::SpecialistRole::Researcher) => (60_000, 200_000, 18, 12, 300),
+        Some(phoenix_core::SpecialistRole::Planner) => (40_000, 120_000, 12, 6, 180),
+        Some(phoenix_core::SpecialistRole::Architect) => (50_000, 200_000, 14, 10, 240),
+        Some(phoenix_core::SpecialistRole::Coder) => (100_000, 500_000, 24, 32, 600),
+        Some(phoenix_core::SpecialistRole::Reviewer) => (32_000, 100_000, 12, 6, 180),
+        Some(phoenix_core::SpecialistRole::Tester) => (60_000, 250_000, 18, 20, 300),
+        Some(phoenix_core::SpecialistRole::General) | None => (80_000, 300_000, 20, 24, 420),
+    };
+    Some(Budget {
+        max_total_tokens: Some(tokens),
+        max_cost_micros: Some(cost),
+        max_steps: Some(steps),
+        max_tool_calls: Some(tool_calls),
+        max_wall_clock_secs: Some(wall_clock),
+        ..Budget::default()
+    })
+}
+
 /// Build the inspection graph of a persisted goal plan.
 ///
 /// The mapping from stored rows onto the analysis model is kept next to the analysis so the API,
@@ -219,6 +241,10 @@ impl AgentTaskExecutor {
     /// when the task is unassigned. Assigned tasks whose bot or swarm is currently blocked fail
     /// closed instead of executing without the profile's narrowings.
     async fn specialized_runner(&self, task_id: TaskId) -> Result<AgentRunner> {
+        let base_runner = match &self.task_repository {
+            Some(repository) => self.agent.clone().with_task_repository(repository.clone()),
+            None => self.agent.clone(),
+        };
         let mut runner = if let Some(bot_id) = self.task_assigned_bot(task_id).await? {
             let blockers = self.task_dispatch_blockers(task_id).await?;
             if !blockers.is_empty() {
@@ -251,11 +277,18 @@ impl AgentTaskExecutor {
                 toolsets: serde_json::from_str(&bot.toolsets)
                     .unwrap_or_else(|_| vec!["<invalid-toolsets>".into()]),
             };
-            self.agent
-                .specialize(Some(identity), bot.model.clone(), budget)
+            base_runner.specialize(Some(identity), bot.model.clone(), budget)
         } else {
-            self.agent.clone()
+            base_runner
         };
+
+        let task = match &self.task_repository {
+            Some(repository) => repository.get_task(task_id).await?,
+            None => self.store.get_task(task_id).await?,
+        };
+        if let Some(task) = task {
+            runner = runner.specialize(None, None, specialist_budget(task.role.as_deref()));
+        }
 
         if let Some(state) = self.task_swarm_budget(task_id).await? {
             let existing = self
@@ -591,7 +624,15 @@ impl TaskScheduler {
             ));
         }
         let cancellation = CancellationToken::new();
-        let mut execution = Box::pin(agent.execute_claimed_task_cancellable(
+        let execution_agent = agent
+            .clone()
+            .with_task_repository(self.tasks.clone())
+            .specialize(
+                None,
+                None,
+                specialist_budget(claim.task.role.as_deref()),
+            );
+        let mut execution = Box::pin(execution_agent.execute_claimed_task_cancellable(
             claim,
             worker_id,
             cancellation.clone(),

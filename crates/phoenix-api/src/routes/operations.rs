@@ -938,10 +938,13 @@ async fn list_notifications(
     Query(query): Query<NotificationQuery>,
 ) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
-    let notifications = notifications(&state, &principal)
+    let notifications = match notifications(&state, &principal)
         .list_notifications(query.state.as_deref(), limit)
         .await
-        .unwrap_or_default();
+    {
+        Ok(rows) => rows,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
     // The contract the operator's bell reads, published by the server so the
     // browser does not have to reshape what it was sent.
     let records = notifications
@@ -1021,10 +1024,13 @@ async fn create_notification(
 }
 
 async fn list_preferences(State(state): State<AppState>, principal: Principal) -> Response {
-    let preferences = notifications(&state, &principal)
+    let preferences = match notifications(&state, &principal)
         .list_notification_preferences()
         .await
-        .unwrap_or_default();
+    {
+        Ok(rows) => rows,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
     Json(json!({
         "data": preferences.iter().map(preference_json).collect::<Vec<_>>()
     }))
@@ -1053,10 +1059,10 @@ async fn set_preferences(
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
         }
     }
-    let preferences = repository
-        .list_notification_preferences()
-        .await
-        .unwrap_or_default();
+    let preferences = match repository.list_notification_preferences().await {
+        Ok(rows) => rows,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
     Json(json!({
         "data": preferences.iter().map(preference_json).collect::<Vec<_>>()
     }))
@@ -1064,10 +1070,13 @@ async fn set_preferences(
 }
 
 async fn unread_count(State(state): State<AppState>, principal: Principal) -> Response {
-    let count = notifications(&state, &principal)
+    let count = match notifications(&state, &principal)
         .count_unread_notifications()
         .await
-        .unwrap_or(0) as u64;
+    {
+        Ok(count) => count as u64,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
     // The count the badge reads. The contract keeps the field optional so a
     // reader can tell a reported zero from an absent one, and it carries the
     // label so the browser does not have to invent the "99+" rule.
@@ -1079,10 +1088,10 @@ async fn unread_count(State(state): State<AppState>, principal: Principal) -> Re
 }
 
 async fn read_all(State(state): State<AppState>, principal: Principal) -> Response {
-    let read = notifications(&state, &principal)
-        .read_all_notifications()
-        .await
-        .unwrap_or(0) as u64;
+    let read = match notifications(&state, &principal).read_all_notifications().await {
+        Ok(read) => read as u64,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
     Json(phoenix_contracts::notifications::MarkedRead { marked_read: read }).into_response()
 }
 

@@ -9,6 +9,13 @@ use crate::{
     TaskEventRow, TaskGraphRow, TaskReviewDecision, TaskRoute, TaskRouteRow, TaskRow,
 };
 
+#[derive(Debug, Clone)]
+pub struct TaskGoalBudgetState {
+    pub goal_id: String,
+    pub budget: phoenix_core::Budget,
+    pub snapshot: phoenix_core::BudgetSnapshot,
+}
+
 /// Atomic operations used by durable task workers.
 ///
 /// Implementations must fence every claim mutation by the live lease owner and
@@ -47,6 +54,11 @@ pub trait TaskRepository: Send + Sync {
     async fn task_assigned_bot(&self, task_id: TaskId) -> Result<Option<String>>;
     async fn task_dispatch_blockers(&self, task_id: TaskId) -> Result<Vec<String>>;
     async fn task_swarm_budget(&self, task_id: TaskId) -> Result<Option<SwarmBudgetState>>;
+    /// Shared goal-level budget and durable usage from all task-linked runs.
+    /// Backends without goal budgets may return `None`.
+    async fn task_goal_budget(&self, _task_id: TaskId) -> Result<Option<TaskGoalBudgetState>> {
+        Ok(None)
+    }
     async fn list_goal_task_graph_rows(
         &self,
         goal_id: phoenix_core::GoalId,

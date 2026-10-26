@@ -317,6 +317,8 @@ pub struct AgentRunner {
     scorecard_repository: Option<Arc<dyn phoenix_storage::ScorecardRepository>>,
     /// Ancestor run trackers receive this run's actual usage and enforce their own limits.
     budget_observers: Vec<Arc<phoenix_core::BudgetTracker>>,
+    /// Reconstructed goal meters shared by task-runner clones in this process.
+    task_goal_budgets: Arc<Mutex<HashMap<String, Arc<phoenix_core::BudgetTracker>>>>,
     /// The durable audit stream.
     audit: phoenix_storage::AuditRecorder,
     /// Where this runner's calls come from.
@@ -385,6 +387,7 @@ impl AgentRunner {
             delegated_child: false,
             scorecard_repository: None,
             budget_observers: Vec::new(),
+            task_goal_budgets: Arc::new(Mutex::new(HashMap::new())),
             audit,
             middleware: MiddlewareStack::new(),
             origin: phoenix_tools::Origin::LoopRun,
@@ -5308,12 +5311,40 @@ impl AgentRunner {
                 "task instructions exceed the 64 KiB execution limit".into(),
             ));
         }
+        let mut execution_runner = self.clone();
+        if let Some(repository) = &self.task_repository {
+            if let Some(state) = repository.task_goal_budget(task_id).await? {
+                let existing = self
+                    .task_goal_budgets
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&state.goal_id)
+                    .cloned();
+                let meter = if let Some(existing) = existing {
+                    existing
+                } else {
+                    let initialized = Arc::new(phoenix_core::BudgetTracker::from_snapshot(
+                        state.budget,
+                        state.snapshot,
+                    ));
+                    let mut meters = self
+                        .task_goal_budgets
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    meters
+                        .entry(state.goal_id)
+                        .or_insert_with(|| initialized)
+                        .clone()
+                };
+                execution_runner = execution_runner.with_budget_observer(meter);
+            }
+        }
         let thread_id = ThreadId::new();
         let thread_title = format!("Task: {}", claim.task.title);
         self.conversations()
             .create_thread(thread_id, Some(&thread_title), None)
             .await?;
-        self.execute_turn_with_task_link(
+        execution_runner.execute_turn_with_task_link(
             thread_id,
             &task_prompt,
             Some((task_id, worker_id.to_string())),

@@ -1993,6 +1993,65 @@ impl Config {
                 message: "must be between 0 and 4".into(),
             });
         }
+        if self.orchestrator.verification_recipes.len() > 64 {
+            errs.push(ValidationError {
+                path: "orchestrator.verification_recipes".into(),
+                message: "must contain at most 64 trusted verification recipes".into(),
+            });
+        }
+        let mut verification_criteria = std::collections::BTreeSet::new();
+        for (index, recipe) in self.orchestrator.verification_recipes.iter().enumerate() {
+            let path = format!("orchestrator.verification_recipes[{index}]");
+            if recipe.criterion.trim().is_empty() || recipe.criterion.len() > 16 * 1024 {
+                errs.push(ValidationError {
+                    path: format!("{path}.criterion"),
+                    message: "must be non-empty and at most 16 KiB".into(),
+                });
+            }
+            if !verification_criteria.insert(recipe.criterion.trim()) {
+                errs.push(ValidationError {
+                    path: format!("{path}.criterion"),
+                    message: "each acceptance criterion may have only one verification recipe".into(),
+                });
+            }
+            if recipe.program.trim().is_empty()
+                || recipe.program.len() > 512
+                || recipe.program.contains(['\0', '\r', '\n'])
+            {
+                errs.push(ValidationError {
+                    path: format!("{path}.program"),
+                    message: "must be non-empty, at most 512 bytes, and contain no control characters".into(),
+                });
+            }
+            if recipe.args.len() > 128
+                || recipe.args.iter().any(|argument| argument.len() > 8 * 1024 || argument.contains('\0'))
+            {
+                errs.push(ValidationError {
+                    path: format!("{path}.args"),
+                    message: "must contain at most 128 arguments, each at most 8 KiB and without NUL bytes".into(),
+                });
+            }
+            if recipe.timeout_ms == 0 || recipe.timeout_ms > 600_000 {
+                errs.push(ValidationError {
+                    path: format!("{path}.timeout_ms"),
+                    message: "must be between 1 and 600000 ms".into(),
+                });
+            }
+            if recipe.cwd.as_deref().is_some_and(|cwd| {
+                let path = Path::new(cwd);
+                cwd.len() > 1024
+                    || cwd.contains('\0')
+                    || path.is_absolute()
+                    || path.components().any(|component| {
+                        matches!(component, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_))
+                    })
+            }) {
+                errs.push(ValidationError {
+                    path: format!("{path}.cwd"),
+                    message: "must be a workspace-relative path of at most 1024 bytes without parent traversal or NUL bytes".into(),
+                });
+            }
+        }
         let backend = self.delegation.configured_backend();
         if !is_valid_delegation_backend_name(backend) {
             errs.push(ValidationError {
@@ -5526,9 +5585,28 @@ pub struct OrchestratorConfig {
     /// Run a guardian review before a task is marked complete.
     #[serde(default)]
     pub guardian: bool,
+    /// Trusted, shell-free commands that measure exact acceptance criteria after task work.
+    #[serde(default)]
+    pub verification_recipes: Vec<VerificationRecipeConfig>,
     /// Terminal interface settings (theme and key bindings).
     #[serde(default)]
     pub tui: TuiConfig,
+}
+
+/// One operator-configured acceptance measurement. Recipes are run directly, inside the
+/// configured workspace, with a bounded timeout and a minimal environment.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VerificationRecipeConfig {
+    pub criterion: String,
+    pub program: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default = "default_verification_timeout_ms")]
+    pub timeout_ms: u64,
+    #[serde(default)]
+    pub expected_exit_code: i32,
 }
 
 /// Delegation v3: the backend registry's configuration surface.
@@ -5697,12 +5775,17 @@ impl Default for OrchestratorConfig {
             delegation_worktree: false,
             collaboration: default_collaboration_mode(),
             guardian: false,
+            verification_recipes: Vec::new(),
             tui: TuiConfig::default(),
         }
     }
 }
 
 // Defaults
+fn default_verification_timeout_ms() -> u64 {
+    120_000
+}
+
 fn default_timeout_ms() -> u64 {
     120_000
 }

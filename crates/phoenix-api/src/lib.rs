@@ -135,6 +135,8 @@ pub struct AppState {
         Option<std::sync::Arc<dyn phoenix_storage::GroupGraphRepository>>,
     /// Optional owner-scoped backend for project CRUD.
     pub(crate) project_repository: Option<std::sync::Arc<dyn phoenix_storage::ProjectRepository>>,
+    /// SurrealDB-backed proactive candidate agenda.
+    pub(crate) proactive_candidate_repository: Option<std::sync::Arc<dyn phoenix_storage::ProactiveCandidateRepository>>,
     /// Owner-scoped backend for peer identities, invitations, pairings and receipts.
     pub(crate) peer_repository: Option<std::sync::Arc<dyn phoenix_storage::PeerRepository>>,
     /// Health checks for the selected primary database.
@@ -506,6 +508,7 @@ pub fn router_with_automations(
             workflow_repository: None,
             group_graph_repository: None,
             project_repository: None,
+            proactive_candidate_repository: None,
             peer_repository: None,
             health_repository: None,
             scorecard_repository: None,
@@ -600,6 +603,8 @@ pub struct Extras {
     pub group_graph_repository: Option<std::sync::Arc<dyn phoenix_storage::GroupGraphRepository>>,
     /// Optional backend for owner-scoped project CRUD.
     pub project_repository: Option<std::sync::Arc<dyn phoenix_storage::ProjectRepository>>,
+    /// SurrealDB-backed proactive candidate agenda.
+    pub proactive_candidate_repository: Option<std::sync::Arc<dyn phoenix_storage::ProactiveCandidateRepository>>,
     /// Optional owner-scoped peer network persistence.
     pub peer_repository: Option<std::sync::Arc<dyn phoenix_storage::PeerRepository>>,
     /// Health checks for the selected primary database.
@@ -712,6 +717,10 @@ pub fn router_with_extras(
         .route("/api/usage", get(list_usage))
         .route("/api/routing/decisions", get(list_routing_decisions))
         .route("/api/runs/{run_id}/tools", get(list_run_tool_invocations))
+        .route(
+            "/api/runs/{run_id}/tools/{call_id}/reconciliations",
+            get(list_tool_effect_reconciliations).post(create_tool_effect_reconciliation),
+        )
         .route("/api/goals", get(list_goals).post(create_goal))
         .route(
             "/api/goals/{goal_id}",
@@ -770,6 +779,7 @@ pub fn router_with_extras(
             axum::routing::post(stream_message),
         )
         .merge(routes::auth::router())
+        .merge(routes::proactive::router())
         .merge(routes::a2a::router())
         .merge(routes::brain::router())
         .merge(routes::browser::router())
@@ -973,6 +983,7 @@ pub fn router_with_extras(
             workflow_repository: extras.workflow_repository,
             group_graph_repository: extras.group_graph_repository,
             project_repository: extras.project_repository,
+            proactive_candidate_repository: extras.proactive_candidate_repository,
             peer_repository: extras.peer_repository,
             health_repository: extras.health_repository,
             scorecard_repository: extras.scorecard_repository.clone(),
@@ -1966,6 +1977,129 @@ async fn list_run_tool_invocations(
             })).collect::<Vec<_>>(),
         }))
         .into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    }
+}
+
+#[derive(Deserialize)]
+struct ToolEffectReconciliationRequest {
+    disposition: String,
+    reason: String,
+    evidence: Option<Value>,
+}
+
+/// Append an owner-scoped human review of an indeterminate external tool effect.
+async fn create_tool_effect_reconciliation(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((raw_run_id, call_id)): Path<(String, String)>,
+    Json(request): Json<ToolEffectReconciliationRequest>,
+) -> Response {
+    let evidence = request.evidence.unwrap_or(Value::Null);
+    if !matches!(request.disposition.as_str(), "applied" | "not_applied" | "still_uncertain")
+        || request.reason.trim().is_empty()
+        || request.reason.len() > 2_000
+        || serde_json::to_vec(&evidence).map_or(true, |bytes| bytes.len() > 8_000)
+    {
+        return api_error(StatusCode::BAD_REQUEST, "invalid tool-effect reconciliation decision");
+    }
+    let run_id = match RunId::from_str(&raw_run_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    let owner = memory_owner_for_principal(&principal);
+    let run = match state.run_repository.as_ref() {
+        Some(repository) => repository.scoped_to(&owner).get_run(run_id).await,
+        None => state.store.get_run(run_id).await,
+    };
+    match run {
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Ok(Some(_)) => {}
+    }
+    let Some(repository) = state.tool_ledger_repository.as_ref() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "tool-effect reconciliation requires the SurrealDB primary backend",
+        );
+    };
+    match repository
+        .scoped_to(&owner)
+        .reconcile_indeterminate_invocation(
+            run_id,
+            &call_id,
+            &request.disposition,
+            &owner,
+            &request.reason,
+            &evidence,
+        )
+        .await
+    {
+        Ok(record) => (
+            StatusCode::CREATED,
+            Json(json!({
+                "data": {
+                    "id": record.id,
+                    "run_id": record.run_id,
+                    "call_id": record.call_id,
+                    "disposition": record.disposition,
+                    "reviewer": record.reviewer,
+                    "reason": record.reason,
+                    "evidence": record.evidence,
+                    "created_at": record.created_at,
+                },
+                "replay_enabled": false,
+            })),
+        )
+            .into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    }
+}
+
+/// List append-only reconciliation decisions for one owner-scoped tool call.
+async fn list_tool_effect_reconciliations(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((raw_run_id, call_id)): Path<(String, String)>,
+) -> Response {
+    let run_id = match RunId::from_str(&raw_run_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    let owner = memory_owner_for_principal(&principal);
+    let run = match state.run_repository.as_ref() {
+        Some(repository) => repository.scoped_to(&owner).get_run(run_id).await,
+        None => state.store.get_run(run_id).await,
+    };
+    match run {
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Ok(Some(_)) => {}
+    }
+    let Some(repository) = state.tool_ledger_repository.as_ref() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "tool-effect reconciliation requires the SurrealDB primary backend",
+        );
+    };
+    match repository
+        .scoped_to(&owner)
+        .list_tool_effect_reconciliations(run_id, &call_id)
+        .await
+    {
+        Ok(records) => Json(json!({
+            "run_id": run_id.to_string(),
+            "call_id": call_id,
+            "data": records.into_iter().map(|record| json!({
+                "id": record.id,
+                "disposition": record.disposition,
+                "reviewer": record.reviewer,
+                "reason": record.reason,
+                "evidence": record.evidence,
+                "created_at": record.created_at,
+            })).collect::<Vec<_>>(),
+        }))
+            .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }

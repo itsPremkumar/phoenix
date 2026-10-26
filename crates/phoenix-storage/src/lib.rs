@@ -60,6 +60,7 @@ pub mod operations_repository;
 pub mod ownership;
 pub mod peer_repository;
 pub mod peers;
+pub mod proactive;
 pub mod project_instructions;
 pub mod project_repository;
 pub mod projects;
@@ -160,6 +161,7 @@ pub use operations_repository::OperationsRepository;
 pub use ownership::{LEGACY_OWNER, OwnedResource, Ownership, OwnershipRepository};
 pub use peer_repository::PeerRepository;
 pub use peers::{PeerIdentityRow, PeerInviteRow, PeerPairingRow, PeerReceiptRow};
+pub use proactive::*;
 pub use project_repository::ProjectRepository;
 pub use projects::{
     ProjectApprovalRow, ProjectCheckpointRow, ProjectClaimRow, ProjectConflictRow, ProjectCrewRow,
@@ -200,13 +202,15 @@ pub use store::{
     TaskGraphRow, TaskReviewDecision, TaskRoute, TaskRouteCondition, TaskRouteRow, TaskRow,
     ThreadRow, UsageRecord, UsageTotals,
 };
-pub use task_repository::TaskRepository;
+pub use task_repository::{TaskGoalBudgetState, TaskRepository};
 pub use threads::{
     ThreadAgentMessageRow, ThreadAgentRosterRow, ThreadArtifactRow, ThreadBranchRow,
     ThreadFeedbackRow, ThreadHistoryRow, ThreadScheduledTaskRow, ThreadStateRow,
     ThreadSuggestionRow, ThreadUploadRow,
 };
-pub use tool_ledger::{ToolInvocationRow, ToolInvocationStatus, ToolLedgerRepository};
+pub use tool_ledger::{
+    ToolEffectReconciliation, ToolInvocationRow, ToolInvocationStatus, ToolLedgerRepository,
+};
 pub use tool_permissions::ToolPermissionRow;
 pub use usage_repository::{UsageDashboardData, UsageRepository};
 pub use workflow::{

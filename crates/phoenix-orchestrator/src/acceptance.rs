@@ -25,6 +25,7 @@ pub const MAX_SOURCE_CHARS: usize = 200;
 pub const MAX_SCOPE_CHARS: usize = 200;
 pub const MAX_DETAIL_CHARS: usize = 500;
 const MAX_FUTURE_SKEW_SECS: i64 = 300;
+const MAX_RECIPE_OUTPUT_CAPTURE_BYTES: usize = 16 * 1024;
 
 /// A trusted host adapter that gathers evidence from real, scoped sources.
 /// It must not use the model's narrative as a measurement.
@@ -54,6 +55,66 @@ impl TaskEvidenceCollector for NoEvidenceCollector {
             return Err(PhoenixError::Cancelled);
         }
         Ok(Vec::new())
+    }
+}
+
+/// Runs only operator-configured recipes whose criterion exactly matches one of the task's
+/// persisted acceptance criteria. Model output never supplies a command or its arguments.
+pub struct CommandRecipeCollector {
+    root: PathBuf,
+    recipes: Vec<CommandRecipe>,
+}
+
+impl CommandRecipeCollector {
+    pub fn new(root: impl AsRef<Path>, recipes: Vec<CommandRecipe>) -> Result<Self> {
+        if recipes.len() > 64 {
+            return Err(PhoenixError::Config(
+                "at most 64 task verification recipes may be configured".into(),
+            ));
+        }
+        for recipe in &recipes {
+            recipe
+                .validate()
+                .map_err(|error| PhoenixError::Config(error.to_string()))?;
+        }
+        let root = fs::canonicalize(root.as_ref()).map_err(|error| {
+            PhoenixError::Config(format!("cannot resolve verification workspace root: {error}"))
+        })?;
+        if !root.is_dir() {
+            return Err(PhoenixError::Config(
+                "verification workspace root must be a directory".into(),
+            ));
+        }
+        Ok(Self { root, recipes })
+    }
+}
+
+#[async_trait]
+impl TaskEvidenceCollector for CommandRecipeCollector {
+    async fn collect(
+        &self,
+        claim: &TaskClaim,
+        _agent_output: &MessageRow,
+        cancellation: CancellationToken,
+    ) -> Result<Vec<EvidenceRecord>> {
+        if cancellation.is_cancelled() {
+            return Err(PhoenixError::Cancelled);
+        }
+        let criteria = parse_criteria(claim.task.acceptance.as_deref())
+            .map_err(PhoenixError::Invalid)?;
+        let required = criteria.iter().map(|criterion| criterion.trim()).collect::<BTreeSet<_>>();
+        let mut evidence = Vec::new();
+        for recipe in self.recipes.iter().filter(|recipe| required.contains(recipe.criterion.trim())) {
+            if cancellation.is_cancelled() {
+                return Err(PhoenixError::Cancelled);
+            }
+            evidence.push(
+                run_command_recipe(&self.root, recipe, cancellation.clone())
+                    .await
+                    .map_err(PhoenixError::Storage)?,
+            );
+        }
+        Ok(evidence)
     }
 }
 
@@ -651,15 +712,26 @@ pub async fn run_command_recipe(
             command.env(key, value);
         }
     }
-    let child = command
+    let mut child = command
         .spawn()
         .map_err(|error| format!("cannot start recipe `{}`: {error}", recipe.program))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "verification recipe stdout was not captured".to_string())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "verification recipe stderr was not captured".to_string())?;
+    let stdout_capture = tokio::spawn(capture_bounded_tail(stdout));
+    let stderr_capture = tokio::spawn(capture_bounded_tail(stderr));
     let timeout = std::time::Duration::from_millis(recipe.timeout_ms);
-    let output = tokio::select! {
+    let started_at = tokio::time::Instant::now();
+    let status = tokio::select! {
         _ = cancellation.cancelled() => {
             return Err("the verification recipe was cancelled".into());
         }
-        result = tokio::time::timeout(timeout, child.wait_with_output()) => {
+        result = tokio::time::timeout(timeout, child.wait()) => {
             match result {
                 Err(_) => {
                     return Err(format!(
@@ -673,22 +745,45 @@ pub async fn run_command_recipe(
                         recipe.program
                     ));
                 }
-                Ok(Ok(output)) => output,
+                Ok(Ok(status)) => status,
             }
         }
     };
-    let exit_code = output.status.code().unwrap_or(-1);
+    let remaining = timeout.saturating_sub(started_at.elapsed());
+    let captures = tokio::select! {
+        _ = cancellation.cancelled() => {
+            return Err("the verification recipe was cancelled".into());
+        }
+        result = tokio::time::timeout(remaining, async {
+            tokio::join!(stdout_capture, stderr_capture)
+        }) => match result {
+            Err(_) => return Err(format!("recipe `{}` output streams did not close before timeout", recipe.program)),
+            Ok(captures) => captures,
+        }
+    };
+    let (stdout, stdout_bytes) = captures
+        .0
+        .map_err(|error| format!("cannot collect recipe stdout: {error}"))?
+        .map_err(|error| format!("cannot read recipe stdout: {error}"))?;
+    let (stderr, stderr_bytes) = captures
+        .1
+        .map_err(|error| format!("cannot collect recipe stderr: {error}"))?
+        .map_err(|error| format!("cannot read recipe stderr: {error}"))?;
+    let exit_code = status.code().unwrap_or(-1);
     let measured = exit_code == recipe.expected_exit_code;
-    let stderr = tail_text(&output.stderr, 280);
+    let stdout_tail = tail_text(&stdout, 140);
+    let stderr_tail = tail_text(&stderr, 220);
     let mut detail = format!(
-        "exit_code={exit_code} expected={} stdout_bytes={} stderr_bytes={}",
+        "exit_code={exit_code} expected={} stdout_bytes={stdout_bytes} stderr_bytes={stderr_bytes}",
         recipe.expected_exit_code,
-        output.stdout.len(),
-        output.stderr.len()
     );
-    if !stderr.is_empty() {
+    if !stdout_tail.is_empty() {
+        detail.push_str(" stdout_tail=");
+        detail.push_str(&stdout_tail);
+    }
+    if !stderr_tail.is_empty() {
         detail.push_str(" stderr=");
-        detail.push_str(&stderr);
+        detail.push_str(&stderr_tail);
     }
     Ok(EvidenceRecord {
         criterion: recipe.criterion.clone(),
@@ -699,6 +794,31 @@ pub async fn run_command_recipe(
         detail: truncate_chars(&detail, MAX_DETAIL_CHARS),
         recorded_at: unix_now(),
     })
+}
+
+async fn capture_bounded_tail(
+    mut reader: impl tokio::io::AsyncRead + Unpin,
+) -> std::io::Result<(Vec<u8>, usize)> {
+    use tokio::io::AsyncReadExt;
+    let mut tail = Vec::with_capacity(MAX_RECIPE_OUTPUT_CAPTURE_BYTES);
+    let mut buffer = [0_u8; 4096];
+    let mut total = 0usize;
+    loop {
+        let read = reader.read(&mut buffer).await?;
+        if read == 0 {
+            break;
+        }
+        total = total.saturating_add(read);
+        let overflow = tail
+            .len()
+            .saturating_add(read)
+            .saturating_sub(MAX_RECIPE_OUTPUT_CAPTURE_BYTES);
+        if overflow > 0 {
+            tail.drain(..overflow);
+        }
+        tail.extend_from_slice(&buffer[..read]);
+    }
+    Ok((tail, total))
 }
 
 fn tail_text(bytes: &[u8], max_chars: usize) -> String {
