@@ -5013,6 +5013,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "futures-util",
  "phoenix-config",
  "phoenix-core",
  "phoenix-memory",

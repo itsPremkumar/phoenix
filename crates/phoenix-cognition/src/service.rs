@@ -89,6 +89,48 @@ impl CognitionService {
         self.config.enabled
     }
 
+    /// The cognition configuration in force.
+    pub fn config(&self) -> &phoenix_config::CognitionConfig {
+        &self.config
+    }
+
+    /// The LLM adapter, when the runner left one.
+    pub async fn llm(&self) -> Option<std::sync::Arc<dyn CognitionLlm>> {
+        self.llm.clone()
+    }
+
+    /// The tool-facing search: stream-scored durable records for one query,
+    /// rendered as a string. This is the body of the `memory_search` verb.
+    pub async fn search_candidates_for_tools(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> CognitionResult<String> {
+        let candidates = self.stream_candidates(query, 128).await?;
+        let query_embedding = match (&self.embedder, query.trim().is_empty()) {
+            (Some(embedder), false) => embedder.embed(query).await.ok(),
+            _ => None,
+        };
+        let weights = crate::stream::StreamWeights::from_config(&self.config);
+        let scored = crate::stream::rank(
+            candidates,
+            query_embedding.as_deref(),
+            &weights,
+            self.config.recency_half_life_days,
+            limit.max(1),
+        );
+        Ok(render_scored(&scored))
+    }
+
+    /// The sensory ring's current stats: (waiting, dropped-since-creation).
+    pub async fn sensory_stats(&self) -> (usize, i64) {
+        let state = self.state.lock().await;
+        match state.sensory.get(&self.agent_id) {
+            Some(buffer) => (buffer.len(), buffer.dropped()),
+            None => (0, 0),
+        }
+    }
+
     /// The owner scope every statement is bound to.
     pub fn owner(&self) -> &OwnerScope {
         &self.owner

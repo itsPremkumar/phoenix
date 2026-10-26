@@ -871,3 +871,129 @@ pub struct MemoryHealthReport {
     /// Mean reward per strategy.
     pub strategy_reward: std::collections::BTreeMap<String, f64>,
 }
+
+// ---------------------------------------------------------------------------
+// Phase 2: the skill library, the hierarchy, agent models, calibration
+// ---------------------------------------------------------------------------
+
+/// The lifecycle state of a procedural skill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillStatus {
+    /// Observed once; needs more successes to be trusted.
+    Candidate,
+    /// Promoted; offered to retrieval.
+    Active,
+    /// Retired after repeated failures; kept for history, never offered.
+    Retired,
+}
+
+impl SkillStatus {
+    /// The wire name, matching the schema's ASSERT list.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SkillStatus::Candidate => "candidate",
+            SkillStatus::Active => "active",
+            SkillStatus::Retired => "retired",
+        }
+    }
+
+    /// Parse the wire name.
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "candidate" => SkillStatus::Candidate,
+            "active" => SkillStatus::Active,
+            "retired" => SkillStatus::Retired,
+            _ => return None,
+        })
+    }
+}
+
+/// One procedural skill in the library, as stored.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillRecord {
+    /// Phoenix's own id (a UUID).
+    pub record_id: String,
+    /// The skill's name.
+    pub name: String,
+    /// The normalized name the uniqueness index keys on.
+    pub name_normalized: String,
+    /// What the skill does, one paragraph.
+    pub description: String,
+    /// The parameterized steps (JSON array of step objects).
+    pub steps: serde_json::Value,
+    /// Cues that suggest this skill applies.
+    pub triggers: Vec<String>,
+    /// The lifecycle state.
+    pub status: SkillStatus,
+    /// Consecutive successes (reset by a failure).
+    pub success_count: i64,
+    /// Consecutive failures (reset by a success).
+    pub failure_count: i64,
+    /// Bumped on every step edit.
+    pub version: i64,
+    /// Where the skill was learned from.
+    pub source_refs: Vec<String>,
+    /// When it was last touched.
+    pub updated_at: String,
+}
+
+/// One node of the multi-resolution summary tree.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HierarchyNode {
+    /// Phoenix's own id (a UUID).
+    pub record_id: String,
+    /// 0 = episode link, 1 = window rollup, 2 = thread, 3 = lifetime.
+    pub level: i64,
+    /// The parent node's id, if any.
+    pub parent_id: Option<String>,
+    /// The summary text.
+    pub content: String,
+    /// What the node covers, RFC 3339.
+    pub covers_from: Option<String>,
+    pub covers_to: Option<String>,
+    /// The ids of the children/sources rolled up.
+    pub source_ids: Vec<String>,
+    /// A rough token count, for the budget.
+    pub token_count: i64,
+    /// When the node was written.
+    pub created_at: String,
+}
+
+/// One agent's model of another, as stored.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentModel {
+    /// The agent being modeled.
+    pub subject_agent: String,
+    /// The agent holding the model.
+    pub observer_agent: String,
+    /// Trust in `[0, 1]`, an EMA over interaction outcomes.
+    pub trust: f64,
+    /// What the subject is good at, as observed.
+    pub skill_tags: Vec<String>,
+    /// The reliability ledger (JSON array of `{ok, at, note}`).
+    pub reliability_events: serde_json::Value,
+    /// How many interactions the model covers.
+    pub collaboration_count: i64,
+    /// When the model was last updated.
+    pub updated_at: String,
+    /// Free notes.
+    pub notes: Option<String>,
+}
+
+/// One calibration row: a predicted confidence and, later, its outcome.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CalibrationRecord {
+    /// Phoenix's own id (a UUID).
+    pub record_id: String,
+    /// `recall` (was this retrieved memory useful?) or `claim` (was this claim true?).
+    pub kind: String,
+    /// What was predicted, when known.
+    pub statement: Option<String>,
+    /// The predicted confidence in `[0, 1]`.
+    pub predicted_confidence: f64,
+    /// The outcome, when observed.
+    pub outcome: Option<bool>,
+    /// The Brier score once the outcome exists.
+    pub brier: Option<f64>,
+}

@@ -128,6 +128,16 @@ pub const LEARNING_DECISION_TABLE: &str = "learning_decision";
     pub const MEMORY_WORKING_PAGE_TABLE: &str = "memory_working_page";
     /// A memory snapshot handed from one agent to another.
     pub const MEMORY_HANDOFF_TABLE: &str = "memory_handoff";
+    /// The Voyager-style procedural skill library (phase 2).
+    pub const MEMORY_SKILL_TABLE: &str = "memory_skill";
+    /// Multi-resolution summary tree nodes (phase 2).
+    pub const MEMORY_HIERARCHY_TABLE: &str = "memory_hierarchy";
+    /// Theory-of-mind models between agents (phase 2).
+    pub const MEMORY_AGENT_MODEL_TABLE: &str = "memory_agent_model";
+    /// The confidence-calibration ledger (phase 2).
+    pub const MEMORY_CALIBRATION_TABLE: &str = "memory_calibration";
+    /// The fact-invalidation audit sink written by the schema event (phase 2).
+    pub const MEMORY_FACT_EVENT_TABLE: &str = "memory_fact_event";
 
 /// The analyzer used by the memory and session full-text indexes.
 ///
@@ -969,6 +979,148 @@ pub const COGNITION_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS expires_at ON TABLE memory_handoff TYPE option<datetime>;
     DEFINE INDEX IF NOT EXISTS memory_handoff_to ON TABLE memory_handoff FIELDS to_agent, state;
     DEFINE INDEX IF NOT EXISTS memory_handoff_scope ON TABLE memory_handoff FIELDS owner_id, scope, created_at;
+    "#,
+    // ------------------------------------------- phase 2: the skill library
+    // Voyager-style procedural memory: skills move candidate -> active -> retired
+    // driven by their own outcome ledger, and are looked up by BM25 over the
+    // name/description and by HNSW over the description embedding.
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_skill SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_skill TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_skill TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_skill TYPE string DEFAULT 'global';
+    DEFINE FIELD IF NOT EXISTS name ON TABLE memory_skill TYPE string;
+    DEFINE FIELD IF NOT EXISTS name_normalized ON TABLE memory_skill TYPE string;
+    DEFINE FIELD IF NOT EXISTS description ON TABLE memory_skill TYPE string DEFAULT '';
+    DEFINE FIELD IF NOT EXISTS steps ON TABLE memory_skill TYPE string DEFAULT '[]';
+    DEFINE FIELD IF NOT EXISTS triggers ON TABLE memory_skill TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS status ON TABLE memory_skill TYPE string DEFAULT 'candidate'
+        ASSERT $value IN ['candidate','active','retired'];
+    DEFINE FIELD IF NOT EXISTS success_count ON TABLE memory_skill TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS failure_count ON TABLE memory_skill TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS version ON TABLE memory_skill TYPE int DEFAULT 1;
+    DEFINE FIELD IF NOT EXISTS source_refs ON TABLE memory_skill TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS embedding ON TABLE memory_skill TYPE option<array<float>>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_skill TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE memory_skill TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS memory_skill_name ON TABLE memory_skill FIELDS owner_id, scope, name_normalized UNIQUE;
+    DEFINE INDEX IF NOT EXISTS memory_skill_status ON TABLE memory_skill FIELDS owner_id, scope, status;
+    DEFINE INDEX IF NOT EXISTS memory_skill_fts
+        ON TABLE memory_skill FIELDS name_normalized, description
+        FULLTEXT ANALYZER phoenix_prose BM25;
+    DEFINE INDEX IF NOT EXISTS memory_skill_hnsw
+        ON TABLE memory_skill FIELDS embedding
+        HNSW DIMENSION 384 DIST COSINE;
+    "#,
+    // ------------------------------------ phase 2: multi-resolution summaries
+    // L0 episodes -> L1 window rollups -> L2 thread -> L3 lifetime distillation.
+    // Recall prefers the highest resolution that fits the remaining budget.
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_hierarchy SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_hierarchy TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_hierarchy TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_hierarchy TYPE string DEFAULT 'global';
+    DEFINE FIELD IF NOT EXISTS level ON TABLE memory_hierarchy TYPE int DEFAULT 1
+        ASSERT $value >= 0 AND $value <= 3;
+    DEFINE FIELD IF NOT EXISTS parent_id ON TABLE memory_hierarchy TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS content ON TABLE memory_hierarchy TYPE string;
+    DEFINE FIELD IF NOT EXISTS covers_from ON TABLE memory_hierarchy TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS covers_to ON TABLE memory_hierarchy TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS source_ids ON TABLE memory_hierarchy TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS token_count ON TABLE memory_hierarchy TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS embedding ON TABLE memory_hierarchy TYPE option<array<float>>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_hierarchy TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS memory_hierarchy_level ON TABLE memory_hierarchy FIELDS owner_id, scope, level, created_at;
+    DEFINE INDEX IF NOT EXISTS memory_hierarchy_parent ON TABLE memory_hierarchy FIELDS parent_id;
+    DEFINE INDEX IF NOT EXISTS memory_hierarchy_fts
+        ON TABLE memory_hierarchy FIELDS content
+        FULLTEXT ANALYZER phoenix_prose BM25;
+    DEFINE INDEX IF NOT EXISTS memory_hierarchy_hnsw
+        ON TABLE memory_hierarchy FIELDS embedding
+        HNSW DIMENSION 384 DIST COSINE;
+    "#,
+    // ------------------------------------ phase 2: theory-of-mind agent models
+    // One agent's model of another: a trust EMA over a reliability ledger, so a
+    // swarm's routing decisions are grounded in observed collaboration history.
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_agent_model SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_agent_model TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_agent_model TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_agent_model TYPE string DEFAULT 'swarm';
+    DEFINE FIELD IF NOT EXISTS subject_agent ON TABLE memory_agent_model TYPE string;
+    DEFINE FIELD IF NOT EXISTS observer_agent ON TABLE memory_agent_model TYPE string;
+    DEFINE FIELD IF NOT EXISTS trust ON TABLE memory_agent_model TYPE number DEFAULT 0.5
+        ASSERT $value >= 0 AND $value <= 1;
+    DEFINE FIELD IF NOT EXISTS skill_tags ON TABLE memory_agent_model TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS reliability_events ON TABLE memory_agent_model TYPE string DEFAULT '[]';
+    DEFINE FIELD IF NOT EXISTS collaboration_count ON TABLE memory_agent_model TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS last_interaction_at ON TABLE memory_agent_model TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS notes ON TABLE memory_agent_model TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_agent_model TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE memory_agent_model TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS memory_agent_model_pair
+        ON TABLE memory_agent_model FIELDS owner_id, scope, subject_agent, observer_agent UNIQUE;
+    DEFINE INDEX IF NOT EXISTS memory_agent_model_trust
+        ON TABLE memory_agent_model FIELDS owner_id, scope, trust;
+    "#,
+    // ------------------------------------- phase 2: the calibration ledger
+    // Predicted confidence vs observed outcome, per row: the running Brier mean
+    // is the agent's calibration score, not a spot check.
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_calibration SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_calibration TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_calibration TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_calibration TYPE string DEFAULT 'global';
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE memory_calibration TYPE string DEFAULT 'recall'
+        ASSERT $value IN ['recall','claim'];
+    DEFINE FIELD IF NOT EXISTS statement ON TABLE memory_calibration TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS predicted_confidence ON TABLE memory_calibration TYPE number DEFAULT 0.5
+        ASSERT $value >= 0 AND $value <= 1;
+    DEFINE FIELD IF NOT EXISTS outcome ON TABLE memory_calibration TYPE option<bool>;
+    DEFINE FIELD IF NOT EXISTS brier ON TABLE memory_calibration TYPE option<number>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_calibration TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS resolved_at ON TABLE memory_calibration TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS memory_calibration_kind ON TABLE memory_calibration FIELDS owner_id, scope, kind, created_at;
+    "#,
+    // ---------------------------------- phase 2: the invalidation audit sink
+    // The DEFINE EVENT below writes here when a fact's t_invalid transitions
+    // from NONE: invalidation history as an emitted event, not a polling sweep.
+    // The event writes to a different table, so it cannot re-trigger itself.
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_fact_event SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_fact_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_fact_event TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_fact_event TYPE string DEFAULT 'global';
+    DEFINE FIELD IF NOT EXISTS fact_id ON TABLE memory_fact_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE memory_fact_event TYPE string DEFAULT 'invalidated';
+    DEFINE FIELD IF NOT EXISTS detail ON TABLE memory_fact_event TYPE object FLEXIBLE DEFAULT {};
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_fact_event TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS memory_fact_event_fact ON TABLE memory_fact_event FIELDS fact_id;
+    DEFINE INDEX IF NOT EXISTS memory_fact_event_scope ON TABLE memory_fact_event FIELDS owner_id, scope, created_at;
+    "#,
+    r#"
+    DEFINE EVENT IF NOT EXISTS memory_fact_invalidate ON TABLE memory_fact
+        WHEN $event = 'UPDATE' AND $before.t_invalid IS NONE AND $after.t_invalid IS NOT NONE
+        THEN (
+            CREATE memory_fact_event SET
+                record_id = rand::string(18),
+                owner_id = $after.owner_id,
+                scope = $after.scope,
+                fact_id = $after.fact_id,
+                kind = 'invalidated',
+                detail = { fact_text: $after.fact_text, invalidated_by: $after.invalidated_by },
+                created_at = time::now()
+        );
     "#,
 ];
 

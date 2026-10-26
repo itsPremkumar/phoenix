@@ -24,6 +24,12 @@ pub struct DreamReport {
     pub forgotten: usize,
     /// Profiles whose summary was re-distilled.
     pub profiles_updated: usize,
+    /// Skills promoted by the outcome ledger.
+    pub skills_promoted: usize,
+    /// Skills retired by the outcome ledger.
+    pub skills_retired: usize,
+    /// Hierarchy nodes written by the rollup stage.
+    pub hierarchy_nodes: usize,
     /// Human-readable notes: stage outcomes, failures, skips.
     pub notes: Vec<String>,
 }
@@ -74,7 +80,7 @@ pub async fn run(
     if config.reflection {
         let summaries: Vec<String> = episode_texts
             .iter()
-            .map(|(record_id, text)| format!("{record_id}:{}", truncate(text, 240)))
+            .map(|(record_id, text)| format!("{record_id}:{}", truncate_for_rollup(text, 240)))
             .collect();
         match crate::reflection::maybe_reflect(repo, owner, config, &summaries, llm).await {
             Ok(Some(_)) => {
@@ -139,10 +145,50 @@ pub async fn run(
         }
     }
 
+    // 6. The skill library: promote and retire by the outcome ledger.
+    if config.skills {
+        match crate::skills::maintain(
+            repo,
+            owner,
+            config.skill_promote_successes,
+            config.skill_retire_failures,
+        )
+        .await
+        {
+            Ok((promoted, retired)) => {
+                report.skills_promoted = promoted;
+                report.skills_retired = retired;
+                if promoted + retired > 0 {
+                    report
+                        .notes
+                        .push(format!("skills: {promoted} promoted, {retired} retired"));
+                }
+            }
+            Err(error) => report.notes.push(format!("skill maintenance failed: {error}")),
+        }
+    }
+
+    // 7. The hierarchy: roll the newest episodes into one L1 window node.
+    if config.hierarchy && !episode_texts.is_empty() {
+        let sources: Vec<(String, String)> = episode_texts.to_vec();
+        match crate::hierarchy::rollup_window(repo, owner, &sources, None, None, llm).await {
+            Ok(node) => {
+                report.hierarchy_nodes = 1;
+                report.notes.push(format!(
+                    "rolled up {} episodes into L1 node {}",
+                    sources.len(),
+                    node.record_id
+                ));
+            }
+            Err(error) => report.notes.push(format!("hierarchy rollup failed: {error}")),
+        }
+    }
+
     Ok(report)
 }
 
-fn truncate(text: &str, max: usize) -> String {
+/// A public trim helper shared with the hierarchy rollups.
+pub fn truncate_for_rollup(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_string();
     }
@@ -156,12 +202,16 @@ fn truncate(text: &str, max: usize) -> String {
 /// Render the report for a log line or an operator-facing event.
 pub fn render(report: &DreamReport) -> String {
     let mut out = format!(
-        "dream: {} facts, {} reflections, {} communities, {} forgotten, {} profiles refreshed",
+        "dream: {} facts, {} reflections, {} communities, {} forgotten, {} profiles refreshed, \
+         {} skills promoted, {} retired, {} hierarchy nodes",
         report.facts_extracted,
         report.reflections,
         report.communities,
         report.forgotten,
-        report.profiles_updated
+        report.profiles_updated,
+        report.skills_promoted,
+        report.skills_retired,
+        report.hierarchy_nodes
     );
     for note in &report.notes {
         out.push_str("; ");
@@ -177,9 +227,9 @@ mod tests {
     #[test]
     fn truncate_respects_char_boundaries() {
         let text = "héllo wörld";
-        let cut = truncate(text, 3);
+        let cut = truncate_for_rollup(text, 3);
         assert!(text.starts_with(&cut) && cut.len() <= 3);
-        assert_eq!(truncate("short", 100), "short");
+        assert_eq!(truncate_for_rollup("short", 100), "short");
     }
 
     #[test]

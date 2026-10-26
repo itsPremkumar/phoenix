@@ -35,4 +35,5 @@ surrealdb = { version = "3.3.4", default-features = false, features = [
 
 [dev-dependencies]
 tempfile.workspace = true
+futures-util.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

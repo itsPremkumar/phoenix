@@ -3618,10 +3618,40 @@ pub struct CognitionConfig {
     /// Generic memory handoffs between agents.
     #[serde(default = "default_true")]
     pub handoff: bool,
+    /// The Voyager-style skill library with ledger-driven promotion.
+    #[serde(default = "default_true")]
+    pub skills: bool,
+    /// The multi-resolution summary hierarchy.
+    #[serde(default = "default_true")]
+    pub hierarchy: bool,
+    /// Theory-of-mind models between agents.
+    #[serde(default = "default_true")]
+    pub tomind: bool,
+    /// Causal chain walks over `causes` edges.
+    #[serde(default = "default_true")]
+    pub causality: bool,
+    /// Contextual compression of recall blocks.
+    #[serde(default = "default_true")]
+    pub compress: bool,
+    /// The memory-OS coordinator over the buffers.
+    #[serde(default = "default_true")]
+    pub memory_os: bool,
+    /// Memory import/export bundles.
+    #[serde(default = "default_true")]
+    pub portable: bool,
     /// The sleep-time (dream) orchestrator. Needs model calls for reflection and
     /// profile distillation; heuristics still run when off or when no model answers.
     #[serde(default)]
     pub dreaming: bool,
+    /// Consecutive successes before a candidate skill is promoted.
+    #[serde(default = "default_cognition_skill_promote")]
+    pub skill_promote_successes: usize,
+    /// Consecutive failures before a skill is retired.
+    #[serde(default = "default_cognition_skill_retire")]
+    pub skill_retire_failures: usize,
+    /// The hierarchy window rollup cadence, in hours.
+    #[serde(default = "default_cognition_hierarchy_window")]
+    pub hierarchy_window_hours: u64,
     /// The memory-stream recency weight.
     #[serde(default = "default_cognition_w_recency")]
     pub stream_w_recency: f64,
@@ -3680,6 +3710,13 @@ impl Default for CognitionConfig {
             sensory: true,
             working: true,
             handoff: true,
+            skills: true,
+            hierarchy: true,
+            tomind: true,
+            causality: true,
+            compress: true,
+            memory_os: true,
+            portable: true,
             dreaming: false,
             stream_w_recency: 0.2,
             stream_w_importance: 0.3,
@@ -3693,6 +3730,9 @@ impl Default for CognitionConfig {
             working_budget_bytes: 12_288,
             reflection_threshold: 0.65,
             reflection_min_episodes: 5,
+            skill_promote_successes: 3,
+            skill_retire_failures: 2,
+            hierarchy_window_hours: 24,
         }
     }
 }
@@ -4407,6 +4447,15 @@ fn default_cognition_reflection_threshold() -> f64 {
 }
 fn default_cognition_reflection_min_episodes() -> usize {
     5
+}
+fn default_cognition_skill_promote() -> usize {
+    3
+}
+fn default_cognition_skill_retire() -> usize {
+    2
+}
+fn default_cognition_hierarchy_window() -> u64 {
+    24
 }
 fn default_log_level() -> String {
     "info".into()

@@ -12,10 +12,11 @@ use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
 use phoenix_storage_surrealdb::engine::{optional, value, SurrealEngine};
 use phoenix_storage_surrealdb::schema::{
-    MEMORY_AFFECT_TABLE, MEMORY_BANDIT_TABLE, MEMORY_BLACKBOARD_TABLE, MEMORY_CUE_HIT_TABLE,
-    MEMORY_ENTITY_TABLE, MEMORY_FACT_TABLE, MEMORY_FEEDBACK_TABLE, MEMORY_HANDOFF_TABLE,
-    MEMORY_PROFILE_TABLE, MEMORY_REFLECTION_TABLE, MEMORY_SENSORY_TABLE, MEMORY_UNKNOWN_TABLE,
-    MEMORY_WORKING_PAGE_TABLE,
+    MEMORY_AFFECT_TABLE, MEMORY_AGENT_MODEL_TABLE, MEMORY_BANDIT_TABLE, MEMORY_BLACKBOARD_TABLE,
+    MEMORY_CALIBRATION_TABLE, MEMORY_CUE_HIT_TABLE, MEMORY_ENTITY_TABLE, MEMORY_FACT_TABLE,
+    MEMORY_FEEDBACK_TABLE, MEMORY_HANDOFF_TABLE, MEMORY_HIERARCHY_TABLE, MEMORY_PROFILE_TABLE,
+    MEMORY_REFLECTION_TABLE, MEMORY_SKILL_TABLE, MEMORY_SENSORY_TABLE, MEMORY_TABLE,
+    MEMORY_UNKNOWN_TABLE, MEMORY_WORKING_PAGE_TABLE,
 };
 
 use crate::types::*;
@@ -170,6 +171,57 @@ cognition_rows! {
         payload: String,
         state: String,
         created_at: Datetime,
+    },
+    SkillRow {
+        record_id: String,
+        name: String,
+        name_normalized: String,
+        description: String,
+        steps: String,
+        triggers: Vec<String>,
+        status: String,
+        success_count: i64,
+        failure_count: i64,
+        version: i64,
+        source_refs: Vec<String>,
+        created_at: Datetime,
+        updated_at: Datetime,
+    },
+    HierarchyRow {
+        record_id: String,
+        level: i64,
+        parent_id: Option<String>,
+        content: String,
+        covers_from: Option<Datetime>,
+        covers_to: Option<Datetime>,
+        source_ids: Vec<String>,
+        token_count: i64,
+        created_at: Datetime,
+    },
+    AgentModelRow {
+        record_id: String,
+        subject_agent: String,
+        observer_agent: String,
+        trust: f64,
+        skill_tags: Vec<String>,
+        reliability_events: String,
+        collaboration_count: i64,
+        last_interaction_at: Option<Datetime>,
+        notes: Option<String>,
+        created_at: Datetime,
+        updated_at: Datetime,
+    },
+    CalibrationRow {
+        record_id: String,
+        kind: String,
+        statement: Option<String>,
+        predicted_confidence: f64,
+        outcome: Option<bool>,
+        brier: Option<f64>,
+        created_at: Datetime,
+    },
+    MeanRow {
+        mean: Option<f64>,
     },
     CountRow {
         count: i64,
@@ -1612,6 +1664,67 @@ impl CognitionRepo {
             .collect())
     }
 
+    // ------------------------------------------------- tool-facing records
+
+    /// Write a durable note (the `memory_write` verb).
+    ///
+    /// The kind maps onto the memory taxonomy: `fact` lands as semantic,
+    /// `insight` as reflective, everything else as a plain note.
+    pub async fn write_note(
+        &self,
+        owner: &OwnerScope,
+        content: &str,
+        kind: &str,
+    ) -> CognitionResult<()> {
+        let memory_type = match kind {
+            "fact" => "semantic",
+            "insight" => "reflective",
+            _ => "note",
+        };
+        let record_id = uuid();
+        let now = now_datetime();
+        self.engine
+            .execute_with(
+                "CREATE $id SET record_id = $record_id, owner_id = $owner, scope = $scope, \
+                 memory_type = $memory_type, kind = 'semantic', content = $content, \
+                 confidence = 0.5, salience = 0.5, importance = 0.3, state = 'active', \
+                 created_at = $now, updated_at = $now;",
+                vec![
+                    ("id", value(RecordId::new(MEMORY_TABLE, record_id))),
+                    ("record_id", value(uuid())),
+                    ("owner", value(owner.owner_id.clone())),
+                    ("scope", value(owner.scope.clone())),
+                    ("memory_type", value(memory_type)),
+                    ("content", value(content.to_string())),
+                    ("now", value(now)),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// Mark a durable record dormant (the `memory_forget` verb).
+    ///
+    /// Forgetting is a write, not a delete: the record stays queryable in the
+    /// audit surface and can be revived by hand.
+    pub async fn dormant_record(&self, owner: &OwnerScope, record_id: &str) -> CognitionResult<()> {
+        self.engine
+            .execute_with(
+                "UPDATE memory_item SET state = 'dormant', updated_at = $now \
+                 WHERE record_id = $record AND owner_id = $owner AND scope = $scope;",
+                vec![
+                    ("now", value(now_datetime())),
+                    ("record", value(record_id.to_string())),
+                    ("owner", value(owner.owner_id.clone())),
+                    ("scope", value(owner.scope.clone())),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        Ok(())
+    }
+
     // ----------------------------------------------------------------- counts
 
     /// One scalar count from any table, owner-scoped.
@@ -1733,5 +1846,735 @@ fn unknown_from_row(row: UnknownRow) -> UnknownRecord {
         },
         attempts: row.attempts,
         answer: row.answer,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2: the skill library, the hierarchy, agent models, calibration,
+// live subscriptions and versioned history.
+// ---------------------------------------------------------------------------
+
+/// A time-travel read: the rows as they were at a moment, with a flag saying
+/// whether the engine honored the version clause or the read degraded to an
+/// as-of filter over creation times.
+#[derive(Debug, Clone)]
+pub struct HistoryRead<T> {
+    /// The rows the engine returned.
+    pub rows: Vec<T>,
+    /// True when the engine answered from the versionstamps; false when the
+    /// read degraded to a `created_at <= at` filter (deletions invisible).
+    pub exact: bool,
+}
+
+fn skill_from_row(row: SkillRow) -> SkillRecord {
+    SkillRecord {
+        record_id: row.record_id,
+        name: row.name,
+        name_normalized: row.name_normalized,
+        description: row.description,
+        steps: serde_json::from_str(&row.steps).unwrap_or(serde_json::Value::Array(Vec::new())),
+        triggers: row.triggers,
+        status: SkillStatus::parse(&row.status).unwrap_or(SkillStatus::Candidate),
+        success_count: row.success_count,
+        failure_count: row.failure_count,
+        version: row.version,
+        source_refs: row.source_refs,
+        updated_at: row.updated_at.to_string(),
+    }
+}
+
+fn hierarchy_from_row(row: HierarchyRow) -> HierarchyNode {
+    HierarchyNode {
+        record_id: row.record_id,
+        level: row.level,
+        parent_id: row.parent_id,
+        content: row.content,
+        covers_from: row.covers_from.map(|value| value.to_string()),
+        covers_to: row.covers_to.map(|value| value.to_string()),
+        source_ids: row.source_ids,
+        token_count: row.token_count,
+        created_at: row.created_at.to_string(),
+    }
+}
+
+fn agent_model_from_row(row: AgentModelRow) -> AgentModel {
+    AgentModel {
+        subject_agent: row.subject_agent,
+        observer_agent: row.observer_agent,
+        trust: row.trust,
+        skill_tags: row.skill_tags,
+        reliability_events: serde_json::from_str(&row.reliability_events)
+            .unwrap_or(serde_json::Value::Array(Vec::new())),
+        collaboration_count: row.collaboration_count,
+        updated_at: row.updated_at.to_string(),
+        notes: row.notes,
+    }
+}
+
+fn blackboard_from_row(row: BlackboardRow) -> BlackboardRecord {
+    BlackboardRecord {
+        record_id: row.record_id,
+        swarm_id: row.swarm_id,
+        topic: row.topic,
+        key: row.key,
+        content: row.content,
+        content_kind: crate::types::BlackboardKind::Note,
+        written_by: row.written_by,
+        revision: row.revision,
+        supersedes: row.supersedes,
+        superseded_by: row.superseded_by,
+        state: row.state,
+        created_at: row.created_at.to_string(),
+        updated_at: row.updated_at.to_string(),
+    }
+}
+
+impl CognitionRepo {
+    // ------------------------------------------------------------ skills
+
+    /// Create (or update) a skill by name. Updating an existing skill bumps
+    /// its version and keeps its outcome ledger — editing a skill's steps is
+    /// not the same as relearning it.
+    pub async fn upsert_skill(
+        &self,
+        owner: &OwnerScope,
+        name: &str,
+        description: &str,
+        steps: serde_json::Value,
+        triggers: Vec<String>,
+        source_refs: Vec<String>,
+    ) -> CognitionResult<SkillRecord> {
+        let normalized = normalize_name(name);
+        if normalized.is_empty() {
+            return Err(CognitionError::Record("skill name is empty".into()));
+        }
+        let steps_json = serde_json::to_string(&steps)
+            .map_err(|error| CognitionError::Record(error.to_string()))?;
+        let existing: Vec<SkillRow> = self
+            .engine
+            .query_with(
+                "SELECT * FROM memory_skill \
+                 WHERE owner_id = $owner AND scope = $scope AND name_normalized = $name LIMIT 1;",
+                vec![
+                    ("owner", value(owner.owner_id.clone())),
+                    ("scope", value(owner.scope.clone())),
+                    ("name", value(normalized.clone())),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        let now = now_datetime();
+        if let Some(row) = existing.into_iter().next() {
+            self.engine
+                .execute_with(
+                    "UPDATE $id SET description = $description, steps = $steps, \
+                     triggers = $triggers, version = version + 1, updated_at = $now \
+                     WHERE owner_id = $owner;",
+                    vec![
+                        ("id", value(RecordId::new(MEMORY_SKILL_TABLE, row.record_id.clone()))),
+                        ("description", value(description.to_string())),
+                        ("steps", value(steps_json)),
+                        ("triggers", value(triggers.clone())),
+                        ("now", value(now.clone())),
+                        ("owner", value(owner.owner_id.clone())),
+                    ],
+                )
+                .await
+                .map_err(storage)?;
+            return Ok(SkillRecord {
+                record_id: row.record_id,
+                name: row.name,
+                name_normalized: row.name_normalized,
+                description: description.to_string(),
+                steps,
+                triggers,
+                status: SkillStatus::parse(&row.status).unwrap_or(SkillStatus::Candidate),
+                success_count: row.success_count,
+                failure_count: row.failure_count,
+                version: row.version + 1,
+                source_refs: row.source_refs,
+                updated_at: now.to_string(),
+            });
+        }
+        let record_id = uuid();
+        self.engine
+            .execute_with(
+                "CREATE $id SET record_id = $record_id, owner_id = $owner, scope = $scope, \
+                 name = $name, name_normalized = $name_normalized, description = $description, \
+                 steps = $steps, triggers = $triggers, status = 'candidate', \
+                 success_count = 0, failure_count = 0, version = 1, source_refs = $sources, \
+                 created_at = $now, updated_at = $now;",
+                vec![
+                    ("id", value(RecordId::new(MEMORY_SKILL_TABLE, record_id.clone()))),
+                    ("record_id", value(record_id.clone())),
+                    ("owner", value(owner.owner_id.clone())),
+                    ("scope", value(owner.scope.clone())),
+                    ("name", value(name.trim().to_string())),
+                    ("name_normalized", value(normalized)),
+                    ("description", value(description.to_string())),
+                    ("steps", value(steps_json)),
+                    ("triggers", value(triggers)),
+                    ("sources", value(source_refs)),
+                    ("now", value(now.clone())),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        Ok(SkillRecord {
+            record_id,
+            name: name.trim().to_string(),
+            name_normalized: normalize_name(name),
+            description: description.to_string(),
+            steps,
+            triggers,
+            status: SkillStatus::Candidate,
+            success_count: 0,
+            failure_count: 0,
+            version: 1,
+            source_refs,
+            updated_at: now.to_string(),
+        })
+    }
+
+    /// Search the library by BM25 over names and descriptions, restricted to a
+    /// status when given.
+    pub async fn search_skills(
+        &self,
+        owner: &OwnerScope,
+        query: &str,
+        status: Option<SkillStatus>,
+        limit: u32,
+    ) -> CognitionResult<Vec<SkillRecord>> {
+        let sql = match status {
+            Some(status) => format!(
+                "SELECT * FROM memory_skill \
+                 WHERE owner_id = $owner AND scope = $scope AND status = '{}' \
+                 AND (name_normalized @@ $query OR description @@ $query) LIMIT $limit;",
+                status.as_str()
+            ),
+            None => "SELECT * FROM memory_skill \
+                     WHERE owner_id = $owner AND scope = $scope \
+                     AND (name_normalized @@ $query OR description @@ $query) LIMIT $limit;"
+                .to_string(),
+        };
+        let rows: Vec<SkillRow> = self
+            .engine
+            .query_with(
+                &sql,
+                vec![
+                    ("owner", value(owner.owner_id.clone())),
+                    ("scope", value(owner.scope.clone())),
+                    ("query", value(query.to_string())),
+                    ("limit", value(limit)),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        Ok(rows.into_iter().map(skill_from_row).collect())
+    }
+
+    /// List skills by status, most recently updated first.
+    pub async fn list_skills(
+        &self,
+        owner: &OwnerScope,
+        status: Option<SkillStatus>,
+        limit: u32,
+    ) -> CognitionResult<Vec<SkillRecord>> {
+        let (sql, params): (&str, Vec<_>) = match status {
+            Some(status) => (
+                "SELECT * FROM memory_skill WHERE owner_id = $owner AND scope = $scope \
+                 AND status = $status ORDER BY updated_at DESC LIMIT $limit;",
+                vec![
+                    ("owner", value(owner.owner_id.clone())),
+                    ("scope", value(owner.scope.clone())),
+                    ("status", value(status.as_str())),
+                    ("limit", value(limit)),
+                ],
+            ),
+            None => (
+                "SELECT * FROM memory_skill WHERE owner_id = $owner AND scope = $scope \
+                 ORDER BY updated_at DESC LIMIT $limit;",
+                vec![
+                    ("owner", value(owner.owner_id.clone())),
+                    ("scope", value(owner.scope.clone())),
+                    ("limit", value(limit)),
+                ],
+            ),
+        };
+        let rows: Vec<SkillRow> = self.engine.query_with(sql, params).await.map_err(storage)?;
+        Ok(rows.into_iter().map(skill_from_row).collect())
+    }
+
+    /// Record one outcome for a skill: a success extends the success streak and
+    /// resets the failure streak, and vice versa. The caller decides what the
+    /// new streaks mean for the status.
+    pub async fn record_skill_outcome(
+        &self,
+        owner: &OwnerScope,
+        skill_id: &str,
+        ok: bool,
+    ) -> CognitionResult<SkillRecord> {
+        let rows: Vec<SkillRow> = self
+            .engine
+            .query_with(
+                "SELECT * FROM memory_skill WHERE record_id = $record \
+                 AND owner_id = $owner AND scope = $scope LIMIT 1;",
+                vec![
+                    ("record", value(skill_id.to_string())),
+                    ("owner", value(owner.owner_id.clone())),
+                    ("scope", value(owner.scope.clone())),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        let Some(row) = rows.into_iter().next() else {
+            return Err(CognitionError::Record(format!("unknown skill {skill_id}")));
+        };
+        let (success_count, failure_count) = if ok {
+            (row.success_count + 1, 0)
+        } else {
+            (0, row.failure_count + 1)
+        };
+        self.engine
+            .execute_with(
+                "UPDATE $id SET success_count = $success, failure_count = $failure, \
+                 updated_at = $now WHERE owner_id = $owner;",
+                vec![
+                    ("id", value(RecordId::new(MEMORY_SKILL_TABLE, row.record_id.clone()))),
+                    ("success", value(success_count)),
+                    ("failure", value(failure_count)),
+                    ("now", value(now_datetime())),
+                    ("owner", value(owner.owner_id.clone())),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        let mut record = skill_from_row(row);
+        record.success_count = success_count;
+        record.failure_count = failure_count;
+        Ok(record)
+    }
+
+    /// Move a skill through its lifecycle.
+    pub async fn set_skill_status(
+        &self,
+        owner: &OwnerScope,
+        skill_id: &str,
+        status: SkillStatus,
+    ) -> CognitionResult<()> {
+        self.engine
+            .execute_with(
+                "UPDATE $id SET status = $status, updated_at = $now WHERE owner_id = $owner;",
+                vec![
+                    ("id", value(RecordId::new(MEMORY_SKILL_TABLE, skill_id.to_string()))),
+                    ("status", value(status.as_str())),
+                    ("now", value(now_datetime())),
+                    ("owner", value(owner.owner_id.clone())),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    // ---------------------------------------------------------- hierarchy
+
+    /// Append a node to the summary tree.
+    pub async fn insert_hierarchy_node(
+        &self,
+        owner: &OwnerScope,
+        level: i64,
+        parent_id: Option<String>,
+        content: &str,
+        covers_from: Option<String>,
+        covers_to: Option<String>,
+        source_ids: Vec<String>,
+        token_count: i64,
+    ) -> CognitionResult<HierarchyNode> {
+        let record_id = uuid();
+        self.engine
+            .execute_with(
+                "CREATE $id SET record_id = $record_id, owner_id = $owner, scope = $scope, \
+                 level = $level, parent_id = $parent, content = $content, \
+                 covers_from = $from, covers_to = $to, source_ids = $sources, \
+                 token_count = $tokens, created_at = $now;",
+                vec![
+                    ("id", value(RecordId::new(MEMORY_HIERARCHY_TABLE, record_id.clone()))),
+                    ("record_id", value(record_id.clone())),
+                    ("owner", value(owner.owner_id.clone())),
+                    ("scope", value(owner.scope.clone())),
+                    ("level", value(level.clamp(0, 3))),
+                    ("parent", optional(parent_id)),
+                    ("content", value(content.to_string())),
+                    (
+                        "from",
+                        optional(covers_from.map(|s| datetime_from_rfc3339(&s)).transpose()?),
+                    ),
+                    (
+                        "to",
+                        optional(covers_to.map(|s| datetime_from_rfc3339(&s)).transpose()?),
+                    ),
+                    ("sources", value(source_ids.clone())),
+                    ("tokens", value(token_count)),
+                    ("now", value(now_datetime())),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        Ok(HierarchyNode {
+            record_id,
+            level: level.clamp(0, 3),
+            parent_id,
+            content: content.to_string(),
+            covers_from,
+            covers_to,
+            source_ids,
+            token_count,
+            created_at: now_datetime().to_string(),
+        })
+    }
+
+    /// List nodes at one level, newest first.
+    pub async fn list_hierarchy(
+        &self,
+        owner: &OwnerScope,
+        level: i64,
+        limit: u32,
+    ) -> CognitionResult<Vec<HierarchyNode>> {
+        let rows: Vec<HierarchyRow> = self
+            .engine
+            .query_with(
+                "SELECT * FROM memory_hierarchy WHERE owner_id = $owner AND scope = $scope \
+                 AND level = $level ORDER BY created_at DESC LIMIT $limit;",
+                vec![
+                    ("owner", value(owner.owner_id.clone())),
+                    ("scope", value(owner.scope.clone())),
+                    ("level", value(level.clamp(0, 3))),
+                    ("limit", value(limit)),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        Ok(rows.into_iter().map(hierarchy_from_row).collect())
+    }
+
+    // ------------------------------------------------------- agent models
+
+    /// Read (or create) one agent's model of another.
+    pub async fn upsert_agent_model(
+        &self,
+        owner: &OwnerScope,
+        subject_agent: &str,
+        observer_agent: &str,
+    ) -> CognitionResult<AgentModel> {
+        let rows: Vec<AgentModelRow> = self
+            .engine
+            .query_with(
+                "SELECT * FROM memory_agent_model \
+                 WHERE owner_id = $owner AND scope = $scope \
+                 AND subject_agent = $subject AND observer_agent = $observer LIMIT 1;",
+                vec![
+                    ("owner", value(owner.owner_id.clone())),
+                    ("scope", value(owner.scope.clone())),
+                    ("subject", value(subject_agent.to_string())),
+                    ("observer", value(observer_agent.to_string())),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        if let Some(row) = rows.into_iter().next() {
+            return Ok(agent_model_from_row(row));
+        }
+        let now = now_datetime();
+        let record_id = uuid();
+        self.engine
+            .execute_with(
+                "CREATE $id SET record_id = $record_id, owner_id = $owner, scope = $scope, \
+                 subject_agent = $subject, observer_agent = $observer, trust = 0.5, \
+                 skill_tags = [], reliability_events = '[]', collaboration_count = 0, \
+                 created_at = $now, updated_at = $now;",
+                vec![
+                    ("id", value(RecordId::new(MEMORY_AGENT_MODEL_TABLE, record_id.clone()))),
+                    ("record_id", value(record_id.clone())),
+                    ("owner", value(owner.owner_id.clone())),
+                    ("scope", value(owner.scope.clone())),
+                    ("subject", value(subject_agent.to_string())),
+                    ("observer", value(observer_agent.to_string())),
+                    ("now", value(now)),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        Ok(AgentModel {
+            subject_agent: subject_agent.to_string(),
+            observer_agent: observer_agent.to_string(),
+            trust: 0.5,
+            skill_tags: Vec::new(),
+            reliability_events: serde_json::Value::Array(Vec::new()),
+            collaboration_count: 0,
+            updated_at: now.to_string(),
+            notes: None,
+        })
+    }
+
+    /// Write a model back (trust, tags, ledger).
+    ///
+    /// The update goes by natural key, not by record id: the model's row was
+    /// created under a uuid, and the unique (owner, scope, subject, observer)
+    /// index must see exactly one row per pair.
+    pub async fn save_agent_model(
+        &self,
+        owner: &OwnerScope,
+        model: &AgentModel,
+    ) -> CognitionResult<()> {
+        let events = serde_json::to_string(&model.reliability_events)
+            .map_err(|error| CognitionError::Record(error.to_string()))?;
+        let now = now_datetime();
+        self.engine
+            .execute_with(
+                "UPDATE memory_agent_model SET trust = $trust, skill_tags = $tags, \
+                 reliability_events = $events, collaboration_count = $count, \
+                 last_interaction_at = $now, notes = $notes, updated_at = $now \
+                 WHERE owner_id = $owner AND scope = $scope \
+                 AND subject_agent = $subject AND observer_agent = $observer;",
+                vec![
+                    ("trust", value(model.trust.clamp(0.0, 1.0))),
+                    ("tags", value(model.skill_tags.clone())),
+                    ("events", value(events)),
+                    ("count", value(model.collaboration_count)),
+                    ("notes", optional(model.notes.clone())),
+                    ("subject", value(model.subject_agent.clone())),
+                    ("observer", value(model.observer_agent.clone())),
+                    ("now", value(now)),
+                    ("owner", value(owner.owner_id.clone())),
+                    ("scope", value(owner.scope.clone())),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// One observer's models, most-trusted first.
+    pub async fn list_agent_models(
+        &self,
+        owner: &OwnerScope,
+        observer_agent: &str,
+        limit: u32,
+    ) -> CognitionResult<Vec<AgentModel>> {
+        let rows: Vec<AgentModelRow> = self
+            .engine
+            .query_with(
+                "SELECT * FROM memory_agent_model \
+                 WHERE owner_id = $owner AND scope = $scope AND observer_agent = $observer \
+                 ORDER BY trust DESC LIMIT $limit;",
+                vec![
+                    ("owner", value(owner.owner_id.clone())),
+                    ("scope", value(owner.scope.clone())),
+                    ("observer", value(observer_agent.to_string())),
+                    ("limit", value(limit)),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        Ok(rows.into_iter().map(agent_model_from_row).collect())
+    }
+
+    // -------------------------------------------------------- calibration
+
+    /// Record a predicted confidence; the outcome comes later.
+    pub async fn record_calibration(
+        &self,
+        owner: &OwnerScope,
+        kind: &str,
+        statement: Option<String>,
+        predicted_confidence: f64,
+    ) -> CognitionResult<CalibrationRecord> {
+        let record_id = uuid();
+        self.engine
+            .execute_with(
+                "CREATE $id SET record_id = $record_id, owner_id = $owner, scope = $scope, \
+                 kind = $kind, statement = $statement, predicted_confidence = $confidence, \
+                 outcome = NONE, brier = NONE, created_at = $now;",
+                vec![
+                    ("id", value(RecordId::new(MEMORY_CALIBRATION_TABLE, record_id.clone()))),
+                    ("record_id", value(record_id.clone())),
+                    ("owner", value(owner.owner_id.clone())),
+                    ("scope", value(owner.scope.clone())),
+                    ("kind", value(kind.to_string())),
+                    ("statement", optional(statement)),
+                    ("confidence", value(predicted_confidence.clamp(0.0, 1.0))),
+                    ("now", value(now_datetime())),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        Ok(CalibrationRecord {
+            record_id,
+            kind: kind.to_string(),
+            statement,
+            predicted_confidence: predicted_confidence.clamp(0.0, 1.0),
+            outcome: None,
+            brier: None,
+        })
+    }
+
+    /// Settle a prediction with its outcome, writing the Brier score.
+    pub async fn resolve_calibration(
+        &self,
+        owner: &OwnerScope,
+        record_id: &str,
+        outcome: bool,
+    ) -> CognitionResult<()> {
+        let rows: Vec<CalibrationRow> = self
+            .engine
+            .query_with(
+                "SELECT * FROM memory_calibration WHERE record_id = $record \
+                 AND owner_id = $owner LIMIT 1;",
+                vec![
+                    ("record", value(record_id.to_string())),
+                    ("owner", value(owner.owner_id.clone())),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        let Some(row) = rows.into_iter().next() else {
+            return Ok(());
+        };
+        let outcome_value = if outcome { 1.0 } else { 0.0 };
+        let brier = (row.predicted_confidence - outcome_value).powi(2);
+        self.engine
+            .execute_with(
+                "UPDATE $id SET outcome = $outcome, brier = $brier, resolved_at = $now;",
+                vec![
+                    ("id", value(RecordId::new(MEMORY_CALIBRATION_TABLE, row.record_id.clone()))),
+                    ("outcome", value(outcome)),
+                    ("brier", value(brier)),
+                    ("now", value(now_datetime())),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// The running calibration: (resolved count, mean Brier). The mean is the
+    /// agent's calibration score — lower is better calibrated.
+    pub async fn calibration_stats(
+        &self,
+        owner: &OwnerScope,
+        kind: &str,
+    ) -> CognitionResult<(i64, f64)> {
+        let count = self
+            .count(
+                owner,
+                MEMORY_CALIBRATION_TABLE,
+                Some(&format!("kind = '{kind}' AND outcome IS NOT NONE")),
+            )
+            .await?;
+        if count == 0 {
+            return Ok((0, 0.0));
+        }
+        let rows: Vec<MeanRow> = self
+            .engine
+            .query_with(
+                "SELECT math::mean(brier) AS mean FROM memory_calibration \
+                 WHERE owner_id = $owner AND scope = $scope AND kind = $kind \
+                 AND brier IS NOT NONE GROUP ALL;",
+                vec![
+                    ("owner", value(owner.owner_id.clone())),
+                    ("scope", value(owner.scope.clone())),
+                    ("kind", value(kind.to_string())),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        let mean = rows.first().and_then(|row| row.mean).unwrap_or(0.0);
+        Ok((count, mean))
+    }
+
+    // ---------------------------------------------------- live + versioned
+
+    /// Subscribe to a swarm's blackboard pushes.
+    ///
+    /// This is the phase-2 upgrade over polling: the engine pushes each change
+    /// as it happens, so a swarm member sees a keyed write the moment it lands.
+    pub async fn subscribe_blackboard(
+        &self,
+        owner: &OwnerScope,
+        swarm_id: &str,
+    ) -> CognitionResult<surrealdb::method::QueryStream<surrealdb::types::Value>> {
+        let mut response = self
+            .engine
+            .db()
+            .query("LIVE SELECT * FROM memory_blackboard WHERE owner_id = $owner AND swarm_id = $swarm;")
+            .bind(("owner", value(owner.owner_id.clone())))
+            .bind(("swarm", value(swarm_id.to_string())))
+            .await
+            .map_err(|error| {
+                CognitionError::Storage(format!("cannot open the live query: {error}"))
+            })?;
+        response = response
+            .check()
+            .map_err(|error| {
+                CognitionError::Storage(format!("cannot open the live query: {error}"))
+            })?;
+        let stream = response
+            .stream(0)
+            .map_err(|error| {
+                CognitionError::Storage(format!("cannot open the live query: {error}"))
+            })?;
+        Ok(stream)
+    }
+
+    /// A board as it was at a moment: a `VERSION` read against SurrealKV's
+    /// versionstamps, degrading to a created-at filter when the engine does
+    /// not honor the clause.
+    pub async fn board_history_at(
+        &self,
+        owner: &OwnerScope,
+        swarm_id: &str,
+        at_rfc3339: &str,
+        limit: u32,
+    ) -> CognitionResult<HistoryRead<BlackboardRecord>> {
+        let at = datetime_from_rfc3339(at_rfc3339)?;
+        let versioned: Result<Vec<BlackboardRow>, _> = self
+            .engine
+            .query_with(
+                "SELECT * FROM memory_blackboard \
+                 WHERE owner_id = $owner AND swarm_id = $swarm VERSION $at LIMIT $limit;",
+                vec![
+                    ("owner", value(owner.owner_id.clone())),
+                    ("swarm", value(swarm_id.to_string())),
+                    ("at", value(at.clone())),
+                    ("limit", value(limit)),
+                ],
+            )
+            .await;
+        if let Ok(rows) = versioned {
+            return Ok(HistoryRead {
+                rows: rows.into_iter().map(blackboard_from_row).collect(),
+                exact: true,
+            });
+        }
+        let rows: Vec<BlackboardRow> = self
+            .engine
+            .query_with(
+                "SELECT * FROM memory_blackboard \
+                 WHERE owner_id = $owner AND swarm_id = $swarm AND created_at <= $at \
+                 ORDER BY created_at DESC LIMIT $limit;",
+                vec![
+                    ("owner", value(owner.owner_id.clone())),
+                    ("swarm", value(swarm_id.to_string())),
+                    ("at", value(at)),
+                    ("limit", value(limit)),
+                ],
+            )
+            .await
+            .map_err(storage)?;
+        Ok(HistoryRead {
+            rows: rows.into_iter().map(blackboard_from_row).collect(),
+            exact: false,
+        })
     }
 }

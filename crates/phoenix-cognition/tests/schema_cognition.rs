@@ -5,6 +5,7 @@
 //! Everything else is exercised by the module tests and the broader `cognition.rs`
 //! integration suite.
 
+use futures_util::StreamExt;
 use phoenix_storage_surrealdb::engine::SurrealEngine;
 use surrealdb::types::SurrealValue;
 
@@ -233,4 +234,169 @@ async fn the_fact_relation_round_trips() {
     assert_eq!(facts.len(), 1);
     assert_eq!(facts[0].fact_id, "f1");
     assert_eq!(facts[0].kind, "works_on");
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2: the advanced SurrealDB feature trials. Each feature is exercised on
+// the real engine before the crate trusts it.
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn the_fact_invalidation_event_writes_an_audit_row() {
+    let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+    // Two entities and one fact, then an invalidation: the schema event must
+    // emit one audit row without any polling sweeper.
+    for (id, name) in [("evt-a", "Alice"), ("evt-b", "Build")] {
+        engine
+            .execute_with(
+                "CREATE $id SET record_id = $record_id, owner_id = 'o', scope = 'global', \
+                 name = $name, name_normalized = $norm, entity_type = 'concept', \
+                 observation_count = 1, salience = 0.5, first_seen_at = time::now(), \
+                 last_seen_at = time::now(), created_at = time::now(), updated_at = time::now();",
+                vec![
+                    ("id", phoenix_storage_surrealdb::engine::value(surrealdb::types::RecordId::new("memory_entity", id))),
+                    ("record_id", phoenix_storage_surrealdb::engine::value(id.to_string())),
+                    ("name", phoenix_storage_surrealdb::engine::value(name.to_string())),
+                    ("norm", phoenix_storage_surrealdb::engine::value(name.to_lowercase())),
+                ],
+            )
+            .await
+            .expect("the entity writes");
+    }
+    engine
+        .execute_with(
+            "RELATE $a->$edge->$b SET fact_id = 'evt-f1', owner_id = 'o', scope = 'global', \
+             kind = 'causes', fact_text = 'Alice causes builds', confidence = 0.8, \
+             t_valid = time::now(), observed_at = time::now(), source_refs = [], weight = 0.8;",
+            vec![
+                ("a", phoenix_storage_surrealdb::engine::value(surrealdb::types::RecordId::new("memory_entity", "evt-a"))),
+                ("edge", phoenix_storage_surrealdb::engine::value(surrealdb::types::RecordId::new("memory_fact", "evt-f1"))),
+                ("b", phoenix_storage_surrealdb::engine::value(surrealdb::types::RecordId::new("memory_entity", "evt-b"))),
+            ],
+        )
+        .await
+        .expect("the fact relates");
+    engine
+        .execute_with(
+            "UPDATE memory_fact SET t_invalid = time::now() WHERE fact_id = 'evt-f1';",
+            vec![],
+        )
+        .await
+        .expect("the invalidation writes");
+
+    #[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
+    struct AuditRow {
+        fact_id: String,
+    }
+    let audits: Vec<AuditRow> = engine
+        .query("SELECT fact_id FROM memory_fact_event;")
+        .await
+        .expect("the audit reads");
+    assert_eq!(
+        audits.len(),
+        1,
+        "the invalidation event must emit exactly one audit row"
+    );
+    assert_eq!(audits[0].fact_id, "evt-f1");
+}
+
+#[tokio::test]
+async fn the_blackboard_supports_live_push() {
+    let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+    // Open the subscription the way the repo does: a LIVE SELECT stream.
+    let mut response = engine
+        .db()
+        .query("LIVE SELECT * FROM memory_blackboard WHERE swarm_id = $swarm;")
+        .bind(("swarm", "live-test-swarm".to_string()))
+        .await
+        .expect("the live query opens");
+    response = response.check().expect("the live query checks");
+    let mut stream = response
+        .stream(0)
+        .expect("the live query streams");
+    // Write a row; the subscription must receive a notification for it.
+    engine
+        .execute_with(
+            "CREATE $id SET record_id = 'live-1', owner_id = 'o', scope = 'swarm', \
+             swarm_id = 'live-test-swarm', topic = 'general', key = '', \
+             content = 'a push arrives', content_kind = 'note', written_by = 'test', \
+             revision = 1, state = 'active', visibility = 'swarm', \
+             created_at = time::now(), updated_at = time::now();",
+            vec![(
+                "id",
+                phoenix_storage_surrealdb::engine::value(surrealdb::types::RecordId::new(
+                    "memory_blackboard",
+                    "live-1",
+                )),
+            )],
+        )
+        .await
+        .expect("the board write lands");
+    let notification = tokio::time::timeout(std::time::Duration::from_secs(5), stream.next())
+        .await
+        .expect("the push arrives within five seconds");
+    assert!(notification.is_some(), "the live subscription must push the write");
+}
+
+#[tokio::test]
+async fn versioned_history_reads_degrade_gracefully() {
+    let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+    engine
+        .execute_with(
+            "CREATE $id SET record_id = 'hist-1', owner_id = 'o', scope = 'swarm', \
+             swarm_id = 'hist-swarm', topic = 'general', key = '', content = 'old state', \
+             content_kind = 'note', written_by = 'test', revision = 1, state = 'active', \
+             visibility = 'swarm', created_at = time::now() - 1h, updated_at = time::now() - 1h;",
+            vec![(
+                "id",
+                phoenix_storage_surrealdb::engine::value(surrealdb::types::RecordId::new(
+                    "memory_blackboard",
+                    "hist-1",
+                )),
+            )],
+        )
+        .await
+        .expect("the historical row writes");
+    let repo = phoenix_cognition::repo::CognitionRepo::new(engine);
+    let owner = phoenix_cognition::types::OwnerScope::global("o");
+    // A read at a moment after the write must see the row, whether the engine
+    // honored VERSION or degraded to the created-at filter.
+    let read = repo
+        .board_history_at(&owner, "hist-swarm", &chrono::Utc::now().to_rfc3339(), 10)
+        .await
+        .expect("the history read runs");
+    assert_eq!(read.rows.len(), 1, "the historical row is visible");
+    let before = repo
+        .board_history_at(&owner, "hist-swarm", &"2020-01-01T00:00:00Z".to_string(), 10)
+        .await
+        .expect("the pre-write read runs");
+    assert!(
+        before.rows.is_empty() || !before.exact,
+        "before the write there is nothing (exactly, or via the degraded filter)"
+    );
+}
+
+#[tokio::test]
+async fn the_diskann_index_probe() {
+    // DiskANN ships in this build (`--cfg diskann`), but the index syntax is a
+    // moving target: probe it on the live engine and report. A green probe is
+    // the precondition for adopting it into the shipped schema, never an
+    // assumption.
+    let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
+    let probe = engine
+        .execute(
+            "DEFINE INDEX IF NOT EXISTS memory_vector_diskann_probe \
+             ON TABLE memory_vector FIELDS embedding \
+             DISKANN DIMENSION 384 DIST COSINE;",
+        )
+        .await;
+    match probe {
+        Ok(()) => {
+            // If it applied, clean it up so the test leaves no residue.
+            let _ = engine.execute("REMOVE INDEX IF NOT EXISTS memory_vector_diskann_probe ON TABLE memory_vector;").await;
+        }
+        Err(error) => {
+            eprintln!("DiskANN probe did not apply (kept deferred): {error}");
+        }
+    }
 }
