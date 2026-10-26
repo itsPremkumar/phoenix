@@ -74,6 +74,13 @@ pub trait Proposer: Send + Sync {
         label: &str,
         options: CallOptions,
     ) -> Result<Reply>;
+
+    /// The model id the session resolves to, when the channel can name one.
+    ///
+    /// The run identity records it so a runs directory refuses to mix two configurations.
+    fn model_id(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The Phoenix proposer: an agentic session over the Phoenix tool registry, rooted at the
@@ -206,13 +213,37 @@ impl PhoenixProposer {
         ];
         let mut cost = 0.0f64;
         let mut steps = 0usize;
+        // Two consecutive transport failures mean the channel is down, not that the model is
+        // thinking: burning the rest of the step budget on a dead channel turns a clean
+        // retryable error into a step-limit string, and the retry above us pays for nothing.
+        let mut consecutive_failures = 0usize;
+        let deadline =
+            Instant::now() + std::time::Duration::from_secs(self.timeout_secs.max(1));
 
         for _ in 0..self.max_steps {
+            if Instant::now() >= deadline {
+                return (
+                    format!("the session exceeded its wall-clock budget of {}s", self.timeout_secs),
+                    cost,
+                    steps,
+                );
+            }
             let request =
                 ChatRequest::new(model.clone(), messages.clone()).with_tools(specs.clone());
             let response = match self.router.complete_with(&request, None).await {
-                Ok(response) => response,
+                Ok(response) => {
+                    consecutive_failures = 0;
+                    response
+                }
                 Err(error) => {
+                    consecutive_failures += 1;
+                    if consecutive_failures >= 2 {
+                        return (
+                            format!("the model call failed twice in a row: {error}"),
+                            cost,
+                            steps,
+                        );
+                    }
                     messages.push(Message::user(format!(
                         "The model call failed: {error}. Continue from what you have."
                     )));
@@ -373,6 +404,15 @@ impl Proposer for PhoenixProposer {
             "[{label}] phoenix/{}: {last_error}",
             self.model()
         )))
+    }
+
+    fn model_id(&self) -> Option<String> {
+        let model = self.model();
+        if model.is_empty() {
+            None
+        } else {
+            Some(model)
+        }
     }
 }
 
@@ -752,6 +792,10 @@ impl Proposer for ClaudeCliProposer {
         }
         Ok(reply)
     }
+
+    fn model_id(&self) -> Option<String> {
+        self.model.clone().filter(|model| !model.is_empty())
+    }
 }
 
 /// The OpenCode channel: a session run by the OpenCode CLI.
@@ -1057,6 +1101,14 @@ impl Proposer for OpenCodeProposer {
             )));
         }
         Ok(reply)
+    }
+
+    fn model_id(&self) -> Option<String> {
+        if self.model.is_empty() {
+            None
+        } else {
+            Some(self.model.clone())
+        }
     }
 }
 

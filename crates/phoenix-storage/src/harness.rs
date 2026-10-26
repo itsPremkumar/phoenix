@@ -263,7 +263,7 @@ impl Store {
                     )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let rows = stmt
-                    .query_row(params![run_id], |row| {
+                    .query_map(params![run_id], |row| {
                         Ok(HarnessSelectionRow {
                             id: row.get(0)?,
                             run_id: row.get(1)?,
@@ -278,9 +278,10 @@ impl Store {
                             created_at: row.get(10)?,
                         })
                     })
-                    .optional()
-                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                Ok(rows.into_iter().collect())
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?
+                    .filter_map(|row| row.ok())
+                    .collect();
+                Ok(rows)
             })
         })
         .await

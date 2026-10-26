@@ -593,12 +593,15 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                     dataset_root,
                     k,
                     modes,
+                    probes,
+                    max_usd,
                     seed,
                     tag,
                     tasks,
                     base,
                     rubric,
                     model,
+                    selector_model,
                     runs,
                     library,
                 } => {
@@ -607,6 +610,8 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                         harness::Overrides {
                             k,
                             modes,
+                            probes: Some(probes),
+                            max_usd,
                             seed,
                             tag,
                             only_tasks: None,
@@ -617,6 +622,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                             base,
                             rubric,
                             model,
+                            selector_model,
                             substrate,
                             channel,
                             benchmark,
@@ -686,6 +692,8 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                     dataset_root,
                     k,
                     modes,
+                    probes,
+                    max_usd,
                     seed,
                     tag,
                     only_tasks,
@@ -694,12 +702,15 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                     base,
                     rubric,
                     model,
+                    selector_model,
                     runs,
                     library,
                 } => {
                     harness::sweep(harness::Overrides {
                         k,
                         modes,
+                        probes: Some(probes),
+                        max_usd,
                         seed,
                         tag,
                         only_tasks,
@@ -710,6 +721,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                         base,
                         rubric,
                         model,
+                        selector_model,
                         substrate,
                         channel,
                         benchmark,
@@ -721,16 +733,20 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                 cli::HarnessSubcommand::Report {
                     tasks,
                     base,
+                    bases,
                     runs,
                     library,
                 } => {
-                    harness::report(harness::Overrides {
-                        runs,
-                        library,
-                        tasks,
-                        base,
-                        ..Default::default()
-                    })
+                    harness::report(
+                        bases,
+                        harness::Overrides {
+                            runs,
+                            library,
+                            tasks,
+                            base,
+                            ..Default::default()
+                        },
+                    )
                     .await
                 }
                 cli::HarnessSubcommand::Library {

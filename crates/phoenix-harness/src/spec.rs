@@ -390,6 +390,24 @@ pub struct RunOutcome {
     pub files: Vec<PathBuf>,
     /// What the run cost.
     pub cost_usd: f64,
+    /// How long the run took.
+    pub wall_s: f64,
+}
+
+/// One finished rollout, as the method sees it: where it landed and what it spent.
+///
+/// The cost and the wall clock are first-class because the ledger's identity claim (`R = 4k`)
+/// is checked against counts, but its *spend* claim is only meaningful when the rollouts carry
+/// what they actually cost. A rollout that reports `0.0` is claiming to have been free, which
+/// is a lie every downstream budget analysis inherits.
+#[derive(Debug, Clone)]
+pub struct RunExecution {
+    /// Where the rollout wrote its artefacts.
+    pub run_dir: PathBuf,
+    /// What the run cost.
+    pub cost_usd: f64,
+    /// How long the run took.
+    pub wall_s: f64,
 }
 
 /// The agent framework a solver rollout runs under.
@@ -403,6 +421,12 @@ pub trait Substrate: Send + Sync {
 
     /// Stage an editable tree as substrate-native files.
     async fn materialise(&self, tree: &HarnessTree) -> Result<Install>;
+
+    /// Where a run with this id writes its artefacts, before it has run.
+    ///
+    /// The completion markers that memoize a rollout live beside the artefacts, so the
+    /// adapter must be able to address the run's directory without executing it.
+    fn run_root(&self, run_id: &str) -> PathBuf;
 
     /// Run one rollout under an installed harness.
     async fn execute(&self, request: &RunRequest, install: &Install) -> Result<RunOutcome>;
@@ -452,7 +476,7 @@ pub trait BenchmarkAdapter: Send + Sync {
         None
     }
 
-    /// Run one rollout and return its run directory.
+    /// Run one rollout and return where it landed and what it spent.
     ///
     /// `harness_dir = None` means the unmodified base harness.
     async fn execute(
@@ -461,7 +485,7 @@ pub trait BenchmarkAdapter: Send + Sync {
         harness_dir: Option<&Path>,
         run_id: &str,
         timeout: Option<u64>,
-    ) -> Result<PathBuf>;
+    ) -> Result<RunExecution>;
 
     /// Run several rollouts of the same task, natively batched when the substrate can.
     ///
@@ -473,7 +497,7 @@ pub trait BenchmarkAdapter: Send + Sync {
         harness_dir: Option<&Path>,
         run_ids: &[String],
         timeout: Option<u64>,
-    ) -> Result<Vec<PathBuf>> {
+    ) -> Result<Vec<RunExecution>> {
         let mut out = Vec::with_capacity(run_ids.len());
         for run_id in run_ids {
             out.push(self.execute(task_id, harness_dir, run_id, timeout).await?);

@@ -263,7 +263,11 @@ impl Library {
         Ok(Some(dir))
     }
 
-    /// Regenerate `INDEX.md` from what is on disk.
+    /// Regenerate `INDEX.md` from what is on disk, strongest lessons first.
+    ///
+    /// Entries are ordered by their lesson's confidence tier (high, then medium and the
+    /// unlabelled, then low), ties broken by task name. Retrieval reads the index first, so
+    /// the strongest lessons should be what it opens with.
     pub fn rebuild_index(&self) -> Result<PathBuf> {
         let mut rows = vec![
             format!("# Library — {}", self.domain),
@@ -274,13 +278,26 @@ impl Library {
                 .to_string(),
             String::new(),
         ];
-        let names = self.entries();
-        if names.is_empty() {
+        let mut ordered: Vec<(String, String, String)> = Vec::new();
+        for name in self.entries() {
+            let entry_dir = self.dir().join("harnesses").join(name.clone());
+            let cue = field(&entry_dir.join("EXPERIENCE.md"), "cue");
+            let confidence = confidence_tier(&field(
+                &entry_dir.join("EXPERIENCE.md"),
+                "confidence",
+            ));
+            ordered.push((name, cue, confidence));
+        }
+        ordered.sort_by(|left, right| {
+            tier_rank(&left.2)
+                .cmp(&tier_rank(&right.2))
+                .then_with(|| left.0.cmp(&right.0))
+        });
+        if ordered.is_empty() {
             rows.push("_(empty — this is the first task in this domain)_".to_string());
         }
-        for name in &names {
+        for (name, cue, confidence) in &ordered {
             let entry_dir = self.dir().join("harnesses").join(name);
-            let cue = field(&entry_dir.join("EXPERIENCE.md"), "cue");
             let tree = tree::read_tree(&self.surface, entry_dir.join("harness"), None);
             rows.push(format!("## `harnesses/{name}/`"));
             rows.push(format!(
@@ -291,6 +308,9 @@ impl Library {
             if !cue.is_empty() {
                 rows.push(format!("- cue:     {cue}"));
             }
+            if *confidence != "unknown" {
+                rows.push(format!("- confidence: {confidence}"));
+            }
             rows.push(String::new());
         }
         let dir = self.dir();
@@ -298,6 +318,62 @@ impl Library {
         let index = self.index();
         std::fs::write(&index, rows.join("\n"))?;
         Ok(index)
+    }
+
+    /// Retract one adopted entry whose grade later came in below its own base rollouts.
+    ///
+    /// A library that can only grow will keep a measured regression as if it were knowledge.
+    /// The entry is dropped from the domain and the retraction is recorded, so the next task
+    /// neither inherits the lesson nor silently loses the history.
+    pub fn retract_regression(
+        &mut self,
+        task_id: &str,
+        adopted_frac: f64,
+        base_frac: f64,
+    ) -> Result<bool> {
+        let dir = self.entry_dir(task_id);
+        if !dir.is_dir() {
+            return Ok(false);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        let regression_file = self.dir().join("REGRESSIONS.md");
+        let line = format!(
+            "- `{}`: adopted harness graded {:.0}% against base {:.0}% -- entry retracted so \
+             the domain does not inherit a measured regression.\n",
+            task_id,
+            100.0 * adopted_frac,
+            100.0 * base_frac
+        );
+        let mut body = match std::fs::read_to_string(&regression_file) {
+            Ok(existing) => existing,
+            Err(_) => "# Library regressions\n\nAdopted harnesses that later graded below \
+                       their own base rollouts. Entries are retracted, not kept.\n\n"
+                .to_string(),
+        };
+        body.push_str(&line);
+        std::fs::write(&regression_file, body)?;
+        self.rebuild_index()?;
+        Ok(true)
+    }
+}
+
+/// The confidence tier a lesson's confidence line declares.
+fn confidence_tier(confidence: &str) -> String {
+    let lowered = confidence.to_ascii_lowercase();
+    for tier in ["high", "medium", "low"] {
+        if lowered.starts_with(tier) {
+            return tier.to_string();
+        }
+    }
+    "unknown".to_string()
+}
+
+/// The sort rank of a confidence tier: high first, then medium and unknown, then low.
+fn tier_rank(tier: &str) -> u8 {
+    match tier {
+        "high" => 0,
+        "low" => 2,
+        _ => 1,
     }
 }
 
@@ -458,5 +534,59 @@ mod tests {
             .unwrap();
         assert!(stored.is_none());
         assert!(library.entries().is_empty());
+    }
+
+    #[test]
+    fn a_regression_retracts_its_entry_and_is_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::new(dir.path(), "legal", phoenix_surface());
+        let harness = HarnessTree::from([(
+            "systemprompt.md".to_string(),
+            "You are Phoenix.".to_string(),
+        )]);
+        library
+            .add("task-1", &harness, "why", "agg1", "run-1", &experience())
+            .unwrap();
+        let retracted = library
+            .retract_regression("task-1", 0.25, 0.75)
+            .unwrap();
+        assert!(retracted);
+        assert!(
+            !library.entries().contains(&"task-1".to_string()),
+            "the regressed entry is gone"
+        );
+        let index = std::fs::read_to_string(library.index()).unwrap();
+        assert!(!index.contains("harnesses/task-1/"));
+        let regressions =
+            std::fs::read_to_string(library.dir().join("REGRESSIONS.md")).unwrap();
+        assert!(regressions.contains("`task-1`"));
+        assert!(regressions.contains("25%"));
+        // An unknown task is not a regression; nothing is written for it.
+        assert!(!library.retract_regression("task-never-run", 0.0, 1.0).unwrap());
+    }
+
+    #[test]
+    fn the_index_orders_strong_confidence_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::new(dir.path(), "legal", phoenix_surface());
+        let harness = HarnessTree::from([(
+            "systemprompt.md".to_string(),
+            "You are Phoenix.".to_string(),
+        )]);
+        let mut low = experience();
+        low.confidence = "low: a single rollout stands behind it".to_string();
+        library
+            .add("task-a", &harness, "why", "agg1", "", &low)
+            .unwrap();
+        let mut high = experience();
+        high.confidence = "high: the contrast is in every run".to_string();
+        library
+            .add("task-b", &harness, "why", "agg1", "", &high)
+            .unwrap();
+        library.rebuild_index().unwrap();
+        let index = std::fs::read_to_string(library.index()).unwrap();
+        let first = index.find("harnesses/task-b/").unwrap();
+        let second = index.find("harnesses/task-a/").unwrap();
+        assert!(first < second, "the high-confidence lesson is listed first");
     }
 }

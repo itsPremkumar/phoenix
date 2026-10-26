@@ -69,11 +69,13 @@ pub struct ModeResult {
     pub task_id: String,
     /// The width or the depth.
     pub k: usize,
+    /// How many replicates each candidate and final was rolled.
+    pub probes: usize,
     /// The stages, in order.
     pub stages: Vec<Stage>,
     /// The harness each stage produced.
     pub trees: BTreeMap<String, HarnessTree>,
-    /// Every rollout the mode made.
+    /// Every rollout the mode made, keyed by primary label.
     pub rollouts: BTreeMap<String, RunView>,
     /// The labels of the composed finals.
     pub finals: Vec<String>,
@@ -81,6 +83,10 @@ pub struct ModeResult {
     pub ledger: Option<Ledger>,
     /// How alike the finals are.
     pub similarity: Option<Diversity>,
+    /// Whether the parallel population collapsed to near-identical finals.
+    pub collapsed: bool,
+    /// Whether the spend cap stopped a phase short.
+    pub capped: bool,
     /// The errors the mode recorded.
     pub errors: Vec<String>,
 }
@@ -106,9 +112,12 @@ impl ModeResult {
             "mode": self.mode,
             "task_id": self.task_id,
             "k": self.k,
+            "probes": self.probes,
             "finals": self.finals,
             "ok": self.ok(),
             "fell_back": self.fell_back(),
+            "collapsed": self.collapsed,
+            "capped": self.capped,
             "kept_base": self.stages.iter().filter(|s| s.kept_base).map(|s| &s.label).collect::<Vec<_>>(),
             "stages": self.stages.iter().map(|stage| serde_json::json!({
                 "label": stage.label,
@@ -356,28 +365,36 @@ async fn roll(
         .execute(&task_id, harness_dir.as_deref(), &run_id, None)
         .await
     {
-        Ok(run_dir) => {
-            let exists = run_dir.exists();
+        Ok(execution) => {
+            let exists = execution.run_dir.exists();
             RunView {
                 label,
                 run_id,
                 ok: exists,
-                delivered: exists && adapter.delivered(&run_dir),
-                cost_usd: 0.0,
-                wall_s: 0.0,
+                delivered: exists && adapter.delivered(&execution.run_dir),
+                cost_usd: execution.cost_usd,
+                wall_s: execution.wall_s,
                 error: if exists {
                     String::new()
                 } else {
                     "the adapter returned a missing run directory".to_string()
                 },
-                run_dir,
+                run_dir: execution.run_dir,
             }
         }
         Err(error) => RunView::dead(label, run_id, work_dir.join("missing"), error.to_string()),
     }
 }
 
-/// Roll independent harnesses concurrently, then record them in the caller's order.
+/// Roll independent harnesses concurrently, each `probes` times, then merge and record.
+///
+/// Replicate `r > 1` of a label runs under the sub-label `{label}#{r}`, so its run id -- and
+/// therefore its memoization marker and its trajectory -- is distinct from replicate 1. A
+/// stochastic rollout is exactly what makes replication worth paying for: the merged view
+/// carries what the *harness* does across draws, not what one draw did.
+///
+/// The ledger records every replicate under its sub-label, so the budget identity counts
+/// them; the returned map is keyed by the primary label.
 async fn roll_many(
     adapter: Arc<dyn BenchmarkAdapter>,
     task_id: String,
@@ -385,33 +402,101 @@ async fn roll_many(
     run_id_of: RunIdOf,
     work_dir: PathBuf,
     width: usize,
+    probes: usize,
+    ledger: &mut Ledger,
 ) -> BTreeMap<String, RunView> {
     let mut out = BTreeMap::new();
     if items.is_empty() {
         return out;
     }
+    let probes = probes.max(1);
+    // (primary label, sub-label, tree)
+    let mut flat: Vec<(String, String, HarnessTree)> = Vec::new();
+    for (label, tree) in &items {
+        for probe in 1..=probes {
+            let sub_label = if probe == 1 {
+                label.clone()
+            } else {
+                format!("{label}#{probe}")
+            };
+            flat.push((label.clone(), sub_label, tree.clone()));
+        }
+    }
     // The rollouts go in chunks of `width`, so a wide mode does not open every session at
     // once. The order of the results is the caller's order, whatever order they finish in.
-    for chunk in items.chunks(width.max(1)) {
+    let mut rolled: Vec<RunView> = Vec::new();
+    for chunk in flat.chunks(width.max(1)) {
         let mut set = JoinSet::new();
-        for (label, tree) in chunk {
+        for (_primary, sub_label, tree) in chunk {
             let adapter = adapter.clone();
             let task_id = task_id.clone();
             let run_id_of = run_id_of.clone();
             let work_dir = work_dir.clone();
-            let label = label.clone();
+            let sub_label = sub_label.clone();
             let tree = tree.clone();
             set.spawn(async move {
-                roll(adapter, task_id, label, Some(tree), run_id_of, work_dir).await
+                roll(adapter, task_id, sub_label, Some(tree), run_id_of, work_dir).await
             });
         }
         while let Some(joined) = set.join_next().await {
             if let Ok(view) = joined {
-                out.insert(view.label.clone(), view);
+                rolled.push(view);
             }
         }
     }
+    // Merge the replicates back under the primary label, in the caller's order.
+    for (primary, _tree) in &items {
+        let mut replicates: Vec<RunView> = rolled
+            .iter()
+            .filter(|view| view.label == *primary || view.label.starts_with(&format!("{primary}#")))
+            .cloned()
+            .collect();
+        replicates.sort_by(|left, right| left.label.cmp(&right.label));
+        if replicates.is_empty() {
+            continue;
+        }
+        for replicate in &replicates {
+            ledger.rollout(replicate.label.clone(), replicate.cost_usd, false);
+        }
+        let delivered = replicates.iter().find(|view| view.delivered);
+        let merged = match delivered {
+            Some(view) => RunView {
+                label: primary.clone(),
+                run_id: view.run_id.clone(),
+                run_dir: view.run_dir.clone(),
+                ok: true,
+                delivered: true,
+                cost_usd: replicates.iter().map(|view| view.cost_usd).sum(),
+                wall_s: replicates.iter().map(|view| view.wall_s).sum(),
+                error: String::new(),
+            },
+            None => {
+                let last = replicates.last().cloned().unwrap();
+                RunView {
+                    label: primary.clone(),
+                    run_id: last.run_id,
+                    run_dir: last.run_dir,
+                    ok: replicates.iter().any(|view| view.ok),
+                    delivered: false,
+                    cost_usd: replicates.iter().map(|view| view.cost_usd).sum(),
+                    wall_s: replicates.iter().map(|view| view.wall_s).sum(),
+                    error: replicates
+                        .iter()
+                        .filter(|view| !view.error.is_empty())
+                        .map(|view| view.error.clone())
+                        .next_back()
+                        .unwrap_or_else(|| "the rollout produced nothing".to_string()),
+                }
+            }
+        };
+        out.insert(primary.clone(), merged);
+    }
     out
+}
+
+/// Whether the spend cap is exhausted.
+fn over_budget(ledger: &Ledger, max_usd: Option<f64>) -> bool {
+    max_usd.map(|cap| ledger.usd() >= cap).unwrap_or(false)
 }
 
 /// The width recursion: `2k` candidates from shared evidence, then `k` independent
@@ -429,9 +514,11 @@ pub async fn run_parallel(
     library_dir: Option<&Path>,
     propose_workers: usize,
     rollout_workers: usize,
+    probes: usize,
+    max_usd: Option<f64>,
 ) -> Result<ModeResult> {
     let surface = adapter.substrate().surface().clone();
-    let mut ledger = Ledger::new("agg", task_id, k);
+    let mut ledger = Ledger::new("agg", task_id, k).with_probes(probes);
     for view in base {
         ledger.rollout(view.label.clone(), view.cost_usd, false);
     }
@@ -439,6 +526,7 @@ pub async fn run_parallel(
         mode: "agg".to_string(),
         task_id: task_id.to_string(),
         k,
+        probes: ledger.probes,
         ..Default::default()
     };
     for view in base {
@@ -488,19 +576,26 @@ pub async fn run_parallel(
         .iter()
         .map(|stage| (stage.label.clone(), stage.tree.clone()))
         .collect();
-    let rolled = roll_many(
-        adapter.clone(),
-        task_id.to_string(),
-        candidate_items,
-        run_id_of.clone(),
-        work_dir.to_path_buf(),
-        rollout_workers,
-    )
-    .await;
-    for view in rolled.values() {
-        ledger.rollout(view.label.clone(), view.cost_usd, false);
+    let mut rolled: BTreeMap<String, RunView> = BTreeMap::new();
+    if over_budget(&ledger, max_usd) {
+        result.capped = true;
+        result
+            .errors
+            .push("spend cap reached before the candidate probes".to_string());
+    } else {
+        rolled = roll_many(
+            adapter.clone(),
+            task_id.to_string(),
+            candidate_items,
+            run_id_of.clone(),
+            work_dir.to_path_buf(),
+            rollout_workers,
+            probes,
+            &mut ledger,
+        )
+        .await;
+        result.rollouts.extend(rolled.clone());
     }
-    result.rollouts.extend(rolled.clone());
 
     let pool: Vec<(String, PathBuf, Option<RunView>)> = stages
         .iter()
@@ -556,25 +651,42 @@ pub async fn run_parallel(
         .iter()
         .map(|stage| (stage.label.clone(), stage.tree.clone()))
         .collect();
-    let rolled_finals = roll_many(
-        adapter.clone(),
-        task_id.to_string(),
-        final_items,
-        run_id_of.clone(),
-        work_dir.to_path_buf(),
-        rollout_workers,
-    )
-    .await;
-    for view in rolled_finals.values() {
-        ledger.rollout(view.label.clone(), view.cost_usd, false);
+    if over_budget(&ledger, max_usd) {
+        result.capped = true;
+        result
+            .errors
+            .push("spend cap reached before the final probes".to_string());
+    } else {
+        let rolled_finals = roll_many(
+            adapter.clone(),
+            task_id.to_string(),
+            final_items,
+            run_id_of.clone(),
+            work_dir.to_path_buf(),
+            rollout_workers,
+            probes,
+            &mut ledger,
+        )
+        .await;
+        result.rollouts.extend(rolled_finals);
     }
-    result.rollouts.extend(rolled_finals);
 
     let final_trees: BTreeMap<String, HarnessTree> = finals
         .iter()
         .map(|stage| (stage.label.clone(), stage.tree.clone()))
         .collect();
-    result.similarity = Some(tree::diversity(&final_trees));
+    let similarity = tree::diversity(&final_trees);
+    // A population that folded to one body has stopped exploring: every "independent"
+    // composition is the same text, and the mode's width was spent without being used.
+    result.collapsed = finals.len() > 1 && similarity.mean_line_jaccard > 0.98;
+    if result.collapsed {
+        tracing::warn!(
+            task = task_id,
+            jaccard = similarity.mean_line_jaccard,
+            "the parallel population collapsed to near-identical finals"
+        );
+    }
+    result.similarity = Some(similarity);
     result.ledger = Some(ledger.clone());
     ledger.assert_identity()?;
     Ok(result)
@@ -594,9 +706,11 @@ pub async fn run_sequential(
     library_dir: Option<&Path>,
     propose_workers: usize,
     rollout_workers: usize,
+    probes: usize,
+    max_usd: Option<f64>,
 ) -> Result<ModeResult> {
     let surface = adapter.substrate().surface().clone();
-    let mut ledger = Ledger::new("seq", task_id, k);
+    let mut ledger = Ledger::new("seq", task_id, k).with_probes(probes);
     for view in base {
         ledger.rollout(view.label.clone(), view.cost_usd, false);
     }
@@ -604,6 +718,7 @@ pub async fn run_sequential(
         mode: "seq".to_string(),
         task_id: task_id.to_string(),
         k,
+        probes: ledger.probes,
         ..Default::default()
     };
     for view in base {
@@ -667,19 +782,26 @@ pub async fn run_sequential(
             .iter()
             .map(|stage| (stage.label.clone(), stage.tree.clone()))
             .collect();
-        let rolled = roll_many(
-            adapter.clone(),
-            task_id.to_string(),
-            candidate_items,
-            run_id_of.clone(),
-            work_dir.to_path_buf(),
-            rollout_workers,
-        )
-        .await;
-        for view in rolled.values() {
-            ledger.rollout(view.label.clone(), view.cost_usd, false);
+        let mut rolled: BTreeMap<String, RunView> = BTreeMap::new();
+        if over_budget(&ledger, max_usd) {
+            result.capped = true;
+            result
+                .errors
+                .push(format!("spend cap reached before round {round} probes"));
+        } else {
+            rolled = roll_many(
+                adapter.clone(),
+                task_id.to_string(),
+                candidate_items,
+                run_id_of.clone(),
+                work_dir.to_path_buf(),
+                rollout_workers,
+                probes,
+                &mut ledger,
+            )
+            .await;
+            result.rollouts.extend(rolled.clone());
         }
-        result.rollouts.extend(rolled.clone());
 
         let mut round_pool = history.clone();
         for stage in &stages {
@@ -733,20 +855,41 @@ pub async fn run_sequential(
             .trees
             .insert(checkpoint_label.clone(), composed.tree.clone());
 
-        let checkpoint_view = roll(
-            adapter.clone(),
-            task_id.to_string(),
-            checkpoint_label.clone(),
-            Some(composed.tree.clone()),
-            run_id_of.clone(),
-            work_dir.to_path_buf(),
-        )
-        .await;
-        ledger.rollout(
-            checkpoint_view.label.clone(),
-            checkpoint_view.cost_usd,
-            false,
-        );
+        let mut checkpoint_view = if over_budget(&ledger, max_usd) {
+            result.capped = true;
+            result
+                .errors
+                .push(format!("spend cap reached before checkpoint {round} probe"));
+            RunView::dead(
+                checkpoint_label.clone(),
+                run_id_of(&checkpoint_label),
+                work_dir.join("missing"),
+                "spend cap reached before the checkpoint probe".to_string(),
+            )
+        } else {
+            let rolled_checkpoint = roll_many(
+                adapter.clone(),
+                task_id.to_string(),
+                vec![(checkpoint_label.clone(), composed.tree.clone())],
+                run_id_of.clone(),
+                work_dir.to_path_buf(),
+                rollout_workers,
+                probes,
+                &mut ledger,
+            )
+            .await;
+            rolled_checkpoint
+                .get(&checkpoint_label)
+                .cloned()
+                .unwrap_or_else(|| {
+                    RunView::dead(
+                        checkpoint_label.clone(),
+                        run_id_of(&checkpoint_label),
+                        work_dir.join("missing"),
+                        "the checkpoint probe produced no view".to_string(),
+                    )
+                })
+        };
         result
             .rollouts
             .insert(checkpoint_view.label.clone(), checkpoint_view.clone());
@@ -755,7 +898,7 @@ pub async fn run_sequential(
         history.push((
             checkpoint_label.clone(),
             work_dir.join("harnesses").join(&checkpoint_label),
-            Some(checkpoint_view),
+            Some(std::mem::take(&mut checkpoint_view)),
         ));
         current_harness = composed.tree;
     }
@@ -854,6 +997,11 @@ fn record_sessions(ledger: &mut Ledger, stages: &[Stage]) {
 }
 
 /// Dispatch on the on-disk mode token.
+///
+/// `probes` replicates every candidate and final to separate a good edit from a lucky
+/// rollout; `max_usd` stops the remaining phases once the ledger reaches it. Both default
+/// to the published method's behaviour (`1` probe, no cap).
+#[allow(clippy::too_many_arguments)]
 pub async fn run_mode(
     mode: &str,
     task_id: &str,
@@ -865,6 +1013,8 @@ pub async fn run_mode(
     run_id_of: RunIdOf,
     base_tree: &HarnessTree,
     library_dir: Option<&Path>,
+    probes: usize,
+    max_usd: Option<f64>,
 ) -> Result<ModeResult> {
     match mode {
         "agg" => {
@@ -880,6 +1030,8 @@ pub async fn run_mode(
                 library_dir,
                 PHASE_WIDTH,
                 PHASE_WIDTH,
+                probes,
+                max_usd,
             )
             .await
         }
@@ -896,6 +1048,8 @@ pub async fn run_mode(
                 library_dir,
                 2,
                 PHASE_WIDTH,
+                probes,
+                max_usd,
             )
             .await
         }

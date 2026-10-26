@@ -329,6 +329,13 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0031_channels.sql"),
     ),
     (
+        // Present in the repository but never registered: without it, `0065_memory_vectors`
+        // fails on every fresh database because `memory_fts` still carries the external
+        // -content shape `0032_memory_search` created, and `0065` writes `record_id`.
+        "0061_memory_fts_record_index",
+        include_str!("../../../migrations/0061_memory_fts_record_index.sql"),
+    ),
+    (
         "0065_memory_vectors",
         include_str!("../../../migrations/0065_memory_vectors.sql"),
     ),

@@ -34,6 +34,20 @@ pub struct PhoenixSubstrate {
 }
 
 impl PhoenixSubstrate {
+    /// What one rollout's model calls cost, read back from the usage journal.
+    ///
+    /// The agent runtime records every provider call against its run id; a rollout that
+    /// reports `0.0` without consulting it is claiming to have been free.
+    async fn rollout_cost(&self, agent_run_id: Option<&str>) -> f64 {
+        let Some(run_id) = agent_run_id else {
+            return 0.0;
+        };
+        match self.store.usage_totals(Some(run_id.to_string())).await {
+            Ok(totals) if totals.cost_micros > 0 => totals.cost_micros as f64 / 1_000_000.0,
+            _ => 0.0,
+        }
+    }
+
     /// Build the substrate.
     ///
     /// The workspace root holds the throwaway directories the rollouts run in. The model is
@@ -136,6 +150,11 @@ impl PhoenixSubstrate {
     }
 
     /// The hooks a tree carries.
+    ///
+    /// The surface validates events in their snake_case spelling (`pre_tool_use`) while
+    /// `HookConfig`'s serde accepts the variant name (`PreToolUse`); the entry is normalised
+    /// through the crate's own lenient parser first, so a hooks file that passes validation
+    /// does not silently lose its hooks at materialise time.
     fn hooks_of(&self, tree: &HarnessTree) -> Vec<phoenix_hooks::HookConfig> {
         let Some(file) = self.surface.hooks_file.as_deref() else {
             return Vec::new();
@@ -152,7 +171,14 @@ impl PhoenixSubstrate {
         entries
             .iter()
             .filter_map(|entry| {
-                serde_json::from_value::<phoenix_hooks::HookConfig>(entry.clone()).ok()
+                let mut entry = entry.clone();
+                let name = entry.get("event").and_then(serde_json::Value::as_str)?;
+                let event = phoenix_hooks::HookEvent::parse(name)?;
+                let canonical = serde_json::to_value(event).ok()?;
+                if let Some(map) = entry.as_object_mut() {
+                    map.insert("event".to_string(), canonical);
+                }
+                serde_json::from_value::<phoenix_hooks::HookConfig>(entry).ok()
             })
             .collect()
     }
@@ -200,11 +226,15 @@ impl Substrate for PhoenixSubstrate {
         })
     }
 
-    async fn execute(&self, request: &RunRequest, install: &Install) -> Result<RunOutcome> {
-        let run_dir = self
-            .workspace_root
+    fn run_root(&self, run_id: &str) -> PathBuf {
+        self.workspace_root
             .join("runs")
-            .join(sanitize(&request.run_id));
+            .join(sanitize(run_id))
+    }
+
+    async fn execute(&self, request: &RunRequest, install: &Install) -> Result<RunOutcome> {
+        let started = std::time::Instant::now();
+        let run_dir = self.run_root(&request.run_id);
         std::fs::create_dir_all(&run_dir)?;
 
         let workspace = run_dir.join("workspace");
@@ -242,9 +272,15 @@ impl Substrate for PhoenixSubstrate {
 
         let mut trajectory: Vec<String> = Vec::new();
         let mut deliverable = String::new();
+        // The agent's own run id is what the usage journal is keyed on; capturing it lets the
+        // rollout report what its model calls actually cost instead of a placeholder zero.
+        let mut agent_run_id: Option<String> = None;
         let mut events = runner.execute_turn_stream(thread_id, request.task_ref.clone());
         while let Some(event) = events.recv().await {
             match event {
+                AgentStreamEvent::Started { run_id, .. } => {
+                    agent_run_id = Some(run_id);
+                }
                 AgentStreamEvent::TextDelta { text, .. } => {
                     deliverable.push_str(&text);
                 }
@@ -313,7 +349,8 @@ impl Substrate for PhoenixSubstrate {
             deliverable,
             trajectory: rendered,
             files,
-            cost_usd: 0.0,
+            cost_usd: self.rollout_cost(agent_run_id.as_deref()).await,
+            wall_s: started.elapsed().as_secs_f64(),
         })
     }
 

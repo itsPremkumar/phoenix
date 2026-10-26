@@ -13,8 +13,10 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{HarnessError, Result};
+use crate::rubric_judge::TaskJudge;
 use crate::spec::{
-    BenchPrompts, BenchSpec, ChannelSpec, Install, RunOutcome, RunRequest, Score, Substrate,
+    BenchPrompts, BenchSpec, ChannelSpec, Install, RunExecution, RunOutcome, RunRequest, Score,
+    Substrate,
 };
 use crate::surface::phoenix_surface;
 use crate::tree::{self, HarnessTree, SurfaceSpec};
@@ -31,6 +33,10 @@ pub struct FileTask {
     /// The source material the work is done against, as a directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<PathBuf>,
+    /// The criteria a judge applies to this task's deliverable, when the benchmark ships
+    /// no judge of its own. They are stripped from what the solver sees.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub criteria: Vec<String>,
 }
 
 /// The tasks of a file-based benchmark.
@@ -123,6 +129,8 @@ pub struct FileTaskAdapter {
     tasks: FileTaskSet,
     base_dir: PathBuf,
     rubric: Option<FragmentRubric>,
+    judge: Option<Arc<dyn TaskJudge>>,
+    rollout_timeout: u64,
 }
 
 impl FileTaskAdapter {
@@ -166,7 +174,24 @@ impl FileTaskAdapter {
             tasks,
             base_dir,
             rubric,
+            judge: None,
+            rollout_timeout: 3_600,
         })
+    }
+
+    /// Attach a judge that applies each task's own criteria to its deliverable.
+    ///
+    /// The deterministic rubric, when one was given, still runs first: a benchmark that can
+    /// score without a model should.
+    pub fn with_judge(mut self, judge: Arc<dyn TaskJudge>) -> Self {
+        self.judge = Some(judge);
+        self
+    }
+
+    /// The default wall-clock budget of one rollout, in seconds.
+    pub fn with_rollout_timeout(mut self, seconds: u64) -> Self {
+        self.rollout_timeout = seconds.max(1);
+        self
     }
 
     /// The surface the substrate edits.
@@ -229,7 +254,7 @@ impl crate::spec::BenchmarkAdapter for FileTaskAdapter {
         harness_dir: Option<&Path>,
         run_id: &str,
         timeout: Option<u64>,
-    ) -> Result<PathBuf> {
+    ) -> Result<RunExecution> {
         let task = self.task(task_id).ok_or_else(|| {
             HarnessError::Adapter(format!("there is no task {task_id:?} in this benchmark"))
         })?;
@@ -237,14 +262,55 @@ impl crate::spec::BenchmarkAdapter for FileTaskAdapter {
             Some(dir) => tree::read_tree(self.substrate.surface(), dir, None),
             None => tree::read_tree(self.substrate.surface(), &self.base_dir, None),
         };
+        let fingerprint = crate::report::harness_fingerprint(
+            harness_dir.unwrap_or(self.base_dir.as_path()),
+        );
+        let run_dir = self.substrate.run_root(&run_id);
+
+        // A finished rollout whose marker still names this configuration is reused as-is:
+        // re-running it would pay twice for the same evidence. A missing or stale marker
+        // re-rolls, and the reason is recorded where the run was headed.
+        if crate::runmark::is_complete(&run_dir, harness_dir) {
+            return Ok(RunExecution {
+                run_dir,
+                cost_usd: 0.0,
+                wall_s: 0.0,
+            });
+        }
+
         let install: Install = self.substrate.materialise(&tree).await?;
         let request = RunRequest {
             task_ref: task.prompt.clone(),
             run_id: run_id.to_string(),
-            timeout: timeout.unwrap_or(3_600),
+            timeout: timeout.unwrap_or(self.rollout_timeout),
         };
-        let outcome: RunOutcome = self.substrate.execute(&request, &install).await?;
-        Ok(outcome.run_dir)
+        let started = std::time::Instant::now();
+        let outcome: RunOutcome = match tokio::time::timeout(
+            std::time::Duration::from_secs(request.timeout),
+            self.substrate.execute(&request, &install),
+        )
+        .await
+        {
+            Ok(result) => result?,
+            Err(_) => {
+                return Err(HarnessError::Adapter(format!(
+                    "the rollout {} exceeded its wall-clock budget of {}s and was stopped",
+                    run_id, request.timeout
+                )));
+            }
+        };
+        let wall_s = started.elapsed().as_secs_f64();
+        crate::runmark::mark_complete(
+            &outcome.run_dir,
+            run_id,
+            harness_dir,
+            Some(serde_json::json!({ "harness_sha256": fingerprint })),
+        )?;
+        Ok(RunExecution {
+            run_dir: outcome.run_dir,
+            cost_usd: outcome.cost_usd,
+            wall_s,
+        })
     }
 
     fn delivered(&self, run_dir: &Path) -> bool {
@@ -310,9 +376,25 @@ impl crate::spec::BenchmarkAdapter for FileTaskAdapter {
     }
 
     fn score(&self, run_dir: &Path, task_id: &str) -> Option<Score> {
-        let rubric = self.rubric.as_ref()?;
         let deliverable = self.deliverable_text(run_dir);
-        rubric.score(task_id, &deliverable)
+        if let Some(rubric) = &self.rubric {
+            return rubric.score(task_id, &deliverable);
+        }
+        let judge = self.judge.as_ref()?;
+        let task = self.task(task_id)?;
+        if task.criteria.is_empty() {
+            return None;
+        }
+        let judge = judge.clone();
+        let prompt = task.prompt.clone();
+        let criteria = task.criteria.clone();
+        wait_for(async move { judge.score(&prompt, &criteria, &deliverable).await })
+    }
+
+    fn artifacts_intact(&self, run_dir: &Path) -> bool {
+        let deliverable = run_dir.join("deliverable.md");
+        let trajectory = run_dir.join("trajectory.md");
+        deliverable.is_file() && trajectory.is_file()
     }
 
     fn preflight(&self) -> Result<()> {
@@ -331,6 +413,24 @@ impl crate::spec::BenchmarkAdapter for FileTaskAdapter {
     }
 }
 
+/// Wait for an async judge from a sync caller.
+///
+/// Inside a multi-threaded runtime this parks the calling thread without blocking a worker;
+/// outside any runtime it spins up a throwaway one. The judge path runs once per selection,
+/// so the cost is paid where it is affordable.
+fn wait_for<T>(future: impl std::future::Future<Output = T>) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => tokio::task::block_in_place(|| handle.block_on(future)),
+        Err(_) => {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a judge runtime");
+            runtime.block_on(future)
+        }
+    }
+}
+
 /// A substrate that simulates a rollout without calling a model.
 ///
 /// It exists so the whole loop -- propose, probe, compose, select, reflect, store -- can be
@@ -342,6 +442,8 @@ pub struct DemoSubstrate {
     pub workspace: PathBuf,
     /// The skill whose presence makes the deliverable complete.
     pub marker_skill: String,
+    /// What one simulated rollout is recorded as costing.
+    pub cost_usd: f64,
 }
 
 impl DemoSubstrate {
@@ -350,7 +452,14 @@ impl DemoSubstrate {
         Self {
             workspace: workspace.into(),
             marker_skill: "doc_review".to_string(),
+            cost_usd: 0.0,
         }
+    }
+
+    /// What one simulated rollout is recorded as costing.
+    pub fn with_cost(mut self, cost_usd: f64) -> Self {
+        self.cost_usd = cost_usd;
+        self
     }
 }
 
@@ -386,8 +495,12 @@ impl Substrate for DemoSubstrate {
         })
     }
 
+    fn run_root(&self, run_id: &str) -> PathBuf {
+        self.workspace.join("runs").join(sanitize(run_id))
+    }
+
     async fn execute(&self, request: &RunRequest, _install: &Install) -> Result<RunOutcome> {
-        let run_dir = self.workspace.join("runs").join(sanitize(&request.run_id));
+        let run_dir = self.run_root(&request.run_id);
         std::fs::create_dir_all(&run_dir)?;
         let complete = self
             .workspace
@@ -422,7 +535,8 @@ impl Substrate for DemoSubstrate {
             deliverable,
             trajectory,
             files: Vec::new(),
-            cost_usd: 0.0,
+            cost_usd: self.cost_usd,
+            wall_s: 0.0,
         })
     }
 
@@ -458,6 +572,7 @@ mod tests {
                 domain: "legal".to_string(),
                 prompt: "Review the contract.".to_string(),
                 source: None,
+                criteria: Vec::new(),
             }],
         };
         set.save(&path).unwrap();

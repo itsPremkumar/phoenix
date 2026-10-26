@@ -8,10 +8,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use async_trait::async_trait;
 use serde_json::Value;
+use tokio::process::Command;
 
 use crate::error::{HarnessError, Result};
 use crate::spec::{Install, InstallMode, RunOutcome, RunRequest, Substrate};
@@ -187,14 +187,18 @@ impl Substrate for CodexSubstrate {
         })
     }
 
+    fn run_root(&self, run_id: &str) -> PathBuf {
+        self.workspace_root
+            .join("runs")
+            .join(sanitize(run_id))
+    }
+
     async fn execute(&self, request: &RunRequest, install: &Install) -> Result<RunOutcome> {
+        let started = std::time::Instant::now();
         let model = self.model.clone().ok_or_else(|| {
             HarnessError::Substrate("no model is configured for the Codex substrate".to_string())
         })?;
-        let run_dir = self
-            .workspace_root
-            .join("runs")
-            .join(sanitize(&request.run_id));
+        let run_dir = self.run_root(&request.run_id);
         let _ = std::fs::remove_dir_all(&run_dir);
         std::fs::create_dir_all(&run_dir)?;
         let workspace = run_dir.join("workspace");
@@ -204,17 +208,15 @@ impl Substrate for CodexSubstrate {
         let stream_path = run_dir.join("stream.jsonl");
         let argv = self.exec_argv(&request.task_ref, &workspace, &model);
         let env = self.exec_env(&current_env());
-        let output = Command::new(&argv[0])
-            .args(&argv[1..])
-            .current_dir(&workspace)
-            .envs(&env)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .output()
-            .map_err(|error| {
-                HarnessError::Substrate(format!("could not start the codex CLI: {error}"))
-            })?;
+        let output = super::run_with_deadline(
+            &mut Command::new(&argv[0])
+                .args(&argv[1..])
+                .current_dir(&workspace)
+                .envs(&env),
+            request.timeout,
+            "the codex CLI",
+        )
+        .await?;
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         let _ = std::fs::write(&stream_path, &stdout);
@@ -236,7 +238,10 @@ impl Substrate for CodexSubstrate {
             deliverable,
             trajectory,
             files: Vec::new(),
+            // The codex stream reports token counts, not priced cost; the wall clock and the
+            // trajectory are the honest budget here.
             cost_usd: 0.0,
+            wall_s: started.elapsed().as_secs_f64(),
         })
     }
 

@@ -1081,6 +1081,15 @@ codex_home = ".codex"
 max_steps = 24
 session_timeout_secs = 3600
 
+# The wall-clock budget of one solver rollout, in seconds. A rollout that runs past it is
+# stopped and its budget slot is spent, not leaked into the background.
+rollout_timeout_secs = 3600
+
+# The model that judges a deliverable against a task's own criteria, when a task file
+# carries them and the benchmark ships no judge of its own. Empty judges only with a
+# deterministic rubric, when one is supplied.
+judge_model = ""
+
 # The largest always-on text a harness may carry, in characters. Every token of the
 # always-on text competes with the agent's own output budget on every run.
 always_on_max = 24000

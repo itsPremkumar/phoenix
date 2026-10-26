@@ -178,3 +178,108 @@ pub fn score_of(score: Score) -> Scored {
         ..Default::default()
     }
 }
+
+/// Merge freshly judged rows into the rows already on disk.
+///
+/// For the same `(task, mode, k)`: a row whose run id changed is re-judged data and replaces
+/// the old one; a row for the same run replaces an ungraded one; and a failed re-judge of the
+/// same run never erases an existing score. A judge that broke this session must not destroy
+/// the grades a previous session already paid for.
+pub fn merge_rows(existing: Vec<Scored>, fresh: Vec<Scored>) -> Vec<Scored> {
+    let mut out = existing;
+    for row in fresh {
+        let key = (row.task_id.clone(), row.mode.clone(), row.k);
+        let position = out
+            .iter()
+            .position(|prior| (prior.task_id.clone(), prior.mode.clone(), prior.k) == key);
+        match position {
+            None => out.push(row),
+            Some(index) => {
+                let prior_graded = out[index].graded();
+                let same_run = out[index].run_id == row.run_id;
+                if row.graded() || !prior_graded || !same_run {
+                    out[index] = row;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The rows already judged under a namespace, when the file is there and readable.
+pub fn read_rows(path: &Path) -> Vec<Scored> {
+    let Ok(body) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    serde_json::from_str(&body).unwrap_or_default()
+}
+
+/// Write the judged rows atomically.
+pub fn write_rows(path: &Path, rows: &[Scored]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let body = serde_json::to_string_pretty(rows).unwrap_or_else(|_| "[]".to_string());
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, body)?;
+    std::fs::rename(&temporary, path)
+}
+
+/// Judge the base rollouts every summary records, so a sweep's reference executions can be
+/// compared with its adapted finals.
+///
+/// Base rows carry `mode = "base"` and are judged with the same rule as the finals: a judge
+/// failure is an ungraded row, never a zero.
+pub fn judge_bases(adapter: &dyn BenchmarkAdapter, summaries: &[serde_json::Value]) -> Vec<Scored> {
+    let mut out = Vec::new();
+    for summary in summaries {
+        let task_id = summary
+            .get("task_id")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        let k = summary
+            .get("k")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0) as usize;
+        let Some(bases) = summary.get("base").and_then(serde_json::Value::as_array) else {
+            continue;
+        };
+        for base in bases {
+            let label = base
+                .get("label")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let run_id = base
+                .get("run_id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let run_dir = base
+                .get("run_dir")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let mut scored = Scored {
+                task_id: task_id.to_string(),
+                mode: "base".to_string(),
+                k,
+                label: label.to_string(),
+                run_id: run_id.to_string(),
+                chosen_is_base: true,
+                ..Default::default()
+            };
+            if task_id.is_empty() || run_dir.is_empty() {
+                scored.error = "the summary does not name the base run's directory".to_string();
+                out.push(scored);
+                continue;
+            }
+            let dir = Path::new(run_dir);
+            if !dir.is_dir() {
+                scored.error = format!("the base run directory {} is gone", run_dir);
+                out.push(scored);
+                continue;
+            }
+            scored = judge_one(adapter, task_id, "base", k, label, run_id, dir, true);
+            out.push(scored);
+        }
+    }
+    out
+}

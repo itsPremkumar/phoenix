@@ -17,7 +17,7 @@ use phoenix_harness::benchmark::{FileTaskAdapter, FileTaskSet, FragmentRubric};
 use phoenix_harness::proposer::{ClaudeCliProposer, OpenCodeProposer, PhoenixProposer, Proposer};
 use phoenix_harness::spec::BenchPrompts;
 use phoenix_harness::substrate::{CodexSubstrate, OpenCodeSubstrate, PhoenixSubstrate};
-use phoenix_harness::{HarnessRunSettings, HarnessService, Substrate, SurfaceSpec};
+use phoenix_harness::{BenchmarkAdapter, HarnessRunSettings, HarnessService, Substrate, SurfaceSpec};
 
 /// The configuration the CLI uses.
 ///
@@ -45,6 +45,8 @@ fn resolve_settings(config: &Config, overrides: &Overrides) -> HarnessRunSetting
             .modes
             .clone()
             .unwrap_or_else(|| harness.modes.clone()),
+        probes: overrides.probes.unwrap_or(1).max(1),
+        max_usd: overrides.max_usd,
         seed: overrides.seed.or(harness.seed),
         tag: overrides.tag.clone().unwrap_or_else(|| harness.tag.clone()),
         split: harness.split.clone(),
@@ -74,6 +76,10 @@ pub struct Overrides {
     pub k: Option<usize>,
     /// The recursion modes.
     pub modes: Option<Vec<String>>,
+    /// How many replicates each candidate and final is rolled.
+    pub probes: Option<usize>,
+    /// The spend ceiling of one task, in dollars.
+    pub max_usd: Option<f64>,
     /// The seed.
     pub seed: Option<i64>,
     /// The tag.
@@ -94,6 +100,9 @@ pub struct Overrides {
     pub rubric: Option<String>,
     /// The model that proposes the edits.
     pub model: Option<String>,
+    /// The model that picks the final output and reflects, when it differs from the
+    /// proposer's.
+    pub selector_model: Option<String>,
     /// The solver substrate: `phoenix`, `oc` (OpenCode) or `cx` (Codex).
     pub substrate: Option<String>,
     /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
@@ -246,17 +255,28 @@ async fn service(
         deliverable_word: "deliverable".to_string(),
         ..Default::default()
     };
-    let adapter = Arc::new(
-        FileTaskAdapter::new(
-            &substrate_name,
-            tasks,
-            paths.base.clone(),
-            substrate,
-            prompts,
-            rubric,
-        )
-        .map_err(|error| anyhow::anyhow!("{error}"))?,
-    );
+    let adapter = FileTaskAdapter::new(
+        &substrate_name,
+        tasks,
+        paths.base.clone(),
+        substrate,
+        prompts,
+        rubric,
+    )
+    .map_err(|error| anyhow::anyhow!("{error}"))?
+    .with_rollout_timeout(config.harness.rollout_timeout_secs.max(1));
+    // A model-backed judge grades the criteria a task file carries when the benchmark ships
+    // no judge of its own. Without a judge model, only the deterministic rubric runs.
+    let adapter: Arc<dyn BenchmarkAdapter> = if config.harness.judge_model.is_empty() {
+        Arc::new(adapter)
+    } else {
+        let judge = phoenix_harness::ModelRubricJudge::new(
+            phoenix_models::build_router(config, None, None)
+                .map_err(|error| anyhow::anyhow!("could not build the provider router: {error}"))?,
+            Some(config.harness.judge_model.clone()),
+        );
+        Arc::new(adapter.with_judge(Arc::new(judge)))
+    };
 
     // The improving-session channel. Phoenix drives the same model router the agent
     // runtime uses; the other two are the upstream's channels.
@@ -309,10 +329,58 @@ async fn service(
         other => bail!("unknown channel {other:?}; expected phoenix | claude_cli | opencode"),
     };
 
-    Ok((
-        HarnessService::new(adapter, proposer, settings).with_store(store),
-        paths.base,
-    ))
+    // The selector is a second channel when the deployment names a separate model for the
+    // blind chooser; otherwise the proposer serves both roles, which is the cheaper default.
+    let selector: Option<Arc<dyn Proposer>> = {
+        let selector_model = overrides
+            .selector_model
+            .clone()
+            .filter(|model| !model.is_empty())
+            .or_else(|| {
+                if config.harness.selector_model.is_empty() {
+                    None
+                } else {
+                    Some(config.harness.selector_model.clone())
+                }
+            });
+        match (channel.as_str(), selector_model) {
+            (_, None) => None,
+            ("phoenix", Some(model)) => Some(Arc::new(
+                PhoenixProposer::new(
+                    phoenix_models::build_router(config, None, None).map_err(|error| {
+                        anyhow::anyhow!("could not build the provider router: {error}")
+                    })?,
+                    Some(model),
+                    settings.runs_root.join("sessions"),
+                    Some(audit_dir.join("selector")),
+                )
+                .with_max_steps(config.harness.max_steps)
+                .with_timeout_secs(config.harness.session_timeout_secs),
+            )),
+            ("claude_cli", Some(model)) => Some(Arc::new(
+                ClaudeCliProposer::new(
+                    PathBuf::from(&config.harness.claude_path),
+                    Some(audit_dir.join("selector")),
+                )
+                .with_model(model),
+            )),
+            ("opencode", Some(model)) => Some(Arc::new(OpenCodeProposer::new(
+                PathBuf::from(&config.harness.opencode_dir),
+                PathBuf::from(&config.harness.bun_path),
+                model,
+                Some(audit_dir.join("selector")),
+            ))),
+            (other, Some(_)) => {
+                bail!("unknown channel {other:?}; expected phoenix | claude_cli | opencode")
+            }
+        }
+    };
+
+    let mut service = HarnessService::new(adapter, proposer, settings).with_store(store);
+    if let Some(selector) = selector {
+        service = service.with_selector(selector);
+    }
+    Ok((service, paths.base))
 }
 
 /// The system prompt an improving session runs under.
@@ -596,7 +664,10 @@ pub async fn sweep(overrides: Overrides) -> Result<()> {
 }
 
 /// Judge the selections and print the summary.
-pub async fn report(overrides: Overrides) -> Result<()> {
+///
+/// `bases` also judges the reference executions every summary records, so the adapted
+/// finals can be compared against the harness they started from.
+pub async fn report(bases: bool, overrides: Overrides) -> Result<()> {
     let config = load_config()?;
     let (service, _base) = service(&config, &overrides).await?;
     let (rows, summaries) = service
@@ -608,6 +679,17 @@ pub async fn report(overrides: Overrides) -> Result<()> {
     );
     if rows.is_empty() {
         println!("\nNo selection has been recorded yet.");
+    }
+    if bases {
+        let judged = service
+            .judge_bases()
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        let graded = judged.iter().filter(|row| row.graded()).count();
+        println!(
+            "\nbase rollouts: {} row(s), {} graded (judge failures are not zeros)",
+            judged.len(),
+            graded
+        );
     }
     Ok(())
 }

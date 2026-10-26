@@ -1094,6 +1094,14 @@ pub struct HarnessSettings {
     pub max_steps: usize,
     /// The wall-clock budget of one improving session, in seconds.
     pub session_timeout_secs: u64,
+    /// The wall-clock budget of one solver rollout, in seconds. A rollout that runs past it
+    /// is stopped, and its budget slot is spent, not leaked.
+    pub rollout_timeout_secs: u64,
+    /// The model that judges a deliverable against a task's own criteria.
+    ///
+    /// Empty means "judge only with the deterministic rubric, when one is supplied". Set it
+    /// to grade criteria-carrying tasks without a benchmark judge of their own.
+    pub judge_model: String,
     /// The largest always-on text a harness may carry, in characters.
     pub always_on_max: usize,
 }
@@ -1146,6 +1154,9 @@ fn default_harness_max_steps() -> usize {
 fn default_harness_session_timeout() -> u64 {
     3_600
 }
+fn default_harness_rollout_timeout() -> u64 {
+    3_600
+}
 fn default_harness_always_on_max() -> usize {
     24_000
 }
@@ -1176,6 +1187,8 @@ impl Default for HarnessSettings {
             codex_home: default_harness_codex_home(),
             max_steps: default_harness_max_steps(),
             session_timeout_secs: default_harness_session_timeout(),
+            rollout_timeout_secs: default_harness_rollout_timeout(),
+            judge_model: String::new(),
             always_on_max: default_harness_always_on_max(),
         }
     }
@@ -1212,6 +1225,12 @@ impl HarnessSettings {
             errors.push(ValidationError {
                 path: "harness.max_steps".to_string(),
                 message: "max_steps must be at least 1".to_string(),
+            });
+        }
+        if self.rollout_timeout_secs < 1 {
+            errors.push(ValidationError {
+                path: "harness.rollout_timeout_secs".to_string(),
+                message: "rollout_timeout_secs must be at least 1".to_string(),
             });
         }
         if self.max_tasks == Some(0) {
