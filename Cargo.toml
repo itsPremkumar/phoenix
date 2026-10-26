@@ -62,6 +62,13 @@ members = [
     "crates/phoenix-letta",
     "crates/phoenix-vitals",
     "crates/phoenix-supervisor",
+    "crates/phoenix-durable-core",
+    "crates/phoenix-durable-storage",
+    "crates/phoenix-durable-env",
+    "crates/phoenix-durable-agent",
+    "crates/phoenix-durable-ext",
+    "crates/phoenix-durable-plugin",
+    "crates/phoenix-durable-api",
 ]
 
 [workspace.package]
@@ -133,6 +140,13 @@ phoenix-storage-surrealdb = { path = "crates/phoenix-storage-surrealdb" }
 phoenix-letta = { path = "crates/phoenix-letta" }
 phoenix-vitals = { path = "crates/phoenix-vitals" }
 phoenix-supervisor = { path = "crates/phoenix-supervisor" }
+phoenix-durable-core = { path = "crates/phoenix-durable-core" }
+phoenix-durable-storage = { path = "crates/phoenix-durable-storage" }
+phoenix-durable-env = { path = "crates/phoenix-durable-env" }
+phoenix-durable-agent = { path = "crates/phoenix-durable-agent" }
+phoenix-durable-ext = { path = "crates/phoenix-durable-ext" }
+phoenix-durable-plugin = { path = "crates/phoenix-durable-plugin" }
+phoenix-durable-api = { path = "crates/phoenix-durable-api" }
 anyhow = "1"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros"] }

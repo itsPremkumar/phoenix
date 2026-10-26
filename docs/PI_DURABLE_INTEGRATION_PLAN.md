@@ -1,6 +1,6 @@
 # Phoenix Durable — Porting Pi Durable into Phoenix (Rust)
 
-**Status:** Plan / proposal
+**Status:** Plan / proposal — **storage decision: SurrealDB-only** (§9.2); SQLite/JSONL backends deliberately dropped
 **Date:** 2026-10-25
 **Scope:** A complete, reusable, plugin-formatted durable agent harness for Phoenix — every major feature of `@earendil-works/pi-durable` re-designed for Rust and integrated with the existing Phoenix workspace.
 **Related docs:** `PHOENIX_ARCHITECTURE.md`, `PLUGIN_REGISTRY.md`, `STORAGE_ARCHITECTURE_PLAN.md`, `adr/ADR-012` (SurrealDB primary), `IMPLEMENTATION_ROADMAP.md`
@@ -62,7 +62,7 @@ Key guarantees and non-guarantees (important to preserve honestly in the port):
 - Visible state == committed state. Streaming progress is committed on an interval (default ~100 ms), so a crash loses at most a small, bounded window.
 - **Not** exactly-once external effects. Idempotency must come from request IDs, stored operation handles, or human reconciliation.
 - **One process owns a storage** at a time; there is no cross-process locking protocol. Other clients connect *through* the owning process.
-- Storage backends are pluggable: in-memory (tests), SQLite (WAL, `synchronous=NORMAL` — survives process crash, not power loss), JSONL (append-only), Cloudflare Durable Object SQLite, browser IndexedDB. Clocks are pluggable (`now` + `setTimer`), and hosts can opt into **host-driven wake** (`onWake`) instead of armed timers.
+- Storage backends are pluggable by trait, but **Phoenix standardizes on SurrealDB as the only persistent backend** — embedded `kv-surrealkv` for local files, `kv-mem` for tests, `protocol-ws` for a remote server, mirroring `phoenix-storage-surrealdb`/ADR-012. Pi ships SQLite/JSONL/IndexedDB adapters; the Phoenix port deliberately keeps **one** production engine plus an in-memory backend for tests/conformance. Clocks are pluggable (`now` + `sleep_until`), and hosts can opt into **host-driven wake** (`onWake`) instead of armed timers.
 - Crash-looping tasks are **parked** after `restartLimit` (default 5) restarts and reported (`task_parked`); hosts retry or abort them explicitly.
 - The API is experimental in Pi; the Phoenix port is an opportunity to make it *stable and typed*.
 
@@ -89,7 +89,7 @@ The result is a capability Phoenix currently lacks: **long-running, crash-safe a
 1. **G1 — Full feature parity** with Pi Durable's major features (see the mapping in §4). Every feature gets a Rust design in this document.
 2. **G2 — Reusable first.** The harness is a library stack (`phoenix-durable-*`) with *zero* dependency on `phoenix-cli`/`phoenix-api`. Any Rust host (Phoenix, a test binary, an embedded CLI) can `Harness::open(storage, options)` and run.
 3. **G3 — Plugin format.** In Phoenix it activates like any other linked plugin (`[plugins."phoenix.durable"]` in TOML), ships a declarative manifest (`phoenix-durable-plugin.json`), respects permission grants, and registers its tools/extensions through `PluginContext`.
-4. **G4 — Storage-agnostic core.** One `StorageBackend` trait; memory, SQLite, JSONL, and SurrealDB backends behind it; a **storage conformance suite** every backend must pass (Pi's `registerStorageConformance`).
+4. **G4 — SurrealDB-only persistence.** One `StorageBackend` trait keeps the core storage-agnostic, but exactly **two** implementations ship: **SurrealDB** (the only persistent backend — embedded `surrealkv` file store or a remote `ws://` server) and **Memory** (tests and conformance only, never persisted). A **storage conformance suite** gates both (Pi's `registerStorageConformance`).
 5. **G5 — Honest durability.** Same contract as Pi: visible == committed; progress commits bounded; not exactly-once for external effects; replay safety is a per-tool *declaration the author must justify*.
 6. **G6 — Native Rust ergonomics.** `tokio` + `async_trait` + `serde` + `tokio_util::CancellationToken` (matching the workspace), typed documents/tasks via serde, no suspended-stack illusion. Suspend/resume = serialize checkpoint to storage, reload later.
 7. **G7 — Coexistence, not replacement.** `phoenix-agent`'s interactive loop keeps working. Phoenix Durable runs as a parallel substrate behind `phoenix serve`; threads/runs can later be bridged.
@@ -98,7 +98,7 @@ The result is a capability Phoenix currently lacks: **long-running, crash-safe a
 
 - **NG1 — No dynamic native code loading.** Same stance as `docs/PLUGIN_REGISTRY.md`: no `libloading` of third-party `.dll`/`.so`, no WASM sandbox yet. Extensions are compiled-in (linked) or declared via manifest.
 - **NG2 — No cross-process storage sharing.** Single-owner rule enforced best-effort (advisory lock / lock document), documented as a host responsibility.
-- **NG3 — No power-loss guarantees beyond the backend's.** SQLite runs WAL + `synchronous=NORMAL` like Pi; SurrealDB backend inherits its own semantics (documented per backend).
+- **NG3 — No power-loss guarantees beyond the backend's.** Embedded `surrealkv` inherits its own crash/power-loss semantics; remote `ws://` deployments inherit the server's. Documented, not abstracted away.
 - **NG4 — No workflow-engine generalization** (no Temporal-style activities/signals/queues for arbitrary code). The domain is *agent* work: conversations, tools, documents, tasks.
 
 ## 4. Concept mapping: Pi Durable → Phoenix
@@ -127,12 +127,12 @@ Pi names built-ins with the `pi.` prefix; custom kinds must not use it. Phoenix 
 | Task (`pi.generation`, `pi.tool`) | Task machinery: `px.generation`, `px.tool`, `px.compaction` | core + agent |
 | `defineTask({name, version, initial, phases, abort})` | `define_task!` / `TaskSpec` with `PhaseFn`s (§11) | core |
 | Memos (first committed wins) | `px.memos` keyed `(task_id, key)` | core |
-| `MemoryStorage` | `MemoryStorage` | `phoenix-durable-storage` |
-| `openNodeSqliteStorage(file, {prefix})` | `open_sqlite_storage(path, SqliteOptions{prefix})` (rusqlite, WAL, NORMAL) | storage |
-| `openNodeJsonlStorage(dir, {fsync})` | `open_jsonl_storage(dir, JsonlOptions{fsync})` | storage |
-| `openDurableObjectSqliteStorage` | *(n/a)* replaced by **SurrealDB backend** on `phoenix-storage-surrealdb` engine | storage |
+| `MemoryStorage` | `MemoryStorage` (tests/conformance only) | `phoenix-durable-core` |
+| `openNodeSqliteStorage(file, {prefix})` | *(dropped)* — SurrealDB is the only persistent backend | — |
+| `openNodeJsonlStorage(dir, {fsync})` | *(dropped)* — SurrealDB is the only persistent backend | — |
+| `openDurableObjectSqliteStorage` | `SurrealStorage` — `engine::any` over `mem://` / `surrealkv://{path}` / `ws://{url}` (same engine family as `phoenix-storage-surrealdb`, ADR-012) | `phoenix-durable-storage` |
 | `readOnly: true` viewer | `HarnessOptions.read_only` → `ReadOnlySession` rejects writes/resume | core/storage |
-| Portable core `/storage/sqlite`, `/storage/jsonl` | Single `StorageBackend` trait; all backends are portable crates | storage |
+| Portable storage cores (`/storage/sqlite`, `/storage/jsonl`) | Single `StorageBackend` trait — with **one** persistent implementation (SurrealDB) instead of many | storage |
 | `registerStorageConformance()` / `registerEnvConformance()` | `storage::conformance` + `env::conformance` test suites (§28) | storage/env |
 | `defineExtension({name, tools, sections, hooks, wraps, tasks})` | `define_extension!` / `ExtensionSpec` (§15) | core |
 | `createRegistry()` / `install` / `uninstall` (hot replace) | `Registry: RwLock<HashMap<name, Arc<ExtensionSpec>>>` | core |
@@ -190,11 +190,13 @@ Pi names built-ins with the `pi.` prefix; custom kinds must not use it. Phoenix 
 ┌─────────────────────────┐   ┌──────────────────────────────────────────────┐
 │  phoenix-durable-storage│   │           phoenix-durable-agent              │
 │  StorageBackend trait   │   │  px.generation · px.tool · px.compaction     │
-│  ├─ memory              │   │  steering/inbox · agent resolution           │
-│  ├─ sqlite (rusqlite)   │   │  session identity (UUIDv7) · usage           │
-│  ├─ jsonl               │   │  prompt assembly · sections · hooks          │
-│  └─ surrealdb (primary) │   │  compaction policy · retry                   │
-│  + conformance suite    │   └──────────────┬───────────────────────────────┘
+│  ├─ SurrealStorage      │   │  steering/inbox · agent resolution           │
+│  │   (surrealkv file /  │   │  session identity (UUIDv7) · usage           │
+│  │    mem / ws remote)  │   │  prompt assembly · sections · hooks          │
+│  │   — the ONLY durable │   │  compaction policy · retry                   │
+│  │    backend (ADR-012) │   └──────────────┬───────────────────────────────┘
+│  └─ memory (tests only) │                  │
+│  + conformance suite    │                  │
 └─────────────────────────┘                  │
                                              ▼
                     ┌────────────────────────────────────────────────┐
@@ -222,9 +224,8 @@ New workspace members (all under `crates/`, edition 2021, `async-trait` + `tokio
 
 | Crate | Purpose | Depends on |
 |---|---|---|
-| `phoenix-durable-core` | Harness, conversations, entries, documents, submissions, tasks, registry, commit/Tx, clock, wake, reports, settings, ids | tokio, tokio-util, async-trait, serde, serde_json, uuid (v7), thiserror, tracing, schemars |
-| `phoenix-durable-storage` | `StorageBackend` trait + memory/sqlite/jsonl backends + **conformance suite** | core, rusqlite (bundled), serde_json, fs2 (advisory lock) |
-| `phoenix-durable-storage-surreal` | SurrealDB backend on the `phoenix-storage-surrealdb` engine (Phoenix primary) | core, phoenix-storage-surrealdb, surrealdb |
+| `phoenix-durable-core` | Harness, conversations, entries, documents, submissions, tasks, registry, commit/Tx, clock, wake, reports, settings, ids, **test-only `MemoryStorage`** | tokio, tokio-util, async-trait, serde, serde_json, uuid (v7), thiserror, tracing |
+| `phoenix-durable-storage` | **SurrealDB backend — the only persistent implementation** of `StorageBackend` (embedded `surrealkv` file store, `mem` for tests, `ws://` for remote) + **conformance suite** | core, surrealdb 3.3 (`kv-surrealkv`, `kv-mem`, `protocol-ws`), serde_json |
 | `phoenix-durable-env` | `ExecutionEnv` trait, `ProcessEnv`, conformance suite, per-conversation env factory | core, tokio (process/fs), walkdir |
 | `phoenix-durable-agent` | Generation/tool/compaction tasks, run loop, steering, session identity, prompt assembly, sections, hooks, tool_search, usage | core, storage, phoenix-models, phoenix-tools (spec types) |
 | `phoenix-durable-ext` | Built-in coding tools (`read`/`write`/`edit`/`bash`) + image handling + wraps + codemode glue | core, env, phoenix-code-mode (optional feature) |
@@ -479,24 +480,24 @@ pub trait StorageBackend: Send + Sync {
 
 `SessionSnapshot` is the deserialized world: `Vec<ConversationRow>`, all entries in seq order, all documents (current + history when rewindable), all task records, submissions, memos.
 
-### 9.2 Backends
+### 9.2 Backends — SurrealDB only
 
-| Backend | File/crate | Notes |
+**Decision (ADR-012 alignment): SurrealDB is the only persistent backend.** Pi ships SQLite/JSONL/IndexedDB adapters; the Phoenix port intentionally consolidates on one engine instead of maintaining four. Two implementations of the trait exist:
+
+| Backend | Crate | Notes |
 |---|---|---|
-| `MemoryStorage` | `phoenix-durable-storage::memory` | Root implementation; tests. Deterministic under the test clock. |
-| `SqliteStorage` | `…::sqlite` | rusqlite (bundled), WAL, `synchronous=NORMAL`, `{prefix}` table prefix. Process-crash safe, not power-loss safe. Advisory `flock` on a `*.lock` sidecar for single-owner best effort. |
-| `JsonlStorage` | `…::jsonl` | Append-only `commit.jsonl` + periodic snapshot file; `fsync` option; whole history kept in memory (documented: prefer SQLite long-term). |
-| `SurrealStorage` | `phoenix-durable-storage-surreal` | Phoenix's **primary** (ADR-012). Tables per entity + `seq` counter; Surreal transactions wrap one commit. Lock via a lease document with TTL heartbeat. |
+| `SurrealStorage` | `phoenix-durable-storage` | **The only persistent backend.** Opens through `surrealdb::engine::any::connect` — `mem://` (embedded, tests), `surrealkv://{path}` (embedded, pure-Rust local file store — the production default), or `ws://{url}` (remote SurrealDB server). One Surreal **transaction** (`db.begin()` → statements → `commit()`, the exact pattern `phoenix-storage-surrealdb` already uses) wraps each commit batch: entity tables are the source of truth, plus a `durable_commit_log` table giving `tail()` and event replay. |
+| `MemoryStorage` | `phoenix-durable-core::memory` | Test/conformance backend, never persisted. Deterministic under the deterministic clock. |
 
-All four must pass the conformance suite (§28). `read_only: true` opens recover nothing, and any write or `resume()` returns `StorageError::ReadOnlySession` / `HarnessError::ReadOnly`.
+Both must pass the conformance suite (§28). `read_only: true` opens recover nothing, and any write or `resume()` returns `StorageError::ReadOnlySession` / `HarnessError::ReadOnly`.
 
 ### 9.3 Single-owner rule
 
 One process owns one storage at a time. Enforcement is best-effort and documented:
 
-- SQLite/JSONL: `fs2` advisory lock on a sidecar file.
-- SurrealDB: lease record `durable_lease:{owner}` with heartbeat; a second opener fails unless `takeover = true` (operator override).
-- The Phoenix host runs exactly one harness per storage path (config in §26).
+- SurrealDB: lease record `durable_meta:lease` (`owner`, `expires_at`) with a heartbeat refreshed by the scheduler; a second opener fails unless `takeover = true` (operator override).
+- `MemoryStorage` is inherently single-owner (it lives in the owning process).
+- The Phoenix host runs exactly one harness per storage location (config in §26).
 
 ## 10. Clock, wake, and time abstraction
 
@@ -918,7 +919,7 @@ pub fn create_codemode_extension(opts: CodemodeOptions) -> ExtensionSpec;
 The stack is a **library first**; Phoenix is just its first host.
 
 - `phoenix-durable-core` compiles with no Phoenix dependencies and no storage backend chosen (backends are runtime `Arc<dyn StorageBackend>`).
-- Every backend passes the same conformance binary (`cargo test -p phoenix-durable-storage -- conformance` runs it against memory+sqlite+jsonl; surreal backend has its own test job).
+- Every backend passes the same conformance suite (`cargo test -p phoenix-durable-storage -- conformance` runs it against SurrealDB `mem://` and `surrealkv://`; memory is covered by the core tests).
 - Custom envs pass `env::conformance`.
 - `HarnessOptions` is the entire surface a host needs:
 
@@ -1016,8 +1017,8 @@ grants = ["storage.durable", "events.write", "services.register", "tools.registe
 accessible_services = ["phoenix.models", "phoenix.events", "phoenix.automations"]
 
 [plugins."phoenix.durable".settings]
-storage = "surreal"            # surreal (primary) | sqlite | jsonl | memory
-path = "data/phoenix-durable"  # sqlite file / jsonl dir
+storage = "surreal"            # surreal (the only persistent backend) | memory (tests only)
+path = "data/phoenix-durable"  # surrealkv datastore directory
 prefix = "px_"
 read_only = false
 single_owner_takeover = false
@@ -1076,10 +1077,11 @@ Read-only viewer deployments (e.g., a separate UI process) connect with `read_on
 // 1. Config: if [plugins."phoenix.durable"].enabled → build backend
 let durable_cfg: DurableConfig = config.plugin_settings("phoenix.durable")?;
 let backend: Arc<dyn StorageBackend> = match durable_cfg.storage {
-    StorageKind::Surreal => Arc::new(SurrealStorage::open(&db, durable_cfg.prefix()).await?),
-    StorageKind::Sqlite  => Arc::new(open_sqlite_storage(&durable_cfg.path, opts)?),
-    StorageKind::Jsonl   => Arc::new(open_jsonl_storage(&durable_cfg.path, opts)?),
-    StorageKind::Memory  => Arc::new(MemoryStorage::new()),
+    StorageKind::Surreal => Arc::new(
+        SurrealStorage::open_file(&durable_cfg.path)      // surrealkv datastore directory
+            .await?,
+    ),
+    StorageKind::Memory => Arc::new(MemoryStorage::new()), // tests only
 };
 
 // 2. Registry: install all linked durable extensions + imported Phoenix plugin tools
@@ -1111,99 +1113,36 @@ Startup ordering respects the existing recovery sequence in `serve.rs` (expired-
 
 ## 27. Storage schemas
 
-### 27.1 SQLite DDL (prefix `px_`)
+### 27.1 SurrealDB schema (the only schema)
+
+SurrealDB record tables in the harness namespace/database, selected at open. Record IDs are the harness's UUIDv7 strings; SurrealQL escaping follows the `phoenix-storage-surrealdb` engine rules (**never interpolate IDs into query strings — bind them**, since hyphens read as graph arrows).
 
 ```sql
-CREATE TABLE IF NOT EXISTS {p}meta (
-  key TEXT PRIMARY KEY,
-  value BLOB NOT NULL                              -- schema version, lease, counters
-);
+-- Applied idempotently on open (schemaless tables; the Rust types are the schema).
+DEFINE TABLE durable_meta SCHEMALESS;             -- id `global`: { seq } counter; id `lease`: { owner, expires_at }
+DEFINE TABLE durable_conversation SCHEMALESS;     -- { ownership, created_seq, created_at }
+DEFINE TABLE durable_entry SCHEMALESS;            -- { seq, idx, conversation_id, kind, payload, created_at }
+DEFINE TABLE durable_document SCHEMALESS;         -- { conversation_id, kind, version, history_mode, data }
+DEFINE TABLE durable_document_history SCHEMALESS; -- { conversation_id, kind, version, seq, data }  (rewindable docs only)
+DEFINE TABLE durable_task SCHEMALESS;             -- { kind, kind_version, conversation_id, owner, status, checkpoint,
+                                                  --   run_at, background, abandon_on_restart, restarts,
+                                                  --   parked_reason, outcome, trace, updated_seq }
+DEFINE TABLE durable_submission SCHEMALESS;       -- { conversation_id, request_id, payload, status, result, trace, created_seq }
+DEFINE TABLE durable_memo SCHEMALESS;             -- { task_id, key, value, committed_seq }  — first committed wins
+DEFINE TABLE durable_commit_log SCHEMALESS;       -- { seq, batch } — the whole CommitBatch, for tail()/event replay
 
-CREATE TABLE IF NOT EXISTS {p}conversations (
-  id TEXT PRIMARY KEY,
-  ownership TEXT NOT NULL,                         -- {"kind":"conversation"|"task"|"ownerless", ...}
-  created_seq INTEGER NOT NULL,
-  created_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS {p}entries (
-  seq INTEGER PRIMARY KEY,                         -- commit seq (monotonic)
-  idx INTEGER NOT NULL,                            -- position within commit
-  conversation_id TEXT NOT NULL,
-  kind TEXT NOT NULL,                              -- px.user | px.assistant | ... | custom
-  payload BLOB NOT NULL,                           -- serde_json(Entry) + entry id
-  created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS {p}entries_conv ON {p}entries (conversation_id, seq, idx);
-
-CREATE TABLE IF NOT EXISTS {p}documents (
-  conversation_id TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  version INTEGER NOT NULL,
-  history_mode TEXT NOT NULL,                      -- latest | rewindable
-  data BLOB NOT NULL,
-  PRIMARY KEY (conversation_id, kind)
-);
-
-CREATE TABLE IF NOT EXISTS {p}document_history (   -- only for rewindable docs
-  conversation_id TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  version INTEGER NOT NULL,
-  seq INTEGER NOT NULL,                            -- commit seq that produced it
-  data BLOB NOT NULL,
-  PRIMARY KEY (conversation_id, kind, version)
-);
-
-CREATE TABLE IF NOT EXISTS {p}tasks (
-  id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL,
-  kind_version INTEGER NOT NULL,
-  conversation_id TEXT,
-  owner TEXT NOT NULL,                             -- {"kind":"conversation","id":...} | task | ownerless
-  status TEXT NOT NULL,                            -- pending|running|sleeping|waiting|parked|terminal
-  checkpoint BLOB NOT NULL,
-  run_at INTEGER,                                  -- sleeping until (unix ms)
-  background INTEGER NOT NULL DEFAULT 0,
-  abandon_on_restart INTEGER NOT NULL DEFAULT 0,
-  restarts INTEGER NOT NULL DEFAULT 0,
-  parked_reason TEXT,
-  outcome BLOB,
-  trace BLOB,
-  updated_seq INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS {p}tasks_due ON {p}tasks (status, run_at);
-
-CREATE TABLE IF NOT EXISTS {p}submissions (
-  id TEXT PRIMARY KEY,
-  conversation_id TEXT NOT NULL,
-  request_id TEXT,                                 -- idempotency key
-  payload BLOB NOT NULL,
-  status TEXT NOT NULL,                            -- pending|done|unanswered
-  result BLOB,                                     -- answer or {reason, detail}
-  trace BLOB,
-  created_seq INTEGER NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS {p}submissions_request
-  ON {p}submissions (conversation_id, request_id) WHERE request_id IS NOT NULL;
-
-CREATE TABLE IF NOT EXISTS {p}memos (
-  task_id TEXT NOT NULL,
-  key TEXT NOT NULL,
-  value BLOB NOT NULL,
-  committed_seq INTEGER NOT NULL,
-  PRIMARY KEY (task_id, key)                       -- insert-or-ignore ⇒ first committed wins
-);
+DEFINE INDEX submission_request ON TABLE durable_submission COLUMNS conversation_id, request_id UNIQUE;
+DEFINE INDEX task_due           ON TABLE durable_task        COLUMNS status, run_at;
+DEFINE INDEX entry_conv         ON TABLE durable_entry       COLUMNS conversation_id, seq, idx;
 ```
 
-One commit = one SQLite transaction inserting into the tables above and bumping the seq counter in `{p}meta`. The JSONL backend writes the same `CommitBatch` as one JSON line per commit (plus a snapshot file); the Surreal backend maps 1:1 onto these tables (Surreal transactions).
+One commit = **one Surreal transaction** (`db.begin()` → statements → `commit()`), the exact pattern `phoenix-storage-surrealdb` already uses: bump `seq` in `durable_meta:global`, upsert entity rows, append one `durable_commit_log` record, all-or-nothing. A failed statement rolls the whole batch back — the atomicity guarantee behind §8.
 
-### 27.2 SurrealDB mapping (primary engine, ADR-012)
-
-Tables `durable_conversation`, `durable_entry`, `durable_document`, `durable_document_history`, `durable_task`, `durable_submission`, `durable_memo`, `durable_meta` (record `seq` + `lease`). The commit path uses Surreal transactions; `durable_task` gains `SLEEP_UNTIL`-style index scans for due tasks; the lease record implements single-owner (§9.3). This backend lives in `phoenix-durable-storage-surreal` and reuses the existing `phoenix-storage-surrealdb` connection management.
+Access paths: `load()` folds the entity tables; `tail(since, limit)` reads `durable_commit_log WHERE seq > $since ORDER BY seq ASC LIMIT $limit`; due tasks come from the `task_due` index; the single-owner lease lives in `durable_meta:lease` with a TTL heartbeat (§9.3); submission dedup is enforced by the `UNIQUE` index plus a pre-check for a friendly error. Entry payloads stay JSON (`serde_json`) — debuggability over compactness (open question 2 in §31).
 
 ## 28. Testing strategy
 
-1. **Storage conformance suite** (port of `registerStorageConformance`): a `conformance::run(factory: BackendFactory)` covering — commit atomicity (partial batch must never be visible), seq monotonicity, reopen == prior state, submission dedup unique constraint, memo first-wins, rewindable doc history (`snapshot_as_of`), tail pagination, read-only rejections, ownership lease. Run against **memory, sqlite, jsonl, surreal** in CI.
+1. **Storage conformance suite** (port of `registerStorageConformance`): a `conformance::run(factory: BackendFactory)` covering — commit atomicity (partial batch must never be visible), seq monotonicity, reopen == prior state, submission dedup unique constraint, memo first-wins, rewindable doc history (`snapshot_as_of`), tail pagination, read-only rejections, ownership lease. Run against **memory and SurrealDB** (embedded `mem://` and `surrealkv://` file engines) in CI.
 2. **Env conformance suite**: `exec` argv-only (no shell), stream capture, reader bounds, list_files gitignore/truncation, cleanup idempotence, edit/write serialization per env-id+path.
 3. **Crash-injection harness**: a `FaultfulStorage` wrapper that panics/cancels *after* N durable commits but *before* phase completion (simulating `kill -9` between commit boundaries); deterministic clock (`DeterministicClock`) drives sleeps; asserts: no lost committed entries, intents/outcomes consistent, replay policy honored (safe ⇒ rerun; unsafe ⇒ `interrupted` result), memos prevent re-approval.
 4. **Golden run tests**: scripted model provider (like the research tutorial's test provider — no live model in CI) producing fixed streams; assert the committed run shape from §14 entry-by-entry, including steering (`when_busy` variants), queued writes mid-run, reset-ends-run, compaction-and-retry-once.
@@ -1220,7 +1159,7 @@ Tables `durable_conversation`, `durable_entry`, `durable_document`, `durable_doc
 | `phoenix-tools` / `phoenix-plugins` | Spec metadata (`ToolSpec`) reused by `DurableTool` adapters; `PluginHost` activates `phoenix.durable`; Phoenix tools importable as unsafe-replay durable tools |
 | `phoenix-agent` | **Coexists.** Interactive/ephemeral turns stay here. Optional bridge: `execute_turn*` can delegate a thread to a durable conversation later (explicit milestone decision) |
 | `phoenix-events` | Backs `watch_events` SSE + durable audit of durable commits |
-| `phoenix-storage` / `phoenix-storage-surrealdb` | Existing repositories untouched; the Surreal *connection* is shared by the durable backend |
+| `phoenix-storage` / `phoenix-storage-surrealdb` | Existing repositories untouched; the durable backend uses the same SurrealDB engine family and engine rules (its own tables), not the repository seams |
 | `phoenix-runtime` | `spawn_supervised` hosts the harness loop; `CancellationToken` is the shutdown path |
 | `phoenix-sandbox` / `phoenix-execpolicy` / `phoenix-environments` | Compose into `EnvFactory` implementations |
 | `phoenix-checkpoint` | Optional git-shadow recipe for rollbackable file state (fork does not roll back files) |
@@ -1238,9 +1177,9 @@ Each milestone ends with the listed acceptance criteria green in CI. Estimates a
 Types (entries, docs, tasks, submissions, memos), `Tx`/`CommitBatch`, `MemoryStorage`, `Registry`, `Clock` (+ deterministic clock), conformance suite skeleton.
 ✅ Conformance passes on memory; a manual task (test `px.tool`) runs, is "crashed" mid-phase via `FaultfulStorage`, and resumes from checkpoint.
 
-**M1 — Durable backends (~2 wk)**
-SQLite + JSONL backends, ownership lease, read-only sessions, Surreal backend skeleton.
-✅ Conformance green on all four; kill -9 integration test resumes a `px.tool` from SQLite; second opener refused.
+**M1 — SurrealDB backend (~2 wk)**
+The SurrealDB backend (`mem://` + `surrealkv://` + `ws://` endpoints), schema application, ownership lease, read-only sessions.
+✅ Conformance green on memory + SurrealDB (both embedded engines); kill -9 integration test resumes a `px.tool` from `surrealkv`; second opener refused.
 
 **M2 — Task machinery (~2–3 wk)**
 Scheduler, phases, `Sleep`/`Wait`/`Terminal`, ownership graph, bottom-up abort, background tasks, crash-loop parking, reports, `resume()`, `retry_task`/`abort_task`.
@@ -1276,7 +1215,7 @@ Deferred/progress commits + coalescer, `watch` structural stream with 10k-op roo
 - **Not exactly-once.** External effects need per-tool strategies (§12). Conservative default (`replay: Unsafe`) everywhere, including imported Phoenix tools.
 - **Single-owner storage.** Best-effort locking only; operators must not point two `phoenix serve` instances at one durable store.
 - **Checkpoint compatibility.** `kind_version` bumps require migration or abandon-on-incompat (report `migration_failed`). Hot reload is not migration.
-- **Backend durability differs.** SQLite (WAL/NORMAL) loses the newest commits on power loss; Surreal semantics documented separately. Progress commits are always lossy by design.
+- **Backend durability is the engine's.** Embedded `surrealkv` inherits its own crash/power-loss semantics; remote `ws://` deployments inherit the server's. Progress commits are always lossy by design.
 - **Interrupted model requests cost money twice** (re-sent after crash) — same as Pi; surfaced via usage + reports.
 - **Boa determinism** for code mode: pin sandbox version in the fingerprint; divergence fails closed.
 - **Prompt-cache affinity** depends on provider behavior; UUIDv7 identity maximizes but does not guarantee cache hits.

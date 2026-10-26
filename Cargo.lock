@@ -4772,6 +4772,7 @@ dependencies = [
  "phoenix-contracts",
  "phoenix-core",
  "phoenix-cron",
+ "phoenix-durable-api",
  "phoenix-epistemic",
  "phoenix-evals",
  "phoenix-evolution",
@@ -4937,6 +4938,11 @@ dependencies = [
  "phoenix-core",
  "phoenix-cron",
  "phoenix-decisions",
+ "phoenix-durable-agent",
+ "phoenix-durable-api",
+ "phoenix-durable-core",
+ "phoenix-durable-plugin",
+ "phoenix-durable-storage",
  "phoenix-evolution",
  "phoenix-execpolicy",
  "phoenix-harness",
@@ -5082,6 +5088,114 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "zip 2.6.1",
+]
+
+[[package]]
+name = "phoenix-durable-agent"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "phoenix-core",
+ "phoenix-durable-core",
+ "phoenix-models",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "phoenix-durable-api"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "phoenix-durable-agent",
+ "phoenix-durable-core",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-stream",
+ "tracing",
+]
+
+[[package]]
+name = "phoenix-durable-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "phoenix-durable-env"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-durable-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "walkdir",
+]
+
+[[package]]
+name = "phoenix-durable-ext"
+version = "0.1.0"
+dependencies = [
+ "phoenix-durable-core",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "phoenix-durable-plugin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-durable-agent",
+ "phoenix-durable-core",
+ "phoenix-durable-ext",
+ "phoenix-durable-storage",
+ "phoenix-models",
+ "phoenix-plugins",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "phoenix-durable-storage"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "phoenix-durable-core",
+ "serde",
+ "serde_json",
+ "surrealdb",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

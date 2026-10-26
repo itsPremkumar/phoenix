@@ -1,0 +1,34 @@
+[package]
+name = "phoenix-durable-storage"
+description = "The SurrealDB backend for Phoenix Durable: the only persistent storage implementation, plus the conformance suite"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-durable-core.workspace = true
+async-trait.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+# SurrealDB is the only persistent engine (ADR-012). `kv-surrealkv` is the
+# embedded pure-Rust file store (production default); `kv-mem` serves tests;
+# `protocol-ws` reaches a remote server. Same engine family and rules as
+# `phoenix-storage-surrealdb`.
+surrealdb = { version = "3.3.4", default-features = false, features = [
+    "kv-surrealkv",
+    "kv-mem",
+    "protocol-ws",
+    "rustls",
+    "parse",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

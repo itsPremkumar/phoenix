@@ -1,0 +1,23 @@
+[package]
+name = "phoenix-durable-agent"
+description = "The durable agent loop for Phoenix Durable: generation/tool/compaction task definitions, steering, prompt assembly, and model adapters"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-durable-core.workspace = true
+phoenix-models.workspace = true
+phoenix-core.workspace = true
+async-trait.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
