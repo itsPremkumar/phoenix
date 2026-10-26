@@ -1,0 +1,19 @@
+[package]
+name = "phoenix-proactive"
+description = "The proactive agent engine: signals, judgment, watch rules, briefs and approval-gated actions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+phoenix-config.workspace = true
+phoenix-core.workspace = true
+phoenix-events.workspace = true
+phoenix-storage.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

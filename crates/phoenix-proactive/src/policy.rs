@@ -1,0 +1,375 @@
+//! The policy gate: the deterministic filter that answers "should the user hear
+//! about this at all?" before any model is asked anything.
+//!
+//! The gate exists because judgment is expensive and attention is scarcer than
+//! either. More than four fifths of what happens in a busy installation is not
+//! worth a card, and a rule can say so for free. The gate resolves what it can,
+//! defers what the next brief should mention, and only passes the rest onward.
+//!
+//! Every bound is checked here, in one place, on every signal. A bound that lived
+//! in the judgment prompt would be a suggestion; a bound that lives in code is a
+//! bound.
+
+use crate::feedback::SensitivityModel;
+use crate::signal::{Severity, Signal};
+use phoenix_config::ProactiveConfig;
+
+/// What the gate decided about one signal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GateOutcome {
+    /// Pass to judgment. A card may come of it.
+    Admit,
+    /// Keep for the next brief. Not worth a card, not worth losing.
+    Defer(DeferralReason),
+    /// Record and forget. The same news, or a kind the operator muted.
+    Drop(DropReason),
+}
+
+/// Why a signal was kept for the brief instead of a card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeferralReason {
+    /// Below the severity the operator asked to be interrupted for.
+    BelowFloor,
+    /// Another card about the same thing is already pending.
+    DuplicatePending,
+    /// The user has been interrupted recently enough.
+    MinGap,
+    /// The daily card budget is spent.
+    DailyCap,
+    /// Inside quiet hours, and not urgent.
+    QuietHours,
+    /// The learned sensitivity for this kind says speak less.
+    Quieted,
+}
+
+/// Why a signal was not even kept for the brief.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DropReason {
+    /// The engine is paused at runtime.
+    Paused,
+    /// The kind is muted by the operator or by learned sensitivity.
+    Muted,
+    /// The same signature was delivered inside the dedup window.
+    DuplicateRecent,
+}
+
+/// One admission attempt's full result, for the engine's accounting.
+#[derive(Debug, Clone)]
+pub struct GateDecision {
+    /// The outcome.
+    pub outcome: GateOutcome,
+    /// The human-readable account, recorded with the signal.
+    pub note: String,
+}
+
+impl GateDecision {
+    fn admit() -> Self {
+        GateDecision {
+            outcome: GateOutcome::Admit,
+            note: "admitted by policy".into(),
+        }
+    }
+
+    fn defer(reason: DeferralReason) -> Self {
+        let note = match &reason {
+            DeferralReason::BelowFloor => "below the severity floor; kept for the brief".into(),
+            DeferralReason::DuplicatePending => {
+                "a card about this is already pending; kept for the brief".into()
+            }
+            DeferralReason::MinGap => "interrupted recently; kept for the brief".into(),
+            DeferralReason::DailyCap => "the daily card budget is spent; kept for the brief".into(),
+            DeferralReason::QuietHours => "quiet hours; kept for the brief".into(),
+            DeferralReason::Quieted => "learned sensitivity says speak less; kept for the brief".into(),
+        };
+        GateDecision {
+            outcome: GateOutcome::Defer(reason),
+            note,
+        }
+    }
+
+    fn drop(reason: DropReason) -> Self {
+        let note = match &reason {
+            DropReason::Paused => "the proactive engine is paused".into(),
+            DropReason::Muted => "the kind is muted".into(),
+            DropReason::DuplicateRecent => {
+                "the same thing was delivered inside the dedup window".into()
+            }
+        };
+        GateDecision {
+            outcome: GateOutcome::Drop(reason),
+            note,
+        }
+    }
+}
+
+/// The gate, built from the configuration and the learned sensitivity.
+///
+/// The gate is stateless between calls: everything it needs to know about history —
+/// the day's count, the last delivery, the pending signatures, the recent signatures —
+/// is passed in. That is what makes it testable and what makes a crash cheap.
+pub struct GatePolicy<'a> {
+    config: &'a ProactiveConfig,
+    sensitivity: &'a SensitivityModel,
+    paused: bool,
+}
+
+impl<'a> GatePolicy<'a> {
+    /// A gate for one tick.
+    pub fn new(
+        config: &'a ProactiveConfig,
+        sensitivity: &'a SensitivityModel,
+        paused: bool,
+    ) -> Self {
+        GatePolicy {
+            config,
+            sensitivity,
+            paused,
+        }
+    }
+
+    /// Decide about one signal.
+    ///
+    /// The checks run cheapest-first and every one of them is the restrictive
+    /// default: muted before duplicated, duplicated before capped, capped before
+    /// quiet. An urgent signal bypasses quiet hours and the severity floor but
+    /// nothing else — quiet hours make the agent considerate, not absent.
+    pub fn decide(
+        &self,
+        signal: &Signal,
+        now: chrono::DateTime<chrono::Local>,
+        items_today: u32,
+        last_delivered_at: Option<chrono::DateTime<chrono::Utc>>,
+        pending_signatures: &[String],
+        recent_signatures: &[(String, chrono::DateTime<chrono::Utc>)],
+    ) -> GateDecision {
+        if self.paused {
+            return GateDecision::drop(DropReason::Paused);
+        }
+        if self.sensitivity.is_muted(signal.kind) {
+            return GateDecision::drop(DropReason::Muted);
+        }
+        let dedup_cutoff =
+            now.naive_local() - chrono::Duration::minutes(self.config.dedup_window_minutes as i64);
+        if recent_signatures
+            .iter()
+            .any(|(signature, delivered_at)| {
+                signature == &signal.signature
+                    && delivered_at.with_timezone(&chrono::Local).naive_local() > dedup_cutoff
+            })
+        {
+            return GateDecision::drop(DropReason::DuplicateRecent);
+        }
+        if items_today >= self.config.max_items_per_day {
+            return GateDecision::defer(DeferralReason::DailyCap);
+        }
+        if let Some(last) = last_delivered_at {
+            let elapsed = now.to_utc() - last;
+            if elapsed < chrono::Duration::minutes(self.config.min_gap_minutes as i64) {
+                return GateDecision::defer(DeferralReason::MinGap);
+            }
+        }
+        if pending_signatures.iter().any(|signature| signature == &signal.signature) {
+            return GateDecision::defer(DeferralReason::DuplicatePending);
+        }
+        if self.in_quiet_hours(now) && signal.severity < Severity::Urgent {
+            return GateDecision::defer(DeferralReason::QuietHours);
+        }
+        if signal.severity < self.config.severity_floor {
+            return GateDecision::defer(DeferralReason::BelowFloor);
+        }
+        if self.sensitivity.wants_less(signal.kind) {
+            return GateDecision::defer(DeferralReason::Quieted);
+        }
+        GateDecision::admit()
+    }
+
+    /// Whether `now` sits inside the configured quiet window.
+    ///
+    /// The window may cross midnight (`22:00`–`08:00`), which is the common case
+    /// and the one a naive comparison gets wrong.
+    pub fn in_quiet_hours(&self, now: chrono::DateTime<chrono::Local>) -> bool {
+        let (Some(start), Some(end)) =
+            (self.config.quiet_start.as_deref(), self.config.quiet_end.as_deref())
+        else {
+            return false;
+        };
+        let (Some(start), Some(end)) = (parse_hhmm(start), parse_hhmm(end)) else {
+            return false;
+        };
+        let minute_of_day = now.time().num_minutes_from_midnight() as u32;
+        if start <= end {
+            minute_of_day >= start && minute_of_day < end
+        } else {
+            minute_of_day >= start || minute_of_day < end
+        }
+    }
+}
+
+/// Parse `HH:MM` into minutes from midnight, refusing everything else.
+pub fn parse_hhmm(value: &str) -> Option<u32> {
+    let (hours, minutes) = value.split_once(':')?;
+    let hours: u32 = hours.trim().parse().ok()?;
+    let minutes: u32 = minutes.trim().parse().ok()?;
+    if hours > 23 || minutes > 59 {
+        return None;
+    }
+    Some(hours * 60 + minutes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feedback::SensitivityModel;
+    use chrono::TimeZone;
+
+    fn config() -> ProactiveConfig {
+        ProactiveConfig {
+            enabled: true,
+            tick_seconds: 20,
+            min_gap_minutes: 45,
+            max_items_per_day: 4,
+            quiet_start: Some("22:00".into()),
+            quiet_end: Some("08:00".into()),
+            autonomous_mode: phoenix_config::AutonomousMode::ReversibleOnly,
+            autonomous_daily_cap: 8,
+            judgment: phoenix_config::JudgmentMode::Heuristic,
+            brief_enabled: true,
+            brief_times: vec!["09:00".into()],
+            item_ttl_hours: 72,
+            severity_floor: Severity::Notable,
+            dedup_window_minutes: 240,
+            muted_kinds: Vec::new(),
+        }
+    }
+
+    fn signal(severity: Severity) -> Signal {
+        let mut signal = Signal::new(SignalKind::RunFailed, "run-failed:abc", "a run failed");
+        signal.severity = severity;
+        signal
+    }
+
+    fn at(hour: u32, minute: u32) -> chrono::DateTime<chrono::Local> {
+        chrono::Local
+            .with_ymd_and_local(2026, 10, 25, hour, minute, 0)
+            .single()
+            .unwrap()
+    }
+
+    #[test]
+    fn quiet_hours_cross_midnight() {
+        let gate = GatePolicy::new(&config(), &SensitivityModel::default(), false);
+        assert!(gate.in_quiet_hours(at(23, 30)));
+        assert!(gate.in_quiet_hours(at(3, 0)));
+        assert!(gate.in_quiet_hours(at(7, 59)));
+        assert!(!gate.in_quiet_hours(at(8, 0)));
+        assert!(!gate.in_quiet_hours(at(21, 59)));
+    }
+
+    #[test]
+    fn quiet_hours_empty_means_never() {
+        let mut cfg = config();
+        cfg.quiet_start = None;
+        cfg.quiet_end = None;
+        let gate = GatePolicy::new(&cfg, &SensitivityModel::default(), false);
+        assert!(!gate.in_quiet_hours(at(2, 0)));
+    }
+
+    #[test]
+    fn notable_signal_admits_during_the_day() {
+        let gate = GatePolicy::new(&config(), &SensitivityModel::default(), false);
+        let decision = gate.decide(&signal(Severity::Notable), at(14, 0), 0, None, &[], &[]);
+        assert_eq!(decision.outcome, GateOutcome::Admit);
+    }
+
+    #[test]
+    fn info_signal_defers_to_the_floor() {
+        let gate = GatePolicy::new(&config(), &SensitivityModel::default(), false);
+        let decision = gate.decide(&signal(Severity::Info), at(14, 0), 0, None, &[], &[]);
+        assert_eq!(
+            decision.outcome,
+            GateOutcome::Defer(DeferralReason::BelowFloor)
+        );
+    }
+
+    #[test]
+    fn urgent_signal_bypasses_quiet_hours_but_nothing_else() {
+        let gate = GatePolicy::new(&config(), &SensitivityModel::default(), false);
+        let decision = gate.decide(&signal(Severity::Urgent), at(3, 0), 0, None, &[], &[]);
+        assert_eq!(decision.outcome, GateOutcome::Admit);
+
+        let capped = gate.decide(&signal(Severity::Urgent), at(3, 0), 4, None, &[], &[]);
+        assert_eq!(capped.outcome, GateOutcome::Defer(DeferralReason::DailyCap));
+    }
+
+    #[test]
+    fn min_gap_defers() {
+        let gate = GatePolicy::new(&config(), &SensitivityModel::default(), false);
+        let last = at(13, 30).to_utc();
+        let decision = gate.decide(
+            &signal(Severity::Notable),
+            at(14, 0),
+            1,
+            Some(last),
+            &[],
+            &[],
+        );
+        assert_eq!(decision.outcome, GateOutcome::Defer(DeferralReason::MinGap));
+    }
+
+    #[test]
+    fn duplicate_pending_defers_and_duplicate_recent_drops() {
+        let gate = GatePolicy::new(&config(), &SensitivityModel::default(), false);
+        let pending = gate.decide(
+            &signal(Severity::Notable),
+            at(14, 0),
+            1,
+            None,
+            &["run-failed:abc".to_string()],
+            &[],
+        );
+        assert_eq!(
+            pending.outcome,
+            GateOutcome::Defer(DeferralReason::DuplicatePending)
+        );
+
+        let recent = gate.decide(
+            &signal(Severity::Notable),
+            at(14, 0),
+            1,
+            None,
+            &[],
+            &[(
+                "run-failed:abc".to_string(),
+                at(13, 0).to_utc(),
+            )],
+        );
+        assert_eq!(recent.outcome, GateOutcome::Drop(DropReason::DuplicateRecent));
+    }
+
+    #[test]
+    fn paused_drops_everything() {
+        let gate = GatePolicy::new(&config(), &SensitivityModel::default(), true);
+        let decision = gate.decide(&signal(Severity::Urgent), at(14, 0), 0, None, &[], &[]);
+        assert_eq!(decision.outcome, GateOutcome::Drop(DropReason::Paused));
+    }
+
+    #[test]
+    fn muted_kind_drops_even_urgent() {
+        let mut sensitivity = SensitivityModel::default();
+        sensitivity.set_muted(SignalKind::RunCompleted, true);
+        let gate = GatePolicy::new(&config(), &sensitivity, false);
+        let mut loud = Signal::new(SignalKind::RunCompleted, "run-done", "done");
+        loud.severity = Severity::Urgent;
+        let decision = gate.decide(&loud, at(14, 0), 0, None, &[], &[]);
+        assert_eq!(decision.outcome, GateOutcome::Drop(DropReason::Muted));
+    }
+
+    #[test]
+    fn hhmm_parse_refuses_junk() {
+        assert_eq!(parse_hhmm("22:00"), Some(22 * 60));
+        assert_eq!(parse_hhmm("0:00"), Some(0));
+        assert_eq!(parse_hhmm("24:00"), None);
+        assert_eq!(parse_hhmm("ab:cd"), None);
+        assert_eq!(parse_hhmm("9"), None);
+    }
+}

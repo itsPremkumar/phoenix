@@ -60,6 +60,7 @@ pub mod operations_repository;
 pub mod ownership;
 pub mod peer_repository;
 pub mod peers;
+pub mod proactive;
 pub mod project_instructions;
 pub mod project_repository;
 pub mod projects;
@@ -152,6 +153,10 @@ pub use memory_records::{
 pub use memory_repository::MemoryRepository;
 pub use mod_repository::ModRepository;
 pub use managed_subagent_repository::ManagedSubagentRepository;
+pub use proactive::{
+    ItemStatus, KindDecisionCounts, Proposal, ProposalKind, Proposals, ProactiveItem,
+    ReversibilityTier, RunOutcome, WaitingApproval, WatchMetric, WatchOp, WatchRule,
+};
 pub use notification_repository::NotificationRepository;
 pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
