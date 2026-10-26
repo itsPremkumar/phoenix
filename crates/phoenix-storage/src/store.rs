@@ -344,8 +344,8 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0033_memory_chunks.sql"),
     ),
     (
-        "0071_autopilot_goals",
-        include_str!("../../../migrations/0071_autopilot_goals.sql"),
+        "0067_proactive",
+        include_str!("../../../migrations/0067_proactive.sql"),
     ),
 ];
 

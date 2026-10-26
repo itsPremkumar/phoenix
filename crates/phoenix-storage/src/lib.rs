@@ -154,6 +154,10 @@ pub use memory_records::{
 pub use memory_repository::MemoryRepository;
 pub use mod_repository::ModRepository;
 pub use managed_subagent_repository::ManagedSubagentRepository;
+pub use proactive::{
+    ItemStatus, KindDecisionCounts, Proposal, ProposalKind, Proposals, ProactiveItem,
+    ReversibilityTier, RunOutcome, WaitingApproval, WatchMetric, WatchOp, WatchRule,
+};
 pub use notification_repository::NotificationRepository;
 pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
