@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, RunId, TaskId};
 use phoenix_storage::{
-    GoalRow, SwarmBudgetState, TaskCancellationStatus, TaskClaim, TaskDependencyResult,
+    GoalRow, SwarmBudget, SwarmBudgetState, TaskCancellationStatus, TaskClaim, TaskDependencyResult,
     TaskEventRow, TaskGraphRow, TaskRepository, TaskReviewDecision, TaskRoute, TaskRouteCondition,
     TaskRouteRow, TaskRow,
 };
@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
-use crate::{SurrealCoreStore, TaskRecord};
+use crate::{SurrealCoreStore, TaskRecord, engine::value};
 
 #[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
 struct DependencyTaskMeta {
@@ -29,6 +29,48 @@ struct DependencyEdge {
 #[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
 struct RouteCount {
     total: u64,
+}
+
+#[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
+struct DispatchBot {
+    record_id: String,
+    name: String,
+    state: String,
+    max_concurrency: i64,
+    paused_at: Option<Datetime>,
+}
+
+#[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
+struct DispatchSwarm {
+    swarm_id: String,
+    state: String,
+    max_concurrency: i64,
+    budget: Option<String>,
+    started_at: Option<Datetime>,
+}
+
+#[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
+struct DispatchCount {
+    total: i64,
+}
+
+#[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
+struct DispatchKillSwitch {
+    active: bool,
+}
+
+#[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
+struct DispatchRoute {
+    resolved: bool,
+    taken: Option<bool>,
+}
+
+#[derive(Default, serde::Deserialize, surrealdb::types::SurrealValue)]
+struct RunBudgetTotals {
+    tokens_in: i64,
+    tokens_out: i64,
+    cost_micros: i64,
+    steps: i64,
 }
 
 #[derive(Clone)]
@@ -52,6 +94,10 @@ impl SurrealTaskRepository {
             RecordIdKey::Number(value) => value.to_string(),
             other => serde_json::to_string(other).unwrap_or_default(),
         }
+    }
+
+    fn id(table: &str, key: &str) -> RecordId {
+        RecordId::new(table, RecordIdKey::String(key.to_owned()))
     }
 
     fn parse_time(raw: &str, field: &str) -> Result<Datetime> {
@@ -340,25 +386,124 @@ impl TaskRepository for SurrealTaskRepository {
                 entity: "task",
                 id: task_id.to_string(),
             })?;
-        if task.assigned_bot.is_some() {
-            return Ok(vec![
-                "assigned-bot dispatch is not yet supported by the SurrealDB task repository"
-                    .into(),
-            ]);
+        let mut blockers = Vec::new();
+        let kill: Vec<DispatchKillSwitch> = self.core.engine().query_with(
+            "SELECT active FROM kill_switch WHERE id = 'global' LIMIT 1;",
+            vec![],
+        ).await.map_err(Self::error)?;
+        if kill.iter().any(|row| row.active) {
+            blockers.push("global kill switch is engaged".to_owned());
         }
-        Ok(Vec::new())
+        if let Some(bot_id) = task.assigned_bot.as_ref() {
+            let bots: Vec<DispatchBot> = self.core.engine().query_with(
+                "SELECT record_id, name, state, max_concurrency, paused_at FROM bot WHERE id = $bot AND owner_id = $owner LIMIT 1;",
+                vec![("bot", value(bot_id.clone())), ("owner", value(self.owner_id.clone()))],
+            ).await.map_err(Self::error)?;
+            let Some(bot) = bots.first() else {
+                blockers.push(format!("assigned bot `{}` no longer exists", Self::key(bot_id)));
+                return Ok(blockers);
+            };
+            if bot.state != "active" {
+                blockers.push(format!("bot `{}` is {}", bot.name, bot.state));
+            }
+            if bot.paused_at.is_some() {
+                blockers.push(format!("bot `{}` is paused", bot.name));
+            }
+            let bot_load: Vec<DispatchCount> = self.core.engine().query_with(
+                "SELECT count() AS total FROM task WHERE owner_id = $owner AND assigned_bot = $bot AND state = 'running' AND lease_expires > time::now() GROUP ALL;",
+                vec![("owner", value(self.owner_id.clone())), ("bot", value(bot_id.clone()))],
+            ).await.map_err(Self::error)?;
+            let active = bot_load.first().map_or(0, |count| count.total);
+            if active >= bot.max_concurrency.max(1) {
+                blockers.push(format!("bot `{}` concurrency cap reached ({active}/{})", bot.name, bot.max_concurrency.max(1)));
+            }
+        }
+
+        let swarms: Vec<DispatchSwarm> = self.core.engine().query_with(
+            "SELECT in.record_id AS swarm_id, in.state AS state, in.max_concurrency AS max_concurrency, in.budget AS budget, in.started_at AS started_at FROM task_swarm WHERE out = $task AND in.owner_id = $owner;",
+            vec![("task", value(Self::id("task", &task_id.to_string()))), ("owner", value(self.owner_id.clone()))],
+        ).await.map_err(Self::error)?;
+        for swarm in swarms {
+            if !matches!(swarm.state.as_str(), "running" | "aggregating") {
+                if matches!(swarm.state.as_str(), "planning" | "paused") {
+                    blockers.push(format!("swarm `{}` is {}", swarm.swarm_id, swarm.state));
+                }
+                continue;
+            }
+            let active_rows: Vec<DispatchCount> = self.core.engine().query_with(
+                "SELECT count() AS total FROM task_swarm WHERE in = type::record('swarm', $swarm) AND in.owner_id = $owner AND out.state = 'running' AND out.lease_expires > time::now() AND out.id != $task GROUP ALL;",
+                vec![("swarm", value(swarm.swarm_id.clone())), ("owner", value(self.owner_id.clone())), ("task", value(Self::id("task", &task_id.to_string())))],
+            ).await.map_err(Self::error)?;
+            let active = active_rows.first().map_or(0, |count| count.total);
+            if active >= swarm.max_concurrency.max(1) {
+                blockers.push(format!("swarm `{}` concurrency cap reached ({active}/{})", swarm.swarm_id, swarm.max_concurrency.max(1)));
+            }
+            if let Some(raw) = swarm.budget.as_deref() {
+                if let Ok(budget) = serde_json::from_str::<SwarmBudget>(raw) {
+                    if let Some(max_tasks) = budget.max_tasks {
+                        let spent: Vec<DispatchCount> = self.core.engine().query_with(
+                            "SELECT count() AS total FROM task_swarm WHERE in = type::record('swarm', $swarm) AND in.owner_id = $owner AND out.attempt > 0 GROUP ALL;",
+                            vec![("swarm", value(swarm.swarm_id.clone())), ("owner", value(self.owner_id.clone()))],
+                        ).await.map_err(Self::error)?;
+                        let count = spent.first().map_or(0, |row| row.total);
+                        if count >= i64::from(max_tasks) {
+                            blockers.push(format!("swarm `{}` task budget exhausted ({count}/{max_tasks})", swarm.swarm_id));
+                        }
+                    }
+                    if let (Some(limit), Some(started)) = (budget.run.max_wall_clock_secs, swarm.started_at.as_ref()) {
+                        if chrono::DateTime::parse_from_rfc3339(&started.to_string()).ok().is_some_and(|started| chrono::Utc::now().signed_duration_since(started.with_timezone(&chrono::Utc)).num_seconds() >= i64::try_from(limit).unwrap_or(i64::MAX)) {
+                            blockers.push(format!("swarm `{}` wall-clock budget exhausted", swarm.swarm_id));
+                        }
+                    }
+                }
+            }
+        }
+
+        let routes: Vec<DispatchRoute> = self.core.engine().query_with(
+            "SELECT resolved, taken FROM task_route WHERE owner_id = $owner AND target_task_id = $task;",
+            vec![("owner", value(self.owner_id.clone())), ("task", value(Self::id("task", &task_id.to_string())))],
+        ).await.map_err(Self::error)?;
+        if !routes.is_empty() && (routes.iter().any(|route| !route.resolved) || !routes.iter().any(|route| route.taken == Some(true))) {
+            blockers.push("conditional task routes are not resolved for dispatch".to_owned());
+        }
+        Ok(blockers)
     }
 
     async fn task_swarm_budget(&self, task_id: TaskId) -> Result<Option<SwarmBudgetState>> {
-        // SurrealDB claims currently exclude assigned tasks and the schema has no task/swarm
-        // assignment relation, so there is no swarm budget to meter for a claimable task.
         if self.get_task(task_id).await?.is_none() {
             return Err(PhoenixError::NotFound {
                 entity: "task",
                 id: task_id.to_string(),
             });
         }
-        Ok(None)
+        let rows: Vec<DispatchSwarm> = self.core.engine().query_with(
+            "SELECT in.record_id AS swarm_id, in.state AS state, in.max_concurrency AS max_concurrency, in.budget AS budget, in.started_at AS started_at FROM task_swarm WHERE out = $task AND in.owner_id = $owner LIMIT 1;",
+            vec![("task", value(Self::id("task", &task_id.to_string()))), ("owner", value(self.owner_id.clone()))],
+        ).await.map_err(Self::error)?;
+        let Some(swarm) = rows.into_iter().next() else { return Ok(None); };
+        let budget = swarm.budget.as_deref().map(serde_json::from_str::<SwarmBudget>).transpose().map_err(Self::error)?.unwrap_or_default().run;
+        let runs: Vec<RunBudgetTotals> = self.core.engine().query_with(
+            "SELECT math::sum(tokens_in) AS tokens_in, math::sum(tokens_out) AS tokens_out, math::sum(cost_micros) AS cost_micros, math::sum(steps) AS steps FROM run WHERE owner_id = $owner AND id IN (SELECT VALUE out FROM task_run WHERE owner_id = $owner AND in IN (SELECT VALUE out FROM task_swarm WHERE owner_id = $owner AND in = $swarm));",
+            vec![("swarm", value(Self::id("swarm", &swarm.swarm_id))), ("owner", value(self.owner_id.clone()))],
+        ).await.map_err(Self::error)?;
+        let totals = runs.into_iter().next().unwrap_or_default();
+        let tools: Vec<DispatchCount> = self.core.engine().query_with(
+            "SELECT count() AS total FROM tool_invocation WHERE owner_id = $owner AND status = 'succeeded' AND run_id IN (SELECT VALUE out FROM task_run WHERE owner_id = $owner AND in IN (SELECT VALUE out FROM task_swarm WHERE owner_id = $owner AND in = $swarm)) GROUP ALL;",
+            vec![("swarm", value(Self::id("swarm", &swarm.swarm_id))), ("owner", value(self.owner_id.clone()))],
+        ).await.map_err(Self::error)?;
+        let elapsed_ms = swarm.started_at.as_ref().and_then(|started| chrono::DateTime::parse_from_rfc3339(&started.to_string()).ok()).map(|started| chrono::Utc::now().signed_duration_since(started.with_timezone(&chrono::Utc)).num_milliseconds().max(0) as u64).unwrap_or(0);
+        Ok(Some(SwarmBudgetState {
+            swarm_id: swarm.swarm_id,
+            budget,
+            snapshot: phoenix_core::BudgetSnapshot {
+                input_tokens: totals.tokens_in.max(0) as u64,
+                output_tokens: totals.tokens_out.max(0) as u64,
+                cost_micros: totals.cost_micros.max(0) as u64,
+                steps: totals.steps.max(0) as u64,
+                tool_calls: tools.first().map_or(0, |row| row.total.max(0) as u64),
+                elapsed_ms,
+            },
+        }))
     }
 
     async fn list_goal_task_graph_rows(

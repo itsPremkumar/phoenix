@@ -102,7 +102,7 @@ test("Team Ops presents every Gateway swarm topology and a safe selectable capac
   }
   assert.match(component, /value=\{swarmConcurrency\}/);
   assert.match(component, /maxConcurrency: swarmConcurrency/);
-  assert.match(component, /type="number" min=\{0\} max=\{1000\}/);
+  assert.match(component, /type="number" min=\{1\} max=\{16\}/);
   assert.match(component, /up to 1,000/);
   assert.match(component, /task graph width, runtime\/provider limits and budget/);
   assert.match(component, /Pre-run estimate/);

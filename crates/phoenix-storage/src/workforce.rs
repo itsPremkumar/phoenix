@@ -27,8 +27,8 @@ const MAX_PAYLOAD_JSON_BYTES: usize = 16 * 1024;
 const MAX_DECLARED_ITEMS: usize = 32;
 const MAX_DECLARED_ITEM_CHARS: usize = 64;
 const MAX_LIST_LIMIT: usize = 500;
-const MAX_SWARM_MEMBERS: usize = 32;
-const MAX_SWARM_CONCURRENCY: u32 = 16;
+pub const MAX_SWARM_MEMBERS: usize = 4_096;
+pub const MAX_SWARM_CONCURRENCY: u32 = 16;
 const MAX_SWARM_RESULT_TASKS: usize = 64;
 
 const BOT_COLUMNS: &str = "id, name, display_name, role, state, model, soul, department, capabilities, toolsets, skills, budget, max_concurrency, paused_reason, paused_at, last_heartbeat_at, heartbeat_task_id, heartbeat_details, version, metadata, created_at, updated_at, archived_at";
@@ -2312,6 +2312,18 @@ impl Store {
                     return Err(PhoenixError::Invalid(
                         "members can only be added while a swarm is planning".into(),
                     ));
+                }
+                let member_count: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM swarm_members WHERE swarm_id = ?1",
+                        params![swarm_id],
+                        |row| row.get(0),
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                if member_count >= MAX_SWARM_MEMBERS as i64 {
+                    return Err(PhoenixError::Invalid(format!(
+                        "swarm member limit reached ({MAX_SWARM_MEMBERS})"
+                    )));
                 }
                 let bot = bot_dispatchable_in_conn(&tx, &bot_id)?.ok_or_else(|| {
                     PhoenixError::NotFound {

@@ -120,12 +120,138 @@ export interface SwarmProgress {
   cancelled?: number;
 }
 
+export interface WorkerLiveness {
+  id: string;
+  name: string;
+  role: string;
+  state: string;
+  liveness: "online" | "stale" | "unknown";
+  lastHeartbeatAt: string | null;
+  secondsSinceHeartbeat: number | null;
+  dispatchable: boolean;
+  pausedReason: string | null;
+}
+
+export interface WorkerFleet {
+  workers: WorkerLiveness[];
+  summary: {
+    reported: number | null;
+    onlineHeartbeat: number | null;
+    staleHeartbeat: number | null;
+    livenessUnknown: number | null;
+    limit: number | null;
+    truncated: boolean | null;
+  };
+  staleAfterSeconds: number | null;
+}
+
+export async function listWorkers(limit = 500): Promise<WorkerFleet> {
+  const raw = await get<Record<string, unknown>>(`/workers?limit=${Math.min(500, Math.max(1, Math.floor(limit)))}`);
+  const data = Array.isArray(raw.data) ? raw.data : [];
+  const numberOrNull = (value: unknown): number | null =>
+    typeof value === "number" && Number.isFinite(value) ? value : null;
+  const summary = raw.summary && typeof raw.summary === "object"
+    ? raw.summary as Record<string, unknown>
+    : {};
+  return {
+    workers: data.map((item) => {
+      const row = item && typeof item === "object" ? item as Record<string, unknown> : {};
+      const liveness = row.liveness === "online" || row.liveness === "stale" ? row.liveness : "unknown";
+      return {
+        id: typeof row.id === "string" ? row.id : "",
+        name: typeof row.name === "string" ? row.name : "unnamed worker",
+        role: typeof row.role === "string" ? row.role : "role not reported",
+        state: typeof row.state === "string" ? row.state : "state not reported",
+        liveness,
+        lastHeartbeatAt: typeof row.last_heartbeat_at === "string" ? row.last_heartbeat_at : null,
+        secondsSinceHeartbeat: numberOrNull(row.seconds_since_heartbeat),
+        dispatchable: row.dispatchable === true,
+        pausedReason: typeof row.paused_reason === "string" ? row.paused_reason : null,
+      };
+    }),
+    summary: {
+      reported: numberOrNull(summary.reported),
+      onlineHeartbeat: numberOrNull(summary.online_heartbeat),
+      staleHeartbeat: numberOrNull(summary.stale_heartbeat),
+      livenessUnknown: numberOrNull(summary.liveness_unknown),
+      limit: numberOrNull(summary.limit),
+      truncated: typeof summary.truncated === "boolean" ? summary.truncated : null,
+    },
+    staleAfterSeconds: numberOrNull(raw.stale_after_seconds),
+  };
+}
+
+export interface WorkerTaskClaim {
+  id: string;
+  title: string;
+  description: string | null;
+  state: string;
+  attempts: number;
+  maxAttempts: number;
+  leaseExpiresAt: string;
+}
+
+/** Ask the owner-scoped scheduler for one eligible task for a worker identity. */
+export async function claimWorkerTask(workerId: string, options?: { maxConcurrency?: number; leaseSeconds?: number }): Promise<WorkerTaskClaim | null> {
+  const raw = await send<Record<string, unknown>>("/workers/claim", "POST", {
+    worker_id: workerId,
+    max_concurrency: options?.maxConcurrency ?? 1,
+    lease_seconds: options?.leaseSeconds ?? 60,
+  });
+  if (raw == null) return null;
+  const data = raw.data && typeof raw.data === "object" ? raw.data as Record<string, unknown> : {};
+  if (!Object.keys(data).length || typeof raw.lease_expires_at !== "string") return null;
+  return {
+    id: typeof data.id === "string" ? data.id : "",
+    title: typeof data.title === "string" ? data.title : "",
+    description: typeof data.description === "string" ? data.description : null,
+    state: typeof data.state === "string" ? data.state : "unknown",
+    attempts: typeof data.attempts === "number" ? data.attempts : 0,
+    maxAttempts: typeof data.max_attempts === "number" ? data.max_attempts : 0,
+    leaseExpiresAt: raw.lease_expires_at,
+  };
+}
+
+export async function renewWorkerTaskLease(taskId: string, workerId: string, leaseSeconds = 60): Promise<string> {
+  const raw = await send<Record<string, unknown>>(`/workers/leases/${encodeURIComponent(taskId)}/renew`, "POST", {
+    worker_id: workerId,
+    lease_seconds: leaseSeconds,
+  });
+  if (typeof raw.lease_expires_at !== "string") throw new Error("The server did not return a renewed lease expiry.");
+  return raw.lease_expires_at;
+}
+
+export async function completeWorkerTask(taskId: string, workerId: string, result: string, evidence: Record<string, unknown> = {}): Promise<void> {
+  await send(`/workers/leases/${encodeURIComponent(taskId)}/complete`, "POST", { worker_id: workerId, result, evidence });
+}
+
+export async function failWorkerTask(taskId: string, workerId: string, error: string): Promise<void> {
+  await send(`/workers/leases/${encodeURIComponent(taskId)}/fail`, "POST", { worker_id: workerId, error });
+}
+
+export async function workerCancellationRequested(taskId: string, workerId: string, attempt: number): Promise<boolean> {
+  const query = new URLSearchParams({ worker_id: workerId, attempt: String(attempt) });
+  const raw = await get<Record<string, unknown>>(`/workers/leases/${encodeURIComponent(taskId)}/cancellation?${query.toString()}`);
+  return raw.cancellation_requested === true;
+}
+
+export async function acknowledgeWorkerCancellation(taskId: string, workerId: string, attempt: number): Promise<void> {
+  await send(`/workers/leases/${encodeURIComponent(taskId)}/cancellation`, "POST", { worker_id: workerId, attempt });
+}
+
+export async function recoverExpiredWorkerLeases(): Promise<number> {
+  const raw = await send<Record<string, unknown>>("/workers/recover-expired", "POST", {});
+  return typeof raw.recovered === "number" ? raw.recovered : 0;
+}
+
 export interface Swarm {
   id: string;
   objective: string;
   status: string;
   mode?: string;
   maxConcurrency?: number;
+  /** Server-reported maximum roster size; not a count of connected workers. */
+  memberLimit?: number;
   progress?: SwarmProgress;
   qualityScore?: number | null;
   terminalReason?: string | null;
@@ -295,6 +421,7 @@ export async function listSwarms(): Promise<Swarm[]> {
     // `max_concurrency` is `ge=1` server-side, so a real 0 cannot occur; a
     // missing value stays absent rather than becoming a measured 0.
     maxConcurrency: typeof s.max_concurrency === "number" ? s.max_concurrency : undefined,
+    memberLimit: typeof s.member_limit === "number" ? s.member_limit : undefined,
     progress: (s.progress ?? undefined) as Swarm["progress"],
     qualityScore: typeof s.quality_score === "number" ? s.quality_score : null,
     terminalReason: typeof s.terminal_reason === "string" ? s.terminal_reason : null,

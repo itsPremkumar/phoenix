@@ -17,11 +17,12 @@ use phoenix_storage::{
     AutomationRepository, BotConfigRepository, BotRepository, CapabilityRepository,
     ContextWindowRepository, ConversationRepository, CronRepository, CrossSessionRepository,
     EstopRepository, EvolutionRepository, GoalContractRepository, GoalRepository,
-    GroupGraphRepository, IdentityRepository, LearningRepository, ManagedSubagentRepository, MemoryRepository, ModRepository,
-    NotificationRepository, OperationsRepository, OwnershipRepository, PeerRepository,
-    ProjectRepository, RepairRepository, RoutingRepository, RunRepository, ScheduledJobRepository,
-    ScorecardRepository, SessionSearchRepository, SkillRepository, StorageHealthRepository,
-    TaskRepository, ToolLedgerRepository, UsageRepository, WorkflowRepository,
+    GroupGraphRepository, IdentityRepository, LearningRepository, ManagedSubagentRepository,
+    MemoryRepository, ModRepository, NotificationRepository, OperationsRepository,
+    OwnershipRepository, PeerRepository, ProjectRepository, RepairRepository, RoutingRepository,
+    RunRepository, ScheduledJobRepository, ScorecardRepository, SessionSearchRepository,
+    SkillRepository, StorageHealthRepository, TaskRepository, ToolLedgerRepository,
+    UsageRepository, WorkflowRepository,
 };
 
 use crate::{
@@ -32,12 +33,13 @@ use crate::{
     SurrealCronRepository, SurrealCrossSessionRepository, SurrealEngine, SurrealEstopRepository,
     SurrealEvolutionRepository, SurrealGoalContractRepository, SurrealGoalRepository,
     SurrealGroupGraphRepository, SurrealIdentityRepository, SurrealLearningRepository,
-    SurrealMemoryStore, SurrealManagedSubagentRepository, SurrealModRepository, SurrealNotificationRepository,
-    SurrealOperationsRepository, SurrealPeerRepository, SurrealProjectRepository,
-    SurrealRepairRepository, SurrealResult, SurrealRoutingRepository, SurrealRunRepository,
-    SurrealScheduledJobRepository, SurrealScorecardRepository, SurrealSessionSearchRepository,
-    SurrealSkillRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
-    SurrealUsageRepository, SurrealWorkflowRepository,
+    SurrealManagedSubagentRepository, SurrealMemoryStore, SurrealModRepository,
+    SurrealNotificationRepository, SurrealOperationsRepository, SurrealPeerRepository,
+    SurrealProjectRepository, SurrealRepairRepository, SurrealResult, SurrealRoutingRepository,
+    SurrealRunRepository, SurrealScheduledJobRepository, SurrealScorecardRepository,
+    SurrealSessionSearchRepository, SurrealSkillRepository, SurrealSwarmRepository,
+    SurrealTaskRepository, SurrealToolLedgerRepository, SurrealUsageRepository,
+    SurrealWorkflowRepository,
 };
 
 /// Repository adapters that share one opened SurrealDB engine.
@@ -73,6 +75,8 @@ pub struct SurrealRepositories {
     pub managed_subagents: Arc<dyn ManagedSubagentRepository>,
     /// Owner-bound task persistence.
     pub tasks: Arc<dyn TaskRepository>,
+    /// Owner-bound swarm assignments, lifecycle, event log and settlement.
+    pub swarms: Arc<dyn phoenix_storage::SwarmRepository>,
     /// Owner-bound routing decision persistence.
     pub routing: Arc<dyn RoutingRepository>,
     /// Owner-bound goal loop persistence.
@@ -182,6 +186,11 @@ impl SurrealRepositories {
                 owner_id.clone(),
             )),
             tasks: Arc::new(SurrealTaskRepository::new(core.clone(), owner_id.clone())),
+            swarms: Arc::new(SurrealSwarmRepository::new(
+                core.clone(),
+                owner_id.clone(),
+                Arc::new(SurrealTaskRepository::new(core.clone(), owner_id.clone())),
+            )),
             routing: Arc::new(SurrealRoutingRepository::new(
                 core.clone(),
                 owner_id.clone(),
@@ -297,6 +306,14 @@ impl SurrealRepositories {
             tasks: Arc::new(SurrealTaskRepository::new(
                 self.core.clone(),
                 owner_id.clone(),
+            )),
+            swarms: Arc::new(SurrealSwarmRepository::new(
+                self.core.clone(),
+                owner_id.clone(),
+                Arc::new(SurrealTaskRepository::new(
+                    self.core.clone(),
+                    owner_id.clone(),
+                )),
             )),
             routing: Arc::new(SurrealRoutingRepository::new(
                 self.core.clone(),
@@ -439,14 +456,12 @@ mod tests {
                 .len(),
             1
         );
-        assert!(
-            owner_b
-                .memory
-                .list_memory_records(&MemoryRecordFilter::default(), 10)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(owner_b
+            .memory
+            .list_memory_records(&MemoryRecordFilter::default(), 10)
+            .await
+            .unwrap()
+            .is_empty());
         assert!(Arc::ptr_eq(&installation.identity, &owner_a.identity));
     }
 }

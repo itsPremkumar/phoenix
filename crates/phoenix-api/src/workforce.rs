@@ -19,13 +19,14 @@ use phoenix_storage::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{AppState, api_error, phoenix_error};
+use crate::{AppState, ScopedAppState, api_error, phoenix_error};
 
 const ACTOR: &str = "operator";
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/bots", get(list_bots).post(create_bot))
+        .route("/api/workers", get(list_workers))
         .route("/api/bots/doctor", get(bot_doctor))
         .route(
             "/api/bots/kill-switch",
@@ -145,6 +146,7 @@ fn swarm_json(row: &phoenix_storage::SwarmRow) -> Value {
         "state": row.state,
         "strategy": row.strategy,
         "max_concurrency": row.max_concurrency,
+        "member_limit": phoenix_storage::MAX_SWARM_MEMBERS,
         "budget": budget,
         "plan_summary": row.plan_summary,
         "result": row.result,
@@ -221,7 +223,7 @@ async fn swarm_or_404(
     state: &AppState,
     swarm_id: &str,
 ) -> Result<phoenix_storage::SwarmRow, Response> {
-    match state.store.get_swarm(swarm_id).await {
+    match state.swarms().get_swarm(swarm_id).await {
         Ok(Some(swarm)) => Ok(swarm),
         Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "swarm not found")),
         Err(error) => Err(phoenix_error(error)),
@@ -320,6 +322,59 @@ async fn list_bots(State(state): State<AppState>, Query(query): Query<ListBotsQu
         }
     }))
     .into_response()
+}
+
+#[derive(Deserialize)]
+struct WorkerListQuery {
+    limit: Option<usize>,
+}
+
+/// This endpoint reports recent bot heartbeats. A fresh heartbeat is a liveness
+/// signal, not proof of an open worker socket or dispatch capacity.
+async fn list_workers(state: ScopedAppState, Query(query): Query<WorkerListQuery>) -> Response {
+    let limit = query.limit.unwrap_or(250).clamp(1, 500);
+    let bots = match state.bots().list_bots(None, None, limit).await {
+        Ok(rows) => rows,
+        Err(error) => return phoenix_error(error),
+    };
+    let now = chrono::Utc::now();
+    let rows = bots.iter().map(|bot| {
+        let heartbeat = bot.last_heartbeat_at.as_deref().and_then(|raw| {
+            chrono::DateTime::parse_from_rfc3339(raw).ok().map(|time| {
+                now.signed_duration_since(time.with_timezone(&chrono::Utc)).num_milliseconds()
+            })
+        });
+        let liveness = match heartbeat {
+            Some(age) if age >= 0 && age <= 90_000 => "online",
+            Some(_) => "stale",
+            None => "unknown",
+        };
+        json!({
+            "id": bot.id,
+            "name": bot.name,
+            "role": bot.role,
+            "state": bot.state,
+            "liveness": liveness,
+            "last_heartbeat_at": bot.last_heartbeat_at,
+            "seconds_since_heartbeat": heartbeat.map(|age| age.max(0) as f64 / 1000.0),
+            "dispatchable": BotState::parse(&bot.state).is_some_and(|state| state.is_dispatchable()) && bot.paused_reason.is_none(),
+            "paused_reason": bot.paused_reason,
+        })
+    }).collect::<Vec<_>>();
+    let count = |status: &str| rows.iter().filter(|row| row["liveness"] == status).count();
+    Json(json!({
+        "data": rows,
+        "summary": {
+            "reported": bots.len(),
+            "online_heartbeat": count("online"),
+            "stale_heartbeat": count("stale"),
+            "liveness_unknown": count("unknown"),
+            "limit": limit,
+            "truncated": bots.len() == limit,
+        },
+        "basis": "bot heartbeat age; open worker sessions are not reported",
+        "stale_after_seconds": 90,
+    })).into_response()
 }
 
 async fn get_bot(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
@@ -820,10 +875,7 @@ struct CreateSwarmRequest {
     members: Vec<SwarmMemberInput>,
 }
 
-async fn create_swarm(
-    State(state): State<AppState>,
-    Json(input): Json<CreateSwarmRequest>,
-) -> Response {
+async fn create_swarm(state: ScopedAppState, Json(input): Json<CreateSwarmRequest>) -> Response {
     let Ok(goal_id) = input.goal_id.parse::<GoalId>() else {
         return api_error(StatusCode::BAD_REQUEST, "invalid goal id");
     };
@@ -841,8 +893,8 @@ async fn create_swarm(
         }
     }
     match state
-        .store
-        .create_swarm_with_strategy(
+        .swarms()
+        .create_swarm(
             goal_id,
             input.strategy,
             input.name.as_deref(),
@@ -876,7 +928,8 @@ async fn plan_of(
     state: &AppState,
     goal_id: GoalId,
 ) -> Vec<phoenix_orchestrator::projection::PlanTask> {
-    let Ok(tasks) = state.store.list_tasks_by_goal(goal_id).await else {
+    let task_repository = state.tasks();
+    let Ok(tasks) = task_repository.list_tasks_by_goal(goal_id).await else {
         return Vec::new();
     };
     let mut plan = Vec::with_capacity(tasks.len());
@@ -884,8 +937,7 @@ async fn plan_of(
         let Ok(task_id) = task.id.parse::<phoenix_core::TaskId>() else {
             continue;
         };
-        let dependencies = state
-            .store
+        let dependencies = task_repository
             .list_task_dependencies(task_id)
             .await
             .unwrap_or_default();
@@ -1145,10 +1197,7 @@ struct ListSwarmsQuery {
     limit: Option<usize>,
 }
 
-async fn list_swarms(
-    State(state): State<AppState>,
-    Query(query): Query<ListSwarmsQuery>,
-) -> Response {
+async fn list_swarms(state: ScopedAppState, Query(query): Query<ListSwarmsQuery>) -> Response {
     let goal_id = match query.goal_id.as_deref() {
         Some(raw) => match raw.parse::<GoalId>() {
             Ok(goal_id) => Some(goal_id),
@@ -1157,7 +1206,7 @@ async fn list_swarms(
         None => None,
     };
     match state
-        .store
+        .swarms()
         .list_swarms(goal_id, query.state.as_deref(), query.limit.unwrap_or(200))
         .await
     {
@@ -1168,12 +1217,12 @@ async fn list_swarms(
     }
 }
 
-async fn get_swarm(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
+async fn get_swarm(state: ScopedAppState, Path(swarm_id): Path<String>) -> Response {
     let swarm = match swarm_or_404(&state, &swarm_id).await {
         Ok(swarm) => swarm,
         Err(response) => return response,
     };
-    let members = match state.store.list_swarm_members(&swarm.id).await {
+    let members = match state.swarms().list_swarm_members(&swarm.id).await {
         Ok(members) => members,
         Err(error) => return phoenix_error(error),
     };
@@ -1189,7 +1238,7 @@ async fn get_swarm(State(state): State<AppState>, Path(swarm_id): Path<String>) 
             "joined_at": member.joined_at,
         }));
     }
-    let tasks = match state.store.list_swarm_tasks(&swarm.id).await {
+    let tasks = match state.swarms().list_swarm_tasks(&swarm.id).await {
         Ok(tasks) => tasks,
         Err(error) => return phoenix_error(error),
     };
@@ -1213,8 +1262,8 @@ async fn get_swarm(State(state): State<AppState>, Path(swarm_id): Path<String>) 
     .into_response()
 }
 
-async fn start_swarm(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
-    match state.store.start_swarm(&swarm_id, ACTOR).await {
+async fn start_swarm(state: ScopedAppState, Path(swarm_id): Path<String>) -> Response {
+    match state.swarms().start_swarm(&swarm_id, ACTOR).await {
         Ok((swarm, assigned)) => Json(json!({
             "data": swarm_json(&swarm),
             "assigned_tasks": assigned,
@@ -1225,12 +1274,12 @@ async fn start_swarm(State(state): State<AppState>, Path(swarm_id): Path<String>
 }
 
 async fn pause_swarm(
-    State(state): State<AppState>,
+    state: ScopedAppState,
     Path(swarm_id): Path<String>,
     Json(input): Json<OptionalReason>,
 ) -> Response {
     match state
-        .store
+        .swarms()
         .transition_swarm_state(
             &swarm_id,
             SwarmState::Paused,
@@ -1244,9 +1293,9 @@ async fn pause_swarm(
     }
 }
 
-async fn resume_swarm(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
+async fn resume_swarm(state: ScopedAppState, Path(swarm_id): Path<String>) -> Response {
     match state
-        .store
+        .swarms()
         .transition_swarm_state(&swarm_id, SwarmState::Running, ACTOR, None)
         .await
     {
@@ -1256,12 +1305,12 @@ async fn resume_swarm(State(state): State<AppState>, Path(swarm_id): Path<String
 }
 
 async fn cancel_swarm(
-    State(state): State<AppState>,
+    state: ScopedAppState,
     Path(swarm_id): Path<String>,
     Json(input): Json<OptionalReason>,
 ) -> Response {
     match state
-        .store
+        .swarms()
         .transition_swarm_state(
             &swarm_id,
             SwarmState::Cancelled,
@@ -1276,12 +1325,12 @@ async fn cancel_swarm(
 }
 
 async fn add_swarm_member(
-    State(state): State<AppState>,
+    state: ScopedAppState,
     Path(swarm_id): Path<String>,
     Json(input): Json<SwarmMemberInput>,
 ) -> Response {
     match state
-        .store
+        .swarms()
         .add_swarm_member(&swarm_id, &input.bot_id, input.role.as_deref(), ACTOR)
         .await
     {
@@ -1303,17 +1352,17 @@ async fn add_swarm_member(
 }
 
 async fn remove_swarm_member(
-    State(state): State<AppState>,
+    state: ScopedAppState,
     Path((swarm_id, bot_id)): Path<(String, String)>,
 ) -> Response {
-    match state.store.remove_swarm_member(&swarm_id, &bot_id).await {
+    match state.swarms().remove_swarm_member(&swarm_id, &bot_id).await {
         Ok(()) => Json(json!({"data": true})).into_response(),
         Err(error) => phoenix_error(error),
     }
 }
 
 async fn swarm_events(
-    State(state): State<AppState>,
+    state: ScopedAppState,
     Path(swarm_id): Path<String>,
     Query(query): Query<LimitQuery>,
 ) -> Response {
@@ -1321,7 +1370,7 @@ async fn swarm_events(
         return response;
     }
     match state
-        .store
+        .swarms()
         .swarm_events(&swarm_id, query.limit.unwrap_or(100))
         .await
     {
@@ -1333,7 +1382,7 @@ async fn swarm_events(
 }
 
 async fn swarm_messages(
-    State(state): State<AppState>,
+    state: ScopedAppState,
     Path(swarm_id): Path<String>,
     Query(query): Query<LimitQuery>,
 ) -> Response {
@@ -1370,7 +1419,7 @@ struct SwarmMessageRequest {
 }
 
 async fn post_swarm_message(
-    State(state): State<AppState>,
+    state: ScopedAppState,
     Path(swarm_id): Path<String>,
     Json(input): Json<SwarmMessageRequest>,
 ) -> Response {
@@ -1411,12 +1460,12 @@ async fn post_swarm_message(
     }
 }
 
-async fn swarm_tasks(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
+async fn swarm_tasks(state: ScopedAppState, Path(swarm_id): Path<String>) -> Response {
     let swarm = match swarm_or_404(&state, &swarm_id).await {
         Ok(swarm) => swarm,
         Err(response) => return response,
     };
-    let tasks = match state.store.list_swarm_tasks(&swarm.id).await {
+    let tasks = match state.swarms().list_swarm_tasks(&swarm.id).await {
         Ok(tasks) => tasks,
         Err(error) => return phoenix_error(error),
     };
@@ -1444,12 +1493,12 @@ async fn swarm_tasks(State(state): State<AppState>, Path(swarm_id): Path<String>
 ///
 /// The report is scoped to the swarm's explicit task assignments, so it shows the shape of the
 /// work this swarm is responsible for rather than the whole goal plan.
-async fn swarm_graph(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
+async fn swarm_graph(state: ScopedAppState, Path(swarm_id): Path<String>) -> Response {
     let swarm = match swarm_or_404(&state, &swarm_id).await {
         Ok(swarm) => swarm,
         Err(response) => return response,
     };
-    let tasks = match state.store.list_swarm_tasks(&swarm.id).await {
+    let tasks = match state.swarms().list_swarm_tasks(&swarm.id).await {
         Ok(tasks) => tasks,
         Err(error) => return phoenix_error(error),
     };
@@ -1472,7 +1521,7 @@ async fn swarm_graph(State(state): State<AppState>, Path(swarm_id): Path<String>
         .iter()
         .map(|swarm_task| swarm_task.task.id.clone())
         .collect::<std::collections::HashSet<_>>();
-    let all_edges = match state.store.list_goal_task_dependency_edges(goal_id).await {
+    let all_edges = match state.tasks().list_goal_task_dependency_edges(goal_id).await {
         Ok(edges) => edges,
         Err(error) => return phoenix_error(error),
     };
@@ -1481,7 +1530,7 @@ async fn swarm_graph(State(state): State<AppState>, Path(swarm_id): Path<String>
         .into_iter()
         .filter(|(task_id, depends_on)| owned.contains(task_id) && owned.contains(depends_on))
         .collect::<Vec<_>>();
-    let all_routes = match state.store.list_goal_task_routes(goal_id).await {
+    let all_routes = match state.tasks().list_goal_task_routes(goal_id).await {
         Ok(routes) => routes,
         Err(error) => return phoenix_error(error),
     };

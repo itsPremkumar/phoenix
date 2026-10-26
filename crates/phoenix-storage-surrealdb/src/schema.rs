@@ -1338,6 +1338,7 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS result ON TABLE swarm TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS error ON TABLE swarm TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS terminal_reason ON TABLE swarm TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS event_seq ON TABLE swarm TYPE number DEFAULT 0;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE swarm TYPE datetime;
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE swarm TYPE datetime;
     DEFINE FIELD IF NOT EXISTS started_at ON TABLE swarm TYPE option<datetime>;
@@ -1345,12 +1346,14 @@ pub const CORE_SCHEMA: &[&str] = &[
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS swarm_member TYPE RELATION IN swarm OUT bot SCHEMAFULL;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE swarm_member TYPE string DEFAULT '__legacy__';
     DEFINE FIELD IF NOT EXISTS kind ON TABLE swarm_member TYPE string DEFAULT 'member';
     DEFINE FIELD IF NOT EXISTS weight ON TABLE swarm_member TYPE number DEFAULT 1;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE swarm_member TYPE datetime;
     DEFINE FIELD IF NOT EXISTS role ON TABLE swarm_member TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS state ON TABLE swarm_member TYPE string DEFAULT 'active';
     DEFINE FIELD IF NOT EXISTS joined_at ON TABLE swarm_member TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS swarm_member_edge ON TABLE swarm_member FIELDS in, out UNIQUE;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS tool_invocation SCHEMAFULL
@@ -1796,6 +1799,7 @@ pub const CORE_SCHEMA: &[&str] = &[
     // task's swarm history survives reassignment and is queryable as a traversal.
     r#"
     DEFINE TABLE IF NOT EXISTS task_swarm TYPE RELATION IN swarm OUT task SCHEMAFULL;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE task_swarm TYPE string DEFAULT '__legacy__';
     DEFINE FIELD IF NOT EXISTS kind ON TABLE task_swarm TYPE string DEFAULT 'assigned';
     DEFINE FIELD IF NOT EXISTS assigned_at ON TABLE task_swarm TYPE datetime;
     "#,
