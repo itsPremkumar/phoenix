@@ -1,6 +1,6 @@
 use phoenix_storage::{
-    EstopRepository,
     estop::{SCOPE_GLOBAL, STATE_ACTIVE, STATE_CLEARED},
+    EstopRepository,
 };
 use phoenix_storage_surrealdb::SurrealRepositories;
 

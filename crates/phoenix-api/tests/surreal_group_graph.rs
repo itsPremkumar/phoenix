@@ -1,4 +1,4 @@
-use axum::body::{Body, to_bytes};
+use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
@@ -63,12 +63,10 @@ async fn nested_group_routes_use_the_injected_surreal_graph_repository() {
         serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
             .unwrap();
     assert_eq!(body["data"]["parents"][0]["parent_id"], "grp_parent");
-    assert!(
-        sqlite
-            .list_group_parents("grp_child")
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(sqlite
+        .list_group_parents("grp_child")
+        .await
+        .unwrap()
+        .is_empty());
     let _: &dyn GroupGraphRepository = repositories.group_graph.as_ref();
 }

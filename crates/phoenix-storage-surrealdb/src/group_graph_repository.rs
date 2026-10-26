@@ -3,12 +3,12 @@
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::{
-    GroupGraphRepository,
     groups::{
-        GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow,
-        GroupMemberRow, GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,
+        GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
+        GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,
     },
     nested::{GroupParentRow, GroupRelayRow, KIND_AUTHORITY, KIND_VISIBILITY},
+    GroupGraphRepository,
 };
 use surrealdb::types::{RecordId, SurrealValue};
 
@@ -114,25 +114,46 @@ impl SurrealGroupGraphRepository {
         hash.update(domain.as_bytes());
         hash.update([0]);
         hash.update(key.as_bytes());
-        hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+        hash.finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 
     async fn group_by_id(&self, id: &str) -> Result<Option<GroupRecord>> {
-        let rows: Vec<GroupRecord> = self.engine.query_with(
-            "SELECT * FROM phoenix_group WHERE record_id = $id LIMIT 1;",
-            vec![("id", crate::engine::value(id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        let rows: Vec<GroupRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM phoenix_group WHERE record_id = $id LIMIT 1;",
+                vec![("id", crate::engine::value(id.to_owned()))],
+            )
+            .await
+            .map_err(Self::storage)?;
         Ok(rows.into_iter().next())
     }
 
     async fn save_group(&self, row: &GroupRow) -> Result<()> {
         let record = GroupRecord {
-            id: RecordId::new("phoenix_group", row.id.as_str()), record_id: row.id.clone(), name: row.name.clone(),
-            parent_id: row.parent_id.clone(), project_id: row.project_id.clone(), description: row.description.clone(),
-            state: row.state.clone(), policy: row.policy.clone(), owner_id: row.owner_id.clone(), created_at: row.created_at.clone(),
-            updated_at: row.updated_at.clone(), archived_at: row.archived_at.clone(),
+            id: RecordId::new("phoenix_group", row.id.as_str()),
+            record_id: row.id.clone(),
+            name: row.name.clone(),
+            parent_id: row.parent_id.clone(),
+            project_id: row.project_id.clone(),
+            description: row.description.clone(),
+            state: row.state.clone(),
+            policy: row.policy.clone(),
+            owner_id: row.owner_id.clone(),
+            created_at: row.created_at.clone(),
+            updated_at: row.updated_at.clone(),
+            archived_at: row.archived_at.clone(),
         };
-        let _: Option<GroupRecord> = self.engine.db().upsert(record.id.clone()).content(record).await.map_err(Self::storage)?;
+        let _: Option<GroupRecord> = self
+            .engine
+            .db()
+            .upsert(record.id.clone())
+            .content(record)
+            .await
+            .map_err(Self::storage)?;
         Ok(())
     }
 
@@ -144,21 +165,49 @@ impl SurrealGroupGraphRepository {
         serde_json::from_str(&row.payload).map_err(Self::storage)
     }
 
-    fn document<T: serde::Serialize>(domain: &str, id: &str, group_id: Option<&str>, key1: Option<&str>, key2: Option<&str>, key3: Option<&str>, status: Option<&str>, order_num: Option<i64>, created_at: &str, row: &T) -> Result<GroupDocument> {
+    fn document<T: serde::Serialize>(
+        domain: &str,
+        id: &str,
+        group_id: Option<&str>,
+        key1: Option<&str>,
+        key2: Option<&str>,
+        key3: Option<&str>,
+        status: Option<&str>,
+        order_num: Option<i64>,
+        created_at: &str,
+        row: &T,
+    ) -> Result<GroupDocument> {
         Ok(GroupDocument {
             id: RecordId::new("phoenix_group_document", format!("{domain}-{id}")),
-            record_id: id.to_owned(), domain: domain.to_owned(), group_id: group_id.map(str::to_owned),
-            key1: key1.map(str::to_owned), key2: key2.map(str::to_owned), key3: key3.map(str::to_owned),
-            status: status.map(str::to_owned), order_num, created_at: created_at.to_owned(), payload: Self::encode(row)?,
+            record_id: id.to_owned(),
+            domain: domain.to_owned(),
+            group_id: group_id.map(str::to_owned),
+            key1: key1.map(str::to_owned),
+            key2: key2.map(str::to_owned),
+            key3: key3.map(str::to_owned),
+            status: status.map(str::to_owned),
+            order_num,
+            created_at: created_at.to_owned(),
+            payload: Self::encode(row)?,
         })
     }
 
     async fn save(&self, record: GroupDocument) -> Result<()> {
-        let _: Option<GroupDocument> = self.engine.db().upsert(record.id.clone()).content(record).await.map_err(Self::storage)?;
+        let _: Option<GroupDocument> = self
+            .engine
+            .db()
+            .upsert(record.id.clone())
+            .content(record)
+            .await
+            .map_err(Self::storage)?;
         Ok(())
     }
 
-    async fn find<T: serde::de::DeserializeOwned>(&self, domain: &str, record_id: &str) -> Result<Option<T>> {
+    async fn find<T: serde::de::DeserializeOwned>(
+        &self,
+        domain: &str,
+        record_id: &str,
+    ) -> Result<Option<T>> {
         let rows: Vec<GroupDocument> = self.engine.query_with(
             "SELECT * FROM phoenix_group_document WHERE domain = $domain AND record_id = $record_id LIMIT 1;",
             vec![("domain", crate::engine::value(domain.to_owned())), ("record_id", crate::engine::value(record_id.to_owned()))],
@@ -166,7 +215,11 @@ impl SurrealGroupGraphRepository {
         rows.into_iter().next().map(Self::decode).transpose()
     }
 
-    async fn list_docs<T: serde::de::DeserializeOwned>(&self, domain: &str, group_id: &str) -> Result<Vec<T>> {
+    async fn list_docs<T: serde::de::DeserializeOwned>(
+        &self,
+        domain: &str,
+        group_id: &str,
+    ) -> Result<Vec<T>> {
         let rows: Vec<GroupDocument> = self.engine.query_with(
             "SELECT * FROM phoenix_group_document WHERE domain = $domain AND group_id = $group ORDER BY created_at ASC, record_id ASC;",
             vec![("domain", crate::engine::value(domain.to_owned())), ("group", crate::engine::value(group_id.to_owned()))],
@@ -174,7 +227,11 @@ impl SurrealGroupGraphRepository {
         rows.into_iter().map(Self::decode).collect()
     }
 
-    async fn list_key<T: serde::de::DeserializeOwned>(&self, domain: &str, key1: &str) -> Result<Vec<T>> {
+    async fn list_key<T: serde::de::DeserializeOwned>(
+        &self,
+        domain: &str,
+        key1: &str,
+    ) -> Result<Vec<T>> {
         let rows: Vec<GroupDocument> = self.engine.query_with(
             "SELECT * FROM phoenix_group_document WHERE domain = $domain AND key1 = $key ORDER BY created_at ASC, record_id ASC;",
             vec![("domain", crate::engine::value(domain.to_owned())), ("key", crate::engine::value(key1.to_owned()))],
@@ -208,12 +265,25 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     async fn insert_group(&self, group: &GroupRow) -> Result<()> {
         let record = GroupRecord {
             id: RecordId::new("phoenix_group", group.id.as_str()),
-            record_id: group.id.clone(), name: group.name.clone(), parent_id: group.parent_id.clone(),
-            project_id: group.project_id.clone(), description: group.description.clone(), state: group.state.clone(),
-            policy: group.policy.clone(), owner_id: group.owner_id.clone(), created_at: group.created_at.clone(),
-            updated_at: group.updated_at.clone(), archived_at: group.archived_at.clone(),
+            record_id: group.id.clone(),
+            name: group.name.clone(),
+            parent_id: group.parent_id.clone(),
+            project_id: group.project_id.clone(),
+            description: group.description.clone(),
+            state: group.state.clone(),
+            policy: group.policy.clone(),
+            owner_id: group.owner_id.clone(),
+            created_at: group.created_at.clone(),
+            updated_at: group.updated_at.clone(),
+            archived_at: group.archived_at.clone(),
         };
-        let _: Option<GroupRecord> = self.engine.db().create(record.id.clone()).content(record).await.map_err(Self::storage)?;
+        let _: Option<GroupRecord> = self
+            .engine
+            .db()
+            .create(record.id.clone())
+            .content(record)
+            .await
+            .map_err(Self::storage)?;
         Ok(())
     }
 
@@ -233,26 +303,49 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     }
 
     async fn list_groups_by_project(&self, project_id: &str) -> Result<Vec<GroupRow>> {
-        let rows: Vec<GroupRecord> = self.engine.query_with(
-            "SELECT * FROM phoenix_group WHERE project_id = $project ORDER BY created_at ASC;",
-            vec![("project", crate::engine::value(project_id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        let rows: Vec<GroupRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM phoenix_group WHERE project_id = $project ORDER BY created_at ASC;",
+                vec![("project", crate::engine::value(project_id.to_owned()))],
+            )
+            .await
+            .map_err(Self::storage)?;
         Ok(rows.into_iter().map(GroupRecord::into_row).collect())
     }
 
-    async fn update_group(&self, id: &str, name: Option<&str>, description: Option<&str>, policy: Option<&str>, state: Option<&str>) -> Result<bool> {
-        let Some(mut row) = self.group_by_id(id).await? else { return Ok(false) };
-        if let Some(name) = name { row.name = name.to_owned(); }
-        if let Some(description) = description { row.description = Some(description.to_owned()); }
-        if let Some(policy) = policy { row.policy = policy.to_owned(); }
-        if let Some(state) = state { row.state = state.to_owned(); }
+    async fn update_group(
+        &self,
+        id: &str,
+        name: Option<&str>,
+        description: Option<&str>,
+        policy: Option<&str>,
+        state: Option<&str>,
+    ) -> Result<bool> {
+        let Some(mut row) = self.group_by_id(id).await? else {
+            return Ok(false);
+        };
+        if let Some(name) = name {
+            row.name = name.to_owned();
+        }
+        if let Some(description) = description {
+            row.description = Some(description.to_owned());
+        }
+        if let Some(policy) = policy {
+            row.policy = policy.to_owned();
+        }
+        if let Some(state) = state {
+            row.state = state.to_owned();
+        }
         row.updated_at = Some(chrono::Utc::now().to_rfc3339());
         self.save_group(&row.into_row()).await?;
         Ok(true)
     }
 
     async fn set_group_project(&self, id: &str, project_id: Option<&str>) -> Result<bool> {
-        let Some(mut row) = self.group_by_id(id).await? else { return Ok(false) };
+        let Some(mut row) = self.group_by_id(id).await? else {
+            return Ok(false);
+        };
         row.project_id = project_id.map(str::to_owned);
         row.updated_at = Some(chrono::Utc::now().to_rfc3339());
         self.save_group(&row.into_row()).await?;
@@ -262,10 +355,14 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     async fn move_group(&self, id: &str, parent_id: Option<&str>) -> Result<bool> {
         if let Some(parent) = parent_id {
             if parent == id || self.is_descendant(parent, id).await? {
-                return Err(PhoenixError::Invalid("a group cannot be moved under itself or one of its descendants".into()));
+                return Err(PhoenixError::Invalid(
+                    "a group cannot be moved under itself or one of its descendants".into(),
+                ));
             }
         }
-        let Some(mut row) = self.group_by_id(id).await? else { return Ok(false) };
+        let Some(mut row) = self.group_by_id(id).await? else {
+            return Ok(false);
+        };
         row.parent_id = parent_id.map(str::to_owned);
         row.updated_at = Some(chrono::Utc::now().to_rfc3339());
         self.save_group(&row.into_row()).await?;
@@ -273,11 +370,17 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     }
 
     async fn delete_group(&self, id: &str) -> Result<bool> {
-        let rows: Vec<GroupRecord> = self.engine.query_with(
-            "DELETE phoenix_group WHERE record_id = $id RETURN BEFORE;",
-            vec![("id", crate::engine::value(id.to_owned()))],
-        ).await.map_err(Self::storage)?;
-        if rows.is_empty() { return Ok(false); }
+        let rows: Vec<GroupRecord> = self
+            .engine
+            .query_with(
+                "DELETE phoenix_group WHERE record_id = $id RETURN BEFORE;",
+                vec![("id", crate::engine::value(id.to_owned()))],
+            )
+            .await
+            .map_err(Self::storage)?;
+        if rows.is_empty() {
+            return Ok(false);
+        }
         self.engine.execute_with("DELETE phoenix_group_document WHERE group_id = $id; DELETE phoenix_group_parent WHERE group_id = $id OR parent_id = $id; DELETE phoenix_group_relay WHERE from_group_id = $id OR to_group_id = $id;", vec![("id", crate::engine::value(id.to_owned()))]).await.map_err(Self::storage)?;
         Ok(true)
     }
@@ -286,9 +389,13 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         let mut current = Some(candidate.to_owned());
         for _ in 0..64 {
             let Some(id) = current else { return Ok(false) };
-            let Some(row) = self.group_by_id(&id).await? else { return Ok(false) };
+            let Some(row) = self.group_by_id(&id).await? else {
+                return Ok(false);
+            };
             current = row.parent_id;
-            if current.as_deref() == Some(ancestor) { return Ok(true); }
+            if current.as_deref() == Some(ancestor) {
+                return Ok(true);
+            }
         }
         Ok(false)
     }
@@ -298,8 +405,13 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         let mut current = self.group_by_id(id).await?;
         for _ in 0..64 {
             let Some(row) = current else { break };
-            current = match row.parent_id.as_deref() { Some(parent) => self.group_by_id(parent).await?, None => None };
-            if let Some(parent) = current.clone() { output.push(parent.into_row()); }
+            current = match row.parent_id.as_deref() {
+                Some(parent) => self.group_by_id(parent).await?,
+                None => None,
+            };
+            if let Some(parent) = current.clone() {
+                output.push(parent.into_row());
+            }
         }
         output.reverse();
         Ok(output)
@@ -317,24 +429,65 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         Ok(output)
     }
 
-    async fn add_group_member(&self, group_id: &str, bot_name: &str, role: Option<&str>) -> Result<()> {
+    async fn add_group_member(
+        &self,
+        group_id: &str,
+        bot_name: &str,
+        role: Option<&str>,
+    ) -> Result<()> {
         let natural = format!("{group_id}\u{1f}{bot_name}");
         let id = Self::stable_id("member", &natural);
         let old: Option<GroupMemberRow> = self.find("member", &id).await?;
-        let row = GroupMemberRow { group_id: group_id.to_owned(), bot_name: bot_name.to_owned(), role: role.map(str::to_owned), state: "active".into(), joined_at: old.map(|row| row.joined_at).unwrap_or_else(|| chrono::Utc::now().to_rfc3339()) };
-        let record = Self::document("member", &id, Some(group_id), Some(bot_name), None, None, Some("active"), None, &row.joined_at, &row)?;
+        let row = GroupMemberRow {
+            group_id: group_id.to_owned(),
+            bot_name: bot_name.to_owned(),
+            role: role.map(str::to_owned),
+            state: "active".into(),
+            joined_at: old
+                .map(|row| row.joined_at)
+                .unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
+        };
+        let record = Self::document(
+            "member",
+            &id,
+            Some(group_id),
+            Some(bot_name),
+            None,
+            None,
+            Some("active"),
+            None,
+            &row.joined_at,
+            &row,
+        )?;
         self.save(record).await
     }
 
     async fn remove_group_member(&self, group_id: &str, bot_name: &str) -> Result<bool> {
-        self.delete_doc("member", &Self::stable_id("member", &format!("{group_id}\u{1f}{bot_name}"))).await
+        self.delete_doc(
+            "member",
+            &Self::stable_id("member", &format!("{group_id}\u{1f}{bot_name}")),
+        )
+        .await
     }
 
     async fn exclude_group_member(&self, group_id: &str, bot_name: &str) -> Result<bool> {
         let id = Self::stable_id("member", &format!("{group_id}\u{1f}{bot_name}"));
-        let Some(mut row): Option<GroupMemberRow> = self.find("member", &id).await? else { return Ok(false) };
+        let Some(mut row): Option<GroupMemberRow> = self.find("member", &id).await? else {
+            return Ok(false);
+        };
         row.state = "excluded".into();
-        let record = Self::document("member", &id, Some(group_id), Some(bot_name), None, None, Some("excluded"), None, &row.joined_at, &row)?;
+        let record = Self::document(
+            "member",
+            &id,
+            Some(group_id),
+            Some(bot_name),
+            None,
+            None,
+            Some("excluded"),
+            None,
+            &row.joined_at,
+            &row,
+        )?;
         self.save(record).await?;
         Ok(true)
     }
@@ -346,35 +499,83 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     }
 
     async fn is_group_member(&self, group_id: &str, bot_name: &str) -> Result<bool> {
-        Ok(self.list_group_members(group_id).await?.iter().any(|row| row.bot_name == bot_name && row.state == "active"))
+        Ok(self
+            .list_group_members(group_id)
+            .await?
+            .iter()
+            .any(|row| row.bot_name == bot_name && row.state == "active"))
     }
 
     async fn insert_group_message(&self, row: &GroupMessageRow) -> Result<()> {
-        let record = Self::document("message", &row.id, Some(&row.group_id), Some(&row.from_bot), row.to_bot.as_deref(), Some(&row.kind), Some(&row.status), None, &row.created_at, row)?;
+        let record = Self::document(
+            "message",
+            &row.id,
+            Some(&row.group_id),
+            Some(&row.from_bot),
+            row.to_bot.as_deref(),
+            Some(&row.kind),
+            Some(&row.status),
+            None,
+            &row.created_at,
+            row,
+        )?;
         self.save(record).await
     }
 
-    async fn list_group_messages(&self, group_id: &str, limit: usize) -> Result<Vec<GroupMessageRow>> {
+    async fn list_group_messages(
+        &self,
+        group_id: &str,
+        limit: usize,
+    ) -> Result<Vec<GroupMessageRow>> {
         let mut rows: Vec<GroupMessageRow> = self.list_docs("message", group_id).await?;
         rows.sort_by(|a, b| a.created_at.cmp(&b.created_at));
         rows.truncate(limit);
         Ok(rows)
     }
 
-    async fn get_group_message(&self, id: &str) -> Result<Option<GroupMessageRow>> { self.find("message", id).await }
+    async fn get_group_message(&self, id: &str) -> Result<Option<GroupMessageRow>> {
+        self.find("message", id).await
+    }
 
-    async fn update_group_message(&self, id: &str, status: Option<&str>, pinned: Option<bool>, read_at: Option<Option<String>>) -> Result<bool> {
-        let Some(mut row): Option<GroupMessageRow> = self.find("message", id).await? else { return Ok(false) };
-        if let Some(status) = status { row.status = status.to_owned(); }
-        if let Some(pinned) = pinned { row.pinned = pinned; }
-        if let Some(Some(read_at)) = read_at { row.read_at = Some(read_at); }
-        let record = Self::document("message", id, Some(&row.group_id), Some(&row.from_bot), row.to_bot.as_deref(), Some(&row.kind), Some(&row.status), None, &row.created_at, &row)?;
+    async fn update_group_message(
+        &self,
+        id: &str,
+        status: Option<&str>,
+        pinned: Option<bool>,
+        read_at: Option<Option<String>>,
+    ) -> Result<bool> {
+        let Some(mut row): Option<GroupMessageRow> = self.find("message", id).await? else {
+            return Ok(false);
+        };
+        if let Some(status) = status {
+            row.status = status.to_owned();
+        }
+        if let Some(pinned) = pinned {
+            row.pinned = pinned;
+        }
+        if let Some(Some(read_at)) = read_at {
+            row.read_at = Some(read_at);
+        }
+        let record = Self::document(
+            "message",
+            id,
+            Some(&row.group_id),
+            Some(&row.from_bot),
+            row.to_bot.as_deref(),
+            Some(&row.kind),
+            Some(&row.status),
+            None,
+            &row.created_at,
+            &row,
+        )?;
         self.save(record).await?;
         Ok(true)
     }
 
     async fn delete_group_message(&self, id: &str) -> Result<bool> {
-        if !self.delete_doc("message", id).await? { return Ok(false); }
+        if !self.delete_doc("message", id).await? {
+            return Ok(false);
+        }
         for domain in ["reaction", "read"] {
             let rows: Vec<GroupDocument> = self.engine.query_with(
                 "DELETE phoenix_group_document WHERE domain = $domain AND key1 = $message RETURN BEFORE;",
@@ -382,23 +583,57 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             ).await.map_err(Self::storage)?;
             let _ = rows;
         }
-        let _: Vec<RelayRecord> = self.engine.query_with(
-            "DELETE phoenix_group_relay WHERE message_id = $message RETURN BEFORE;",
-            vec![("message", crate::engine::value(id.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        let _: Vec<RelayRecord> = self
+            .engine
+            .query_with(
+                "DELETE phoenix_group_relay WHERE message_id = $message RETURN BEFORE;",
+                vec![("message", crate::engine::value(id.to_owned()))],
+            )
+            .await
+            .map_err(Self::storage)?;
         Ok(true)
     }
 
     async fn count_group_unread(&self, group_id: &str, bot_name: &str) -> Result<usize> {
-        Ok(self.list_group_messages(group_id, usize::MAX).await?.iter().filter(|row| row.to_bot.as_deref() == Some(bot_name) && row.status == "unread").count())
+        Ok(self
+            .list_group_messages(group_id, usize::MAX)
+            .await?
+            .iter()
+            .filter(|row| row.to_bot.as_deref() == Some(bot_name) && row.status == "unread")
+            .count())
     }
 
-    async fn react_to_group_message(&self, message_id: &str, bot_name: &str, reaction: &str) -> Result<()> {
-        let id = Self::stable_id("reaction", &format!("{message_id}\u{1f}{bot_name}\u{1f}{reaction}"));
-        if self.find::<serde_json::Value>("reaction", &id).await?.is_some() { return Ok(()); }
+    async fn react_to_group_message(
+        &self,
+        message_id: &str,
+        bot_name: &str,
+        reaction: &str,
+    ) -> Result<()> {
+        let id = Self::stable_id(
+            "reaction",
+            &format!("{message_id}\u{1f}{bot_name}\u{1f}{reaction}"),
+        );
+        if self
+            .find::<serde_json::Value>("reaction", &id)
+            .await?
+            .is_some()
+        {
+            return Ok(());
+        }
         let now = chrono::Utc::now().to_rfc3339();
         let payload = serde_json::json!({"bot_name": bot_name, "reaction": reaction});
-        let record = Self::document("reaction", &id, None, Some(message_id), Some(bot_name), Some(reaction), None, None, &now, &payload)?;
+        let record = Self::document(
+            "reaction",
+            &id,
+            None,
+            Some(message_id),
+            Some(bot_name),
+            Some(reaction),
+            None,
+            None,
+            &now,
+            &payload,
+        )?;
         self.save(record).await
     }
 
@@ -407,18 +642,37 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             "SELECT * FROM phoenix_group_document WHERE domain = 'reaction' AND key1 = $message ORDER BY created_at ASC, record_id ASC;",
             vec![("message", crate::engine::value(message_id.to_owned()))],
         ).await.map_err(Self::storage)?;
-        rows.into_iter().map(|row| {
-            let data: serde_json::Value = serde_json::from_str(&row.payload).map_err(Self::storage)?;
-            Ok((data["bot_name"].as_str().unwrap_or_default().to_owned(), data["reaction"].as_str().unwrap_or_default().to_owned()))
-        }).collect()
+        rows.into_iter()
+            .map(|row| {
+                let data: serde_json::Value =
+                    serde_json::from_str(&row.payload).map_err(Self::storage)?;
+                Ok((
+                    data["bot_name"].as_str().unwrap_or_default().to_owned(),
+                    data["reaction"].as_str().unwrap_or_default().to_owned(),
+                ))
+            })
+            .collect()
     }
 
     async fn mark_group_message_read(&self, message_id: &str, bot_name: &str) -> Result<()> {
         let id = Self::stable_id("read", &format!("{message_id}\u{1f}{bot_name}"));
-        if self.find::<serde_json::Value>("read", &id).await?.is_some() { return Ok(()); }
+        if self.find::<serde_json::Value>("read", &id).await?.is_some() {
+            return Ok(());
+        }
         let now = chrono::Utc::now().to_rfc3339();
         let payload = serde_json::json!({"bot_name": bot_name});
-        let record = Self::document("read", &id, None, Some(message_id), Some(bot_name), None, None, None, &now, &payload)?;
+        let record = Self::document(
+            "read",
+            &id,
+            None,
+            Some(message_id),
+            Some(bot_name),
+            None,
+            None,
+            None,
+            &now,
+            &payload,
+        )?;
         self.save(record).await
     }
 
@@ -427,17 +681,43 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             "SELECT * FROM phoenix_group_document WHERE domain = 'read' AND key1 = $message ORDER BY created_at ASC, record_id ASC;",
             vec![("message", crate::engine::value(message_id.to_owned()))],
         ).await.map_err(Self::storage)?;
-        rows.into_iter().map(|row| {
-            let data: serde_json::Value = serde_json::from_str(&row.payload).map_err(Self::storage)?;
-            Ok(data["bot_name"].as_str().unwrap_or_default().to_owned())
-        }).collect()
+        rows.into_iter()
+            .map(|row| {
+                let data: serde_json::Value =
+                    serde_json::from_str(&row.payload).map_err(Self::storage)?;
+                Ok(data["bot_name"].as_str().unwrap_or_default().to_owned())
+            })
+            .collect()
     }
 
-    async fn set_group_presence(&self, group_id: &str, bot_name: &str, status: &str, note: Option<&str>) -> Result<()> {
+    async fn set_group_presence(
+        &self,
+        group_id: &str,
+        bot_name: &str,
+        status: &str,
+        note: Option<&str>,
+    ) -> Result<()> {
         let id = Self::stable_id("presence", &format!("{group_id}\u{1f}{bot_name}"));
         let now = chrono::Utc::now().to_rfc3339();
-        let row = GroupPresenceRow { group_id: group_id.to_owned(), bot_name: bot_name.to_owned(), status: status.to_owned(), note: note.map(str::to_owned), last_seen_at: now.clone() };
-        let record = Self::document("presence", &id, Some(group_id), Some(bot_name), None, None, Some(status), None, &now, &row)?;
+        let row = GroupPresenceRow {
+            group_id: group_id.to_owned(),
+            bot_name: bot_name.to_owned(),
+            status: status.to_owned(),
+            note: note.map(str::to_owned),
+            last_seen_at: now.clone(),
+        };
+        let record = Self::document(
+            "presence",
+            &id,
+            Some(group_id),
+            Some(bot_name),
+            None,
+            None,
+            Some(status),
+            None,
+            &now,
+            &row,
+        )?;
         self.save(record).await
     }
 
@@ -448,54 +728,153 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     }
 
     async fn insert_group_activity(&self, row: &GroupActivityRow) -> Result<()> {
-        let record = Self::document("activity", &row.id, Some(&row.group_id), Some(&row.bot_name), Some(&row.kind), None, None, None, &row.created_at, row)?;
+        let record = Self::document(
+            "activity",
+            &row.id,
+            Some(&row.group_id),
+            Some(&row.bot_name),
+            Some(&row.kind),
+            None,
+            None,
+            None,
+            &row.created_at,
+            row,
+        )?;
         self.save(record).await
     }
 
-    async fn list_group_activity(&self, group_id: &str, bot_name: Option<&str>, limit: usize) -> Result<Vec<GroupActivityRow>> {
+    async fn list_group_activity(
+        &self,
+        group_id: &str,
+        bot_name: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<GroupActivityRow>> {
         let mut rows: Vec<GroupActivityRow> = self.list_docs("activity", group_id).await?;
-        if let Some(bot) = bot_name { rows.retain(|row| row.bot_name == bot); }
+        if let Some(bot) = bot_name {
+            rows.retain(|row| row.bot_name == bot);
+        }
         rows.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         rows.truncate(limit);
         Ok(rows)
     }
 
-    async fn claim_group_resource(&self, id: &str, group_id: &str, bot_name: &str, resource: &str, detail: Option<&str>) -> Result<()> {
+    async fn claim_group_resource(
+        &self,
+        id: &str,
+        group_id: &str,
+        bot_name: &str,
+        resource: &str,
+        detail: Option<&str>,
+    ) -> Result<()> {
         let key = format!("{group_id}\u{1f}{resource}");
         let natural = Self::stable_id("claim", &key);
         let existing: Option<GroupClaimRow> = self.find("claim", &natural).await?;
         let now = chrono::Utc::now().to_rfc3339();
-        let row = GroupClaimRow { id: existing.as_ref().map(|r| r.id.clone()).unwrap_or_else(|| id.to_owned()), group_id: group_id.to_owned(), bot_name: bot_name.to_owned(), resource: resource.to_owned(), detail: detail.map(str::to_owned), state: "held".into(), claimed_at: existing.map(|r| r.claimed_at).unwrap_or(now.clone()), released_at: None };
-        let record = Self::document("claim", &natural, Some(group_id), Some(resource), Some(bot_name), None, Some("held"), None, &row.claimed_at, &row)?;
+        let row = GroupClaimRow {
+            id: existing
+                .as_ref()
+                .map(|r| r.id.clone())
+                .unwrap_or_else(|| id.to_owned()),
+            group_id: group_id.to_owned(),
+            bot_name: bot_name.to_owned(),
+            resource: resource.to_owned(),
+            detail: detail.map(str::to_owned),
+            state: "held".into(),
+            claimed_at: existing.map(|r| r.claimed_at).unwrap_or(now.clone()),
+            released_at: None,
+        };
+        let record = Self::document(
+            "claim",
+            &natural,
+            Some(group_id),
+            Some(resource),
+            Some(bot_name),
+            None,
+            Some("held"),
+            None,
+            &row.claimed_at,
+            &row,
+        )?;
         self.save(record).await
     }
 
     async fn release_group_claim(&self, group_id: &str, resource: &str) -> Result<bool> {
         let id = Self::stable_id("claim", &format!("{group_id}\u{1f}{resource}"));
-        let Some(mut row): Option<GroupClaimRow> = self.find("claim", &id).await? else { return Ok(false) };
-        if row.state != "held" { return Ok(false); }
-        row.state = "released".into(); row.released_at = Some(chrono::Utc::now().to_rfc3339());
-        let record = Self::document("claim", &id, Some(group_id), Some(resource), Some(&row.bot_name), None, Some("released"), None, &row.claimed_at, &row)?;
+        let Some(mut row): Option<GroupClaimRow> = self.find("claim", &id).await? else {
+            return Ok(false);
+        };
+        if row.state != "held" {
+            return Ok(false);
+        }
+        row.state = "released".into();
+        row.released_at = Some(chrono::Utc::now().to_rfc3339());
+        let record = Self::document(
+            "claim",
+            &id,
+            Some(group_id),
+            Some(resource),
+            Some(&row.bot_name),
+            None,
+            Some("released"),
+            None,
+            &row.claimed_at,
+            &row,
+        )?;
         self.save(record).await?;
         Ok(true)
     }
 
-    async fn list_group_claims(&self, group_id: &str) -> Result<Vec<GroupClaimRow>> { self.list_docs("claim", group_id).await }
+    async fn list_group_claims(&self, group_id: &str) -> Result<Vec<GroupClaimRow>> {
+        self.list_docs("claim", group_id).await
+    }
 
     async fn insert_group_rule(&self, row: &GroupRuleRow) -> Result<()> {
-        let record = Self::document("rule", &row.id, Some(&row.group_id), Some(&row.kind), Some(&row.pattern), None, Some(if row.enabled { "enabled" } else { "disabled" }), None, &row.created_at, row)?;
+        let record = Self::document(
+            "rule",
+            &row.id,
+            Some(&row.group_id),
+            Some(&row.kind),
+            Some(&row.pattern),
+            None,
+            Some(if row.enabled { "enabled" } else { "disabled" }),
+            None,
+            &row.created_at,
+            row,
+        )?;
         self.save(record).await
     }
 
-    async fn list_group_rules(&self, group_id: &str) -> Result<Vec<GroupRuleRow>> { self.list_docs("rule", group_id).await }
-    async fn delete_group_rule(&self, id: &str) -> Result<bool> { self.delete_doc("rule", id).await }
+    async fn list_group_rules(&self, group_id: &str) -> Result<Vec<GroupRuleRow>> {
+        self.list_docs("rule", group_id).await
+    }
+    async fn delete_group_rule(&self, id: &str) -> Result<bool> {
+        self.delete_doc("rule", id).await
+    }
 
     async fn insert_group_link(&self, row: &GroupLinkRow) -> Result<()> {
-        let natural = Self::stable_id("link", &format!("{}\u{1f}{}", row.group_id, row.target_group_id));
+        let natural = Self::stable_id(
+            "link",
+            &format!("{}\u{1f}{}", row.group_id, row.target_group_id),
+        );
         let existing: Option<GroupLinkRow> = self.find("link", &natural).await?;
         let mut row = row.clone();
-        if let Some(old) = existing { row.id = old.id; row.position = old.position; row.created_at = old.created_at; }
-        let record = Self::document("link", &natural, Some(&row.group_id), Some(&row.target_group_id), Some(&row.kind), None, None, Some(row.position), &row.created_at, &row)?;
+        if let Some(old) = existing {
+            row.id = old.id;
+            row.position = old.position;
+            row.created_at = old.created_at;
+        }
+        let record = Self::document(
+            "link",
+            &natural,
+            Some(&row.group_id),
+            Some(&row.target_group_id),
+            Some(&row.kind),
+            None,
+            None,
+            Some(row.position),
+            &row.created_at,
+            &row,
+        )?;
         self.save(record).await
     }
 
@@ -505,19 +884,48 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         Ok(rows)
     }
 
-    async fn delete_group_link(&self, id: &str) -> Result<bool> { self.delete_doc("link", id).await }
+    async fn delete_group_link(&self, id: &str) -> Result<bool> {
+        self.delete_doc("link", id).await
+    }
 
     async fn insert_group_goal(&self, row: &GroupGoalRow) -> Result<()> {
-        let record = Self::document("goal", &row.id, Some(&row.group_id), Some(&row.title), row.owner_bot.as_deref(), None, Some(&row.state), None, &row.created_at, row)?;
+        let record = Self::document(
+            "goal",
+            &row.id,
+            Some(&row.group_id),
+            Some(&row.title),
+            row.owner_bot.as_deref(),
+            None,
+            Some(&row.state),
+            None,
+            &row.created_at,
+            row,
+        )?;
         self.save(record).await
     }
 
-    async fn list_group_goals(&self, group_id: &str) -> Result<Vec<GroupGoalRow>> { self.list_docs("goal", group_id).await }
+    async fn list_group_goals(&self, group_id: &str) -> Result<Vec<GroupGoalRow>> {
+        self.list_docs("goal", group_id).await
+    }
 
     async fn update_group_goal_state(&self, id: &str, state: &str) -> Result<bool> {
-        let Some(mut row): Option<GroupGoalRow> = self.find("goal", id).await? else { return Ok(false) };
-        row.state = state.to_owned(); row.updated_at = Some(chrono::Utc::now().to_rfc3339());
-        let record = Self::document("goal", id, Some(&row.group_id), Some(&row.title), row.owner_bot.as_deref(), None, Some(state), None, &row.created_at, &row)?;
+        let Some(mut row): Option<GroupGoalRow> = self.find("goal", id).await? else {
+            return Ok(false);
+        };
+        row.state = state.to_owned();
+        row.updated_at = Some(chrono::Utc::now().to_rfc3339());
+        let record = Self::document(
+            "goal",
+            id,
+            Some(&row.group_id),
+            Some(&row.title),
+            row.owner_bot.as_deref(),
+            None,
+            Some(state),
+            None,
+            &row.created_at,
+            &row,
+        )?;
         self.save(record).await?;
         Ok(true)
     }
@@ -528,8 +936,20 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             vec![("group", crate::engine::value(event.group_id.clone()))],
         ).await.map_err(Self::storage)?;
         let seq = existing.first().and_then(|row| row.order_num).unwrap_or(0) + 1;
-        let mut row = event.clone(); row.seq = seq;
-        let record = Self::document("event", &row.id, Some(&row.group_id), Some(&row.kind), row.actor.as_deref(), None, None, Some(seq), &row.created_at, &row)?;
+        let mut row = event.clone();
+        row.seq = seq;
+        let record = Self::document(
+            "event",
+            &row.id,
+            Some(&row.group_id),
+            Some(&row.kind),
+            row.actor.as_deref(),
+            None,
+            None,
+            Some(seq),
+            &row.created_at,
+            &row,
+        )?;
         self.save(record).await?;
         Ok(seq)
     }
@@ -798,40 +1218,30 @@ mod tests {
             seed_group(&engine, id).await;
         }
 
-        assert!(
-            repository
-                .add_group_parent("child", "p1", KIND_VISIBILITY)
-                .await
-                .unwrap()
-        );
-        assert!(
-            !repository
-                .add_group_parent("child", "p1", KIND_VISIBILITY)
-                .await
-                .unwrap()
-        );
-        assert!(
-            repository
-                .add_group_parent("child", "p2", KIND_VISIBILITY)
-                .await
-                .unwrap()
-        );
+        assert!(repository
+            .add_group_parent("child", "p1", KIND_VISIBILITY)
+            .await
+            .unwrap());
+        assert!(!repository
+            .add_group_parent("child", "p1", KIND_VISIBILITY)
+            .await
+            .unwrap());
+        assert!(repository
+            .add_group_parent("child", "p2", KIND_VISIBILITY)
+            .await
+            .unwrap());
         assert_eq!(
             repository.visibility_parents("child").await.unwrap().len(),
             2
         );
-        assert!(
-            repository
-                .add_group_parent("child", "p1", KIND_AUTHORITY)
-                .await
-                .unwrap()
-        );
-        assert!(
-            repository
-                .add_group_parent("child", "p2", KIND_AUTHORITY)
-                .await
-                .is_err()
-        );
+        assert!(repository
+            .add_group_parent("child", "p1", KIND_AUTHORITY)
+            .await
+            .unwrap());
+        assert!(repository
+            .add_group_parent("child", "p2", KIND_AUTHORITY)
+            .await
+            .is_err());
         assert_eq!(
             repository
                 .authority_parent("child")
@@ -852,11 +1262,9 @@ mod tests {
             .unwrap();
         assert_eq!(second.hops, 2);
         assert_eq!(second.forwarded_from.as_deref(), Some("p1"));
-        assert!(
-            repository
-                .relay_group_message("m1", "p3", "p1", 2)
-                .await
-                .is_err()
-        );
+        assert!(repository
+            .relay_group_message("m1", "p3", "p1", 2)
+            .await
+            .is_err());
     }
 }

@@ -23,10 +23,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/council/cases", get(list_cases).post(open_case))
         .route("/api/council/cases/{case_id}", get(get_case))
-        .route(
-            "/api/council/cases/{case_id}/reviews",
-            post(submit_review),
-        )
+        .route("/api/council/cases/{case_id}/reviews", post(submit_review))
 }
 
 #[derive(Deserialize)]
@@ -47,11 +44,9 @@ fn case_closed(case: &Value) -> bool {
     let reviewers = case["reviewers"].as_array().cloned().unwrap_or_default();
     let reviews = case["reviews"].as_array().cloned().unwrap_or_default();
     !reviewers.is_empty()
-        && reviewers.iter().all(|reviewer| {
-            reviews
-                .iter()
-                .any(|review| review["reviewer"] == *reviewer)
-        })
+        && reviewers
+            .iter()
+            .all(|reviewer| reviews.iter().any(|review| review["reviewer"] == *reviewer))
 }
 
 async fn list_cases(State(state): State<AppState>) -> Response {

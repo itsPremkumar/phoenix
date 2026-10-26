@@ -11,7 +11,49 @@
 //!   twice is idempotent: the receipt is written once and the second write says so.
 
 use phoenix_core::{GoalId, PhoenixError, Result, RunId, ThreadId};
-use rusqlite::{Row, params};
+use rusqlite::{params, Row};
+use serde::{Deserialize, Serialize};
+
+/// A durable, measurable goal assessment. Definitions are immutable after creation;
+/// observations are appended as ordered iterations.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GoalAssessment {
+    pub id: String,
+    pub goal_id: String,
+    pub name: String,
+    pub metric: String,
+    /// `maximize`, `minimize`, or `target`.
+    pub direction: String,
+    pub baseline: f64,
+    pub target: f64,
+    pub tolerance: f64,
+    pub min_improvement: f64,
+    pub max_iterations: u32,
+    pub patience: u32,
+    pub iteration_count: u32,
+    pub stale_iterations: u32,
+    pub best_value: f64,
+    /// `active`, `succeeded`, `exhausted`, or `stalled`.
+    pub state: String,
+    pub stop_reason: Option<String>,
+    pub created_at: String,
+    pub updated_at: Option<String>,
+}
+
+/// One evidence-backed assessment observation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GoalAssessmentIteration {
+    pub id: String,
+    pub assessment_id: String,
+    pub sequence: u32,
+    pub value: f64,
+    pub improved: bool,
+    pub best_value: f64,
+    pub state: String,
+    pub stop_reason: Option<String>,
+    pub evidence: serde_json::Value,
+    pub created_at: String,
+}
 
 /// One goal contract.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -589,18 +631,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(job.state, "pending");
-        assert!(
-            store
-                .update_job_state(&job.id, "running", None)
-                .await
-                .unwrap()
-        );
-        assert!(
-            store
-                .update_job_state(&job.id, "completed", None)
-                .await
-                .unwrap()
-        );
+        assert!(store
+            .update_job_state(&job.id, "running", None)
+            .await
+            .unwrap());
+        assert!(store
+            .update_job_state(&job.id, "completed", None)
+            .await
+            .unwrap());
         let jobs = store.list_jobs(Some("completed"), 10).await.unwrap();
         assert_eq!(jobs.len(), 1);
         assert!(jobs[0].started_at.is_some());

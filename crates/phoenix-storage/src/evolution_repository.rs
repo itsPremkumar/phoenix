@@ -4,11 +4,11 @@ use async_trait::async_trait;
 use std::sync::Arc;
 
 use crate::{
-    Store,
     evolution::{
         EvolutionCandidateRow, EvolutionDecisionRow, EvolutionEvaluationRow, EvolutionExampleRow,
         EvolutionExperimentRow, EvolutionVersionRow,
     },
+    Store,
 };
 use phoenix_core::Result;
 

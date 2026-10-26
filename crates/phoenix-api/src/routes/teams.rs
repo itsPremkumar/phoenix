@@ -130,10 +130,7 @@ async fn team_report(State(state): State<AppState>, Path(swarm_id): Path<String>
 }
 
 /// The same report rendered as markdown, for operators who read.
-async fn team_markdown(
-    State(state): State<AppState>,
-    Path(swarm_id): Path<String>,
-) -> Response {
+async fn team_markdown(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
     let report = match team_payload(&state, &swarm_id).await {
         Ok(report) => report,
         Err(message) => {
@@ -142,7 +139,7 @@ async fn team_markdown(
                 [(axum::http::header::CONTENT_TYPE, "text/plain")],
                 message,
             )
-                .into_response()
+                .into_response();
         }
     };
     let totals = &report["task_totals"];

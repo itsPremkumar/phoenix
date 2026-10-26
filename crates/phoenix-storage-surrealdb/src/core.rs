@@ -33,10 +33,11 @@
 //! sweep.
 
 use serde::{Deserialize, Serialize};
-use surrealdb::types::{Datetime, RecordId, SurrealValue};
+use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
-use crate::engine::{SurrealEngine, optional, value};
+use crate::engine::{optional, value, SurrealEngine};
 use crate::error::{SurrealError, SurrealResult};
+use crate::swarm_repository::{PlanVersionRecord, SwarmPlanRevisionRecord};
 use phoenix_core::{Budget, BudgetSnapshot};
 use phoenix_storage::{
     BotPatch, BotProfileRevisionRow, BotRow, BotUsageTotals, KillSwitchRow, SwarmBudget,
@@ -510,6 +511,9 @@ pub struct SwarmRecord {
     pub error: Option<String>,
     /// The terminal transition reason.
     pub terminal_reason: Option<String>,
+    /// Monotonic sequence for the swarm's workforce event stream.
+    #[serde(default)]
+    pub event_seq: i64,
     /// When it was created.
     pub created_at: Datetime,
     /// When it was last changed.
@@ -879,6 +883,37 @@ struct Count {
 }
 
 #[derive(Deserialize, SurrealValue)]
+struct TaskDependencyIdentity {
+    source: RecordId,
+    target: RecordId,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct BotDispatchLimit {
+    max_concurrency: i64,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct TaskSwarmLimit {
+    swarm_id: String,
+    max_concurrency: i64,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct RecoverySwarmAssignment {
+    swarm_id: String,
+    assigned_bot: Option<RecordId>,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct RecoveryMemberBot {
+    bot_id: String,
+    member_role: Option<String>,
+    bot_role: Option<String>,
+    max_concurrency: i64,
+}
+
+#[derive(Deserialize, SurrealValue)]
 struct RunOwner {
     owner_id: String,
 }
@@ -1203,7 +1238,8 @@ impl SurrealCoreStore {
 
     /// Atomically claim the highest-priority eligible task for one owner. Native
     /// dependency edges are traversed and every prerequisite must be completed or
-    /// skipped. Assigned bot/swarm and conditional route policy is still fail-closed.
+    /// skipped. An assigned task is claimed by the worker pool, then dispatched by
+    /// the orchestrator to its persisted bot identity.
     pub async fn claim_next_unassigned_task(
         &self,
         owner_id: &str,
@@ -1234,12 +1270,45 @@ impl SurrealCoreStore {
                 if active.first().is_some_and(|count| count.total >= max_concurrency as i64) { return Ok(None); }
 
                 let mut candidates_response = transaction.query(
-                    "SELECT * FROM task WHERE owner_id = $owner AND goal_id.state = 'active' AND state IN ['pending','ready','waiting_dependency','retrying'] AND cancel_requested = false AND attempt < max_attempts AND assigned_bot = NONE ORDER BY priority DESC, created_at ASC LIMIT 64;"
+                    "SELECT * FROM task WHERE owner_id = $owner AND goal_id.state = 'active' AND state IN ['pending','ready','waiting_dependency','retrying'] AND cancel_requested = false AND attempt < max_attempts ORDER BY priority DESC, created_at ASC LIMIT 64;"
                 ).bind(("owner", value(owner_id.clone()))).await
                     .map_err(|error| SurrealError::Query(format!("cannot find ready tasks: {error}")))?
                     .check().map_err(|error| SurrealError::Query(format!("cannot find ready tasks: {error}")))?;
                 let candidates: Vec<TaskRecord> = candidates_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode ready tasks: {error}")))?;
                 for candidate in candidates {
+                    if let Some(bot_id) = candidate.assigned_bot.as_ref() {
+                        let mut bot_response = transaction.query(
+                            "SELECT max_concurrency FROM bot WHERE id = $bot AND owner_id = $owner AND state IN ['active','sleeping'] AND paused_at = NONE LIMIT 1;"
+                        ).bind(("bot", value(bot_id.clone()))).bind(("owner", value(owner_id.clone()))).await
+                            .map_err(|error| SurrealError::Query(format!("cannot validate assigned bot: {error}")))?
+                            .check().map_err(|error| SurrealError::Query(format!("cannot validate assigned bot: {error}")))?;
+                        let bot: Vec<BotDispatchLimit> = bot_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode assigned bot: {error}")))?;
+                        let Some(bot) = bot.first() else { continue; };
+                        let mut bot_active_response = transaction.query(
+                            "SELECT count() AS total FROM task WHERE owner_id = $owner AND assigned_bot = $bot AND state = 'running' AND lease_expires > time::now() GROUP ALL;"
+                        ).bind(("owner", value(owner_id.clone()))).bind(("bot", value(bot_id.clone()))).await
+                            .map_err(|error| SurrealError::Query(format!("cannot count assigned bot tasks: {error}")))?
+                            .check().map_err(|error| SurrealError::Query(format!("cannot count assigned bot tasks: {error}")))?;
+                        let bot_active: Vec<Count> = bot_active_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode assigned bot task count: {error}")))?;
+                        if bot_active.first().is_some_and(|count| count.total >= bot.max_concurrency.max(1)) { continue; }
+                    }
+
+                    let mut swarm_response = transaction.query(
+                        "SELECT in.record_id AS swarm_id, in.max_concurrency AS max_concurrency FROM task_swarm WHERE out = $task AND in.owner_id = $owner ORDER BY assigned_at DESC LIMIT 1;"
+                    ).bind(("task", value(candidate.id.clone()))).bind(("owner", value(owner_id.clone()))).await
+                        .map_err(|error| SurrealError::Query(format!("cannot resolve task swarm: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot resolve task swarm: {error}")))?;
+                    let swarm: Vec<TaskSwarmLimit> = swarm_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task swarm: {error}")))?;
+                    if let Some(swarm) = swarm.first() {
+                        let mut swarm_active_response = transaction.query(
+                            "SELECT count() AS total FROM task_swarm WHERE in = type::record('swarm', $swarm) AND in.owner_id = $owner AND out.state = 'running' AND out.lease_expires > time::now() GROUP ALL;"
+                        ).bind(("swarm", value(swarm.swarm_id.clone()))).bind(("owner", value(owner_id.clone()))).await
+                            .map_err(|error| SurrealError::Query(format!("cannot count active swarm tasks: {error}")))?
+                            .check().map_err(|error| SurrealError::Query(format!("cannot count active swarm tasks: {error}")))?;
+                        let swarm_active: Vec<Count> = swarm_active_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode active swarm task count: {error}")))?;
+                        if swarm_active.first().is_some_and(|count| count.total >= swarm.max_concurrency.max(1)) { continue; }
+                    }
+
                     let mut dependency_response = transaction.query(
                         "SELECT * FROM $task->task_dep->task;"
                     ).bind(("task", value(candidate.id.clone()))).await
@@ -1371,13 +1440,63 @@ impl SurrealCoreStore {
                         else if task.attempt < task.max_attempts { phoenix_core::TaskState::Retrying }
                         else { phoenix_core::TaskState::Failed };
                     from.transition_to(next).map_err(|error| SurrealError::Record(error.to_string()))?;
+                    let previous_bot = task.assigned_bot.as_ref().map(|id| match &id.key {
+                        RecordIdKey::String(value) => value.clone(),
+                        RecordIdKey::Uuid(value) => value.to_string(),
+                        RecordIdKey::Number(value) => value.to_string(),
+                        other => serde_json::to_string(other).unwrap_or_default(),
+                    });
+                    let mut assignment_response = transaction.query("SELECT in.record_id AS swarm_id, assigned_bot FROM task_swarm WHERE out = $task AND in.owner_id = $owner ORDER BY assigned_at DESC LIMIT 1;")
+                        .bind(("task", value(task.id.clone()))).bind(("owner", value(owner_id.clone()))).await
+                        .map_err(|error| SurrealError::Query(format!("cannot resolve recovered task swarm: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot resolve recovered task swarm: {error}")))?;
+                    let assignments: Vec<RecoverySwarmAssignment> = assignment_response.take(0).map_err(|error| SurrealError::Query(error.to_string()))?;
+                    let assignment = assignments.first();
+                    let mut replacement_bot = previous_bot.clone();
+                    if next == phoenix_core::TaskState::Retrying {
+                        if let Some(assignment) = assignment {
+                            let swarm_record = Self::id("swarm", &assignment.swarm_id);
+                            let mut members_response = transaction.query("SELECT out.record_id AS bot_id, role AS member_role, out.role AS bot_role, out.max_concurrency AS max_concurrency FROM swarm_member WHERE in = $swarm AND in.owner_id = $owner AND state = 'active' AND out.owner_id = $owner AND out.state IN ['active','sleeping'] AND out.paused_at = NONE;")
+                                .bind(("swarm", value(swarm_record))).bind(("owner", value(owner_id.clone()))).await
+                                .map_err(|error| SurrealError::Query(format!("cannot find recovery member bots: {error}")))?
+                                .check().map_err(|error| SurrealError::Query(format!("cannot find recovery member bots: {error}")))?;
+                            let members: Vec<RecoveryMemberBot> = members_response.take(0).map_err(|error| SurrealError::Query(error.to_string()))?;
+                            let mut choices = Vec::<(bool, i64, String, RecordId)>::new();
+                            for member in members {
+                                if previous_bot.as_deref() == Some(member.bot_id.as_str()) { continue; }
+                                let bot_record = Self::id("bot", &member.bot_id);
+                                let mut load_response = transaction.query("SELECT count() AS total FROM task WHERE owner_id = $owner AND assigned_bot = $bot AND state = 'running' AND lease_expires > time::now() GROUP ALL;")
+                                    .bind(("owner", value(owner_id.clone()))).bind(("bot", value(bot_record.clone()))).await
+                                    .map_err(|error| SurrealError::Query(format!("cannot count replacement bot tasks: {error}")))?
+                                    .check().map_err(|error| SurrealError::Query(format!("cannot count replacement bot tasks: {error}")))?;
+                                let loads: Vec<Count> = load_response.take(0).map_err(|error| SurrealError::Query(error.to_string()))?;
+                                let load = loads.first().map_or(0, |row| row.total);
+                                if load >= member.max_concurrency.max(1) { continue; }
+                                let effective_role = member.member_role.as_ref().or(member.bot_role.as_ref());
+                                let role_mismatch = task.role.as_ref().is_some_and(|role| effective_role != Some(role));
+                                choices.push((role_mismatch, load, member.bot_id, bot_record));
+                            }
+                            choices.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)).then(left.2.cmp(&right.2)));
+                            replacement_bot = choices.first().map(|choice| choice.2.clone());
+                        }
+                    }
+                    let replacement_record = replacement_bot.as_deref().map(|bot| Self::id("bot", bot));
                     let message = if task.cancel_requested { "cancelled by operator after worker lease expired" } else { "worker lease expired" };
-                    transaction.query("UPDATE $id SET state = $state, error = $message, lease_owner = NONE, lease_expires = NONE, updated_at = time::now(), ended_at = IF $terminal THEN time::now() ELSE ended_at END WHERE owner_id = $owner AND state = 'running' AND (lease_expires = NONE OR lease_expires <= time::now());")
+                    transaction.query("UPDATE $id SET state = $state, assigned_bot = $replacement, error = $message, lease_owner = NONE, lease_expires = NONE, updated_at = time::now(), ended_at = IF $terminal THEN time::now() ELSE ended_at END WHERE owner_id = $owner AND state = 'running' AND (lease_expires = NONE OR lease_expires <= time::now());")
                         .bind(("id", value(task.id.clone()))).bind(("owner", value(owner_id.clone())))
                         .bind(("state", value(next.as_str()))).bind(("message", value(message)))
+                        .bind(("replacement", crate::engine::optional(replacement_record.clone())))
                         .bind(("terminal", value(next.is_terminal()))).await
                         .map_err(|error| SurrealError::Query(format!("cannot recover expired task: {error}")))?
                         .check().map_err(|error| SurrealError::Query(format!("cannot recover expired task: {error}")))?;
+                    if let Some(assignment) = assignment.filter(|_| next == phoenix_core::TaskState::Retrying) {
+                        transaction.query("UPDATE task_swarm SET assigned_bot = $replacement, assigned_at = time::now() WHERE in = $swarm AND out = $task AND in.owner_id = $owner;")
+                            .bind(("replacement", crate::engine::optional(replacement_record.clone())))
+                            .bind(("swarm", value(Self::id("swarm", &assignment.swarm_id))))
+                            .bind(("task", value(task.id.clone()))).bind(("owner", value(owner_id.clone()))).await
+                            .map_err(|error| SurrealError::Query(format!("cannot update recovered swarm assignment: {error}")))?
+                            .check().map_err(|error| SurrealError::Query(format!("cannot update recovered swarm assignment: {error}")))?;
+                    }
                     let event_id = format!("task_event_{}", uuid::Uuid::now_v7());
                     let mut cursor = transaction.query("SELECT seq FROM task_event WHERE task_id = $task ORDER BY seq DESC LIMIT 1;")
                         .bind(("task", value(task.id.clone()))).await
@@ -1388,12 +1507,35 @@ impl SurrealCoreStore {
                         id: Self::id("task_event", &event_id), record_id: event_id, owner_id: owner_id.clone(), task_id: task.id.clone(),
                         seq: prior.first().map_or(0, |event| event.seq + 1), kind: "task.lease_reclaimed".into(),
                         from_state: Some(from.as_str().into()), to_state: Some(next.as_str().into()), worker_id: None,
-                        detail: serde_json::json!({"attempt":task.attempt,"max_attempts":task.max_attempts,"cancel_requested":task.cancel_requested,"reclaimed_by":"recovery"}).to_string(),
+                        detail: serde_json::json!({"attempt":task.attempt,"max_attempts":task.max_attempts,"cancel_requested":task.cancel_requested,"reclaimed_by":"recovery","from_bot":previous_bot,"to_bot":replacement_bot,"worker_reassigned":previous_bot != replacement_bot}).to_string(),
                         created_at: Datetime::now(),
                     };
                     transaction.query("CREATE $id CONTENT $event;").bind(("id", value(event.id.clone()))).bind(("event", value(event))).await
                         .map_err(|error| SurrealError::Query(format!("cannot journal lease recovery: {error}")))?
                         .check().map_err(|error| SurrealError::Query(format!("cannot journal lease recovery: {error}")))?;
+                    if previous_bot != replacement_bot {
+                        if let Some(assignment) = assignment {
+                            let recovery_event_id = uuid::Uuid::now_v7().to_string();
+                            let mut updated_swarm = transaction.query("UPDATE $swarm SET event_seq = event_seq + 1, updated_at = time::now() WHERE owner_id = $owner RETURN AFTER;")
+                                .bind(("swarm", value(Self::id("swarm", &assignment.swarm_id)))).bind(("owner", value(owner_id.clone()))).await
+                                .map_err(|error| SurrealError::Query(format!("cannot advance recovery swarm event sequence: {error}")))?
+                                .check().map_err(|error| SurrealError::Query(format!("cannot advance recovery swarm event sequence: {error}")))?;
+                            let updated_rows: Vec<SwarmRecord> = updated_swarm.take(0).map_err(|error| SurrealError::Query(error.to_string()))?;
+                            if let Some(swarm_row) = updated_rows.first() {
+                                let payload = serde_json::json!({"task_id":task.record_id,"from_bot":previous_bot,"to_bot":replacement_bot,"reason":"worker lease expired","attempt":task.attempt,"max_attempts":task.max_attempts}).to_string();
+                                let mut event = surrealdb::types::Object::new();
+                                event.insert("record_id", value(recovery_event_id.clone())); event.insert("owner_id", value(owner_id.clone()));
+                                event.insert("entity_kind", value("swarm")); event.insert("entity_id", value(assignment.swarm_id.clone()));
+                                event.insert("seq", value(swarm_row.event_seq)); event.insert("kind", value("task.worker_reassigned"));
+                                event.insert("from_state", value(from.as_str())); event.insert("to_state", value(next.as_str()));
+                                event.insert("actor", value("lease_recovery")); event.insert("message", value("worker lease expired"));
+                                event.insert("payload", value(payload)); event.insert("created_at", value(Datetime::now()));
+                                transaction.query("CREATE $id CONTENT $event;").bind(("id", value(Self::id("workforce_event", &recovery_event_id)))).bind(("event", surrealdb::types::Value::from(event))).await
+                                    .map_err(|error| SurrealError::Query(format!("cannot journal worker replacement: {error}")))?
+                                    .check().map_err(|error| SurrealError::Query(format!("cannot journal worker replacement: {error}")))?;
+                            }
+                        }
+                    }
                     recovered += 1;
                 }
                 Ok(recovered)
@@ -3479,6 +3621,190 @@ impl SurrealCoreStore {
                     .bind(("id", value(goal_id))).bind(("plan", value(plan))).bind(("owner", value(owner))).await
                     .map_err(|error| SurrealError::Query(format!("cannot persist goal plan: {error}")))?
                     .check().map_err(|error| SurrealError::Query(format!("cannot persist goal plan: {error}")))?;
+                Ok(())
+            })
+        }).await
+    }
+
+    /// Install a goal task DAG and approve its swarm-plan revision in one transaction.
+    pub async fn apply_goal_task_plan_and_approve_swarm_revision(
+        &self,
+        owner_id: &str,
+        goal_id: &str,
+        swarm_id: &str,
+        revision_id: &str,
+        reviewer: &str,
+        note: Option<&str>,
+        plan_json: &str,
+        tasks: &[TaskRecord],
+        dependencies: &[(String, Vec<String>)],
+        routes: &[(String, String, String)],
+    ) -> SurrealResult<()> {
+        if owner_id.trim().is_empty()
+            || reviewer.trim().is_empty()
+            || note.is_some_and(|value| value.len() > 8 * 1024)
+        {
+            return Err(SurrealError::Record(
+                "invalid owner, reviewer, or review note".into(),
+            ));
+        }
+        if tasks.is_empty() || tasks.len() > 64 || plan_json.len() > 64 * 1024 || routes.len() > 512
+        {
+            return Err(SurrealError::Record(
+                "task plan exceeds its size or node limits".into(),
+            ));
+        }
+        let task_ids = tasks
+            .iter()
+            .map(|task| task.record_id.clone())
+            .collect::<std::collections::HashSet<_>>();
+        if task_ids.len() != tasks.len()
+            || tasks.iter().any(|task| {
+                task.owner_id != owner_id
+                    || task.goal_id.as_ref() != Some(&Self::id("goal", goal_id))
+            })
+        {
+            return Err(SurrealError::Record(
+                "task plan contains duplicate IDs or a task outside its owner/goal".into(),
+            ));
+        }
+        let mut graph = std::collections::HashMap::<String, Vec<String>>::new();
+        let mut edge_set = std::collections::HashSet::new();
+        for (task, parents) in dependencies {
+            if !task_ids.contains(task)
+                || parents.len() > 50
+                || parents
+                    .iter()
+                    .any(|parent| !task_ids.contains(parent) || parent == task)
+                || parents
+                    .iter()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+                    != parents.len()
+            {
+                return Err(SurrealError::Record(
+                    "task plan contains invalid dependencies".into(),
+                ));
+            }
+            for parent in parents {
+                edge_set.insert((parent.clone(), task.clone()));
+            }
+            graph.insert(task.clone(), parents.clone());
+        }
+        fn visit(
+            node: &str,
+            graph: &std::collections::HashMap<String, Vec<String>>,
+            visiting: &mut std::collections::HashSet<String>,
+            visited: &mut std::collections::HashSet<String>,
+        ) -> bool {
+            if visited.contains(node) {
+                return true;
+            }
+            if !visiting.insert(node.to_string()) {
+                return false;
+            }
+            if graph.get(node).is_some_and(|parents| {
+                parents
+                    .iter()
+                    .any(|parent| !visit(parent, graph, visiting, visited))
+            }) {
+                return false;
+            }
+            visiting.remove(node);
+            visited.insert(node.to_string());
+            true
+        }
+        let mut visiting = std::collections::HashSet::new();
+        let mut visited = std::collections::HashSet::new();
+        if graph
+            .keys()
+            .any(|node| !visit(node, &graph, &mut visiting, &mut visited))
+        {
+            return Err(SurrealError::Record(
+                "task dependency graph contains a cycle".into(),
+            ));
+        }
+        if !routes.is_empty() {
+            let route_edges = routes
+                .iter()
+                .map(|(from, to, _)| (from.clone(), to.clone()))
+                .collect::<std::collections::HashSet<_>>();
+            if route_edges.len() != routes.len() || route_edges != edge_set {
+                return Err(SurrealError::Record(
+                    "conditional routes must describe every task dependency exactly once".into(),
+                ));
+            }
+        }
+        let owner = owner_id.to_owned();
+        let goal = Self::id("goal", goal_id);
+        let swarm = Self::id("swarm", swarm_id);
+        let revision = Self::id("swarm_plan_revision", revision_id);
+        let plan = plan_json.to_owned();
+        let reviewer = reviewer.to_owned();
+        let note = note.map(str::to_owned);
+        let tasks = tasks.to_vec();
+        let dependencies = dependencies.to_vec();
+        let routes = routes.to_vec();
+        let event_id = uuid::Uuid::now_v7().to_string();
+        let goal_key = goal_id.to_owned();
+        let swarm_key = swarm_id.to_owned();
+        let revision_key = revision_id.to_owned();
+        self.engine.transaction(move |transaction| {
+            let owner = owner.clone(); let goal = goal.clone(); let swarm = swarm.clone(); let revision = revision.clone(); let plan = plan.clone(); let reviewer = reviewer.clone(); let note = note.clone(); let tasks = tasks.clone(); let dependencies = dependencies.clone(); let routes = routes.clone(); let event_id = event_id.clone(); let goal_key = goal_key.clone(); let swarm_key = swarm_key.clone(); let revision_key = revision_key.clone();
+            Box::pin(async move {
+                let mut revision_response = transaction.query("SELECT * FROM $revision WHERE owner_id = $owner AND swarm_id = $swarm AND state = 'pending' LIMIT 1;").bind(("revision", value(revision.clone()))).bind(("owner", value(owner.clone()))).bind(("swarm", value(swarm.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
+                let revisions: Vec<SwarmPlanRevisionRecord> = revision_response.take(0).map_err(|e| SurrealError::Query(e.to_string()))?;
+                let Some(revision_row) = revisions.first() else { return Err(SurrealError::Record("plan revision is missing or no longer pending".into())); };
+                let version = revision_row.version; let base_version = revision_row.base_version;
+                let mut goal_response = transaction.query("SELECT * FROM $goal WHERE owner_id = $owner AND state IN ['draft','planning'] LIMIT 1;").bind(("goal", value(goal.clone()))).bind(("owner", value(owner.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
+                let goals: Vec<GoalRecord> = goal_response.take(0).map_err(|e| SurrealError::Query(e.to_string()))?;
+                if goals.is_empty() { return Err(SurrealError::Record("goal is missing, foreign-owned, or not planning".into())); }
+                let mut swarm_response = transaction.query("SELECT * FROM $swarm WHERE owner_id = $owner AND state = 'planning' AND goal_id = $goal LIMIT 1;").bind(("swarm", value(swarm.clone()))).bind(("owner", value(owner.clone()))).bind(("goal", value(goal.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
+                let swarms: Vec<SwarmRecord> = swarm_response.take(0).map_err(|e| SurrealError::Query(e.to_string()))?;
+                if swarms.is_empty() { return Err(SurrealError::Record("swarm is missing or no longer planning for this goal".into())); }
+                let mut approved_response = transaction.query("SELECT version FROM swarm_plan_revision WHERE swarm_id = $swarm AND owner_id = $owner AND state = 'approved' ORDER BY version DESC LIMIT 1;").bind(("swarm", value(swarm.clone()))).bind(("owner", value(owner.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
+                let approved: Vec<PlanVersionRecord> = approved_response.take(0).map_err(|e| SurrealError::Query(e.to_string()))?;
+                if base_version != approved.first().map(|row| row.version).unwrap_or(0) { return Err(SurrealError::Record("plan revision is stale".into())); }
+                let mut existing = transaction.query("SELECT * FROM task WHERE owner_id = $owner AND goal_id = $goal;").bind(("owner", value(owner.clone()))).bind(("goal", value(goal.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
+                let existing_tasks: Vec<TaskRecord> = existing.take(0).map_err(|e| SurrealError::Query(e.to_string()))?;
+                if !existing_tasks.is_empty() {
+                    if base_version == 0 { return Err(SurrealError::Record("initial plan approval found pre-existing tasks; refusing to replace them".into())); }
+                    let old_plan = goals[0].plan.as_deref().and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok());
+                    let old_ids = old_plan.as_ref().and_then(|plan| plan.get("task_ids")).and_then(serde_json::Value::as_object).ok_or_else(|| SurrealError::Record("existing tasks lack stable plan identities; safe reconciliation is unavailable".into()))?;
+                    let mut identity_set = std::collections::HashSet::new();
+                    for value in old_ids.values() { let id = value.as_str().ok_or_else(|| SurrealError::Record("persisted plan identities are invalid".into()))?; if !identity_set.insert(id.to_owned()) { return Err(SurrealError::Record("persisted plan identities are duplicated".into())); } }
+                    let actual = existing_tasks.iter().map(|task| task.record_id.clone()).collect::<std::collections::HashSet<_>>();
+                    if identity_set != actual { return Err(SurrealError::Record("persisted plan identities do not match existing tasks".into())); }
+                    if existing_tasks.iter().any(|task| !matches!(task.state.as_str(), "pending" | "waiting_dependency") || task.attempt != 0 || task.assigned_bot.is_some() || task.cancel_requested || task.started_at.is_some() || task.ended_at.is_some() || task.result.is_some() || task.error.is_some() || task.tokens_in != 0 || task.tokens_out != 0 || task.cost_micros != 0 || task.lease_owner.is_some() || task.lease_expires.is_some() || task.owner_agent.is_some()) {
+                        return Err(SurrealError::Record("plan reconciliation is allowed only before tasks have been assigned, started, or recorded".into()));
+                    }
+                    let existing_ids = existing_tasks.iter().map(|task| Self::id("task", &task.record_id)).collect::<Vec<_>>();
+                    let mut used = transaction.query("SELECT count() AS total FROM task_event WHERE task_id IN $ids GROUP ALL; SELECT count() AS total FROM task_run WHERE in IN $ids GROUP ALL; SELECT count() AS total FROM task_swarm WHERE out IN $ids GROUP ALL; SELECT count() AS total FROM task_route WHERE goal_id = $goal GROUP ALL;")
+                        .bind(("ids", value(existing_ids.clone()))).bind(("goal", value(goal.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
+                    let events: Vec<Count> = used.take(0).map_err(|e| SurrealError::Query(e.to_string()))?;
+                    let runs: Vec<Count> = used.take(1).map_err(|e| SurrealError::Query(e.to_string()))?;
+                    let assignments: Vec<Count> = used.take(2).map_err(|e| SurrealError::Query(e.to_string()))?;
+                    let routes_count: Vec<Count> = used.take(3).map_err(|e| SurrealError::Query(e.to_string()))?;
+                    if [events.first(), runs.first(), assignments.first(), routes_count.first()].into_iter().flatten().any(|count| count.total > 0) {
+                        return Err(SurrealError::Record("plan reconciliation is blocked by task events, runs, swarm assignments, or routes".into()));
+                    }
+                    let mut edges = transaction.query("SELECT in AS source, out AS target FROM task_dep WHERE in IN $ids OR out IN $ids;").bind(("ids", value(existing_ids.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
+                    let edge_rows: Vec<TaskDependencyIdentity> = edges.take(0).map_err(|e| SurrealError::Query(e.to_string()))?;
+                    if edge_rows.iter().any(|edge| !existing_ids.contains(&edge.source) || !existing_ids.contains(&edge.target)) { return Err(SurrealError::Record("existing task graph contains links outside the goal".into())); }
+                    transaction.query("DELETE task_dep WHERE in IN $ids OR out IN $ids;").bind(("ids", value(existing_ids.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
+                    for id in existing_ids { transaction.query("DELETE $id;").bind(("id", value(id))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?; }
+                }
+                let declared_ids = serde_json::from_str::<serde_json::Value>(&plan).ok().and_then(|value| value.get("task_ids").cloned()).and_then(|value| serde_json::from_value::<std::collections::HashMap<String, String>>(value).ok()).ok_or_else(|| SurrealError::Record("task plan is missing its stable task identity map".into()))?;
+                if declared_ids.values().cloned().collect::<std::collections::HashSet<_>>() != task_ids || declared_ids.len() != tasks.len() { return Err(SurrealError::Record("task plan identity map does not match its task rows".into())); }
+                for mut task in tasks { task.id = Self::id("task", &task.record_id); if dependencies.iter().any(|(dependent, parents)| dependent == &task.record_id && !parents.is_empty()) { task.state = "waiting_dependency".into(); } transaction.query("CREATE $id CONTENT $task;").bind(("id", value(task.id.clone()))).bind(("task", value(task))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?; }
+                for (target, parents) in dependencies { for source in parents { transaction.query("RELATE $target->task_dep->$source SET kind = 'depends_on', weight = 1, created_at = time::now();").bind(("source", value(Self::id("task", &source)))).bind(("target", value(Self::id("task", &target)))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?; } }
+                for (source, target, condition_json) in routes { let record_id = format!("route_{}_{}", uuid::Uuid::now_v7(), uuid::Uuid::now_v7()); let id = Self::id("task_route", &record_id); let mut body = surrealdb::types::Object::new(); body.insert("record_id", value(record_id)); body.insert("owner_id", value(owner.clone())); body.insert("goal_id", value(goal.clone())); body.insert("source_task_id", value(Self::id("task", &source))); body.insert("target_task_id", value(Self::id("task", &target))); body.insert("condition_json", value(condition_json)); body.insert("resolved", value(false)); body.insert("taken", surrealdb::types::Value::None); body.insert("evaluated_at", surrealdb::types::Value::None); transaction.query("CREATE $id CONTENT $body;").bind(("id", value(id))).bind(("body", surrealdb::types::Value::from(body))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?; }
+                transaction.query("UPDATE $goal SET plan = $plan, updated_at = time::now() WHERE owner_id = $owner;").bind(("goal", value(goal.clone()))).bind(("plan", value(plan))).bind(("owner", value(owner.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
+                transaction.query("UPDATE $revision SET state = 'approved', reviewer = $reviewer, review_note = $note, reviewed_at = time::now() WHERE owner_id = $owner AND state = 'pending';").bind(("revision", value(revision))).bind(("reviewer", value(reviewer.clone()))).bind(("note", crate::engine::optional(note.clone()))).bind(("owner", value(owner.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
+                let mut updated = transaction.query("UPDATE $swarm SET event_seq = event_seq + 1, updated_at = time::now() WHERE owner_id = $owner AND state = 'planning' RETURN AFTER;").bind(("swarm", value(swarm.clone()))).bind(("owner", value(owner.clone()))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
+                let updated_swarms: Vec<SwarmRecord> = updated.take(0).map_err(|e| SurrealError::Query(e.to_string()))?; let seq = updated_swarms.first().map(|row| row.event_seq).ok_or_else(|| SurrealError::Record("swarm state changed during approval".into()))?;
+                let mut event = surrealdb::types::Object::new(); event.insert("record_id", value(event_id.clone())); event.insert("owner_id", value(owner)); event.insert("entity_kind", value("swarm")); event.insert("entity_id", value(swarm_key)); event.insert("seq", value(seq)); event.insert("kind", value("swarm.plan_approved")); event.insert("from_state", surrealdb::types::Value::None); event.insert("to_state", surrealdb::types::Value::None); event.insert("actor", value(reviewer)); event.insert("message", crate::engine::optional(note)); event.insert("payload", value(serde_json::json!({"revision_id": revision_key, "version": version, "goal_id": goal_key}).to_string())); event.insert("created_at", value(Datetime::now()));
+                transaction.query("CREATE type::record('workforce_event', $event) CONTENT $event_body;").bind(("event", value(Self::id("workforce_event", &event_id)))).bind(("event_body", surrealdb::types::Value::from(event))).await.map_err(|e| SurrealError::Query(e.to_string()))?.check().map_err(|e| SurrealError::Query(e.to_string()))?;
                 Ok(())
             })
         }).await

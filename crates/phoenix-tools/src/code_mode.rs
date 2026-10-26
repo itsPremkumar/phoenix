@@ -23,13 +23,13 @@ use std::sync::Arc;
 
 use phoenix_code_mode::catalog::unknown_tool;
 use phoenix_code_mode::javascript::ToolCallback;
-use phoenix_code_mode::{scan_script, CallableTool, CodeModeConfig, CodeModeMode};
+use phoenix_code_mode::{CallableTool, CodeModeConfig, CodeModeMode, scan_script};
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::lifecycle::{ApprovalState, InvocationContext, Origin, ToolInvocation};
 use crate::ToolRegistry;
+use crate::lifecycle::{ApprovalState, InvocationContext, Origin, ToolInvocation};
 
 /// The name of the Code Mode tool.
 pub const CODE_MODE_TOOL: &str = "code_mode";

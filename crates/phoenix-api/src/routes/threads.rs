@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use phoenix_core::{RunId, ThreadId};
 use phoenix_storage::{
@@ -21,7 +21,7 @@ use phoenix_storage::{
     ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow,
 };
 
-use crate::{AppState, Principal, memory_owner_for_principal};
+use crate::{memory_owner_for_principal, AppState, Principal};
 
 fn thread_error(error: phoenix_core::PhoenixError) -> Response {
     let status = match &error {

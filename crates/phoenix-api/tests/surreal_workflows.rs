@@ -1,4 +1,4 @@
-use axum::body::{Body, to_bytes};
+use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};

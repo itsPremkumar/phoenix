@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use phoenix_core::Result;
 
 use crate::{
-    Store,
     mods::{ModAuditEntry, ModHold, ModRule},
+    Store,
 };
 
 #[async_trait]

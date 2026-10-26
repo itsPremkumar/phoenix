@@ -1,12 +1,12 @@
-use axum::body::{Body, to_bytes};
-use http::{Request, StatusCode, header};
+use axum::body::{to_bytes, Body};
+use http::{header, Request, StatusCode};
 use phoenix_config::Config;
-use phoenix_identity::{UserId, hash_password};
+use phoenix_identity::{hash_password, UserId};
 use phoenix_models::{ModelRegistry, ModelRouter};
 use phoenix_storage::{AssistantRepository, Store};
 use phoenix_storage_surrealdb::SurrealRepositories;
 use phoenix_tools::ToolRegistry;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tempfile::tempdir;
 use tower::ServiceExt;
 
@@ -135,14 +135,12 @@ async fn assistant_compat_routes_use_injected_surreal_repository() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
     let thread = body(response).await;
-    assert!(
-        owner
-            .assistants
-            .get_compat_thread(thread["id"].as_str().unwrap())
-            .await
-            .unwrap()
-            .is_some()
-    );
+    assert!(owner
+        .assistants
+        .get_compat_thread(thread["id"].as_str().unwrap())
+        .await
+        .unwrap()
+        .is_some());
 
     let foreign_assistant = app
         .clone()

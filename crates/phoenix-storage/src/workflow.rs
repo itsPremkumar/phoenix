@@ -1,7 +1,7 @@
 //! Workflow storage: durable plan graphs, runs, triggers and quarantine.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{params, OptionalExtension, Row};
 
 use crate::store::Store;
 

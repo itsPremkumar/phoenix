@@ -16,7 +16,7 @@
 //!   `hired` into doing anything by the row alone.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{params, OptionalExtension, Row};
 
 /// The measurement bases a figure may carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

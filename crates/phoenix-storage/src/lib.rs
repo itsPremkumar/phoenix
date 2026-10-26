@@ -1,7 +1,16 @@
 pub mod affective;
 pub mod agent_message_repository;
 pub mod approval_repository;
+pub mod artifact_repository;
 pub mod artifacts;
+pub mod assessment;
+pub mod overnight;
+pub mod plan_evolution;
+pub mod provider_diagnostics;
+pub mod run_recovery;
+pub mod scope;
+pub mod session_snapshot;
+pub mod worktree;
 pub mod assistant_repository;
 pub mod assistants;
 pub mod audit;
@@ -38,6 +47,7 @@ pub mod evolution;
 pub mod evolution_repository;
 pub mod export;
 pub mod feedback;
+pub mod file_intent_repository;
 pub mod goal_contract_repository;
 pub mod goal_repository;
 pub mod goals;
@@ -47,11 +57,11 @@ pub mod harness;
 pub mod health_repository;
 pub mod identity;
 pub mod learning_repository;
+pub mod managed_subagent_repository;
 pub mod memory_records;
 pub mod memory_repository;
 pub mod memory_search;
 pub mod mod_repository;
-pub mod managed_subagent_repository;
 pub mod mods;
 pub mod nested;
 pub mod notification_repository;
@@ -73,8 +83,8 @@ pub mod routing_repository;
 pub mod rsi;
 pub mod run_repository;
 pub mod scheduled;
-pub mod search;
 pub mod scorecard_repository;
+pub mod search;
 pub mod search_repository;
 pub mod skill_repository;
 pub mod skills;
@@ -93,6 +103,7 @@ pub mod workforce_surface;
 
 pub use agent_message_repository::AgentMessageRepository;
 pub use approval_repository::ApprovalRepository;
+pub use artifact_repository::ArtifactRepository;
 pub use assistant_repository::AssistantRepository;
 pub use audit::AuditRow;
 pub use audit_recorder::AuditRecorder;
@@ -104,6 +115,7 @@ pub use backup::{BackupManifest, MANIFEST_NAME, MANIFEST_VERSION};
 pub use board::BoardMessage;
 pub use bot_config_repository::BotConfigRepository;
 pub use bot_repository::{BotRepository, SwarmRepository};
+pub use brain::NewBrainProposal;
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use capability_repository::CapabilityRepository;
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
@@ -111,25 +123,30 @@ pub use context_windows::{
     ContextWindowHit, ContextWindowMessageRow, ContextWindowRepository, ContextWindowRow,
     WindowReason,
 };
-pub use contracts::{GoalContract, GoalIntegrity};
-pub use brain::NewBrainProposal;
+pub use contracts::{
+    GoalAssessment, GoalAssessmentIteration, GoalContract, GoalIntegrity,
+};
 pub use conversation_repository::ConversationRepository;
 pub use cron::{CronJobRow, CronJobRunRow, CronJobUpdate, NewCronJob};
 pub use cron_repository::{CronRepository, StoreCronRepository};
 pub use cross_session::{
     CrossSessionRepository, MessageStatus, PeerResolution, SessionMessageRow, SessionPeerRow,
 };
+pub use delegation_repository::{
+    DelegationRecord, DelegationRepository, DelegationStatus, NoDelegationRepository,
+};
 pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use estop_repository::EstopRepository;
 pub use evolution_repository::EvolutionRepository;
 pub use export::{
-    ExportFormat, ExportedMessage, ExportedToolCall, ThreadExport, build_export,
-    build_export_from_repositories, export_thread, export_thread_from_repositories, import_thread,
-    import_thread_from_repository, parse_export, render_html, render_markdown,
+    build_export, build_export_from_repositories, export_thread, export_thread_from_repositories,
+    import_thread, import_thread_from_repository, parse_export, render_html, render_markdown,
+    ExportFormat, ExportedMessage, ExportedToolCall, ThreadExport,
 };
 pub use feedback::{
     FeedbackEvent, FeedbackKind, FeedbackOpportunity, FeedbackStats, StoredBelief, StoredDecision,
 };
+pub use file_intent_repository::{FileIntentRepository, FileWriteIntentRow};
 pub use goal_contract_repository::GoalContractRepository;
 pub use goal_repository::GoalRepository;
 pub use goals::{GoalLoop, GoalLoopTurn, GoalState, Judgement, Verdict};
@@ -144,6 +161,7 @@ pub use identity::{
     IdentityRepository, PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow,
 };
 pub use learning_repository::LearningRepository;
+pub use managed_subagent_repository::ManagedSubagentRepository;
 pub use memory_records::{
     ConsolidationProposalRow, LexicalHit, MemoryAge, MemoryCapture, MemoryConflictRow,
     MemoryHealthCounters, MemoryLifecycleRow, MemoryPreferenceRow, MemoryRecordFilter,
@@ -151,13 +169,12 @@ pub use memory_records::{
 };
 pub use memory_repository::MemoryRepository;
 pub use mod_repository::ModRepository;
-pub use managed_subagent_repository::ManagedSubagentRepository;
 pub use notification_repository::NotificationRepository;
 pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
 };
 pub use operations_repository::OperationsRepository;
-pub use ownership::{LEGACY_OWNER, OwnedResource, Ownership, OwnershipRepository};
+pub use ownership::{OwnedResource, Ownership, OwnershipRepository, LEGACY_OWNER};
 pub use peer_repository::PeerRepository;
 pub use peers::{PeerIdentityRow, PeerInviteRow, PeerPairingRow, PeerReceiptRow};
 pub use project_repository::ProjectRepository;
@@ -175,13 +192,12 @@ pub use routing::{RoutingCandidate, RoutingDecision, RoutingDecisionRow, Routing
 pub use routing_repository::RoutingRepository;
 pub use rsi::RecordedPrediction;
 pub use run_repository::RunRepository;
-pub use scorecard_repository::{ScorecardAverages, ScorecardRepository, ScorecardVerdict, TurnScorecard};
-pub use delegation_repository::{
-    DelegationRecord, DelegationRepository, DelegationStatus, NoDelegationRepository,
-};
 pub use scheduled::{
     ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledJobRepository,
     ScheduledRun,
+};
+pub use scorecard_repository::{
+    ScorecardAverages, ScorecardRepository, ScorecardVerdict, TurnScorecard,
 };
 pub use search::{
     SearchHit, SearchMode, SearchQuery, SearchResults, SessionSummary, DEMOTED_SOURCES,
@@ -216,9 +232,32 @@ pub use workflow::{
 pub use workflow_repository::WorkflowRepository;
 pub use workforce::{
     AgentMessageRow, BotPatch, BotProfileProposalRow, BotProfileRevisionRow, BotRow,
-    BotUsageTotals, KillSwitchRow, SwarmBudget, SwarmBudgetState, SwarmMemberRow, SwarmRow,
-    SwarmStrategy, SwarmTaskRow, WorkforceEventRow,
+    BotUsageTotals, KillSwitchRow, SwarmBudget, SwarmBudgetState, SwarmMemberRow,
+    SwarmPlanRevisionRow, SwarmRow, SwarmStrategy, SwarmTaskHandoffRow, SwarmTaskRow,
+    WorkforceEventRow,
 };
 pub use workforce_surface::{
     BotModelConfigRow, BotRoutineRow, ManagedSubagentRow, SwarmIncidentRow,
+};
+
+// Re-exports for the JCode-inspired feature set so consumers (API, CLI,
+// orchestrator) can import the durable types from the crate root.
+pub use assessment::{Assessment, AssessmentIteration, AssessmentRepository, AssessmentTarget};
+pub use overnight::{
+    BackgroundRun, OvernightRunRepository, ProgressReport, RunBudget, RunControlState,
+};
+pub use plan_evolution::{
+    PlanChangeSet, PlanEdge, PlanEvolutionRepository, PlanNode, PlanRevision, PlanRevisionStatus,
+};
+pub use provider_diagnostics::{
+    FailureClass, ProviderDiagnostic, ProviderDiagnosticsRepository, ProviderRoute,
+};
+pub use run_recovery::{AmbiguousOutcome, RecoveryStatus, RunRecovery, RunRecoveryRepository};
+pub use scope::{ScopeGrant, ScopeRepository, ScopeViolation};
+pub use session_snapshot::{
+    ImportAdapter, ImportNormalization, ImportRecord, SessionSnapshot, SessionSnapshotRepository,
+    SNAPSHOT_FORMAT_VERSION,
+};
+pub use worktree::{
+    ChangedFile, ChangedFileInput, IntegrationReport, Worktree, WorktreeRepository, WorktreeStatus,
 };

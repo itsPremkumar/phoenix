@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use phoenix_agent::experts::{Expert, ExpertPanel, default_panel};
+use phoenix_agent::experts::{default_panel, Expert, ExpertPanel};
 use phoenix_agent::presets::PRESETS;
 use phoenix_tools::agent_eye::{self, AgentEyeConfig};
 use phoenix_tools::ast_grep;

@@ -5,7 +5,7 @@
 //! how far a batch has gone without inspecting the individual runs.
 
 use phoenix_core::{GoalId, PhoenixError, Result};
-use rusqlite::{Row, params};
+use rusqlite::{params, Row};
 
 /// One durable batch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -411,30 +411,24 @@ mod tests {
             .unwrap();
         assert_eq!(tasks.len(), 2);
 
-        assert!(
-            store
-                .set_subagent_batch_task_running(&tasks[0].id, &batch.id)
-                .await
-                .unwrap()
-        );
-        assert!(
-            store
-                .complete_subagent_batch_task(&tasks[0].id, &batch.id, "done", false, None)
-                .await
-                .unwrap()
-        );
+        assert!(store
+            .set_subagent_batch_task_running(&tasks[0].id, &batch.id)
+            .await
+            .unwrap());
+        assert!(store
+            .complete_subagent_batch_task(&tasks[0].id, &batch.id, "done", false, None)
+            .await
+            .unwrap());
 
         // The batch is still running until every task finishes.
         let mid = store.get_subagent_batch(&batch.id).await.unwrap().unwrap();
         assert_eq!(mid.completed, 1);
         assert_eq!(mid.state, "running");
 
-        assert!(
-            store
-                .complete_subagent_batch_task(&tasks[1].id, &batch.id, "done", false, None)
-                .await
-                .unwrap()
-        );
+        assert!(store
+            .complete_subagent_batch_task(&tasks[1].id, &batch.id, "done", false, None)
+            .await
+            .unwrap());
         let end = store.get_subagent_batch(&batch.id).await.unwrap().unwrap();
         assert_eq!(end.completed, 2);
         assert_eq!(end.state, "completed");
@@ -452,12 +446,10 @@ mod tests {
             .list_subagent_batch_tasks(&batch.id, 10)
             .await
             .unwrap();
-        assert!(
-            store
-                .complete_subagent_batch_task(&tasks[0].id, &batch.id, "", true, Some("boom"))
-                .await
-                .unwrap()
-        );
+        assert!(store
+            .complete_subagent_batch_task(&tasks[0].id, &batch.id, "", true, Some("boom"))
+            .await
+            .unwrap());
         let end = store.get_subagent_batch(&batch.id).await.unwrap().unwrap();
         assert_eq!(end.failed, 1);
         assert_eq!(end.state, "completed");

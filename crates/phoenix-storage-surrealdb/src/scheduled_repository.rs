@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
-use crate::engine::{SurrealEngine, value};
+use crate::engine::{value, SurrealEngine};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct ScheduledJobRecord {
@@ -413,17 +413,15 @@ mod tests {
             .expect("the due occurrence is claimed");
         assert_eq!(first.instant, "2026-01-01T09:00:00Z");
         assert_eq!(first.next_run_at.as_deref(), Some("2026-01-01T09:01:00Z"));
-        assert!(
-            repository
-                .claim_due_occurrence(
-                    &due.id,
-                    "2026-01-01T09:00:00Z",
-                    Some("2026-01-01T09:01:00Z"),
-                )
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(repository
+            .claim_due_occurrence(
+                &due.id,
+                "2026-01-01T09:00:00Z",
+                Some("2026-01-01T09:01:00Z"),
+            )
+            .await
+            .unwrap()
+            .is_none());
 
         repository
             .finish_scheduled_run(
@@ -459,13 +457,11 @@ mod tests {
             .set_scheduled_job_state(&paused.id, JobState::Paused)
             .await
             .unwrap();
-        assert!(
-            repository
-                .claim_due_occurrence(&paused.id, "2026-01-01T09:00:00Z", None)
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(repository
+            .claim_due_occurrence(&paused.id, "2026-01-01T09:00:00Z", None)
+            .await
+            .unwrap()
+            .is_none());
 
         let once = job("job-once", "once", "2026-01-01T09:00:00Z");
         repository.create_scheduled_job(&once).await.unwrap();

@@ -4,18 +4,18 @@ use async_trait::async_trait;
 use phoenix_core::Result;
 
 use crate::{
-    Store,
     skills::{
         SkillCuratorRow, SkillGraphRow, SkillProposalRow, SkillRevisionRow, SkillRow, SkillTier,
         SkillTierRow, SkillUsageRow,
     },
+    Store,
 };
 
 #[async_trait]
 pub trait SkillRepository: Send + Sync {
     async fn list_skills(&self) -> Result<Vec<SkillRow>>;
     async fn register_skill(&self, name: &str, description: &str, path: Option<&str>)
-    -> Result<()>;
+        -> Result<()>;
     async fn update_skill_description(&self, name: &str, description: &str) -> Result<bool>;
     async fn remove_skill(&self, name: &str) -> Result<bool>;
     async fn get_skill_tier(&self, skill_name: &str) -> Result<Option<SkillTierRow>>;

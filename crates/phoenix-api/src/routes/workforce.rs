@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use phoenix_storage::{BotModelConfigRow, BotRoutineRow, ManagedSubagentRow, SwarmIncidentRow};
 
@@ -1160,11 +1160,7 @@ async fn swarm_task_complete(
 // ---- the subagent control plane -------------------------------------------
 
 async fn list_subagents(State(state): State<AppState>) -> Response {
-    let subagents = state
-        .managed_subagents()
-        .list()
-        .await
-        .unwrap_or_default();
+    let subagents = state.managed_subagents().list().await.unwrap_or_default();
     Json(json!({
         "data": subagents.iter().map(subagent_json).collect::<Vec<_>>()
     }))
@@ -1226,10 +1222,7 @@ async fn update_subagent(
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     if let Some(new_state) = body.state {
-        let _ = state
-            .managed_subagents()
-            .set_state(&name, &new_state)
-            .await;
+        let _ = state.managed_subagents().set_state(&name, &new_state).await;
     }
     Json(subagent_json(&subagent)).into_response()
 }
@@ -1262,11 +1255,7 @@ async fn plan_subagents(State(_state): State<AppState>, Json(body): Json<Value>)
 }
 
 async fn subagent_control(State(state): State<AppState>) -> Response {
-    let subagents = state
-        .managed_subagents()
-        .list()
-        .await
-        .unwrap_or_default();
+    let subagents = state.managed_subagents().list().await.unwrap_or_default();
     let active = subagents.iter().filter(|s| s.state == "active").count();
     Json(json!({
         "subagents": subagents.len(),

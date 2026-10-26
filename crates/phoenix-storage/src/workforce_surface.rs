@@ -2,7 +2,7 @@
 //! the managed subagent control plane.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{params, OptionalExtension};
 
 use crate::store::Store;
 

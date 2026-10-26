@@ -1,11 +1,11 @@
 //! Owner-scoped SurrealDB persistence for peer identities, invites, pairings and receipts.
 
-use crate::{SurrealCoreStore, engine::value};
+use crate::{engine::value, SurrealCoreStore};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::{
+    peers::{scope_valid, SCOPE_TRANSCRIPT, TRANSPORT_STATE},
     PeerIdentityRow, PeerInviteRow, PeerPairingRow, PeerReceiptRow, PeerRepository,
-    peers::{SCOPE_TRANSCRIPT, TRANSPORT_STATE, scope_valid},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

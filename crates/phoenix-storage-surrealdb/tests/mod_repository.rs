@@ -1,6 +1,6 @@
 use phoenix_storage::{
-    ModRepository,
     mods::{ACTION_HOLD, HOLD_APPROVED, HOLD_HELD},
+    ModRepository,
 };
 use phoenix_storage_surrealdb::SurrealRepositories;
 
@@ -72,14 +72,12 @@ async fn surreal_mod_policy_rules_holds_and_audit_share_the_primary_engine() {
         .expect("resolution is written")
         .expect("the held record exists");
     assert_eq!(resolved.state, HOLD_APPROVED);
-    assert!(
-        repositories
-            .mods
-            .list_holds(Some(HOLD_HELD), 10)
-            .await
-            .expect("the queue is readable")
-            .is_empty()
-    );
+    assert!(repositories
+        .mods
+        .list_holds(Some(HOLD_HELD), 10)
+        .await
+        .expect("the queue is readable")
+        .is_empty());
 
     repositories
         .mods
@@ -99,11 +97,9 @@ async fn surreal_mod_policy_rules_holds_and_audit_share_the_primary_engine() {
         .expect("audit history is readable");
     assert_eq!(audit.len(), 1);
     assert_eq!(audit[0].decision, "approved");
-    assert!(
-        repositories
-            .mods
-            .remove_rule("rule-write")
-            .await
-            .expect("rule removal is supported")
-    );
+    assert!(repositories
+        .mods
+        .remove_rule("rule-write")
+        .await
+        .expect("rule removal is supported"));
 }

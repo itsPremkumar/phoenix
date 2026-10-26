@@ -84,9 +84,7 @@ impl CostPolicy {
             Some(unit) => {
                 let unit = unit.trim();
                 if unit.is_empty() || unit.len() > MAX_UNIT_LEN {
-                    return Err(format!(
-                        "`cost_unit` must be 1..{MAX_UNIT_LEN} characters"
-                    ));
+                    return Err(format!("`cost_unit` must be 1..{MAX_UNIT_LEN} characters"));
                 }
                 unit.to_string()
             }
@@ -139,9 +137,7 @@ fn parse_tool_cost(value: &Value) -> Result<ToolCost, String> {
                         );
                     }
                     "note" => {
-                        note = value
-                            .as_str()
-                            .ok_or("the cost `note` must be a string")?;
+                        note = value.as_str().ok_or("the cost `note` must be a string")?;
                     }
                     other => {
                         return Err(format!(
@@ -204,7 +200,13 @@ impl SpendLedger {
     }
 
     /// Build the charge for one call, when the server's policy meters the tool.
-    pub fn charge(&self, policy: &CostPolicy, server: &str, tool: &str, session: &str) -> Option<Charge> {
+    pub fn charge(
+        &self,
+        policy: &CostPolicy,
+        server: &str,
+        tool: &str,
+        session: &str,
+    ) -> Option<Charge> {
         let cost = policy.cost(tool)?;
         Some(Charge {
             server: server.to_string(),
@@ -274,7 +276,10 @@ impl Charge {
     /// "Costs about 3 credits." / "Costs 1-4 credits (metered per page)."
     pub fn cost_sentence(&self) -> String {
         let text = if self.cost.low == self.cost.high {
-            format!("Costs about {}", quantity(self.cost.high, &self.policy.unit))
+            format!(
+                "Costs about {}",
+                quantity(self.cost.high, &self.policy.unit)
+            )
         } else {
             format!(
                 "Costs {}-{}",
@@ -410,10 +415,12 @@ mod tests {
         assert!(CostPolicy::parse(Some(&json!({"tool": -1})), None, None).is_err());
         assert!(CostPolicy::parse(Some(&json!({"tool": [3, 1]})), None, None).is_err());
         assert!(CostPolicy::parse(Some(&json!({"tool": [1]})), None, None).is_err());
-        assert!(
-            CostPolicy::parse(Some(&json!({"tool": {"credits": 1, "extra": 2}})), None, None)
-                .is_err()
-        );
+        assert!(CostPolicy::parse(
+            Some(&json!({"tool": {"credits": 1, "extra": 2}})),
+            None,
+            None
+        )
+        .is_err());
         assert!(CostPolicy::parse(None, Some(-5.0), None).is_err());
         assert!(CostPolicy::parse(None, None, Some("")).is_err());
         let long_unit = "u".repeat(33);
@@ -513,6 +520,9 @@ mod tests {
                 unit: "credits".into(),
             },
         };
-        assert_eq!(charge.cost_sentence(), "Costs about 2.5 credits (metered per page).");
+        assert_eq!(
+            charge.cost_sentence(),
+            "Costs about 2.5 credits (metered per page)."
+        );
     }
 }

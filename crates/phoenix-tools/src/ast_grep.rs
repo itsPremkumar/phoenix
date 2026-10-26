@@ -703,9 +703,11 @@ fn main() {
         let pattern = parse_pattern("call $FUNC($$$ARGS)").unwrap();
         let matches = search(SOURCE, &pattern);
         assert_eq!(matches.len(), 3, "{matches:?}");
-        assert!(matches
-            .iter()
-            .all(|found| !found.text.contains("not a call")));
+        assert!(
+            matches
+                .iter()
+                .all(|found| !found.text.contains("not a call"))
+        );
     }
 
     #[test]

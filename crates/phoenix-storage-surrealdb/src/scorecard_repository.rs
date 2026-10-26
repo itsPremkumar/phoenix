@@ -8,9 +8,7 @@
 
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
-use phoenix_storage::{
-    ScorecardAverages, ScorecardRepository, ScorecardVerdict, TurnScorecard,
-};
+use phoenix_storage::{ScorecardAverages, ScorecardRepository, ScorecardVerdict, TurnScorecard};
 use serde::Deserialize;
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordIdKey, SurrealValue, Value};
@@ -46,10 +44,8 @@ impl ScorecardRow {
             verdict: ScorecardVerdict::parse(&self.verdict).unwrap_or(ScorecardVerdict::Partial),
             goal_adherence: self.goal_adherence.unwrap_or_default().clamp(0, 100) as u8,
             tool_efficiency: self.tool_efficiency.unwrap_or_default().clamp(0, 100) as u8,
-            verification_evidence: self
-                .verification_evidence
-                .unwrap_or_default()
-                .clamp(0, 100) as u8,
+            verification_evidence: self.verification_evidence.unwrap_or_default().clamp(0, 100)
+                as u8,
             what_worked: self.what_worked.unwrap_or_default(),
             what_failed: self.what_failed.unwrap_or_default(),
             next_turn_improvement: self.next_turn_improvement.unwrap_or_default(),
@@ -121,7 +117,10 @@ impl ScorecardRepository for SurrealScorecardRepository {
                     ),
                     ("goal", Value::from_t(scorecard.goal_adherence as i64)),
                     ("tools", Value::from_t(scorecard.tool_efficiency as i64)),
-                    ("verify", Value::from_t(scorecard.verification_evidence as i64)),
+                    (
+                        "verify",
+                        Value::from_t(scorecard.verification_evidence as i64),
+                    ),
                     (
                         "worked",
                         optional_text(Some(scorecard.what_worked.as_str())),
@@ -134,10 +133,7 @@ impl ScorecardRepository for SurrealScorecardRepository {
                         "next",
                         optional_text(Some(scorecard.next_turn_improvement.as_str())),
                     ),
-                    (
-                        "proposals",
-                        Value::from_t(scorecard.proposals.clone()),
-                    ),
+                    ("proposals", Value::from_t(scorecard.proposals.clone())),
                     ("model", optional_text(scorecard.model.as_deref())),
                     (
                         "duration",
@@ -193,10 +189,8 @@ impl ScorecardRepository for SurrealScorecardRepository {
             )
             .await
             .map_err(Self::storage_error)?;
-        let mut records: Vec<TurnScorecard> = rows
-            .into_iter()
-            .map(ScorecardRow::to_record)
-            .collect();
+        let mut records: Vec<TurnScorecard> =
+            rows.into_iter().map(ScorecardRow::to_record).collect();
         records.reverse();
         Ok(records)
     }
@@ -207,9 +201,8 @@ impl ScorecardRepository for SurrealScorecardRepository {
         if turns == 0 {
             return Ok(ScorecardAverages::default());
         }
-        let sum = |pick: fn(&TurnScorecard) -> u8| {
-            recent.iter().map(|row| pick(row) as f64).sum::<f64>()
-        };
+        let sum =
+            |pick: fn(&TurnScorecard) -> u8| recent.iter().map(|row| pick(row) as f64).sum::<f64>();
         let effective = recent
             .iter()
             .filter(|row| row.verdict == ScorecardVerdict::Effective)
@@ -262,7 +255,9 @@ mod tests {
 
     #[tokio::test]
     async fn scorecards_round_trip_and_aggregate() {
-        let engine = crate::SurrealEngine::open_in_memory().await.expect("engine");
+        let engine = crate::SurrealEngine::open_in_memory()
+            .await
+            .expect("engine");
         let repository = SurrealScorecardRepository::new(engine, "owner-a");
 
         let id = repository
@@ -272,7 +267,10 @@ mod tests {
         let mut second = scorecard();
         second.turn = 3;
         second.verdict = ScorecardVerdict::Ineffective;
-        repository.record_scorecard(&second).await.expect("recorded");
+        repository
+            .record_scorecard(&second)
+            .await
+            .expect("recorded");
 
         let listed = repository
             .list_thread_scorecards("thread-1", 10)
@@ -289,12 +287,22 @@ mod tests {
         assert_eq!(averages.goal_adherence, 90.0);
 
         // Another owner sees nothing.
-        let other_engine = crate::SurrealEngine::open_in_memory().await.expect("engine");
+        let other_engine = crate::SurrealEngine::open_in_memory()
+            .await
+            .expect("engine");
         let other = SurrealScorecardRepository::new(other_engine, "owner-b");
         assert!(other.recent_scorecards(10).await.unwrap().is_empty());
 
         // A scoped copy reads the original owner's rows.
-        assert_eq!(repository.scoped_to("owner-a").recent_scorecards(10).await.unwrap().len(), 2);
+        assert_eq!(
+            repository
+                .scoped_to("owner-a")
+                .recent_scorecards(10)
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
         let _ = id;
     }
 }

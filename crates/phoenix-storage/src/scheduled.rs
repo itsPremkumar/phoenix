@@ -17,7 +17,7 @@
 
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::store::Store;
@@ -709,12 +709,10 @@ mod tests {
             .unwrap();
         assert!(store.remove_scheduled_job("job-1").await.unwrap());
         assert!(store.get_scheduled_job("job-1").await.unwrap().is_none());
-        assert!(
-            store
-                .list_scheduled_runs("job-1", 10)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(store
+            .list_scheduled_runs("job-1", 10)
+            .await
+            .unwrap()
+            .is_empty());
     }
 }

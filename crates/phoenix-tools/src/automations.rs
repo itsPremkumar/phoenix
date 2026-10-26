@@ -16,7 +16,7 @@ use phoenix_automations::{
 };
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_plugins::{PhoenixTool, PluginContext};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Linked extension: the persisted automation scheduler.
 pub struct AutomationManageTool {

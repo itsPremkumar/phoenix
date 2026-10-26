@@ -15,7 +15,7 @@
 use std::time::Duration;
 
 use phoenix_core::{RiskLevel, ToolSpec};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// The text-to-speech tool.
 pub const TTS_TOOL: &str = "text_to_speech";

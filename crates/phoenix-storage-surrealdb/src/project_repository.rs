@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use surrealdb::types::{RecordId, SurrealValue};
 
-use crate::{SurrealEngine, engine::value};
+use crate::{engine::value, SurrealEngine};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct ProjectRecord {
@@ -238,7 +238,11 @@ impl ProjectRepository for SurrealProjectRepository {
             return Ok(Vec::new());
         }
         let table = Self::domain_table(kind)?;
-        let ordering = if kind == "events" { "sequence ASC" } else { "record_id ASC" };
+        let ordering = if kind == "events" {
+            "sequence ASC"
+        } else {
+            "record_id ASC"
+        };
         let query = format!(
             "SELECT * FROM {table} WHERE owner_id = $owner AND project_id = $project ORDER BY {ordering};"
         );
@@ -253,17 +257,21 @@ impl ProjectRepository for SurrealProjectRepository {
             )
             .await
             .map_err(Self::storage)?;
-        let mut values = rows.into_iter().map(|row| {
-            let mut value: serde_json::Value = serde_json::from_str(&row.payload)
-                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-            if let Some(sequence) = row.sequence {
-                value["seq"] = serde_json::Value::Number(sequence.into());
-            }
-            Ok(value)
-        }).collect::<Result<Vec<_>>>()?;
+        let mut values = rows
+            .into_iter()
+            .map(|row| {
+                let mut value: serde_json::Value = serde_json::from_str(&row.payload)
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                if let Some(sequence) = row.sequence {
+                    value["seq"] = serde_json::Value::Number(sequence.into());
+                }
+                Ok(value)
+            })
+            .collect::<Result<Vec<_>>>()?;
         if kind != "events" {
             fn stamp(value: &serde_json::Value) -> &str {
-                value.get("created_at")
+                value
+                    .get("created_at")
                     .or_else(|| value.get("joined_at"))
                     .or_else(|| value.get("last_seen_at"))
                     .and_then(serde_json::Value::as_str)
@@ -399,7 +407,11 @@ impl ProjectRepository for SurrealProjectRepository {
             return Ok(false);
         }
         let table = Self::domain_table(kind)?;
-        let id = if kind == "crew" { format!("{project_id}:{id}") } else { id.to_owned() };
+        let id = if kind == "crew" {
+            format!("{project_id}:{id}")
+        } else {
+            id.to_owned()
+        };
         let query = format!(
             "DELETE FROM {table} WHERE owner_id = $owner AND project_id = $project AND record_id = $id RETURN BEFORE;"
         );

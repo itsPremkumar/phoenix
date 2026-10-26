@@ -17,7 +17,7 @@
 //!    says "done" when the test fails is wrong, and the deterministic check wins.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::store::Store;
@@ -739,13 +739,11 @@ mod tests {
             .create_goal_loop(&thread.to_string(), "ship it", &[], 4, None)
             .await
             .unwrap();
-        assert!(
-            store
-                .active_goal_loop(&thread.to_string())
-                .await
-                .unwrap()
-                .is_some()
-        );
+        assert!(store
+            .active_goal_loop(&thread.to_string())
+            .await
+            .unwrap()
+            .is_some());
         let judgement = Judgement {
             verdict: Verdict::Done,
             reason: "done".into(),
@@ -755,12 +753,10 @@ mod tests {
             .record_goal_turn(&id, 1, None, &judgement, true)
             .await
             .unwrap();
-        assert!(
-            store
-                .active_goal_loop(&thread.to_string())
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(store
+            .active_goal_loop(&thread.to_string())
+            .await
+            .unwrap()
+            .is_none());
     }
 }

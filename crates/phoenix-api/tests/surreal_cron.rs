@@ -1,11 +1,11 @@
-use axum::body::{Body, to_bytes};
+use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
 use phoenix_storage::Store;
 use phoenix_storage_surrealdb::SurrealRepositories;
 use phoenix_tools::ToolRegistry;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tempfile::tempdir;
 use tower::ServiceExt;
 

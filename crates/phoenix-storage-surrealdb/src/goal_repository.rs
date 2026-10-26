@@ -5,8 +5,8 @@ use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::{GoalLoop, GoalLoopTurn, GoalRepository, GoalState, Judgement};
 use std::sync::Arc;
 
-use crate::SurrealCoreStore;
 use crate::core::{GoalLoopRecord, GoalLoopTurnRecord};
+use crate::SurrealCoreStore;
 
 fn storage(error: impl std::fmt::Display) -> PhoenixError {
     PhoenixError::Storage(error.to_string())

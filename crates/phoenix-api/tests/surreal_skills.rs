@@ -1,4 +1,4 @@
-use axum::body::{Body, to_bytes};
+use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
@@ -53,12 +53,10 @@ async fn skill_routes_read_the_injected_surreal_repository() {
     let body: Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
             .unwrap();
-    assert!(
-        body["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|row| { row["skill_name"] == "surreal-only" && row["tier"] == "graduated" })
-    );
+    assert!(body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| { row["skill_name"] == "surreal-only" && row["tier"] == "graduated" }));
     assert!(sqlite.list_skill_tiers().await.unwrap().is_empty());
 }

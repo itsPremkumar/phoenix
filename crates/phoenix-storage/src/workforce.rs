@@ -6,17 +6,18 @@
 //! grants tools or permissions.
 
 use chrono::Utc;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::str::FromStr;
 
 use phoenix_core::{
-    AgentId, AgentMessageId, AgentMessageKind, BotState, Budget, EventId, GoalId,
-    MAX_MESSAGE_CHARS, PhoenixError, Result, SpecialistRole, SwarmId, SwarmState, TaskId,
-    normalize_bot_name,
+    normalize_bot_name, AgentId, AgentMessageId, AgentMessageKind, BotState, Budget, EventId,
+    GoalId, PhoenixError, Result, SpecialistRole, SwarmId, SwarmState, TaskId, TaskState,
+    MAX_MESSAGE_CHARS,
 };
 
-use crate::store::{Store, TaskRow, append_task_event_in_conn, task_from_row};
+use crate::store::{append_task_event_in_conn, task_from_row, Store, TaskRow};
 
 const MAX_SOUL_BYTES: usize = 32 * 1024;
 const MAX_PROFILE_NOTE_BYTES: usize = 8 * 1024;
@@ -30,6 +31,38 @@ const MAX_LIST_LIMIT: usize = 500;
 const MAX_SWARM_MEMBERS: usize = 32;
 const MAX_SWARM_CONCURRENCY: u32 = 16;
 const MAX_SWARM_RESULT_TASKS: usize = 64;
+
+fn validate_swarm_task_checkpoint(actor: &str, summary: &str, artifacts: &Value) -> Result<()> {
+    if actor.trim().is_empty() || actor.len() > 256 {
+        return Err(PhoenixError::Invalid(
+            "checkpoint actor must be 1 to 256 bytes".into(),
+        ));
+    }
+    if summary.trim().is_empty() || summary.len() > 8 * 1024 {
+        return Err(PhoenixError::Invalid(
+            "checkpoint summary must be 1 to 8192 bytes".into(),
+        ));
+    }
+    let Some(items) = artifacts.as_array() else {
+        return Err(PhoenixError::Invalid(
+            "checkpoint artifacts must be an array".into(),
+        ));
+    };
+    if items.len() > MAX_DECLARED_ITEMS
+        || items
+            .iter()
+            .any(|item| !item.is_string() && !item.is_object())
+        || serde_json::to_vec(artifacts)
+            .map(|encoded| encoded.len() > MAX_PAYLOAD_JSON_BYTES)
+            .unwrap_or(true)
+    {
+        return Err(PhoenixError::Invalid(
+            "checkpoint artifacts must contain at most 32 strings or objects and fit within 16 KiB"
+                .into(),
+        ));
+    }
+    Ok(())
+}
 
 const BOT_COLUMNS: &str = "id, name, display_name, role, state, model, soul, department, capabilities, toolsets, skills, budget, max_concurrency, paused_reason, paused_at, last_heartbeat_at, heartbeat_task_id, heartbeat_details, version, metadata, created_at, updated_at, archived_at";
 const SWARM_COLUMNS: &str = "id, goal_id, name, state, strategy, max_concurrency, budget, plan_summary, result, error, terminal_reason, created_at, updated_at, started_at, ended_at";
@@ -158,6 +191,37 @@ pub struct SwarmRow {
 pub struct SwarmTaskRow {
     pub task: TaskRow,
     pub assigned_bot: Option<String>,
+}
+
+/// Auditable task handoff between two members of one swarm.
+#[derive(Debug, Clone, Serialize)]
+pub struct SwarmTaskHandoffRow {
+    pub swarm_id: String,
+    pub task_id: String,
+    pub from_bot: Option<String>,
+    pub to_bot: String,
+    pub previous_state: String,
+    pub state: String,
+    pub attempts: i64,
+    pub reason: String,
+    pub handed_off_at: String,
+}
+
+/// Immutable version of a shared swarm plan, with an explicit proposal review state.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SwarmPlanRevisionRow {
+    pub id: String,
+    pub swarm_id: String,
+    pub version: i64,
+    pub base_version: i64,
+    pub state: String,
+    pub plan_json: String,
+    pub rationale: String,
+    pub proposer: String,
+    pub reviewer: Option<String>,
+    pub review_note: Option<String>,
+    pub created_at: String,
+    pub reviewed_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -585,6 +649,41 @@ pub(crate) fn kill_switch_active_in_conn(connection: &Connection) -> Result<bool
     Ok(active.unwrap_or(0) != 0)
 }
 
+/// Choose a healthy replacement bot for a recovered swarm task. If no member has
+/// capacity, returning `None` for the replacement deliberately makes the task
+/// available to the generic worker pool instead of pinning it to a dead bot.
+pub(crate) fn task_recovery_assignment_in_conn(
+    connection: &Connection,
+    task_id: &str,
+    now: &str,
+    will_retry: bool,
+) -> Result<(Option<String>, Option<String>, Option<String>)> {
+    let assignment: Option<(Option<String>, Option<String>, Option<String>)> = connection
+        .query_row(
+            "SELECT t.assigned_bot, t.role, a.swarm_id FROM tasks t LEFT JOIN task_swarm_assignments a ON a.task_id = t.id WHERE t.id = ?1 ORDER BY a.assigned_at DESC LIMIT 1",
+            params![task_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+    let (previous_bot, role, swarm_id) = assignment.unwrap_or((None, None, None));
+    let replacement = if !will_retry {
+        previous_bot.clone()
+    } else if let Some(swarm_id) = swarm_id.as_deref() {
+        connection
+            .query_row(
+                "SELECT m.bot_id FROM swarm_members m JOIN bots b ON b.id = m.bot_id LEFT JOIN tasks running ON running.assigned_bot = b.id AND running.state = 'running' AND running.lease_expires_at > ?4 WHERE m.swarm_id = ?1 AND m.state = 'active' AND m.bot_id != COALESCE(?2, '') AND b.state IN ('active','sleeping') AND b.paused_at IS NULL GROUP BY m.bot_id, COALESCE(m.role, b.role), b.max_concurrency HAVING COUNT(running.id) < b.max_concurrency ORDER BY CASE WHEN ?3 IS NOT NULL AND COALESCE(m.role, b.role) = ?3 THEN 0 ELSE 1 END, COUNT(running.id), m.bot_id LIMIT 1",
+                params![swarm_id, previous_bot, role, now],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?
+    } else {
+        previous_bot.clone()
+    };
+    Ok((previous_bot, replacement, swarm_id))
+}
+
 fn bot_dispatchable_in_conn(connection: &Connection, bot_id: &str) -> Result<Option<BotRow>> {
     let row = connection
         .query_row(
@@ -809,6 +908,177 @@ impl Store {
         })
         .await
         .map_err(|error| PhoenixError::Storage(error.to_string()))?
+    }
+
+    /// Append a bounded, immutable checkpoint for a task assigned to this swarm.
+    pub async fn record_swarm_task_checkpoint(
+        &self,
+        swarm_id: &str,
+        task_id: &str,
+        actor: &str,
+        summary: &str,
+        artifacts: &Value,
+    ) -> Result<()> {
+        validate_swarm_task_checkpoint(actor, summary, artifacts)?;
+        let swarm_id = swarm_id.to_owned();
+        let task_id = task_id.to_owned();
+        let actor = actor.to_owned();
+        let summary = summary.trim().to_owned();
+        let artifacts = artifacts.clone();
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let tx = connection
+                    .unchecked_transaction()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let assigned_swarm: Option<String> = tx
+                    .query_row(
+                        "SELECT a.swarm_id FROM task_swarm_assignments a JOIN tasks t ON t.id = a.task_id WHERE a.task_id = ?1",
+                        params![task_id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                if assigned_swarm.as_deref() != Some(swarm_id.as_str()) {
+                    return Err(PhoenixError::Invalid(
+                        "task is not assigned to this swarm".into(),
+                    ));
+                }
+                let now = Utc::now().to_rfc3339();
+                append_workforce_event_in_conn(
+                    &tx,
+                    "swarm",
+                    &swarm_id,
+                    "task.checkpoint",
+                    None,
+                    None,
+                    Some(&actor),
+                    Some(&summary),
+                    &serde_json::json!({"task_id":task_id,"summary":summary,"artifacts":artifacts}),
+                    &now,
+                )?;
+                tx.commit()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Storage(error.to_string()))?
+    }
+
+    /// Reassign a non-running task to another dispatchable member without losing its history.
+    /// Failed work is made retryable only while its configured attempt allowance remains.
+    pub async fn reassign_swarm_task(
+        &self,
+        swarm_id: &str,
+        task_id: &str,
+        bot_id: &str,
+        actor: &str,
+        reason: &str,
+        salvage_exhausted: bool,
+    ) -> Result<SwarmTaskHandoffRow> {
+        let (swarm_id, task_id, bot_id, actor, reason) = (
+            swarm_id.to_owned(),
+            task_id.to_owned(),
+            bot_id.to_owned(),
+            actor.trim().to_owned(),
+            reason.trim().to_owned(),
+        );
+        if actor.is_empty() || actor.len() > 256 || reason.is_empty() || reason.len() > 2048 {
+            return Err(PhoenixError::Invalid(
+                "handoff actor must be 1..256 bytes and reason must be 1..2048 bytes".into(),
+            ));
+        }
+        TaskId::from_str(&task_id).map_err(|_| PhoenixError::Invalid("invalid task id".into()))?;
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || pool.with_conn(|connection| {
+            let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            let swarm_state: Option<String> = tx.query_row(
+                "SELECT state FROM swarms WHERE id = ?1", params![swarm_id], |row| row.get(0),
+            ).optional().map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            match swarm_state.as_deref() {
+                Some("running" | "paused") => {}
+                Some(_) => return Err(PhoenixError::Invalid("tasks can only be handed off in a running or paused swarm".into())),
+                None => return Err(PhoenixError::NotFound { entity: "swarm", id: swarm_id.clone() }),
+            }
+            let target_member: Option<(String, String, Option<String>)> = tx.query_row(
+                "SELECT m.state, b.state, b.paused_at FROM swarm_members m JOIN bots b ON b.id = m.bot_id WHERE m.swarm_id = ?1 AND m.bot_id = ?2",
+                params![swarm_id, bot_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            ).optional().map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            let Some((member_state, bot_state, paused_at)) = target_member else {
+                return Err(PhoenixError::Invalid("target bot is not a member of this swarm".into()));
+            };
+            if member_state != "active" || BotState::parse(&bot_state).is_none_or(|state| !state.is_dispatchable()) || paused_at.is_some() {
+                return Err(PhoenixError::Invalid("target bot is not dispatchable".into()));
+            }
+            let current: Option<(Option<String>, String, i64, i64, bool, bool)> = tx.query_row(
+                "SELECT t.assigned_bot, t.state, t.attempts, t.max_attempts, (t.lease_expires_at IS NOT NULL AND julianday(t.lease_expires_at) > julianday('now')), t.cancel_requested FROM tasks t JOIN task_swarm_assignments a ON a.task_id = t.id WHERE a.swarm_id = ?1 AND t.id = ?2",
+                params![swarm_id, task_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get::<_, i64>(4)? != 0, row.get::<_, i64>(5)? != 0)),
+            ).optional().map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            let Some((from_bot, previous_state, attempts, max_attempts, live_lease, cancel_requested)) = current else {
+                return Err(PhoenixError::NotFound { entity: "swarm task", id: task_id.clone() });
+            };
+            if from_bot.as_deref() == Some(bot_id.as_str()) {
+                return Err(PhoenixError::Invalid("task is already assigned to the target bot".into()));
+            }
+            if cancel_requested || live_lease {
+                return Err(PhoenixError::Invalid("task has a cancellation request or a live worker lease".into()));
+            }
+            let salvaged = previous_state == "failed" && attempts >= max_attempts && salvage_exhausted;
+            if salvaged {
+                let already_salvaged: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM task_events WHERE task_id = ?1 AND kind = 'task.salvaged')",
+                    params![task_id],
+                    |row| row.get(0),
+                ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                if already_salvaged {
+                    return Err(PhoenixError::Invalid("this task has already used its one-time salvage attempt".into()));
+                }
+            }
+            let next_state = match previous_state.as_str() {
+                "pending" | "ready" | "waiting_dependency" | "retrying" => previous_state.clone(),
+                "failed" if attempts < max_attempts => "retrying".to_owned(),
+                "failed" if salvaged => "retrying".to_owned(),
+                "failed" => return Err(PhoenixError::Invalid("task exhausted its retry allowance; use explicit salvage to grant one more attempt".into())),
+                "running" => return Err(PhoenixError::Invalid("a running task cannot be handed off; stop or recover its worker first".into())),
+                _ => return Err(PhoenixError::Invalid("only non-running, non-verified tasks can be handed off".into())),
+            };
+            let now = Utc::now().to_rfc3339();
+            let updated = tx.execute(
+                "UPDATE tasks SET assigned_bot = ?1, state = ?2, max_attempts = CASE WHEN ?6 = 1 THEN max_attempts + 1 ELSE max_attempts END, error = CASE WHEN ?2 = 'retrying' THEN NULL ELSE error END, result = CASE WHEN ?2 = 'retrying' THEN NULL ELSE result END, updated_at = ?3 WHERE id = ?4 AND state = ?5 AND cancel_requested = 0",
+                params![bot_id, next_state, now, task_id, previous_state, i64::from(salvaged)],
+            ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            if updated != 1 {
+                return Err(PhoenixError::Invalid("task changed while the handoff was being applied".into()));
+            }
+            if let (Ok(task_key), Some(from), Some(to)) = (
+                TaskId::from_str(&task_id),
+                TaskState::parse(&previous_state),
+                TaskState::parse(&next_state),
+            ) {
+                append_task_event_in_conn(
+                    &tx,
+                    task_key,
+                    if salvaged { "task.salvaged" } else { "task.handed_off" },
+                    Some(from),
+                    Some(to),
+                    None,
+                    serde_json::json!({"from_bot":from_bot,"to_bot":bot_id,"actor":actor,"reason":reason,"attempts":attempts,"salvaged":salvaged,"new_max_attempts":if salvaged { max_attempts + 1 } else { max_attempts }}),
+                    &now,
+                )?;
+            }
+            tx.execute("UPDATE task_swarm_assignments SET assigned_at = ?1 WHERE task_id = ?2 AND swarm_id = ?3", params![now, task_id, swarm_id])
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            append_workforce_event_in_conn(
+                &tx, "swarm", &swarm_id, if salvaged { "task.salvaged" } else { "task.handed_off" }, Some(&previous_state), Some(&next_state),
+                Some(&actor), Some(&reason), &serde_json::json!({
+                    "task_id": task_id, "from_bot": from_bot, "to_bot": bot_id,
+                    "attempts": attempts, "reason": reason, "salvaged": salvaged,
+                }), &now,
+            )?;
+            tx.commit().map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            Ok(SwarmTaskHandoffRow { swarm_id, task_id, from_bot, to_bot: bot_id, previous_state, state: next_state, attempts, reason, handed_off_at: now })
+        })).await.map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
     pub async fn list_bot_profile_revisions(
@@ -2250,6 +2520,189 @@ impl Store {
         .map_err(|e| PhoenixError::Storage(e.to_string()))?
     }
 
+    pub async fn list_swarm_plan_revisions(
+        &self,
+        swarm_id: &str,
+        limit: usize,
+    ) -> Result<Vec<SwarmPlanRevisionRow>> {
+        let swarm_id = swarm_id.to_owned();
+        let limit = max_limit(limit);
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || pool.with_conn(|connection| {
+            let exists: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM swarms WHERE id = ?1)", params![swarm_id], |row| row.get(0)).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            if !exists { return Err(PhoenixError::NotFound { entity: "swarm", id: swarm_id }); }
+            let mut stmt = connection.prepare("SELECT id, swarm_id, version, base_version, state, plan_json, rationale, proposer, reviewer, review_note, created_at, reviewed_at FROM swarm_plan_revisions WHERE swarm_id = ?1 ORDER BY version DESC LIMIT ?2").map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            let rows = stmt.query_map(params![swarm_id, limit], |row| Ok(SwarmPlanRevisionRow { id: row.get(0)?, swarm_id: row.get(1)?, version: row.get(2)?, base_version: row.get(3)?, state: row.get(4)?, plan_json: row.get(5)?, rationale: row.get(6)?, proposer: row.get(7)?, reviewer: row.get(8)?, review_note: row.get(9)?, created_at: row.get(10)?, reviewed_at: row.get(11)? })).map_err(|e| PhoenixError::Storage(e.to_string()))?.collect::<std::result::Result<Vec<_>, _>>().map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            Ok(rows)
+        })).await.map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    pub async fn propose_swarm_plan(
+        &self,
+        swarm_id: &str,
+        base_version: i64,
+        plan_json: &str,
+        rationale: &str,
+        proposer: &str,
+    ) -> Result<SwarmPlanRevisionRow> {
+        if base_version < 0
+            || plan_json.len() > 128 * 1024
+            || rationale.trim().is_empty()
+            || rationale.len() > 8 * 1024
+            || proposer.trim().is_empty()
+        {
+            return Err(PhoenixError::Invalid(
+                "invalid swarm plan proposal or its bounds".into(),
+            ));
+        }
+        serde_json::from_str::<serde_json::Value>(plan_json)
+            .map_err(|e| PhoenixError::Invalid(format!("plan_json must be valid JSON: {e}")))?;
+        let swarm_id = swarm_id.to_owned();
+        let plan_json = plan_json.to_owned();
+        let rationale = rationale.to_owned();
+        let proposer = proposer.to_owned();
+        let id = uuid::Uuid::now_v7().to_string();
+        let now = Utc::now().to_rfc3339();
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || pool.with_conn(|connection| {
+            let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            let state: Option<String> = tx.query_row("SELECT state FROM swarms WHERE id = ?1", params![swarm_id], |row| row.get(0)).optional().map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            let Some(state) = state else { return Err(PhoenixError::NotFound { entity: "swarm", id: swarm_id }); };
+            if state != "planning" { return Err(PhoenixError::Invalid("shared plan proposals are only accepted while a swarm is planning".into())); }
+            let current_approved: i64 = tx.query_row("SELECT COALESCE(MAX(version), 0) FROM swarm_plan_revisions WHERE swarm_id = ?1 AND state = 'approved'", params![swarm_id], |row| row.get(0)).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            if base_version != current_approved { return Err(PhoenixError::Invalid(format!("stale plan base version {base_version}; current approved version is {current_approved}"))); }
+            let version: i64 = tx.query_row("SELECT COALESCE(MAX(version), 0) + 1 FROM swarm_plan_revisions WHERE swarm_id = ?1", params![swarm_id], |row| row.get(0)).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            tx.execute("INSERT INTO swarm_plan_revisions(id, swarm_id, version, base_version, state, plan_json, rationale, proposer, created_at) VALUES (?1, ?2, ?3, ?4, 'pending', ?5, ?6, ?7, ?8)", params![id, swarm_id, version, base_version, plan_json, rationale, proposer, now]).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            append_workforce_event_in_conn(&tx, "swarm", &swarm_id, "swarm.plan_proposed", None, None, Some(&proposer), None, &serde_json::json!({"revision_id":id,"version":version,"base_version":base_version}), &now)?;
+            let row = tx.query_row("SELECT id, swarm_id, version, base_version, state, plan_json, rationale, proposer, reviewer, review_note, created_at, reviewed_at FROM swarm_plan_revisions WHERE id = ?1", params![id], |row| Ok(SwarmPlanRevisionRow { id: row.get(0)?, swarm_id: row.get(1)?, version: row.get(2)?, base_version: row.get(3)?, state: row.get(4)?, plan_json: row.get(5)?, rationale: row.get(6)?, proposer: row.get(7)?, reviewer: row.get(8)?, review_note: row.get(9)?, created_at: row.get(10)?, reviewed_at: row.get(11)? })).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            tx.commit().map_err(|e| PhoenixError::Storage(e.to_string()))?; Ok(row)
+        })).await.map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    pub async fn review_swarm_plan(
+        &self,
+        swarm_id: &str,
+        revision_id: &str,
+        approve: bool,
+        reviewer: &str,
+        note: Option<&str>,
+    ) -> Result<SwarmPlanRevisionRow> {
+        if reviewer.trim().is_empty() || note.is_some_and(|note| note.len() > 8 * 1024) {
+            return Err(PhoenixError::Invalid(
+                "invalid reviewer or review note".into(),
+            ));
+        }
+        let swarm_id = swarm_id.to_owned();
+        let revision_id = revision_id.to_owned();
+        let reviewer = reviewer.to_owned();
+        let note = note.map(str::to_owned);
+        let next = if approve { "approved" } else { "rejected" };
+        let now = Utc::now().to_rfc3339();
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || pool.with_conn(|connection| {
+            let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            let revision = tx.query_row("SELECT id, swarm_id, version, base_version, state, plan_json, rationale, proposer, reviewer, review_note, created_at, reviewed_at FROM swarm_plan_revisions WHERE id = ?1 AND swarm_id = ?2", params![revision_id, swarm_id], |row| Ok(SwarmPlanRevisionRow { id: row.get(0)?, swarm_id: row.get(1)?, version: row.get(2)?, base_version: row.get(3)?, state: row.get(4)?, plan_json: row.get(5)?, rationale: row.get(6)?, proposer: row.get(7)?, reviewer: row.get(8)?, review_note: row.get(9)?, created_at: row.get(10)?, reviewed_at: row.get(11)? })).optional().map_err(|e| PhoenixError::Storage(e.to_string()))?.ok_or_else(|| PhoenixError::NotFound { entity: "swarm plan revision", id: revision_id.clone() })?;
+            if revision.state != "pending" { return Err(PhoenixError::Invalid("only pending plan revisions can be reviewed".into())); }
+            if approve {
+                let state: String = tx.query_row("SELECT state FROM swarms WHERE id = ?1", params![swarm_id], |row| row.get(0)).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                if state != "planning" { return Err(PhoenixError::Invalid("a plan can only be approved while the swarm is planning".into())); }
+                let current: i64 = tx.query_row("SELECT COALESCE(MAX(version), 0) FROM swarm_plan_revisions WHERE swarm_id = ?1 AND state = 'approved'", params![swarm_id], |row| row.get(0)).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                if revision.base_version != current { return Err(PhoenixError::Invalid(format!("plan revision is stale; its base is {}, current approved version is {current}", revision.base_version))); }
+            }
+            tx.execute("UPDATE swarm_plan_revisions SET state = ?1, reviewer = ?2, review_note = ?3, reviewed_at = ?4 WHERE id = ?5 AND state = 'pending'", params![next, reviewer, note, now, revision_id]).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            append_workforce_event_in_conn(&tx, "swarm", &swarm_id, if approve { "swarm.plan_approved" } else { "swarm.plan_rejected" }, None, None, Some(&reviewer), note.as_deref(), &serde_json::json!({"revision_id":revision_id,"version":revision.version}), &now)?;
+            let row = tx.query_row("SELECT id, swarm_id, version, base_version, state, plan_json, rationale, proposer, reviewer, review_note, created_at, reviewed_at FROM swarm_plan_revisions WHERE id = ?1", params![revision_id], |row| Ok(SwarmPlanRevisionRow { id: row.get(0)?, swarm_id: row.get(1)?, version: row.get(2)?, base_version: row.get(3)?, state: row.get(4)?, plan_json: row.get(5)?, rationale: row.get(6)?, proposer: row.get(7)?, reviewer: row.get(8)?, review_note: row.get(9)?, created_at: row.get(10)?, reviewed_at: row.get(11)? })).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            tx.commit().map_err(|e| PhoenixError::Storage(e.to_string()))?; Ok(row)
+        })).await.map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// Atomically install a swarm plan as the goal task DAG and approve its revision.
+    pub async fn approve_swarm_plan_with_tasks(
+        &self,
+        swarm_id: &str,
+        revision_id: &str,
+        reviewer: &str,
+        note: Option<&str>,
+        goal_id: GoalId,
+        plan_json: String,
+        tasks: Vec<crate::TaskRow>,
+        dependencies: Vec<(TaskId, Vec<TaskId>)>,
+    ) -> Result<SwarmPlanRevisionRow> {
+        if reviewer.trim().is_empty() || note.is_some_and(|note| note.len() > 8 * 1024) {
+            return Err(PhoenixError::Invalid(
+                "invalid reviewer or review note".into(),
+            ));
+        }
+        let swarm_id = swarm_id.to_owned();
+        let revision_id = revision_id.to_owned();
+        let reviewer = reviewer.to_owned();
+        let note = note.map(str::to_owned);
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || pool.with_conn(|connection| {
+            let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            let revision = tx.query_row("SELECT id, swarm_id, version, base_version, state, plan_json, rationale, proposer, reviewer, review_note, created_at, reviewed_at FROM swarm_plan_revisions WHERE id = ?1 AND swarm_id = ?2", params![revision_id, swarm_id], |row| Ok(SwarmPlanRevisionRow { id: row.get(0)?, swarm_id: row.get(1)?, version: row.get(2)?, base_version: row.get(3)?, state: row.get(4)?, plan_json: row.get(5)?, rationale: row.get(6)?, proposer: row.get(7)?, reviewer: row.get(8)?, review_note: row.get(9)?, created_at: row.get(10)?, reviewed_at: row.get(11)? })).optional().map_err(|e| PhoenixError::Storage(e.to_string()))?.ok_or_else(|| PhoenixError::NotFound { entity: "swarm plan revision", id: revision_id.clone() })?;
+            if revision.state != "pending" || revision.plan_json.is_empty() { return Err(PhoenixError::Invalid("only pending plan revisions can be approved".into())); }
+            let stored_goal: String = tx.query_row("SELECT goal_id FROM swarms WHERE id = ?1 AND state = 'planning'", params![swarm_id], |row| row.get(0)).optional().map_err(|e| PhoenixError::Storage(e.to_string()))?.ok_or_else(|| PhoenixError::Invalid("plan can only be approved while its swarm is planning".into()))?;
+            if stored_goal != goal_id.to_string() { return Err(PhoenixError::Invalid("plan goal does not match the swarm goal".into())); }
+            let current: i64 = tx.query_row("SELECT COALESCE(MAX(version), 0) FROM swarm_plan_revisions WHERE swarm_id = ?1 AND state = 'approved'", params![swarm_id], |row| row.get(0)).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            if revision.base_version != current { return Err(PhoenixError::Invalid("plan revision is stale".into())); }
+            let goal_state: Option<String> = tx.query_row("SELECT state FROM goals WHERE id = ?1", params![goal_id.to_string()], |row| row.get(0)).optional().map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            if !matches!(goal_state.as_deref(), Some("draft" | "planning")) { return Err(PhoenixError::Invalid("a task plan can only be applied to a draft or planning goal".into())); }
+            if plan_json.len() > 64 * 1024 || tasks.is_empty() || tasks.len() > 64 { return Err(PhoenixError::Invalid("task plan exceeds its size or node limits".into())); }
+            let existing: i64 = tx.query_row("SELECT COUNT(*) FROM tasks WHERE goal_id = ?1", params![goal_id.to_string()], |row| row.get(0)).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            if existing != 0 {
+                if revision.base_version == 0 { return Err(PhoenixError::Invalid("initial plan approval found pre-existing tasks; refusing to replace them".into())); }
+                let old_plan: Option<String> = tx.query_row("SELECT plan FROM goals WHERE id = ?1", params![goal_id.to_string()], |row| row.get(0)).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let old_ids = old_plan.as_deref().and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok()).and_then(|plan| plan.get("task_ids").cloned()).and_then(|ids| serde_json::from_value::<std::collections::HashMap<String, String>>(ids).ok()).ok_or_else(|| PhoenixError::Invalid("existing tasks lack stable plan identities; safe reconciliation is unavailable".into()))?;
+                let old_id_set = old_ids.values().cloned().collect::<std::collections::HashSet<_>>();
+                let actual_ids = {
+                    let mut statement = tx.prepare("SELECT id FROM tasks WHERE goal_id = ?1").map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                    let rows = statement.query_map(params![goal_id.to_string()], |row| row.get::<_, String>(0)).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                    let ids = rows.collect::<std::result::Result<std::collections::HashSet<_>, _>>().map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                    ids
+                };
+                if old_id_set.len() != old_ids.len() || old_id_set != actual_ids { return Err(PhoenixError::Invalid("persisted plan identities do not match existing tasks".into())); }
+                let progressed: i64 = tx.query_row("SELECT COUNT(*) FROM tasks t WHERE t.goal_id = ?1 AND (t.state NOT IN ('pending','waiting_dependency') OR t.attempts != 0 OR t.assigned_bot IS NOT NULL OR t.cancel_requested != 0 OR t.started_at IS NOT NULL OR t.ended_at IS NOT NULL OR t.result IS NOT NULL OR t.error IS NOT NULL OR t.tokens_in != 0 OR t.tokens_out != 0 OR t.cost_micros != 0 OR t.lease_expires_at IS NOT NULL OR EXISTS (SELECT 1 FROM task_events e WHERE e.task_id = t.id) OR EXISTS (SELECT 1 FROM task_runs r WHERE r.task_id = t.id) OR EXISTS (SELECT 1 FROM task_comments c WHERE c.task_id = t.id) OR EXISTS (SELECT 1 FROM task_attachments a WHERE a.task_id = t.id) OR EXISTS (SELECT 1 FROM task_swarm_assignments s WHERE s.task_id = t.id))", params![goal_id.to_string()], |row| row.get(0)).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                if progressed != 0 { return Err(PhoenixError::Invalid("plan reconciliation is allowed only before tasks have been assigned, started, or recorded".into())); }
+                let malformed_edges: i64 = tx.query_row("SELECT COUNT(*) FROM task_deps d JOIN tasks t ON t.id = d.task_id WHERE t.goal_id = ?1 AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.id = d.depends_on AND p.goal_id = ?1)", params![goal_id.to_string()], |row| row.get(0)).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                if malformed_edges != 0 { return Err(PhoenixError::Invalid("existing task graph contains links outside the goal".into())); }
+                tx.execute("DELETE FROM tasks WHERE goal_id = ?1", params![goal_id.to_string()]).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            }
+            let ids = tasks.iter().map(|task| task.id.clone()).collect::<std::collections::HashSet<_>>();
+            if ids.len() != tasks.len() || tasks.iter().any(|task| task.goal_id != goal_id.to_string()) { return Err(PhoenixError::Invalid("task plan contains duplicate IDs or a task for another goal".into())); }
+            let declared_ids = serde_json::from_str::<serde_json::Value>(&plan_json).ok().and_then(|plan| plan.get("task_ids").cloned()).and_then(|ids| serde_json::from_value::<std::collections::HashMap<String, String>>(ids).ok()).ok_or_else(|| PhoenixError::Invalid("task plan is missing its stable task identity map".into()))?;
+            if declared_ids.values().cloned().collect::<std::collections::HashSet<_>>() != ids || declared_ids.len() != tasks.len() { return Err(PhoenixError::Invalid("task plan identity map does not match its task rows".into())); }
+            let id_map = tasks.iter().map(|task| TaskId::from_str(&task.id).map(|id| (id, task.id.clone())).map_err(|_| PhoenixError::Invalid("task plan contains an invalid task ID".into()))).collect::<Result<std::collections::HashMap<_, _>>>()?;
+            let graph = dependencies.into_iter().collect::<std::collections::HashMap<_, _>>();
+            if graph.len() > 64 || graph.values().map(Vec::len).sum::<usize>() > 512 { return Err(PhoenixError::Invalid("task plan exceeds the dependency limit".into())); }
+            for (task, parents) in &graph {
+                if !id_map.contains_key(task) || parents.iter().any(|parent| !id_map.contains_key(parent) || parent == task) { return Err(PhoenixError::Invalid("task dependency references a task outside this plan".into())); }
+                if parents.iter().collect::<std::collections::HashSet<_>>().len() != parents.len() { return Err(PhoenixError::Invalid("task plan contains duplicate dependencies".into())); }
+            }
+            fn visit(node: TaskId, graph: &std::collections::HashMap<TaskId, Vec<TaskId>>, visiting: &mut std::collections::HashSet<TaskId>, visited: &mut std::collections::HashSet<TaskId>) -> bool {
+                if visited.contains(&node) { return true; }
+                if !visiting.insert(node) { return false; }
+                if graph.get(&node).is_some_and(|parents| parents.iter().any(|parent| !visit(*parent, graph, visiting, visited))) { return false; }
+                visiting.remove(&node); visited.insert(node); true
+            }
+            let mut visiting = std::collections::HashSet::new(); let mut visited = std::collections::HashSet::new();
+            if graph.keys().copied().any(|node| !visit(node, &graph, &mut visiting, &mut visited)) { return Err(PhoenixError::Invalid("task dependency graph contains a cycle".into())); }
+            for task in &tasks {
+                tx.execute("INSERT INTO tasks (id, goal_id, parent_id, title, description, role, state, priority, acceptance, max_attempts, model, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7, ?8, ?9, ?10, ?11)", params![task.id, task.goal_id, task.parent_id, task.title, task.description, task.role, task.priority, task.acceptance, task.max_attempts, task.model, task.created_at]).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            }
+            for (task, parents) in &graph { for parent in parents { tx.execute("INSERT INTO task_deps (task_id, depends_on) VALUES (?1, ?2)", params![id_map[task], id_map[parent]]).map_err(|e| PhoenixError::Storage(e.to_string()))?; } }
+            tx.execute("UPDATE tasks SET state = CASE WHEN EXISTS (SELECT 1 FROM task_deps d JOIN tasks dependency ON dependency.id = d.depends_on WHERE d.task_id = tasks.id AND dependency.state NOT IN ('completed', 'skipped')) THEN 'waiting_dependency' ELSE 'pending' END WHERE goal_id = ?1", params![goal_id.to_string()]).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            tx.execute("UPDATE goals SET plan = ?1, updated_at = datetime('now') WHERE id = ?2", params![plan_json, goal_id.to_string()]).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            let now = Utc::now().to_rfc3339();
+            tx.execute("UPDATE swarm_plan_revisions SET state = 'approved', reviewer = ?1, review_note = ?2, reviewed_at = ?3 WHERE id = ?4 AND state = 'pending'", params![reviewer, note, now, revision_id]).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            append_workforce_event_in_conn(&tx, "swarm", &swarm_id, "swarm.plan_approved", None, None, Some(&reviewer), note.as_deref(), &serde_json::json!({"revision_id":revision_id,"version":revision.version}), &now)?;
+            let approved = tx.query_row("SELECT id, swarm_id, version, base_version, state, plan_json, rationale, proposer, reviewer, review_note, created_at, reviewed_at FROM swarm_plan_revisions WHERE id = ?1", params![revision_id], |row| Ok(SwarmPlanRevisionRow { id: row.get(0)?, swarm_id: row.get(1)?, version: row.get(2)?, base_version: row.get(3)?, state: row.get(4)?, plan_json: row.get(5)?, rationale: row.get(6)?, proposer: row.get(7)?, reviewer: row.get(8)?, review_note: row.get(9)?, created_at: row.get(10)?, reviewed_at: row.get(11)? })).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            tx.commit().map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            Ok(approved)
+        })).await.map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
     pub async fn list_swarm_members(&self, swarm_id: &str) -> Result<Vec<SwarmMemberRow>> {
         let swarm_id = swarm_id.to_string();
         let pool = self.pool.clone();
@@ -3598,26 +4051,24 @@ mod tests {
         );
 
         // Unknown roles are refused.
-        assert!(
-            store
-                .create_bot(
-                    "x",
-                    None,
-                    "wizard",
-                    None,
-                    None,
-                    None,
-                    &[],
-                    &[],
-                    &[],
-                    None,
-                    1,
-                    None,
-                    "operator",
-                )
-                .await
-                .is_err()
-        );
+        assert!(store
+            .create_bot(
+                "x",
+                None,
+                "wizard",
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                None,
+                "operator",
+            )
+            .await
+            .is_err());
 
         let patched = store
             .patch_bot(
@@ -3659,12 +4110,10 @@ mod tests {
             .unwrap();
         assert_eq!(archived.state, "archived");
         assert!(archived.archived_at.is_some());
-        assert!(
-            store
-                .transition_bot_state(&bot.id, BotState::Active, "operator", None)
-                .await
-                .is_err()
-        );
+        assert!(store
+            .transition_bot_state(&bot.id, BotState::Active, "operator", None)
+            .await
+            .is_err());
 
         // The audit trail is ordered and complete.
         let events = store.bot_events(&bot.id, 50).await.unwrap();
@@ -3695,13 +4144,11 @@ mod tests {
             .unwrap();
         assert!(switch.active);
         assert!(store.kill_switch_active().await.unwrap());
-        assert!(
-            store
-                .claim_next_task("worker-1", 4, 60)
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(store
+            .claim_next_task("worker-1", 4, 60)
+            .await
+            .unwrap()
+            .is_none());
 
         store
             .set_kill_switch(false, None, "operator")
@@ -3836,59 +4283,47 @@ mod tests {
             .transition_swarm_state(&swarm.id, SwarmState::Paused, "operator", Some("hold"))
             .await
             .unwrap();
-        assert!(
-            store
-                .claim_next_task("worker-2", 8, 60)
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(store
+            .claim_next_task("worker-2", 8, 60)
+            .await
+            .unwrap()
+            .is_none());
 
         store
             .transition_swarm_state(&swarm.id, SwarmState::Running, "operator", None)
             .await
             .unwrap();
-        assert!(
-            store
-                .claim_next_task("worker-2", 8, 60)
-                .await
-                .unwrap()
-                .is_some()
-        );
+        assert!(store
+            .claim_next_task("worker-2", 8, 60)
+            .await
+            .unwrap()
+            .is_some());
 
         // Pausing the bot blocks its remaining assignments without touching the swarm.
         store.pause_bot(&bot.id, "drill", "operator").await.unwrap();
-        assert!(
-            store
-                .claim_next_task("worker-3", 8, 60)
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(store
+            .claim_next_task("worker-3", 8, 60)
+            .await
+            .unwrap()
+            .is_none());
         store.resume_bot(&bot.id, "operator").await.unwrap();
-        assert!(
-            store
-                .claim_next_task("worker-3", 8, 60)
-                .await
-                .unwrap()
-                .is_some()
-        );
-        assert!(
-            store
-                .claim_next_task("worker-4", 8, 60)
-                .await
-                .unwrap()
-                .is_some()
-        );
+        assert!(store
+            .claim_next_task("worker-3", 8, 60)
+            .await
+            .unwrap()
+            .is_some());
+        assert!(store
+            .claim_next_task("worker-4", 8, 60)
+            .await
+            .unwrap()
+            .is_some());
 
         // Members cannot be added after start.
         let late = create_bot(&store, "late", "general").await;
-        assert!(
-            store
-                .add_swarm_member(&swarm.id, &late.id, None, "operator")
-                .await
-                .is_err()
-        );
+        assert!(store
+            .add_swarm_member(&swarm.id, &late.id, None, "operator")
+            .await
+            .is_err());
     }
 
     #[tokio::test]
@@ -3909,21 +4344,17 @@ mod tests {
             .await
             .unwrap();
         store.start_swarm(&swarm.id, "operator").await.unwrap();
-        assert!(
-            store
-                .claim_next_task("worker-1", 8, 60)
-                .await
-                .unwrap()
-                .is_some()
-        );
+        assert!(store
+            .claim_next_task("worker-1", 8, 60)
+            .await
+            .unwrap()
+            .is_some());
         // The running claim saturates the swarm's concurrency of one.
-        assert!(
-            store
-                .claim_next_task("worker-2", 8, 60)
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(store
+            .claim_next_task("worker-2", 8, 60)
+            .await
+            .unwrap()
+            .is_none());
         let blockers = store
             .task_dispatch_blockers(
                 store
@@ -3967,13 +4398,11 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert!(
-            store
-                .claim_next_task("worker-2", 8, 60)
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(store
+            .claim_next_task("worker-2", 8, 60)
+            .await
+            .unwrap()
+            .is_none());
         store
             .fail_task_claim(
                 first.task.id.parse().unwrap(),
@@ -4175,13 +4604,11 @@ mod tests {
         assert_eq!(result["summary"]["by_state"]["completed"], 2);
         assert_eq!(result["summary"]["tasks_with_result"], 2);
         assert_eq!(result["tasks"].as_array().unwrap().len(), 2);
-        assert!(
-            result["tasks"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|task| task["result"] == "done")
-        );
+        assert!(result["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|task| task["result"] == "done"));
     }
 
     #[tokio::test]
@@ -4311,21 +4738,17 @@ mod tests {
         let inbox = store.bot_inbox(&bob.id, true, 50).await.unwrap();
         assert_eq!(inbox.len(), 1);
         assert_eq!(store.bot_inbox_unread_count(&bob.id).await.unwrap(), 1);
-        assert!(
-            store
-                .bot_inbox(&alice.id, true, 50)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(store
+            .bot_inbox(&alice.id, true, 50)
+            .await
+            .unwrap()
+            .is_empty());
 
         // Only the recipient may read or acknowledge.
-        assert!(
-            store
-                .mark_agent_message_read(&dm.id, &carol.id)
-                .await
-                .is_err()
-        );
+        assert!(store
+            .mark_agent_message_read(&dm.id, &carol.id)
+            .await
+            .is_err());
         let read = store
             .mark_agent_message_read(&dm.id, &bob.id)
             .await
@@ -4337,84 +4760,72 @@ mod tests {
         assert!(acked.acked_at.is_some());
 
         // Validation: unknown kinds, empty and oversized bodies, missing target/swarm.
-        assert!(
-            store
-                .send_agent_message(
-                    None,
-                    None,
-                    &alice.id,
-                    Some(&bob.id),
-                    Some("gossip"),
-                    "hi",
-                    None,
-                    None
-                )
-                .await
-                .is_err()
-        );
-        assert!(
-            store
-                .send_agent_message(
-                    None,
-                    None,
-                    &alice.id,
-                    Some(&bob.id),
-                    None,
-                    "   ",
-                    None,
-                    None
-                )
-                .await
-                .is_err()
-        );
-        assert!(
-            store
-                .send_agent_message(
-                    None,
-                    None,
-                    &alice.id,
-                    Some(&bob.id),
-                    None,
-                    &"x".repeat(MAX_MESSAGE_CHARS + 1),
-                    None,
-                    None,
-                )
-                .await
-                .is_err()
-        );
-        assert!(
-            store
-                .send_agent_message(None, None, &alice.id, None, None, "hi", None, None)
-                .await
-                .is_err()
-        );
-        assert!(
-            store
-                .send_agent_message(
-                    None,
-                    Some("status"),
-                    &alice.id,
-                    None,
-                    None,
-                    "hi",
-                    None,
-                    None,
-                )
-                .await
-                .is_err()
-        );
+        assert!(store
+            .send_agent_message(
+                None,
+                None,
+                &alice.id,
+                Some(&bob.id),
+                Some("gossip"),
+                "hi",
+                None,
+                None
+            )
+            .await
+            .is_err());
+        assert!(store
+            .send_agent_message(
+                None,
+                None,
+                &alice.id,
+                Some(&bob.id),
+                None,
+                "   ",
+                None,
+                None
+            )
+            .await
+            .is_err());
+        assert!(store
+            .send_agent_message(
+                None,
+                None,
+                &alice.id,
+                Some(&bob.id),
+                None,
+                &"x".repeat(MAX_MESSAGE_CHARS + 1),
+                None,
+                None,
+            )
+            .await
+            .is_err());
+        assert!(store
+            .send_agent_message(None, None, &alice.id, None, None, "hi", None, None)
+            .await
+            .is_err());
+        assert!(store
+            .send_agent_message(
+                None,
+                Some("status"),
+                &alice.id,
+                None,
+                None,
+                "hi",
+                None,
+                None,
+            )
+            .await
+            .is_err());
 
         // Suspended recipients are refused.
         store
             .transition_bot_state(&bob.id, BotState::Suspended, "operator", Some("leave"))
             .await
             .unwrap();
-        assert!(
-            store
-                .send_agent_message(None, None, &alice.id, Some(&bob.id), None, "hi", None, None)
-                .await
-                .is_err()
-        );
+        assert!(store
+            .send_agent_message(None, None, &alice.id, Some(&bob.id), None, "hi", None, None)
+            .await
+            .is_err());
         store
             .transition_bot_state(&bob.id, BotState::Active, "operator", None)
             .await
@@ -4454,21 +4865,19 @@ mod tests {
         assert!(!alice_inbox.iter().any(|message| message.id == post.id));
         assert!(store.ack_agent_message(&post.id, &bob.id).await.is_ok());
         assert!(store.ack_agent_message(&post.id, &carol.id).await.is_err());
-        assert!(
-            store
-                .send_agent_message(
-                    Some(&swarm.id),
-                    None,
-                    &carol.id,
-                    None,
-                    None,
-                    "not a member",
-                    None,
-                    None,
-                )
-                .await
-                .is_err()
-        );
+        assert!(store
+            .send_agent_message(
+                Some(&swarm.id),
+                None,
+                &carol.id,
+                None,
+                None,
+                "not a member",
+                None,
+                None,
+            )
+            .await
+            .is_err());
 
         let feed = store
             .list_agent_messages(Some(&swarm.id), None, 50)

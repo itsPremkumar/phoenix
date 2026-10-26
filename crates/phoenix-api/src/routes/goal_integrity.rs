@@ -34,10 +34,7 @@ fn error_response(message: String) -> Response {
 }
 
 /// Audit a goal's task plan for drift and over-engineering.
-async fn audit(
-    State(state): State<AppState>,
-    Json(request): Json<AuditRequest>,
-) -> Response {
+async fn audit(State(state): State<AppState>, Json(request): Json<AuditRequest>) -> Response {
     let goal_id: Result<phoenix_core::GoalId, _> = request.goal_id.parse();
     let Ok(goal_id) = goal_id else {
         return (
@@ -65,9 +62,17 @@ async fn audit(
     let objective_words: std::collections::HashSet<String> = goal
         .title
         .split_whitespace()
-        .chain(goal.description.as_deref().unwrap_or_default().split_whitespace())
+        .chain(
+            goal.description
+                .as_deref()
+                .unwrap_or_default()
+                .split_whitespace(),
+        )
         .filter(|word| word.len() > 3)
-        .map(|word| word.trim_matches(|ch: char| !ch.is_alphanumeric()).to_lowercase())
+        .map(|word| {
+            word.trim_matches(|ch: char| !ch.is_alphanumeric())
+                .to_lowercase()
+        })
         .collect();
 
     let mut findings: Vec<Value> = Vec::new();
@@ -77,7 +82,10 @@ async fn audit(
             .title
             .split_whitespace()
             .filter(|word| word.len() > 3)
-            .map(|word| word.trim_matches(|ch: char| !ch.is_alphanumeric()).to_lowercase())
+            .map(|word| {
+                word.trim_matches(|ch: char| !ch.is_alphanumeric())
+                    .to_lowercase()
+            })
             .collect();
         let overlap = title_words
             .iter()

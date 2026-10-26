@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, RunId, ThreadId};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{params, OptionalExtension, Row};
 use std::str::FromStr;
 use std::sync::Arc;
 

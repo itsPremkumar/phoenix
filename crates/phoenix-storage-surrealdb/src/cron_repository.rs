@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use surrealdb::types::{RecordId, SurrealValue};
 
-use crate::{SurrealEngine, engine::value};
+use crate::{engine::value, SurrealEngine};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct CronJobRecord {

@@ -483,18 +483,20 @@ async fn shell_exec(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         registry,
         arguments,
+        invocation,
         ..
     } = request;
-    registry.execute_shell(arguments).await
+    registry.execute_shell(arguments, invocation).await
 }
 
 async fn exec_command(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         registry,
         arguments,
+        invocation,
         ..
     } = request;
-    registry.execute_exec_command(arguments).await
+    registry.execute_exec_command(arguments, invocation).await
 }
 
 async fn write_stdin(request: HandlerRequest<'_>) -> ToolOutput {

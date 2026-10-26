@@ -6,7 +6,7 @@
 
 use anyhow::{bail, Result};
 use phoenix_config::{Config, DatabaseEngine};
-use phoenix_storage::{EstopRepository, estop::SCOPE_GLOBAL};
+use phoenix_storage::{estop::SCOPE_GLOBAL, EstopRepository};
 use std::sync::Arc;
 
 async fn repository(config: &Config) -> Result<Arc<dyn EstopRepository>> {
@@ -19,7 +19,8 @@ async fn repository(config: &Config) -> Result<Arc<dyn EstopRepository>> {
             let surreal =
                 phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
                     .map_err(anyhow::Error::msg)?;
-            let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+            let repositories =
+                phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
             Ok(repositories.estops)
         }
     }
@@ -84,7 +85,10 @@ pub async fn raise(reason: &str, scope: &str) -> Result<()> {
         );
     }
     let config = Config::load().unwrap_or_default();
-    let estop = repository(&config).await?.raise_estop(scope, reason, &operator()).await?;
+    let estop = repository(&config)
+        .await?
+        .raise_estop(scope, reason, &operator())
+        .await?;
     if estop.scope == SCOPE_GLOBAL {
         println!("the emergency stop is holding: {}", estop.reason);
     } else {

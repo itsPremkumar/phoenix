@@ -6,7 +6,7 @@ use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::{ManagedSubagentRepository, ManagedSubagentRow};
 use surrealdb::types::{RecordId, RecordIdKey, SurrealValue};
 
-use crate::{SurrealCoreStore, engine::value};
+use crate::{engine::value, SurrealCoreStore};
 
 #[derive(Debug, Clone, SurrealValue)]
 struct ManagedRecord {
@@ -32,14 +32,39 @@ pub struct SurrealManagedSubagentRepository {
 }
 
 impl SurrealManagedSubagentRepository {
-    pub fn new(core: SurrealCoreStore, owner_id: impl Into<String>) -> Self { Self { core, owner_id: owner_id.into() } }
-    fn id(key: &str) -> RecordId { RecordId::new("managed_subagent", RecordIdKey::String(key.to_owned())) }
-    fn key(&self, name: &str) -> String { format!("{}:{name}", self.owner_id) }
-    fn error(error: impl std::fmt::Display) -> PhoenixError { PhoenixError::Storage(error.to_string()) }
-    fn row(record: ManagedRecord) -> ManagedSubagentRow {
-        ManagedSubagentRow { id: record.id, name: record.name, role: record.role, bot_name: record.bot_name, parent_run_id: record.parent_run_id, state: record.state, checkpoint: record.checkpoint, result: record.result, last_heartbeat_at: record.last_heartbeat_at, created_at: record.created_at, updated_at: record.updated_at }
+    pub fn new(core: SurrealCoreStore, owner_id: impl Into<String>) -> Self {
+        Self {
+            core,
+            owner_id: owner_id.into(),
+        }
     }
-    fn now() -> String { Utc::now().to_rfc3339() }
+    fn id(key: &str) -> RecordId {
+        RecordId::new("managed_subagent", RecordIdKey::String(key.to_owned()))
+    }
+    fn key(&self, name: &str) -> String {
+        format!("{}:{name}", self.owner_id)
+    }
+    fn error(error: impl std::fmt::Display) -> PhoenixError {
+        PhoenixError::Storage(error.to_string())
+    }
+    fn row(record: ManagedRecord) -> ManagedSubagentRow {
+        ManagedSubagentRow {
+            id: record.id,
+            name: record.name,
+            role: record.role,
+            bot_name: record.bot_name,
+            parent_run_id: record.parent_run_id,
+            state: record.state,
+            checkpoint: record.checkpoint,
+            result: record.result,
+            last_heartbeat_at: record.last_heartbeat_at,
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+        }
+    }
+    fn now() -> String {
+        Utc::now().to_rfc3339()
+    }
 }
 
 #[async_trait]
@@ -53,11 +78,30 @@ impl ManagedSubagentRepository for SurrealManagedSubagentRepository {
         ).await.map_err(Self::error)
     }
     async fn get(&self, name: &str) -> Result<Option<ManagedSubagentRow>> {
-        let rows: Vec<ManagedRecord> = self.core.engine().query_with("SELECT * FROM managed_subagent WHERE owner_id = $owner AND name = $name LIMIT 1;", vec![("owner", value(self.owner_id.clone())), ("name", value(name.to_owned()))]).await.map_err(Self::error)?;
+        let rows: Vec<ManagedRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM managed_subagent WHERE owner_id = $owner AND name = $name LIMIT 1;",
+                vec![
+                    ("owner", value(self.owner_id.clone())),
+                    ("name", value(name.to_owned())),
+                ],
+            )
+            .await
+            .map_err(Self::error)?;
         Ok(rows.into_iter().next().map(Self::row))
     }
     async fn list(&self) -> Result<Vec<ManagedSubagentRow>> {
-        let rows: Vec<ManagedRecord> = self.core.engine().query_with("SELECT * FROM managed_subagent WHERE owner_id = $owner ORDER BY name ASC;", vec![("owner", value(self.owner_id.clone()))]).await.map_err(Self::error)?;
+        let rows: Vec<ManagedRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM managed_subagent WHERE owner_id = $owner ORDER BY name ASC;",
+                vec![("owner", value(self.owner_id.clone()))],
+            )
+            .await
+            .map_err(Self::error)?;
         Ok(rows.into_iter().map(Self::row).collect())
     }
     async fn set_state(&self, name: &str, state: &str) -> Result<bool> {

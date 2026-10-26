@@ -50,7 +50,7 @@ use phoenix_apply_patch::{AppliedChange, AppliedPatch, PatchFs};
 use phoenix_core::{ProcessSandboxMode, RiskLevel, ToolDecision, ToolOutput, ToolSpec};
 use phoenix_plugins::{PhoenixPlugin, PhoenixTool, PluginContext, PluginManifest};
 use phoenix_security::{CopyLimits, PathJail, PermissionPolicy, PolicyAction, Rule};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -697,8 +697,7 @@ pub struct ToolRegistry {
     /// The configured MCP servers.
     mcp_servers: Vec<phoenix_mcp::McpServerConfig>,
     /// The parsed cost policy per metered MCP server.
-    mcp_policies:
-        std::collections::HashMap<String, std::sync::Arc<phoenix_mcp::costs::CostPolicy>>,
+    mcp_policies: std::collections::HashMap<String, std::sync::Arc<phoenix_mcp::costs::CostPolicy>>,
     /// The per-(server, session) spend tally shared by every clone of this registry.
     mcp_costs: std::sync::Arc<phoenix_mcp::costs::SpendLedger>,
     /// The chat the spend tally keys on. Updated at run start so every call in a
@@ -715,6 +714,12 @@ pub struct ToolRegistry {
     /// The store used by the `session_search` tool, and the store that records the artifact
     /// lineage of every write.
     store: Option<std::sync::Arc<phoenix_storage::Store>>,
+    /// SurrealDB-backed artifact lineage. Artifact writes never fall back to SQLite.
+    artifact_repository: Option<std::sync::Arc<dyn phoenix_storage::ArtifactRepository>>,
+    /// SurrealDB-backed write reservations for pre-mutation conflict detection.
+    file_intent_repository: Option<std::sync::Arc<dyn phoenix_storage::FileIntentRepository>>,
+    /// Active shell sessions retain their directory reservation until the process exits.
+    shell_write_intents: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<u32, String>>>,
     /// Backend-neutral transcript search used by the agent `session_search` tool.
     session_search_repository: Option<std::sync::Arc<dyn phoenix_storage::SessionSearchRepository>>,
     cross_session_repository: Option<std::sync::Arc<dyn phoenix_storage::CrossSessionRepository>>,
@@ -824,6 +829,24 @@ impl ToolRegistry {
         self
     }
 
+    /// Use the selected database for artifact lineage instead of the compatibility store.
+    pub fn with_artifact_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::ArtifactRepository>,
+    ) -> Self {
+        self.artifact_repository = Some(repository);
+        self
+    }
+
+    /// Use SurrealDB to reserve file paths before mutating the workspace.
+    pub fn with_file_intent_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::FileIntentRepository>,
+    ) -> Self {
+        self.file_intent_repository = Some(repository);
+        self
+    }
+
     /// Return a clone of this registry whose transcript search is restricted to one owner.
     pub fn scoped_session_search_to(&self, owner_id: &str) -> Self {
         let mut scoped = self.clone();
@@ -911,14 +934,15 @@ impl ToolRegistry {
             mcp_servers: config.mcp_servers.clone(),
             mcp_policies: mcp_cost_policies(&config.mcp_servers),
             mcp_costs: std::sync::Arc::new(phoenix_mcp::costs::SpendLedger::new()),
-            mcp_session: std::sync::Arc::new(std::sync::RwLock::new(
-                "default".to_string(),
-            )),
+            mcp_session: std::sync::Arc::new(std::sync::RwLock::new("default".to_string())),
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
             claims: config.claims.clone(),
             gate: config.gate.clone(),
             store: config.store.clone(),
+            artifact_repository: None,
+            file_intent_repository: None,
+            shell_write_intents: std::sync::Arc::default(),
             session_search_repository: config.store.as_ref().map(|store| {
                 Arc::new((**store).clone()) as Arc<dyn phoenix_storage::SessionSearchRepository>
             }),
@@ -1376,14 +1400,15 @@ impl ToolRegistry {
             mcp_servers: config.mcp_servers.clone(),
             mcp_policies: mcp_cost_policies(&config.mcp_servers),
             mcp_costs: std::sync::Arc::new(phoenix_mcp::costs::SpendLedger::new()),
-            mcp_session: std::sync::Arc::new(std::sync::RwLock::new(
-                "default".to_string(),
-            )),
+            mcp_session: std::sync::Arc::new(std::sync::RwLock::new("default".to_string())),
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
             claims: config.claims.clone(),
             gate: config.gate.clone(),
             store: config.store.clone(),
+            artifact_repository: None,
+            file_intent_repository: None,
+            shell_write_intents: std::sync::Arc::default(),
             session_search_repository: config.store.as_ref().map(|store| {
                 Arc::new((**store).clone()) as Arc<dyn phoenix_storage::SessionSearchRepository>
             }),
@@ -1495,11 +1520,7 @@ impl ToolRegistry {
     /// What one session has booked against one server's spend limit, with the
     /// policy's limit and unit. `None` when the server is not metered. Beyond
     /// the upstream parity surface: the tally is observable, not just enforced.
-    pub fn mcp_spend(
-        &self,
-        server: &str,
-        session: &str,
-    ) -> Option<(f64, f64, String)> {
+    pub fn mcp_spend(&self, server: &str, session: &str) -> Option<(f64, f64, String)> {
         let policy = self.mcp_policies.get(server)?;
         Some((
             self.mcp_costs.spent(server, session),
@@ -1521,6 +1542,51 @@ impl ToolRegistry {
 
     /// Call an MCP tool through its server.
     pub async fn call_mcp_tool(&self, name: &str, arguments: &Value) -> Result<String, String> {
+        self.call_mcp_tool_with_context(name, arguments, InvocationContext::default())
+            .await
+    }
+
+    async fn call_mcp_tool_with_context(
+        &self,
+        name: &str,
+        arguments: &Value,
+        context: InvocationContext,
+    ) -> Result<String, String> {
+        let Some(repository) = self.file_intent_repository.as_ref() else {
+            return Err("external MCP calls require the SurrealDB file-intent repository".into());
+        };
+        let intent_id = repository
+            .begin_file_write(context.thread_id, context.run_id, "**", "external", name)
+            .await
+            .map_err(|error| error.public_message())?;
+        let result = self.call_mcp_tool_untracked(name, arguments).await;
+        if result.is_err() {
+            // A remote error does not prove that no side effect occurred. Keep the
+            // reservation active so local writes remain blocked until lease expiry.
+            return result;
+        }
+        let closed = repository
+            .finish_file_write(&intent_id, true)
+            .await
+            .map_err(|error| {
+                format!(
+                    "external MCP call returned but its SurrealDB intent could not be closed: {}",
+                    error.public_message()
+                )
+            })?;
+        if !closed {
+            return Err(
+                "external MCP call returned but its SurrealDB intent was no longer active".into(),
+            );
+        }
+        result
+    }
+
+    async fn call_mcp_tool_untracked(
+        &self,
+        name: &str,
+        arguments: &Value,
+    ) -> Result<String, String> {
         let mut parts = name.splitn(3, '.');
         let prefix = parts.next().unwrap_or_default();
         let server = parts.next().unwrap_or_default();
@@ -2341,15 +2407,18 @@ impl ToolRegistry {
             "code_index" => self.execute_code_index(arguments).await,
             "capability" => self.execute_capability(arguments).await,
             "mixture" => self.execute_mixture(arguments).await,
-            "shell_exec" => self.execute_shell(arguments).await,
-            "exec_command" => self.execute_exec_command(arguments).await,
+            "shell_exec" => self.execute_shell(arguments, context).await,
+            "exec_command" => self.execute_exec_command(arguments, context).await,
             "write_stdin" => self.execute_write_stdin(arguments).await,
             "request_permissions" => execute_request_permissions(arguments),
             other if other.contains('.') && self.is_external_tool(other) => {
-                self.execute_external_tool(other, arguments).await
+                self.execute_external_tool(other, arguments, context).await
             }
             other if other.starts_with("mcp.") => {
-                match self.call_mcp_tool(other, arguments).await {
+                match self
+                    .call_mcp_tool_with_context(other, arguments, context)
+                    .await
+                {
                     Ok(text) => ToolOutput::ok(text),
                     Err(error) => ToolOutput::error(error),
                 }
@@ -4076,13 +4145,44 @@ impl ToolRegistry {
     ///
     /// The call goes to the plugin's process. A plugin that is not running, or that does not
     /// have the tool, is an error the model can read and act on.
-    async fn execute_external_tool(&self, name: &str, arguments: &Value) -> ToolOutput {
+    async fn execute_external_tool(
+        &self,
+        name: &str,
+        arguments: &Value,
+        context: InvocationContext,
+    ) -> ToolOutput {
         let Some(host) = &self.external_plugins else {
             return ToolOutput::error("no external plugins are running");
         };
-        match host.call(name, arguments) {
+        let Some(repository) = self.file_intent_repository.as_ref() else {
+            return ToolOutput::error(
+                "external plugin calls require the SurrealDB file-intent repository",
+            );
+        };
+        let intent_id = match repository
+            .begin_file_write(context.thread_id, context.run_id, "**", "external", name)
+            .await
+        {
+            Ok(intent_id) => intent_id,
+            Err(error) => return ToolOutput::error(error.public_message()),
+        };
+        let output = match host.call(name, arguments) {
             Ok(output) => output,
             Err(error) => ToolOutput::error(error.to_string()),
+        };
+        if output.is_error {
+            // Keep ambiguous external outcomes reserved until the bounded lease expires.
+            return output;
+        }
+        match repository.finish_file_write(&intent_id, true).await {
+            Ok(true) => output,
+            Ok(false) => ToolOutput::error(
+                "external plugin call returned but its SurrealDB intent was no longer active",
+            ),
+            Err(error) => ToolOutput::error(format!(
+                "external plugin call returned but its SurrealDB intent could not be closed: {}",
+                error.public_message()
+            )),
         }
     }
 
@@ -4814,6 +4914,13 @@ impl ToolRegistry {
         let content = content.to_string();
         let content_len = content.len();
         let content_bytes = content.clone().into_bytes();
+        let intent_id = match self
+            .begin_file_write_intent(context, &relative, "write", "fs_write")
+            .await
+        {
+            Ok(intent_id) => intent_id,
+            Err(error) => return ToolOutput::error(format!("file write blocked: {error}")),
+        };
         match tokio::task::spawn_blocking(move || jail.write_file(path, content.as_bytes())).await {
             Ok(Ok(created)) => {
                 self.record_lineage(
@@ -4824,6 +4931,8 @@ impl ToolRegistry {
                     Some("fs_write"),
                 )
                 .await;
+                self.finish_file_write_intent(intent_id.as_deref(), true)
+                    .await;
                 ToolOutput::ok(format!(
                     "{} {relative} ({} bytes)",
                     if created { "created" } else { "replaced" },
@@ -4835,8 +4944,16 @@ impl ToolRegistry {
                     "created": created,
                 }))
             }
-            Ok(Err(error)) => ToolOutput::error(format!("could not write file: {error}")),
-            Err(error) => ToolOutput::error(format!("filesystem worker failed: {error}")),
+            Ok(Err(error)) => {
+                self.finish_file_write_intent(intent_id.as_deref(), false)
+                    .await;
+                ToolOutput::error(format!("could not write file: {error}"))
+            }
+            Err(error) => {
+                self.finish_file_write_intent(intent_id.as_deref(), false)
+                    .await;
+                ToolOutput::error(format!("filesystem worker failed: {error}"))
+            }
         }
     }
 
@@ -4930,7 +5047,7 @@ impl ToolRegistry {
 
     /// Record one write in the artifact lineage.
     ///
-    /// A lineage that cannot be written is reported in the tool output but never fails the
+    /// A lineage that cannot be written is logged but never fails the
     /// write itself: the file is already on disk, and refusing to say so would be a lie.
     async fn record_lineage(
         &self,
@@ -4940,14 +5057,74 @@ impl ToolRegistry {
         content: &[u8],
         tool: Option<&str>,
     ) {
-        let Some(store) = &self.store else {
+        let Some(repository) = &self.artifact_repository else {
+            tracing::warn!(
+                path,
+                "artifact lineage is unavailable because the SurrealDB repository is not configured"
+            );
             return;
         };
-        if let Err(error) = store
+        let recorded = repository
             .record_artifact_lineage(context.thread_id, context.run_id, path, kind, content, tool)
-            .await
-        {
+            .await;
+        if let Err(error) = recorded {
             tracing::warn!(%error, path, "the artifact lineage could not be recorded");
+        }
+    }
+
+    async fn record_patch_lineage(
+        &self,
+        context: InvocationContext,
+        changes: &[phoenix_apply_patch::AppliedChange],
+    ) {
+        for change in changes {
+            let (path, kind, content) = match change {
+                phoenix_apply_patch::AppliedChange::Add { path, content, .. } => {
+                    (path.as_str(), "file", content.as_str())
+                }
+                phoenix_apply_patch::AppliedChange::Delete { path, .. } => {
+                    (path.as_str(), "deleted_file", "")
+                }
+                phoenix_apply_patch::AppliedChange::Update {
+                    path, new_content, ..
+                } => (path.as_str(), "file", new_content.as_str()),
+            };
+            self.record_lineage(context, path, kind, content.as_bytes(), Some("apply_patch"))
+                .await;
+        }
+    }
+
+    async fn begin_file_write_intent(
+        &self,
+        context: InvocationContext,
+        path: &str,
+        operation: &str,
+        tool: &str,
+    ) -> phoenix_core::Result<Option<String>> {
+        let Some(repository) = &self.file_intent_repository else {
+            return Ok(None);
+        };
+        repository
+            .begin_file_write(context.thread_id, context.run_id, path, operation, tool)
+            .await
+            .map(Some)
+    }
+
+    async fn finish_file_write_intent(&self, intent_id: Option<&str>, succeeded: bool) {
+        let (Some(repository), Some(intent_id)) = (&self.file_intent_repository, intent_id) else {
+            return;
+        };
+        match repository.finish_file_write(intent_id, succeeded).await {
+            Ok(true) => {}
+            Ok(false) => tracing::warn!(intent_id, "file write intent was already closed"),
+            Err(error) => tracing::error!(%error, intent_id, "could not close file write intent"),
+        }
+    }
+
+    async fn finish_file_write_intents(&self, intent_ids: &[String], succeeded: bool) {
+        for intent_id in intent_ids {
+            self.finish_file_write_intent(Some(intent_id), succeeded)
+                .await;
         }
     }
 
@@ -4986,6 +5163,33 @@ impl ToolRegistry {
                 "environment-scoped patches are not supported; the patch names environment `{environment_id}`"
             ));
         }
+        let mut intent_paths = std::collections::BTreeSet::new();
+        for hunk in &parsed.hunks {
+            intent_paths.insert(jail.display_relative(Path::new(hunk.path())));
+            if let phoenix_apply_patch::parser::Hunk::UpdateFile {
+                move_path: Some(move_path),
+                ..
+            } = hunk
+            {
+                intent_paths.insert(jail.display_relative(Path::new(move_path)));
+            }
+        }
+        let mut intent_ids = Vec::new();
+        for path in intent_paths {
+            match self
+                .begin_file_write_intent(context, &path, "patch", "apply_patch")
+                .await
+            {
+                Ok(Some(intent_id)) => intent_ids.push(intent_id),
+                Ok(None) => {}
+                Err(error) => {
+                    self.finish_file_write_intents(&intent_ids, false).await;
+                    return ToolOutput::error(format!(
+                        "patch blocked before changing files: {error}"
+                    ));
+                }
+            }
+        }
         let fs = JailPatchFs {
             jail: jail.clone(),
             syntax_guard: self.syntax_guard,
@@ -5001,27 +5205,8 @@ impl ToolRegistry {
                 }
                 // Every committed change is recorded in the artifact lineage, so the file's
                 // content can be traced back to the patch that produced it.
-                for change in &applied.changes {
-                    let (path, kind, content) = match change {
-                        phoenix_apply_patch::AppliedChange::Add { path, content, .. } => {
-                            (path.as_str(), "file", content.as_str())
-                        }
-                        phoenix_apply_patch::AppliedChange::Delete { path, content } => {
-                            (path.as_str(), "file", content.as_str())
-                        }
-                        phoenix_apply_patch::AppliedChange::Update {
-                            path, new_content, ..
-                        } => (path.as_str(), "file", new_content.as_str()),
-                    };
-                    self.record_lineage(
-                        context,
-                        path,
-                        kind,
-                        content.as_bytes(),
-                        Some("apply_patch"),
-                    )
-                    .await;
-                }
+                self.record_patch_lineage(context, &applied.changes).await;
+                self.finish_file_write_intents(&intent_ids, true).await;
                 ToolOutput::ok(applied.summary()).with_structured(patch_change_payload(
                     &display_jail,
                     &applied,
@@ -5031,6 +5216,8 @@ impl ToolRegistry {
             Ok(Err(failure)) => {
                 let mut message = failure.error.to_string();
                 if !failure.applied.is_empty() {
+                    self.record_patch_lineage(context, &failure.applied.changes)
+                        .await;
                     message.push_str("\n\nPartially applied changes:\n");
                     message.push_str(&failure.applied.summary_lines());
                 }
@@ -5046,13 +5233,17 @@ impl ToolRegistry {
                         true,
                     ));
                 }
+                self.finish_file_write_intents(&intent_ids, false).await;
                 output
             }
-            Err(error) => ToolOutput::error(format!("filesystem worker failed: {error}")),
+            Err(error) => {
+                self.finish_file_write_intents(&intent_ids, false).await;
+                ToolOutput::error(format!("filesystem worker failed: {error}"))
+            }
         }
     }
 
-    async fn execute_shell(&self, arguments: &Value) -> ToolOutput {
+    async fn execute_shell(&self, arguments: &Value, context: InvocationContext) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
         };
@@ -5093,6 +5284,14 @@ impl ToolRegistry {
             Ok(cwd) => cwd,
             Err(error) => return ToolOutput::error(error),
         };
+        let scope_path = shell_write_scope(jail, &cwd);
+        let intent_id = match self
+            .begin_file_write_intent(context, &scope_path, "shell", "shell_exec")
+            .await
+        {
+            Ok(intent_id) => intent_id,
+            Err(error) => return ToolOutput::error(format!("shell command blocked: {error}")),
+        };
         // A remote environment runs the command elsewhere, so the local containment does
         // not apply to it. The program allowlist and the execpolicy rules have already been
         // checked above, so the command is still the one the operator authorised — but it
@@ -5107,7 +5306,7 @@ impl ToolRegistry {
                 max_output_bytes: SHELL_OUTPUT_BYTES,
                 env: Vec::new(),
             };
-            return match environment.run(&request) {
+            let output = match environment.run(&request) {
                 Ok(outcome) => {
                     let mut output = ToolOutput::ok(outcome.output);
                     output.truncated = outcome.truncated;
@@ -5118,8 +5317,11 @@ impl ToolRegistry {
                     environment.id()
                 )),
             };
+            self.finish_file_write_intent(intent_id.as_deref(), !output.is_error)
+                .await;
+            return output;
         }
-        run_allowlisted_command(
+        let output = run_allowlisted_command(
             program,
             &args,
             &cwd,
@@ -5127,11 +5329,18 @@ impl ToolRegistry {
             std::time::Duration::from_millis(SHELL_TIMEOUT_MS),
             self.sandbox.as_deref(),
         )
-        .await
+        .await;
+        self.finish_file_write_intent(intent_id.as_deref(), !output.is_error)
+            .await;
+        output
     }
 
     /// Start one allowlisted executable as a managed session (`exec_command`).
-    async fn execute_exec_command(&self, arguments: &Value) -> ToolOutput {
+    async fn execute_exec_command(
+        &self,
+        arguments: &Value,
+        context: InvocationContext,
+    ) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
         };
@@ -5217,9 +5426,34 @@ impl ToolRegistry {
             env,
             tty,
         };
+        let scope_path = shell_write_scope(jail, &request.cwd);
+        let intent_id = match self
+            .begin_file_write_intent(context, &scope_path, "shell_session", "exec_command")
+            .await
+        {
+            Ok(intent_id) => intent_id,
+            Err(error) => return ToolOutput::error(format!("shell session blocked: {error}")),
+        };
         match self.unified_exec.exec_command(request, yield_time_ms).await {
-            Ok(poll) => exec_poll_output(poll, max_output_tokens),
-            Err(error) => ToolOutput::error(error.to_string()),
+            Ok(poll) if poll.running => {
+                if let Some(intent_id) = intent_id {
+                    self.shell_write_intents
+                        .lock()
+                        .await
+                        .insert(poll.session_id, intent_id);
+                }
+                exec_poll_output(poll, max_output_tokens)
+            }
+            Ok(poll) => {
+                self.finish_file_write_intent(intent_id.as_deref(), poll.exit_code == Some(0))
+                    .await;
+                exec_poll_output(poll, max_output_tokens)
+            }
+            Err(error) => {
+                self.finish_file_write_intent(intent_id.as_deref(), false)
+                    .await;
+                ToolOutput::error(error.to_string())
+            }
         }
     }
 
@@ -5269,7 +5503,37 @@ impl ToolRegistry {
             .write_stdin(session_id, chars, yield_time_ms)
             .await
         {
-            Ok(poll) => exec_poll_output(poll, max_output_tokens),
+            Ok(poll) => {
+                let intent_id = if poll.running {
+                    self.shell_write_intents
+                        .lock()
+                        .await
+                        .get(&session_id)
+                        .cloned()
+                } else {
+                    self.shell_write_intents.lock().await.remove(&session_id)
+                };
+                if poll.running {
+                    if let (Some(repository), Some(intent_id)) =
+                        (&self.file_intent_repository, intent_id.as_deref())
+                    {
+                        match repository.renew_file_write(intent_id).await {
+                            Ok(true) => {}
+                            Ok(false) => tracing::error!(
+                                intent_id,
+                                "running shell session lost its file write intent"
+                            ),
+                            Err(error) => {
+                                tracing::error!(%error, intent_id, "could not renew running shell file write intent")
+                            }
+                        }
+                    }
+                } else {
+                    self.finish_file_write_intent(intent_id.as_deref(), poll.exit_code == Some(0))
+                        .await;
+                }
+                exec_poll_output(poll, max_output_tokens)
+            }
             Err(error) => ToolOutput::error(error.to_string()),
         }
     }
@@ -5589,6 +5853,19 @@ fn shell_working_directory(jail: &PathJail, arguments: &Value) -> Result<PathBuf
         },
         Some(_) => Err("`cwd` must be a non-empty path when present".into()),
         None => Ok(jail.primary_root().to_path_buf()),
+    }
+}
+
+/// Reserve every file under the shell command's jailed working directory. A process can
+/// create or replace files through many different utilities, so individual output paths
+/// cannot be inferred safely from an arbitrary argv vector.
+fn shell_write_scope(jail: &PathJail, cwd: &Path) -> String {
+    let relative = jail.display_relative(cwd);
+    let relative = relative.trim_matches('/');
+    if relative.is_empty() {
+        "**".to_string()
+    } else {
+        format!("{relative}/**")
     }
 }
 
@@ -6701,10 +6978,12 @@ mod tests {
         token.cancel();
         let outcome = handle.await.unwrap();
         assert!(outcome.is_aborted());
-        assert!(outcome
-            .output()
-            .content
-            .starts_with("aborted by user after "));
+        assert!(
+            outcome
+                .output()
+                .content
+                .starts_with("aborted by user after ")
+        );
     }
 
     #[test]
@@ -6727,9 +7006,11 @@ mod tests {
         // Non-object roots are allowed for structured final responses.
         let array_schema = json!({"type": "array", "items": {"type": "integer"}, "maxItems": 2});
         assert!(validate_json_schema(&array_schema, &json!([1, 2])).is_ok());
-        assert!(validate_json_schema(&array_schema, &json!([1, 2, 3]))
-            .unwrap_err()
-            .contains("maxItems"));
+        assert!(
+            validate_json_schema(&array_schema, &json!([1, 2, 3]))
+                .unwrap_err()
+                .contains("maxItems")
+        );
     }
 
     #[tokio::test]
@@ -7059,10 +7340,12 @@ mod tests {
         assert!(!output.is_error, "{}", output.content);
         let structured = output.structured.expect("the image payload");
         assert_eq!(structured["media_type"], "image/png");
-        assert!(!structured["data_base64"]
-            .as_str()
-            .unwrap_or_default()
-            .is_empty());
+        assert!(
+            !structured["data_base64"]
+                .as_str()
+                .unwrap_or_default()
+                .is_empty()
+        );
 
         // A non-image is refused, and a path outside the roots is refused too.
         let refused = registry
@@ -7186,10 +7469,12 @@ mod tests {
         withheld
             .register_plugin_tool(Arc::new(ShellPlugin))
             .unwrap();
-        assert!(!withheld
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "shell_exec"));
+        assert!(
+            !withheld
+                .specs()
+                .iter()
+                .any(|spec| spec.name == "shell_exec")
+        );
         assert!(withheld.execute("shell_exec", &json!({})).await.is_error);
     }
 
@@ -7452,10 +7737,12 @@ mod tests {
     async fn apply_patch_tool_is_hidden_when_read_only() {
         let dir = tempfile::tempdir().unwrap();
         let registry = ToolRegistry::new(&[dir.path().to_path_buf()], true, &[]).unwrap();
-        assert!(!registry
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "apply_patch"));
+        assert!(
+            !registry
+                .specs()
+                .iter()
+                .any(|spec| spec.name == "apply_patch")
+        );
         let output = registry
             .execute(
                 "apply_patch",
@@ -7682,10 +7969,12 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert!(!disabled
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "shell_exec"));
+        assert!(
+            !disabled
+                .specs()
+                .iter()
+                .any(|spec| spec.name == "shell_exec")
+        );
         assert!(
             disabled
                 .execute("shell_exec", &json!({"program":"cargo"}))
@@ -7698,9 +7987,9 @@ mod tests {
             roots: vec![dir.path().to_path_buf()],
             allow_shell: true,
             process_sandbox: ProcessSandboxMode::OsEnforced,
-            sandbox_policy: phoenix_sandbox::SandboxPolicy::workspace_write(vec![dir
-                .path()
-                .to_path_buf()]),
+            sandbox_policy: phoenix_sandbox::SandboxPolicy::workspace_write(vec![
+                dir.path().to_path_buf(),
+            ]),
             shell_allowlist: vec!["cargo".into()],
             ..Default::default()
         })
@@ -7720,10 +8009,12 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert!(!empty_allowlist
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "shell_exec"));
+        assert!(
+            !empty_allowlist
+                .specs()
+                .iter()
+                .any(|spec| spec.name == "shell_exec")
+        );
 
         let enabled = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
@@ -7798,10 +8089,12 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert!(registry
-            .specs()
-            .iter()
-            .any(|spec| spec.name == REQUEST_PERMISSIONS_TOOL));
+        assert!(
+            registry
+                .specs()
+                .iter()
+                .any(|spec| spec.name == REQUEST_PERMISSIONS_TOOL)
+        );
         // Without an approval the body never runs; the call parks for a decision.
         let outcome = registry
             .invoke(ToolInvocation::new(
@@ -7850,22 +8143,28 @@ mod tests {
             .unwrap();
         // Codex's `with_additional_permissions` variant is not supported yet and is rejected
         // instead of being silently ignored.
-        assert!(registry
-            .validate_arguments(
-                "shell_exec",
-                &json!({"program":"cargo","sandbox_permissions":"with_additional_permissions"}),
-            )
-            .is_err());
+        assert!(
+            registry
+                .validate_arguments(
+                    "shell_exec",
+                    &json!({"program":"cargo","sandbox_permissions":"with_additional_permissions"}),
+                )
+                .is_err()
+        );
         // Permissions are restricted to the one Phoenix can grant.
-        assert!(registry
-            .validate_arguments(
-                REQUEST_PERMISSIONS_TOOL,
-                &json!({"permissions":["everything"]}),
-            )
-            .is_err());
-        assert!(registry
-            .validate_arguments(REQUEST_PERMISSIONS_TOOL, &json!({"permissions":[]}))
-            .is_err());
+        assert!(
+            registry
+                .validate_arguments(
+                    REQUEST_PERMISSIONS_TOOL,
+                    &json!({"permissions":["everything"]}),
+                )
+                .is_err()
+        );
+        assert!(
+            registry
+                .validate_arguments(REQUEST_PERMISSIONS_TOOL, &json!({"permissions":[]}))
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -7890,10 +8189,12 @@ mod tests {
         assert!(!output.is_error, "{}", output.content);
         assert_eq!(structured(&output)["success"], true);
         assert_eq!(structured(&output)["exit_code"], 0);
-        assert!(structured(&output)["stdout"]
-            .as_str()
-            .unwrap()
-            .contains("bounded"));
+        assert!(
+            structured(&output)["stdout"]
+                .as_str()
+                .unwrap()
+                .contains("bounded")
+        );
 
         // Non-zero exits are surfaced as tool failures with the captured output.
         let (fail_program, fail_args): (&str, Vec<String>) = if cfg!(windows) {
@@ -8035,10 +8336,12 @@ mod tests {
         match &approved.result {
             ToolCallResult::Output { output, .. } => {
                 assert!(!output.is_error, "{}", output.content);
-                assert!(structured(output)["stdout"]
-                    .as_str()
-                    .unwrap()
-                    .contains("execpolicy"));
+                assert!(
+                    structured(output)["stdout"]
+                        .as_str()
+                        .unwrap()
+                        .contains("execpolicy")
+                );
             }
             other => panic!("expected the approved call to run, got {other:?}"),
         }
@@ -8463,14 +8766,18 @@ mod tests {
             ..Default::default()
         };
         let registry = ToolRegistry::with_policy(&config).unwrap();
-        assert!(registry
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "memory_read"));
-        assert!(registry
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "memory_write"));
+        assert!(
+            registry
+                .specs()
+                .iter()
+                .any(|spec| spec.name == "memory_read")
+        );
+        assert!(
+            registry
+                .specs()
+                .iter()
+                .any(|spec| spec.name == "memory_write")
+        );
 
         let written = registry
             .execute_memory_write(&json!({
@@ -8494,14 +8801,18 @@ mod tests {
             ..config
         })
         .unwrap();
-        assert!(read_only
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "memory_read"));
-        assert!(!read_only
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "memory_write"));
+        assert!(
+            read_only
+                .specs()
+                .iter()
+                .any(|spec| spec.name == "memory_read")
+        );
+        assert!(
+            !read_only
+                .specs()
+                .iter()
+                .any(|spec| spec.name == "memory_write")
+        );
     }
 
     #[tokio::test]
@@ -8636,10 +8947,12 @@ mod tests {
     async fn the_deep_research_tool_is_only_advertised_when_it_is_enabled() {
         let dir = tempfile::tempdir().unwrap();
         let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
-        assert!(registry
-            .specs()
-            .iter()
-            .all(|spec| spec.name != "deep_research"));
+        assert!(
+            registry
+                .specs()
+                .iter()
+                .all(|spec| spec.name != "deep_research")
+        );
 
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
@@ -8647,10 +8960,12 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert!(registry
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "deep_research"));
+        assert!(
+            registry
+                .specs()
+                .iter()
+                .any(|spec| spec.name == "deep_research")
+        );
     }
 
     #[tokio::test]
@@ -8662,24 +8977,30 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert!(registry
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "web_search"));
-        assert!(registry
-            .specs()
-            .iter()
-            .all(|spec| spec.name != "image_generate"));
+        assert!(
+            registry
+                .specs()
+                .iter()
+                .any(|spec| spec.name == "web_search")
+        );
+        assert!(
+            registry
+                .specs()
+                .iter()
+                .all(|spec| spec.name != "image_generate")
+        );
 
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
             ..Default::default()
         })
         .unwrap();
-        assert!(registry
-            .specs()
-            .iter()
-            .all(|spec| spec.name != "web_search"));
+        assert!(
+            registry
+                .specs()
+                .iter()
+                .all(|spec| spec.name != "web_search")
+        );
     }
 
     #[tokio::test]
@@ -8845,10 +9166,12 @@ mod tests {
     fn the_bridge_keeps_the_deferred_tool_in_the_registry() {
         let dir = tempfile::tempdir().unwrap();
         let registry = registry_with_bridge(dir.path());
-        assert!(registry
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "web_search"));
+        assert!(
+            registry
+                .specs()
+                .iter()
+                .any(|spec| spec.name == "web_search")
+        );
         let plan = registry.tool_search_plan();
         assert!(plan.deferred.iter().any(|spec| spec.name == "web_search"));
     }
@@ -9019,10 +9342,12 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert!(!without
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "session_search"));
+        assert!(
+            !without
+                .specs()
+                .iter()
+                .any(|spec| spec.name == "session_search")
+        );
 
         let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
         let with = ToolRegistry::with_policy(&ToolPolicyConfig {
@@ -9031,10 +9356,11 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert!(with
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "session_search"));
+        assert!(
+            with.specs()
+                .iter()
+                .any(|spec| spec.name == "session_search")
+        );
     }
 
     #[tokio::test]
@@ -9101,10 +9427,12 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert!(!without
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "cronjob_manage"));
+        assert!(
+            !without
+                .specs()
+                .iter()
+                .any(|spec| spec.name == "cronjob_manage")
+        );
 
         let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
         let scheduler =
@@ -9115,10 +9443,11 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert!(with
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "cronjob_manage"));
+        assert!(
+            with.specs()
+                .iter()
+                .any(|spec| spec.name == "cronjob_manage")
+        );
     }
 
     #[tokio::test]
@@ -9299,10 +9628,12 @@ mod tests {
     async fn the_checkpoint_tool_is_only_advertised_when_it_is_enabled() {
         let dir = tempfile::tempdir().unwrap();
         let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
-        assert!(registry
-            .specs()
-            .iter()
-            .all(|spec| spec.name != "checkpoint"));
+        assert!(
+            registry
+                .specs()
+                .iter()
+                .all(|spec| spec.name != "checkpoint")
+        );
 
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
@@ -9311,10 +9642,12 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert!(registry
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "checkpoint"));
+        assert!(
+            registry
+                .specs()
+                .iter()
+                .any(|spec| spec.name == "checkpoint")
+        );
     }
 
     #[tokio::test]

@@ -169,8 +169,8 @@ impl Store {
 mod tests {
     use super::*;
 
-    use phoenix_core::RunState;
     use phoenix_core::ids::ThreadId;
+    use phoenix_core::RunState;
 
     #[test]
     fn routing_method_round_trips() {

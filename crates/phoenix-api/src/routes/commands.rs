@@ -30,10 +30,7 @@ fn catalog(state: &AppState) -> (CommandCatalog, Option<String>) {
     let path = command_path(state);
     match CommandCatalog::load(&path) {
         Ok(user) => (CommandCatalog::builtin().merge(user), None),
-        Err(error) => (
-            CommandCatalog::builtin(),
-            Some(error.to_string()),
-        ),
+        Err(error) => (CommandCatalog::builtin(), Some(error.to_string())),
     }
 }
 
@@ -60,6 +57,9 @@ async fn list_commands(State(state): State<AppState>) -> Response {
 /// A hint for the operator when the command file cannot be read.
 #[allow(dead_code)]
 fn unusable() -> Response {
-    (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "the command catalog is unusable"})))
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({"error": "the command catalog is unusable"})),
+    )
         .into_response()
 }

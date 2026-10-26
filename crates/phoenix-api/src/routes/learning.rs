@@ -72,7 +72,10 @@ pub struct BeliefsQuery {
 }
 
 /// The ledger.
-async fn list_feedback(State(state): State<AppState>, Query(query): Query<FeedbackQuery>) -> Response {
+async fn list_feedback(
+    State(state): State<AppState>,
+    Query(query): Query<FeedbackQuery>,
+) -> Response {
     let events = match state
         .learning()
         .list_feedback(query.kind.as_deref(), query.limit.unwrap_or(200))
@@ -80,8 +83,11 @@ async fn list_feedback(State(state): State<AppState>, Query(query): Query<Feedba
     {
         Ok(events) => events,
         Err(error) => {
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": error.to_string()})),
+            )
+                .into_response();
         }
     };
     Json(json!({
@@ -128,10 +134,11 @@ async fn record_feedback(
         .await
     {
         Ok(event) => (StatusCode::CREATED, Json(json!({"id": event.id}))).into_response(),
-        Err(error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
-        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error.to_string()})),
+        )
+            .into_response(),
     }
 }
 
@@ -148,10 +155,11 @@ async fn feedback_stats(State(state): State<AppState>) -> Response {
             "self_heals": stats.self_heals,
         }))
         .into_response(),
-        Err(error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
-        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error.to_string()})),
+        )
+            .into_response(),
     }
 }
 
@@ -169,10 +177,11 @@ async fn feedback_opportunities(State(state): State<AppState>) -> Response {
             "count": opportunities.len(),
         }))
         .into_response(),
-        Err(error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
-        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error.to_string()})),
+        )
+            .into_response(),
     }
 }
 
@@ -195,10 +204,11 @@ async fn list_decisions(State(state): State<AppState>) -> Response {
             "count": decisions.len(),
         }))
         .into_response(),
-        Err(error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
-        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error.to_string()})),
+        )
+            .into_response(),
     }
 }
 
@@ -206,15 +216,19 @@ async fn list_decisions(State(state): State<AppState>) -> Response {
 async fn clear_decisions(State(state): State<AppState>) -> Response {
     match state.learning().clear_decisions().await {
         Ok(removed) => Json(json!({"removed": removed})).into_response(),
-        Err(error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
-        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error.to_string()})),
+        )
+            .into_response(),
     }
 }
 
 /// The beliefs.
-async fn list_beliefs(State(state): State<AppState>, Query(query): Query<BeliefsQuery>) -> Response {
+async fn list_beliefs(
+    State(state): State<AppState>,
+    Query(query): Query<BeliefsQuery>,
+) -> Response {
     match state
         .learning()
         .list_stored_beliefs(query.confidence.as_deref(), query.limit.unwrap_or(200))
@@ -235,10 +249,11 @@ async fn list_beliefs(State(state): State<AppState>, Query(query): Query<Beliefs
             "count": beliefs.len(),
         }))
         .into_response(),
-        Err(error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
-        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error.to_string()})),
+        )
+            .into_response(),
     }
 }
 
@@ -246,19 +261,27 @@ async fn list_beliefs(State(state): State<AppState>, Query(query): Query<Beliefs
 async fn touch_belief(State(state): State<AppState>, Path(key): Path<String>) -> Response {
     match state.learning().touch_belief(&key).await {
         Ok(true) => Json(json!({"key": key, "touched": true})).into_response(),
-        Ok(false) => (StatusCode::NOT_FOUND, Json(json!({"error": "no such belief"})))
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "no such belief"})),
+        )
             .into_response(),
-        Err(error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
-        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error.to_string()})),
+        )
+            .into_response(),
     }
 }
 
 /// The contradicted beliefs.
 async fn list_contradictions(State(state): State<AppState>) -> Response {
     let contradicted = Confidence::Contradicted.as_str();
-    match state.learning().list_stored_beliefs(Some(contradicted), 200).await {
+    match state
+        .learning()
+        .list_stored_beliefs(Some(contradicted), 200)
+        .await
+    {
         Ok(beliefs) => Json(json!({
             "contradictions": beliefs.iter().map(|belief| json!({
                 "key": belief.key,
@@ -269,9 +292,10 @@ async fn list_contradictions(State(state): State<AppState>) -> Response {
             "count": beliefs.len(),
         }))
         .into_response(),
-        Err(error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
-        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error.to_string()})),
+        )
+            .into_response(),
     }
 }

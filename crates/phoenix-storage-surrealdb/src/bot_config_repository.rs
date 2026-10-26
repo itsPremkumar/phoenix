@@ -1,6 +1,6 @@
 //! Bot model overrides and named routines on SurrealDB.
 
-use crate::{SurrealCoreStore, engine::value};
+use crate::{engine::value, SurrealCoreStore};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::{BotConfigRepository, BotModelConfigRow, BotRoutineRow};

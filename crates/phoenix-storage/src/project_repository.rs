@@ -242,7 +242,10 @@ async fn list_sqlite_domain_rows(
             for claim in claims {
                 evidence.extend(store.list_project_evidence(&claim.id).await?);
             }
-            evidence.into_iter().map(|v| serde_json::to_value(v).unwrap_or(Value::Null)).collect()
+            evidence
+                .into_iter()
+                .map(|v| serde_json::to_value(v).unwrap_or(Value::Null))
+                .collect()
         }
         "approvals" => rows!(store.list_project_approvals(project_id)),
         "crew" => rows!(store.list_project_crew(project_id)),
@@ -253,9 +256,16 @@ async fn list_sqlite_domain_rows(
             let goals = store.list_project_goals(project_id).await?;
             let mut steps = Vec::new();
             for goal in goals {
-                steps.extend(store.list_project_trajectories(project_id, &goal.id).await?);
+                steps.extend(
+                    store
+                        .list_project_trajectories(project_id, &goal.id)
+                        .await?,
+                );
             }
-            steps.into_iter().map(|v| serde_json::to_value(v).unwrap_or(Value::Null)).collect()
+            steps
+                .into_iter()
+                .map(|v| serde_json::to_value(v).unwrap_or(Value::Null))
+                .collect()
         }
         _ => {
             return Err(phoenix_core::PhoenixError::Invalid(format!(

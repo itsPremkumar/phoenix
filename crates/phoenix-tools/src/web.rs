@@ -12,10 +12,10 @@
 
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_web::{
-    archive, providers, search, CrawlOptions, LiveWeb, ProviderId, ProviderKind, SearchMode,
-    SearchOptions, WebOptions,
+    CrawlOptions, LiveWeb, ProviderId, ProviderKind, SearchMode, SearchOptions, WebOptions,
+    archive, providers, search,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// The live web stack's configuration.
 ///

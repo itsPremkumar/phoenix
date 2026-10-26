@@ -1,4 +1,4 @@
-use phoenix_storage::{SkillRepository, skills::SkillTier};
+use phoenix_storage::{skills::SkillTier, SkillRepository};
 use phoenix_storage_surrealdb::SurrealRepositories;
 
 #[tokio::test]

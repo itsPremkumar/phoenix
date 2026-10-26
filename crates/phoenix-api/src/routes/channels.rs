@@ -57,7 +57,11 @@ async fn channel_health(State(state): State<AppState>, Path(channel_id): Path<St
             let health = adapter.health().await;
             Json(json!({"id": channel_id, "state": health.as_str()})).into_response()
         }
-        None => (StatusCode::NOT_FOUND, Json(json!({"error": "no such channel"}))).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "no such channel"})),
+        )
+            .into_response(),
     }
 }
 
@@ -77,10 +81,11 @@ async fn list_bindings(State(state): State<AppState>) -> Response {
             "count": bindings.len(),
         }))
         .into_response(),
-        Err(error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
-        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error.to_string()})),
+        )
+            .into_response(),
     }
 }
 
@@ -116,10 +121,11 @@ async fn list_messages(
             "count": messages.len(),
         }))
         .into_response(),
-        Err(error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
-        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error.to_string()})),
+        )
+            .into_response(),
     }
 }
 
@@ -179,11 +185,14 @@ async fn send_message(
         phoenix_channels::OutboundMessage::Text { text: body.text }
     };
     match manager.deliver(&target, &message).await {
-        Ok(receipt) => Json(json!({"delivered": true, "message_id": receipt.message_id}))
-            .into_response(),
-        Err(error) => {
-            (StatusCode::BAD_GATEWAY, Json(json!({"error": error.to_string()}))).into_response()
+        Ok(receipt) => {
+            Json(json!({"delivered": true, "message_id": receipt.message_id})).into_response()
         }
+        Err(error) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": error.to_string()})),
+        )
+            .into_response(),
     }
 }
 
@@ -233,7 +242,7 @@ async fn webhook_inbound(
                 StatusCode::BAD_REQUEST,
                 Json(json!({"error": format!("the body is not JSON: {error}")})),
             )
-                .into_response()
+                .into_response();
         }
     };
     let Some(message) = phoenix_channels::adapters::parse_body(&channel_id, &payload) else {
@@ -274,7 +283,7 @@ async fn webhook_inbound(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(json!({"error": error.to_string()})),
                 )
-                    .into_response()
+                    .into_response();
             }
         }
     };
@@ -294,8 +303,14 @@ async fn webhook_inbound(
         let _ = manager
             .enqueue(
                 &target,
-                &phoenix_channels::OutboundMessage::Text { text: reply.clone() },
-                Some(&format!("reply:{}:{}", thread_id, message.idempotency_key.unwrap_or_default())),
+                &phoenix_channels::OutboundMessage::Text {
+                    text: reply.clone(),
+                },
+                Some(&format!(
+                    "reply:{}:{}",
+                    thread_id,
+                    message.idempotency_key.unwrap_or_default()
+                )),
             )
             .await;
     }

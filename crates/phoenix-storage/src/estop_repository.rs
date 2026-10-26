@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use phoenix_core::Result;
 
-use crate::{Store, estop::Estop};
+use crate::{estop::Estop, Store};
 
 #[async_trait]
 pub trait EstopRepository: Send + Sync {

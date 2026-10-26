@@ -8,7 +8,7 @@ use phoenix_storage::{
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
-use crate::engine::{SurrealEngine, optional, value};
+use crate::engine::{optional, value, SurrealEngine};
 use crate::{SurrealError, SurrealResult};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]

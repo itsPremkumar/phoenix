@@ -28,10 +28,10 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use surrealdb::Surreal;
 use surrealdb::engine::any::Any;
 use surrealdb::opt::auth::Root;
 use surrealdb::types::SurrealValue;
+use surrealdb::Surreal;
 
 use crate::config::SurrealConfig;
 use crate::error::{SurrealError, SurrealResult};
@@ -102,17 +102,16 @@ impl SurrealEngine {
                     .name("phoenix-surreal-open".into())
                     .stack_size(OPEN_STACK_BYTES)
                     .spawn(move || {
-                        let result = handle.block_on(async move { Self::open_inner(&config).await });
+                        let result =
+                            handle.block_on(async move { Self::open_inner(&config).await });
                         let _ = sender.send(result);
                     })
                     .map_err(|error| {
                         SurrealError::Connect(format!("cannot start the open worker: {error}"))
                     })?;
-                receiver
-                    .await
-                    .map_err(|error| {
-                        SurrealError::Connect(format!("the open worker stopped: {error}"))
-                    })?
+                receiver.await.map_err(|error| {
+                    SurrealError::Connect(format!("the open worker stopped: {error}"))
+                })?
             }
             // No runtime to reenter: run on the caller's stack.
             Err(_) => Self::open_inner(&config).await,

@@ -6,7 +6,7 @@ use phoenix_storage::{AuditReadRepository, AuditRow};
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, SurrealValue, Value};
 
-use crate::{SurrealCoreStore, engine::value};
+use crate::{engine::value, SurrealCoreStore};
 
 #[derive(Debug, SurrealValue)]
 struct AuditRecord {

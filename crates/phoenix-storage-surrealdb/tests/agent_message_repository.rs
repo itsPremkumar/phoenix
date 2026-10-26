@@ -72,29 +72,23 @@ async fn direct_messages_are_owner_scoped_and_acknowledged_atomically() {
             .len(),
         1
     );
-    assert!(
-        repositories
-            .agent_messages
-            .bot_inbox(&sender.id, true, 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(repositories
+        .agent_messages
+        .bot_inbox(&sender.id, true, 10)
+        .await
+        .unwrap()
+        .is_empty());
 
     let other_owner =
         phoenix_storage_surrealdb::SurrealAgentMessageRepository::new(store, "message-owner-b");
-    assert!(
-        other_owner
-            .bot_inbox(&recipient.id, true, 10)
-            .await
-            .is_err()
-    );
-    assert!(
-        other_owner
-            .ack_agent_message(&message.id, &recipient.id)
-            .await
-            .is_err()
-    );
+    assert!(other_owner
+        .bot_inbox(&recipient.id, true, 10)
+        .await
+        .is_err());
+    assert!(other_owner
+        .ack_agent_message(&message.id, &recipient.id)
+        .await
+        .is_err());
 
     let acked = repositories
         .agent_messages
@@ -104,12 +98,10 @@ async fn direct_messages_are_owner_scoped_and_acknowledged_atomically() {
     assert_eq!(acked.status, "acked");
     assert!(acked.read_at.is_some());
     assert!(acked.acked_at.is_some());
-    assert!(
-        repositories
-            .agent_messages
-            .bot_inbox(&recipient.id, true, 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(repositories
+        .agent_messages
+        .bot_inbox(&recipient.id, true, 10)
+        .await
+        .unwrap()
+        .is_empty());
 }

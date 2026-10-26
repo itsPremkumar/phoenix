@@ -22,7 +22,10 @@ use crate::AppState;
 /// The A2A protocol routes.
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/protocols/a2a/cards", get(list_cards).post(register_card))
+        .route(
+            "/api/protocols/a2a/cards",
+            get(list_cards).post(register_card),
+        )
         .route("/api/protocols/a2a/cards/{agent_id}", get(get_card))
         .route("/api/protocols/a2a/delegate", post(delegate))
         .route("/api/protocols/a2a/tasks", post(create_task))
@@ -64,10 +67,7 @@ async fn list_cards(State(state): State<AppState>) -> Response {
 }
 
 /// One agent's card.
-async fn get_card(
-    State(state): State<AppState>,
-    Path(agent_id): Path<String>,
-) -> Response {
+async fn get_card(State(state): State<AppState>, Path(agent_id): Path<String>) -> Response {
     if let Some(card) = state.a2a_cards.read().await.get(&agent_id) {
         return Json(card.clone()).into_response();
     }
@@ -125,10 +125,7 @@ struct DelegateRequest {
 }
 
 /// Delegate a task: pick a card and deliver the work to its inbox.
-async fn delegate(
-    State(state): State<AppState>,
-    Json(request): Json<DelegateRequest>,
-) -> Response {
+async fn delegate(State(state): State<AppState>, Json(request): Json<DelegateRequest>) -> Response {
     if request.instruction.trim().is_empty() {
         return (
             StatusCode::BAD_REQUEST,
@@ -143,7 +140,7 @@ async fn delegate(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({"error": error.to_string()})),
             )
-                .into_response()
+                .into_response();
         }
     };
     let chosen = if let Some(agent_id) = request.agent_id.as_deref() {
@@ -159,8 +156,9 @@ async fn delegate(
                     .iter()
                     .any(|skill| skill.eq_ignore_ascii_case(&request.capability));
                 let role_hit = bot.role.eq_ignore_ascii_case(&request.capability);
-                let capability_hit =
-                    capabilities.iter().any(|entry| entry.contains(&request.capability));
+                let capability_hit = capabilities
+                    .iter()
+                    .any(|entry| entry.contains(&request.capability));
                 (skill_hit as usize) * 4 + (role_hit as usize) * 2 + capability_hit as usize
             })
     };

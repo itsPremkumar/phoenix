@@ -9,7 +9,7 @@
 
 use base64::Engine as _;
 use phoenix_core::{ContentPart, Message, RiskLevel, ToolSpec};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// The tool's name.
 pub const VISION_TOOL: &str = "vision_analyze";

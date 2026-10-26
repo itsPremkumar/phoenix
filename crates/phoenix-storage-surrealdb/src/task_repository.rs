@@ -13,6 +13,18 @@ use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
 use crate::{SurrealCoreStore, TaskRecord};
 
+#[derive(SurrealValue)]
+struct TaskSwarmBudgetRecord {
+    swarm_id: String,
+    budget: Option<String>,
+    started_at: Option<Datetime>,
+}
+
+#[derive(SurrealValue)]
+struct TaskSwarmAssignmentKey {
+    task_id: String,
+}
+
 #[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
 struct DependencyTaskMeta {
     record_id: String,
@@ -52,6 +64,10 @@ impl SurrealTaskRepository {
             RecordIdKey::Number(value) => value.to_string(),
             other => serde_json::to_string(other).unwrap_or_default(),
         }
+    }
+
+    fn id(table: &str, key: &str) -> RecordId {
+        RecordId::new(table, RecordIdKey::String(key.to_owned()))
     }
 
     fn parse_time(raw: &str, field: &str) -> Result<Datetime> {
@@ -340,25 +356,69 @@ impl TaskRepository for SurrealTaskRepository {
                 entity: "task",
                 id: task_id.to_string(),
             })?;
-        if task.assigned_bot.is_some() {
-            return Ok(vec![
-                "assigned-bot dispatch is not yet supported by the SurrealDB task repository"
-                    .into(),
-            ]);
-        }
         Ok(Vec::new())
     }
 
     async fn task_swarm_budget(&self, task_id: TaskId) -> Result<Option<SwarmBudgetState>> {
-        // SurrealDB claims currently exclude assigned tasks and the schema has no task/swarm
-        // assignment relation, so there is no swarm budget to meter for a claimable task.
         if self.get_task(task_id).await?.is_none() {
             return Err(PhoenixError::NotFound {
                 entity: "task",
                 id: task_id.to_string(),
             });
         }
-        Ok(None)
+        let owner = self.owner_id.clone();
+        let task = self.core.engine().query_with::<TaskSwarmBudgetRecord>(
+            "SELECT in.record_id AS swarm_id, in.budget AS budget, in.started_at AS started_at FROM task_swarm WHERE out = $task AND in.owner_id = $owner ORDER BY assigned_at DESC LIMIT 1;",
+            vec![("task", crate::engine::value(Self::id("task", &task_id.to_string()))), ("owner", crate::engine::value(owner))],
+        ).await.map_err(Self::error)?.into_iter().next();
+        let Some(task) = task else {
+            return Ok(None);
+        };
+        let config: phoenix_storage::SwarmBudget = task
+            .budget
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|e| PhoenixError::Storage(format!("invalid swarm budget: {e}")))?
+            .unwrap_or_default();
+        let task_ids: Vec<TaskSwarmAssignmentKey> = self.core.engine().query_with(
+            "SELECT out.record_id AS task_id FROM task_swarm WHERE in = $swarm AND in.owner_id = $owner;",
+            vec![("swarm", crate::engine::value(Self::id("swarm", &task.swarm_id))), ("owner", crate::engine::value(self.owner_id.clone()))],
+        ).await.map_err(Self::error)?;
+        let mut input_tokens = 0u64;
+        let mut output_tokens = 0u64;
+        let mut cost_micros = 0u64;
+        for task_id in task_ids {
+            let id = task_id.task_id.parse::<TaskId>().map_err(|e| {
+                PhoenixError::Storage(format!("invalid task id in swarm assignment: {e}"))
+            })?;
+            if let Some(task) = self.get_task(id).await? {
+                input_tokens = input_tokens.saturating_add(task.tokens_in.max(0) as u64);
+                output_tokens = output_tokens.saturating_add(task.tokens_out.max(0) as u64);
+                cost_micros = cost_micros.saturating_add(task.cost_micros.max(0) as u64);
+            }
+        }
+        let elapsed_ms = task
+            .started_at
+            .map(|started| {
+                chrono::Utc::now()
+                    .signed_duration_since(chrono::DateTime::<chrono::Utc>::from(started))
+                    .num_milliseconds()
+                    .max(0) as u64
+            })
+            .unwrap_or(0);
+        Ok(Some(SwarmBudgetState {
+            swarm_id: task.swarm_id,
+            budget: config.run,
+            snapshot: phoenix_core::BudgetSnapshot {
+                input_tokens,
+                output_tokens,
+                cost_micros,
+                steps: 0,
+                tool_calls: 0,
+                elapsed_ms,
+            },
+        }))
     }
 
     async fn list_goal_task_graph_rows(

@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_plugins::PhoenixTool;
 use phoenix_storage::{Store, TaskAttachmentRow, TaskCommentRow, TaskRow};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Which board operation one tool instance performs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

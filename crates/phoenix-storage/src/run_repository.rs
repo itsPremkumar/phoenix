@@ -5,7 +5,7 @@ use phoenix_core::{PhoenixError, Result, RunId, RunState, ThreadId};
 use std::sync::Arc;
 
 use crate::{
-    ChildRunActivity, EventRow, LEGACY_OWNER, OwnedResource, RunRecoverySummary, RunRow, Store,
+    ChildRunActivity, EventRow, OwnedResource, RunRecoverySummary, RunRow, Store, LEGACY_OWNER,
 };
 
 #[async_trait]

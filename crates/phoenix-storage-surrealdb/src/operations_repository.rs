@@ -7,7 +7,7 @@ use phoenix_storage::{
 };
 use surrealdb::types::{RecordId, SurrealValue};
 
-use crate::{SurrealEngine, engine::value};
+use crate::{engine::value, SurrealEngine};
 
 #[derive(Debug, Clone, SurrealValue)]
 struct BenchmarkRecord {

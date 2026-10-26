@@ -25,8 +25,8 @@ pub async fn run() -> Result<()> {
             sqlite.display()
         ));
     }
-    let surreal = SurrealConfig::from_phoenix_database(&config.database)
-        .map_err(anyhow::Error::msg)?;
+    let surreal =
+        SurrealConfig::from_phoenix_database(&config.database).map_err(anyhow::Error::msg)?;
     println!(
         "migrating `{}` into SurrealDB `{}` (namespace `{}`, database `{}`)",
         sqlite.display(),
@@ -60,7 +60,10 @@ pub async fn run() -> Result<()> {
         report.rows.values().sum::<usize>(),
         report.archived_rows.values().sum::<usize>()
     );
-    if matches!(config.database.engine, phoenix_config::DatabaseEngine::Sqlite) {
+    if matches!(
+        config.database.engine,
+        phoenix_config::DatabaseEngine::Sqlite
+    ) {
         println!("set `engine = \"surreal\"` under [database] to run on SurrealDB");
     }
     Ok(())

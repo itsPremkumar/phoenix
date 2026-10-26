@@ -6,7 +6,7 @@
 //! moment somebody is restarting the process.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{Row, params};
+use rusqlite::{params, Row};
 
 /// The scope of a sentinel.
 pub const SCOPE_GLOBAL: &str = "global";
@@ -305,11 +305,9 @@ mod tests {
     async fn a_sentinel_without_a_reason_is_refused() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("estop.db")).unwrap();
-        assert!(
-            store
-                .raise_estop(SCOPE_GLOBAL, "  ", "operator")
-                .await
-                .is_err()
-        );
+        assert!(store
+            .raise_estop(SCOPE_GLOBAL, "  ", "operator")
+            .await
+            .is_err());
     }
 }

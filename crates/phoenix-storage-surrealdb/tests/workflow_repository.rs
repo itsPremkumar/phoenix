@@ -58,8 +58,8 @@ async fn workflows_plans_runs_events_triggers_quarantine_and_worktrees_round_tri
         ended_at: None,
     };
     repo.insert_workflow_run(&run).await.unwrap();
-    assert!(
-        repo.update_workflow_run(
+    assert!(repo
+        .update_workflow_run(
             &run.id,
             Some("running"),
             Some("node-a"),
@@ -70,8 +70,7 @@ async fn workflows_plans_runs_events_triggers_quarantine_and_worktrees_round_tri
             None
         )
         .await
-        .unwrap()
-    );
+        .unwrap());
     let updated = repo.get_workflow_run(&run.id).await.unwrap().unwrap();
     assert_eq!(updated.state, "running");
     assert_eq!(updated.current_node.as_deref(), Some("node-a"));
@@ -168,9 +167,8 @@ async fn workflows_plans_runs_events_triggers_quarantine_and_worktrees_round_tri
         repo.list_workflow_worktrees(&run.id).await.unwrap(),
         vec![worktree]
     );
-    assert!(
-        repo.release_workflow_worktree(&run.id, "node-a")
-            .await
-            .unwrap()
-    );
+    assert!(repo
+        .release_workflow_worktree(&run.id, "node-a")
+        .await
+        .unwrap());
 }

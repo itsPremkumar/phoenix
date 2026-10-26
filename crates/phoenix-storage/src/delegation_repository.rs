@@ -121,7 +121,11 @@ pub trait DelegationRepository: Send + Sync {
     async fn list_delegations(&self, run_id: &str) -> Result<Vec<DelegationRecord>>;
 
     /// List the route records of one thread, oldest first, bounded.
-    async fn list_thread_delegations(&self, thread_id: &str, limit: usize) -> Result<Vec<DelegationRecord>>;
+    async fn list_thread_delegations(
+        &self,
+        thread_id: &str,
+        limit: usize,
+    ) -> Result<Vec<DelegationRecord>>;
 }
 
 /// A repository that refuses everything: the fail-closed stand-in for callers that

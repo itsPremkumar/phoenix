@@ -13,31 +13,39 @@
 use std::sync::Arc;
 
 use phoenix_storage::{
-    AgentMessageRepository, ApprovalRepository, AssistantRepository, AuditReadRepository,
-    AutomationRepository, BotConfigRepository, BotRepository, CapabilityRepository,
-    ContextWindowRepository, ConversationRepository, CronRepository, CrossSessionRepository,
-    EstopRepository, EvolutionRepository, GoalContractRepository, GoalRepository,
-    GroupGraphRepository, IdentityRepository, LearningRepository, ManagedSubagentRepository, MemoryRepository, ModRepository,
+    AgentMessageRepository, ApprovalRepository, ArtifactRepository, AssistantRepository,
+    AuditReadRepository, AutomationRepository, BotConfigRepository, BotRepository,
+    CapabilityRepository, ContextWindowRepository, ConversationRepository, CronRepository,
+    CrossSessionRepository, EstopRepository, EvolutionRepository, FileIntentRepository,
+    GoalContractRepository, GoalRepository, GroupGraphRepository, IdentityRepository,
+    LearningRepository, ManagedSubagentRepository, MemoryRepository, ModRepository,
     NotificationRepository, OperationsRepository, OwnershipRepository, PeerRepository,
     ProjectRepository, RepairRepository, RoutingRepository, RunRepository, ScheduledJobRepository,
     ScorecardRepository, SessionSearchRepository, SkillRepository, StorageHealthRepository,
-    TaskRepository, ToolLedgerRepository, UsageRepository, WorkflowRepository,
+    SwarmRepository, TaskRepository, ToolLedgerRepository, UsageRepository, WorkflowRepository,
+    PlanEvolutionRepository, AssessmentRepository, ScopeRepository, WorktreeRepository,
+    SessionSnapshotRepository, ProviderDiagnosticsRepository, RunRecoveryRepository,
+    OvernightRunRepository,
 };
 
 use crate::{
-    SurrealAgentMessageRepository, SurrealApprovalRepository, SurrealAssistantRepository,
-    SurrealAuditRepository, SurrealAutomationRepository, SurrealBotConfigRepository,
-    SurrealBotRepository, SurrealCapabilityRepository, SurrealConfig,
+    SurrealAgentMessageRepository, SurrealApprovalRepository, SurrealArtifactRepository,
+    SurrealAssistantRepository, SurrealAuditRepository, SurrealAutomationRepository,
+    SurrealBotConfigRepository, SurrealBotRepository, SurrealCapabilityRepository, SurrealConfig,
     SurrealContextWindowRepository, SurrealConversationRepository, SurrealCoreStore,
     SurrealCronRepository, SurrealCrossSessionRepository, SurrealEngine, SurrealEstopRepository,
-    SurrealEvolutionRepository, SurrealGoalContractRepository, SurrealGoalRepository,
-    SurrealGroupGraphRepository, SurrealIdentityRepository, SurrealLearningRepository,
-    SurrealMemoryStore, SurrealManagedSubagentRepository, SurrealModRepository, SurrealNotificationRepository,
-    SurrealOperationsRepository, SurrealPeerRepository, SurrealProjectRepository,
-    SurrealRepairRepository, SurrealResult, SurrealRoutingRepository, SurrealRunRepository,
-    SurrealScheduledJobRepository, SurrealScorecardRepository, SurrealSessionSearchRepository,
-    SurrealSkillRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
-    SurrealUsageRepository, SurrealWorkflowRepository,
+    SurrealEvolutionRepository, SurrealFileIntentRepository, SurrealGoalContractRepository,
+    SurrealGoalRepository, SurrealGroupGraphRepository, SurrealIdentityRepository,
+    SurrealLearningRepository, SurrealManagedSubagentRepository, SurrealMemoryStore,
+    SurrealModRepository, SurrealNotificationRepository, SurrealOperationsRepository,
+    SurrealPeerRepository, SurrealProjectRepository, SurrealRepairRepository, SurrealResult,
+    SurrealRoutingRepository, SurrealRunRepository, SurrealScheduledJobRepository,
+    SurrealScorecardRepository, SurrealSessionSearchRepository, SurrealSkillRepository,
+    SurrealSwarmRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
+    SurrealUsageRepository, SurrealWorkflowRepository, SurrealPlanEvolutionRepository,
+    SurrealAssessmentRepository, SurrealScopeRepository, SurrealWorktreeRepository,
+    SurrealSessionSnapshotRepository, SurrealProviderDiagnosticsRepository,
+    SurrealRunRecoveryRepository, SurrealOvernightRunRepository,
 };
 
 /// Repository adapters that share one opened SurrealDB engine.
@@ -73,6 +81,8 @@ pub struct SurrealRepositories {
     pub managed_subagents: Arc<dyn ManagedSubagentRepository>,
     /// Owner-bound task persistence.
     pub tasks: Arc<dyn TaskRepository>,
+    /// Owner-bound durable swarm lifecycle, membership, assignments, and events.
+    pub swarms: Arc<dyn SwarmRepository>,
     /// Owner-bound routing decision persistence.
     pub routing: Arc<dyn RoutingRepository>,
     /// Owner-bound goal loop persistence.
@@ -88,6 +98,10 @@ pub struct SurrealRepositories {
     pub approvals: Arc<dyn ApprovalRepository>,
     /// Cursor-addressable audit event reads from the same engine.
     pub audit: Arc<dyn AuditReadRepository>,
+    /// Owner-bound artifact lineage and content-digest history.
+    pub artifacts: Arc<dyn ArtifactRepository>,
+    /// SurrealDB-only file write reservations and conflict history.
+    pub file_intents: Arc<dyn FileIntentRepository>,
     /// Scheduled jobs and their at-most-once occurrence ledger.
     pub scheduled_jobs: Arc<dyn ScheduledJobRepository>,
     /// Owner-bound cron API jobs and execution history.
@@ -129,6 +143,22 @@ pub struct SurrealRepositories {
     pub workflows: Arc<dyn WorkflowRepository>,
     /// Nested-group parent links and relay provenance.
     pub group_graph: Arc<dyn GroupGraphRepository>,
+    /// Owner-bound versioned plan evolution during execution.
+    pub plan_evolution: Arc<dyn PlanEvolutionRepository>,
+    /// Owner-bound goal assessment and hill-climbing ledger.
+    pub assessments: Arc<dyn AssessmentRepository>,
+    /// Owner-bound declared file/artifact scope registry and enforcement.
+    pub scopes: Arc<dyn ScopeRepository>,
+    /// Owner-bound isolated worktree tracking and integration.
+    pub worktrees: Arc<dyn WorktreeRepository>,
+    /// Owner-bound durable session snapshots and import adapters.
+    pub session_snapshots: Arc<dyn SessionSnapshotRepository>,
+    /// Owner-bound provider diagnostics and routing.
+    pub provider_diagnostics: Arc<dyn ProviderDiagnosticsRepository>,
+    /// Owner-bound persistent run recovery and reconciliation.
+    pub run_recovery: Arc<dyn RunRecoveryRepository>,
+    /// Owner-bound background/overnight run control.
+    pub overnight_runs: Arc<dyn OvernightRunRepository>,
 }
 
 impl SurrealRepositories {
@@ -182,6 +212,11 @@ impl SurrealRepositories {
                 owner_id.clone(),
             )),
             tasks: Arc::new(SurrealTaskRepository::new(core.clone(), owner_id.clone())),
+            swarms: Arc::new(SurrealSwarmRepository::new(
+                core.clone(),
+                owner_id.clone(),
+                Arc::new(SurrealTaskRepository::new(core.clone(), owner_id.clone())),
+            )),
             routing: Arc::new(SurrealRoutingRepository::new(
                 core.clone(),
                 owner_id.clone(),
@@ -204,6 +239,14 @@ impl SurrealRepositories {
                 owner_id.clone(),
             )),
             audit: Arc::new(SurrealAuditRepository::new(core.clone())),
+            artifacts: Arc::new(SurrealArtifactRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
+            file_intents: Arc::new(SurrealFileIntentRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
             scheduled_jobs: Arc::new(SurrealScheduledJobRepository::new(engine.clone())),
             cron: Arc::new(SurrealCronRepository::new(engine.clone(), owner_id.clone())),
             usage: Arc::new(SurrealUsageRepository::new(core.clone(), owner_id.clone())),
@@ -244,6 +287,38 @@ impl SurrealRepositories {
             capabilities: Arc::new(SurrealCapabilityRepository::new(engine.clone())),
             workflows: Arc::new(SurrealWorkflowRepository::new(engine.clone())),
             group_graph: Arc::new(SurrealGroupGraphRepository::new(engine.clone())),
+            plan_evolution: Arc::new(SurrealPlanEvolutionRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
+            assessments: Arc::new(SurrealAssessmentRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
+            scopes: Arc::new(SurrealScopeRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
+            worktrees: Arc::new(SurrealWorktreeRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
+            session_snapshots: Arc::new(SurrealSessionSnapshotRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
+            provider_diagnostics: Arc::new(SurrealProviderDiagnosticsRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
+            run_recovery: Arc::new(SurrealRunRecoveryRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
+            overnight_runs: Arc::new(SurrealOvernightRunRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
         }
     }
 
@@ -298,6 +373,14 @@ impl SurrealRepositories {
                 self.core.clone(),
                 owner_id.clone(),
             )),
+            swarms: Arc::new(SurrealSwarmRepository::new(
+                self.core.clone(),
+                owner_id.clone(),
+                Arc::new(SurrealTaskRepository::new(
+                    self.core.clone(),
+                    owner_id.clone(),
+                )),
+            )),
             routing: Arc::new(SurrealRoutingRepository::new(
                 self.core.clone(),
                 owner_id.clone(),
@@ -323,6 +406,14 @@ impl SurrealRepositories {
                 owner_id.clone(),
             )),
             audit: self.audit.clone(),
+            artifacts: Arc::new(SurrealArtifactRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
+            file_intents: Arc::new(SurrealFileIntentRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
             scheduled_jobs: self.scheduled_jobs.clone(),
             cron: Arc::new(SurrealCronRepository::new(
                 self.engine.clone(),
@@ -361,6 +452,38 @@ impl SurrealRepositories {
             capabilities: self.capabilities.clone(),
             workflows: self.workflows.clone(),
             group_graph: self.group_graph.clone(),
+            plan_evolution: Arc::new(SurrealPlanEvolutionRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
+            assessments: Arc::new(SurrealAssessmentRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
+            scopes: Arc::new(SurrealScopeRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
+            worktrees: Arc::new(SurrealWorktreeRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
+            session_snapshots: Arc::new(SurrealSessionSnapshotRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
+            provider_diagnostics: Arc::new(SurrealProviderDiagnosticsRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
+            run_recovery: Arc::new(SurrealRunRecoveryRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
+            overnight_runs: Arc::new(SurrealOvernightRunRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
         }
     }
 }
@@ -439,14 +562,12 @@ mod tests {
                 .len(),
             1
         );
-        assert!(
-            owner_b
-                .memory
-                .list_memory_records(&MemoryRecordFilter::default(), 10)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(owner_b
+            .memory
+            .list_memory_records(&MemoryRecordFilter::default(), 10)
+            .await
+            .unwrap()
+            .is_empty());
         assert!(Arc::ptr_eq(&installation.identity, &owner_a.identity));
     }
 }
