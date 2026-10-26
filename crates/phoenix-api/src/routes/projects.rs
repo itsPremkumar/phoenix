@@ -758,7 +758,7 @@ async fn compact_memory(State(state): State<AppState>, principal: Principal, Pat
         .list("workspace", 500)
         .await
         .unwrap_or_default();
-    let expired = state.store.prune_expired_memories().await.unwrap_or(0);
+    let expired = state.memory.prune_expired().await.unwrap_or(0);
     Json(json!({
         "project_id": project.id,
         "considered": memories.len(),

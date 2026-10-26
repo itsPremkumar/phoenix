@@ -1,5 +1,6 @@
 use phoenix_storage::{ProjectRepository, ProjectRow};
 use phoenix_storage_surrealdb::SurrealRepositories;
+use serde_json::json;
 
 fn project(id: &str, name: &str) -> ProjectRow {
     ProjectRow {
@@ -54,10 +55,12 @@ async fn project_crud_is_owner_scoped_and_preserves_archive_semantics() {
         "project-b"
     );
 
-    assert!(owner_a
-        .update_project("project-a", Some("Renamed"), None, None, None, None)
-        .await
-        .unwrap());
+    assert!(
+        owner_a
+            .update_project("project-a", Some("Renamed"), None, None, None, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(
         owner_a
             .get_project("project-a")
@@ -67,22 +70,76 @@ async fn project_crud_is_owner_scoped_and_preserves_archive_semantics() {
             .name,
         "Renamed"
     );
-    assert!(!owner_b
-        .update_project("project-a", Some("stolen"), None, None, None, None)
-        .await
-        .unwrap());
-    assert!(owner_a
-        .set_project_archived("project-a", true)
-        .await
-        .unwrap());
+    assert!(
+        !owner_b
+            .update_project("project-a", Some("stolen"), None, None, None, None)
+            .await
+            .unwrap()
+    );
+    assert!(
+        owner_a
+            .set_project_archived("project-a", true)
+            .await
+            .unwrap()
+    );
     let archived = owner_a.get_project("project-a").await.unwrap().unwrap();
     assert_eq!(archived.state, "archived");
     assert!(archived.archived_at.is_some());
-    assert!(owner_a
-        .set_project_archived("project-a", false)
-        .await
-        .unwrap());
+    assert!(
+        owner_a
+            .set_project_archived("project-a", false)
+            .await
+            .unwrap()
+    );
     let restored = owner_a.get_project("project-a").await.unwrap().unwrap();
     assert_eq!(restored.state, "active");
     assert!(restored.archived_at.is_none());
+}
+
+#[tokio::test]
+async fn project_event_journal_allocates_ordered_owner_scoped_sequences() {
+    let repositories = SurrealRepositories::open_in_memory("owner-a")
+        .await
+        .expect("in-memory SurrealDB opens");
+    let projects = repositories.projects.clone();
+    projects
+        .create_project(&project("project-events", "Event log"))
+        .await
+        .unwrap();
+
+    for id in ["event-1", "event-2"] {
+        projects
+            .put_domain_row(
+                "events",
+                json!({
+                    "id": id,
+                    "project_id": "project-events",
+                    "seq": 0,
+                    "kind": "project.updated",
+                    "actor": "operator",
+                    "message": null,
+                    "payload": "{}",
+                    "created_at": "2026-10-24T00:00:00Z"
+                }),
+            )
+            .await
+            .unwrap();
+    }
+
+    let events = projects
+        .list_domain_rows("events", "project-events")
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["seq"], 1);
+    assert_eq!(events[1]["seq"], 2);
+
+    let owner_b = projects.scoped_to("owner-b");
+    assert!(
+        owner_b
+            .list_domain_rows("events", "project-events")
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }

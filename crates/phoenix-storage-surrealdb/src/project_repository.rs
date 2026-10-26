@@ -238,7 +238,11 @@ impl ProjectRepository for SurrealProjectRepository {
             return Ok(Vec::new());
         }
         let table = Self::domain_table(kind)?;
-        let ordering = if kind == "events" { "sequence ASC" } else { "record_id ASC" };
+        let ordering = if kind == "events" {
+            "sequence ASC"
+        } else {
+            "record_id ASC"
+        };
         let query = format!(
             "SELECT * FROM {table} WHERE owner_id = $owner AND project_id = $project ORDER BY {ordering};"
         );
@@ -253,23 +257,37 @@ impl ProjectRepository for SurrealProjectRepository {
             )
             .await
             .map_err(Self::storage)?;
-        let mut values = rows.into_iter().map(|row| {
-            let mut value: serde_json::Value = serde_json::from_str(&row.payload)
-                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-            if let Some(sequence) = row.sequence {
-                value["seq"] = serde_json::Value::Number(sequence.into());
-            }
-            Ok(value)
-        }).collect::<Result<Vec<_>>>()?;
+        let mut values = rows
+            .into_iter()
+            .map(|row| {
+                let mut value: serde_json::Value = serde_json::from_str(&row.payload)
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                if let Some(sequence) = row.sequence {
+                    value["seq"] = serde_json::Value::Number(sequence.into());
+                }
+                Ok(value)
+            })
+            .collect::<Result<Vec<_>>>()?;
         if kind != "events" {
+<<<<<<< Updated upstream
             fn stamp(value: &serde_json::Value) -> &str {
                 value.get("created_at")
+=======
+            let date = |value: &serde_json::Value| {
+                value
+                    .get("created_at")
+>>>>>>> Stashed changes
                     .or_else(|| value.get("joined_at"))
                     .or_else(|| value.get("last_seen_at"))
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("")
+<<<<<<< Updated upstream
             }
             values.sort_by(|a, b| stamp(a).cmp(stamp(b)));
+=======
+            };
+            values.sort_by(|a, b| date(a).cmp(date(b)));
+>>>>>>> Stashed changes
         }
         Ok(values)
     }
@@ -308,10 +326,57 @@ impl ProjectRepository for SurrealProjectRepository {
             record_id: record_id.clone(),
             owner_id: self.owner_id.clone(),
             project_id,
+<<<<<<< Updated upstream
             sequence: row.get("seq").and_then(serde_json::Value::as_i64),
+=======
+            sequence: None,
+>>>>>>> Stashed changes
             payload: serde_json::to_string(&row)
                 .map_err(|e| PhoenixError::Storage(e.to_string()))?,
         };
+        if kind == "events" {
+            let engine = self.engine.clone();
+            return engine
+                .transaction(move |transaction| {
+                    Box::pin(async move {
+                        let mut response = transaction
+                            .query(
+                                "SELECT sequence FROM phoenix_project_event \
+                                 WHERE owner_id = $owner AND project_id = $project \
+                                   AND sequence != NONE \
+                                 ORDER BY sequence DESC LIMIT 1;",
+                            )
+                            .bind(("owner", value(record.owner_id.clone())))
+                            .bind(("project", value(record.project_id.clone())))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let previous: Vec<ProjectSequenceRecord> = response
+                            .take(0)
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let sequence = previous
+                            .first()
+                            .map(|row| row.sequence.saturating_add(1))
+                            .unwrap_or(1);
+                        let record = ProjectDomainRecord {
+                            sequence: Some(sequence),
+                            ..record
+                        };
+                        transaction
+                            .query("CREATE $id CONTENT $record;")
+                            .bind(("id", value(record.id.clone())))
+                            .bind(("record", value(record)))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        Ok(())
+                    })
+                })
+                .await
+                .map_err(Self::storage);
+        }
         let _: Option<ProjectDomainRecord> = self
             .engine
             .db()
@@ -399,7 +464,11 @@ impl ProjectRepository for SurrealProjectRepository {
             return Ok(false);
         }
         let table = Self::domain_table(kind)?;
-        let id = if kind == "crew" { format!("{project_id}:{id}") } else { id.to_owned() };
+        let id = if kind == "crew" {
+            format!("{project_id}:{id}")
+        } else {
+            id.to_owned()
+        };
         let query = format!(
             "DELETE FROM {table} WHERE owner_id = $owner AND project_id = $project AND record_id = $id RETURN BEFORE;"
         );

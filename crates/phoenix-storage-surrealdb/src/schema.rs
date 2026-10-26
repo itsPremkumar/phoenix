@@ -620,6 +620,8 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE thread TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS mode ON TABLE thread TYPE string DEFAULT 'default';
     DEFINE FIELD IF NOT EXISTS session_name ON TABLE thread TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS forked_from ON TABLE thread TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS forked_at_message_id ON TABLE thread TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS bot_id ON TABLE thread TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS chat_scope ON TABLE thread TYPE string DEFAULT 'chat';
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread TYPE datetime;
@@ -2600,6 +2602,7 @@ pub const PROJECT_DOMAIN_SCHEMA: &[&str] = &[r#"
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_event TYPE string;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_event TYPE string;
     DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS sequence ON TABLE phoenix_project_event TYPE option<int>;
     DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_event TYPE string;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_goal TYPE string;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_goal TYPE string;
@@ -2621,6 +2624,7 @@ pub const PROJECT_DOMAIN_SCHEMA: &[&str] = &[r#"
     DEFINE INDEX IF NOT EXISTS phoenix_project_crew_scope ON TABLE phoenix_project_crew COLUMNS owner_id, project_id, record_id UNIQUE;
     DEFINE INDEX IF NOT EXISTS phoenix_project_presence_scope ON TABLE phoenix_project_presence COLUMNS owner_id, project_id, record_id UNIQUE;
     DEFINE INDEX IF NOT EXISTS phoenix_project_event_scope ON TABLE phoenix_project_event COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_event_sequence ON TABLE phoenix_project_event COLUMNS owner_id, project_id, sequence UNIQUE;
     DEFINE INDEX IF NOT EXISTS phoenix_project_goal_scope ON TABLE phoenix_project_goal COLUMNS owner_id, project_id, record_id UNIQUE;
     DEFINE INDEX IF NOT EXISTS phoenix_project_trajectory_scope ON TABLE phoenix_project_trajectory COLUMNS owner_id, project_id, record_id UNIQUE;
 "#];

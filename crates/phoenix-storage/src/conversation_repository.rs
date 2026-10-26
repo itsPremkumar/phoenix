@@ -46,6 +46,14 @@ pub trait ConversationRepository: Send + Sync {
         title: Option<&str>,
         workspace: Option<&str>,
     ) -> Result<bool>;
+    /// Fork an owned thread, copying its transcript through the optional message id.
+    async fn fork_thread(
+        &self,
+        source: ThreadId,
+        new_id: ThreadId,
+        name: Option<&str>,
+        at_message_id: Option<&str>,
+    ) -> Result<bool>;
     async fn delete_thread(&self, id: ThreadId) -> Result<bool>;
     async fn insert_message(&self, message: &MessageRow) -> Result<()>;
     async fn list_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<MessageRow>>;
@@ -161,6 +169,23 @@ impl ConversationRepository for Store {
         workspace: Option<&str>,
     ) -> Result<bool> {
         Store::update_thread(self, id, title, workspace).await
+    }
+
+    async fn fork_thread(
+        &self,
+        source: ThreadId,
+        new_id: ThreadId,
+        name: Option<&str>,
+        at_message_id: Option<&str>,
+    ) -> Result<bool> {
+        Store::fork_thread(
+            self,
+            &source.to_string(),
+            &new_id.to_string(),
+            name,
+            at_message_id,
+        )
+        .await
     }
 
     async fn delete_thread(&self, id: ThreadId) -> Result<bool> {
@@ -406,6 +431,41 @@ impl ConversationRepository for ScopedSqliteConversationRepository {
     ) -> Result<bool> {
         self.ensure_owned(&id.to_string()).await?;
         self.store.update_thread(id, title, workspace).await
+    }
+
+    async fn fork_thread(
+        &self,
+        source: ThreadId,
+        new_id: ThreadId,
+        name: Option<&str>,
+        at_message_id: Option<&str>,
+    ) -> Result<bool> {
+        if self.get_thread(source).await?.is_none() {
+            return Ok(false);
+        }
+        if !self
+            .store
+            .fork_thread(
+                &source.to_string(),
+                &new_id.to_string(),
+                name,
+                at_message_id,
+            )
+            .await?
+        {
+            return Ok(false);
+        }
+        if !self
+            .store
+            .set_resource_owner(OwnedResource::Threads, &new_id.to_string(), &self.owner_id)
+            .await?
+        {
+            return Err(PhoenixError::NotFound {
+                entity: "thread",
+                id: new_id.to_string(),
+            });
+        }
+        Ok(true)
     }
 
     async fn insert_message(&self, message: &MessageRow) -> Result<()> {

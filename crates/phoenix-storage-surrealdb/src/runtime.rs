@@ -17,7 +17,7 @@ use phoenix_storage::{
     AutomationRepository, BotConfigRepository, BotRepository, CapabilityRepository,
     ContextWindowRepository, ConversationRepository, CronRepository, CrossSessionRepository,
     EstopRepository, EvolutionRepository, GoalContractRepository, GoalRepository,
-    GroupGraphRepository, IdentityRepository, LearningRepository, ManagedSubagentRepository, MemoryRepository, ModRepository,
+    GroupGraphRepository, IdentityRepository, LearningRepository, ManagedSubagentRepository, MemoryRepository, ModRepository, SwarmRepository,
     NotificationRepository, OperationsRepository, OwnershipRepository, PeerRepository,
     ProjectRepository, RepairRepository, RoutingRepository, RunRepository, ScheduledJobRepository,
     ScorecardRepository, SessionSearchRepository, SkillRepository, StorageHealthRepository,
@@ -35,9 +35,15 @@ use crate::{
     SurrealMemoryStore, SurrealManagedSubagentRepository, SurrealModRepository, SurrealNotificationRepository,
     SurrealOperationsRepository, SurrealPeerRepository, SurrealProjectRepository,
     SurrealRepairRepository, SurrealResult, SurrealRoutingRepository, SurrealRunRepository,
+<<<<<<< Updated upstream
     SurrealScheduledJobRepository, SurrealScorecardRepository, SurrealSessionSearchRepository,
     SurrealSkillRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
     SurrealUsageRepository, SurrealWorkflowRepository,
+=======
+    SurrealScheduledJobRepository, SurrealSessionSearchRepository, SurrealSkillRepository,
+    SurrealSwarmRepository, SurrealTaskRepository, SurrealToolLedgerRepository, SurrealUsageRepository,
+    SurrealWorkflowRepository,
+>>>>>>> Stashed changes
 };
 
 /// Repository adapters that share one opened SurrealDB engine.
@@ -65,6 +71,8 @@ pub struct SurrealRepositories {
     pub runs: Arc<dyn RunRepository>,
     /// Owner-bound workforce bot profiles, revisions, events, and usage views.
     pub bots: Arc<dyn BotRepository>,
+    /// Owner-bound swarm lifecycle, membership, assigned-task, and event persistence.
+    pub swarms: Arc<dyn SwarmRepository>,
     /// Owner-bound direct and swarm messages for the workforce control plane.
     pub agent_messages: Arc<dyn AgentMessageRepository>,
     /// Owner-bound bot model settings and routines.
@@ -169,6 +177,11 @@ impl SurrealRepositories {
             context_windows: Arc::new(SurrealContextWindowRepository::new(engine.clone())),
             runs: Arc::new(SurrealRunRepository::new(core.clone(), owner_id.clone())),
             bots: Arc::new(SurrealBotRepository::new(core.clone(), owner_id.clone())),
+            swarms: Arc::new(SurrealSwarmRepository::new(
+                core.clone(),
+                owner_id.clone(),
+                Arc::new(SurrealTaskRepository::new(core.clone(), owner_id.clone())),
+            )),
             agent_messages: Arc::new(SurrealAgentMessageRepository::new(
                 core.clone(),
                 owner_id.clone(),
@@ -281,6 +294,14 @@ impl SurrealRepositories {
             bots: Arc::new(SurrealBotRepository::new(
                 self.core.clone(),
                 owner_id.clone(),
+            )),
+            swarms: Arc::new(SurrealSwarmRepository::new(
+                self.core.clone(),
+                owner_id.clone(),
+                Arc::new(SurrealTaskRepository::new(
+                    self.core.clone(),
+                    owner_id.clone(),
+                )),
             )),
             agent_messages: Arc::new(SurrealAgentMessageRepository::new(
                 self.core.clone(),

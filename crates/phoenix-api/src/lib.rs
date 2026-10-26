@@ -74,6 +74,8 @@ pub struct AppState {
     pub(crate) task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
     /// Optional backend for bot profiles and operator-visible agent catalogs.
     pub(crate) bot_repository: Option<std::sync::Arc<dyn phoenix_storage::BotRepository>>,
+    /// Optional owner-scoped backend for workforce swarms.
+    pub(crate) swarm_repository: Option<std::sync::Arc<dyn phoenix_storage::SwarmRepository>>,
     /// Optional backend for workforce direct and swarm messages.
     pub(crate) agent_message_repository:
         Option<std::sync::Arc<dyn phoenix_storage::AgentMessageRepository>>,
@@ -222,6 +224,12 @@ impl AppState {
 
     pub(crate) fn bots(&self) -> std::sync::Arc<dyn phoenix_storage::BotRepository> {
         self.bot_repository
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
+    }
+
+    pub(crate) fn swarms(&self) -> std::sync::Arc<dyn phoenix_storage::SwarmRepository> {
+        self.swarm_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
@@ -479,6 +487,7 @@ pub fn router_with_automations(
             run_repository: None,
             routing_repository: None,
             bot_repository: None,
+            swarm_repository: None,
             agent_message_repository: None,
             bot_config_repository: None,
             managed_subagent_repository: None,
@@ -542,6 +551,8 @@ pub struct Extras {
     pub routing_repository: Option<std::sync::Arc<dyn phoenix_storage::RoutingRepository>>,
     /// Optional backend for agent profile and delegation target reads.
     pub bot_repository: Option<std::sync::Arc<dyn phoenix_storage::BotRepository>>,
+    /// Optional owner-scoped backend for workforce swarms.
+    pub swarm_repository: Option<std::sync::Arc<dyn phoenix_storage::SwarmRepository>>,
     /// Optional backend for workforce direct and swarm messages.
     pub agent_message_repository:
         Option<std::sync::Arc<dyn phoenix_storage::AgentMessageRepository>>,
@@ -946,6 +957,7 @@ pub fn router_with_extras(
             routing_repository: extras.routing_repository,
             task_repository: extras.task_repository,
             bot_repository: extras.bot_repository,
+            swarm_repository: extras.swarm_repository,
             agent_message_repository: extras.agent_message_repository,
             bot_config_repository: extras.bot_config_repository,
             managed_subagent_repository: extras.managed_subagent_repository,

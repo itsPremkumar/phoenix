@@ -62,6 +62,12 @@ pub struct ThreadRecord {
     /// A unique local name other sessions may use to address this thread.
     #[serde(default)]
     pub session_name: Option<String>,
+    /// Source thread for a fork, when this thread was forked.
+    #[serde(default)]
+    pub forked_from: Option<String>,
+    /// Optional message id at which the fork transcript ends.
+    #[serde(default)]
+    pub forked_at_message_id: Option<String>,
     /// When it was created.
     pub created_at: Datetime,
     /// When it was last changed.

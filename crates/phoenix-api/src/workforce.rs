@@ -221,7 +221,7 @@ async fn swarm_or_404(
     state: &AppState,
     swarm_id: &str,
 ) -> Result<phoenix_storage::SwarmRow, Response> {
-    match state.store.get_swarm(swarm_id).await {
+    match state.swarms().get_swarm(swarm_id).await {
         Ok(Some(swarm)) => Ok(swarm),
         Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "swarm not found")),
         Err(error) => Err(phoenix_error(error)),
@@ -264,7 +264,7 @@ async fn create_bot(
 ) -> Response {
     let role = input.role.as_deref().unwrap_or("general");
     match state
-        .store
+        .swarms()
         .create_bot(
             &input.name,
             input.display_name.as_deref(),
@@ -1173,7 +1173,7 @@ async fn get_swarm(State(state): State<AppState>, Path(swarm_id): Path<String>) 
         Ok(swarm) => swarm,
         Err(response) => return response,
     };
-    let members = match state.store.list_swarm_members(&swarm.id).await {
+    let members = match state.swarms().list_swarm_members(&swarm.id).await {
         Ok(members) => members,
         Err(error) => return phoenix_error(error),
     };
@@ -1189,7 +1189,7 @@ async fn get_swarm(State(state): State<AppState>, Path(swarm_id): Path<String>) 
             "joined_at": member.joined_at,
         }));
     }
-    let tasks = match state.store.list_swarm_tasks(&swarm.id).await {
+    let tasks = match state.swarms().list_swarm_tasks(&swarm.id).await {
         Ok(tasks) => tasks,
         Err(error) => return phoenix_error(error),
     };
@@ -1214,7 +1214,7 @@ async fn get_swarm(State(state): State<AppState>, Path(swarm_id): Path<String>) 
 }
 
 async fn start_swarm(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
-    match state.store.start_swarm(&swarm_id, ACTOR).await {
+    match state.swarms().start_swarm(&swarm_id, ACTOR).await {
         Ok((swarm, assigned)) => Json(json!({
             "data": swarm_json(&swarm),
             "assigned_tasks": assigned,
@@ -1230,7 +1230,7 @@ async fn pause_swarm(
     Json(input): Json<OptionalReason>,
 ) -> Response {
     match state
-        .store
+        .swarms()
         .transition_swarm_state(
             &swarm_id,
             SwarmState::Paused,
@@ -1246,7 +1246,7 @@ async fn pause_swarm(
 
 async fn resume_swarm(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
     match state
-        .store
+        .swarms()
         .transition_swarm_state(&swarm_id, SwarmState::Running, ACTOR, None)
         .await
     {
@@ -1261,7 +1261,7 @@ async fn cancel_swarm(
     Json(input): Json<OptionalReason>,
 ) -> Response {
     match state
-        .store
+        .swarms()
         .transition_swarm_state(
             &swarm_id,
             SwarmState::Cancelled,
@@ -1306,7 +1306,7 @@ async fn remove_swarm_member(
     State(state): State<AppState>,
     Path((swarm_id, bot_id)): Path<(String, String)>,
 ) -> Response {
-    match state.store.remove_swarm_member(&swarm_id, &bot_id).await {
+    match state.swarms().remove_swarm_member(&swarm_id, &bot_id).await {
         Ok(()) => Json(json!({"data": true})).into_response(),
         Err(error) => phoenix_error(error),
     }
@@ -1321,7 +1321,7 @@ async fn swarm_events(
         return response;
     }
     match state
-        .store
+        .swarms()
         .swarm_events(&swarm_id, query.limit.unwrap_or(100))
         .await
     {
@@ -1416,7 +1416,7 @@ async fn swarm_tasks(State(state): State<AppState>, Path(swarm_id): Path<String>
         Ok(swarm) => swarm,
         Err(response) => return response,
     };
-    let tasks = match state.store.list_swarm_tasks(&swarm.id).await {
+    let tasks = match state.swarms().list_swarm_tasks(&swarm.id).await {
         Ok(tasks) => tasks,
         Err(error) => return phoenix_error(error),
     };
@@ -1449,7 +1449,7 @@ async fn swarm_graph(State(state): State<AppState>, Path(swarm_id): Path<String>
         Ok(swarm) => swarm,
         Err(response) => return response,
     };
-    let tasks = match state.store.list_swarm_tasks(&swarm.id).await {
+    let tasks = match state.swarms().list_swarm_tasks(&swarm.id).await {
         Ok(tasks) => tasks,
         Err(error) => return phoenix_error(error),
     };

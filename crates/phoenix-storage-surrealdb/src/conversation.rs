@@ -346,6 +346,8 @@ impl ConversationRepository for SurrealConversationRepository {
                 workspace: workspace.map(str::to_string),
                 mode: "default".to_string(),
                 session_name: None,
+                forked_from: None,
+                forked_at_message_id: None,
                 created_at: now,
                 updated_at: now,
                 history_seq: 0,
@@ -503,6 +505,112 @@ impl ConversationRepository for SurrealConversationRepository {
             .await
             .map_err(Self::storage_error)?;
         Ok(!updated.is_empty())
+    }
+
+    async fn fork_thread(
+        &self,
+        source: ThreadId,
+        new_id: ThreadId,
+        name: Option<&str>,
+        at_message_id: Option<&str>,
+    ) -> Result<bool> {
+        let Some(origin) = self
+            .core
+            .get_thread_for_owner(&source.to_string(), &self.owner_id)
+            .await
+            .map_err(Self::storage_error)?
+        else {
+            return Ok(false);
+        };
+
+        let mut messages: Vec<MessageRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM message WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at ASC, id ASC;",
+                vec![
+                    ("thread", crate::engine::value(RecordId::new("thread", source.to_string()))),
+                    ("owner", crate::engine::value(self.owner_id.clone())),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+
+        if let Some(cutoff) = at_message_id {
+            match messages
+                .iter()
+                .position(|message| message.record_id == cutoff)
+            {
+                Some(index) => messages.truncate(index + 1),
+                None => messages.clear(),
+            }
+        }
+
+        let fork_title = Some(match origin.title.as_deref() {
+            Some(title) => format!("{title} (fork)"),
+            None => "(fork)".to_string(),
+        });
+        let now = Datetime::now();
+        let fork = ThreadRecord {
+            id: RecordId::new("thread", new_id.to_string()),
+            record_id: new_id.to_string(),
+            owner_id: self.owner_id.clone(),
+            title: fork_title,
+            workspace: origin.workspace,
+            mode: origin.mode,
+            session_name: name.map(str::to_string),
+            forked_from: Some(source.to_string()),
+            forked_at_message_id: at_message_id.map(str::to_string),
+            created_at: now,
+            updated_at: now,
+            history_seq: 0,
+        };
+        self.core
+            .create_thread(&fork)
+            .await
+            .map_err(Self::storage_error)?;
+
+        for (index, message) in messages.into_iter().enumerate() {
+            let copied = MessageRecord {
+                id: RecordId::new("message", format!("{}-m{index}", new_id)),
+                record_id: format!("{}-m{index}", new_id),
+                owner_id: self.owner_id.clone(),
+                thread_id: RecordId::new("thread", new_id.to_string()),
+                run_id: message.run_id,
+                role: message.role,
+                parts: message.parts,
+                name: message.name,
+                tool_call_id: message.tool_call_id,
+                tool_calls: message.tool_calls,
+                created_at: message.created_at,
+            };
+            let appended = self
+                .core
+                .append_message_for_owner(&copied, &self.owner_id)
+                .await
+                .map_err(Self::storage_error);
+            match appended {
+                Ok(true) => {}
+                Ok(false) => {
+                    let _ = self
+                        .core
+                        .delete_thread_for_owner(&new_id.to_string(), &self.owner_id)
+                        .await;
+                    return Err(PhoenixError::NotFound {
+                        entity: "thread",
+                        id: new_id.to_string(),
+                    });
+                }
+                Err(error) => {
+                    let _ = self
+                        .core
+                        .delete_thread_for_owner(&new_id.to_string(), &self.owner_id)
+                        .await;
+                    return Err(error);
+                }
+            }
+        }
+        Ok(true)
     }
 
     async fn delete_thread(&self, id: ThreadId) -> Result<bool> {

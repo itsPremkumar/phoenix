@@ -947,13 +947,21 @@ pub struct ExportQuery {
     pub format: Option<String>,
 }
 
-async fn network_waits(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn network_waits(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
     let id = match ThreadId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    let runs = state
-        .store
+    let repository = state
+        .run_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&memory_owner_for_principal(&principal));
+    let runs = repository
         .list_runs_for_thread(id, 200)
         .await
         .unwrap_or_default();
@@ -1093,6 +1101,7 @@ async fn put_artifact(
 
 async fn page_runs(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
     Query(query): Query<PageQuery>,
 ) -> Response {
@@ -1102,8 +1111,12 @@ async fn page_runs(
     };
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     let offset = query.offset.unwrap_or(0);
-    let runs = state
-        .store
+    let repository = state
+        .run_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&memory_owner_for_principal(&principal));
+    let runs = repository
         .list_runs_for_thread(id, 5000)
         .await
         .unwrap_or_default();
@@ -1895,6 +1908,7 @@ async fn set_name(
 /// keeps its own history, so the session it came from can still be resumed unchanged.
 async fn fork_thread(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
@@ -1905,9 +1919,8 @@ async fn fork_thread(
     let new_id = ThreadId::new();
     let name = body.get("name").and_then(Value::as_str);
     let at_message_id = body.get("at_message_id").and_then(Value::as_str);
-    match state
-        .store
-        .fork_thread(&id.to_string(), &new_id.to_string(), name, at_message_id)
+    match conversation_repository(&state, &principal)
+        .fork_thread(id, new_id, name, at_message_id)
         .await
     {
         Ok(true) => Json(json!({
@@ -1917,7 +1930,7 @@ async fn fork_thread(
         }))
         .into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "thread not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => thread_error(error),
     }
 }
 
