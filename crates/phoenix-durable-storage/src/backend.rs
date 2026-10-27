@@ -24,6 +24,7 @@ use phoenix_durable_core::task::{ConversationRow, Submission, TaskRecord};
 use phoenix_durable_core::Ctx;
 use serde::{Deserialize, Serialize};
 use surrealdb::engine::any::Any;
+use surrealdb::types::SurrealValue;
 use surrealdb::Surreal;
 
 /// Where the durable datastore lives.
@@ -51,14 +52,14 @@ pub type Db = Surreal<Any>;
 
 // Row shapes: scalars as native columns, payloads as JSON strings.
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, SurrealValue)]
 struct ConversationBlob {
     id: String,
     ownership: String,
     created_at: i64,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, SurrealValue)]
 struct EntryBlob {
     seq: i64,
     idx: i64,
@@ -66,7 +67,7 @@ struct EntryBlob {
     payload: String, // JSON: EntryRow minus seq
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, SurrealValue)]
 struct DocumentBlob {
     conversation_id: String,
     kind: String,
@@ -75,7 +76,7 @@ struct DocumentBlob {
     data: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, SurrealValue)]
 struct DocumentHistoryBlob {
     conversation_id: String,
     kind: String,
@@ -84,37 +85,37 @@ struct DocumentHistoryBlob {
     data: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, SurrealValue)]
 struct TaskBlob {
     id: String,
     payload: String, // JSON: TaskRecord
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, SurrealValue)]
 struct SubmissionBlob {
     id: String,
     payload: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, SurrealValue)]
 struct MemoBlob {
     task_id: String,
     key: String,
     value: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, SurrealValue)]
 struct CommitLogBlob {
     seq: i64,
     batch: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, SurrealValue)]
 struct SeqBlob {
     seq: i64,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, SurrealValue)]
 struct LeaseBlob {
     owner: String,
     expires_at: i64,
@@ -163,8 +164,9 @@ impl SurrealStorage {
             .db
             .query("SELECT seq FROM durable_meta:global;")
             .await
+            .map_err(query_err)?
+            .check()
             .map_err(query_err)?;
-        response.check().map_err(query_err)?;
         let rows: Vec<SeqBlob> = response.take(0).map_err(query_err)?;
         Ok(rows.first().map(|r| r.seq as u64).unwrap_or(0))
     }
@@ -206,8 +208,9 @@ async fn apply_schema(db: &Db) -> Result<(), StorageError> {
     let mut response = db
         .query("SELECT seq FROM durable_meta:global;")
         .await
+        .map_err(query_err)?
+        .check()
         .map_err(query_err)?;
-    response.check().map_err(query_err)?;
     let rows: Vec<SeqBlob> = response.take(0).map_err(query_err)?;
     if rows.is_empty() {
         let mut response = db
@@ -363,8 +366,12 @@ async fn read_all<T: for<'de> Deserialize<'de>>(
     db: &Db,
     sql: &str,
 ) -> Result<Vec<T>, StorageError> {
-    let mut response = db.query(sql).await.map_err(query_err)?;
-    response.check().map_err(query_err)?;
+    let mut response = db
+        .query(sql)
+        .await
+        .map_err(query_err)?
+        .check()
+        .map_err(query_err)?;
     response.take(0).map_err(query_err)
 }
 
@@ -388,8 +395,9 @@ impl StorageBackend for SurrealStorage {
                     .bind(("rid", request_id.clone()))
                     .bind(("sid", submission.id.clone()))
                     .await
+                    .map_err(query_err)?
+                    .check()
                     .map_err(query_err)?;
-                response.check().map_err(query_err)?;
                 let rows: Vec<serde_json::Value> = response.take(0).map_err(query_err)?;
                 if !rows.is_empty() {
                     return Err(StorageError::DuplicateRequest(
@@ -500,8 +508,9 @@ impl StorageBackend for SurrealStorage {
             .bind(("since", since as i64))
             .bind(("limit", limit as i64))
             .await
+            .map_err(query_err)?
+            .check()
             .map_err(query_err)?;
-        response.check().map_err(query_err)?;
         let rows: Vec<CommitLogBlob> = response.take(0).map_err(query_err)?;
         let mut records = Vec::new();
         for row in rows {
@@ -538,8 +547,9 @@ impl StorageBackend for SurrealStorage {
             .bind(("exp", lease.expires_at))
             .bind(("now", now))
             .await
+            .map_err(query_err)?
+            .check()
             .map_err(query_err)?;
-        response.check().map_err(query_err)?;
         let rows: Vec<LeaseBlob> = response.take(0).map_err(query_err)?;
         match rows.first() {
             Some(acquired) if acquired.owner == owner => Ok(OwnershipLease {
@@ -568,8 +578,9 @@ impl StorageBackend for SurrealStorage {
             .bind(("owner", owner.to_string()))
             .bind(("exp", now + ttl_ms as i64))
             .await
+            .map_err(query_err)?
+            .check()
             .map_err(query_err)?;
-        response.check().map_err(query_err)?;
         let rows: Vec<LeaseBlob> = response.take(0).map_err(query_err)?;
         rows.first()
             .map(|l| OwnershipLease {
