@@ -818,7 +818,7 @@ fn declared_parameters(
                 .expect("schema was checked as an object")
                 .remove("enum");
             for option in options {
-                if let Some(reason) = validate_provider_parameter(name, option, &value_schema) {
+                if let Some(reason) = validate_provider_parameter(&name, option, &value_schema) {
                     return Err(DelegationRouteError::new(format!(
                         "delegation backend '{}' declared invalid enum values for '{name}': {reason}",
                         provider.name()

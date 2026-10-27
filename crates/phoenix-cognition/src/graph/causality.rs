@@ -7,6 +7,7 @@
 //! rendered as readable chains.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use surrealdb::types::SurrealValue;
 
 use crate::repo::CognitionRepo;
 use crate::types::{CognitionResult, EntityRecord, FactKind, FactRecord, OwnerScope};
@@ -174,11 +175,12 @@ pub async fn chains_forward(
             next_path.push(fact.to_entity.clone());
             let mut next_links = links.clone();
             next_links.push(fact.clone());
+            let mut entities = Vec::with_capacity(next_path.len());
+            for id in &next_path {
+                entities.push(entity(repo, owner, id, &names).await);
+            }
             let chain = CausalChain {
-                entities: next_path
-                    .iter()
-                    .map(|id| entity(repo, owner, id, &names))
-                    .collect(),
+                entities,
                 links: next_links.clone(),
             };
             chains.push(chain);
@@ -200,8 +202,8 @@ pub async fn root_causes(
     for fact in effects_of(repo, owner, entity_record_id).await? {
         chains.push(CausalChain {
             entities: vec![
-                entity(repo, owner, &fact.from_entity, &names),
-                entity(repo, owner, &fact.to_entity, &names),
+                entity(repo, owner, &fact.from_entity, &names).await,
+                entity(repo, owner, &fact.to_entity, &names).await,
             ],
             links: vec![fact],
         });

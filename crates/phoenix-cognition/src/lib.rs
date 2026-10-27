@@ -110,6 +110,7 @@ pub mod working;
 pub mod zettel;
 
 pub use repo::CognitionRepo;
+pub use phoenix_memory::MemoryType;
 pub use plugin::{
     CognitionAffectCapability, CognitionBanditCapability, CognitionBlackboardCapability,
     CognitionCaptureCapability, CognitionCausalityCapability, CognitionCommunitiesCapability,

@@ -2042,14 +2042,19 @@ impl AgentRunner {
                 agent_id: target_id,
                 name: bot.name.clone(),
                 display_name: bot.display_name.clone(),
-                soul: self.bot_profile_soul(bot)?,
+                soul: self
+                    .bot_profile_soul(bot)
+                    .map_err(|error| error.to_string())?,
                 toolsets: bot_toolsets(bot),
             }),
             model,
             Some(budget),
         );
         let mut child = child;
-        if let Some(preset) = self.bot_subagent_preset(bot)? {
+        if let Some(preset) = self
+            .bot_subagent_preset(bot)
+            .map_err(|error| error.to_string())?
+        {
             // Presets may narrow a child profile's configured step ceiling, never widen it.
             child.config.agent.max_steps = child
                 .config
@@ -4890,9 +4895,10 @@ impl AgentRunner {
                     tracing::debug!(scope=%proposal.scope,"background memory proposal used an unknown scope");
                     return;
                 }
+                if let Some(memory) = self.memory.as_ref() {
                 if self.config.learning.memory_write_approval {
                     match self
-                        .memory
+                        memory
                         .stage_proposal(
                             proposal.kind,
                             proposal.scope,
@@ -4915,7 +4921,7 @@ impl AgentRunner {
                 } else {
                     let tags = proposal.tags.iter().map(String::as_str).collect::<Vec<_>>();
                     match self
-                        .memory
+                        memory
                         .add_with_source(
                             proposal.kind,
                             proposal.scope,
@@ -4935,6 +4941,7 @@ impl AgentRunner {
                             tracing::debug!(%error,"background memory write failed validation")
                         }
                     }
+                }
                 }
             }
             _ => {}
@@ -6855,7 +6862,7 @@ impl AgentRunner {
                 tool_specs.push(
                     ToolSpec::new(
                         DELEGATE_TASK_TOOL,
-                        append_provider_description("Delegate a bounded task to a named Phoenix specialist. Choose the `agent` by name and either one `task` or a `tasks` batch. `mode` defaults to `delegate` (the child returns findings); `transfer` hands the turn over; `spawn` runs the child independently for `collect_subagent`.", &provider_description),
+                        append_provider_description("Delegate a bounded task to a named Phoenix specialist. Choose the `agent` by name and either one `task` or a `tasks` batch. `mode` defaults to `delegate` (the child returns findings); `transfer` hands the turn over; `spawn` runs the child independently for `collect_subagent`.".to_owned(), &provider_description),
                         schema,
                         RiskLevel::ReadOnly,
                     )

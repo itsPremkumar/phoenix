@@ -42,7 +42,7 @@ pub async fn compress(
 /// The extractive fallback: rank sentences by query-term overlap and keep the
 /// best ones in their original order until the budget is spent.
 pub fn extractive(text: &str, query: &str, budget_bytes: usize) -> String {
-    let terms: Vec<&str> = query
+    let terms: Vec<String> = query
         .split_whitespace()
         .map(str::trim)
         .filter(|term| term.len() >= 3)

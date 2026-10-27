@@ -7,6 +7,8 @@
 //! the remaining context budget, so a byte-tight prompt gets the L3 paragraph
 //! and a roomy one gets the L1 detail. Dream rollups keep the tree current.
 
+use surrealdb::types::SurrealValue;
+
 use crate::repo::CognitionRepo;
 use crate::types::{CognitionResult, HierarchyNode, OwnerScope};
 
