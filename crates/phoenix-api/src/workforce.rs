@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::str::FromStr;
 
-use crate::{api_error, phoenix_error, AppState};
+use crate::{api_error, phoenix_error, AppState, ScopedAppState};
 
 const ACTOR: &str = "operator";
 

@@ -200,8 +200,8 @@ impl ControlPlane {
             return Ok(ReconciliationSummary::skipped(run_id));
         };
         let latest = repo.latest(run_id).await?;
-        let (status, pending) = match latest {
-            None => (None, 0i64),
+        let (status, pending, note) = match latest {
+            None => (None, 0i64, None),
             Some(recovery) => {
                 let mut note = None;
                 let mut status = recovery.status.clone();
@@ -217,7 +217,7 @@ impl ControlPlane {
                     note = Some("recovery was stuck in restoring; reset to pending".into());
                 }
                 let pending = repo.pending_ambiguous(run_id).await?.len() as i64;
-                (Some(status), pending)
+                (Some(status), pending, note)
             }
         };
         Ok(ReconciliationSummary {

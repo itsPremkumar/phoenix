@@ -898,7 +898,7 @@ pub async fn run_sequential(
         history.push((
             checkpoint_label.clone(),
             work_dir.join("harnesses").join(&checkpoint_label),
-            Some(std::mem::take(&mut checkpoint_view)),
+            Some(checkpoint_view.clone()),
         ));
         current_harness = composed.tree;
     }

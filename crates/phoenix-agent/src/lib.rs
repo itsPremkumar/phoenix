@@ -4897,8 +4897,7 @@ impl AgentRunner {
                 }
                 if let Some(memory) = self.memory.as_ref() {
                 if self.config.learning.memory_write_approval {
-                    match self
-                        memory
+                    match memory
                         .stage_proposal(
                             proposal.kind,
                             proposal.scope,
@@ -4920,8 +4919,7 @@ impl AgentRunner {
                     }
                 } else {
                     let tags = proposal.tags.iter().map(String::as_str).collect::<Vec<_>>();
-                    match self
-                        memory
+                    match memory
                         .add_with_source(
                             proposal.kind,
                             proposal.scope,

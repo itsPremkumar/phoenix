@@ -18,7 +18,7 @@ use crate::spec::BenchmarkAdapter;
 use crate::tree::HarnessTree;
 
 /// The settings one harnessing run uses.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HarnessRunSettings {
     /// The width or the depth of the recursion.
     pub k: usize,
