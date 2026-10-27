@@ -316,22 +316,10 @@ async fn list_records(
         }
     }
     if types.is_empty() {
-        // No type filter: list every live record in the scope.
-        let filter = phoenix_storage::MemoryRecordFilter {
-            scope: Some(scope.clone()),
-            state: Some(phoenix_memory::MemoryState::Active.as_str().to_string()),
-            ..phoenix_storage::MemoryRecordFilter::default()
-        };
-        match state
-            .memory
-            .store()
-            .list_memory_records(&filter, limit)
-            .await
-        {
-            Ok(rows) => {
-                for row in rows {
-                    items.push(phoenix_memory::row_to_item(row));
-                }
+        // No type filter: list every category the active retrieval policy permits.
+        match state.memory.list_all(&scope, limit).await {
+            Ok(records) => {
+                items.extend(records);
             }
             Err(error) => {
                 return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
@@ -1735,18 +1723,12 @@ async fn decay(
         .scope
         .clone()
         .unwrap_or_else(|| state.config.memory.scope_name());
-    let filter = phoenix_storage::MemoryRecordFilter {
-        scope: Some(scope.clone()),
-        state: Some(phoenix_memory::MemoryState::Active.as_str().to_string()),
-        ..phoenix_storage::MemoryRecordFilter::default()
-    };
-    let rows = match state.memory.store().list_memory_records(&filter, 500).await {
+    let rows = match state.memory.list_all(&scope, 500).await {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     };
     let data: Vec<Value> = rows
         .into_iter()
-        .map(phoenix_memory::row_to_item)
         .map(|item| {
             let assessment = decay.assess(&item);
             json!({

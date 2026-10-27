@@ -1,38 +1,38 @@
 # SurrealDB local setup: what runs today
 
-**Status checked:** 2026-10-24 against `phoenix.toml.example`,
+**Status checked:** 2026-10-27 against `phoenix.toml.example`,
 `crates/phoenix-cli/src/serve.rs`, `crates/phoenix-cli/src/exec.rs`,
 `crates/phoenix-cli/src/memory.rs`, `crates/phoenix-storage-surrealdb/src/config.rs`,
-`crates/phoenix-storage-surrealdb/src/repair_repository.rs` and
+`crates/phoenix-storage-surrealdb/src/repair_repository.rs`,
+`crates/phoenix-api/src/lib.rs`, and
 `apps/frontend/next.config.mjs`.
 
-This page separates two things that are easy to confuse:
-
-1. the **complete local Phoenix runtime** (the API, the operator UI, threads, runs,
-   tasks, auth and automations), which is SQLite-backed today; and
-2. the **standalone SurrealDB memory slice**, which is usable from the CLI but is
-   not wired into `phoenix serve` or the browser UI.
-
-Do not describe the second as full SurrealDB support. `phoenix serve` refuses it
-on purpose rather than silently writing SQLite.
+This page separates the partially migrated server runtime from standalone
+SurrealDB CLI commands. `phoenix serve` now opens the selected SurrealDB
+repositories and injects them into a growing set of server and agent seams.
+However, the server still constructs the SQLite `Store`, `AppState` retains it,
+and many API handlers still call it directly or use it as a compatibility
+fallback. Selecting SurrealDB therefore does **not** yet prove that every route
+or background worker uses SurrealDB. Treat the primary-database migration as
+incomplete until each route has an explicit repository path and the remaining
+SQLite paths fail visibly in Surreal mode.
 
 ## What works today
 
 | Surface | Backend | Status |
 | --- | --- | --- |
-| `phoenix serve`, `/api/*`, the operator UI | SQLite | Supported local alpha |
+| `phoenix serve`, `/api/*`, the operator UI | SurrealDB repositories for injected domains; SQLite compatibility `Store` remains open and is still used by unported routes | Partial migration; not the complete SurrealDB runtime |
 | `phoenix exec` and most SQLite-backed CLI commands | SQLite | Refuse to run when `database.engine = "surreal"` |
 | `phoenix repair queue\|resolve` | Configured engine | Reads and resolves repair handoffs in SQLite or SurrealDB; there is no active repair-attempt producer |
-| `phoenix usage` | Configured engine | SQLite and SurrealDB repository paths; server-side recording remains SQLite until serve is ported |
+| `phoenix usage` | Configured engine | CLI reads selected repository; server model usage sink records through the selected usage repository |
 | `phoenix insights` | Configured engine | Reads usage records from SQLite or SurrealDB |
 | `phoenix trace <thread>` | Configured engine | Replays run events from SQLite or SurrealDB |
 | `phoenix audit list|show` | Configured engine | Reads audit events from SQLite or SurrealDB |
-| `phoenix jobs list\|show\|runs\|pause\|remove` | Configured engine | SurrealDB schedule inspection/maintenance; no dispatch |
-| `phoenix jobs add\|resume` | SQLite runtime | SurrealDB refuses these because `phoenix serve` cannot dispatch Surreal jobs yet |
-| `phoenix automations list\|add\|show\|enable\|disable\|remove\|runs` | Configured engine | SurrealDB schedule management; no execution |
-| `phoenix automations run` / `phoenix cron run` | SQLite runtime | SurrealDB refuses execution until the AgentRunner runtime is wired |
+| `phoenix jobs list\|show\|runs\|pause\|remove` | Configured engine | SurrealDB schedule inspection/maintenance; CLI add/resume are refused in Surreal mode |
+| Server automation scheduler | Selected `AutomationRepository` | The server claims and runs due automations through the selected repository and `AgentRunner`; the executor still uses SQLite for unported operations |
+| `phoenix automations list\|add\|show\|enable\|disable\|remove\|runs` | Configured engine | SurrealDB schedule management; CLI run-now is refused in Surreal mode |
 | `phoenix memory surreal status\|list\|write\|recall\|forget\|graph` | SurrealDB local store or server | Standalone memory slice |
-| `apps/frontend` memory view | The Phoenix API (SQLite today) | Semantic rows include additive subject–predicate–object relationship edges; API persistence still follows the served runtime |
+| `apps/frontend` memory view | The Phoenix API and selected memory repository | Semantic rows include additive subject–predicate–object relationship edges; other API families may still hit SQLite paths |
 | Browser connecting to SurrealDB directly | None | There is no frontend database driver |
 
 ## 1. Run the supported local stack
@@ -54,6 +54,16 @@ engine = "sqlite"
 Set a provider and model, then start the runtime:
 
 ```powershell
+cargo run -p phoenix-cli -- serve
+```
+
+To select this exact config file from another working directory, set
+`PHOENIX_CONFIG` first. For local Rust/API diagnostics, set `RUST_LOG`; the
+default filter is `phoenix=info,tower_http=info`.
+
+```powershell
+$env:PHOENIX_CONFIG = (Resolve-Path .\phoenix.toml).Path
+$env:RUST_LOG = "phoenix=debug,tower_http=info"
 cargo run -p phoenix-cli -- serve
 ```
 
@@ -86,32 +96,75 @@ pnpm dev
 On Windows, `./scripts/dev-web.ps1` starts both processes and stops them
 together.
 
-## 2. Why `database.engine = "surreal"` does not start the server
+Inspect the plugin inventory in another terminal:
 
-`phoenix serve` checks the engine before opening anything:
-
-```text
-database.engine = 'surreal' is not yet supported by the complete Phoenix runtime;
-this build still opens SQLite for threads, runs, identity, tasks, automations, and
-API memory routes. Set database.engine = 'sqlite' to run the complete current alpha.
-The standalone SurrealDB engine and memory repository are being integrated behind
-explicit parity gates; Phoenix will not silently write SQLite when SurrealDB is selected.
+```powershell
+cargo run -p phoenix-cli -- plugins list
 ```
 
-Most SQLite-backed CLI commands also fail closed when SurrealDB is selected. The repair queue and resolve commands are among the repository-backed exceptions; they do not enable agent execution against SurrealDB:
+For an installed external plugin with a catalog pin, verify its source before
+launching it:
+
+```powershell
+cargo run -p phoenix-cli -- plugins verify phoenix.example.plugin
+```
+
+The command accepts `--root` and `--catalog` when the plugin is outside the
+default local plugin directory. Linked Rust plugins are registered by the
+application composition in `crates/phoenix-cli/src/setup.rs` or
+`crates/phoenix-cli/src/serve.rs`; their manifests declare stable IDs,
+categories, dependencies and requested permissions. Their host configuration
+belongs in `phoenix.toml` under `[plugins."<plugin-id>"]`. External process
+plugins instead live in their own directory with `plugin.toml` and should be
+catalog-verified when a catalog pin is available.
+
+## 2. Current SurrealDB server migration status
+
+`phoenix serve` branches on `database.engine`: it opens `SurrealRepositories`
+for Surreal mode and selects typed repositories for memory, conversations, runs,
+tasks, usage, audit and other implemented domains. The server also opens the
+SQLite `Store` because `AppState` and `AgentRunner` still require it for
+compatibility and unmigrated calls. Several API handlers continue to call
+`state.store` directly. SurrealDB is the selected primary repository set, but it
+is not yet the exclusive source of truth for every served feature. A write through
+an unported SQLite path can disagree with a read through the Surreal repository.
+Avoid moving production data through this partial cutover until the route
+inventory is closed.
+
+To exercise the currently wired Surreal repository paths locally, use an
+isolated data directory and a disposable SQLite compatibility file:
+
+```toml
+[database]
+url = ".phoenix/compatibility.sqlite3"
+engine = "surreal"
+
+[database.surreal]
+namespace = "phoenix"
+database = "phoenix"
+path = ".phoenix/local.surrealdb"
+```
+
+Then run `cargo run -p phoenix-cli -- serve` and verify each feature against
+its route-level repository entry before relying on it. This is a migration
+exercise profile; it does not make unported SQLite operations safe for real
+data.
+
+`phoenix exec` and many SQLite-only CLI commands still fail closed when
+SurrealDB is selected. The repair queue and resolve commands are among the
+repository-backed exceptions; they do not establish full agent execution
+parity. The standalone memory CLI is another explicit SurrealDB capability:
 
 ```text
 this Phoenix command still requires the SQLite-backed runtime; SurrealDB command
 coverage is partial and no silent SQLite fallback is allowed
 ```
 
-That is deliberate. Selecting SurrealDB must not leave half the application
-writing SQLite while the operator believes it is on SurrealDB.
-
-The runtime is blocked on real work, not a flag: `AppState`, `AgentRunner`, the
-task scheduler, automation execution, recovery, provider usage persistence and many route
-handlers still hold a concrete SQLite `Store`. `phoenix usage` can read the Surreal usage
-repository, but this does not mean server-side usage recording is wired to it. See
+That fail-closed behavior is the target, but it is not yet enforced by every
+server route. `AppState`, `AgentRunner`, the task scheduler, automation
+execution and many route handlers still hold or call the SQLite `Store`; use the
+gap inventory to identify which routes have moved to selected repositories.
+See
 [`SURREALDB_RUNTIME_GAP_INVENTORY.md`](SURREALDB_RUNTIME_GAP_INVENTORY.md) for the
 surface-by-surface inventory, and
 [`PHOENIX_AGENT_MEMORY_SURREALDB_IMPLEMENTATION_PLAN.md`](PHOENIX_AGENT_MEMORY_SURREALDB_IMPLEMENTATION_PLAN.md)
@@ -314,31 +367,32 @@ coverage, and dependency-aware implementation order, see
 That inventory is the working checklist for completing the full runtime cutover;
 the repository adapters below are not sufficient evidence by themselves.
 
-- Full SurrealDB-backed `phoenix serve` is not available.
+- SurrealDB-backed `phoenix serve` starts and selects Surreal repositories for
+  implemented domains, but full exclusive SurrealDB operation is not complete.
 - The browser has no SurrealDB driver and must not get one; the Rust API is the
   only database client.
 - The standalone CLI slice covers status, list, write, hybrid recall, bounded
   graph expansion and forget. It does not expose the full memory taxonomy,
   consolidation, preferences, backup/restore or the cognitive API through
   SurrealDB.
-- Chat, auth, tasks, goals, automations, usage and most other API families still
-  need their SQLite `Store` calls ported before the startup gate can be removed.
+- Chat, auth, tasks, goals, automations and other API families still have
+  SQLite `Store` call sites to port or explicitly reject before exclusive
+  SurrealDB operation can be claimed.
 - Injected Surreal conversation, run-inspection, queue, audit-read, and scheduled-job
-  repository slices have focused integration coverage, but the live server does not
-  select them yet. A passing injected-repository test does not enable
-  `database.engine = "surreal"` for `phoenix serve`.
+  repositories are selected by the live server composition. Their presence does
+  not prove that every route uses them; direct SQLite paths remain a cutover gap.
 - Conversation persistence now includes permission mode and session-name metadata;
   the schema backfills existing Surreal threads to the conservative `default` mode
   and enforces unique session names (the repository rejects empty names). The CLI
   thread commands use these repositories for list/show/archive/delete/import/export.
   Cross-session peer and message-plane persistence has a SurrealDB repository and
-  repository-backed API/CLI/agent seams; the current server still supplies SQLite,
-  and other direct Store operations remain a cutover gap.
+  repository-backed API/CLI/agent seams; other direct Store operations remain a
+  cutover gap.
 
 - `phoenix_api::AppState`, `AgentRunner`, runtime executors, tooling setup, and
   multiple API route families still depend directly on the SQLite `Store`. The
-  configured SurrealDB engine cannot serve the application until those runtime
-  dependencies and their route behavior are ported and wired together.
+  configured SurrealDB engine can start the application, but these remaining
+  paths mean it cannot yet guarantee one durable authority for every operation.
 
 ## 8. Known client/runtime gaps outside the memory view
 

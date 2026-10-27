@@ -98,6 +98,29 @@ export interface IntegrationHealth {
   generated_at: string;
 }
 
+export interface PluginHealthStatus {
+  healthy: boolean;
+  message: string | null;
+}
+
+export interface PluginInventoryItem {
+  id: string;
+  version: string;
+  state: string;
+  category: { category: string; subcategory: string } | null;
+  dependencies: string[];
+  capabilities: string[];
+  requested_permissions: string[];
+  granted_permissions: string[];
+  failure_reason: string | null;
+  health: PluginHealthStatus | null;
+}
+
+export interface PluginInventory {
+  plugins: PluginInventoryItem[];
+  health_reported: boolean;
+}
+
 /** A finite number, or `null` when the server sent something that is not one. */
 function optNum(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
@@ -220,4 +243,86 @@ export async function fetchIntegrationHealth(): Promise<IntegrationHealth> {
     unwired: Array.isArray(d.unwired) ? (d.unwired as unknown[]).map(String) : [],
     generated_at: String(d.generated_at ?? ""),
   };
+}
+
+function requiredString(value: unknown, field: string): string {
+  if (typeof value !== "string") {
+    throw new Error(`GET /plugins returned an invalid ${field}`);
+  }
+  return value;
+}
+
+function optionalString(value: unknown, field: string): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") {
+    throw new Error(`GET /plugins returned an invalid ${field}`);
+  }
+  return value;
+}
+
+function requiredStringList(value: unknown, field: string): string[] {
+  if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string")) {
+    throw new Error(`GET /plugins returned an invalid ${field}`);
+  }
+  return [...value];
+}
+
+/** Read the Rust host's live startup inventory and bounded runtime health. */
+export async function fetchPluginInventory(): Promise<PluginInventory> {
+  const payload = await get<Rec>("/plugins");
+  if (!Array.isArray(payload.data)) {
+    throw new Error("GET /plugins returned no plugin inventory");
+  }
+  const healthListAvailable = Array.isArray(payload.health);
+  if (payload.health !== undefined && !healthListAvailable) {
+    throw new Error("GET /plugins returned an invalid plugin health list");
+  }
+  if (typeof payload.health_available === "boolean"
+    && payload.health_available !== healthListAvailable
+    && (payload.health_available || (Array.isArray(payload.health) && payload.health.length > 0))) {
+    throw new Error("GET /plugins returned inconsistent plugin health availability");
+  }
+  const healthReported = typeof payload.health_available === "boolean"
+    ? payload.health_available
+    : healthListAvailable;
+  const healthById = new Map<string, PluginHealthStatus>();
+  if (Array.isArray(payload.health)) {
+    for (const raw of payload.health) {
+      const item = rec(raw);
+      if (typeof item.healthy !== "boolean") {
+        throw new Error("GET /plugins returned an invalid plugin health result");
+      }
+      healthById.set(requiredString(item.id, "plugin health ID"), {
+        healthy: item.healthy,
+        message: optionalString(item.message, "plugin health message"),
+      });
+    }
+  }
+
+  const plugins = payload.data.map((raw): PluginInventoryItem => {
+    const item = rec(raw);
+    const category = item.category;
+    let parsedCategory: PluginInventoryItem["category"] = null;
+    if (category !== undefined && category !== null) {
+      const value = rec(category);
+      parsedCategory = {
+        category: requiredString(value.category, "plugin category"),
+        subcategory: requiredString(value.subcategory, "plugin subcategory"),
+      };
+    }
+    const id = requiredString(item.id, "plugin ID");
+    return {
+      id,
+      version: requiredString(item.version, "plugin version"),
+      state: requiredString(item.state, "plugin state"),
+      category: parsedCategory,
+      dependencies: requiredStringList(item.dependencies, "plugin dependencies"),
+      capabilities: requiredStringList(item.capabilities, "plugin capabilities"),
+      requested_permissions: requiredStringList(item.requested_permissions, "requested plugin permissions"),
+      granted_permissions: requiredStringList(item.granted_permissions, "granted plugin permissions"),
+      failure_reason: optionalString(item.failure_reason, "plugin failure reason"),
+      health: healthById.get(id) ?? null,
+    };
+  }).sort((a, b) => a.id.localeCompare(b.id));
+  return { plugins, health_reported: healthReported };
 }

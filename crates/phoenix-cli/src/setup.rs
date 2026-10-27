@@ -573,6 +573,20 @@ pub async fn build_tooling_with(
     let expert_panel_supplied = extra_plugins
         .iter()
         .any(|plugin| plugin.manifest().id == "phoenix.experts.panel");
+    let audit_plugin_supplied = extra_plugins.iter().any(|plugin| {
+        plugin.manifest().id == phoenix_storage::AuditRecorder::PLUGIN_ID
+    });
+    if config
+        .plugins
+        .get(phoenix_storage::AuditRecorder::PLUGIN_ID)
+        .is_some_and(|activation| !activation.enabled)
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "the audit recorder is required by the agent runtime and cannot be disabled",
+        )
+        .into());
+    }
     let memory_explicitly_disabled = config
         .plugins
         .get(phoenix_memory::MemoryPlugin::ID)
@@ -598,8 +612,7 @@ pub async fn build_tooling_with(
     if !memory_plugin_supplied && !memory_explicitly_disabled {
         let memory = std::sync::Arc::new(
             phoenix_memory::MemoryService::new(std::sync::Arc::new(store.clone()))
-                .with_retention_days(config.memory.retention_days)
-                .with_decay_enabled(config.memory.decay_enabled)
+                .with_configured_policy(&config.memory)
                 .with_embedder(phoenix_memory::embedder_for(config)),
         );
         tool_policy.memory = Some(memory);
@@ -670,6 +683,20 @@ pub async fn build_tooling_with(
     let filesystem_plugin_id = phoenix_tools::FilesystemPlugin::ID;
     let mut plugin_config = config.plugins.clone();
     let mut linked_plugins = phoenix_plugins::PluginSet::new();
+    if !audit_plugin_supplied {
+        add_builtin_service_plugin(
+            &mut linked_plugins,
+            &mut plugin_config,
+            phoenix_plugins::SharedServicePlugin::new(
+                phoenix_storage::AuditRecorder::PLUGIN_ID,
+                env!("CARGO_PKG_VERSION"),
+                "observability",
+                "audit",
+                phoenix_storage::AuditRecorder::SERVICE,
+                Arc::new(phoenix_storage::AuditRecorder::new(store.clone())),
+            )?,
+        )?;
+    }
     if let Some(memory) = tool_policy.memory.clone() {
         for plugin in phoenix_memory::MemoryPlugin::builtin_plugins((*memory).clone())? {
             let manifest = phoenix_plugins::PhoenixPlugin::manifest(plugin.as_ref());
@@ -967,6 +994,8 @@ pub async fn build_tooling_with(
         if id == phoenix_cognition::CognitionPlugin::ID
             || id == phoenix_swarm::SwarmPlugin::ID
             || id == phoenix_subagents::SurrealSubagentStorePlugin::ID
+            || id == phoenix_graphrag::GraphPlugin::ID
+            || id == phoenix_storage::AuditRecorder::PLUGIN_ID
         {
             // These feature plugins default on when composed, while an explicit operator
             // disable remains authoritative. Grant only service registration.
@@ -1047,6 +1076,33 @@ pub async fn build_tooling_with(
     let subagent_extensions = plugin_host.service::<phoenix_agent::SubagentExtensionRegistry>(
         "phoenix.subagents.extension_registry",
     )?;
+    if config.memory.cognition.enabled {
+        match plugin_host.service::<phoenix_cognition::CognitionService>(
+            phoenix_cognition::CognitionPlugin::SERVICE,
+        ) {
+            Ok(service) => tools = tools.with_runtime_service(service)?,
+            Err(error) => {
+                let reason = if config
+                    .plugins
+                    .get(phoenix_cognition::CognitionPlugin::ID)
+                    .is_some_and(|activation| !activation.enabled)
+                {
+                    "cognition plugin is disabled by operator configuration".to_string()
+                } else {
+                    error.to_string()
+                };
+                tools = tools.with_unavailable_plugin(
+                    phoenix_cognition::CognitionPlugin::ID,
+                    reason.clone(),
+                )?;
+                tracing::warn!(
+                    plugin = phoenix_cognition::CognitionPlugin::ID,
+                    %reason,
+                    "cognition plugin is unavailable; the agent will run without its context"
+                );
+            }
+        }
+    }
     macro_rules! inject_memory_plugin_service {
         ($service_type:ty, $plugin_id:literal, $service_name:literal) => {
             match plugin_host.service::<$service_type>($service_name) {
@@ -1075,6 +1131,9 @@ pub async fn build_tooling_with(
         };
     }
     let mut tools = phoenix_tools::ToolRegistry::plugin_host(&tool_policy)?;
+    tools = tools.with_runtime_service(plugin_host.service::<phoenix_storage::AuditRecorder>(
+        phoenix_storage::AuditRecorder::SERVICE,
+    )?)?;
     if let Some(reason) = memory_explicitly_disabled.then(|| format!("`{}` is disabled by operator configuration", phoenix_memory::MemoryPlugin::ID)) {
         tools = tools.with_unavailable_plugin(phoenix_memory::MemoryPlugin::ID, reason)?;
     } else {
@@ -1148,6 +1207,11 @@ pub async fn build_tooling_with(
         phoenix_memory::MemoryDecayService,
         "phoenix.memory.decay",
         "phoenix.memory.decay"
+    );
+    inject_memory_plugin_service!(
+        phoenix_memory::FailureRecoveryService,
+        "phoenix.memory.failure_recovery",
+        "phoenix.memory.failure_recovery.service"
     );
     tools = tools.with_runtime_service(bot_modes)?;
     tools = tools.with_runtime_service(delegation_registry)?;

@@ -38,6 +38,7 @@ use crate::executor::SubagentExecutor;
 use crate::lineage::{Lineage, SharedLineageTracker};
 use crate::planner::{Candidate, PlannedTask, SubagentPlanner};
 use crate::preset::{BuiltInPresets, SubagentPresetProvider, SubagentPresetSpec};
+use crate::workflow::WorkflowRegistry;
 use crate::recovery::{StoreRecovery, SubagentRecovery};
 use crate::registry::TypedRegistry;
 use crate::role::{narrow_toolsets, BuiltInRoles, RoleSpec, SpecialistRoleProvider};
@@ -106,6 +107,9 @@ pub struct RuntimeSnapshot {
     pub presets: usize,
     pub roles: usize,
     pub strategies: usize,
+    /// How many workflow patterns the `workflow` strategy can dispatch to
+    /// (built-ins plus any advanced modes or contribution plugins active).
+    pub workflows: usize,
     /// Active planner implementation.
     pub planner: String,
     /// Active executor implementation.
@@ -166,6 +170,10 @@ pub struct SubagentRuntime {
     presets: TypedRegistry<SubagentPresetSpec>,
     roles: TypedRegistry<RoleSpec>,
     strategies: TypedRegistry<Box<dyn DelegationStrategy>>,
+    /// The workflow pattern registry the `workflow` strategy dispatches to. The
+    /// runtime owns it so advanced modes and contribution plugins can extend it
+    /// at runtime without replacing the strategy.
+    workflow: Arc<WorkflowRegistry>,
     lineage: SharedLineageTracker,
     /// Serializes shutdown with the asynchronous portion of run admission so a close cannot miss
     /// a run between durable creation and insertion into the live task registry.
@@ -184,11 +192,19 @@ impl SubagentRuntime {
         executor: Arc<dyn SubagentExecutor>,
     ) -> SubagentResult<Arc<Self>> {
         config.validate()?;
+        // The workflow pattern registry is owned by the runtime so advanced
+        // modes (config-selected here) and contribution plugins can extend it
+        // without replacing the `workflow` strategy.
+        let workflow = crate::workflow::workflow_registry();
+        for pattern in crate::advanced::SubagentMode::patterns(&config.advanced_modes) {
+            workflow.register(Arc::from(pattern));
+        }
         let runtime = Self {
             permits: Arc::new(Semaphore::new(config.max_concurrent_children)),
             presets: TypedRegistry::new("preset"),
             roles: TypedRegistry::new("role"),
             strategies: TypedRegistry::new("strategy"),
+            workflow,
             verifier: RwLock::new(Arc::new(VerifierChain::empty())),
             planner: RwLock::new(Arc::new(crate::planner::KeywordPanelPlanner)),
             recovery: RwLock::new(Arc::new(StoreRecovery::new(store.clone()))),
@@ -213,7 +229,9 @@ impl SubagentRuntime {
             Box::new(TransferStrategy),
             Box::new(SpawnStrategy),
             Box::new(BatchStrategy),
-            Box::new(crate::workflow::WorkflowStrategy::with_builtins()),
+            Box::new(crate::workflow::WorkflowStrategy::new(
+                runtime.workflow.clone(),
+            )),
         ];
         for strategy in builtins {
             runtime.strategies.register(Arc::from(strategy));
@@ -246,6 +264,14 @@ impl SubagentRuntime {
     /// The strategy registry.
     pub fn strategies(&self) -> &TypedRegistry<Box<dyn DelegationStrategy>> {
         &self.strategies
+    }
+
+    /// The workflow pattern registry the `workflow` strategy dispatches to.
+    /// Advanced modes selected at construction and any [`crate::advanced`]
+    /// contribution plugin register into this registry; operators may extend it
+    /// directly to add patterns at runtime.
+    pub fn workflow_registry(&self) -> &Arc<WorkflowRegistry> {
+        &self.workflow
     }
 
     /// Install every preset a provider contributes (the plugin path).
@@ -435,6 +461,7 @@ impl SubagentRuntime {
             presets: self.presets.len(),
             roles: self.roles.len(),
             strategies: self.strategies.len(),
+            workflows: self.workflow.len(),
             planner: self.planner().planner_name().to_string(),
             executor: self.executor().executor_name().to_string(),
             verifiers: self

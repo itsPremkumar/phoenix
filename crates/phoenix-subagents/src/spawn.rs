@@ -62,6 +62,10 @@ pub struct RouteHint {
     pub fallback_providers: Option<Vec<String>>,
     /// A human label the result report carries.
     pub label: Option<String>,
+    /// Hint that the child should run in its own worktree (execution isolation).
+    /// A hint only; the host executor decides whether to honor it.
+    #[serde(default)]
+    pub worktree: Option<bool>,
 }
 
 impl RouteHint {

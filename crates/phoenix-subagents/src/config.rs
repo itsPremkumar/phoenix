@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::advanced::SubagentMode;
 use crate::error::{SubagentError, SubagentResult};
 
 /// The `[subagents]` settings block.
@@ -40,6 +41,12 @@ pub struct SubagentsConfig {
     /// The wall-clock ceiling applied while closing: how long `close(drain)`
     /// waits for live children before cancelling them.
     pub close_drain_secs: u64,
+    /// The advanced feature modes an operator opts into. Empty (the default)
+    /// keeps only the built-in workflow patterns; `all` enables the whole
+    /// advanced arena. Each mode adds its workflow pattern to the live registry
+    /// only for runtimes built from this config.
+    #[serde(default)]
+    pub advanced_modes: Vec<SubagentMode>,
 }
 
 impl Default for SubagentsConfig {
@@ -55,6 +62,7 @@ impl Default for SubagentsConfig {
             max_lineage_depth: 3,
             default_owner: "default".into(),
             close_drain_secs: 30,
+            advanced_modes: Vec::new(),
         }
     }
 }

@@ -94,12 +94,16 @@ pub struct MemoryLifecycleRow {
 pub struct MemoryRecordFilter {
     /// Restrict to one memory type.
     pub kind: Option<String>,
+    /// Exclude memory types from ordinary policy-aware reads.
+    pub excluded_kinds: Vec<String>,
     /// Restrict to one scope.
     pub scope: Option<String>,
     /// Restrict to one agent.
     pub agent_id: Option<String>,
     /// Restrict to one lifecycle state.
     pub state: Option<String>,
+    /// Restrict to records that are active, not superseded, and not expired.
+    pub live_only: bool,
     /// Only records that were valid at this instant.
     pub valid_at: Option<String>,
     /// Only records whose content or tags contain this text.
@@ -487,6 +491,20 @@ impl Store {
                     values.push(kind.clone().into());
                     index += 1;
                 }
+                if !filter.excluded_kinds.is_empty() {
+                    let placeholders = filter
+                        .excluded_kinds
+                        .iter()
+                        .map(|kind| {
+                            let placeholder = format!("?{index}");
+                            values.push(kind.clone().into());
+                            index += 1;
+                            placeholder
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    clauses.push(format!("kind NOT IN ({placeholders})"));
+                }
                 if let Some(scope) = &filter.scope {
                     clauses.push(format!("scope = ?{index}"));
                     values.push(scope.clone().into());
@@ -501,6 +519,11 @@ impl Store {
                     clauses.push(format!("state = ?{index}"));
                     values.push(state.clone().into());
                     index += 1;
+                }
+                if filter.live_only {
+                    clauses.push(
+                        "state = 'active' AND (expires_at IS NULL OR julianday(expires_at) > julianday('now')) AND superseded_by IS NULL"
+                            .to_string(),
                 }
                 if let Some(valid_at) = &filter.valid_at {
                     clauses.push(format!(

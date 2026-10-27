@@ -35,6 +35,30 @@ async fn service_with_embedder() -> MemoryService {
 
 use phoenix_storage::Store;
 
+#[test]
+fn every_memory_type_name_is_accepted_by_config_validation() {
+    let mut config = phoenix_config::Config::default();
+    config.memory.type_retention_days = MemoryType::ALL
+        .iter()
+        .map(|memory_type| (memory_type.as_str().to_string(), 90))
+        .collect();
+    config.memory.type_capture_enabled = MemoryType::ALL
+        .iter()
+        .map(|memory_type| (memory_type.as_str().to_string(), true))
+        .collect();
+    config.memory.type_retrieval_enabled = MemoryType::ALL
+        .iter()
+        .map(|memory_type| (memory_type.as_str().to_string(), true))
+        .collect();
+
+    let policy_errors: Vec<_> = config
+        .validate()
+        .into_iter()
+        .filter(|error| error.path.starts_with("memory.type_retention_days."))
+        .collect();
+    assert!(policy_errors.is_empty(), "{policy_errors:?}");
+}
+
 fn provenance(source: &str) -> Provenance {
     Provenance::single(ProvenanceSource::new(source))
 }
@@ -220,6 +244,287 @@ async fn configured_retention_assigns_expiry_to_new_records() {
         - chrono::Utc::now();
     assert!(remaining.num_days() >= 29);
     assert!(remaining.num_days() <= 30);
+}
+
+#[tokio::test]
+async fn per_type_retention_overrides_the_global_lifetime() {
+    let service = service()
+        .await
+        .with_retention_days(30)
+        .with_type_retention_days(std::collections::BTreeMap::from([("note".into(), 5)]));
+    let id = service
+        .add(
+            "note",
+            "workspace",
+            "this note has a type-specific lifetime",
+            None::<String>,
+            &[],
+            0.5,
+            0.5,
+        )
+        .await
+        .unwrap();
+    let item = service.get(&id).await.unwrap().unwrap();
+    let remaining = chrono::DateTime::parse_from_rfc3339(item.expires_at.as_deref().unwrap())
+        .unwrap()
+        .with_timezone(&chrono::Utc)
+        - chrono::Utc::now();
+    assert!(remaining.num_days() >= 4);
+    assert!(remaining.num_days() <= 5);
+}
+
+#[tokio::test]
+async fn zero_type_retention_disables_automatic_expiry_for_that_type() {
+    let service = service()
+        .await
+        .with_retention_days(30)
+        .with_type_retention_days(std::collections::BTreeMap::from([("note".into(), 0)]));
+    let id = service
+        .add(
+            "note",
+            "workspace",
+            "this note remains until explicitly revoked",
+            None::<String>,
+            &[],
+            0.5,
+            0.5,
+        )
+        .await
+        .unwrap();
+    let item = service.get(&id).await.unwrap().unwrap();
+    assert!(item.expires_at.is_none());
+}
+
+#[tokio::test]
+async fn retention_policy_updates_reach_existing_service_clones() {
+    let service = service().await;
+    let existing_view = service.clone();
+    service.update_retention_policy(
+        0,
+        std::collections::BTreeMap::from([("semantic".into(), 2)]),
+    )
+    .unwrap();
+
+    let id = existing_view
+        .add(
+            "semantic",
+            "workspace",
+            "uses the refreshed retention policy",
+            None::<String>,
+            &[],
+            0.5,
+            0.5,
+        )
+        .await
+        .unwrap();
+    let item = existing_view.get(&id).await.unwrap().unwrap();
+    let remaining = chrono::DateTime::parse_from_rfc3339(item.expires_at.as_deref().unwrap())
+        .unwrap()
+        .with_timezone(&chrono::Utc)
+        - chrono::Utc::now();
+    assert!(remaining.num_days() >= 1);
+    assert!(remaining.num_days() <= 2);
+}
+
+#[tokio::test]
+async fn invalid_retention_update_is_rejected_without_replacing_the_policy() {
+    let service = service().await.with_retention_days(30);
+    let existing_view = service.clone();
+    let error = service
+        .update_retention_policy(
+            10,
+            std::collections::BTreeMap::from([("not_a_memory_type".into(), 3)]),
+        )
+        .unwrap_err();
+    assert!(matches!(error, PhoenixError::Invalid(_)));
+
+    let id = existing_view
+        .add(
+            "semantic",
+            "workspace",
+            "the existing policy remains intact",
+            None::<String>,
+            &[],
+            0.5,
+            0.5,
+        )
+        .await
+        .unwrap();
+    let item = existing_view.get(&id).await.unwrap().unwrap();
+    let remaining = chrono::DateTime::parse_from_rfc3339(item.expires_at.as_deref().unwrap())
+        .unwrap()
+        .with_timezone(&chrono::Utc)
+        - chrono::Utc::now();
+    assert!(remaining.num_days() >= 29);
+    assert!(remaining.num_days() <= 30);
+}
+
+#[tokio::test]
+async fn disabled_memory_capture_rejects_new_records() {
+    let service = service()
+        .await
+        .with_type_access_policies(
+            std::collections::BTreeMap::from([("episodic".into(), false)]),
+            std::collections::BTreeMap::new(),
+        );
+    let error = service
+        .write(MemoryWrite::new(MemoryType::Episodic, "capture disabled"))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, PhoenixError::Unavailable(_)));
+    assert!(service.list("workspace", 10).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn general_memory_listing_keeps_only_live_non_superseded_records() {
+    let service = service().await;
+    let expired = service
+        .write(MemoryWrite {
+            expires_at: Some((chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339()),
+            ..MemoryWrite::new(MemoryType::Note, "expired record")
+        })
+        .await
+        .unwrap();
+    let superseded = service
+        .write(MemoryWrite::new(MemoryType::Note, "superseded record"))
+        .await
+        .unwrap();
+    service
+        .invalidate(&superseded.id, MemoryState::Superseded)
+        .await
+        .unwrap();
+    let live = service
+        .write(MemoryWrite::new(MemoryType::Note, "live record"))
+        .await
+        .unwrap();
+
+    let listed = service.list_all("workspace", 20).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, live.id);
+    assert_ne!(listed[0].id, expired.id);
+    assert_ne!(listed[0].id, superseded.id);
+}
+
+#[tokio::test]
+async fn configured_memory_policy_applies_the_same_settings_together() {
+    let config = phoenix_config::MemoryConfig {
+        retention_days: 21,
+        type_retention_days: std::collections::BTreeMap::from([("semantic".into(), 0)]),
+        type_capture_enabled: std::collections::BTreeMap::from([("episodic".into(), false)]),
+        type_retrieval_enabled: std::collections::BTreeMap::from([("sensory".into(), false)]),
+        decay_enabled: false,
+        ..phoenix_config::MemoryConfig::default()
+    };
+    let service = service().await.with_configured_policy(&config);
+
+    assert!(!service.capture_enabled(MemoryType::Episodic));
+    assert!(!service.retrieval_enabled(MemoryType::Sensory));
+    assert!(!service.decay_enabled());
+    let semantic = service
+        .write(
+            MemoryWrite::new(MemoryType::Semantic, "a type-specific non-expiring fact")
+                .with_provenance(Provenance::single(ProvenanceSource::new("test"))),
+        )
+        .await
+        .unwrap();
+    assert!(semantic.expires_at.is_none());
+    let note = service
+        .write(MemoryWrite::new(MemoryType::Note, "a globally retained note"))
+        .await
+        .unwrap();
+    assert!(note.expires_at.is_some());
+}
+
+#[tokio::test]
+async fn disabled_memory_retrieval_filters_search_and_hybrid_recall() {
+    let service = service().await;
+    let stored = service
+        .write(MemoryWrite::new(
+            MemoryType::Semantic,
+            "semantic policy blocks this recall",
+        ))
+        .await
+        .unwrap();
+    service
+        .update_type_access_policies(
+            std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::from([("semantic".into(), false)]),
+        )
+        .unwrap();
+    let invalid_update = service.update_type_access_policies(
+        std::collections::BTreeMap::from([("episodic".into(), false)]),
+        std::collections::BTreeMap::from([("unknown_type".into(), false)]),
+    );
+    assert!(matches!(invalid_update, Err(PhoenixError::Invalid(_))));
+
+    assert!(service
+        .search("semantic policy", Some("workspace"), 10)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(service.list("workspace", 10).await.unwrap().is_empty());
+    assert!(service.list_all("workspace", 10).await.unwrap().is_empty());
+    assert!(service
+        .list_typed(MemoryType::Semantic, "workspace", 10)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(service.tree(Some("workspace"), 3, 10).await.unwrap().count, 0);
+    assert!(service.get(&stored.id).await.unwrap().is_some());
+    assert!(ContextAssembler::new(service.clone())
+        .parametric_digest("workspace", 1024)
+        .await
+        .unwrap()
+        .text
+        .is_empty());
+    let hits = HybridRetriever::new(service)
+        .retrieve(
+            "semantic policy",
+            Some("workspace"),
+            &RetrievalOptions::default(),
+        )
+        .await
+        .unwrap();
+    assert!(hits.is_empty());
+}
+
+#[tokio::test]
+async fn disabled_memory_retrieval_hides_counts_and_graph_edges() {
+    let service = service().await;
+    let hidden = service
+        .write(
+            MemoryWrite::new(MemoryType::Semantic, "a hidden semantic fact")
+                .with_provenance(Provenance::single(ProvenanceSource::new("test"))),
+        )
+        .await
+        .unwrap();
+    let visible = service
+        .write(MemoryWrite::new(MemoryType::Note, "a visible note"))
+        .await
+        .unwrap();
+    service
+        .link(&hidden.id, &visible.id, RelationKind::Supports, 0.9)
+        .await
+        .unwrap();
+    service
+        .link(&visible.id, &hidden.id, RelationKind::DerivedFrom, 0.9)
+        .await
+        .unwrap();
+    service
+        .update_type_access_policies(
+            std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::from([("semantic".into(), false)]),
+        )
+        .unwrap();
+
+    assert!(service
+        .overview("workspace")
+        .await
+        .unwrap()
+        .iter()
+        .all(|(memory_type, _)| *memory_type != MemoryType::Semantic));
+    assert!(service.links(&hidden.id).await.unwrap().is_empty());
+    assert!(service.links(&visible.id).await.unwrap().is_empty());
 }
 
 #[test]
@@ -1560,6 +1865,77 @@ async fn a_consolidation_plan_changes_nothing_until_it_is_applied() {
         .unwrap();
     assert_eq!(proposals.len(), 1);
     assert!(consolidation.apply(&proposal.id, None).await.is_err());
+}
+
+#[tokio::test]
+async fn consolidation_preflights_capture_policy_before_applying_anything() {
+    let service = service().await;
+    for outcome in ["timeout after 30 seconds", "timeout after 45 seconds"] {
+        service
+            .write(
+                MemoryWrite::new(
+                    MemoryType::Episodic,
+                    format!("the integration test failed with {outcome}"),
+                )
+                .in_scope("workspace"),
+            )
+            .await
+            .unwrap();
+    }
+    let consolidation = crate::consolidation::ConsolidationService::new(service.clone())
+        .with_policy(crate::consolidation::ConsolidationPolicy {
+            episode_strength: 0.0,
+            ..Default::default()
+        });
+    let proposal = consolidation.plan("workspace").await.unwrap();
+    assert!(!proposal.plan.facts.is_empty());
+    service
+        .update_type_access_policies(
+            std::collections::BTreeMap::from([("semantic".into(), false)]),
+            std::collections::BTreeMap::new(),
+        )
+        .unwrap();
+
+    let error = consolidation.apply(&proposal.id, None).await.unwrap_err();
+    assert!(matches!(error, PhoenixError::Unavailable(_)));
+    assert!(service
+        .list_typed(MemoryType::Semantic, "workspace", 10)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        consolidation
+            .proposals("workspace", Some("pending"))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn invalid_persisted_consolidation_plans_are_reported_instead_of_discarded() {
+    let service = service().await;
+    service
+        .store()
+        .insert_consolidation_proposal(&phoenix_storage::ConsolidationProposalRow {
+            id: "corrupt-plan".into(),
+            scope: "workspace".into(),
+            plan: "{not-json".into(),
+            status: "pending".into(),
+            note: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            applied_at: None,
+        })
+        .await
+        .unwrap();
+    let consolidation = crate::consolidation::ConsolidationService::new(service);
+
+    assert!(consolidation.apply("corrupt-plan", None).await.is_err());
+    assert!(consolidation
+        .proposals("workspace", Some("pending"))
+        .await
+        .is_err());
 }
 
 #[tokio::test]

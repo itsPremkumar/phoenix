@@ -125,6 +125,12 @@ consolidation_enabled = false
 consolidation_interval_hours = 24
 # The maximum number of live records of one type in one scope. Zero is unbounded.
 max_items_per_type = 0
+# Optional per-type lifecycle controls. Omitted types remain enabled. These switches
+# do not delete existing data and do not change ownership or sharing permissions.
+# [memory.type_capture_enabled]
+# sensory = false
+# [memory.type_retrieval_enabled]
+# sensory = false
 
 # The cognition superstructure: the research-grade memory systems layered on top of
 # the record store. See docs/MEMORY_MATRIX_PLAN.md for the full matrix. Everything

@@ -661,4 +661,75 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].kind, "agent.heartbeat");
     }
+
+    #[tokio::test]
+    async fn run_repository_counts_subtree_tool_calls_on_surreal() {
+        let repositories = SurrealRepositories::open_in_memory("budget-owner")
+            .await
+            .expect("the primary SurrealDB repositories open");
+        let thread = phoenix_core::ThreadId::new();
+        repositories
+            .conversations
+            .create_thread(thread, Some("budget tree"), None)
+            .await
+            .unwrap();
+        let root = phoenix_core::RunId::new();
+        repositories
+            .runs
+            .create_run_with_parent(root, thread, "parent", None)
+            .await
+            .unwrap();
+        let child = phoenix_core::RunId::new();
+        repositories
+            .runs
+            .create_run_with_parent(child, thread, "child", Some(root))
+            .await
+            .unwrap();
+        let mut children = vec![child];
+        for index in 0..130 {
+            let child = phoenix_core::RunId::new();
+            repositories
+                .runs
+                .create_run_with_parent(child, thread, &format!("child {index}"), Some(root))
+                .await
+                .unwrap();
+            children.push(child);
+        }
+
+        for run_id in [root, child, *children.last().unwrap()] {
+            repositories
+                .runs
+                .append_event(&phoenix_storage::EventRow {
+                    id: phoenix_core::EventId::new().to_string(),
+                    run_id: run_id.to_string(),
+                    seq: 0,
+                    kind: "tool.requested".into(),
+                    severity: "info".into(),
+                    message: "tool request".into(),
+                    payload: "{}".into(),
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                })
+                .await
+                .unwrap();
+        }
+        repositories
+            .runs
+            .append_event(&phoenix_storage::EventRow {
+                id: phoenix_core::EventId::new().to_string(),
+                run_id: child.to_string(),
+                seq: 0,
+                kind: "tool.completed".into(),
+                severity: "info".into(),
+                message: "tool completed".into(),
+                payload: "{}".into(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(
+            repositories.runs.subtree_tool_call_count(root).await.unwrap(),
+            3
+        );
+    }
 }

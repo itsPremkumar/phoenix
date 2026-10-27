@@ -51,6 +51,7 @@
 //!    work, and no contribution can replace a built-in.
 
 pub mod budget;
+pub mod advanced;
 pub mod config;
 pub mod error;
 pub mod events;
@@ -112,7 +113,7 @@ pub use plugin::{
     SubagentPlannerContributionPlugin, SubagentStrategyContributionPlugin,
     SubagentVerifierContributionPlugin, SubagentRecoveryContributionPlugin,
     SubagentCollectorContributionPlugin,
-    SubagentExecutorContributionPlugin,
+    SubagentExecutorContributionPlugin, SubagentWorkflowContributionPlugin,
 };
 #[cfg(feature = "surreal")]
 pub use plugin::{
@@ -144,6 +145,16 @@ pub use workflow::{
 };
 pub use verifier::{
     EvidenceVerifier, OutputSchemaVerifier, SubagentVerifier, Verdict, VerifierChain,
+};
+pub use advanced::{
+    advanced_patterns, DynamicWorkflow, GuardrailGate, GroupChat, LoopAgent, Negotiation,
+    SelfRefine, SharedMemoryCoordinator, SubagentMode, Supervisor, Swarm,
+    HumanApprovalGate, ControlPlaneDispatch, SessionHandoff, RetrievalMemory, MemoryCompaction,
+    CodeExecutionLoop, WorktreeIsolation, CircuitBreaker, DeadLetterReplay, SelfConsistency,
+    TreeOfThought, MultiCriticEnsemble, Scenario, ScenarioRegistry, builtin_scenarios,
+    scenario_registry,
+    BattleRoyale, A2AHandoff, CrewFlow, Mem0Memory, GuardrailFilter, EvolutionarySearch,
+    TournamentDebate, AgentTrace, QuorumVoting, SpeculativeExecution,
 };
 
 /// The result type one child execution produces.

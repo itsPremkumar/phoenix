@@ -21,6 +21,11 @@ pub struct AuditRecorder {
 }
 
 impl AuditRecorder {
+    /// Plugin identity for the host-owned audit stream capability.
+    pub const PLUGIN_ID: &'static str = "phoenix.observability.audit";
+    /// Runtime-service key used to inject the selected backend into agent runners.
+    pub const SERVICE: &'static str = "phoenix.audit.recorder";
+
     /// Build a recorder over a store.
     pub fn new(store: Store) -> Self {
         Self::with_repository(Arc::new(store), "local")
@@ -63,7 +68,16 @@ impl AuditRecorder {
         if event.source_sequence == 0 {
             event.source_sequence = self.next_sequence();
         }
-        let _ = self.repository.append(&self.owner_id, &event).await;
+        if let Err(error) = self.repository.append(&self.owner_id, &event).await {
+            tracing::warn!(
+                kind = event.kind.as_str(),
+                action = %event.action,
+                source_id = %event.source_id,
+                source_sequence = event.source_sequence,
+                %error,
+                "audit event could not be persisted"
+            );
+        }
     }
 
     /// Record the start of an agent run.

@@ -102,6 +102,7 @@ source for exact route mappings and honest display states.
 | Harness Lab (recursive harness improvement) | `components/sections/HarnessLabSection.tsx`, `lib/harness-lab.ts` | `lib/harness-lab.test.mjs`, `lib/harness-lab-view.test.mjs` |
 | Mod kernel | `components/sections/ModsSection.tsx`, `lib/mods.ts` | `lib/mods.test.mjs`, `lib/mods-view.test.mjs` |
 | Memory overview, extraction health and L1 capture status | `components/sections/MemorySection.tsx`, `lib/memory.ts` | `lib/memory.test.mjs` |
+| Rust plugin inventory and live health | `components/sections/IntegrationSection.tsx`, `lib/integration.ts` → `GET /plugins` | `lib/integration.test.mjs` |
 | Specialist catalog and orchestration controls | subagent catalog, composer selectors, Team Ops swarm DAG, per-task acceptance and receipt-citation audit display | `lib/subagent-catalog-view.test.mjs`, `lib/swarm-structure-view.test.mjs`, `lib/swarm-structure-wiring.test.mjs` |
 | Delegation scenario catalogue + advisory plan preview | `lib/subagent-scenarios.ts`, `components/DelegationPlanPreview.tsx`, mounted in `Composer` beside the delegation controls | `lib/subagent-scenarios.test.mjs` |
 | Swarm mode on/off control | `lib/swarm-preference.ts`, `components/SwarmModeControl.tsx`, mounted in `Composer` beside the delegation controls | `lib/swarm-preference.test.mjs` |

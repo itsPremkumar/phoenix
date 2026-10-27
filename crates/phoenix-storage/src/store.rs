@@ -1869,6 +1869,47 @@ impl Store {
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
+    /// List a stable page of child runs after `(created_at, id)` for full subtree traversal.
+    pub async fn list_child_run_activity_page(
+        &self,
+        parent_run_id: RunId,
+        after: Option<(&str, &str)>,
+        limit: usize,
+    ) -> Result<Vec<ChildRunActivity>> {
+        let pool = self.pool.clone();
+        let after = after.map(|(created_at, id)| (created_at.to_string(), id.to_string()));
+        let limit = limit.clamp(1, 128) as i64;
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut statement = connection.prepare(
+                    "SELECT child.id, child.thread_id, child.goal_id, child.parent_run_id, child.agent_id, child.state, child.input, child.output, child.error, child.model, child.created_at, child.started_at, child.ended_at, child.steps, child.tokens_in, child.tokens_out, child.cost_micros, child.cancel_requested, child.checkpoint, child.failure_class, progress.payload, progress.created_at FROM runs child LEFT JOIN run_events progress ON progress.run_id = child.id AND progress.kind = 'agent.progress' AND progress.seq = (SELECT MAX(latest.seq) FROM run_events latest WHERE latest.run_id = child.id AND latest.kind = 'agent.progress') WHERE child.parent_run_id = ?1 AND (?2 IS NULL OR child.created_at > ?2 OR (child.created_at = ?2 AND child.id > ?3)) ORDER BY child.created_at ASC, child.id ASC LIMIT ?4",
+                ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement.query_map(
+                    params![parent_run_id.to_string(), after.as_ref().map(|cursor| &cursor.0), after.as_ref().map(|cursor| &cursor.1), limit],
+                    |row| {
+                        Ok(ChildRunActivity {
+                            run: RunRow {
+                                id: row.get(0)?, thread_id: row.get(1)?, goal_id: row.get(2)?,
+                                parent_run_id: row.get(3)?, agent_id: row.get(4)?, state: row.get(5)?,
+                                input: row.get(6)?, output: row.get(7)?, error: row.get(8)?,
+                                model: row.get(9)?, created_at: row.get(10)?, started_at: row.get(11)?,
+                                ended_at: row.get(12)?, steps: row.get(13)?, tokens_in: row.get(14)?,
+                                tokens_out: row.get(15)?, cost_micros: row.get(16)?,
+                                cancel_requested: row.get(17)?, checkpoint: row.get(18)?, failure_class: row.get(19)?,
+                            },
+                            latest_progress_payload: row.get(20)?,
+                            latest_progress_at: row.get(21)?,
+                        })
+                    },
+                ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
     /// List every run, including the ones that reached a terminal state.
     ///
     /// The operations surfaces report on finished work as well as live work, so they need the

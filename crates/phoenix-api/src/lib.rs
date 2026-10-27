@@ -203,7 +203,7 @@ pub struct AppState {
     ///
     /// Optional for the same reason: an installation that did not turn it on
     /// does not get one, and `/api/graph/*` answers `501` rather than pretending.
-    pub(crate) graph: Option<phoenix_graphrag::GraphEngine>,
+    pub(crate) graph: Option<std::sync::Arc<phoenix_graphrag::GraphEngine>>,
 }
 
 impl AppState {
@@ -610,7 +610,7 @@ pub struct Extras {
     /// The stateful-agent layer, when it is enabled.
     pub letta: Option<phoenix_letta::LettaService>,
     /// The graph-engineering engine, when it is enabled.
-    pub graph: Option<phoenix_graphrag::GraphEngine>,
+    pub graph: Option<std::sync::Arc<phoenix_graphrag::GraphEngine>>,
     /// The memory service mounted by the active plugin host. When supplied, API routes and the
     /// agent runner share this exact lifecycle-managed service instance.
     pub memory_service: Option<std::sync::Arc<MemoryService>>,
@@ -861,8 +861,7 @@ pub fn router_with_extras(
             None => MemoryService::new(std::sync::Arc::new(store.clone())),
         };
         base_memory
-            .with_retention_days(config.memory.retention_days)
-            .with_decay_enabled(config.memory.decay_enabled)
+            .with_configured_policy(&config.memory)
             // The embedder the configuration names makes the semantic half of hybrid
             // retrieval work; the local embedder is the fallback when none is configured.
             .with_embedder(phoenix_memory::embedder_for(&config))
@@ -1997,11 +1996,15 @@ async fn list_learning_graph(State(state): State<AppState>) -> Json<Value> {
 /// Return the startup plugin inventory plus a live, bounded health result per mounted plugin.
 /// The legacy `data` field remains unchanged; health is an additive sibling field.
 async fn list_plugins(State(state): State<AppState>) -> Json<Value> {
-    let health = match state.plugin_health_checker {
-        Some(checker) => checker.check().await,
-        None => Vec::new(),
+    let (health, health_available) = match state.plugin_health_checker {
+        Some(checker) => (checker.check().await, true),
+        None => (Vec::new(), false),
     };
-    Json(json!({"data":state.plugin_statuses,"health":health}))
+    Json(json!({
+        "data": state.plugin_statuses,
+        "health": health,
+        "health_available": health_available,
+    }))
 }
 
 async fn list_agents(State(state): State<AppState>) -> Json<Value> {
@@ -5726,7 +5729,7 @@ mod tests {
             plugin_health_checker: Some(plugin_host.health_checker()),
             ..Default::default()
         };
-        let app = router_with_extras(store, config, models, tools, vec![status], extras);
+        let app = router_with_extras(store, config.clone(), models, tools, vec![status.clone()], extras);
         let response = app
             .clone()
             .oneshot(Request::get("/api/plugins").body(Body::empty()).unwrap())
@@ -5749,6 +5752,23 @@ mod tests {
         assert_eq!(body["health"][0]["id"], "phoenix.test.plugin");
         assert_eq!(body["health"][0]["healthy"], true);
         assert_eq!(body["health"][0]["message"], Value::Null);
+        assert_eq!(body["health_available"], true);
+
+        let no_health_app = router_with_plugin_status(
+            Store::new(&directory.path().join("no-health.db")).unwrap(),
+            config.clone(),
+            build_router(&config, None, None).unwrap(),
+            ToolRegistry::new(&[], true, &[]).unwrap(),
+            vec![status],
+        );
+        let response = no_health_app
+            .oneshot(Request::get("/api/plugins").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["health"], json!([]));
+        assert_eq!(body["health_available"], false);
 
         let response = app
             .oneshot(
@@ -5765,6 +5785,57 @@ mod tests {
         assert_eq!(body["data"][0]["category_detail"]["category"], "memory");
         assert_eq!(body["data"][0]["category_detail"]["subcategory"], "retrieval");
         plugin_host.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn graph_api_uses_the_host_shared_graph_engine() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let engine = phoenix_graphrag::GraphEngine::open_in_memory()
+            .await
+            .unwrap();
+        let plugin = std::sync::Arc::new(phoenix_graphrag::GraphPlugin::new(engine));
+        let mut plugins = phoenix_plugins::PluginSet::new();
+        plugins.register(plugin).unwrap();
+        let mut activation = phoenix_plugins::PluginActivation::default();
+        activation
+            .grants
+            .insert("services.register".to_string());
+        plugins
+            .configure(phoenix_graphrag::GraphPlugin::ID, activation)
+            .unwrap();
+        let mut host = phoenix_plugins::PluginHost::new();
+        plugins
+            .mount_with_config(&mut host, &std::collections::BTreeMap::new())
+            .await
+            .unwrap();
+        let hosted_engine = host
+            .service::<phoenix_graphrag::GraphEngine>(phoenix_graphrag::GraphPlugin::SERVICE)
+            .unwrap();
+        let app = router_with_extras(
+            store,
+            config,
+            models,
+            tools,
+            Vec::new(),
+            Extras {
+                graph: Some(hosted_engine),
+                ..Default::default()
+            },
+        );
+
+        let response = app
+            .oneshot(Request::get("/api/graph/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["data"]["status"], "ok");
+        host.shutdown().await.unwrap();
     }
 
     #[tokio::test]

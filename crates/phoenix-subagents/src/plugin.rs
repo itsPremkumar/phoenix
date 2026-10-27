@@ -34,6 +34,7 @@ use crate::role::RoleSpec;
 use crate::strategy::DelegationStrategy;
 use crate::tools::{DelegateTaskTool, ListSubagentsTool};
 use crate::verifier::{SubagentVerifier, VerifierChain};
+use crate::workflow::WorkflowPattern;
 use crate::runtime::SubagentResultCollector;
 use crate::SubagentRuntime;
 
@@ -94,9 +95,9 @@ impl PhoenixPlugin for SubagentRuntimePlugin {
     }
 
     fn validate_settings(&self, settings: &serde_json::Value) -> Result<(), String> {
-        // Plugin-owned settings are optional; when present they must parse into
+        // Plugin-owned settings are optional; validate supplied fields against
         // the config the runtime was already built from, so a mismatch is a
-        // startup error, not a divergence.
+        // startup error rather than a silently ignored override.
         if settings.is_null() || settings.as_object().is_some_and(|object| object.is_empty()) {
             return Ok(());
         }
@@ -513,6 +514,82 @@ impl PhoenixPlugin for SubagentStrategyContributionPlugin {
             self.runtime
                 .strategies()
                 .unregister_plugin(strategy.name(), strategy);
+        }
+        Ok(())
+    }
+}
+
+/// A lifecycle-managed workflow pattern contribution plugin. The plugin wraps a
+/// set of advanced [`WorkflowPattern`]s (built from [`crate::advanced::SubagentMode`]
+/// selection or supplied directly) and registers them into the runtime's
+/// workflow pattern registry on activate, removing exactly its own entries on
+/// deactivate via the registry's pointer-equal unregister.
+pub struct SubagentWorkflowContributionPlugin {
+    manifest: PluginManifest,
+    patterns: Vec<Arc<Box<dyn WorkflowPattern>>>,
+    runtime: Arc<SubagentRuntime>,
+}
+
+impl SubagentWorkflowContributionPlugin {
+    /// A plugin contributing the advanced patterns enabled by a mode selection.
+    pub fn from_modes(
+        provider_name: impl Into<String>,
+        modes: &[crate::advanced::SubagentMode],
+        runtime: Arc<SubagentRuntime>,
+    ) -> Self {
+        Self::new(provider_name, crate::advanced::SubagentMode::patterns(modes), runtime)
+    }
+
+    /// A plugin contributing a fixed set of workflow patterns.
+    pub fn new(
+        provider_name: impl Into<String>,
+        patterns: Vec<Box<dyn WorkflowPattern>>,
+        runtime: Arc<SubagentRuntime>,
+    ) -> Self {
+        let slug = slugify(&provider_name.into());
+        let capabilities = patterns
+            .iter()
+            .map(|pattern| format!("subagent.workflow.{}", pattern.name()))
+            .collect();
+        Self {
+            manifest: manifest(
+                format!("{CONTRIBUTION_PREFIX}.workflows.{slug}"),
+                "workflow",
+                capabilities,
+                vec![],
+            ),
+            patterns: patterns.into_iter().map(Arc::new).collect(),
+            runtime,
+        }
+    }
+}
+
+#[async_trait]
+impl PhoenixPlugin for SubagentWorkflowContributionPlugin {
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
+    }
+
+    async fn activate(&self, _context: PluginContext) -> Result<(), String> {
+        let registry = self.runtime.workflow_registry();
+        let mut installed: Vec<Arc<Box<dyn WorkflowPattern>>> = Vec::new();
+        for pattern in &self.patterns {
+            if let Err(error) = registry.register_plugin(pattern.clone()) {
+                for registered in installed.into_iter().rev() {
+                    registry.unregister_plugin(registered.name(), &registered);
+                }
+                return Err(error.to_string());
+            }
+            installed.push(pattern.clone());
+        }
+        Ok(())
+    }
+
+    async fn deactivate(&self) -> Result<(), String> {
+        for pattern in &self.patterns {
+            self.runtime
+                .workflow_registry()
+                .unregister_plugin(pattern.name(), pattern);
         }
         Ok(())
     }

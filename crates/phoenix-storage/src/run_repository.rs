@@ -60,6 +60,36 @@ pub trait RunRepository: Send + Sync {
         id: RunId,
         limit: usize,
     ) -> Result<Vec<ChildRunActivity>>;
+    /// List one stable page of direct children after the supplied `(created_at, id)` cursor.
+    /// Implementations must preserve owner scoping and order by both fields ascending.
+    async fn list_child_run_activity_page(
+        &self,
+        id: RunId,
+        after: Option<(&str, &str)>,
+        limit: usize,
+    ) -> Result<Vec<ChildRunActivity>> {
+        let bounded_limit = limit.clamp(1, 128);
+        if after.is_some() {
+            return Err(PhoenixError::Unavailable(
+                "run repository does not support child-run cursor pagination".into(),
+            ));
+        }
+        let children = self.list_child_run_activity(id, bounded_limit).await?;
+        if children.len() >= bounded_limit {
+            return Err(PhoenixError::Unavailable(format!(
+                "run `{id}` may have more than {bounded_limit} children and its repository does not support cursor pagination"
+            )));
+        }
+        Ok(children)
+    }
+    /// Count requested tool calls across one run and its descendants.
+    ///
+    /// The default uses only the backend-neutral run and event contracts. It fails closed
+    /// when a run saturates the roster API's bounded page rather than returning a partial
+    /// count that could incorrectly restore a parent's budget.
+    async fn subtree_tool_call_count(&self, id: RunId) -> Result<u64> {
+        count_subtree_tool_calls(self, id).await
+    }
     /// Append a bounded, rate-limited delegated-agent progress note.
     async fn append_agent_progress(&self, id: RunId, note: &str) -> Result<bool>;
     /// Append an alive heartbeat independently of the bounded progress-note budget.
@@ -171,6 +201,19 @@ impl RunRepository for Store {
         Store::list_child_run_activity(self, id, limit).await
     }
 
+    async fn list_child_run_activity_page(
+        &self,
+        id: RunId,
+        after: Option<(&str, &str)>,
+        limit: usize,
+    ) -> Result<Vec<ChildRunActivity>> {
+        Store::list_child_run_activity_page(self, id, after, limit).await
+    }
+
+    async fn subtree_tool_call_count(&self, id: RunId) -> Result<u64> {
+        Store::subtree_tool_call_count(self, id).await
+    }
+
     async fn append_agent_progress(&self, id: RunId, note: &str) -> Result<bool> {
         Store::append_agent_progress(self, id, note).await
     }
@@ -178,6 +221,100 @@ impl RunRepository for Store {
     async fn append_agent_heartbeat(&self, id: RunId, note: &str) -> Result<bool> {
         Store::append_agent_heartbeat(self, id, note).await
     }
+}
+
+async fn count_subtree_tool_calls<R>(repository: &R, root: RunId) -> Result<u64>
+where
+    R: RunRepository + ?Sized,
+{
+    const MAX_RUNS: usize = 10_000;
+    const CHILD_PAGE_LIMIT: usize = 128;
+    const EVENT_PAGE_LIMIT: usize = 1_000;
+
+    if repository.get_run(root).await?.is_none() {
+        return Err(PhoenixError::NotFound {
+            entity: "run",
+            id: root.to_string(),
+        });
+    }
+
+    let mut pending = vec![root];
+    let mut visited = std::collections::HashSet::new();
+    let mut count = 0_u64;
+    while let Some(run_id) = pending.pop() {
+        if !visited.insert(run_id) {
+            return Err(PhoenixError::Storage(
+                "persisted run ancestry contains a cycle or duplicate child".into(),
+            ));
+        }
+        if visited.len() > MAX_RUNS {
+            return Err(PhoenixError::Unavailable(format!(
+                "run subtree exceeds the {MAX_RUNS}-run budget accounting limit"
+            )));
+        }
+
+        let mut after_seq = 0_i64;
+        loop {
+            let events = repository
+                .list_events_after(run_id, after_seq, EVENT_PAGE_LIMIT)
+                .await?;
+            if events.is_empty() {
+                break;
+            }
+            let last_seq = events.last().map(|event| event.seq).unwrap_or(after_seq);
+            if last_seq <= after_seq {
+                return Err(PhoenixError::Storage(
+                    "run event pagination did not advance its cursor".into(),
+                ));
+            }
+            for event in &events {
+                if event.kind == "tool.requested" {
+                    count = count.checked_add(1).ok_or_else(|| {
+                        PhoenixError::Storage("subtree tool-call count overflowed".into())
+                    })?;
+                }
+            }
+            after_seq = last_seq;
+            if events.len() < EVENT_PAGE_LIMIT {
+                break;
+            }
+        }
+
+        let mut cursor: Option<(String, String)> = None;
+        loop {
+            let children = repository
+                .list_child_run_activity_page(
+                    run_id,
+                    cursor.as_ref().map(|(created_at, id)| (created_at.as_str(), id.as_str())),
+                    CHILD_PAGE_LIMIT,
+                )
+                .await?;
+            if children.is_empty() {
+                break;
+            }
+            let next = children.last().map(|child| {
+                (child.run.created_at.clone(), child.run.id.clone())
+            });
+            if next.as_ref() == cursor.as_ref() {
+                return Err(PhoenixError::Storage(
+                    "child run pagination did not advance its cursor".into(),
+                ));
+            }
+            for child in children.into_iter().rev() {
+                let child_id = child.run.id.parse().map_err(|error: phoenix_core::ids::IdParseError| {
+                    PhoenixError::Storage(format!("child run has an invalid id: {error}"))
+                })?;
+                pending.push(child_id);
+            }
+            cursor = next;
+            if cursor.is_none() {
+                return Err(PhoenixError::Storage(
+                    "child run page was missing its cursor row".into(),
+                ));
+            }
+        }
+    }
+    Ok(count)
 }
 
 struct ScopedSqliteRunRepository {
@@ -435,6 +572,34 @@ impl RunRepository for ScopedSqliteRunRepository {
         let mut children = self.store.list_child_run_activity(id, limit).await?;
         let mut visible = Vec::with_capacity(children.len());
         for child in children.drain(..) {
+            let Ok(child_id) = child.run.id.parse::<RunId>() else {
+                continue;
+            };
+            if self.can_read(child_id).await? {
+                visible.push(child);
+            }
+        }
+        Ok(visible)
+    }
+
+    async fn list_child_run_activity_page(
+        &self,
+        id: RunId,
+        after: Option<(&str, &str)>,
+        limit: usize,
+    ) -> Result<Vec<ChildRunActivity>> {
+        if !self.can_read(id).await? {
+            return Err(PhoenixError::NotFound {
+                entity: "run",
+                id: id.to_string(),
+            });
+        }
+        let page = self
+            .store
+            .list_child_run_activity_page(id, after, limit)
+            .await?;
+        let mut visible = Vec::with_capacity(page.len());
+        for child in page {
             let Ok(child_id) = child.run.id.parse::<RunId>() else {
                 continue;
             };

@@ -400,6 +400,58 @@ impl RunRepository for SurrealRunRepository {
         Ok(activities)
     }
 
+    async fn list_child_run_activity_page(
+        &self,
+        id: RunId,
+        after: Option<(&str, &str)>,
+        limit: usize,
+    ) -> Result<Vec<ChildRunActivity>> {
+        if self.get_run(id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "run",
+                id: id.to_string(),
+            });
+        }
+        let cursor = after
+            .map(|(created_at, child_id)| {
+                let created_at = created_at.parse::<Datetime>().map_err(|error| {
+                    PhoenixError::Invalid(format!("invalid child-run timestamp cursor: {error}"))
+                })?;
+                Ok::<_, PhoenixError>((created_at, child_id.to_string()))
+            })
+            .transpose()?;
+        let mut children: Vec<RunRecord> = self.core.engine().query_with(
+            "SELECT * FROM run WHERE parent_run_id = $parent AND owner_id = $owner AND ($has_cursor = false OR created_at > $cursor_created OR (created_at = $cursor_created AND record_id > $cursor_id)) ORDER BY created_at ASC, record_id ASC LIMIT $limit;",
+            vec![
+                ("parent", surrealdb::types::Value::from_t(surrealdb::types::RecordId::new("run", id.to_string()))),
+                ("owner", surrealdb::types::Value::from_t(self.owner_id.clone())),
+                ("has_cursor", surrealdb::types::Value::from_t(cursor.is_some())),
+                ("cursor_created", surrealdb::types::Value::from_t(cursor.as_ref().map(|(created_at, _)| created_at.clone()).unwrap_or_else(Datetime::now))),
+                ("cursor_id", surrealdb::types::Value::from_t(cursor.as_ref().map(|(_, child_id)| child_id.clone()).unwrap_or_default())),
+                ("limit", surrealdb::types::Value::from_t(limit.clamp(1, 128) as i64)),
+            ],
+        ).await.map_err(Self::storage_error)?;
+        children.sort_by(|left, right| left.created_at.cmp(&right.created_at).then_with(|| left.record_id.cmp(&right.record_id)));
+        let mut activities = Vec::with_capacity(children.len());
+        for child in children {
+            let run = Self::run_row(child);
+            let progress = self
+                .core
+                .list_run_events_for_owner(&run.id, &self.owner_id, 0, 256)
+                .await
+                .map_err(Self::storage_error)?
+                .into_iter()
+                .filter(|event| event.kind == "agent.progress")
+                .max_by_key(|event| event.seq);
+            activities.push(ChildRunActivity {
+                run,
+                latest_progress_payload: progress.as_ref().and_then(|event| event.payload.clone()),
+                latest_progress_at: progress.map(|event| event.created_at.to_string()),
+            });
+        }
+        Ok(activities)
+    }
+
     async fn append_agent_progress(&self, id: RunId, note: &str) -> Result<bool> {
         const MAX_NOTE_BYTES: usize = 1024;
         const MAX_NOTES_PER_RUN: usize = 32;

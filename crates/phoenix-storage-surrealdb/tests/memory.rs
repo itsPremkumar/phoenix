@@ -615,6 +615,40 @@ async fn phoenix_memory_service_uses_owner_scoped_surreal_native_recall() {
         .await
         .is_err());
 
+    let policy_service = service.clone();
+    policy_service
+        .update_type_access_policies(
+            std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::from([("note".into(), false)]),
+        )
+        .expect("apply validated per-type retrieval policy");
+    let policy_hits = HybridRetriever::new(policy_service)
+        .retrieve(
+            "native full text index",
+            Some("workspace"),
+            &RetrievalOptions::default(),
+        )
+        .await
+        .expect("run SurrealDB recall with a per-type policy");
+    assert!(policy_hits.is_empty());
+    assert!(service
+        .list_all("workspace", 20)
+        .await
+        .expect("list through SurrealDB with a per-type policy")
+        .is_empty());
+
+    let capture_disabled = MemoryService::with_repository(repository.clone()).with_type_access_policies(
+        std::collections::BTreeMap::from([("episodic".into(), false)]),
+        std::collections::BTreeMap::new(),
+    );
+    assert!(capture_disabled
+        .write(MemoryWrite::new(
+            phoenix_memory::MemoryType::Episodic,
+            "capture must honor policy in SurrealDB-backed services",
+        ))
+        .await
+        .is_err());
+
     let other_owner = MemoryService::with_repository(store.scoped_to("other-owner"));
     assert!(other_owner
         .get(&written.id)

@@ -405,8 +405,7 @@ async fn open_memory(config: &Config) -> Result<MemoryService> {
             std::sync::Arc::new(store)
         };
     Ok(MemoryService::with_repository(repository)
-        .with_retention_days(config.memory.retention_days)
-        .with_decay_enabled(config.memory.decay_enabled)
+        .with_configured_policy(&config.memory)
         // The embedder the configuration names makes the semantic half of hybrid
         // retrieval work; the local embedder is the fallback when none is configured.
         .with_embedder(phoenix_memory::embedder_for(config)))
@@ -923,18 +922,12 @@ async fn summarize(
 /// Show how much of each memory's salience has faded.
 async fn decay(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -> Result<()> {
     let scope = scope_of(config, &args.scope);
-    let filter = phoenix_storage::MemoryRecordFilter {
-        scope: Some(scope.clone()),
-        state: Some(phoenix_memory::MemoryState::Active.as_str().to_string()),
-        ..phoenix_storage::MemoryRecordFilter::default()
-    };
-    let rows = memory.store().list_memory_records(&filter, 500).await?;
-    if rows.is_empty() {
+    let items = memory.list_all(&scope, 500).await?;
+    if items.is_empty() {
         println!("no memories in scope {scope}");
         return Ok(());
     }
-    for row in rows {
-        let item = phoenix_memory::row_to_item(row);
+    for item in items {
         let factor =
             phoenix_memory::decay_factor(&item, phoenix_memory::daily_decay_rate(item.memory_type));
         println!(
@@ -965,14 +958,7 @@ async fn list(memory: &MemoryService, config: &Config, args: MemoryListArgs) -> 
         items.extend(memory.list_typed(*memory_type, &scope, limit).await?);
     }
     if types.is_empty() {
-        let filter = phoenix_storage::MemoryRecordFilter {
-            scope: Some(scope.clone()),
-            state: Some(phoenix_memory::MemoryState::Active.as_str().to_string()),
-            ..phoenix_storage::MemoryRecordFilter::default()
-        };
-        for row in memory.store().list_memory_records(&filter, limit).await? {
-            items.push(phoenix_memory::row_to_item(row));
-        }
+        items.extend(memory.list_all(&scope, limit).await?);
     }
     if items.is_empty() {
         println!("no memories in scope {scope}");

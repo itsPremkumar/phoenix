@@ -35,6 +35,7 @@ pub mod embed;
 pub mod extract;
 pub mod merge;
 pub mod pagerank;
+pub mod plugin;
 pub mod report;
 pub mod search;
 pub mod service;
@@ -48,6 +49,7 @@ pub use extract::{GraphLlm, HeuristicExtractor, KnowledgeExtractor, LlmExtractor
 // facade re-exports it rather than making callers depend on the storage crate.
 pub use phoenix_storage_surrealdb::GraphScope;
 pub use service::{GraphEngine, GraphEngineConfig};
+pub use plugin::GraphPlugin;
 pub use types::{
     AnalysisReport, ChunkHit, ClaimHit, CommunityHit, EntityHit, GraphContextBundle,
     GraphIngest, GraphQuery, IngestReport, RelationHit, SearchMode, TraceSummary,

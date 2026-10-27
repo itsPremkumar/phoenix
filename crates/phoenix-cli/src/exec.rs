@@ -720,24 +720,41 @@ async fn execute_turn(
         None => phoenix_models::build_router(config, Some(usage_sink), None)
             .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?,
     };
-    let (tools, _plugin_host, _statuses) =
-        setup::build_tooling(config, store.clone(), args.ignore_rules)
+    let cognition_enabled = config.memory.cognition.enabled
+        && config
+            .plugins
+            .get(phoenix_cognition::CognitionPlugin::ID)
+            .is_none_or(|activation| activation.enabled);
+    let (cognition_plugins, cognition_unavailable) = if cognition_enabled {
+        match phoenix_cognition::service_from_config(config, "local", "default").await {
+            Ok(Some(service)) => (Some(phoenix_cognition::CognitionPlugin::builtin_plugins(service)?), None),
+            Ok(None) => (None, None),
+            Err(error) => {
+                let reason = format!("cognition service could not be opened: {error}");
+                tracing::warn!(%error, "the cognition layer could not be opened; it stays unavailable");
+                (None, Some(reason))
+            }
+        }
+    } else {
+        (None, None)
+    };
+    let extra_plugins = cognition_plugins.unwrap_or_default();
+    let (mut tools, _plugin_host, _statuses) =
+        setup::build_tooling_with(config, store.clone(), args.ignore_rules, extra_plugins)
             .await
             .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
+    if let Some(reason) = cognition_unavailable {
+        tools = tools
+            .with_unavailable_plugin(phoenix_cognition::CognitionPlugin::ID, reason)
+            .map_err(|error| anyhow::anyhow!("cannot record cognition plugin failure: {error}"))?;
+    }
     let reviewer = setup::guardian_approval_reviewer(config, &models);
     let mut agent = AgentRunner::new(store.clone(), config.clone(), models, tools)
         .with_auto_review(args.approve_for_me);
     // `AgentRunner::new` resolves the stateful-agent service from the plugin-host runtime
     // services installed by `build_tooling`; do not open a second database connection here.
-    // The cognition superstructure is opt-in the same way: without it a turn has
-    // no knowledge-graph expansion, no stream scoring and no cue engine.
-    match phoenix_cognition::service_from_config(config, "local", "default").await {
-        Ok(Some(service)) => agent = agent.with_cognition(service),
-        Ok(None) => {}
-        Err(error) => {
-            tracing::warn!(%error, "the cognition layer could not be opened; it stays unavailable");
-        }
-    }
+    // The cognition service is resolved from the same plugin host as the tool registry;
+    // an explicit plugin disable or failed service construction is never bypassed here.
     if let Some(reviewer) = reviewer {
         agent = agent.with_approval_reviewer(reviewer);
     }

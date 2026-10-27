@@ -12,8 +12,8 @@ use phoenix_core::{
     ThreadId, ToolCall, ToolDecision, ToolOutput, ToolSpec,
 };
 use phoenix_memory::{
-    ContextAssembler, HybridRetriever, MemoryService, MemoryType, PreferenceService, Provenance,
-    ProvenanceSource, RetrievalOptions, UNTRUSTED_PREFIX,
+    ContextAssembler, HybridRetriever, MemoryService, MemoryServiceBinding, MemoryType,
+    PreferenceService, Provenance, ProvenanceSource, RetrievalOptions, UNTRUSTED_PREFIX,
 };
 use phoenix_models::{ChatChunk, ChatRequest, ModelRouter};
 use phoenix_runtime::turn_diff::TurnDiffTracker;
@@ -309,6 +309,8 @@ pub struct AgentRunner {
     models: ModelRouter,
     tools: ToolRegistry,
     memory: Option<Arc<MemoryService>>,
+    /// Optional failure/recovery memory capability from the memory plugin host.
+    failure_recovery: Option<phoenix_memory::FailureRecoveryService>,
     /// The hybrid retriever: a lexical index and a vector index, fused.
     retriever: Option<HybridRetriever>,
     /// The context assembler: what the agent is allowed to hold right now.
@@ -370,6 +372,10 @@ pub struct AgentRunner {
     /// retrieval bandit, affect, metamemory, blackboard and sensory/working buffers share one
     /// service instance.
     cognition: Option<phoenix_cognition::CognitionService>,
+    /// Host-resolved operation capabilities over the same cognition service.
+    cognition_context: Option<phoenix_cognition::CognitionContextCapability>,
+    cognition_capture: Option<phoenix_cognition::CognitionCaptureCapability>,
+    cognition_dream: Option<phoenix_cognition::CognitionDreamCapability>,
 }
 
 impl AgentRunner {
@@ -387,39 +393,86 @@ impl AgentRunner {
                 .then(|| {
                 Arc::new(
                     MemoryService::new(Arc::new(store.clone()))
-                        .with_retention_days(config.memory.retention_days)
-                        .with_decay_enabled(config.memory.decay_enabled)
+                        .with_configured_policy(&config.memory)
                         .with_embedder(phoenix_memory::embedder_for(&config)),
                 )
             })
         });
         // Plugin composition supplies these typed facets over the same memory store.
         // Direct AgentRunner callers retain the canonical constructors as a compatibility path.
-        let retriever = memory.as_ref().map(|memory| {
-            tools
-                .runtime_service::<HybridRetriever>()
-                .map(|service| (*service).clone())
-                .unwrap_or_else(|| HybridRetriever::new(memory.as_ref().clone()))
+        let retriever = memory.as_ref().and_then(|memory| {
+            if let Some(service) = tools.runtime_service::<HybridRetriever>() {
+                Some(service.bind_memory(memory.as_ref().clone()))
+            } else if tools
+                .unavailable_plugin_reason(phoenix_memory::MemoryPlugin::RETRIEVAL_PLUGIN)
+                .is_some()
+            {
+                None
+            } else {
+                Some(HybridRetriever::new(memory.as_ref().clone()))
+            }
         });
-        let assembler = memory.as_ref().map(|memory| {
-            tools.runtime_service::<ContextAssembler>()
-                .map(|service| (*service).clone())
-                .unwrap_or_else(|| ContextAssembler::new(memory.as_ref().clone()))
+        let assembler = memory.as_ref().and_then(|memory| {
+            if let Some(service) = tools.runtime_service::<ContextAssembler>() {
+                Some(service.bind_memory(memory.as_ref().clone()))
+            } else if tools
+                .unavailable_plugin_reason(phoenix_memory::MemoryPlugin::CONTEXT_PLUGIN)
+                .is_some()
+            {
+                None
+            } else {
+                Some(ContextAssembler::new(memory.as_ref().clone()))
+            }
         });
-        let preferences = memory.as_ref().map(|memory| {
-            tools.runtime_service::<PreferenceService>()
-                .map(|service| (*service).clone())
-                .unwrap_or_else(|| PreferenceService::new(memory.as_ref().clone()))
+        let preferences = memory.as_ref().and_then(|memory| {
+            if let Some(service) = tools.runtime_service::<PreferenceService>() {
+                Some(service.bind_memory(memory.as_ref().clone()))
+            } else if tools
+                .unavailable_plugin_reason(phoenix_memory::MemoryPlugin::PREFERENCES_PLUGIN)
+                .is_some()
+            {
+                None
+            } else {
+                Some(PreferenceService::new(memory.as_ref().clone()))
+            }
         });
+        let failure_recovery = tools
+            .runtime_service::<phoenix_memory::FailureRecoveryService>()
+            .map(|service| (*service).clone())
+            .map(|service| {
+                memory
+                    .as_ref()
+                    .map(|memory| service.bind_memory(memory.as_ref().clone()))
+                    .unwrap_or(service)
+            });
         let middleware = tools
             .runtime_service::<AgentMiddlewareRegistry>()
             .map(|registry| registry.build_stack())
             .unwrap_or_default();
         let delegation_concurrency = config.orchestrator.max_concurrency.clamp(1, 128);
-        let audit = phoenix_storage::AuditRecorder::new(store.clone());
+        let audit = tools
+            .runtime_service::<phoenix_storage::AuditRecorder>()
+            .map(|service| (*service).clone())
+            .unwrap_or_else(|| phoenix_storage::AuditRecorder::new(store.clone()));
         let bot_behavior_modes = tools.runtime_service::<BotBehaviorModeRegistry>();
         let letta = tools
             .runtime_service::<phoenix_letta::LettaService>()
+            .map(|service| (*service).clone());
+        let cognition = if config.memory.cognition.enabled {
+            tools
+                .runtime_service::<phoenix_cognition::CognitionService>()
+                .map(|service| (*service).clone())
+        } else {
+            None
+        };
+        let cognition_context = tools
+            .runtime_service::<phoenix_cognition::CognitionContextCapability>()
+            .map(|service| (*service).clone());
+        let cognition_capture = tools
+            .runtime_service::<phoenix_cognition::CognitionCaptureCapability>()
+            .map(|service| (*service).clone());
+        let cognition_dream = tools
+            .runtime_service::<phoenix_cognition::CognitionDreamCapability>()
             .map(|service| (*service).clone());
         let hosted_subagent_extensions = tools.runtime_service::<SubagentExtensionRegistry>();
         let subagent_extensions_plugin_hosted = hosted_subagent_extensions.is_some();
@@ -432,7 +485,7 @@ impl AgentRunner {
             config.delegation.configured_backend(),
             delegation_registry.clone(),
         ));
-        Self {
+        let runner = Self {
             store,
             conversation_repository: None,
             cross_session_repository: None,
@@ -449,6 +502,7 @@ impl AgentRunner {
             models,
             tools,
             memory,
+            failure_recovery,
             retriever,
             assembler,
             preferences,
@@ -476,6 +530,13 @@ impl AgentRunner {
             letta_owner: "local".to_string(),
             dream_counter: Arc::new(Mutex::new(phoenix_letta::DreamCounter::default())),
             cognition: None,
+            cognition_context,
+            cognition_capture,
+            cognition_dream,
+        };
+        match cognition {
+            Some(service) => runner.with_cognition(service),
+            None => runner,
         }
     }
 
@@ -490,16 +551,108 @@ impl AgentRunner {
     ) -> Self {
         let memory = Arc::new(
             MemoryService::with_repository(repository)
-                .with_retention_days(self.config.memory.retention_days)
-                .with_decay_enabled(self.config.memory.decay_enabled)
+                .with_configured_policy(&self.config.memory)
                 .with_embedder(phoenix_memory::embedder_for(&self.config)),
         );
         self.tools = self.tools.with_memory_service(memory.clone());
-        self.retriever = Some(HybridRetriever::new(memory.as_ref().clone()));
-        self.assembler = Some(ContextAssembler::new(memory.as_ref().clone()));
-        self.preferences = Some(PreferenceService::new(memory.as_ref().clone()));
+        self.failure_recovery = self
+            .failure_recovery
+            .as_ref()
+            .map(|service| service.bind_memory(memory.as_ref().clone()));
+        self.retriever = self
+            .retriever
+            .as_ref()
+            .map(|service| service.bind_memory(memory.as_ref().clone()))
+            .or_else(|| {
+                self.tools
+                    .unavailable_plugin_reason(phoenix_memory::MemoryPlugin::RETRIEVAL_PLUGIN)
+                    .is_none()
+                    .then(|| HybridRetriever::new(memory.as_ref().clone()))
+            });
+        self.assembler = self
+            .assembler
+            .as_ref()
+            .map(|service| service.bind_memory(memory.as_ref().clone()))
+            .or_else(|| {
+                self.tools
+                    .unavailable_plugin_reason(phoenix_memory::MemoryPlugin::CONTEXT_PLUGIN)
+                    .is_none()
+                    .then(|| ContextAssembler::new(memory.as_ref().clone()))
+            });
+        self.preferences = self
+            .preferences
+            .as_ref()
+            .map(|service| service.bind_memory(memory.as_ref().clone()))
+            .or_else(|| {
+                self.tools
+                    .unavailable_plugin_reason(phoenix_memory::MemoryPlugin::PREFERENCES_PLUGIN)
+                    .is_none()
+                    .then(|| PreferenceService::new(memory.as_ref().clone()))
+            });
         self.memory = Some(memory);
         self
+    }
+
+    /// Apply updated memory retention settings to the existing runtime.
+    ///
+    /// Call this after a host accepts a validated config reload. The memory service's
+    /// policy is shared with its cloned retrieval/context/plugin views, so the change
+    /// applies to subsequent writes without reconnecting SurrealDB or rebuilding plugins.
+    pub fn update_memory_retention_policy(
+        &mut self,
+        global_days: u64,
+        type_days: std::collections::BTreeMap<String, u64>,
+    ) -> Result<()> {
+        if global_days > 36_500 {
+            return Err(PhoenixError::Invalid(
+                "global memory retention must not exceed 36500 days".into(),
+            ));
+        }
+        for (memory_type, days) in &type_days {
+            if MemoryType::parse(memory_type).is_none() || *days > 36_500 {
+                return Err(PhoenixError::Invalid(format!(
+                    "invalid memory retention policy for {memory_type}"
+                )));
+            }
+        }
+        if let Some(memory) = self.memory.as_ref() {
+            memory.update_retention_policy(global_days, type_days.clone())?;
+        }
+        self.config.memory.retention_days = global_days;
+        self.config.memory.type_retention_days = type_days;
+        Ok(())
+    }
+
+    /// Atomically update per-type memory capture and retrieval controls.
+    pub fn update_memory_type_access_policies(
+        &mut self,
+        capture_enabled: std::collections::BTreeMap<String, bool>,
+        retrieval_enabled: std::collections::BTreeMap<String, bool>,
+    ) -> Result<()> {
+        for memory_type in capture_enabled.keys().chain(retrieval_enabled.keys()) {
+            if MemoryType::parse(memory_type).is_none() {
+                return Err(PhoenixError::Invalid(format!(
+                    "unknown memory type access policy: {memory_type}"
+                )));
+            }
+        }
+        if let Some(memory) = self.memory.as_ref() {
+            memory.update_type_access_policies(
+                capture_enabled.clone(),
+                retrieval_enabled.clone(),
+            )?;
+        }
+        if let Some(cognition) = self.cognition.as_ref() {
+            cognition
+                .update_memory_type_access_policies(
+                    capture_enabled.clone(),
+                    retrieval_enabled.clone(),
+                )
+                .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
+        }
+        self.config.memory.type_capture_enabled = capture_enabled;
+        self.config.memory.type_retrieval_enabled = retrieval_enabled;
+        Ok(())
     }
 
     /// Bind this runner's memory view to one authenticated owner.
@@ -561,6 +714,20 @@ impl AgentRunner {
             .cognition
             .as_ref()
             .map(|service| service.scoped_to(owner_id));
+        if let Some(service) = runner.cognition.as_ref() {
+            runner.cognition_context = runner
+                .cognition_context
+                .as_ref()
+                .map(|capability| capability.bind_service(service.clone()));
+            runner.cognition_capture = runner
+                .cognition_capture
+                .as_ref()
+                .map(|capability| capability.bind_service(service.clone()));
+            runner.cognition_dream = runner
+                .cognition_dream
+                .as_ref()
+                .map(|capability| capability.bind_service(service.clone()));
+        }
         runner
     }
 
@@ -1148,7 +1315,7 @@ impl AgentRunner {
             output_tokens: run.tokens_out.max(0) as u64,
             cost_micros: run.cost_micros.max(0) as u64,
             steps: run.steps.max(0) as u64,
-            tool_calls: self.store.subtree_tool_call_count(id).await?,
+            tool_calls: self.runs().subtree_tool_call_count(id).await?,
             elapsed_ms,
         })
     }
@@ -1192,13 +1359,38 @@ impl AgentRunner {
     /// distillation degrade to their heuristics only when no model answers — the
     /// same failure posture as the letta dream.
     pub fn with_cognition(mut self, service: phoenix_cognition::CognitionService) -> Self {
-        if let Some(default) = self.config.default_model.as_deref() {
+        let service = if let Some(default) = self.config.default_model.as_deref() {
             let model = self.config.resolve_model_id(default).unwrap_or_else(|| default.to_owned());
             let llm = std::sync::Arc::new(cognition::RouterLlm::new(self.models.clone(), model));
-            self.cognition = Some(service.with_llm(Some(llm)));
+            service.with_llm(Some(llm))
         } else {
-            self.cognition = Some(service);
-        }
+            service
+        };
+        self.cognition_context = Some(
+            self.cognition_context
+                .as_ref()
+                .map(|capability| capability.bind_service(service.clone()))
+                .unwrap_or_else(|| {
+                    phoenix_cognition::CognitionContextCapability::from_service(service.clone())
+                }),
+        );
+        self.cognition_capture = Some(
+            self.cognition_capture
+                .as_ref()
+                .map(|capability| capability.bind_service(service.clone()))
+                .unwrap_or_else(|| {
+                    phoenix_cognition::CognitionCaptureCapability::from_service(service.clone())
+                }),
+        );
+        self.cognition_dream = Some(
+            self.cognition_dream
+                .as_ref()
+                .map(|capability| capability.bind_service(service.clone()))
+                .unwrap_or_else(|| {
+                    phoenix_cognition::CognitionDreamCapability::from_service(service.clone())
+                }),
+        );
+        self.cognition = Some(service);
         self
     }
 
@@ -3164,14 +3356,14 @@ impl AgentRunner {
             // tree, communities, forgetting and profiles are maintained while the
             // agent is between turns, never inside one. Its stages are individually
             // fallible by design, so a failure is reported, not propagated.
-            if let Some(cognition) = runner.cognition.as_ref() {
+            if let Some(cognition_dream) = runner.cognition_dream.as_ref() {
                 let episodes: Vec<(String, String)> = transcript
                     .iter()
                     .enumerate()
                     .filter(|(_, message)| message.role == Role::Assistant)
                     .map(|(index, message)| (format!("dream:{index}"), Message::text(message)))
                     .collect();
-                match cognition.dream(&episodes).await {
+                match cognition_dream.run(&episodes).await {
                     Ok(report) => {
                         tracing::info!("{}", phoenix_cognition::dream::render(&report));
                     }
@@ -6469,8 +6661,8 @@ impl AgentRunner {
         // recall budget. It is fenced and framed as untrusted reference data like
         // the record recall above it, and it carries the same 1500 ms ceiling: a
         // cognition lane that stalls must not stall the turn.
-        let cognition_context = match self.cognition.as_ref() {
-            Some(service) if service.enabled() => {
+        let cognition_context = match (self.cognition.as_ref(), self.cognition_context.as_ref()) {
+            (Some(service), Some(capability)) if service.enabled() => {
                 let budget = (self.config.memory.context_budget_bytes.clamp(512, 8192) / 2).max(256);
                 let cognition_query = history
                     .iter()
@@ -6481,7 +6673,7 @@ impl AgentRunner {
                 let cognition_query = truncate_text_bytes(&cognition_query, 512);
                 match tokio::time::timeout(
                     std::time::Duration::from_millis(1500),
-                    service.cognition_context(&cognition_query, budget),
+                    capability.assemble(&cognition_query, budget),
                 )
                 .await
                 {
@@ -7136,8 +7328,8 @@ impl AgentRunner {
                 // the affect update, the prospective cue check. Each is logged
                 // rather than raised — a memory subsystem that hiccuped must not
                 // fail a turn that succeeded.
-                if let Some(cognition) = self.cognition.as_ref() {
-                    if let Err(error) = cognition
+                if let Some(capture) = self.cognition_capture.as_ref() {
+                    if let Err(error) = capture
                         .on_turn_end(true, 0, &response.content, Some(run_id.to_string()))
                         .await
                     {
@@ -7328,6 +7520,31 @@ impl AgentRunner {
                 };
                 record_tool_event(self.runs(), run_id, kind, severity, &call, Some(&output))
                     .await?;
+                if output.is_error {
+                    if let Some(failure_memory) = &self.failure_recovery {
+                        let failure_summary = bounded_failure_summary(&output.content);
+                        let run_reference = run_id.to_string();
+                        let scope = self.config.memory.scope_name();
+                        if let Err(error) = failure_memory
+                            .record_outcome(
+                                &scope,
+                                &run_reference,
+                                &call.name,
+                                &failure_summary,
+                                None,
+                                false,
+                            )
+                            .await
+                        {
+                            tracing::warn!(
+                                tool = %call.name,
+                                run_id = %run_reference,
+                                %error,
+                                "tool failure was recorded in run history but failure memory capture failed"
+                            );
+                        }
+                    }
+                }
                 self.audit
                     .tool_finished(
                         &run_id.to_string(),
@@ -7469,6 +7686,24 @@ fn tool_ledger_error_outcome(call: &ToolCall, message: String) -> ToolOutcome {
             patch_delta: None,
         },
     }
+}
+
+/// Keep automatically captured tool errors concise and single-line. The memory
+/// writer applies its normal credential scrubber before persistence.
+fn bounded_failure_summary(content: &str) -> String {
+    const MAX_BYTES: usize = 4_096;
+    let normalized = content.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.is_empty() {
+        return "tool returned an error without details".into();
+    }
+    if normalized.len() <= MAX_BYTES {
+        return normalized;
+    }
+    let mut end = MAX_BYTES - '…'.len_utf8();
+    while !normalized.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &normalized[..end])
 }
 
 /// The transcript entry recorded for a batch call that could not run because an earlier call in
@@ -9295,6 +9530,160 @@ mod tests {
         assert_eq!(kinds, vec!["system", "memory", "skills", "history"]);
         assert_eq!(fragments[0].bytes, "system text".len());
         assert_eq!(fragments[3].messages, 2);
+    }
+
+    #[tokio::test]
+    async fn agent_runner_uses_the_plugin_host_audit_recorder() {
+        let dir = tempdir().unwrap();
+        let runtime_store = Store::new(&dir.path().join("runtime.db")).unwrap();
+        let audit_store = Store::new(&dir.path().join("audit.db")).unwrap();
+        let config = Config::default();
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(Vec::new(), registry, None, None);
+        let recorder = Arc::new(phoenix_storage::AuditRecorder::new(audit_store.clone()));
+        let tools = ToolRegistry::new(&[], true, &[])
+            .unwrap()
+            .with_runtime_service(recorder)
+            .unwrap();
+
+        let runner = AgentRunner::new(runtime_store.clone(), config, models, tools);
+        runner.audit.run_started("plugin-audit-run", None).await;
+
+        assert_eq!(
+            audit_store
+                .list_audit_events(0, 10, None)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(runtime_store
+            .list_audit_events(0, 10, None)
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn request_scoping_rebinds_hosted_memory_facets_to_one_repository() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let memory = Arc::new(MemoryService::new(Arc::new(store.clone())));
+        let retriever = HybridRetriever::new(memory.as_ref().clone());
+        let assembler = ContextAssembler::new(memory.as_ref().clone());
+        let preferences = PreferenceService::new(memory.as_ref().clone());
+        let tools = ToolRegistry::new(&[], true, &[])
+            .unwrap()
+            .with_memory_service(memory)
+            .with_runtime_service(Arc::new(retriever))
+            .unwrap()
+            .with_runtime_service(Arc::new(assembler))
+            .unwrap()
+            .with_runtime_service(Arc::new(preferences))
+            .unwrap();
+
+        let runner = AgentRunner::new(store, config, models, tools).with_memory_owner("owner-a");
+        let scoped_repository = runner.memory.as_ref().unwrap().store();
+        assert!(Arc::ptr_eq(
+            runner.retriever.as_ref().unwrap().service().store(),
+            scoped_repository
+        ));
+        assert!(Arc::ptr_eq(
+            runner.assembler.as_ref().unwrap().service().store(),
+            scoped_repository
+        ));
+        assert!(Arc::ptr_eq(
+            runner.preferences.as_ref().unwrap().service().store(),
+            scoped_repository
+        ));
+    }
+
+    #[test]
+    fn unavailable_memory_facet_does_not_get_reconstructed_behind_the_plugin_host() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let memory = Arc::new(MemoryService::new(Arc::new(store.clone())));
+        let tools = ToolRegistry::new(&[], true, &[])
+            .unwrap()
+            .with_memory_service(memory)
+            .with_unavailable_plugin(
+                phoenix_memory::MemoryPlugin::RETRIEVAL_PLUGIN,
+                "disabled by the operator",
+            )
+            .unwrap();
+
+        let runner = AgentRunner::new(store, config, models, tools);
+        assert!(runner.retriever.is_none());
+    }
+
+    #[tokio::test]
+    async fn agent_resolves_cognition_from_the_plugin_host_when_enabled() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let mut config = Config::default();
+        config.memory.cognition.enabled = true;
+        let engine = phoenix_storage_surrealdb::engine::SurrealEngine::open_in_memory()
+            .await
+            .unwrap();
+        let cognition = phoenix_cognition::CognitionService::new(
+            engine.clone(),
+            config.memory.cognition.clone(),
+            phoenix_cognition::OwnerScope {
+                owner_id: "owner-a".into(),
+                scope: "workspace".into(),
+            },
+            "agent-a",
+        );
+        let hosted_cognition = Arc::new(cognition);
+        let hosted_context = Arc::new(
+            phoenix_cognition::CognitionContextCapability::from_service(
+                hosted_cognition.as_ref().clone(),
+            ),
+        );
+        let hosted_capture = Arc::new(
+            phoenix_cognition::CognitionCaptureCapability::from_service(
+                hosted_cognition.as_ref().clone(),
+            ),
+        );
+        let hosted_dream = Arc::new(
+            phoenix_cognition::CognitionDreamCapability::from_service(
+                hosted_cognition.as_ref().clone(),
+            ),
+        );
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[])
+            .unwrap()
+            .with_runtime_service(hosted_cognition.clone())
+            .unwrap()
+            .with_runtime_service(hosted_context)
+            .unwrap()
+            .with_runtime_service(hosted_capture)
+            .unwrap()
+            .with_runtime_service(hosted_dream)
+            .unwrap();
+
+        let runner = AgentRunner::new(store.clone(), config.clone(), models, tools);
+        assert_eq!(
+            runner.cognition().unwrap().repo().engine().namespace(),
+            engine.namespace()
+        );
+        assert!(runner.cognition_context.is_some());
+        assert!(runner.cognition_capture.is_some());
+        assert!(runner.cognition_dream.is_some());
+
+        let mut disabled_config = config;
+        disabled_config.memory.cognition.enabled = false;
+        let disabled_models = build_router(&disabled_config, None, None).unwrap();
+        let disabled_tools = ToolRegistry::new(&[], true, &[])
+            .unwrap()
+            .with_runtime_service(hosted_cognition)
+            .unwrap();
+        let disabled_runner = AgentRunner::new(store, disabled_config, disabled_models, disabled_tools);
+        assert!(disabled_runner.cognition().is_none());
     }
 
     #[test]

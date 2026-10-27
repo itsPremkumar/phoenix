@@ -2196,6 +2196,43 @@ impl Config {
                 message: "must not exceed 36500 days".into(),
             });
         }
+        // These stable wire keys mirror phoenix-memory::MemoryType::ALL. The config
+        // crate intentionally does not depend on the memory runtime, which depends
+        // on config; validation here prevents unknown policy entries before startup.
+        const MEMORY_TYPE_KEYS: &[&str] = &[
+            "working", "episodic", "semantic", "procedural", "prospective",
+            "short_term", "long_term", "conversational", "summary", "goal", "task",
+            "preference", "project", "workspace", "agent", "shared", "knowledge",
+            "temporal", "event", "sensory", "parametric", "reflective", "note",
+            "declarative",
+        ];
+        for (memory_type, days) in &self.memory.type_retention_days {
+            if !MEMORY_TYPE_KEYS.contains(&memory_type.as_str()) {
+                errs.push(ValidationError {
+                    path: format!("memory.type_retention_days.{memory_type}"),
+                    message: "must be one of the stable memory type names".into(),
+                });
+            }
+            if *days > 36_500 {
+                errs.push(ValidationError {
+                    path: format!("memory.type_retention_days.{memory_type}"),
+                    message: "must not exceed 36500 days (zero means no automatic expiry)".into(),
+                });
+            }
+        }
+        for (setting, policies) in [
+            ("type_capture_enabled", &self.memory.type_capture_enabled),
+            ("type_retrieval_enabled", &self.memory.type_retrieval_enabled),
+        ] {
+            for memory_type in policies.keys() {
+                if !MEMORY_TYPE_KEYS.contains(&memory_type.as_str()) {
+                    errs.push(ValidationError {
+                        path: format!("memory.{setting}.{memory_type}"),
+                        message: "must be one of the stable memory type names".into(),
+                    });
+                }
+            }
+        }
         if !self.security.max_auto_risk.trim().is_empty()
             && phoenix_core::RiskLevel::parse(self.security.max_auto_risk.trim()).is_none()
         {
@@ -5212,6 +5249,18 @@ pub struct MemoryConfig {
     pub embedding_model: Option<String>,
     #[serde(default = "default_retention_days")]
     pub retention_days: u64,
+    /// Optional lifetime overrides keyed by the stable memory type wire name.
+    ///
+    /// A value of zero means the type does not expire automatically. Missing types
+    /// inherit the existing global retention setting, then the built-in type default.
+    #[serde(default)]
+    pub type_retention_days: BTreeMap<String, u64>,
+    /// Per-type write/capture policy. Missing entries preserve the enabled default.
+    #[serde(default)]
+    pub type_capture_enabled: BTreeMap<String, bool>,
+    /// Per-type recall policy. Missing entries preserve the enabled default.
+    #[serde(default)]
+    pub type_retrieval_enabled: BTreeMap<String, bool>,
     #[serde(default)]
     pub vector_dim: Option<usize>,
     #[serde(default = "default_memory_retrieval_enabled")]
@@ -5474,6 +5523,9 @@ impl Default for MemoryConfig {
             embedding_provider: None,
             embedding_model: None,
             retention_days: default_retention_days(),
+            type_retention_days: BTreeMap::new(),
+            type_capture_enabled: BTreeMap::new(),
+            type_retrieval_enabled: BTreeMap::new(),
             vector_dim: None,
             retrieval_enabled: true,
             retrieval_limit: default_memory_retrieval_limit(),
@@ -6419,6 +6471,60 @@ pub struct ValidationError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn per_type_memory_retention_rejects_unknown_names_and_excessive_lifetimes() {
+        let mut config = Config::default();
+        config.memory.type_retention_days.insert("episodic".into(), 180);
+        assert!(config.validate().is_empty());
+
+        config.memory.type_retention_days.insert("episode".into(), 30);
+        config.memory.type_retention_days.insert("semantic".into(), 36_501);
+        let errors = config.validate();
+        assert!(errors.iter().any(|error| {
+            error.path == "memory.type_retention_days.episode"
+        }));
+        assert!(errors.iter().any(|error| {
+            error.path == "memory.type_retention_days.semantic"
+        }));
+    }
+
+    #[test]
+    fn memory_config_without_type_overrides_keeps_legacy_retention_behavior() {
+        let config: MemoryConfig = toml::from_str("retention_days = 90").unwrap();
+        assert_eq!(config.retention_days, 90);
+        assert!(config.type_retention_days.is_empty());
+    }
+
+    #[test]
+    fn per_type_capture_and_retrieval_reject_unknown_memory_names() {
+        let mut config = Config::default();
+        config
+            .memory
+            .type_capture_enabled
+            .insert("episodic".into(), false);
+        config
+            .memory
+            .type_retrieval_enabled
+            .insert("semantic".into(), false);
+        assert!(config.validate().is_empty());
+
+        config
+            .memory
+            .type_capture_enabled
+            .insert("episode".into(), false);
+        config
+            .memory
+            .type_retrieval_enabled
+            .insert("semantic_memory".into(), false);
+        let errors = config.validate();
+        assert!(errors.iter().any(|error| {
+            error.path == "memory.type_capture_enabled.episode"
+        }));
+        assert!(errors.iter().any(|error| {
+            error.path == "memory.type_retrieval_enabled.semantic_memory"
+        }));
+    }
 
     #[test]
     fn an_unrecognised_permission_mode_is_a_configuration_error() {

@@ -39,38 +39,87 @@
 //! | [`working`] | the paged working set with pinning and spilling |
 //! | [`handoff`] | memory snapshots handed between agents |
 //! | [`dream`] | the sleep-time orchestrator |
+//! | [`os`] | the agent-local memory OS coordinator |
+//! | [`portable`] | versioned import/export bundles |
+//! | [`tools`] | model-callable memory operations |
 //! | [`service`] | the [`service::CognitionService`] facade the runtime wires in |
+//!
+//! Source files are grouped physically under `core/`, `context/`, `graph/`,
+//! `retrieval/`, `agent_state/`, `coordination/`, `maintenance/`, `operations/`,
+//! `plugins/`, `storage/`, and `interfaces/`. The declarations below preserve the
+//! public one-module-per-system paths while the implementation is organized by
+//! responsibility.
 
+#[path = "agent_state/affect.rs"]
 pub mod affect;
+#[path = "retrieval/bandit.rs"]
 pub mod bandit;
+#[path = "coordination/blackboard.rs"]
 pub mod blackboard;
+#[path = "graph/causality.rs"]
 pub mod causality;
+#[path = "graph/communities.rs"]
 pub mod communities;
+#[path = "context/compress.rs"]
 pub mod compress;
+#[path = "maintenance/dream.rs"]
 pub mod dream;
+#[path = "maintenance/forgetting.rs"]
 pub mod forgetting;
+#[path = "graph/graph.rs"]
 pub mod graph;
+#[path = "coordination/handoff.rs"]
 pub mod handoff;
+#[path = "graph/hierarchy.rs"]
 pub mod hierarchy;
+#[path = "retrieval/hippo.rs"]
 pub mod hippo;
+#[path = "agent_state/metamemory.rs"]
 pub mod metamemory;
+#[path = "coordination/memory_os.rs"]
 pub mod os;
+#[path = "plugins/plugin.rs"]
 pub mod plugin;
+#[path = "maintenance/profiles.rs"]
 pub mod profiles;
+#[path = "operations/portable.rs"]
+pub mod portable;
+#[path = "maintenance/prospective.rs"]
 pub mod prospective;
+#[path = "maintenance/reflection.rs"]
 pub mod reflection;
+#[path = "storage/repo.rs"]
 pub mod repo;
+#[path = "maintenance/skills.rs"]
 pub mod skills;
+#[path = "agent_state/sensory.rs"]
 pub mod sensory;
+#[path = "core/service.rs"]
 pub mod service;
+#[path = "retrieval/stream.rs"]
 pub mod stream;
+#[path = "coordination/tomind.rs"]
 pub mod tomind;
+#[path = "interfaces/tools.rs"]
 pub mod tools;
+#[path = "core/types.rs"]
 pub mod types;
+#[path = "agent_state/working.rs"]
 pub mod working;
+#[path = "retrieval/zettel.rs"]
 pub mod zettel;
 
 pub use repo::CognitionRepo;
-pub use plugin::CognitionPlugin;
+pub use plugin::{
+    CognitionAffectCapability, CognitionBanditCapability, CognitionBlackboardCapability,
+    CognitionCaptureCapability, CognitionCausalityCapability, CognitionCommunitiesCapability,
+    CognitionCompressionCapability, CognitionContextCapability, CognitionDreamCapability,
+    CognitionForgettingCapability, CognitionGraphCapability, CognitionHandoffCapability,
+    CognitionHierarchyCapability, CognitionHippoCapability, CognitionMemoryOsCapability,
+    CognitionMetamemoryCapability, CognitionPlugin, CognitionPortableCapability,
+    CognitionProfileCapability, CognitionProspectiveCapability, CognitionReflectionCapability,
+    CognitionSearchCapability, CognitionSkillsCapability, CognitionToMindCapability,
+    CognitionToolsCapability, CognitionWorkingCapability, CognitionZettelCapability,
+};
 pub use service::{service_from_config, CognitionService};
 pub use types::*;

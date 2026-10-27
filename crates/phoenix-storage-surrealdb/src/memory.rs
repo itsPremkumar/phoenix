@@ -725,9 +725,13 @@ impl SurrealMemoryStore {
                 "SELECT * FROM memory_item \
                  WHERE owner_id = $owner \
                    AND ($kind = NONE OR memory_type = $kind) \
+                   AND memory_type NOTINSIDE $excluded_kinds \
                    AND ($scope = NONE OR scope = $scope) \
                    AND ($agent = NONE OR agent_id = $agent) \
                    AND ($state = NONE OR state = $state) \
+                   AND (!$live_only OR (state = 'active' AND \
+                       (expires_at = NONE OR expires_at > time::now()) \
+                       AND superseded_by = NONE)) \
                    AND ($valid_at = NONE OR ((valid_from = NONE OR valid_from <= $valid_at) \
                        AND (valid_to = NONE OR valid_to > $valid_at))) \
                    AND ($contains = NONE OR \
@@ -738,9 +742,11 @@ impl SurrealMemoryStore {
                 vec![
                     ("owner", value(owner_id)),
                     ("kind", crate::engine::optional(filter.kind.as_deref())),
+                    ("excluded_kinds", value(filter.excluded_kinds.clone())),
                     ("scope", crate::engine::optional(filter.scope.as_deref())),
                     ("agent", crate::engine::optional(filter.agent_id.as_deref())),
                     ("state", crate::engine::optional(filter.state.as_deref())),
+                    ("live_only", value(filter.live_only)),
                     ("valid_at", crate::engine::optional(valid_at)),
                     (
                         "contains",

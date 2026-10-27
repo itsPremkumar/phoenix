@@ -1,10 +1,18 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { fetchIntegrationHealth, IntegrationHealth, ClassCoverage, AutonomyLoopStatus } from "@/lib/integration";
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  fetchIntegrationHealth,
+  fetchPluginInventory,
+  IntegrationHealth,
+  ClassCoverage,
+  AutonomyLoopStatus,
+  PluginInventory,
+  PluginInventoryItem,
+} from "@/lib/integration";
 import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
 import { errMsg } from "@/lib/http";
-import { RefreshCw, Plug, Blocks, Route, Layers, Radio, Cpu, Bus } from "lucide-react";
+import { RefreshCw, Plug, Blocks, Route, Layers, Radio, Cpu, Bus, Puzzle } from "lucide-react";
 
 const SECTION_ICONS: Record<string, React.ReactNode> = {
   tools: <Blocks className="size-3.5" />,
@@ -191,6 +199,111 @@ export function UnwiredBadge(props: { manifestFound: boolean; count: number }) {
   );
 }
 
+function pluginStateTone(state: string): "green" | "red" | "gray" | undefined {
+  switch (state) {
+    case "active": return "green";
+    case "failed": return "red";
+    case "disabled":
+    case "stopped": return "gray";
+    default: return undefined;
+  }
+}
+
+export function PluginInventoryRows({ inventory }: { inventory: PluginInventory }) {
+  if (inventory.plugins.length === 0) {
+    return <EmptyState title="No plugins reported" hint="The backend returned a measured empty plugin inventory." />;
+  }
+  return (
+    <ul className="mt-2 space-y-1.5" data-plugin-inventory>
+      {inventory.plugins.map((plugin) => (
+        <PluginInventoryRow key={plugin.id} plugin={plugin} healthReported={inventory.health_reported} />
+      ))}
+    </ul>
+  );
+}
+
+function PluginInventoryRow({ plugin, healthReported }: { plugin: PluginInventoryItem; healthReported: boolean }) {
+  const health = plugin.health;
+  const healthApplicable = plugin.state === "active";
+  return (
+    <li className="rounded-xl border border-border bg-card p-2.5" data-plugin-id={plugin.id}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Puzzle className="size-3.5 text-muted-foreground" />
+        <span className="text-xs font-semibold font-mono">{plugin.id}</span>
+        <Badge tone={pluginStateTone(plugin.state)}>{plugin.state}</Badge>
+        <span className="text-[10px] text-muted-foreground">v{plugin.version}</span>
+        {plugin.category && (
+          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground">
+            {plugin.category.category}/{plugin.category.subcategory}
+          </span>
+        )}
+        {healthReported && health && (
+          <Badge tone={health.healthy ? "green" : "red"}>
+            {health.healthy ? "healthy" : "unhealthy"}
+          </Badge>
+        )}
+        {healthReported && !health && (
+          <Badge tone="gray">{healthApplicable ? "health not reported" : "health not applicable"}</Badge>
+        )}
+        {!healthReported && <Badge tone="gray">health unavailable</Badge>}
+      </div>
+      <div className="mt-1 text-[10px] text-muted-foreground break-words">
+        Depends on: {plugin.dependencies.length ? plugin.dependencies.join(", ") : "none reported"}
+      </div>
+      <div className="text-[10px] text-muted-foreground break-words">
+        Capabilities: {plugin.capabilities.length ? plugin.capabilities.join(", ") : "none reported"}
+      </div>
+      <div className="text-[10px] text-muted-foreground break-words">
+        Permissions requested: {plugin.requested_permissions.length ? plugin.requested_permissions.join(", ") : "none"}
+        {" · "}granted: {plugin.granted_permissions.length ? plugin.granted_permissions.join(", ") : "none"}
+      </div>
+      {plugin.failure_reason && (
+        <div className="mt-1 text-[10px] text-destructive break-all">Failure: {plugin.failure_reason}</div>
+      )}
+      {health && !health.healthy && health.message && (
+        <div className="mt-1 text-[10px] text-destructive break-all">Health: {health.message}</div>
+      )}
+    </li>
+  );
+}
+
+export function PluginInventoryPanel() {
+  const [inventory, setInventory] = useState<PluginInventory | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    setInventory(null);
+    try {
+      setInventory(await fetchPluginInventory());
+    } catch (cause) {
+      setError(errMsg(cause));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  return (
+    <div className="mt-4 rounded-xl border border-border/60 p-3" aria-label="Plugin inventory">
+      <div className="flex items-center gap-2">
+        <Puzzle className="size-3.5 text-muted-foreground" />
+        <h3 className="text-xs font-semibold">Plugin inventory</h3>
+        <Btn className="ml-auto" onClick={() => { void load(); }} disabled={loading}>
+          <RefreshCw className="size-3.5" /> Refresh plugins
+        </Btn>
+      </div>
+      <p className="mt-1 text-[11px] text-muted-foreground">
+        Backend-reported lifecycle state, category, dependencies, capabilities, permissions, and live health.
+      </p>
+      {loading && !inventory && <SkeletonList rows={3} />}
+      {error && <div className="mt-2"><ErrorBox message={error} /></div>}
+      {inventory && <PluginInventoryRows inventory={inventory} />}
+    </div>
+  );
+}
+
 export function IntegrationSection() {
   const [health, setHealth] = useState<IntegrationHealth | null>(null);
   const [loading, setLoading] = useState(true);
@@ -222,6 +335,7 @@ export function IntegrationSection() {
   if (loading && !health) {
     return (
       <Section title="Integration" hint="Wiring status across the whole stack.">
+        <PluginInventoryPanel />
         <SkeletonList rows={6} />
       </Section>
     );
@@ -230,6 +344,7 @@ export function IntegrationSection() {
   if (error) {
     return (
       <Section title="Integration" hint="Wiring status across the whole stack.">
+        <PluginInventoryPanel />
         <ErrorBox message={error} />
         <Btn onClick={load}>
           <RefreshCw className="size-3.5" /> Retry
@@ -238,7 +353,7 @@ export function IntegrationSection() {
     );
   }
 
-  if (!health) return <EmptyState title="No integration data" />;
+  if (!health) return <PluginInventoryPanel />;
 
   const caps = health.capabilities;
   const kinds = Array.from(new Set(caps.map((c) => c.kind))).sort();
@@ -267,6 +382,8 @@ export function IntegrationSection() {
       }
     >
       {notice && <Notice message={notice} />}
+
+      <PluginInventoryPanel />
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {Object.entries(health.coverage).map(([name, cov]) => (

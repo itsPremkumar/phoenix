@@ -105,6 +105,24 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         None => phoenix_models::build_router(&config, Some(usage_sink), None)?,
     };
     let capture_sink = capture.as_ref().map(|(sink, _)| sink.clone());
+    if config.graph.enabled
+        && config
+            .plugins
+            .get(phoenix_graphrag::GraphPlugin::ID)
+            .is_some_and(|activation| !activation.enabled)
+    {
+        return Err("graph.enabled is true but phoenix.knowledge.graph is explicitly disabled".into());
+    }
+    // Construct the optional graph capability once, before plugin composition, so its
+    // lifecycle-managed service and API routes share the same engine and datastore handle.
+    let graph_engine = if config.graph.enabled {
+        let engine = build_graph_engine(&config, &repos).await.map_err(|error| {
+            anyhow::anyhow!("graph.enabled is true but the graph engine could not be opened: {error}")
+        })?;
+        Some(engine)
+    } else {
+        None
+    };
     // The feature configuration controls whether cognition is requested at all;
     // the plugin activation is the operator's final switch for the SurrealDB
     // plugin-backed implementation. Missing plugin configuration keeps the
@@ -118,6 +136,30 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // SurrealDB is its only persistent backend (ADR-012); settings come from the
     // plugin's TOML settings and the model client adapts the router built above.
     let mut host_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>> = Vec::new();
+    let audit_recorder = Arc::new(phoenix_storage::AuditRecorder::with_repository(
+        audit_repository.clone(),
+        "local",
+    ));
+    host_plugins.push(Arc::new(phoenix_plugins::SharedServicePlugin::new(
+        phoenix_storage::AuditRecorder::PLUGIN_ID,
+        env!("CARGO_PKG_VERSION"),
+        "observability",
+        "audit",
+        phoenix_storage::AuditRecorder::SERVICE,
+        audit_recorder,
+    )?));
+    if let Some(engine) = graph_engine.as_ref() {
+        host_plugins.push(Arc::new(phoenix_graphrag::GraphPlugin::new(engine.clone())));
+    } else if config
+        .plugins
+        .contains_key(phoenix_graphrag::GraphPlugin::ID)
+    {
+        // Preserve an explicit plugin activation entry in the inventory even when the
+        // graph feature is off. Disabled entries do not open a datastore; an explicitly
+        // enabled plugin without graph configuration fails during activation with a clear
+        // error instead of being silently ignored as unknown configuration.
+        host_plugins.push(Arc::new(phoenix_graphrag::GraphPlugin::disabled()));
+    }
     let bot_directory = Arc::new(phoenix_agent::BotDirectory::new(repos.bots()));
     host_plugins.push(Arc::new(phoenix_plugins::SharedServicePlugin::new(
         "phoenix.bots.directory",
@@ -149,8 +191,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     )?));
     let memory_service = Arc::new(
         phoenix_memory::MemoryService::with_repository(memory_repository.clone())
-            .with_retention_days(config.memory.retention_days)
-            .with_decay_enabled(config.memory.decay_enabled)
+            .with_configured_policy(&config.memory)
             .with_embedder(phoenix_memory::embedder_for(&config)),
     );
     host_plugins.extend(phoenix_memory::MemoryPlugin::builtin_plugins(
@@ -198,8 +239,12 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 },
                 "default",
             )
+            .with_memory_type_access_policies(
+                config.memory.type_capture_enabled.clone(),
+                config.memory.type_retrieval_enabled.clone(),
+            )?
             .with_embedder(Some(phoenix_memory::embedder_for(&config)));
-            host_plugins.push(Arc::new(phoenix_cognition::CognitionPlugin::new(cognition)));
+            host_plugins.extend(phoenix_cognition::CognitionPlugin::builtin_plugins(cognition)?);
         }
     }
     let durable_plugin = if config
@@ -233,10 +278,39 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
+    if config.memory.cognition.enabled
+        && cognition_plugin_enabled
+        && !host_plugins.iter().any(|plugin| {
+            phoenix_plugins::PhoenixPlugin::manifest(plugin.as_ref()).id
+                == phoenix_cognition::CognitionPlugin::ID
+        })
+    {
+        let service = phoenix_cognition::service_from_config(&config, "local", "default")
+            .await?
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "memory.cognition.enabled is true but no cognition service was configured"
+                )
+            })?;
+        host_plugins.extend(phoenix_cognition::CognitionPlugin::builtin_plugins(service)?);
+    }
     let (tools, mut plugin_host, plugin_statuses) =
         setup::build_tooling_with(&config, store.clone(), /*ignore_rules*/ false, host_plugins)
             .await
             .map_err(|error| error.to_string())?;
+    let graph = if config.graph.enabled {
+        let service = plugin_host.service::<phoenix_graphrag::GraphEngine>(
+            phoenix_graphrag::GraphPlugin::SERVICE,
+        )
+        .map_err(|error| {
+            anyhow::anyhow!(
+                "graph.enabled is true but the knowledge graph plugin did not provide its engine: {error}"
+            )
+        })?;
+        Some(service)
+    } else {
+        None
+    };
     let memory_service = config
         .plugins
         .get(phoenix_memory::MemoryPlugin::ID)
@@ -257,16 +331,6 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             anyhow::anyhow!("phoenix.durable activated without a live harness: {error}")
         })?),
         None => None,
-    };
-    let shared_cognition = if config.memory.cognition.enabled
-        && cognition_plugin_enabled
-        && matches!(&repos, EngineRepos::Surreal(_))
-    {
-        Some(plugin_host.service::<phoenix_cognition::CognitionService>(
-            phoenix_cognition::CognitionPlugin::SERVICE,
-        )?)
-    } else {
-        None
     };
     let tools = tools.with_session_repositories(repos.cross_session(), repos.conversations());
     let tools = match repos.artifacts() {
@@ -301,23 +365,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(service) = letta.as_ref() {
         tracing::info!(root = %service.memory_root().display(), "the stateful-agent layer is on");
     }
-    // The graph engine is opt-in. On SurrealDB it reuses the primary engine's
-    // open handle; on SQLite it opens its own datastore next to the database
-    // file, so the graph still stores its data in SurrealDB per the storage rule.
-    let graph = if config.graph.enabled {
-        let engine =
-            build_graph_engine(&config, &repos)
-                .await
-                .map_err(|error| {
-                    anyhow::anyhow!(
-                        "graph.enabled is true but the graph engine could not be opened: {error}"
-                    )
-                })?;
-        tracing::info!("the graph engine is on");
-        Some(engine)
-    } else {
-        None
-    };
+    if graph.is_some() {
+        tracing::info!("the lifecycle-managed knowledge graph plugin is on");
+    }
     tracing::info!(
         %address,
         database = %database.display(),
@@ -473,24 +523,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             Some(repository) => agent.with_scorecard_repository(repository),
             None => agent,
         };
-        // On the primary Surreal path cognition uses the already-open, plugin-hosted
-        // service. Keep the config-based constructor on the SQLite compatibility path.
-        let agent = if let Some(service) = shared_cognition.as_ref() {
-            agent.with_cognition((**service).clone())
-        } else if matches!(&repos, EngineRepos::Sqlite(_)) {
-            match phoenix_cognition::service_from_config(config, "local", "default").await {
-                Ok(Some(service)) => agent.with_cognition(service),
-                Ok(None) => agent,
-                Err(error) => {
-                    return Err(anyhow::anyhow!(
-                        "memory.cognition.enabled is true but the cognition service could not be opened: {error}"
-                    )
-                    .into());
-                }
-            }
-        } else {
-            agent
-        };
+        // The runner resolves cognition from this same plugin host on both database paths.
+        // No second service or independent connection is opened during agent construction.
         let verifier = phoenix_orchestrator::acceptance::AcceptanceTaskVerifier::new(
             evidence_collector,
             if config.orchestrator.verification_recipes.is_empty() {
@@ -577,6 +611,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut extras = phoenix_api::Extras {
         automations: Some(automations),
         capture: capture_sink,
+        graph,
         letta,
         memory_service,
         durable: durable_harness
@@ -764,13 +799,21 @@ pub fn build_automation_service_with_repositories(
     models: phoenix_models::ModelRouter,
     tools: phoenix_tools::ToolRegistry,
 ) -> phoenix_automations::AutomationService {
-    let agent =
+    let mut agent =
         phoenix_agent::AgentRunner::new(store.clone(), config.clone(), models, tools.clone())
             .with_goal_repository(goal_repository)
             .with_run_repository(run_repository)
             .with_task_repository(task_repository)
-            .with_tool_ledger_repository(tool_ledger_repository)
-            .with_audit_repository(audit_repository);
+            .with_tool_ledger_repository(tool_ledger_repository);
+    // Standard server composition injects the selected audit backend through the lifecycle
+    // host. Retain this repository adapter for compatibility callers that build the automation
+    // executor without a plugin-composed audit recorder.
+    if tools
+        .runtime_service::<phoenix_storage::AuditRecorder>()
+        .is_none()
+    {
+        agent = agent.with_audit_repository(audit_repository);
+    }
     let workspace = config
         .security
         .workspace_roots

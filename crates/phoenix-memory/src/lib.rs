@@ -2,13 +2,21 @@
 //!
 //! Phoenix implements the full set of agent-memory types in one record store, rather
 //! than one service per category. The taxonomy lives in [`MemoryType`], the rules that
-//! govern a record's life live in [`policy`], and the four engines that do the work
-//! live in their own modules:
+//! govern a record's life live in [`policy`], and focused systems are grouped by
+//! responsibility in the source tree:
 //!
 //! * [`service`] — the typed record store: write, read, update, invalidate, deduplicate;
 //! * [`retrieval`] — hybrid retrieval: a lexical index and a vector index, fused;
 //! * [`context`] — context budgeting: what the agent is allowed to hold right now;
-//! * [`consolidation`] — how records are promoted, merged, contradicted and expired.
+//! * [`consolidation`] — how records are promoted, merged, contradicted and expired;
+//! * [`consensus`], [`epistemic`], [`grounding`], and [`consequence`] — reasoning over
+//!   the same canonical records;
+//! * [`failure`] — bounded failure/recovery lessons linked to authoritative run history;
+//! * [`backup`], [`health`], and [`benchmark`] — operational memory capabilities.
+//!
+//! The `core`, `retrieval`, `context`, `lifecycle`, `cognition`, `operations`, and
+//! `plugins` directories are the physical organization. Root-level module paths remain
+//! stable through explicit path declarations for source and API compatibility.
 //!
 //! The service owns the *persistence and retrieval* of memories. It does not own the
 //! policy of when to write them (that belongs to the agent loop) nor the meaning of
@@ -22,23 +30,43 @@ use std::sync::Arc;
 use phoenix_storage::{MemoryRepository, Store};
 use serde::{Deserialize, Serialize};
 
+#[path = "operations/backup.rs"]
 pub mod backup;
+#[path = "retrieval/benchmark.rs"]
 pub mod benchmark;
+#[path = "cognition/consensus.rs"]
 pub mod consensus;
+#[path = "cognition/consequence.rs"]
 pub mod consequence;
+#[path = "lifecycle/consolidation.rs"]
 pub mod consolidation;
+#[path = "context/context.rs"]
 pub mod context;
+#[path = "lifecycle/decay.rs"]
 pub mod decay;
+#[path = "cognition/epistemic.rs"]
 pub mod epistemic;
+#[path = "cognition/failure.rs"]
+pub mod failure;
+#[path = "cognition/grounding.rs"]
 pub mod grounding;
+#[path = "operations/health.rs"]
 pub mod health;
+#[path = "core/policy.rs"]
 pub mod policy;
+#[path = "plugins/plugin.rs"]
 pub mod plugin;
+#[path = "cognition/preferences.rs"]
 pub mod preferences;
+#[path = "retrieval/retrieval.rs"]
 pub mod retrieval;
+#[path = "lifecycle/sentinel.rs"]
 pub mod sentinel;
+#[path = "core/service.rs"]
 pub mod service;
+#[path = "cognition/summarize.rs"]
 pub mod summarize;
+#[path = "core/types.rs"]
 pub mod types;
 
 #[cfg(test)]
@@ -59,6 +87,7 @@ pub use epistemic::{
     Belief, BeliefClaim, BeliefRevision, BeliefStatus, EpistemicService, Experience,
     ExperienceRecord,
 };
+pub use failure::FailureRecoveryService;
 pub use grounding::{ClaimGrounder, Evidence, EvidenceRef, GroundReport, Grounding};
 pub use health::{report, CaptureProfile, DecayProfile, MemoryHealth, TypeCount};
 pub use policy::{
@@ -68,7 +97,10 @@ pub use policy::{
 pub use preferences::{MemoryPreference, PreferenceService};
 pub use plugin::{
     MemoryBackupService, MemoryBenchmarkService, MemoryDecayAssessment, MemoryDecayService,
-    MemoryHealthService, MemoryPlugin, MemoryServiceBinding,
+    MemoryHealthService, MemoryPlugin, MemoryRerankerPlugin, MemoryRerankerRegistry,
+    MemoryRerankerRegistryPlugin, MemoryRetrievalPlugin, MemoryServiceBinding,
+    FAILURE_RECOVERY_PLUGIN, FAILURE_RECOVERY_SERVICE, MEMORY_RERANKER_REGISTRY_PLUGIN,
+    MEMORY_RERANKER_REGISTRY_SERVICE, TRUST_RERANKER_PLUGIN,
 };
 pub use retrieval::{
     embedder_for, match_expression, HashingEmbedder, HybridHit, HybridRetriever, NoReranker,

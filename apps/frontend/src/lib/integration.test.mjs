@@ -77,7 +77,7 @@ const sectionUrl = toDataUrl(
       `from "${pathToFileURL(here("../../node_modules/lucide-react/dist/esm/lucide-react.js")).href}"`),
 );
 
-const { UnwiredBadge } = await loadUrl(sectionUrl);
+const { UnwiredBadge, PluginInventoryRows, IntegrationSection } = await loadUrl(sectionUrl);
 const { createElement } = await import(resolveUrl("react"));
 const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
 
@@ -189,4 +189,119 @@ test("degraded reads keep manifest_found=false rather than defaulting to a clean
   assert.equal(health.manifest_found, false, "a missing manifest_found must not default to true");
   assert.deepEqual(health.unwired, [], "an absent unwired list is [] — it is the badge layer's job to refuse the green");
   assert.deepEqual(health.coverage, {}, "coverage stays empty; it must not be invented");
+});
+
+test("plugin inventory reads the Rust host route and preserves lifecycle and health", async () => {
+  const body = {
+    data: [{
+      id: "phoenix.memory.retrieval",
+      version: "1.2.3",
+      state: "active",
+      category: { category: "memory", subcategory: "retrieval" },
+      dependencies: ["phoenix.memory.core"],
+      capabilities: ["memory.hybrid_retrieval"],
+      requested_permissions: ["services.register"],
+      granted_permissions: ["services.register"],
+      failure_reason: null,
+    }],
+    health: [{ id: "phoenix.memory.retrieval", healthy: false, message: "index unavailable" }],
+  };
+  const { integration, calls } = loadIntegration(async (path) => {
+    assert.equal(path, "/plugins");
+    return body;
+  });
+  const inventory = await integration.fetchPluginInventory();
+  assert.deepEqual(calls, [{ path: "/plugins", method: "GET" }]);
+  assert.equal(inventory.health_reported, true);
+  assert.equal(inventory.plugins[0].state, "active");
+  assert.deepEqual(inventory.plugins[0].category, { category: "memory", subcategory: "retrieval" });
+  assert.deepEqual(inventory.plugins[0].dependencies, ["phoenix.memory.core"]);
+  assert.deepEqual(inventory.plugins[0].health, { healthy: false, message: "index unavailable" });
+});
+
+test("plugin inventory rejects a malformed success instead of presenting it as empty", async () => {
+  const { integration } = loadIntegration(async () => ({}));
+  await assert.rejects(integration.fetchPluginInventory(), /no plugin inventory/);
+});
+
+test("an empty health list remains unavailable when the API says no checker is configured", async () => {
+  const { integration } = loadIntegration(async () => ({ data: [], health: [], health_available: false }));
+  const inventory = await integration.fetchPluginInventory();
+  assert.equal(inventory.health_reported, false);
+});
+
+test("plugin rows display failed activation and dependency cause without a green health claim", () => {
+  const markup = renderToStaticMarkup(createElement(PluginInventoryRows, {
+    inventory: {
+      health_reported: true,
+      plugins: [{
+        id: "phoenix.memory.retrieval",
+        version: "1.2.3",
+        state: "failed",
+        category: { category: "memory", subcategory: "retrieval" },
+        dependencies: ["phoenix.memory.core"],
+        capabilities: ["memory.hybrid_retrieval"],
+        requested_permissions: ["services.register"],
+        granted_permissions: [],
+        failure_reason: "required service was not registered",
+        health: null,
+      }],
+    },
+  }));
+  assert.match(markup, /phoenix\.memory\.retrieval/);
+  assert.match(markup, />failed</);
+  assert.match(markup, /phoenix\.memory\.core/);
+  assert.match(markup, /required service was not registered/);
+  assert.match(markup, /health not applicable/);
+  assert.doesNotMatch(markup, />healthy</);
+});
+
+test("an active plugin without a health row is distinguished from an inactive plugin", () => {
+  const markup = renderToStaticMarkup(createElement(PluginInventoryRows, {
+    inventory: {
+      health_reported: true,
+      plugins: [{
+        id: "phoenix.example.active",
+        version: "1.0.0",
+        state: "active",
+        category: null,
+        dependencies: [],
+        capabilities: [],
+        requested_permissions: [],
+        granted_permissions: [],
+        failure_reason: null,
+        health: null,
+      }],
+    },
+  }));
+  assert.match(markup, /health not reported/);
+  assert.doesNotMatch(markup, /health not applicable/);
+});
+
+test("an unavailable health checker is not presented as a measured empty health result", () => {
+  const markup = renderToStaticMarkup(createElement(PluginInventoryRows, {
+    inventory: {
+      health_reported: false,
+      plugins: [{
+        id: "phoenix.example.active",
+        version: "1.0.0",
+        state: "active",
+        category: null,
+        dependencies: [],
+        capabilities: [],
+        requested_permissions: [],
+        granted_permissions: [],
+        failure_reason: null,
+        health: null,
+      }],
+    },
+  }));
+  assert.match(markup, /health unavailable/);
+  assert.doesNotMatch(markup, /health not reported/);
+});
+
+test("the existing Integration view mounts the Rust plugin inventory", () => {
+  const markup = renderToStaticMarkup(createElement(IntegrationSection));
+  assert.match(markup, /Plugin inventory/);
+  assert.match(markup, /Backend-reported lifecycle state/);
 });
