@@ -318,7 +318,7 @@ async fn create_bot(
 ) -> Response {
     let role = input.role.as_deref().unwrap_or("general");
     match state
-        .swarms()
+        .bots()
         .create_bot(
             &input.name,
             input.display_name.as_deref(),
@@ -983,7 +983,9 @@ async fn plan_of(
     state: &AppState,
     goal_id: GoalId,
 ) -> Vec<phoenix_orchestrator::projection::PlanTask> {
-    let task_repository = state.tasks();
+    let Some(task_repository) = state.task_repository.as_ref() else {
+        return Vec::new();
+    };
     let Ok(tasks) = task_repository.list_tasks_by_goal(goal_id).await else {
         return Vec::new();
     };

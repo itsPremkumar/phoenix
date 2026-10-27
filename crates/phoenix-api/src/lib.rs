@@ -401,6 +401,15 @@ impl Deref for ScopedAppState {
     }
 }
 
+impl ScopedAppState {
+    fn tasks(&self) -> std::sync::Arc<dyn phoenix_storage::TaskRepository> {
+        self.0
+            .task_repository
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(self.0.store.clone()))
+    }
+}
+
 impl FromRequestParts<AppState> for ScopedAppState {
     type Rejection = std::convert::Infallible;
 
@@ -530,6 +539,9 @@ pub fn router_with_automations(
         tools,
         plugin_statuses,
         Extras {
+            plugin_routes: Vec::new(),
+            plugin_health_checker: None,
+            durable: None,
             automations: Some(automations),
             capture: None,
             letta: None,
@@ -548,7 +560,6 @@ pub fn router_with_automations(
             bot_config_repository: None,
             managed_subagent_repository: None,
             task_repository: None,
-            swarm_repository: None,
             goal_repository: None,
             goal_contract_repository: None,
             tool_ledger_repository: None,
