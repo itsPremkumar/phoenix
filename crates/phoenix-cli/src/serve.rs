@@ -266,8 +266,12 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     )
                 },
             )?;
+        let default_model = models.default_model().unwrap_or_default().to_string();
         let model_client: Arc<dyn phoenix_durable_agent::model::ModelClient> = Arc::new(
-            phoenix_durable_agent::model::PhoenixModelsClient::new(Arc::new(models.clone())),
+            phoenix_durable_agent::model::PhoenixModelsClient::new(
+                Arc::new(models.clone()),
+                default_model,
+            ),
         );
         let plugin = Arc::new(phoenix_durable_plugin::DurablePlugin::new(
             settings,
@@ -525,6 +529,34 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         };
         // The runner resolves cognition from this same plugin host on both database paths.
         // No second service or independent connection is opened during agent construction.
+        let verification_root = config
+            .security
+            .workspace_roots
+            .first()
+            .cloned()
+            .unwrap_or(std::env::current_dir()?);
+        let verification_recipes: Vec<phoenix_orchestrator::acceptance::CommandRecipe> = config
+            .orchestrator
+            .verification_recipes
+            .iter()
+            .map(|recipe| phoenix_orchestrator::acceptance::CommandRecipe {
+                criterion: recipe.criterion.clone(),
+                program: recipe.program.clone(),
+                args: recipe.args.clone(),
+                cwd: recipe.cwd.clone(),
+                timeout_ms: recipe.timeout_ms,
+                expected_exit_code: recipe.expected_exit_code,
+            })
+            .collect();
+        let evidence_collector: Arc<dyn phoenix_orchestrator::acceptance::TaskEvidenceCollector> =
+            if verification_recipes.is_empty() {
+                Arc::new(phoenix_orchestrator::acceptance::NoEvidenceCollector)
+            } else {
+                Arc::new(phoenix_orchestrator::acceptance::CommandRecipeCollector::new(
+                    verification_root,
+                    verification_recipes,
+                )?)
+            };
         let verifier = phoenix_orchestrator::acceptance::AcceptanceTaskVerifier::new(
             evidence_collector,
             if config.orchestrator.verification_recipes.is_empty() {
@@ -588,7 +620,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         let engine = std::sync::Arc::new(phoenix_orchestrator::goal_engine::GoalEngine::new(
             phoenix_orchestrator::goal_engine::GoalEngineParams {
                 config: config.clone(),
-                store: store.clone(),
+                store: Arc::new(store.clone()),
                 tasks: task_repository.clone(),
                 bots: bot_repository.clone(),
                 conversations: repos.conversations(),
@@ -616,7 +648,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         memory_service,
         durable: durable_harness
             .clone()
-            .map(|harness| Arc::new(phoenix_durable_api::DurableState::new(harness))),
+            .map(|harness| phoenix_durable_api::DurableState::new(harness)),
         ..Default::default()
     };
     let plugin_health_checker = plugin_host.health_checker();
@@ -1239,6 +1271,13 @@ impl EngineRepos {
         match self {
             Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.bots.clone(),
+        }
+    }
+
+    fn experts(&self) -> Arc<dyn phoenix_storage::ExpertRepository> {
+        match self {
+            Self::Sqlite(store) => store.clone(),
+            Self::Surreal(repos) => repos.experts.clone(),
         }
     }
 

@@ -542,6 +542,7 @@ pub fn router_with_automations(
             plugin_routes: Vec::new(),
             plugin_health_checker: None,
             durable: None,
+            autopilot: None,
             automations: Some(automations),
             capture: None,
             letta: None,
@@ -676,7 +677,7 @@ pub struct Extras {
     pub audit_repository: Option<std::sync::Arc<dyn phoenix_storage::AuditReadRepository>>,
     /// The durable agent harness (`phoenix.durable` plugin), when enabled.
     /// Mounts the `/api/durable/*` REST + SSE surface.
-    pub durable: Option<std::sync::Arc<phoenix_durable_api::DurableState>>,
+    pub durable: Option<phoenix_durable_api::DurableState>,
     /// Optional backend for unattended scheduled jobs.
     pub scheduled_job_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ScheduledJobRepository>>,
@@ -718,6 +719,8 @@ pub struct Extras {
     /// Optional backend for the turn scorecards. Without one the SQLite store
     /// facade records them.
     pub scorecard_repository: Option<std::sync::Arc<dyn phoenix_storage::ScorecardRepository>>,
+    /// The goal-driven autopilot, when `[autonomy] enabled` is set.
+    pub autopilot: Option<std::sync::Arc<phoenix_orchestrator::goal_engine::GoalEngine>>,
     /// Owner-scoped artifact lineage backend.
     pub artifact_repository: Option<std::sync::Arc<dyn phoenix_storage::ArtifactRepository>>,
     /// SurrealDB-only file write reservations and conflict detection.
@@ -841,7 +844,7 @@ pub fn router_with_extras(
     model_router: ModelRouter,
     mut tools: ToolRegistry,
     plugin_statuses: Vec<PluginStatus>,
-    extras: Extras,
+    mut extras: Extras,
 ) -> Router {
     let plugin_routes = std::mem::take(&mut extras.plugin_routes);
     if let Some(repository) = extras.session_search_repository.clone() {
@@ -1138,6 +1141,7 @@ pub fn router_with_extras(
             a2a_cards: std::sync::Arc::default(),
             council_cases: std::sync::Arc::default(),
             config: config.clone(),
+            autopilot: extras.autopilot,
             agent: {
                 // The stateful-agent layer rides the agent runner, so the agent
                 // sees its own memory blocks and the transcript search tool.

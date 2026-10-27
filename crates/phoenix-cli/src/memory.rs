@@ -10,7 +10,7 @@ use phoenix_memory::{
     Consent, ContextAssembler, HybridRetriever, MemoryService, MemoryType, PreferenceService,
     Provenance, ProvenanceSource, RetrievalOptions, Sensitivity,
 };
-use phoenix_plugins::{PluginActivation, PluginHost, PluginSet};
+use phoenix_plugins::{PluginActivation, PluginHost, PluginSet, PluginState};
 use serde_json::json;
 
 use crate::cli::{

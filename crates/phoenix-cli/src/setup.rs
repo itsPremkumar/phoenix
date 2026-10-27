@@ -1076,6 +1076,10 @@ pub async fn build_tooling_with(
     let subagent_extensions = plugin_host.service::<phoenix_agent::SubagentExtensionRegistry>(
         "phoenix.subagents.extension_registry",
     )?;
+    let mut tools = phoenix_tools::ToolRegistry::plugin_host(&tool_policy)?;
+    tools = tools.with_runtime_service(plugin_host.service::<phoenix_storage::AuditRecorder>(
+        phoenix_storage::AuditRecorder::SERVICE,
+    )?)?;
     if config.memory.cognition.enabled {
         match plugin_host.service::<phoenix_cognition::CognitionService>(
             phoenix_cognition::CognitionPlugin::SERVICE,
@@ -1130,10 +1134,6 @@ pub async fn build_tooling_with(
             }
         };
     }
-    let mut tools = phoenix_tools::ToolRegistry::plugin_host(&tool_policy)?;
-    tools = tools.with_runtime_service(plugin_host.service::<phoenix_storage::AuditRecorder>(
-        phoenix_storage::AuditRecorder::SERVICE,
-    )?)?;
     if let Some(reason) = memory_explicitly_disabled.then(|| format!("`{}` is disabled by operator configuration", phoenix_memory::MemoryPlugin::ID)) {
         tools = tools.with_unavailable_plugin(phoenix_memory::MemoryPlugin::ID, reason)?;
     } else {

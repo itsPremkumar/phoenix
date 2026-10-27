@@ -281,6 +281,7 @@ async fn service(
     // The improving-session channel. Phoenix drives the same model router the agent
     // runtime uses; the other two are the upstream's channels.
     let audit_dir = settings.runs_root.join("audit");
+    let selector_audit_dir = audit_dir.join("selector");
     std::fs::create_dir_all(&audit_dir)?;
     let channel = overrides
         .channel
@@ -296,7 +297,7 @@ async fn service(
             )
             .with_max_steps(config.harness.max_steps)
             .with_timeout_secs(config.harness.session_timeout_secs)
-            .with_system_prompt(surface_system_prompt(&adapter.surface()));
+            .with_system_prompt(surface_system_prompt(adapter.substrate().surface()));
             if let Some(model) = &overrides.model {
                 proposer = proposer.with_model(model.clone());
             }
@@ -352,7 +353,7 @@ async fn service(
                     })?,
                     Some(model),
                     settings.runs_root.join("sessions"),
-                    Some(audit_dir.join("selector")),
+                    Some(selector_audit_dir),
                 )
                 .with_max_steps(config.harness.max_steps)
                 .with_timeout_secs(config.harness.session_timeout_secs),
@@ -360,7 +361,7 @@ async fn service(
             ("claude_cli", Some(model)) => Some(Arc::new(
                 ClaudeCliProposer::new(
                     PathBuf::from(&config.harness.claude_path),
-                    Some(audit_dir.join("selector")),
+                    Some(selector_audit_dir),
                 )
                 .with_model(model),
             )),
@@ -368,7 +369,7 @@ async fn service(
                 PathBuf::from(&config.harness.opencode_dir),
                 PathBuf::from(&config.harness.bun_path),
                 model,
-                Some(audit_dir.join("selector")),
+                Some(selector_audit_dir),
             ))),
             (other, Some(_)) => {
                 bail!("unknown channel {other:?}; expected phoenix | claude_cli | opencode")

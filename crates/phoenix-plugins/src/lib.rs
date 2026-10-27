@@ -13,7 +13,9 @@ pub mod catalog;
 pub mod host;
 pub mod manifest;
 
-pub use catalog::{CATALOG_FILE, Catalog, CatalogError, VerifiedCatalogPlugin, load_catalog};
+pub use catalog::{
+    CATALOG_FILE, Catalog, CatalogError, VerifiedCatalogPlugin, default_catalog_path, load_catalog,
+};
 // The capability registry has its own error type. It is reached through the module path so
 // that the crate root's `RegistryError` stays the declarative package registry's.
 pub use capability_registry::{CapabilityRegistry, Provider};
