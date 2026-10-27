@@ -26,6 +26,10 @@ pub fn router() -> Router<AppState> {
             get(bot_capabilities).put(set_bot_capabilities),
         )
         .route(
+            "/api/bots/{bot_id}/subagent-preset",
+            get(bot_subagent_preset).put(set_bot_subagent_preset),
+        )
+        .route(
             "/api/bots/{bot_id}/model-config",
             get(bot_model_config)
                 .put(set_bot_model_config)
@@ -143,6 +147,16 @@ pub struct Capabilities {
     pub skills: Vec<String>,
 }
 
+/// Body of `PUT /api/bots/{bot_id}/subagent-preset`.
+///
+/// `null` clears the selection. A non-null identifier must be contributed by an active
+/// subagent preset plugin; the bot's existing metadata is otherwise preserved.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BotSubagentPresetSelection {
+    pub preset_id: Value,
+}
+
 /// Body of `PUT /api/bots/{bot_id}/model-config`.
 #[derive(Debug, Deserialize)]
 pub struct ModelConfig {
@@ -233,6 +247,118 @@ async fn set_bot_capabilities(
         }))
         .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn bot_subagent_preset(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+) -> Response {
+    let Some(bot) = (match state.bots().get_bot(&bot_id).await {
+        Ok(bot) => bot,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }) else {
+        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    };
+    let metadata = match bot.metadata.as_deref() {
+        Some(raw) => match serde_json::from_str::<Value>(raw) {
+            Ok(value) if value.is_object() => value,
+            Ok(_) => return api_error(StatusCode::CONFLICT, "bot metadata is not a JSON object"),
+            Err(error) => {
+                return api_error(
+                    StatusCode::CONFLICT,
+                    &format!("bot metadata is invalid JSON: {error}"),
+                )
+            }
+        },
+        None => json!({}),
+    };
+    match metadata.get("subagent_preset") {
+        None => Json(json!({"bot_id": bot.id, "preset_id": Value::Null})).into_response(),
+        Some(Value::String(id)) if !id.trim().is_empty() && id.len() <= 64 => {
+            Json(json!({"bot_id": bot.id, "preset_id": id})).into_response()
+        }
+        Some(_) => api_error(
+            StatusCode::CONFLICT,
+            "bot metadata.subagent_preset must be a 1 to 64 byte string",
+        ),
+    }
+}
+
+async fn set_bot_subagent_preset(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+    Json(selection): Json<BotSubagentPresetSelection>,
+) -> Response {
+    let Some(bot) = (match state.bots().get_bot(&bot_id).await {
+        Ok(bot) => bot,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }) else {
+        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    };
+
+    let preset_id = match &selection.preset_id {
+        Value::String(id) => {
+            let id = id.trim();
+            if id.is_empty() || id.len() > 64 {
+                return api_error(StatusCode::BAD_REQUEST, "preset_id must be 1 to 64 bytes");
+            }
+            let active = state.agent.subagent_extensions().preset(id).is_some()
+                || (state.plugin_statuses.is_empty()
+                    && phoenix_agent::presets::preset(id).is_some());
+            if !active {
+                return api_error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "preset_id is not contributed by an active subagent preset plugin",
+                );
+            }
+            Some(id.to_string())
+        }
+        Value::Null => None,
+        _ => return api_error(StatusCode::BAD_REQUEST, "preset_id must be a string or null"),
+    };
+
+    let mut metadata = match bot.metadata.as_deref() {
+        Some(raw) => match serde_json::from_str::<Value>(raw) {
+            Ok(value) if value.is_object() => value,
+            Ok(_) => return api_error(StatusCode::CONFLICT, "bot metadata is not a JSON object"),
+            Err(error) => {
+                return api_error(
+                    StatusCode::CONFLICT,
+                    &format!("bot metadata is invalid JSON: {error}"),
+                )
+            }
+        },
+        None => json!({}),
+    };
+    let Some(object) = metadata.as_object_mut() else {
+        return api_error(StatusCode::CONFLICT, "bot metadata is not a JSON object");
+    };
+    if let Some(id) = &preset_id {
+        object.insert("subagent_preset".into(), Value::String(id.clone()));
+    } else {
+        object.remove("subagent_preset");
+    }
+
+    match state
+        .bots()
+        .patch_bot(
+            &bot_id,
+            phoenix_storage::BotPatch {
+                metadata: Some(metadata),
+                ..Default::default()
+            },
+            "operator",
+        )
+        .await
+    {
+        Ok(updated) => Json(json!({
+            "bot_id": updated.id,
+            "preset_id": preset_id,
+            "metadata": updated.metadata.and_then(|raw| serde_json::from_str::<Value>(&raw).ok()),
+        }))
+        .into_response(),
+        Err(error) => crate::phoenix_error(error),
     }
 }
 

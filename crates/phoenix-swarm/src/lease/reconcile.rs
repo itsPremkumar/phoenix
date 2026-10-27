@@ -24,12 +24,6 @@ pub struct ReconcileReport {
     pub orphans: u64,
 }
 
-// NOTE: Reconciliation must enumerate *all* leased tasks, but the `SwarmStore` trait
-// currently has no `all_leases` / `leases_for_swarm` enumeration method (only
-// `expired_leases`, which is TTL-scoped). To keep this change scoped to the `lease`
-// module we call `store.all_leases()` below; that method must be added to `SwarmStore`
-// (and every backend) for this to compile. Wire it in when extending the store.
-
 impl LeaseService {
     /// Startup reconciliation: reclaim leases held by dead or orphaned workers.
     ///

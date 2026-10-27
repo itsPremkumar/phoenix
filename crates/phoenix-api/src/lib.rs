@@ -6,7 +6,7 @@ pub mod routes;
 mod workforce;
 
 use axum::{
-    extract::{FromRequestParts, Path, State},
+    extract::{FromRequestParts, Path, Request, State},
     http::{header, HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{
@@ -45,6 +45,10 @@ pub struct AppState {
     pub(crate) agent: AgentRunner,
     pub(crate) tools: ToolRegistry,
     pub(crate) plugin_statuses: Vec<PluginStatus>,
+    /// Live health checker over the instances mounted by the plugin host, when supplied.
+    pub(crate) plugin_health_checker: Option<phoenix_plugins::PluginHealthChecker>,
+    /// Whether the host supplied a mounted core memory service for this API composition.
+    pub(crate) memory_plugin_available: bool,
     pub(crate) memory: MemoryService,
     /// The outbound-message channel fleet, shared across channel routes and the
     /// webhook adapter. Behind a lock because adapters reconnect and mutate config.
@@ -530,6 +534,7 @@ pub fn router_with_automations(
             capture: None,
             letta: None,
             graph: None,
+            memory_service: None,
             memory_repository: None,
             conversation_repository: None,
             cross_session_repository: None,
@@ -588,6 +593,16 @@ pub fn router_with_automations(
 /// The optional services the routes need beyond the core runtime.
 #[derive(Clone, Default)]
 pub struct Extras {
+    /// Independently authenticated route surfaces contributed by mounted plugins.
+    ///
+    /// These routers are merged after the core API's auth middleware has been applied,
+    /// because a plugin may have a distinct credential contract (for example, short-lived
+    /// worker credentials). Each contribution must enforce its own authentication and
+    /// authorization; the shared CORS and panic boundary still wrap the final application.
+    pub plugin_routes: Vec<PluginApiRoutes>,
+    /// Merged live health checker for linked plugins and external process transports.
+    /// Failed startup inventory entries have no live instance and therefore no health row.
+    pub plugin_health_checker: Option<phoenix_plugins::PluginHealthChecker>,
     /// The automation service the scheduler uses.
     pub automations: Option<phoenix_automations::AutomationService>,
     /// The provider traffic capture, when one is enabled.
@@ -596,6 +611,9 @@ pub struct Extras {
     pub letta: Option<phoenix_letta::LettaService>,
     /// The graph-engineering engine, when it is enabled.
     pub graph: Option<phoenix_graphrag::GraphEngine>,
+    /// The memory service mounted by the active plugin host. When supplied, API routes and the
+    /// agent runner share this exact lifecycle-managed service instance.
+    pub memory_service: Option<std::sync::Arc<MemoryService>>,
     /// Optional memory repository shared by API routes and the agent runtime.
     pub memory_repository: Option<std::sync::Arc<dyn phoenix_storage::MemoryRepository>>,
     /// Optional backend for threads and transcripts, shared with the agent runtime.
@@ -715,6 +733,96 @@ pub struct Extras {
         Option<std::sync::Arc<dyn phoenix_storage::OvernightRunRepository>>,
 }
 
+/// A named API surface owned by a plugin.
+#[derive(Clone)]
+pub struct PluginApiRoutes {
+    plugin_id: String,
+    namespace: String,
+    router: Router,
+}
+
+impl PluginApiRoutes {
+    /// Create a plugin API contribution. The router must already have its state bound and
+    /// must enforce the plugin's own authentication and authorization policy.
+    pub fn new(
+        plugin_id: impl Into<String>,
+        namespace: impl Into<String>,
+        router: Router,
+    ) -> Result<Self, String> {
+        let plugin_id = plugin_id.into();
+        if !phoenix_plugins::is_valid_plugin_id(&plugin_id) {
+            return Err(format!("invalid plugin API contribution id `{plugin_id}`"));
+        }
+        let namespace = namespace.into();
+        let namespace_ok = namespace.starts_with("/api/plugins/")
+            && namespace.len() <= 256
+            && !namespace.ends_with('/')
+            && !namespace.contains("//")
+            && namespace.split('/').skip(1).all(|part| {
+                !part.is_empty()
+                    && part != "."
+                    && part != ".."
+                    && part.bytes().all(|byte| {
+                        byte.is_ascii_lowercase()
+                            || byte.is_ascii_digit()
+                            || byte == b'-'
+                            || byte == b'_'
+                            || byte == b'.'
+                    })
+            });
+        if !namespace_ok {
+            return Err(format!("invalid plugin API namespace `{namespace}`"));
+        }
+        Ok(Self {
+            plugin_id,
+            namespace,
+            router,
+        })
+    }
+
+    pub fn plugin_id(&self) -> &str {
+        &self.plugin_id
+    }
+
+    pub fn namespace(&self) -> &str {
+        &self.namespace
+    }
+}
+
+impl Extras {
+    /// Register one route surface per plugin identity.
+    pub fn register_plugin_routes(&mut self, routes: PluginApiRoutes) -> Result<(), String> {
+        if routes.plugin_id == "phoenix.durable" {
+            return Err("plugin id phoenix.durable is reserved by the durable API adapter".into());
+        }
+        if routes.namespace == "/api/durable" || routes.namespace.starts_with("/api/durable/") {
+            return Err("API namespace /api/durable is reserved by the durable API adapter".into());
+        }
+        if self
+            .plugin_routes
+            .iter()
+            .any(|existing| existing.plugin_id == routes.plugin_id)
+        {
+            return Err(format!(
+                "plugin {} already contributed API routes",
+                routes.plugin_id
+            ));
+        }
+        if let Some(existing) = self.plugin_routes.iter().find(|existing| {
+            routes.namespace == existing.namespace
+                || routes.namespace.starts_with(&format!("{}/", existing.namespace))
+                || existing.namespace.starts_with(&format!("{}/", routes.namespace))
+        }) {
+            return Err(format!(
+                "plugin {} namespace `{}` overlaps plugin {} namespace `{}`",
+                routes.plugin_id, routes.namespace, existing.plugin_id, existing.namespace
+            ));
+        }
+        self.plugin_routes.push(routes);
+        Ok(())
+    }
+}
+
 /// Construct the local HTTP transport with every optional service.
 pub fn router_with_extras(
     store: Store,
@@ -724,6 +832,7 @@ pub fn router_with_extras(
     plugin_statuses: Vec<PluginStatus>,
     extras: Extras,
 ) -> Router {
+    let plugin_routes = std::mem::take(&mut extras.plugin_routes);
     if let Some(repository) = extras.session_search_repository.clone() {
         tools = tools.with_session_search_repository(repository);
     }
@@ -744,20 +853,24 @@ pub fn router_with_extras(
     } else {
         CorsLayer::new().allow_origin(AllowOrigin::list(origins))
     };
-    let base_memory = match extras.memory_repository.clone() {
-        Some(repository) => MemoryService::with_repository(repository),
-        None => MemoryService::new(std::sync::Arc::new(store.clone())),
+    let memory = if let Some(service) = extras.memory_service.as_ref() {
+        service.as_ref().clone()
+    } else {
+        let base_memory = match extras.memory_repository.clone() {
+            Some(repository) => MemoryService::with_repository(repository),
+            None => MemoryService::new(std::sync::Arc::new(store.clone())),
+        };
+        base_memory
+            .with_retention_days(config.memory.retention_days)
+            .with_decay_enabled(config.memory.decay_enabled)
+            // The embedder the configuration names makes the semantic half of hybrid
+            // retrieval work; the local embedder is the fallback when none is configured.
+            .with_embedder(phoenix_memory::embedder_for(&config))
     };
     let approval_repository: std::sync::Arc<dyn phoenix_storage::ApprovalRepository> = extras
         .approval_repository
         .clone()
         .unwrap_or_else(|| std::sync::Arc::new(store.clone()));
-    let memory = base_memory
-        .with_retention_days(config.memory.retention_days)
-        .with_decay_enabled(config.memory.decay_enabled)
-        // The embedder the configuration names makes the semantic half of hybrid
-        // retrieval work; the local embedder is the fallback when none is configured.
-        .with_embedder(phoenix_memory::embedder_for(&config));
     let api_token = config.server.api_token.clone();
     let auth_enabled = config.auth.enabled;
     let auth = match extras.identity_repository.clone() {
@@ -771,6 +884,33 @@ pub fn router_with_extras(
         .clone()
         .unwrap_or_else(|| std::sync::Arc::new(store.clone()));
     let state_ownership_repository = ownership_repository.clone();
+    // Legacy API constructors have no plugin inventory and retain their historical memory
+    // capability. Once a host supplies an inventory, the core memory plugin's active state is
+    // authoritative for every memory HTTP route.
+    let memory_plugin_available = if plugin_statuses.is_empty() {
+        true
+    } else {
+        extras.memory_service.is_some()
+            && plugin_statuses.iter().any(|status| {
+                status.id == phoenix_memory::MemoryPlugin::ID
+                    && status.state == phoenix_plugins::PluginState::Active
+            })
+    };
+    let memory_routes = Router::new()
+        .route("/api/memory", get(search_memory).post(create_memory))
+        .route(
+            "/api/memory/{memory_id}",
+            axum::routing::delete(delete_memory),
+        )
+        .merge(routes::memory::router())
+        .merge(routes::agent_memory::router())
+        .merge(routes::experience::router())
+        .merge(routes::world::router())
+        .merge(routes::projects::memory_router())
+        .route_layer(middleware::from_fn_with_state(
+            memory_plugin_available,
+            require_memory_plugin,
+        ));
     let app = Router::new()
         .route("/", get(index))
         .route("/assets/{*path}", get(web_asset))
@@ -793,11 +933,6 @@ pub fn router_with_extras(
         )
         .route("/api/agents", get(list_agents))
         .route("/api/plugins", get(list_plugins))
-        .route("/api/memory", get(search_memory).post(create_memory))
-        .route(
-            "/api/memory/{memory_id}",
-            axum::routing::delete(delete_memory),
-        )
         .route("/api/runs", get(list_active_runs))
         .route("/api/runs/recovery", get(run_recovery_snapshot))
         .route("/api/runs/{run_id}", get(get_run))
@@ -911,7 +1046,6 @@ pub fn router_with_extras(
         .merge(routes::invariants::router())
         .merge(routes::effects::router())
         .merge(routes::experts::router())
-        .merge(routes::experience::router())
         .merge(routes::groups_nested::router())
         .merge(routes::apex::router())
         .merge(routes::assistants::router())
@@ -940,8 +1074,7 @@ pub fn router_with_extras(
         .merge(routes::workflows::router())
         .merge(routes::projects::router())
         .merge(routes::project_instructions::router())
-        .merge(routes::memory::router())
-        .merge(routes::agent_memory::router())
+        .merge(memory_routes)
         .merge(routes::audit::router())
         .merge(routes::automations::router())
         .merge(routes::autopilot::router())
@@ -960,7 +1093,6 @@ pub fn router_with_extras(
         .merge(routes::workforce::router())
         .merge(routes::evolution::router())
         .merge(routes::evolution_adaptive::router())
-        .merge(routes::world::router())
         .merge(routes::harness::router())
         .merge(routes::learning::router())
         .merge(routes::letta::router())
@@ -988,10 +1120,6 @@ pub fn router_with_extras(
                 }
             },
         ))
-        .layer(cors)
-        .layer(tower_http::catch_panic::CatchPanicLayer::custom(
-            handle_panic,
-        ))
         .with_state(AppState {
             store: store.clone(),
             channels: std::sync::Arc::new(tokio::sync::RwLock::new(
@@ -1005,9 +1133,13 @@ pub fn router_with_extras(
                 // sees its own memory blocks and the transcript search tool.
                 let runner =
                     AgentRunner::new(store.clone(), config, model_router.clone(), tools.clone());
-                let runner = match extras.memory_repository.clone() {
-                    Some(repository) => runner.with_memory_repository(repository),
-                    None => runner,
+                let runner = if extras.memory_service.is_none() && memory_plugin_available {
+                    match extras.memory_repository.clone() {
+                        Some(repository) => runner.with_memory_repository(repository),
+                        None => runner,
+                    }
+                } else {
+                    runner
                 };
                 let runner = match extras.conversation_repository.clone() {
                     Some(repository) => runner.with_conversation_repository(repository),
@@ -1068,6 +1200,8 @@ pub fn router_with_extras(
             },
             tools,
             plugin_statuses,
+            plugin_health_checker: extras.plugin_health_checker,
+            memory_plugin_available,
             memory_repository_injected: extras.memory_repository.is_some(),
             memory,
             conversation_repository: extras.conversation_repository,
@@ -1079,7 +1213,6 @@ pub fn router_with_extras(
             task_repository: extras.task_repository,
             swarm_repository: extras.swarm_repository,
             bot_repository: extras.bot_repository,
-            swarm_repository: extras.swarm_repository,
             agent_message_repository: extras.agent_message_repository,
             bot_config_repository: extras.bot_config_repository,
             managed_subagent_repository: extras.managed_subagent_repository,
@@ -1131,11 +1264,21 @@ pub fn router_with_extras(
             graph: extras.graph,
         });
     // The durable agent harness mounts its own /api/durable/* surface.
-    let app = match extras.durable {
-        Some(durable) => app.merge(phoenix_durable_api::router(durable)),
-        None => app,
-    };
-    app
+    let mut plugin_routes = plugin_routes;
+    if let Some(durable) = extras.durable {
+        // Preserve the existing durable API mount while migrating its composition
+        // through the same named route-contribution boundary used by other plugins.
+        plugin_routes.push(PluginApiRoutes {
+            plugin_id: "phoenix.durable".into(),
+            namespace: "/api/durable".into(),
+            router: phoenix_durable_api::router(durable),
+        });
+    }
+    let app = plugin_routes
+        .into_iter()
+        .fold(app, |app, contribution| app.merge(contribution.router));
+    app.layer(cors)
+        .layer(tower_http::catch_panic::CatchPanicLayer::custom(handle_panic))
 }
 
 /// Turn a panicking request handler into a failed request.
@@ -1158,6 +1301,74 @@ fn handle_panic(panic: Box<dyn std::any::Any + Send + 'static>) -> Response {
         StatusCode::INTERNAL_SERVER_ERROR,
         "the request handler failed",
     )
+}
+
+#[cfg(test)]
+mod plugin_api_route_tests {
+    use super::{Extras, PluginApiRoutes};
+    use axum::Router;
+
+    #[test]
+    fn route_owner_ids_use_the_shared_plugin_identity_contract() {
+        for id in [
+            "phoenix.example",
+            "phoenix.tools.v2",
+            "phoenix.agent-worker",
+            "Phoenix.Example",
+            "phoenix..example",
+            "phoenix/unsafe",
+        ] {
+            assert_eq!(
+                PluginApiRoutes::new(id, "/api/plugins/example/v1", Router::new()).is_ok(),
+                phoenix_plugins::is_valid_plugin_id(id),
+                "route API and plugin host disagree about {id:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn plugin_route_contributions_require_unique_non_empty_ids() {
+        let mut extras = Extras::default();
+        for id in ["", "  ", "Phoenix.Example", "phoenix/unsafe", "phoenix..example"] {
+            assert!(
+                PluginApiRoutes::new(id, "/api/plugins/example/v1", Router::new()).is_err(),
+                "id {id:?}"
+            );
+        }
+        for namespace in [
+            "/api",
+            "/api/",
+            "/api/memory",
+            "/api//bad",
+            "/api/{dynamic}",
+            "/api/UPPER",
+            "/api/../escape",
+            "/api/.",
+        ] {
+            assert!(
+                PluginApiRoutes::new("phoenix.example", namespace, Router::new()).is_err(),
+                "namespace {namespace:?}"
+            );
+        }
+        extras
+            .register_plugin_routes(PluginApiRoutes::new("phoenix.example", "/api/plugins/phoenix.example/v1", Router::new()).unwrap())
+            .unwrap();
+        assert!(extras
+            .register_plugin_routes(PluginApiRoutes::new("phoenix.example", "/api/plugins/phoenix.example/v2", Router::new()).unwrap())
+            .is_err());
+        assert!(extras
+            .register_plugin_routes(PluginApiRoutes::new("phoenix.durable", "/api/plugins/phoenix.durable/v1", Router::new()).unwrap())
+            .is_err());
+        assert!(PluginApiRoutes::new(
+            "phoenix.durable.child",
+            "/api/durable/extra",
+            Router::new()
+        )
+        .is_err());
+        assert!(extras
+            .register_plugin_routes(PluginApiRoutes::new("phoenix.overlap", "/api/plugins/phoenix.example/v1/admin", Router::new()).unwrap())
+            .is_err());
+    }
 }
 
 /// Resolve the caller's principal and enforce the configured access policy.
@@ -1783,8 +1994,14 @@ async fn list_learning_graph(State(state): State<AppState>) -> Json<Value> {
     Json(json!({"data": graph}))
 }
 
+/// Return the startup plugin inventory plus a live, bounded health result per mounted plugin.
+/// The legacy `data` field remains unchanged; health is an additive sibling field.
 async fn list_plugins(State(state): State<AppState>) -> Json<Value> {
-    Json(json!({"data":state.plugin_statuses}))
+    let health = match state.plugin_health_checker {
+        Some(checker) => checker.check().await,
+        None => Vec::new(),
+    };
+    Json(json!({"data":state.plugin_statuses,"health":health}))
 }
 
 async fn list_agents(State(state): State<AppState>) -> Json<Value> {
@@ -4751,6 +4968,21 @@ pub(crate) fn phoenix_error(error: PhoenixError) -> Response {
     };
     api_error(status, error.public_message())
 }
+async fn require_memory_plugin(
+    State(available): State<bool>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if available {
+        next.run(request).await
+    } else {
+        api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the core memory plugin is not active in this server composition",
+        )
+    }
+}
+
 pub(crate) fn api_error(status: StatusCode, detail: impl Into<String>) -> Response {
     (status, Json(json!({"detail":detail.into()}))).into_response()
 }
@@ -5448,21 +5680,55 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn plugin_status_endpoint_reports_the_startup_snapshot() {
+    async fn plugin_status_endpoint_reports_inventory_and_live_plugin_health() {
         let directory = tempdir().unwrap();
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let plugin = phoenix_plugins::SharedServicePlugin::new(
+            "phoenix.test.plugin",
+            "1.0.0",
+            "memory",
+            "retrieval",
+            "phoenix.test.service",
+            std::sync::Arc::new("healthy service".to_string()),
+        )
+        .unwrap();
+        let mut plugin_host = phoenix_plugins::PluginHost::new();
+        plugin_host
+            .mount(
+                vec![std::sync::Arc::new(plugin)],
+                &std::collections::BTreeMap::from([(
+                    "phoenix.test.plugin".into(),
+                    phoenix_plugins::PluginActivation {
+                        grants: std::collections::BTreeSet::from([
+                            "services.register".into(),
+                        ]),
+                        ..Default::default()
+                    },
+                )]),
+            )
+            .await
+            .unwrap();
         let status = PluginStatus {
             id: "phoenix.test.plugin".into(),
             version: "1.0.0".into(),
+            category: Some(phoenix_plugins::PluginCategory::new("memory", "retrieval")),
+            dependencies: Vec::new(),
             capabilities: vec!["test.read".into()],
-            granted_permissions: vec!["tools.register".into()],
+            requested_permissions: Vec::new(),
+            granted_permissions: vec!["services.register".into()],
             state: phoenix_plugins::PluginState::Active,
+            failure_reason: None,
         };
-        let app = router_with_plugin_status(store, config, models, tools, vec![status]);
+        let extras = Extras {
+            plugin_health_checker: Some(plugin_host.health_checker()),
+            ..Default::default()
+        };
+        let app = router_with_extras(store, config, models, tools, vec![status], extras);
         let response = app
+            .clone()
             .oneshot(Request::get("/api/plugins").body(Body::empty()).unwrap())
             .await
             .unwrap();
@@ -5471,6 +5737,34 @@ mod tests {
         let body: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(body["data"][0]["id"], "phoenix.test.plugin");
         assert_eq!(body["data"][0]["state"], "active");
+        assert_eq!(body["data"][0]["category"]["category"], "memory");
+        assert_eq!(body["data"][0]["category"]["subcategory"], "retrieval");
+        assert_eq!(body["data"][0]["dependencies"], json!([]));
+        assert_eq!(body["data"][0]["requested_permissions"], json!([]));
+        assert_eq!(
+            body["data"][0]["granted_permissions"],
+            json!(["services.register"])
+        );
+        assert_eq!(body["data"][0]["failure_reason"], Value::Null);
+        assert_eq!(body["health"][0]["id"], "phoenix.test.plugin");
+        assert_eq!(body["health"][0]["healthy"], true);
+        assert_eq!(body["health"][0]["message"], Value::Null);
+
+        let response = app
+            .oneshot(
+                Request::get("/api/ops/integration-health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["data"][0]["category"], "memory.retrieval");
+        assert_eq!(body["data"][0]["category_detail"]["category"], "memory");
+        assert_eq!(body["data"][0]["category_detail"]["subcategory"], "retrieval");
+        plugin_host.shutdown().await.unwrap();
     }
 
     #[tokio::test]
@@ -6687,6 +6981,78 @@ mod tests {
         let patched = wf_json(patched).await;
         assert_eq!(patched["data"]["version"], 2);
         assert_eq!(patched["data"]["department"], "qa");
+
+        // Preset assignment is a typed view over the existing metadata field. It validates the
+        // preset catalog, preserves unrelated metadata and clears only its own metadata key.
+        let metadata_patch = app
+            .clone()
+            .oneshot(wf_request(
+                "PATCH",
+                format!("/api/bots/{bot_id}"),
+                json!({"metadata": {"operator_note": "keep"}}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(metadata_patch.status(), StatusCode::OK);
+        let missing_preset_id = app
+            .clone()
+            .oneshot(wf_request(
+                "PUT",
+                format!("/api/bots/{bot_id}/subagent-preset"),
+                json!({}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(missing_preset_id.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let selected = app
+            .clone()
+            .oneshot(wf_request(
+                "PUT",
+                format!("/api/bots/{bot_id}/subagent-preset"),
+                json!({"preset_id": "deep-research"}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(selected.status(), StatusCode::OK);
+        let selected = wf_json(selected).await;
+        assert_eq!(selected["preset_id"], "deep-research");
+        assert_eq!(selected["metadata"]["operator_note"], "keep");
+
+        let rejected = app
+            .clone()
+            .oneshot(wf_request(
+                "PUT",
+                format!("/api/bots/{bot_id}/subagent-preset"),
+                json!({"preset_id": "not-installed"}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let preset = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/bots/{bot_id}/subagent-preset"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(wf_json(preset).await["preset_id"], "deep-research");
+
+        let cleared = app
+            .clone()
+            .oneshot(wf_request(
+                "PUT",
+                format!("/api/bots/{bot_id}/subagent-preset"),
+                json!({"preset_id": null}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(cleared.status(), StatusCode::OK);
+        let cleared = wf_json(cleared).await;
+        assert!(cleared["metadata"].get("subagent_preset").is_none());
+        assert_eq!(cleared["metadata"]["operator_note"], "keep");
 
         let revisions = app
             .clone()

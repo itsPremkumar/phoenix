@@ -64,6 +64,7 @@ members = [
     "crates/phoenix-vitals",
     "crates/phoenix-supervisor",
     "crates/phoenix-swarm",
+    "crates/phoenix-subagents",
 ]
 
 [workspace.package]
@@ -96,6 +97,7 @@ phoenix-skill-evolution = { path = "crates/phoenix-skill-evolution" }
 phoenix-identity = { path = "crates/phoenix-identity" }
 phoenix-security = { path = "crates/phoenix-security" }
 phoenix-storage = { path = "crates/phoenix-storage" }
+phoenix-subagents = { path = "crates/phoenix-subagents" }
 phoenix-observability = { path = "crates/phoenix-observability" }
 phoenix-models = { path = "crates/phoenix-models" }
 phoenix-memory = { path = "crates/phoenix-memory" }
@@ -120,6 +122,7 @@ phoenix-a2a = { path = "crates/phoenix-a2a" }
 phoenix-acp = { path = "crates/phoenix-acp" }
 phoenix-runtime = { path = "crates/phoenix-runtime" }
 phoenix-agent = { path = "crates/phoenix-agent" }
+phoenix-cognition = { path = "crates/phoenix-cognition" }
 phoenix-checkpoint = { path = "crates/phoenix-checkpoint" }
 phoenix-contracts = { path = "crates/phoenix-contracts" }
 phoenix-research = { path = "crates/phoenix-research" }
@@ -136,6 +139,7 @@ phoenix-graphrag = { path = "crates/phoenix-graphrag" }
 phoenix-letta = { path = "crates/phoenix-letta" }
 phoenix-vitals = { path = "crates/phoenix-vitals" }
 phoenix-supervisor = { path = "crates/phoenix-supervisor" }
+phoenix-swarm = { path = "crates/phoenix-swarm" }
 phoenix-durable-core = { path = "crates/phoenix-durable-core" }
 phoenix-durable-storage = { path = "crates/phoenix-durable-storage" }
 phoenix-durable-env = { path = "crates/phoenix-durable-env" }

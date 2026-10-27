@@ -5,9 +5,10 @@
 //! external plugin is a *process*: it is started with a command, it speaks JSON-RPC over
 //! stdio, and the host proxies tool calls to it.
 //!
-//! A manifest is therefore a promise, not a capability. The host reads the manifest, checks
-//! it against what it can enforce, and only then starts the process. A manifest that asks
-//! for a permission the host cannot grant is refused rather than started and ignored.
+//! A manifest is therefore a declaration, not a capability. The host validates permission
+//! names and reports them as requested metadata. The current process runtime does not provide
+//! an OS sandbox for filesystem or network access; those declarations must not be mistaken
+//! for enforced grants. External tool calls still pass through Phoenix's tool policy.
 //!
 //! A catalog entry pins the plugin's source by SHA-256. The pin is what makes a catalog
 //! entry reviewable: a reader can check that the tree they approved is the tree that runs.
@@ -26,7 +27,10 @@ pub const MANIFEST_FILE: &str = "plugin.toml";
 /// The plugin API version this build speaks.
 pub const SUPPORTED_API_VERSION: u32 = 1;
 
-/// The permissions a plugin may ask for.
+/// Recognized external-plugin permission labels.
+///
+/// These labels are metadata until a runtime can enforce them. In particular, the current
+/// process host does not independently restrict filesystem or network access.
 pub const KNOWN_PERMISSIONS: &[&str] = &[
     "tools.register",
     "services.read",
@@ -47,6 +51,19 @@ pub struct ExternalPluginManifest {
     /// The plugin API the plugin speaks.
     #[serde(default = "default_api_version")]
     pub api_version: u32,
+    /// Other external plugins that must be active before this process can mount.
+    ///
+    /// This field is optional in old manifests. Dependencies use plugin IDs and are resolved
+    /// by the external process host before it launches this plugin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<String>,
+    /// Optional inventory category shared with linked and declarative plugins.
+    /// Older process-plugin manifests remain valid without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    /// Optional second-level taxonomy; supplied with `category`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subcategory: Option<String>,
     /// What the plugin does.
     #[serde(default)]
     pub description: String,
@@ -65,7 +82,10 @@ pub struct ExternalPluginManifest {
     /// The tools the plugin provides.
     #[serde(default)]
     pub tools: Vec<ExternalTool>,
-    /// The permissions the plugin asks for.
+    /// Requested permission labels for inventory and policy review.
+    ///
+    /// The current process runtime validates these names but does not enforce them as OS
+    /// sandbox grants. Tool calls still pass through Phoenix's tool policy.
     #[serde(default)]
     pub permissions: Vec<String>,
 }
@@ -123,6 +143,8 @@ pub enum ManifestError {
     Malformed(String),
     #[error("the manifest is missing `{0}`")]
     Missing(&'static str),
+    #[error("the plugin id `{0}` does not follow Phoenix plugin ID syntax")]
+    InvalidId(String),
     #[error("the plugin id `{0}` does not match its directory `{1}`")]
     IdMismatch(String, String),
     #[error("the plugin speaks API version {0}; this build speaks {1}")]
@@ -131,17 +153,31 @@ pub enum ManifestError {
     UnknownPermission(String),
     #[error("the plugin declares the malformed tool `{0}`")]
     MalformedTool(String),
+    #[error("the plugin has an invalid category or subcategory")]
+    InvalidCategory,
+    #[error("the plugin has an invalid dependency declaration: {0}")]
+    InvalidDependency(String),
+    #[error("the catalog entry has an unsafe plugin id `{0}`")]
+    InvalidCatalogId(String),
     #[error("the catalog entry `{0}` has no SHA-256 pin")]
     Unpinned(String),
     #[error("the catalog entry `{0}` has a malformed SHA-256 pin")]
     MalformedPin(String),
 }
 
+/// One external-plugin discovery failure with its filesystem location and, when known, ID.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PluginDiscoveryIssue {
+    pub plugin_id: Option<String>,
+    pub path: Option<PathBuf>,
+    pub error: ManifestError,
+}
+
 /// Read and validate a plugin manifest.
 ///
 /// The manifest is checked before the plugin process is started: an id that does not match
-/// its directory, an API version this build does not speak, or a permission the host cannot
-/// grant is refused here.
+/// its directory, an API version this build does not speak, or an unknown permission label
+/// is refused here. Known permission labels are inventory metadata, not OS-enforced grants.
 pub fn load_manifest(path: &Path) -> Result<ExternalPluginManifest, ManifestError> {
     let contents = std::fs::read_to_string(path)
         .map_err(|error| ManifestError::Unreadable(error.to_string()))?;
@@ -159,6 +195,9 @@ pub fn validate_manifest(
     if manifest.id.trim().is_empty() {
         return Err(ManifestError::Missing("id"));
     }
+    if !crate::is_valid_plugin_id(&manifest.id) {
+        return Err(ManifestError::InvalidId(manifest.id.clone()));
+    }
     if manifest.command.trim().is_empty() {
         return Err(ManifestError::Missing("command"));
     }
@@ -167,6 +206,22 @@ pub fn validate_manifest(
             manifest.api_version,
             SUPPORTED_API_VERSION,
         ));
+    }
+    match (&manifest.category, &manifest.subcategory) {
+        (Some(category), Some(subcategory)) => {
+            for value in [category, subcategory] {
+                if value.is_empty()
+                    || value.len() > 64
+                    || !value.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
+                    })
+                {
+                    return Err(ManifestError::InvalidCategory);
+                }
+            }
+        }
+        (None, None) => {}
+        _ => return Err(ManifestError::InvalidCategory),
     }
     if let Some(directory) = directory_name {
         let directory = directory.to_string_lossy().to_string();
@@ -177,6 +232,15 @@ pub fn validate_manifest(
     for permission in &manifest.permissions {
         if !KNOWN_PERMISSIONS.contains(&permission.as_str()) {
             return Err(ManifestError::UnknownPermission(permission.clone()));
+        }
+    }
+    let mut dependencies = std::collections::BTreeSet::new();
+    for dependency in &manifest.dependencies {
+        if !crate::is_valid_plugin_id(dependency)
+            || dependency == &manifest.id
+            || !dependencies.insert(dependency)
+        {
+            return Err(ManifestError::InvalidDependency(dependency.clone()));
         }
     }
     for tool in &manifest.tools {
@@ -196,34 +260,137 @@ pub fn validate_manifest(
 /// invalid is reported, not skipped: a plugin that silently fails to load is a plugin the
 /// operator believes is running.
 pub fn discover(directory: &Path) -> (Vec<ExternalPluginManifest>, Vec<ManifestError>) {
+    let (plugins, issues) = discover_report(directory);
+    (plugins, issues.into_iter().map(|issue| issue.error).collect())
+}
+
+/// Discover plugins and retain the directory identity for each manifest failure.
+///
+/// [`discover`] remains the compatibility API for callers that only need errors. Hosts that
+/// publish plugin inventory should use this richer report to avoid dropping failures whose
+/// plugin directory can still be identified.
+pub fn discover_report(
+    directory: &Path,
+) -> (Vec<ExternalPluginManifest>, Vec<PluginDiscoveryIssue>) {
     let mut plugins = Vec::new();
-    let mut errors = Vec::new();
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return (plugins, errors);
+    let mut issues = Vec::new();
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        // The default plugin directory is optional and may not have been created yet.
+        // Permission and I/O failures are different: report them to the operator.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return (plugins, issues);
+        }
+        Err(error) => {
+            issues.push(PluginDiscoveryIssue {
+                plugin_id: None,
+                path: Some(directory.to_path_buf()),
+                error: ManifestError::Unreadable(format!(
+                    "cannot read plugin directory `{}`: {error}",
+                    directory.display()
+                )),
+            });
+            return (plugins, issues);
+        }
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                issues.push(PluginDiscoveryIssue {
+                    plugin_id: None,
+                    path: Some(directory.to_path_buf()),
+                    error: ManifestError::Unreadable(format!(
+                        "cannot inspect an entry in plugin directory `{}`: {error}",
+                        directory.display()
+                    )),
+                });
+                continue;
+            }
+        };
         let path = entry.path();
-        if !path.is_dir() {
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(error) => {
+                issues.push(PluginDiscoveryIssue {
+                    plugin_id: path.file_name().map(|name| name.to_string_lossy().into_owned()),
+                    path: Some(path.clone()),
+                    error: ManifestError::Unreadable(format!(
+                        "cannot inspect plugin path `{}`: {error}",
+                        path.display()
+                    )),
+                });
+                continue;
+            }
+        };
+        if !file_type.is_dir() {
             continue;
         }
         let manifest_path = path.join(MANIFEST_FILE);
-        if !manifest_path.is_file() {
-            continue;
+        match std::fs::symlink_metadata(&manifest_path) {
+            Ok(metadata) if metadata.file_type().is_file() => {}
+            Ok(_) => {
+                issues.push(PluginDiscoveryIssue {
+                    plugin_id: path.file_name().map(|name| name.to_string_lossy().into_owned()),
+                    path: Some(manifest_path.clone()),
+                    error: ManifestError::Unreadable(format!(
+                        "plugin manifest `{}` must be a regular file, not a directory or symbolic link",
+                        manifest_path.display()
+                    )),
+                });
+                continue;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                issues.push(PluginDiscoveryIssue {
+                    plugin_id: path.file_name().map(|name| name.to_string_lossy().into_owned()),
+                    path: Some(manifest_path.clone()),
+                    error: ManifestError::Unreadable(format!(
+                        "cannot inspect plugin manifest `{}`: {error}",
+                        manifest_path.display()
+                    )),
+                });
+                continue;
+            }
         }
         match load_manifest(&manifest_path) {
             Ok(manifest) => plugins.push(manifest),
-            Err(error) => errors.push(error),
+            Err(error) => issues.push(PluginDiscoveryIssue {
+                plugin_id: path.file_name().map(|name| name.to_string_lossy().into_owned()),
+                path: Some(manifest_path.clone()),
+                error: match error {
+                    ManifestError::Unreadable(message) => ManifestError::Unreadable(format!(
+                        "{}: {message}",
+                        manifest_path.display()
+                    )),
+                    error => error,
+                },
+            }),
         }
     }
     plugins.sort_by(|left, right| left.id.cmp(&right.id));
-    (plugins, errors)
+    issues.sort_by(|left, right| left.plugin_id.cmp(&right.plugin_id));
+    (plugins, issues)
 }
 
 /// The SHA-256 of a directory's contents.
 ///
 /// The hash covers every file's relative path and its bytes, in sorted order, so a change of
-/// name is as visible as a change of content.
+/// name is as visible as a change of content. Symbolic links are refused so a catalog pin
+/// cannot accidentally cover files outside the plugin tree or recurse through a link cycle.
 pub fn hash_directory(root: &Path) -> Result<String, ManifestError> {
+    let root_metadata = std::fs::symlink_metadata(root).map_err(|error| {
+        ManifestError::Unreadable(format!(
+            "cannot inspect plugin tree root `{}`: {error}",
+            root.display()
+        ))
+    })?;
+    if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
+        return Err(ManifestError::Unreadable(format!(
+            "plugin tree root `{}` must be a real directory, not a file or symbolic link",
+            root.display()
+        )));
+    }
     let mut files = Vec::new();
     collect_files(root, root, &mut files)?;
     files.sort();
@@ -245,16 +412,37 @@ fn collect_files(
     directory: &Path,
     files: &mut Vec<(String, PathBuf)>,
 ) -> Result<(), ManifestError> {
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return Ok(());
-    };
-    for entry in entries.flatten() {
+    let entries = std::fs::read_dir(directory).map_err(|error| {
+        ManifestError::Unreadable(format!(
+            "cannot read plugin tree directory `{}`: {error}",
+            directory.display()
+        ))
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            ManifestError::Unreadable(format!(
+                "cannot inspect an entry in plugin tree directory `{}`: {error}",
+                directory.display()
+            ))
+        })?;
         let path = entry.path();
         let name = entry.file_name();
         if name == ".git" || name == "target" || name == "node_modules" {
             continue;
         }
-        if path.is_dir() {
+        let file_type = entry.file_type().map_err(|error| {
+            ManifestError::Unreadable(format!(
+                "cannot inspect plugin tree path `{}`: {error}",
+                path.display()
+            ))
+        })?;
+        if file_type.is_symlink() {
+            return Err(ManifestError::Unreadable(format!(
+                "plugin tree contains a symbolic link at `{}`; refusing to hash outside or through the plugin tree",
+                path.display()
+            )));
+        }
+        if file_type.is_dir() {
             collect_files(root, &path, files)?;
             continue;
         }
@@ -269,6 +457,13 @@ fn collect_files(
 
 /// Check a catalog entry's pin.
 pub fn check_pin(entry: &CatalogEntry) -> Result<(), ManifestError> {
+    validate_catalog_id(&entry.id)?;
+    if entry.source.trim().is_empty() {
+        return Err(ManifestError::Missing("source"));
+    }
+    if let Some(subdir) = entry.subdir.as_deref() {
+        validate_catalog_subdir(subdir)?;
+    }
     if entry.sha256.trim().is_empty() {
         return Err(ManifestError::Unpinned(entry.id.clone()));
     }
@@ -276,6 +471,44 @@ pub fn check_pin(entry: &CatalogEntry) -> Result<(), ManifestError> {
         return Err(ManifestError::MalformedPin(entry.id.clone()));
     }
     Ok(())
+}
+
+/// A catalog id is also joined to the local plugin root. Keep it a single path segment on
+/// every supported platform so entries cannot escape that root or select a drive/path prefix.
+pub(crate) fn validate_catalog_id(id: &str) -> Result<(), ManifestError> {
+    let safe = !id.trim().is_empty()
+        && id == id.trim()
+        && id != "."
+        && id != ".."
+        && !id.chars().any(|character| matches!(character, '/' | '\\' | ':'))
+        && !id.chars().any(char::is_control);
+    if safe {
+        Ok(())
+    } else {
+        Err(ManifestError::InvalidCatalogId(id.to_string()))
+    }
+}
+
+fn validate_catalog_subdir(subdir: &str) -> Result<(), ManifestError> {
+    let components = subdir
+        .split(|character| matches!(character, '/' | '\\'))
+        .collect::<Vec<_>>();
+    let safe = !subdir.trim().is_empty()
+        && subdir == subdir.trim()
+        && !subdir.starts_with('/')
+        && !subdir.starts_with('\\')
+        && !subdir.contains(':')
+        && !subdir.chars().any(char::is_control)
+        && components
+            .iter()
+            .all(|component| !component.is_empty() && *component != "." && *component != "..");
+    if safe {
+        Ok(())
+    } else {
+        Err(ManifestError::Unreadable(format!(
+            "catalog subdirectory `{subdir}` must be a safe relative path inside the source tree"
+        )))
+    }
 }
 
 #[cfg(test)]
@@ -315,6 +548,77 @@ description = "Does a demo thing."
         assert_eq!(manifest.id, "demo");
         assert_eq!(manifest.tools.len(), 1);
         assert_eq!(manifest.tools[0].name, "demo_tool");
+        assert!(manifest.dependencies.is_empty());
+    }
+
+    #[test]
+    fn external_manifest_dependencies_are_optional_and_validated() {
+        let dir = tempfile::tempdir().unwrap();
+        let valid = write_plugin(
+            dir.path(),
+            "consumer",
+            r#"
+id = "consumer"
+version = "1.0.0"
+command = "demo-server"
+dependencies = ["demo.provider"]
+"#,
+        );
+        let manifest = load_manifest(&valid).unwrap();
+        assert_eq!(manifest.dependencies, vec!["demo.provider".to_string()]);
+
+        for (directory, id, dependencies) in [
+            ("self_dep", "self_dep", "[\"self_dep\"]"),
+            ("dup_dep", "dup_dep", "[\"demo.provider\", \"demo.provider\"]"),
+            ("bad_dep", "bad_dep", "[\"../provider\"]"),
+        ] {
+            let path = write_plugin(
+                dir.path(),
+                directory,
+                &format!(
+                    "id = {id:?}\nversion = \"1.0.0\"\ncommand = \"demo-server\"\ndependencies = {dependencies}\n"
+                ),
+            );
+            assert!(matches!(
+                load_manifest(&path),
+                Err(ManifestError::InvalidDependency(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn external_plugin_taxonomy_is_optional_but_validated_when_present() {
+        let dir = tempfile::tempdir().unwrap();
+        let valid = write_plugin(
+            dir.path(),
+            "categorized",
+            r#"
+id = "categorized"
+version = "1.0.0"
+command = "demo-server"
+category = "integration"
+subcategory = "status"
+"#,
+        );
+        let manifest = load_manifest(&valid).unwrap();
+        assert_eq!(manifest.category.as_deref(), Some("integration"));
+        assert_eq!(manifest.subcategory.as_deref(), Some("status"));
+
+        let invalid = write_plugin(
+            dir.path(),
+            "bad_category",
+            r#"
+id = "bad_category"
+version = "1.0.0"
+command = "demo-server"
+category = "Integration"
+subcategory = "status"
+"#,
+        );
+        assert!(matches!(
+            load_manifest(&invalid),
+            Err(ManifestError::InvalidCategory)
+        ));
     }
 
     #[test]
@@ -332,6 +636,24 @@ command = "demo-server"
         );
         let error = load_manifest(&path).unwrap_err();
         assert!(matches!(error, ManifestError::IdMismatch(_, _)));
+    }
+
+    #[test]
+    fn an_id_outside_the_shared_plugin_identity_grammar_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_plugin(
+            dir.path(),
+            "invalid id",
+            r#"
+id = "invalid id"
+version = "1.0.0"
+command = "demo-server"
+"#,
+        );
+        assert!(matches!(
+            load_manifest(&path),
+            Err(ManifestError::InvalidId(id)) if id == "invalid id"
+        ));
     }
 
     #[test]
@@ -408,6 +730,36 @@ version = "1.0.0"
     }
 
     #[test]
+    fn discovery_report_keeps_identity_and_path_for_invalid_manifests() {
+        let root = tempfile::tempdir().unwrap();
+        let plugin_directory = root.path().join("demo");
+        write_manifest(&plugin_directory, "this is not = = = toml");
+        let manifest_path = plugin_directory.join(MANIFEST_FILE);
+
+        let (plugins, issues) = discover_report(root.path());
+
+        assert!(plugins.is_empty());
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].plugin_id.as_deref(), Some("demo"));
+        assert_eq!(issues[0].path.as_deref(), Some(manifest_path.as_path()));
+        assert!(matches!(&issues[0].error, ManifestError::Malformed(_)));
+    }
+
+    #[test]
+    fn a_non_file_manifest_path_is_reported_in_discovery_inventory() {
+        let root = tempfile::tempdir().unwrap();
+        let manifest_path = root.path().join("demo").join(MANIFEST_FILE);
+        std::fs::create_dir_all(&manifest_path).unwrap();
+
+        let (plugins, issues) = discover_report(root.path());
+
+        assert!(plugins.is_empty());
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].plugin_id.as_deref(), Some("demo"));
+        assert!(matches!(&issues[0].error, ManifestError::Unreadable(_)));
+    }
+
+    #[test]
     fn the_plugins_in_a_directory_are_discovered() {
         let root = tempfile::tempdir().unwrap();
         write_manifest(
@@ -432,6 +784,61 @@ command = "alpha-server"
         // The order is stable, so a listing does not shuffle between runs.
         assert_eq!(plugins[0].id, "alpha");
         assert_eq!(plugins[1].id, "beta");
+    }
+
+    #[test]
+    fn an_optional_missing_plugin_directory_is_empty_without_an_error() {
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("not-created");
+        let (plugins, errors) = discover(&missing);
+        assert!(plugins.is_empty());
+        assert!(errors.is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_plugin_root_is_reported() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("not-a-directory");
+        std::fs::write(&file, "content").unwrap();
+        let (plugins, errors) = discover(&file);
+        assert!(plugins.is_empty());
+        assert_eq!(errors.len(), 1);
+        assert!(matches!(&errors[0], ManifestError::Unreadable(_)));
+    }
+
+    #[test]
+    fn a_directory_hash_refuses_an_unreadable_root() {
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("not-created");
+        assert!(matches!(
+            hash_directory(&missing),
+            Err(ManifestError::Unreadable(_))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_hash_refuses_symbolic_links() {
+        use std::os::unix::fs::symlink;
+
+        let root = tempfile::tempdir().unwrap();
+        let plugin = root.path().join("plugin");
+        let outside = root.path().join("outside");
+        std::fs::create_dir(&plugin).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("secret.txt"), "outside plugin tree").unwrap();
+        symlink(&outside, plugin.join("linked-directory")).unwrap();
+        assert!(matches!(
+            hash_directory(&plugin),
+            Err(ManifestError::Unreadable(_))
+        ));
+
+        let linked_root = root.path().join("linked-root");
+        symlink(&plugin, &linked_root).unwrap();
+        assert!(matches!(
+            hash_directory(&linked_root),
+            Err(ManifestError::Unreadable(_))
+        ));
     }
 
     #[test]

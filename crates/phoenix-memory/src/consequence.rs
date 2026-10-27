@@ -244,3 +244,9 @@ impl ConsequenceSimulator {
             .collect())
     }
 }
+
+impl crate::MemoryServiceBinding for ConsequenceSimulator {
+    fn bind_memory(&self, service: MemoryService) -> Self {
+        Self::new(service)
+    }
+}

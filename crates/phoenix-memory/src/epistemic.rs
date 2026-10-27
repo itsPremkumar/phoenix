@@ -578,6 +578,12 @@ impl EpistemicService {
     }
 }
 
+impl crate::MemoryServiceBinding for EpistemicService {
+    fn bind_memory(&self, service: MemoryService) -> Self {
+        Self::new(service)
+    }
+}
+
 /// The significant words of a text, as a set.
 fn word_set(text: &str) -> std::collections::HashSet<String> {
     crate::consolidation::significant_words(text)

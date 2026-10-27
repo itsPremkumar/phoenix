@@ -1,17 +1,20 @@
 //! Backend-agnostic schema migration helpers.
 //!
-//! This module is intentionally NOT feature-gated: it contains no database client code.
-//! It is the canonical source of DDL for both backends. Each concrete [`SwarmStore`]
-//! implementation consumes [`migrations`] from within its own `migrate()` to apply the
-//! schema, so the schemas stay in one place and can never drift between SQLite and
-//! SurrealDB.
+//! This module is intentionally NOT feature-gated and contains no database client code.
+//! It exposes a dialect-specific schema catalog for inspection and tooling. The concrete
+//! backends currently own their operational, idempotent `migrate()` implementations;
+//! they do not yet execute this catalog. Keep this distinction explicit until migration
+//! execution, version tracking, and rollback semantics are unified across both backends.
 //!
-//! [`run_migrations`] is the idempotent entry point: it delegates to the store's own
-//! `migrate()`, which creates an idempotent `_schema_version` marker (SQLite) / tables
-//! (SurrealDB) and applies exactly the statements enumerated here.
+//! [`run_migrations`] delegates to the selected store's `migrate()` implementation. It
+//! does not currently provide a transactional, reversible migration runner.
 
 use crate::error::Result;
 use crate::storage::SwarmStore;
+
+/// Latest additive Swarm schema revision represented by the current backend setup.
+/// Keep synchronized with the SQLite and SurrealDB operational migrators below.
+pub const CURRENT_SCHEMA_VERSION: u32 = 8;
 
 /// The two SQL dialects we emit DDL for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,7 +25,7 @@ pub enum Dialect {
     Surreal,
 }
 
-/// A single, named, idempotent schema migration.
+/// A single named schema revision in the inspection catalog.
 ///
 /// `up` holds the dialect-specific DDL. [`migrations`] returns the list for a chosen
 /// [`Dialect`]; [`migrations`] (no argument) returns the SQLite variant for convenience.
@@ -33,7 +36,7 @@ pub struct Migration {
     pub up: &'static str,
 }
 
-/// Return the canonical migration list for `dialect`, mirroring every field in
+/// Return the schema catalog for `dialect`, mirroring every field in
 /// `crate::types` (credentials, sessions, leases, messages, events, notes, proposals).
 pub fn migrations_for(dialect: Dialect) -> Vec<Migration> {
     match dialect {
@@ -104,6 +107,7 @@ pub fn migrations() -> Vec<Migration> {
                     seq INTEGER PRIMARY KEY, id TEXT NOT NULL, swarm_id TEXT, task_id TEXT,
                     worker_id TEXT, kind TEXT NOT NULL, payload TEXT NOT NULL, ts TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS idx_event_seq ON events(seq);
+                CREATE INDEX IF NOT EXISTS idx_event_swarm_seq ON events(swarm_id, seq);
             "#,
         },
         Migration {
@@ -131,6 +135,11 @@ pub fn migrations() -> Vec<Migration> {
                 CREATE INDEX IF NOT EXISTS idx_prop_swarm ON proposals(swarm_id);
             "#,
         },
+        Migration {
+            version: 8,
+            name: "swarm_event_scope_index".into(),
+            up: "CREATE INDEX IF NOT EXISTS idx_event_swarm_seq ON events(swarm_id, seq);",
+        },
     ]
 }
 
@@ -140,54 +149,57 @@ pub fn migrations_surreal() -> Vec<Migration> {
         Migration {
             version: 1,
             name: "credentials".into(),
-            up: "DEFINE TABLE IF NOT EXISTS credential SCHEMAFULL;
+            up: "DEFINE TABLE IF NOT EXISTS credential SCHEMALESS;
                  DEFINE INDEX IF NOT EXISTS cred_swarm ON TABLE credential FIELDS swarm_id;",
         },
         Migration {
             version: 2,
             name: "sessions".into(),
-            up: "DEFINE TABLE IF NOT EXISTS session SCHEMAFULL;
+            up: "DEFINE TABLE IF NOT EXISTS session SCHEMALESS;
                  DEFINE INDEX IF NOT EXISTS sess_worker ON TABLE session FIELDS swarm_id, worker_id;",
         },
         Migration {
             version: 3,
             name: "leases".into(),
-            up: "DEFINE TABLE IF NOT EXISTS task_lease SCHEMAFULL;
+            up: "DEFINE TABLE IF NOT EXISTS task_lease SCHEMALESS;
                  DEFINE INDEX IF NOT EXISTS lease_task ON TABLE task_lease FIELDS task_id;",
         },
         Migration {
             version: 4,
             name: "messages".into(),
-            up: "DEFINE TABLE IF NOT EXISTS message SCHEMAFULL;",
+            up: "DEFINE TABLE IF NOT EXISTS message SCHEMALESS;",
         },
         Migration {
             version: 5,
             name: "events".into(),
-            up: "DEFINE TABLE IF NOT EXISTS swarm_event SCHEMAFULL;
+            up: "DEFINE TABLE IF NOT EXISTS swarm_event SCHEMALESS;
                  DEFINE INDEX IF NOT EXISTS event_seq ON TABLE swarm_event FIELDS seq;",
         },
         Migration {
             version: 6,
             name: "notes".into(),
-            up: "DEFINE TABLE IF NOT EXISTS note SCHEMAFULL;
+            up: "DEFINE TABLE IF NOT EXISTS note SCHEMALESS;
                  DEFINE INDEX IF NOT EXISTS note_swarm ON TABLE note FIELDS swarm_id;",
         },
         Migration {
             version: 7,
             name: "proposals".into(),
-            up: "DEFINE TABLE IF NOT EXISTS proposal SCHEMAFULL;
+            up: "DEFINE TABLE IF NOT EXISTS proposal SCHEMALESS;
                  DEFINE INDEX IF NOT EXISTS prop_swarm ON TABLE proposal FIELDS swarm_id;",
+        },
+        Migration {
+            version: 8,
+            name: "swarm_event_scope_index".into(),
+            up: "DEFINE INDEX IF NOT EXISTS event_swarm_seq ON TABLE swarm_event FIELDS swarm_id, seq;",
         },
     ]
 }
 
 /// Apply the schema for any [`SwarmStore`].
 ///
-/// The trait exposes no raw-SQL primitive, so the actual DDL application lives inside
-/// each backend's `migrate()` (which consumes [`migrations_for`]). This function is the
-/// idempotent orchestrator: calling it repeatedly is safe. The store's `migrate()`
-/// creates a `_schema_version` marker (SQLite) / declares the tables (SurrealDB) so the
-/// work is performed exactly once per store.
+/// The trait exposes no raw-SQL primitive, so actual DDL application lives inside each
+/// backend's `migrate()`. This function delegates to that idempotent setup. It does not
+/// yet apply this catalog, track SurrealDB revisions, or offer rollback operations.
 pub async fn run_migrations<S: SwarmStore + ?Sized>(store: &S) -> Result<()> {
     store.migrate().await
 }

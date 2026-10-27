@@ -14,6 +14,7 @@ import {
 } from "@/lib/bot-fields";
 import { updateBotProfile } from "@/lib/bots";
 import { Btn, ErrorBox } from "@/components/ui";
+import { BotSubagentPresetControl } from "./BotSubagentPresetControl";
 import type { BotProfile } from "@/types/bots";
 
 /**
@@ -88,6 +89,8 @@ export function BotDetailPanel({ bot, onSaved }: BotDetailPanelProps) {
         onChange={setValue}
         disabled={saving}
       />
+
+      <BotSubagentPresetControl botId={bot.name} />
 
       {advanced.length > 0 && (
         <section>

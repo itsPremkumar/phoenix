@@ -116,6 +116,11 @@ struct ProgressEventCursor {
 }
 
 #[derive(surrealdb::types::SurrealValue)]
+struct HeartbeatCursor {
+    created_at: Option<Datetime>,
+}
+
+#[derive(surrealdb::types::SurrealValue)]
 struct ProgressSeq {
     seq: i64,
 }
@@ -478,6 +483,109 @@ impl RunRepository for SurrealRunRepository {
                             serde_json::json!({
                                 "severity": "info",
                                 "message": "Delegated agent progress",
+                                "payload": payload,
+                            })
+                            .to_string(),
+                        ),
+                        created_at: Datetime::now(),
+                    };
+                    transaction
+                        .query("CREATE $id CONTENT $event;")
+                        .bind(("id", value(record.id.clone())))
+                        .bind(("event", value(record)))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    Ok(true)
+                })
+            })
+            .await
+            .map_err(Self::storage_error)
+    }
+
+    async fn append_agent_heartbeat(&self, id: RunId, note: &str) -> Result<bool> {
+        const MAX_NOTE_BYTES: usize = 1024;
+        const MIN_INTERVAL_MS: i64 = 1000;
+        if note.trim().is_empty() || note.len() > MAX_NOTE_BYTES {
+            return Err(PhoenixError::Invalid(format!(
+                "heartbeat note must contain 1..={MAX_NOTE_BYTES} non-whitespace bytes"
+            )));
+        }
+
+        let owner = self.owner_id.clone();
+        let run_id = id.to_string();
+        let event_id = EventId::new().to_string();
+        let payload = serde_json::json!({"note": note}).to_string();
+        self.core
+            .engine()
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let run_record = RecordId::new("run", run_id.clone());
+                    let mut run_response = transaction
+                        .query("SELECT owner_id FROM $run;")
+                        .bind(("run", value(run_record.clone())))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let runs: Vec<ProgressRunOwner> = run_response
+                        .take(0)
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    if runs.first().is_none_or(|run| run.owner_id != owner) {
+                        return Err(crate::SurrealError::Record("run not found".into()));
+                    }
+
+                    let mut heartbeat_response = transaction
+                        .query("SELECT created_at FROM run_event WHERE run_id = $run AND owner_id = $owner AND kind = 'agent.heartbeat' ORDER BY seq DESC LIMIT 1;")
+                        .bind(("run", value(run_record.clone())))
+                        .bind(("owner", value(owner.clone())))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let latest_heartbeats: Vec<HeartbeatCursor> = heartbeat_response
+                        .take(0)
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    if let Some(last) = latest_heartbeats
+                        .first()
+                        .and_then(|event| event.created_at.as_ref())
+                    {
+                        let last = last.to_string();
+                        if chrono::DateTime::parse_from_rfc3339(&last)
+                            .ok()
+                            .is_some_and(|last| {
+                                (chrono::Utc::now() - last.with_timezone(&chrono::Utc))
+                                    .num_milliseconds()
+                                    < MIN_INTERVAL_MS
+                            })
+                        {
+                            return Ok(false);
+                        }
+                    }
+
+                    let mut latest_response = transaction
+                        .query("SELECT seq FROM run_event WHERE run_id = $run ORDER BY seq DESC LIMIT 1;")
+                        .bind(("run", value(run_record.clone())))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let latest: Vec<ProgressSeq> = latest_response
+                        .take(0)
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let seq = latest.first().map_or(1, |event| event.seq + 1);
+                    let record = RunEventRecord {
+                        id: RecordId::new("run_event", event_id.clone()),
+                        record_id: event_id,
+                        owner_id: owner,
+                        run_id: run_record,
+                        seq,
+                        kind: "agent.heartbeat".to_owned(),
+                        payload: Some(
+                            serde_json::json!({
+                                "severity": "info",
+                                "message": "Delegated agent heartbeat",
                                 "payload": payload,
                             })
                             .to_string(),

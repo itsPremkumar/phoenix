@@ -62,6 +62,11 @@ pub trait RunRepository: Send + Sync {
     ) -> Result<Vec<ChildRunActivity>>;
     /// Append a bounded, rate-limited delegated-agent progress note.
     async fn append_agent_progress(&self, id: RunId, note: &str) -> Result<bool>;
+    /// Append an alive heartbeat independently of the bounded progress-note budget.
+    /// Implementations that do not distinguish heartbeat events retain a compatible default.
+    async fn append_agent_heartbeat(&self, id: RunId, note: &str) -> Result<bool> {
+        self.append_agent_progress(id, note).await
+    }
 }
 
 #[async_trait]
@@ -168,6 +173,10 @@ impl RunRepository for Store {
 
     async fn append_agent_progress(&self, id: RunId, note: &str) -> Result<bool> {
         Store::append_agent_progress(self, id, note).await
+    }
+
+    async fn append_agent_heartbeat(&self, id: RunId, note: &str) -> Result<bool> {
+        Store::append_agent_heartbeat(self, id, note).await
     }
 }
 
@@ -444,5 +453,15 @@ impl RunRepository for ScopedSqliteRunRepository {
             });
         }
         self.store.append_agent_progress(id, note).await
+    }
+
+    async fn append_agent_heartbeat(&self, id: RunId, note: &str) -> Result<bool> {
+        if !self.can_read(id).await? {
+            return Err(PhoenixError::NotFound {
+                entity: "run",
+                id: id.to_string(),
+            });
+        }
+        self.store.append_agent_heartbeat(id, note).await
     }
 }

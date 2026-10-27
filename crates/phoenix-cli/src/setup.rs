@@ -558,19 +558,61 @@ pub async fn build_tooling_with(
     // Durable memory backs the `memory_read`/`memory_write` tools. The embedder the
     // configuration names makes the semantic half of hybrid retrieval work; the local
     // embedder is the fallback when no provider is configured.
-    let memory = phoenix_memory::MemoryService::new(std::sync::Arc::new(store.clone()))
-        .with_retention_days(config.memory.retention_days)
-        .with_decay_enabled(config.memory.decay_enabled)
-        .with_embedder(phoenix_memory::embedder_for(config));
-    tool_policy.memory = Some(std::sync::Arc::new(memory));
+    let memory_plugin_supplied = extra_plugins
+        .iter()
+        .any(|plugin| plugin.manifest().id == phoenix_memory::MemoryPlugin::ID);
+    let delegation_registry_supplied = extra_plugins
+        .iter()
+        .any(|plugin| plugin.manifest().id == "phoenix.subagents.provider_registry");
+    let subagent_extensions_supplied = extra_plugins
+        .iter()
+        .any(|plugin| plugin.manifest().id == "phoenix.subagents.extension_registry");
+    let letta_plugin_supplied = extra_plugins
+        .iter()
+        .any(|plugin| plugin.manifest().id == phoenix_letta::LettaPlugin::ID);
+    let expert_panel_supplied = extra_plugins
+        .iter()
+        .any(|plugin| plugin.manifest().id == "phoenix.experts.panel");
+    let memory_explicitly_disabled = config
+        .plugins
+        .get(phoenix_memory::MemoryPlugin::ID)
+        .is_some_and(|activation| !activation.enabled);
+    if memory_explicitly_disabled {
+        let enabled_dependents = config.plugins.iter().filter_map(|(id, activation)| {
+            (id.starts_with("phoenix.memory.")
+                && id != phoenix_memory::MemoryPlugin::ID
+                && activation.enabled)
+                .then_some(id.as_str())
+        }).collect::<Vec<_>>();
+        if !enabled_dependents.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!(
+                    "memory plugins [{}] are enabled but depend on explicitly disabled `{}`",
+                    enabled_dependents.join(", "),
+                    phoenix_memory::MemoryPlugin::ID,
+                ),
+            ).into());
+        }
+    }
+    if !memory_plugin_supplied && !memory_explicitly_disabled {
+        let memory = std::sync::Arc::new(
+            phoenix_memory::MemoryService::new(std::sync::Arc::new(store.clone()))
+                .with_retention_days(config.memory.retention_days)
+                .with_decay_enabled(config.memory.decay_enabled)
+                .with_embedder(phoenix_memory::embedder_for(config)),
+        );
+        tool_policy.memory = Some(memory);
+    }
     // The store records the artifact lineage of every write a tool makes.
     tool_policy.store = Some(std::sync::Arc::new(store.clone()));
     // The scheduler backs the `cronjob_manage` tool, which manages the jobs that run
     // unattended.
-    tool_policy.scheduler = Some(std::sync::Arc::new(phoenix_scheduler::Scheduler::new(
+    let scheduler = std::sync::Arc::new(phoenix_scheduler::Scheduler::new(
         store.clone(),
         scheduler_config(config),
-    )));
+    ));
+    tool_policy.scheduler = Some(scheduler.clone());
     // The shell tools run in the configured environment. With nothing configured, the
     // environment is the local machine and the local containment still applies.
     if !config.environments.environments.is_empty() {
@@ -579,36 +621,228 @@ pub async fn build_tooling_with(
                 tool_policy.environment = Some(std::sync::Arc::from(environment));
             }
             Err(error) => {
-                tracing::warn!(%error, "the default execution environment is unavailable; the shell tools stay local");
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!(
+                        "execution environments are configured but the default environment cannot be built: {error}"
+                    ),
+                )
+                .into());
             }
         }
     }
     // The external plugins run as their own processes. A plugin that will not start is
     // reported and skipped: one broken plugin must not take the whole catalogue down.
+    let mut external_plugin_statuses = Vec::new();
     if let Some(directory) = phoenix_plugins::default_plugin_directory() {
-        if directory.is_dir() {
-            let (manifests, errors) = phoenix_plugins::discover(&directory);
-            for error in errors {
-                tracing::warn!(%error, "an external plugin was not loaded");
+        let (manifests, issues) = phoenix_plugins::discover_report(&directory);
+        let mut host = phoenix_plugins::ExternalPluginHost::new();
+        for issue in issues {
+            let plugin_id = issue
+                .plugin_id
+                .as_deref()
+                .unwrap_or("unknown")
+                .to_owned();
+            let issue_path = issue
+                .path
+                .as_deref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| "unknown".into());
+            tracing::warn!(
+                plugin = %plugin_id,
+                path = %issue_path,
+                error = %issue.error,
+                "an external plugin was not loaded"
+            );
+            if let Some(id) = issue.plugin_id {
+                host.record_plugin_failure(
+                    id,
+                    format!("external plugin manifest discovery failed: {}", issue.error),
+                );
             }
-            let mut host = phoenix_plugins::ExternalPluginHost::new();
-            for manifest in manifests {
-                if let Err(error) = host.mount(manifest) {
-                    tracing::warn!(%error, "an external plugin could not be started");
-                }
-            }
-            tool_policy.external_plugins = Some(std::sync::Arc::new(host));
         }
+        for error in host.mount_all_in(manifests, &directory) {
+            tracing::warn!(%error, "an external plugin could not be mounted");
+        }
+        external_plugin_statuses.extend(host.statuses());
+        tool_policy.external_plugins = Some(std::sync::Arc::new(host));
     }
     let filesystem_plugin_id = phoenix_tools::FilesystemPlugin::ID;
     let mut plugin_config = config.plugins.clone();
-    let mut linked_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>> = Vec::new();
+    let mut linked_plugins = phoenix_plugins::PluginSet::new();
+    if let Some(memory) = tool_policy.memory.clone() {
+        for plugin in phoenix_memory::MemoryPlugin::builtin_plugins((*memory).clone())? {
+            let manifest = phoenix_plugins::PhoenixPlugin::manifest(plugin.as_ref());
+            let activation = plugin_config.entry(manifest.id.clone()).or_default();
+            activation.grants.insert("services.register".into());
+            linked_plugins.register(plugin)?;
+        }
+    }
+    add_builtin_service_plugin(
+        &mut linked_plugins,
+        &mut plugin_config,
+        phoenix_plugins::SharedServicePlugin::new(
+            "phoenix.orchestration.scheduler",
+            env!("CARGO_PKG_VERSION"),
+            "orchestration",
+            "scheduler",
+            "phoenix.scheduler.service",
+            scheduler,
+        )?,
+    )?;
+    let middleware_registry = Arc::new(phoenix_agent::AgentMiddlewareRegistry::default());
+    add_builtin_service_plugin(
+        &mut linked_plugins,
+        &mut plugin_config,
+        phoenix_plugins::SharedServicePlugin::new(
+            phoenix_agent::AgentMiddlewareRegistry::PLUGIN_ID,
+            env!("CARGO_PKG_VERSION"),
+            "agent",
+            "middleware_registry",
+            phoenix_agent::AgentMiddlewareRegistry::SERVICE,
+            middleware_registry.clone(),
+        )?,
+    )?;
+    for plugin in phoenix_agent::middleware_plugins::AgentMiddlewarePlugin::builtin_plugins(
+        middleware_registry.clone(),
+    )? {
+        let manifest = phoenix_plugins::PhoenixPlugin::manifest(plugin.as_ref());
+        let was_configured = plugin_config.contains_key(&manifest.id);
+        let activation = plugin_config.entry(manifest.id).or_default();
+        if !was_configured {
+            // These guards were not installed in the legacy default runner. They are available
+            // through the plugin system without silently changing existing run behavior.
+            activation.enabled = false;
+        }
+        activation
+            .accessible_services
+            .insert(phoenix_agent::AgentMiddlewareRegistry::SERVICE.into());
+        linked_plugins.register(plugin)?;
+    }
+    if !expert_panel_supplied {
+        let expert_panel = Arc::new(phoenix_agent::experts::ExpertPanelService::new(
+            Arc::new(store.clone()),
+        ));
+        let activation = plugin_config.entry("phoenix.experts.panel".into()).or_default();
+        activation.grants.insert("services.register".into());
+        if activation.enabled {
+            expert_panel.initialize(phoenix_agent::experts::default_panel()).await?;
+        }
+        let plugin = phoenix_plugins::SharedServicePlugin::new(
+            "phoenix.experts.panel",
+            env!("CARGO_PKG_VERSION"),
+            "experts",
+            "routing_catalog",
+            "phoenix.experts.panel",
+            expert_panel,
+        )?;
+        linked_plugins.register(Arc::new(plugin))?;
+    }
+    if !delegation_registry_supplied {
+        add_builtin_service_plugin(
+            &mut linked_plugins,
+            &mut plugin_config,
+            phoenix_plugins::SharedServicePlugin::new(
+                "phoenix.subagents.provider_registry",
+                env!("CARGO_PKG_VERSION"),
+                "subagents",
+                "provider_registry",
+                "phoenix.subagents.provider_registry",
+                // Each plugin host owns its provider catalog. The global handle remains for
+                // compatibility-only AgentRunner constructors, but must not couple server
+                // instances or let one host's plugin lifecycle mutate another's routes.
+                Arc::new(phoenix_agent::delegation::DelegationRegistry::new()),
+            )?,
+        )?;
+    }
+    if !subagent_extensions_supplied {
+        let extensions = Arc::new(phoenix_agent::SubagentExtensionRegistry::new());
+        add_builtin_service_plugin(
+            &mut linked_plugins,
+            &mut plugin_config,
+            phoenix_plugins::SharedServicePlugin::new(
+                "phoenix.subagents.extension_registry",
+                env!("CARGO_PKG_VERSION"),
+                "subagents",
+                "extension_registry",
+                "phoenix.subagents.extension_registry",
+                extensions,
+            )?,
+        )?;
+    }
+    let bot_modes = Arc::new(phoenix_agent::BotBehaviorModeRegistry::new());
+    add_builtin_service_plugin(
+        &mut linked_plugins,
+        &mut plugin_config,
+        phoenix_plugins::SharedServicePlugin::new(
+            "phoenix.bots.mode_registry",
+            env!("CARGO_PKG_VERSION"),
+            "bots",
+            "mode_registry",
+            "phoenix.bots.mode_registry",
+            bot_modes.clone(),
+        )?,
+    )?;
+    // Built-in behavior modes contribute bounded prompt focus only. They never alter host tools,
+    // permissions, budgets, or approval requirements, and bot profiles must opt into a mode.
+    for (id, instruction) in [
+        (
+            "planning",
+            "Before acting, outline a concise ordered plan with checkable steps; revise it when new evidence changes the task.",
+        ),
+        (
+            "research",
+            "Prioritize observed evidence and provenance. Separate facts from inference, identify uncertainty, and do not invent citations or claim to have read unavailable sources.",
+        ),
+        (
+            "review",
+            "Look for concrete correctness, safety, compatibility, and verification gaps. Report evidence and uncertainty; do not claim a check ran unless it actually ran.",
+        ),
+    ] {
+        let mode = Arc::new(phoenix_agent::StaticBotBehaviorMode::new(id, instruction)?);
+        let plugin = phoenix_agent::BotBehaviorModePlugin::new(mode, bot_modes.clone())?;
+        let mode_id = phoenix_plugins::PhoenixPlugin::manifest(&plugin).id;
+        // Built-ins are available by default, while an operator's explicit disable is respected.
+        // Registering this in-process contribution does not require a host-service permission.
+        let explicitly_disabled = plugin_config
+            .get(&mode_id)
+            .is_some_and(|activation| !activation.enabled);
+        let activation = plugin_config.entry(mode_id).or_default();
+        if !explicitly_disabled {
+            activation.enabled = true;
+        }
+        linked_plugins.register(Arc::new(plugin))?;
+    }
+    // Built-in presets remain available by default. Explicit plugin configuration may disable
+    // an individual contribution; every enabled contribution shares the host extension catalog.
+    for preset in phoenix_agent::presets::PRESETS {
+        let extension: Arc<dyn phoenix_agent::SubagentExtension> =
+            Arc::new(phoenix_agent::presets::PresetExtension(*preset));
+        let plugin = phoenix_agent::SubagentExtensionPlugin::new(extension)?;
+        let manifest = phoenix_plugins::PhoenixPlugin::manifest(&plugin);
+        let activation = plugin_config.entry(manifest.id).or_default();
+        activation
+            .accessible_services
+            .insert("phoenix.subagents.extension_registry".into());
+        linked_plugins.register(Arc::new(plugin))?;
+    }
+    for role in phoenix_agent::SpecialistRoleExtension::BUILT_INS {
+        let extension: Arc<dyn phoenix_agent::SubagentExtension> =
+            Arc::new(phoenix_agent::SpecialistRoleExtension(*role));
+        let plugin = phoenix_agent::SubagentExtensionPlugin::new(extension)?;
+        let manifest = phoenix_plugins::PhoenixPlugin::manifest(&plugin);
+        let activation = plugin_config.entry(manifest.id).or_default();
+        activation
+            .accessible_services
+            .insert("phoenix.subagents.extension_registry".into());
+        linked_plugins.register(Arc::new(plugin))?;
+    }
     if !config.security.workspace_roots.is_empty()
         || plugin_config.contains_key(filesystem_plugin_id)
     {
-        linked_plugins.push(Arc::new(phoenix_tools::FilesystemPlugin::with_policy(
+        linked_plugins.register(Arc::new(phoenix_tools::FilesystemPlugin::with_policy(
             &tool_policy,
-        )?));
+        )?))?;
         // Workspace roots have historically enabled read-only filesystem tools. Preserve that
         // local behavior while keeping the grant narrowly scoped to registering linked tools.
         plugin_config
@@ -619,35 +853,323 @@ pub async fn build_tooling_with(
                 activation
             });
     }
+    // These feature tools remain mounted by default and retain their existing tool policy; each
+    // bundle now has an explicit lifecycle/configuration boundary.
+    add_builtin_tool_plugin(
+        &mut linked_plugins,
+        &mut plugin_config,
+        phoenix_tools::ToolBundlePlugin::new(
+            phoenix_tools::WorkforceMessagingTool::ID,
+            "workforce",
+            "messaging",
+            vec![Arc::new(phoenix_tools::WorkforceMessagingTool::new(
+                store.clone(),
+            ))],
+        )?,
+    )?;
+    add_builtin_tool_plugin(
+        &mut linked_plugins,
+        &mut plugin_config,
+        phoenix_tools::ToolBundlePlugin::new(
+            phoenix_tools::WorkforceInboxTool::ID,
+            "workforce",
+            "inbox",
+            vec![
+                Arc::new(phoenix_tools::WorkforceInboxTool::reader(store.clone())),
+                Arc::new(phoenix_tools::WorkforceInboxTool::acknowledger(
+                    store.clone(),
+                )),
+            ],
+        )?,
+    )?;
+    add_builtin_tool_plugin(
+        &mut linked_plugins,
+        &mut plugin_config,
+        phoenix_tools::ToolBundlePlugin::new(
+            phoenix_tools::SkillManageTool::ID,
+            "tools",
+            "skills",
+            vec![Arc::new(phoenix_tools::SkillManageTool::new(
+                &config.security.workspace_roots,
+            ))],
+        )?,
+    )?;
+    add_builtin_tool_plugin(
+        &mut linked_plugins,
+        &mut plugin_config,
+        phoenix_tools::ToolBundlePlugin::new(
+            phoenix_tools::kanban::KanbanTool::ID,
+            "workforce",
+            "kanban",
+            phoenix_tools::kanban::KanbanTool::all(store.clone())
+                .into_iter()
+                .map(|tool| Arc::new(tool) as Arc<dyn phoenix_plugins::PhoenixTool>)
+                .collect(),
+        )?,
+    )?;
+    add_builtin_tool_plugin(
+        &mut linked_plugins,
+        &mut plugin_config,
+        phoenix_tools::ToolBundlePlugin::new(
+            phoenix_tools::automations::AutomationManageTool::ID,
+            "orchestration",
+            "automation",
+            vec![Arc::new(
+                phoenix_tools::automations::AutomationManageTool::new(store.clone()),
+            )],
+        )?,
+    )?;
+    let letta_plugin_enabled = config
+        .plugins
+        .get(phoenix_letta::LettaPlugin::ID)
+        .is_none_or(|activation| activation.enabled);
+    if config.letta.enabled && letta_plugin_enabled && !letta_plugin_supplied {
+        let service = phoenix_letta::service_from_config(config)
+            .await?
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    "the stateful-agent plugin was enabled but its service was absent",
+                )
+            })?;
+        let plugin = Arc::new(phoenix_letta::LettaPlugin::new(service));
+        let id = phoenix_plugins::PhoenixPlugin::manifest(plugin.as_ref()).id;
+        let activation = plugin_config.entry(id).or_default();
+        activation.grants.insert("services.register".into());
+        linked_plugins.register(plugin)?;
+    }
     let mut plugin_host = phoenix_plugins::PluginHost::new();
     // Declarative packages from the registry mount next to the linked plugins. A package that
     // is disabled, or whose permissions were not granted, is never mounted.
     for (id, manifest, activation) in load_registry_packages() {
-        if linked_plugins
-            .iter()
-            .any(|plugin| plugin.manifest().id == id)
-        {
+        if linked_plugins.contains(&id) {
             // A linked plugin and a registry package may not claim the same id.
             tracing::warn!(plugin = %id, "a linked plugin shadows the registry package");
             continue;
         }
         plugin_config.insert(id.clone(), activation);
-        linked_plugins.push(std::sync::Arc::new(
+        linked_plugins.register(std::sync::Arc::new(
             phoenix_plugins::DeclarativePlugin::new(manifest),
-        ));
+        ))?;
     }
     // Host-constructed plugins (e.g. phoenix.durable) join last: their
     // settings were resolved by the caller with the full config in hand.
     for plugin in extra_plugins {
         let id = plugin.manifest().id;
-        if plugin_config.contains_key(&id) {
-            linked_plugins.push(plugin);
+        if memory_explicitly_disabled && id.starts_with("phoenix.memory.") {
+            // Server composition can supply built-in memory adapters before plugin policy is
+            // evaluated. Do not register the core or its dependents when the operator disabled
+            // the root capability; doing so would make enabled children fail their dependency
+            // checks during host activation.
+            tracing::info!(plugin = %id, "memory plugin omitted because the core memory plugin is disabled");
+            continue;
+        }
+        if id == phoenix_cognition::CognitionPlugin::ID
+            || id == phoenix_swarm::SwarmPlugin::ID
+            || id == phoenix_subagents::SurrealSubagentStorePlugin::ID
+        {
+            // These feature plugins default on when composed, while an explicit operator
+            // disable remains authoritative. Grant only service registration.
+            let activation = plugin_config.entry(id).or_default();
+            activation.grants.insert("services.register".into());
+            linked_plugins.register(plugin)?;
+        } else if id == phoenix_memory::MemoryPlugin::ID
+            || id == "phoenix.bots.directory"
+            || id == "phoenix.bots.mode_registry"
+            || id == "phoenix.subagents.provider_registry"
+            || id == "phoenix.subagents.extension_registry"
+        {
+            let activation = plugin_config.entry(id).or_default();
+            // These selected runtime services back existing agent functionality. Activate them
+            // by default and grant only host-service registration, not tool execution or data access.
+            // An explicit operator disable is authoritative.
+            activation.grants.insert("services.register".into());
+            linked_plugins.register(plugin)?;
+        } else if id.starts_with("phoenix.memory.") {
+            // Memory specialists are independent plugins over the core memory service.
+            // Respect an explicit disable; otherwise PluginActivation defaults enabled.
+            let activation = plugin_config.entry(id).or_default();
+            activation.grants.insert("services.register".into());
+            linked_plugins.register(plugin)?;
+        } else if id.starts_with("phoenix.bots.modes.") {
+            // Built-in and host-supplied modes are opt-in at the bot profile level. Mount the
+            // contribution by default, but honor an explicit plugin disable in operator config.
+            plugin_config.entry(id).or_default();
+            linked_plugins.register(plugin)?;
+        } else if id == "phoenix.experts.panel" {
+            let activation = plugin_config.entry(id).or_default();
+            activation.grants.insert("services.register".into());
+            linked_plugins.register(plugin)?;
+        } else if id
+            .split('.')
+            .nth(2)
+            .is_some_and(|kind| {
+                matches!(
+                    kind,
+                    "preset" | "role" | "strategy" | "planner" | "executor" | "verifier" | "recovery" | "collector"
+                )
+            })
+        {
+            // Subagent capability contributions are mounted through the shared catalog. They
+            // receive that one named service and no additional execution or data permission.
+            let activation = plugin_config.entry(id).or_default();
+            activation
+                .accessible_services
+                .insert("phoenix.subagents.extension_registry".into());
+            linked_plugins.register(plugin)?;
+        } else if plugin_config.contains_key(&id) {
+            linked_plugins.register(plugin)?;
         } else {
             tracing::warn!(plugin = %id, "durable-style plugin has no config entry; skipping");
         }
     }
-    plugin_host.mount(linked_plugins, &plugin_config).await?;
+    linked_plugins
+        .mount_with_config(&mut plugin_host, &plugin_config)
+        .await?;
+    // Resolve memory back from its active plugin registration so tool composition consumes the
+    // same hosted service instance and cannot drift into an unregistered parallel service.
+    tool_policy.memory = if memory_explicitly_disabled {
+        None
+    } else {
+        Some(plugin_host.service::<phoenix_memory::MemoryService>(
+            phoenix_memory::MemoryPlugin::SERVICE,
+        )?)
+    };
+    tool_policy.scheduler = Some(plugin_host.service::<phoenix_scheduler::Scheduler>(
+        "phoenix.scheduler.service",
+    )?);
+    let bot_modes = plugin_host.service::<phoenix_agent::BotBehaviorModeRegistry>(
+        "phoenix.bots.mode_registry",
+    )?;
+    let delegation_registry = plugin_host.service::<phoenix_agent::delegation::DelegationRegistry>(
+        "phoenix.subagents.provider_registry",
+    )?;
+    let subagent_extensions = plugin_host.service::<phoenix_agent::SubagentExtensionRegistry>(
+        "phoenix.subagents.extension_registry",
+    )?;
+    macro_rules! inject_memory_plugin_service {
+        ($service_type:ty, $plugin_id:literal, $service_name:literal) => {
+            match plugin_host.service::<$service_type>($service_name) {
+                Ok(service) => tools = tools.with_runtime_service(service)?,
+                Err(error) => {
+                    let declared = plugin_host
+                        .statuses()
+                        .iter()
+                        .any(|status| status.id == $plugin_id);
+                    if declared {
+                        tools = tools.with_unavailable_plugin($plugin_id, error.to_string())?;
+                        tracing::warn!(
+                            plugin = $plugin_id,
+                            %error,
+                            "memory service plugin is unavailable; dependent capabilities will report this explicitly"
+                        );
+                    } else {
+                        tracing::warn!(
+                            plugin = $plugin_id,
+                            %error,
+                            "memory service plugin was not part of this composition; compatibility constructors remain available"
+                        );
+                    }
+                }
+            }
+        };
+    }
     let mut tools = phoenix_tools::ToolRegistry::plugin_host(&tool_policy)?;
+    if let Some(reason) = memory_explicitly_disabled.then(|| format!("`{}` is disabled by operator configuration", phoenix_memory::MemoryPlugin::ID)) {
+        tools = tools.with_unavailable_plugin(phoenix_memory::MemoryPlugin::ID, reason)?;
+    } else {
+        inject_memory_plugin_service!(
+            phoenix_memory::HybridRetriever,
+            "phoenix.memory.retrieval",
+            "phoenix.memory.retrieval.service"
+        );
+        inject_memory_plugin_service!(
+            phoenix_memory::ContextAssembler,
+            "phoenix.memory.context",
+            "phoenix.memory.context.assembler"
+        );
+        inject_memory_plugin_service!(
+            phoenix_memory::ConsolidationService,
+            "phoenix.memory.consolidation",
+            "phoenix.memory.consolidation.engine"
+        );
+        inject_memory_plugin_service!(
+            phoenix_memory::PreferenceService,
+            "phoenix.memory.preferences",
+            "phoenix.memory.preferences.service"
+        );
+    }
+    inject_memory_plugin_service!(
+        phoenix_memory::EpistemicService,
+        "phoenix.memory.epistemic",
+        "phoenix.memory.epistemic"
+    );
+    inject_memory_plugin_service!(
+        phoenix_memory::ConsensusService,
+        "phoenix.memory.consensus",
+        "phoenix.memory.consensus"
+    );
+    inject_memory_plugin_service!(
+        phoenix_memory::ConsequenceSimulator,
+        "phoenix.memory.consequence",
+        "phoenix.memory.consequence"
+    );
+    inject_memory_plugin_service!(
+        phoenix_memory::ClaimGrounder,
+        "phoenix.memory.grounding",
+        "phoenix.memory.grounding"
+    );
+    inject_memory_plugin_service!(
+        phoenix_memory::Sentinel,
+        "phoenix.memory.repair",
+        "phoenix.memory.repair"
+    );
+    inject_memory_plugin_service!(
+        phoenix_memory::SummaryService,
+        "phoenix.memory.summarization",
+        "phoenix.memory.summarization"
+    );
+    inject_memory_plugin_service!(
+        phoenix_memory::MemoryHealthService,
+        "phoenix.memory.health",
+        "phoenix.memory.health"
+    );
+    inject_memory_plugin_service!(
+        phoenix_memory::MemoryBackupService,
+        "phoenix.memory.backup",
+        "phoenix.memory.backup"
+    );
+    inject_memory_plugin_service!(
+        phoenix_memory::MemoryBenchmarkService,
+        "phoenix.memory.benchmark",
+        "phoenix.memory.benchmark"
+    );
+    inject_memory_plugin_service!(
+        phoenix_memory::MemoryDecayService,
+        "phoenix.memory.decay",
+        "phoenix.memory.decay"
+    );
+    tools = tools.with_runtime_service(bot_modes)?;
+    tools = tools.with_runtime_service(delegation_registry)?;
+    tools = tools.with_runtime_service(subagent_extensions)?;
+    tools = tools.with_runtime_service(
+        plugin_host.service::<phoenix_agent::AgentMiddlewareRegistry>(
+            phoenix_agent::AgentMiddlewareRegistry::SERVICE,
+        )?,
+    )?;
+    if config.letta.enabled && letta_plugin_enabled {
+        let service = plugin_host.service::<phoenix_letta::LettaService>(
+            phoenix_letta::LettaPlugin::SERVICE,
+        )?;
+        tools = tools.with_runtime_service(service)?;
+    }
+    match plugin_host.service::<phoenix_agent::experts::ExpertPanelService>("phoenix.experts.panel") {
+        Ok(service) => tools = tools.with_runtime_service(service)?,
+        Err(error) => {
+            tools = tools.with_unavailable_plugin("phoenix.experts.panel", error.to_string())?;
+            tracing::warn!(%error, "expert catalog plugin unavailable; expert routes will report this explicitly");
+        }
+    }
     // The image generation and deep research tools need the model router to reach a provider.
     if tool_policy.image_generation_enabled || tool_policy.deep_research_enabled {
         let usage_sink = std::sync::Arc::new(crate::usage::StoreUsageSink::new(store.clone()));
@@ -658,45 +1180,132 @@ pub async fn build_tooling_with(
     for tool in plugin_host.tools() {
         tools.register_plugin_tool(tool)?;
     }
-    // Agent-to-agent messaging is part of the built-in workforce surface; it is policy-gated like
-    // every other tool and hidden when mutated by the deny list.
-    tools.register_plugin_tool(Arc::new(phoenix_tools::WorkforceMessagingTool::new(
-        store.clone(),
-    )))?;
-    // The agent-owned skill library is a linked extension: it owns its own directories and is
-    // therefore not delegated through the filesystem plugin.
-    tools.register_plugin_tool(Arc::new(phoenix_tools::SkillManageTool::new(
-        &config.security.workspace_roots,
-    )))?;
-    tools.register_plugin_tool(Arc::new(phoenix_tools::WorkforceInboxTool::reader(
-        store.clone(),
-    )))?;
-    tools.register_plugin_tool(Arc::new(phoenix_tools::WorkforceInboxTool::acknowledger(
-        store.clone(),
-    )))?;
-    // The board is agent-callable: a worker marks its card done, asks for a review, blocks
-    // for input and comments on the thread. A card is a task row, so the board adds the
-    // coordination surface and nothing else.
-    for kanban in phoenix_tools::kanban::KanbanTool::all(store.clone()) {
-        tools.register_plugin_tool(Arc::new(kanban))?;
-    }
-    // The agent's own view of the scheduler: it may manage automations, never anything wider.
-    tools.register_plugin_tool(Arc::new(
-        phoenix_tools::automations::AutomationManageTool::new(store.clone()),
-    ))?;
     // MCP servers are optional: a server that cannot start is reported, never fatal.
     let mcp_warnings = tools.register_mcp_tools().await;
     for warning in mcp_warnings {
         eprintln!("warning: {warning}");
     }
-    let statuses = plugin_host.statuses().to_vec();
+    let mut statuses = plugin_host.statuses().to_vec();
+    statuses.extend(external_plugin_statuses);
+    validate_plugin_identities(&statuses).map_err(|error| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, error)
+    })?;
     Ok((tools, plugin_host, statuses))
+}
+
+fn validate_plugin_identities(statuses: &[phoenix_plugins::PluginStatus]) -> Result<(), String> {
+    let mut plugin_ids = std::collections::BTreeSet::new();
+    if let Some(duplicate) = statuses
+        .iter()
+        .find(|status| !plugin_ids.insert(status.id.as_str()))
+    {
+        return Err(format!(
+            "plugin id `{}` is registered by more than one runtime",
+            duplicate.id
+        ));
+    }
+    Ok(())
+}
+
+fn add_builtin_tool_plugin(
+    plugins: &mut phoenix_plugins::PluginSet,
+    config: &mut std::collections::BTreeMap<String, phoenix_plugins::PluginActivation>,
+    plugin: phoenix_tools::ToolBundlePlugin,
+) -> Result<(), phoenix_plugins::PluginError> {
+    let manifest = phoenix_plugins::PhoenixPlugin::manifest(&plugin);
+    let activation = config.entry(manifest.id.clone()).or_default();
+    // An absent config entry defaults to enabled, preserving the pre-plugin tool surface;
+    // respect an operator's explicit disable just like every optional host plugin.
+    activation.grants.insert("tools.register".into());
+    plugins.register(Arc::new(plugin))
+}
+
+fn add_builtin_service_plugin<T>(
+    plugins: &mut phoenix_plugins::PluginSet,
+    config: &mut std::collections::BTreeMap<String, phoenix_plugins::PluginActivation>,
+    plugin: phoenix_plugins::SharedServicePlugin<T>,
+) -> Result<(), phoenix_plugins::PluginError>
+where
+    T: Send + Sync + 'static,
+{
+    let manifest = phoenix_plugins::PhoenixPlugin::manifest(&plugin);
+    let activation = config.entry(manifest.id.clone()).or_default();
+    // Preserve this host-owned service's availability and grant only the narrow registration
+    // permission requested by the adapter. No tool or data access permission is implied.
+    activation.enabled = true;
+    activation.grants.insert("services.register".into());
+    plugins.register(Arc::new(plugin))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use phoenix_execpolicy::{Decision, NetworkRuleProtocol};
+
+    #[test]
+    fn linked_and_process_plugin_identities_must_be_globally_unique() {
+        let status = |id: &str| phoenix_plugins::PluginStatus {
+            id: id.into(),
+            version: "1.0.0".into(),
+            category: None,
+            dependencies: Vec::new(),
+            capabilities: Vec::new(),
+            requested_permissions: Vec::new(),
+            granted_permissions: Vec::new(),
+            state: phoenix_plugins::PluginState::Active,
+            failure_reason: None,
+        };
+
+        assert!(validate_plugin_identities(&[status("phoenix.tools.a")]).is_ok());
+        let error = validate_plugin_identities(&[
+            status("phoenix.tools.shared"),
+            status("phoenix.tools.shared"),
+        ])
+        .unwrap_err();
+        assert!(error.contains("registered by more than one runtime"));
+    }
+
+    #[test]
+    fn built_in_tool_bundles_default_on_but_respect_explicit_disable() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = phoenix_storage::Store::new(&directory.path().join("plugins.db")).unwrap();
+        let plugin = phoenix_tools::ToolBundlePlugin::new(
+            phoenix_tools::WorkforceMessagingTool::ID,
+            "workforce",
+            "messaging",
+            vec![Arc::new(phoenix_tools::WorkforceMessagingTool::new(
+                store.clone(),
+            ))],
+        )
+        .unwrap();
+        let id = phoenix_plugins::PhoenixPlugin::manifest(&plugin).id;
+        let mut plugins = phoenix_plugins::PluginSet::new();
+        let mut configuration = std::collections::BTreeMap::new();
+        let mut disabled = phoenix_plugins::PluginActivation::default();
+        disabled.enabled = false;
+        configuration.insert(id.clone(), disabled);
+
+        add_builtin_tool_plugin(&mut plugins, &mut configuration, plugin).unwrap();
+        assert!(!configuration[&id].enabled);
+
+        let mut default_plugins = phoenix_plugins::PluginSet::new();
+        let mut default_configuration = std::collections::BTreeMap::new();
+        let default_plugin = phoenix_tools::ToolBundlePlugin::new(
+            phoenix_tools::WorkforceMessagingTool::ID,
+            "workforce",
+            "messaging",
+            vec![Arc::new(phoenix_tools::WorkforceMessagingTool::new(store))],
+        )
+        .unwrap();
+        let default_id = phoenix_plugins::PhoenixPlugin::manifest(&default_plugin).id;
+        add_builtin_tool_plugin(
+            &mut default_plugins,
+            &mut default_configuration,
+            default_plugin,
+        )
+        .unwrap();
+        assert!(default_configuration[&default_id].enabled);
+    }
 
     #[test]
     fn a_network_rule_allowance_reaches_the_proxy_allowlist() {

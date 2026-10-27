@@ -1,0 +1,310 @@
+//! Plugin contributions for bot behavior modes.
+//!
+//! A behavior mode contributes bounded focus instructions selected by a bot profile's
+//! `metadata.behavior_mode` or ordered `metadata.behavior_modes` fields. A host may configure
+//! the plugin's default instruction through validated plugin settings. Neither path changes
+//! tools, permissions, model routing, budgets, approvals, or lifecycle state. Session permission
+//! modes remain owned by `phoenix-trust`.
+
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, RwLock},
+};
+
+use async_trait::async_trait;
+use phoenix_plugins::{PhoenixPlugin, PluginContext, PluginManifest};
+
+const MAX_MODE_ID_BYTES: usize = 64;
+const MAX_MODE_INSTRUCTION_BYTES: usize = 4096;
+
+pub trait BotBehaviorMode: Send + Sync {
+    fn id(&self) -> &str;
+    fn instruction(&self) -> &str;
+}
+
+/// A bounded, descriptive mode suitable for small built-in focus modes or operator extensions.
+pub struct StaticBotBehaviorMode {
+    id: String,
+    instruction: String,
+}
+
+impl StaticBotBehaviorMode {
+    pub fn new(id: impl Into<String>, instruction: impl Into<String>) -> Result<Self, String> {
+        let id = id.into();
+        let instruction = instruction.into();
+        validate_mode(&id, &instruction)?;
+        Ok(Self { id, instruction })
+    }
+}
+
+impl BotBehaviorMode for StaticBotBehaviorMode {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn instruction(&self) -> &str {
+        &self.instruction
+    }
+}
+
+#[derive(Default)]
+pub struct BotBehaviorModeRegistry {
+    modes: RwLock<BTreeMap<String, Arc<dyn BotBehaviorMode>>>,
+}
+
+impl BotBehaviorModeRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(&self, mode: Arc<dyn BotBehaviorMode>) -> Result<(), String> {
+        validate_mode(mode.id(), mode.instruction())?;
+        let mut modes = self
+            .modes
+            .write()
+            .map_err(|_| "bot behavior mode registry lock is poisoned".to_string())?;
+        if modes.contains_key(mode.id()) {
+            return Err(format!("bot behavior mode `{}` is already registered", mode.id()));
+        }
+        modes.insert(mode.id().to_owned(), mode);
+        Ok(())
+    }
+
+    pub fn unregister(&self, id: &str, expected: &Arc<dyn BotBehaviorMode>) -> bool {
+        let Ok(mut modes) = self.modes.write() else {
+            return false;
+        };
+        let owned = modes
+            .get(id)
+            .is_some_and(|current| Arc::ptr_eq(current, expected));
+        if owned {
+            modes.remove(id);
+        }
+        owned
+    }
+
+    pub fn instruction(&self, id: &str) -> Option<String> {
+        self.modes
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(id)
+            .map(|mode| mode.instruction().to_owned())
+    }
+
+    pub fn ids(&self) -> Vec<String> {
+        self.modes
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .keys()
+            .cloned()
+            .collect()
+    }
+}
+
+pub struct BotBehaviorModePlugin {
+    default_mode: Arc<dyn BotBehaviorMode>,
+    registry: Arc<BotBehaviorModeRegistry>,
+    active_mode: Mutex<Option<Arc<dyn BotBehaviorMode>>>,
+    manifest: PluginManifest,
+}
+
+impl BotBehaviorModePlugin {
+    pub fn new(
+        mode: Arc<dyn BotBehaviorMode>,
+        registry: Arc<BotBehaviorModeRegistry>,
+    ) -> Result<Self, String> {
+        validate_mode(mode.id(), mode.instruction())?;
+        let mut manifest = PluginManifest::new(
+            format!("phoenix.bots.modes.{}", mode.id()),
+            env!("CARGO_PKG_VERSION"),
+        );
+        manifest.category = Some(phoenix_plugins::PluginCategory::new("bots", "mode"));
+        manifest
+            .dependencies
+            .push("phoenix.bots.mode_registry".into());
+        manifest
+            .capabilities
+            .push(format!("bot.behavior_mode.{}", mode.id()));
+        Ok(Self {
+            default_mode: mode,
+            registry,
+            active_mode: Mutex::new(None),
+            manifest,
+        })
+    }
+}
+
+#[async_trait]
+impl PhoenixPlugin for BotBehaviorModePlugin {
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
+    }
+
+    fn validate_settings(&self, settings: &serde_json::Value) -> Result<(), String> {
+        let settings = parse_mode_settings(settings)?;
+        if let Some(instruction) = settings.instruction {
+            validate_mode(self.default_mode.id(), &instruction)?;
+        }
+        Ok(())
+    }
+
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        let settings = parse_mode_settings(context.settings())?;
+        let mode: Arc<dyn BotBehaviorMode> = match settings.instruction {
+            Some(instruction) => Arc::new(StaticBotBehaviorMode::new(
+                self.default_mode.id(),
+                instruction,
+            )?),
+            None => self.default_mode.clone(),
+        };
+        self.registry.register(mode.clone())?;
+        let mut active = match self.active_mode.lock() {
+            Ok(active) => active,
+            Err(_) => {
+                self.registry.unregister(mode.id(), &mode);
+                return Err("bot behavior mode lifecycle lock is poisoned".into());
+            }
+        };
+        if active.is_some() {
+            self.registry.unregister(mode.id(), &mode);
+            return Err(format!("bot behavior mode plugin `{}` is already active", mode.id()));
+        }
+        *active = Some(mode);
+        Ok(())
+    }
+
+    async fn deactivate(&self) -> Result<(), String> {
+        let mode = self
+            .active_mode
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        if let Some(mode) = mode {
+            self.registry.unregister(mode.id(), &mode);
+        }
+        Ok(())
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BotBehaviorModeSettings {
+    #[serde(default)]
+    instruction: Option<String>,
+}
+
+fn parse_mode_settings(settings: &serde_json::Value) -> Result<BotBehaviorModeSettings, String> {
+    let settings = if settings.is_null() {
+        serde_json::Value::Object(Default::default())
+    } else {
+        settings.clone()
+    };
+    serde_json::from_value(settings)
+        .map_err(|error| format!("invalid bot behavior mode settings: {error}"))
+}
+
+fn validate_mode(id: &str, instruction: &str) -> Result<(), String> {
+    if id.is_empty()
+        || id.len() > MAX_MODE_ID_BYTES
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+        || !id.as_bytes()[0].is_ascii_lowercase()
+    {
+        return Err("bot behavior mode ID must be 1..=64 lowercase snake_case ASCII characters".into());
+    }
+    if instruction.trim().is_empty() || instruction.len() > MAX_MODE_INSTRUCTION_BYTES {
+        return Err(format!(
+            "bot behavior mode instruction must be 1..={MAX_MODE_INSTRUCTION_BYTES} bytes"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn behavior_mode_plugin_registers_and_unregisters_without_policy_grants() {
+        let registry = Arc::new(BotBehaviorModeRegistry::new());
+        let mode = Arc::new(
+            StaticBotBehaviorMode::new("planning", "Write a checkable plan first.").unwrap(),
+        );
+        let plugin = BotBehaviorModePlugin::new(mode, registry.clone()).unwrap();
+        let manifest = plugin.manifest();
+        let plugin_id = manifest.id.clone();
+        assert!(manifest.requested_permissions.is_empty());
+        let mut set = phoenix_plugins::PluginSet::new();
+        let registry_plugin = phoenix_plugins::SharedServicePlugin::new(
+            "phoenix.bots.mode_registry",
+            "1.0.0",
+            "bots",
+            "mode_registry",
+            "phoenix.bots.mode_registry",
+            registry.clone(),
+        )
+        .unwrap();
+        set.register(Arc::new(registry_plugin)).unwrap();
+        set.register(Arc::new(plugin)).unwrap();
+        let mut registry_activation = phoenix_plugins::PluginActivation::default();
+        registry_activation
+            .grants
+            .insert("services.register".into());
+        set.configure("phoenix.bots.mode_registry", registry_activation)
+            .unwrap();
+        let mut mode_activation = phoenix_plugins::PluginActivation::default();
+        mode_activation.settings = serde_json::json!({
+            "instruction": "Use the operator-configured planning focus."
+        });
+        set.configure(&plugin_id, mode_activation).unwrap();
+
+        let mut host = phoenix_plugins::PluginHost::new();
+        set.mount(&mut host).await.unwrap();
+        assert_eq!(
+            registry.instruction("planning").as_deref(),
+            Some("Use the operator-configured planning focus.")
+        );
+        assert!(host.statuses()[0].granted_permissions.is_empty());
+        host.shutdown().await.unwrap();
+        assert!(registry.instruction("planning").is_none());
+    }
+
+    #[test]
+    fn mode_registry_rejects_duplicate_and_invalid_contributions() {
+        let registry = BotBehaviorModeRegistry::new();
+        let first = Arc::new(StaticBotBehaviorMode::new("review", "Review evidence.").unwrap());
+        registry.register(first.clone()).unwrap();
+        assert!(registry
+            .register(Arc::new(
+                StaticBotBehaviorMode::new("review", "Different behavior.").unwrap()
+            ))
+            .is_err());
+        assert!(StaticBotBehaviorMode::new("Invalid Mode", "Instruction").is_err());
+        assert!(StaticBotBehaviorMode::new("empty", " ").is_err());
+    }
+
+    #[test]
+    fn mode_plugin_settings_are_bounded_and_reject_unknown_fields() {
+        let registry = Arc::new(BotBehaviorModeRegistry::new());
+        let mode = Arc::new(StaticBotBehaviorMode::new("review", "Review evidence.").unwrap());
+        let plugin = BotBehaviorModePlugin::new(mode, registry).unwrap();
+
+        assert!(plugin
+            .validate_settings(&serde_json::json!({
+                "instruction": "A valid replacement focus."
+            }))
+            .is_ok());
+        assert!(plugin
+            .validate_settings(&serde_json::json!({
+                "instruction": " ".repeat(MAX_MODE_INSTRUCTION_BYTES + 1)
+            }))
+            .is_err());
+        assert!(plugin
+            .validate_settings(&serde_json::json!({
+                "instruction": "Review evidence.",
+                "permissions": ["tools.register"]
+            }))
+            .is_err());
+    }
+}

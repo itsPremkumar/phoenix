@@ -22,13 +22,12 @@
 //!    in the result set rather than in the outer `Result`, so every query is
 //!    checked before its value is read.
 //!
-//! # Why the layer owns its engine
+//! # Shared primary connection
 //!
-//! The core storage crate is being ported from SQLite to SurrealDB one repository
-//! at a time, and that port is somebody else's work. A layer that added itself to
-//! that crate would be editing a file that is being edited right now. The two
-//! share a database, not a code path, and SurrealDB does not need them to be in
-//! one place.
+//! Standalone compatibility commands can still open this adapter from configuration. The
+//! server instead wraps the already-open Phoenix SurrealDB handle, so local SurrealKV is opened
+//! once and remote connections share the same authenticated session. Letta's tables remain
+//! domain-owned and namespaced; the adapter does not open an adjacent database.
 
 use std::sync::Arc;
 
@@ -51,6 +50,13 @@ pub struct SurrealEngine {
 }
 
 impl SurrealEngine {
+    /// Wrap the already-selected SurrealDB connection owned by Phoenix's primary storage
+    /// engine. The handle retains the namespace/database selected by its owner; this adapter
+    /// applies only Letta's idempotent, namespaced schema and never opens another datastore.
+    pub fn from_shared_db(db: Db) -> Self {
+        Self { db: Arc::new(db) }
+    }
+
     /// Open the datastore described by `config` and bring the schema up to date.
     ///
     /// The schema is applied on every open. Every statement in it is idempotent,

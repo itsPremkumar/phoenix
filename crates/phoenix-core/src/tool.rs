@@ -31,7 +31,7 @@ pub enum RiskLevel {
     Destructive,
     /// Network egress or third-party side effects.
     External,
-    /// Administrative control of the runtime itself.
+    /// Administrative control of the runtime or unsandboxed process-level host access.
     Privileged,
 }
 

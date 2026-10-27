@@ -318,3 +318,11 @@ impl SummaryService {
         Ok(summary)
     }
 }
+
+impl crate::MemoryServiceBinding for SummaryService {
+    fn bind_memory(&self, service: MemoryService) -> Self {
+        let mut bound = self.clone();
+        bound.service = service;
+        bound
+    }
+}

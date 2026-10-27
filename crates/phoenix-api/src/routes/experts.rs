@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use phoenix_agent::experts::{default_panel, Expert, ExpertPanel};
+use phoenix_agent::experts::{default_panel, Expert};
 use phoenix_agent::presets::PRESETS;
 use phoenix_tools::agent_eye::{self, AgentEyeConfig};
 use phoenix_tools::ast_grep;
@@ -22,6 +22,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/experts/route", post(route_task))
         .route("/api/experts/{id}", axum::routing::delete(remove_expert))
         .route("/api/presets", get(list_presets))
+        .route("/api/subagents/extensions", get(list_subagent_extensions))
         .route("/api/live-sources", get(list_sources))
         .route("/api/live-sources/plan", post(plan_sources))
         .route("/api/ast-grep/search", post(search_ast))
@@ -76,14 +77,49 @@ pub struct SearchRequest {
     pub replacement: Option<String>,
 }
 
-/// The panel the operator manages.
-fn panel() -> ExpertPanel {
-    default_panel()
+/// Resolve the lifecycle-managed panel. Routers assembled without the standard host retain the
+/// historic default catalog for embedding and compatibility tests.
+async fn panel_service(
+    state: &AppState,
+) -> Result<std::sync::Arc<phoenix_agent::experts::ExpertPanelService>, Response> {
+    if let Some(status) = state
+        .plugin_statuses
+        .iter()
+        .find(|status| status.id == "phoenix.experts.panel")
+    {
+        if status.state != phoenix_plugins::PluginState::Active {
+            return Err(crate::api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the experts panel plugin is not active",
+            ));
+        }
+        return state.tools.runtime_service().ok_or_else(|| {
+            crate::api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the experts panel plugin did not publish its service",
+            )
+        });
+    }
+    let service = std::sync::Arc::new(phoenix_agent::experts::ExpertPanelService::new(
+        std::sync::Arc::new(state.store.clone()),
+    ));
+    service
+        .initialize(default_panel())
+        .await
+        .map_err(|error| crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()))?;
+    Ok(service)
 }
 
 /// The experts of the panel.
-async fn list_experts(State(_state): State<AppState>, Query(query): Query<PanelQuery>) -> Response {
-    let panel = panel();
+async fn list_experts(State(state): State<AppState>, Query(query): Query<PanelQuery>) -> Response {
+    let panel_service = match panel_service(&state).await {
+        Ok(service) => service,
+        Err(response) => return response,
+    };
+    let panel = match panel_service.snapshot().await {
+        Ok(panel) => panel,
+        Err(error) => return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    };
     let data = json!({
         "experts": panel.experts,
         "routing": match &query.task {
@@ -99,57 +135,133 @@ async fn list_experts(State(_state): State<AppState>, Query(query): Query<PanelQ
 }
 
 /// Add an expert to the panel.
-async fn add_expert(State(_state): State<AppState>, Json(body): Json<ExpertRequest>) -> Response {
-    let mut panel = panel();
-    match panel.add(body.expert) {
-        Ok(()) => Json(json!({"data": {"experts": panel.experts}})).into_response(),
-        Err(reason) => crate::api_error(StatusCode::BAD_REQUEST, reason),
+async fn add_expert(State(state): State<AppState>, Json(body): Json<ExpertRequest>) -> Response {
+    let service = match panel_service(&state).await {
+        Ok(service) => service,
+        Err(response) => return response,
+    };
+    match service.add(body.expert).await {
+        Ok(panel) => Json(json!({"data": {"experts": panel.experts}})).into_response(),
+        Err(phoenix_core::PhoenixError::Invalid(reason)) => {
+            crate::api_error(StatusCode::BAD_REQUEST, &reason)
+        }
+        Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     }
 }
 
 /// Take an expert off the panel.
 async fn remove_expert(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Response {
-    let mut panel = panel();
-    if panel.remove(&id) {
-        Json(json!({"data": {"removed": id, "experts": panel.experts}})).into_response()
-    } else {
-        crate::api_error(StatusCode::NOT_FOUND, "no expert with that identifier")
+    let service = match panel_service(&state).await {
+        Ok(service) => service,
+        Err(response) => return response,
+    };
+    match service.remove(&id).await {
+        Ok(Some(panel)) => Json(json!({"data": {"removed": id, "experts": panel.experts}})).into_response(),
+        Ok(None) => crate::api_error(StatusCode::NOT_FOUND, "no expert with that identifier"),
+        Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     }
 }
 
 /// Route a task to the experts that match it.
-async fn route_task(State(_state): State<AppState>, Json(body): Json<RouteRequest>) -> Response {
-    let panel = panel();
+async fn route_task(State(state): State<AppState>, Json(body): Json<RouteRequest>) -> Response {
+    let service = match panel_service(&state).await {
+        Ok(service) => service,
+        Err(response) => return response,
+    };
+    let routing = match service.route(&body.task).await {
+        Ok(routing) => routing,
+        Err(error) => return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    };
     Json(json!({
         "data": {
             "task": body.task,
-            "routing": panel.route(&body.task),
+            "routing": routing,
         }
     }))
     .into_response()
 }
 
 /// The subagent presets.
-async fn list_presets(State(_state): State<AppState>) -> Response {
-    let presets: Vec<serde_json::Value> = PRESETS
-        .iter()
+async fn list_presets(State(state): State<AppState>) -> Response {
+    let mut presets: Vec<serde_json::Value> = state
+        .agent
+        .subagent_extensions()
+        .list(Some(phoenix_agent::SubagentExtensionKind::Preset))
+        .into_iter()
+        .filter_map(|extension| extension.preset)
         .map(|preset| {
+            let soul = expanded_preset_soul(&preset);
             json!({
                 "id": preset.id,
                 "name": preset.name,
                 "description": preset.description,
                 "role": preset.role,
-                "max_steps": preset.max_steps,
+                "soul": soul,
                 "guidelines": preset.guidelines,
-                "soul": preset.soul_text(),
-                "budget": preset.budget(),
+                "max_steps": preset.max_steps,
+                "budget": preset.budget,
             })
         })
         .collect();
+    // Compatibility for API states assembled directly in tests or embedding applications
+    // without any plugin inventory. A composed host's active catalog is authoritative, even
+    // when it intentionally contains no preset contributions.
+    if presets.is_empty() && state.plugin_statuses.is_empty() {
+        presets = PRESETS
+            .iter()
+            .map(|preset| {
+                json!({
+                    "id": preset.id,
+                    "name": preset.name,
+                    "description": preset.description,
+                    "role": preset.role,
+                    "max_steps": preset.max_steps,
+                    "guidelines": preset.guidelines,
+                    "soul": preset.soul_text(),
+                    "budget": preset.budget(),
+                })
+            })
+            .collect();
+    }
     Json(json!({"data": presets})).into_response()
+}
+
+/// The active, non-secret subagent extension catalog used by this agent runtime.
+async fn list_subagent_extensions(State(state): State<AppState>) -> Response {
+    let data = state
+        .agent
+        .subagent_extensions()
+        .list(None)
+        .into_iter()
+        .map(|mut extension| {
+            if let Some(preset) = extension.preset.as_mut() {
+                preset.soul = expanded_preset_soul(preset);
+            }
+            extension
+        })
+        .collect::<Vec<_>>();
+    Json(json!({
+        "data": data
+    }))
+    .into_response()
+}
+
+/// Preserve the existing API representation while the internal plugin contract keeps prompt
+/// text and its guidance as separate fields.
+fn expanded_preset_soul(preset: &phoenix_agent::SubagentPresetDefinition) -> String {
+    let mut soul = preset.soul.clone();
+    if !preset.guidelines.is_empty() {
+        soul.push_str("\n\nRules:\n");
+        for guideline in &preset.guidelines {
+            soul.push_str("- ");
+            soul.push_str(guideline);
+            soul.push('\n');
+        }
+    }
+    soul
 }
 
 /// The catalogue of live sources.

@@ -16,7 +16,7 @@
 
 use anyhow::Result;
 use phoenix_config::Config;
-use phoenix_plugins::{PluginState, Registry};
+use phoenix_plugins::{PluginState, PluginStatus, Registry};
 
 use crate::cli::{PluginsArgs, PluginsSubcommand};
 
@@ -72,6 +72,9 @@ pub async fn run(args: PluginsArgs) -> Result<()> {
             );
             Ok(())
         }
+        PluginsSubcommand::Verify { id, root, catalog } => {
+            verify_external_plugin(&id, root.as_deref(), catalog.as_deref())
+        }
         PluginsSubcommand::Enable { id } => set_enabled(&id, true),
         PluginsSubcommand::Disable { id } => set_enabled(&id, false),
         PluginsSubcommand::Upgrade { id, path } => upgrade(&id, &path),
@@ -84,6 +87,29 @@ pub async fn run(args: PluginsArgs) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn verify_external_plugin(
+    id: &str,
+    root: Option<&std::path::Path>,
+    catalog_path: Option<&std::path::Path>,
+) -> Result<()> {
+    let default_root = phoenix_plugins::default_plugin_directory()
+        .unwrap_or_else(|| registry_root());
+    let root = root.unwrap_or(&default_root);
+    let default_catalog = phoenix_plugins::default_catalog_path(root);
+    let catalog_path = catalog_path.unwrap_or(&default_catalog);
+    let catalog = phoenix_plugins::load_catalog(catalog_path)
+        .map_err(|error| anyhow::anyhow!("cannot load plugin catalog: {error}"))?;
+    let verified = catalog
+        .verify_installed(root, id)
+        .map_err(|error| anyhow::anyhow!("plugin verification failed: {error}"))?;
+    println!(
+        "Verified external plugin {} (version {}) against SHA-256 {}.",
+        verified.manifest.id, verified.manifest.version, verified.actual_sha256
+    );
+    println!("Plugin directory: {}", verified.plugin_directory.display());
+    Ok(())
 }
 
 /// Upgrade an installed plugin package from a directory.
@@ -196,42 +222,64 @@ fn list_packages(registry: &Registry, query: Option<&str>, json: bool) -> Result
     Ok(())
 }
 
-/// Report the linked plugin catalog.
+/// Report the runtime plugin inventory.
 pub async fn list_linked(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let (store, _ephemeral) = crate::exec::open_store(&config, false)?;
     let (_tools, _host, statuses) = crate::setup::build_tooling(&config, store, false)
         .await
         .map_err(|error| anyhow::anyhow!("cannot assemble the plugin host: {error}"))?;
-    let entries: Vec<_> = statuses
-        .iter()
-        .map(|status| {
-            serde_json::json!({
-                "id": status.id,
-                "version": status.version,
-                "state": match status.state {
-                    PluginState::Active => "active",
-                    PluginState::Disabled => "disabled",
-                    PluginState::Failed => "failed",
-                    PluginState::Stopped => "stopped",
-                },
-                "capabilities": status.capabilities,
-                "grantedPermissions": status.granted_permissions,
-            })
-        })
-        .collect();
+    let mut entries: Vec<_> = statuses.iter().map(plugin_status_json).collect();
+    // Process-plugin descriptions are carried by their external manifests. Join them into
+    // the same inventory rows so mounted and failed plugins are not printed a second time.
+    let mut external_descriptions = std::collections::BTreeMap::new();
+    if let Some(directory) = phoenix_plugins::default_plugin_directory() {
+        let (manifests, issues) = phoenix_plugins::discover_report(&directory);
+        external_descriptions.extend(
+            manifests
+                .into_iter()
+                .map(|manifest| (manifest.id, manifest.description)),
+        );
+        for issue in issues {
+            let plugin = issue.plugin_id.as_deref().unwrap_or("unknown");
+            let path = issue
+                .path
+                .as_deref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| "unknown".into());
+            eprintln!("plugin error [{plugin}] at {path}: {}", issue.error);
+        }
+    }
+    for entry in &mut entries {
+        if let Some(id) = entry["id"].as_str() {
+            if let Some(description) = external_descriptions.get(id) {
+                entry["description"] = serde_json::Value::String(description.clone());
+            }
+        }
+    }
     if json {
         println!("{}", serde_json::to_string_pretty(&entries)?);
         return Ok(());
     }
     if entries.is_empty() {
-        println!("(no plugins are linked)");
-        return Ok(());
+        println!("(no plugins are mounted)");
+    } else {
+        println!(
+            "{:<40} {:<24} {:<10} {:<36} {}",
+            "ID", "CATEGORY", "STATE", "CAPABILITIES", "DETAILS"
+        );
     }
     for entry in &entries {
         println!(
-            "{:<40} {:<10} {}",
+            "{:<40} {:<24} {:<10} {:<36} {}",
             entry["id"].as_str().unwrap_or_default(),
+            entry["category"]["category"]
+                .as_str()
+                .map(|category| match entry["category"]["subcategory"].as_str() {
+                    Some(subcategory) => format!("{category}/{subcategory}"),
+                    None => category.to_owned(),
+                })
+                .unwrap_or_else(|| "uncategorized".to_owned()),
             entry["state"].as_str().unwrap_or_default(),
             entry["capabilities"]
                 .as_array()
@@ -243,25 +291,92 @@ pub async fn list_linked(json: bool) -> Result<()> {
                         .join(", ")
                 })
                 .unwrap_or_default()
+                .chars()
+                .take(36)
+                .collect::<String>(),
+            plugin_status_details(entry)
         );
     }
-    // The external plugins live in their own directory and run as their own processes.
-    if let Some(directory) = phoenix_plugins::default_plugin_directory() {
-        if directory.is_dir() {
-            let (manifests, errors) = phoenix_plugins::discover(&directory);
-            if !manifests.is_empty() {
-                println!("\nexternal plugins ({}):", directory.display());
-                for manifest in &manifests {
-                    println!(
-                        "{:<40} {:<10} {}",
-                        manifest.id, "process", manifest.description
-                    );
-                }
-            }
-            for error in &errors {
-                eprintln!("plugin error: {error}");
-            }
+    Ok(())
+}
+
+fn plugin_status_details(entry: &serde_json::Value) -> String {
+    let mut details = Vec::new();
+    if let Some(reason) = entry["failureReason"].as_str() {
+        details.push(format!("failure: {reason}"));
+    }
+    if let Some(description) = entry["description"].as_str() {
+        details.push(description.to_owned());
+    }
+    if let Some(dependencies) = entry["dependencies"].as_array() {
+        let dependencies = dependencies
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect::<Vec<_>>();
+        if !dependencies.is_empty() {
+            details.push(format!("depends on: {}", dependencies.join(", ")));
         }
     }
-    Ok(())
+    details.join("; ")
+}
+
+fn plugin_status_json(status: &PluginStatus) -> serde_json::Value {
+    serde_json::json!({
+        "id": status.id,
+        "version": status.version,
+        "category": status.category,
+        "dependencies": status.dependencies,
+        "state": match status.state {
+            PluginState::Active => "active",
+            PluginState::Disabled => "disabled",
+            PluginState::Failed => "failed",
+            PluginState::Stopped => "stopped",
+        },
+        "capabilities": status.capabilities,
+        "requestedPermissions": status.requested_permissions,
+        "grantedPermissions": status.granted_permissions,
+        "failureReason": status.failure_reason,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{plugin_status_details, plugin_status_json};
+    use phoenix_plugins::{PluginCategory, PluginState, PluginStatus};
+
+    #[test]
+    fn linked_plugin_inventory_keeps_category_and_lifecycle_metadata() {
+        let status = PluginStatus {
+            id: "memory.vector".into(),
+            version: "1.2.0".into(),
+            category: Some(PluginCategory::new("memory", "vector")),
+            dependencies: vec!["storage.surreal".into()],
+            capabilities: vec!["memory.search".into()],
+            requested_permissions: vec!["database.read".into()],
+            granted_permissions: vec!["database.read".into()],
+            state: PluginState::Active,
+            failure_reason: None,
+        };
+
+        let json = plugin_status_json(&status);
+        assert_eq!(json["category"]["category"], "memory");
+        assert_eq!(json["category"]["subcategory"], "vector");
+        assert_eq!(json["dependencies"][0], "storage.surreal");
+        assert_eq!(json["requestedPermissions"][0], "database.read");
+        assert_eq!(json["grantedPermissions"][0], "database.read");
+        assert!(json["failureReason"].is_null());
+    }
+
+    #[test]
+    fn text_inventory_includes_failure_description_and_dependencies() {
+        let entry = serde_json::json!({
+            "description": "An external plugin.",
+            "failureReason": "manifest could not be parsed",
+            "dependencies": ["phoenix.storage.surreal", "phoenix.memory.core"]
+        });
+        assert_eq!(
+            plugin_status_details(&entry),
+            "failure: manifest could not be parsed; An external plugin.; depends on: phoenix.storage.surreal, phoenix.memory.core"
+        );
+    }
 }

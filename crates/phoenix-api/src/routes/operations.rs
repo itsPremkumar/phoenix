@@ -376,6 +376,20 @@ async fn ops_integration_health(State(state): State<AppState>) -> Response {
             json!({
                 "plugin": status.id,
                 "state": format!("{:?}", status.state),
+                "category": status.category.as_ref().map(|category| {
+                    format!("{}.{}", category.category, category.subcategory)
+                }),
+                // Preserve the flattened field for existing operations clients while
+                // exposing the typed plugin taxonomy for filtering and typed consumers.
+                "category_detail": status.category.as_ref().map(|category| json!({
+                    "category": category.category,
+                    "subcategory": category.subcategory,
+                })),
+                "dependencies": status.dependencies,
+                "capabilities": status.capabilities,
+                "requested_permissions": status.requested_permissions,
+                "granted_permissions": status.granted_permissions,
+                "failure_reason": status.failure_reason,
             })
         })
         .collect::<Vec<_>>();

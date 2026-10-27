@@ -17,6 +17,8 @@
 //!   "id": "acme.status",
 //!   "version": "1.0.0",
 //!   "api_version": 1,
+//!   "category": "integration",
+//!   "subcategory": "status",
 //!   "description": "Report the status of the Acme deployment",
 //!   "capabilities": ["tool.acme_status"],
 //!   "requested_permissions": ["tools.register"],
@@ -40,7 +42,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::{PluginActivation, PLUGIN_API_VERSION};
+use crate::{PLUGIN_API_VERSION, PluginActivation, is_valid_plugin_id};
 
 /// The manifest file name inside a package directory.
 pub const MANIFEST_FILE: &str = "phoenix-plugin.json";
@@ -138,6 +140,13 @@ pub struct PackageManifest {
     /// The plugin API version the package was written against.
     #[serde(default = "default_api_version")]
     pub api_version: u32,
+    /// Optional inventory category shared with linked and external plugins.
+    /// Existing package manifests without taxonomy remain valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    /// Optional second-level inventory taxonomy; supplied with `category`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subcategory: Option<String>,
     /// A one-line description.
     #[serde(default)]
     pub description: String,
@@ -184,18 +193,7 @@ impl PackageManifest {
 
     /// Check the manifest against the host's rules.
     pub fn validate(&self) -> Result<(), RegistryError> {
-        let id_ok = !self.id.is_empty()
-            && self.id.len() <= 128
-            && self.id.split('.').all(|part| {
-                !part.is_empty()
-                    && part.bytes().all(|byte| {
-                        byte.is_ascii_lowercase()
-                            || byte.is_ascii_digit()
-                            || byte == b'-'
-                            || byte == b'_'
-                    })
-            });
-        if !id_ok {
+        if !is_valid_plugin_id(&self.id) {
             return Err(RegistryError::InvalidPackage(
                 self.id.clone(),
                 "the plugin id must be a lowercase, dot-separated name".into(),
@@ -215,6 +213,30 @@ impl PackageManifest {
                     self.api_version
                 ),
             ));
+        }
+        match (&self.category, &self.subcategory) {
+            (Some(category), Some(subcategory)) => {
+                for value in [category, subcategory] {
+                    if value.is_empty()
+                        || value.len() > 64
+                        || !value.bytes().all(|byte| {
+                            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
+                        })
+                    {
+                        return Err(RegistryError::InvalidPackage(
+                            self.id.clone(),
+                            "category and subcategory must use 1..=64 lowercase ASCII letters, digits, or underscores".into(),
+                        ));
+                    }
+                }
+            }
+            (None, None) => {}
+            _ => {
+                return Err(RegistryError::InvalidPackage(
+                    self.id.clone(),
+                    "category and subcategory must be supplied together".into(),
+                ));
+            }
         }
         let unique_dependencies: std::collections::BTreeSet<_> = self.dependencies.iter().collect();
         if unique_dependencies.len() != self.dependencies.len()
@@ -688,6 +710,8 @@ mod tests {
             id: id.into(),
             version: "1.0.0".into(),
             api_version: PLUGIN_API_VERSION,
+            category: None,
+            subcategory: None,
             description: "a test package".into(),
             dependencies: Vec::new(),
             capabilities: vec!["tool.test".into()],

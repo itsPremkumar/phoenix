@@ -33,6 +33,7 @@ pub mod epistemic;
 pub mod grounding;
 pub mod health;
 pub mod policy;
+pub mod plugin;
 pub mod preferences;
 pub mod retrieval;
 pub mod sentinel;
@@ -65,6 +66,10 @@ pub use policy::{
     Sensitivity,
 };
 pub use preferences::{MemoryPreference, PreferenceService};
+pub use plugin::{
+    MemoryBackupService, MemoryBenchmarkService, MemoryDecayAssessment, MemoryDecayService,
+    MemoryHealthService, MemoryPlugin, MemoryServiceBinding,
+};
 pub use retrieval::{
     embedder_for, match_expression, HashingEmbedder, HybridHit, HybridRetriever, NoReranker,
     NullEmbedder, Reranker, RetrievalOptions, TrustReranker,

@@ -1,0 +1,33 @@
+[package]
+name = "phoenix-subagents"
+description = "Shared subagent budgets, lifecycle, lineage and plugin extension contracts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-core.workspace = true
+phoenix-plugins.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+# Keep SurrealDB optional for the subagent repository adapter as that durable path is added.
+# Runtime ownership and engine creation remain with phoenix-storage-surrealdb.
+surrealdb = { version = "3.3.4", optional = true, default-features = false, features = [
+    "kv-surrealkv",
+    "kv-mem",
+    "protocol-ws",
+    "rustls",
+    "parse",
+] }
+
+[features]
+default = []
+surreal = ["dep:surrealdb"]

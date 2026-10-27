@@ -11,6 +11,8 @@
 //! loop. It is not persisted: the host process owns the middleware lifecycle.
 
 use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::RwLock;
 
 use phoenix_core::{ToolCall, ToolOutput};
 use phoenix_models::{ChatRequest, ChatResponse};
@@ -57,6 +59,79 @@ pub trait AgentMiddleware: Send + Sync + 'static {
     /// Called after a tool call reaches a terminal result, including failures and
     /// denials.
     fn on_tool_result(&self, _context: &MiddlewareContext, _call: &ToolCall, _output: &ToolOutput) {
+    }
+
+    /// Called exactly once when an agent loop exits, including cancellation and errors.
+    /// Stateful middleware should release per-run state here.
+    fn on_run_finished(&self, _context: &MiddlewareContext) {}
+}
+
+/// Factory for a run-local middleware instance. Stateful guards must not leak counters or
+/// loop fingerprints between unrelated runs.
+pub type AgentMiddlewareFactory = Arc<dyn Fn() -> Arc<dyn AgentMiddleware> + Send + Sync>;
+
+struct MiddlewareRegistration {
+    priority: i32,
+    factory: AgentMiddlewareFactory,
+}
+
+/// Host-owned catalog populated and drained by middleware plugins during lifecycle transitions.
+#[derive(Default)]
+pub struct AgentMiddlewareRegistry {
+    entries: RwLock<BTreeMap<String, MiddlewareRegistration>>,
+}
+
+impl AgentMiddlewareRegistry {
+    pub const PLUGIN_ID: &'static str = "phoenix.agent.middleware.registry";
+    pub const SERVICE: &'static str = "phoenix.agent.middleware.registry";
+
+    pub fn register(
+        &self,
+        plugin_id: impl Into<String>,
+        priority: i32,
+        factory: AgentMiddlewareFactory,
+    ) -> Result<(), String> {
+        let plugin_id = plugin_id.into();
+        let mut entries = self.entries.write().unwrap_or_else(|poison| poison.into_inner());
+        if entries.contains_key(&plugin_id) {
+            return Err(format!("middleware plugin `{plugin_id}` is already registered"));
+        }
+        entries.insert(plugin_id, MiddlewareRegistration { priority, factory });
+        Ok(())
+    }
+
+    pub fn unregister(&self, plugin_id: &str) -> bool {
+        self.entries
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(plugin_id)
+            .is_some()
+    }
+
+    pub fn plugin_ids(&self) -> Vec<String> {
+        self.entries
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    /// Build an isolated ordered stack for one AgentRunner. Priority ties sort by stable plugin ID.
+    pub fn build_stack(&self) -> MiddlewareStack {
+        let mut entries: Vec<_> = self
+            .entries
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .iter()
+            .map(|(id, entry)| (entry.priority, id.clone(), entry.factory.clone()))
+            .collect();
+        entries.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+        let mut stack = MiddlewareStack::new();
+        for (_, _, factory) in entries {
+            stack.push(factory());
+        }
+        stack
     }
 }
 
@@ -153,6 +228,34 @@ impl MiddlewareStack {
                 "on_tool_result",
             );
         }
+    }
+
+    pub fn on_run_finished(&self, context: &MiddlewareContext) {
+        for middleware in &self.entries {
+            guard(
+                || middleware.on_run_finished(context),
+                "on_run_finished",
+            );
+        }
+    }
+}
+
+/// RAII lifecycle hook for a runner loop. The owned stack clone ensures callbacks still run if
+/// the loop returns early or is dropped by cancellation.
+pub struct MiddlewareRunGuard {
+    stack: MiddlewareStack,
+    context: MiddlewareContext,
+}
+
+impl MiddlewareRunGuard {
+    pub fn new(stack: MiddlewareStack, context: MiddlewareContext) -> Self {
+        Self { stack, context }
+    }
+}
+
+impl Drop for MiddlewareRunGuard {
+    fn drop(&mut self) {
+        self.stack.on_run_finished(&self.context);
     }
 }
 
@@ -312,6 +415,23 @@ mod tests {
             ToolGate::Allow,
             "a broken observer must not silently block a call"
         );
+    }
+
+    #[test]
+    fn run_completion_callback_fires_when_the_raii_guard_drops() {
+        #[derive(Default)]
+        struct Finished(Arc<Mutex<Vec<String>>>);
+        impl AgentMiddleware for Finished {
+            fn on_run_finished(&self, context: &MiddlewareContext) {
+                self.0.lock().unwrap().push(context.run_id.clone());
+            }
+        }
+
+        let finished = Arc::new(Mutex::new(Vec::new()));
+        let stack = MiddlewareStack::new().with(Arc::new(Finished(finished.clone())));
+        let guard = MiddlewareRunGuard::new(stack, context());
+        drop(guard);
+        assert_eq!(finished.lock().unwrap().as_slice(), ["r"]);
     }
 
     struct ToolTamper;

@@ -53,58 +53,85 @@ impl SqliteSwarmStore {
 
 // --- enum <-> str helpers (types.rs exposes only `as_str`, not parsing) --------
 
-fn lease_state_from(s: &str) -> LeaseState {
+fn invalid_enum(field: &'static str, value: &str) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(
+        0,
+        rusqlite::types::Type::Text,
+        Box::new(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("unknown persisted {field} value {value:?}"),
+        )),
+    )
+}
+
+fn lease_state_from(s: &str) -> rusqlite::Result<LeaseState> {
     match s {
-        "claimed" => LeaseState::Claimed,
-        "held" => LeaseState::Held,
-        "completed" => LeaseState::Completed,
-        "expired" => LeaseState::Expired,
-        "reclaimed" => LeaseState::Reclaimed,
-        _ => LeaseState::Available,
+        "available" => Ok(LeaseState::Available),
+        "claimed" => Ok(LeaseState::Claimed),
+        "held" => Ok(LeaseState::Held),
+        "completed" => Ok(LeaseState::Completed),
+        "expired" => Ok(LeaseState::Expired),
+        "reclaimed" => Ok(LeaseState::Reclaimed),
+        _ => Err(invalid_enum("lease state", s)),
     }
 }
 
-fn session_status_from(s: &str) -> SessionStatus {
+fn session_status_from(s: &str) -> rusqlite::Result<SessionStatus> {
     match s {
-        "active" => SessionStatus::Active,
-        "idle" => SessionStatus::Idle,
-        "draining" => SessionStatus::Draining,
-        "disconnected" => SessionStatus::Disconnected,
-        "revoked" => SessionStatus::Revoked,
-        _ => SessionStatus::Registered,
+        "registered" => Ok(SessionStatus::Registered),
+        "active" => Ok(SessionStatus::Active),
+        "idle" => Ok(SessionStatus::Idle),
+        "draining" => Ok(SessionStatus::Draining),
+        "disconnected" => Ok(SessionStatus::Disconnected),
+        "revoked" => Ok(SessionStatus::Revoked),
+        _ => Err(invalid_enum("session status", s)),
     }
 }
 
-fn event_kind_from(s: &str) -> SwarmEventKind {
+fn event_kind_from(s: &str) -> rusqlite::Result<SwarmEventKind> {
     match s {
-        "credential_rotated" => SwarmEventKind::CredentialRotated,
-        "credential_revoked" => SwarmEventKind::CredentialRevoked,
-        "worker_registered" => SwarmEventKind::WorkerRegistered,
-        "heartbeat" => SwarmEventKind::Heartbeat,
-        "worker_disconnected" => SwarmEventKind::WorkerDisconnected,
-        "lease_claimed" => SwarmEventKind::LeaseClaimed,
-        "lease_expired" => SwarmEventKind::LeaseExpired,
-        "lease_reclaimed" => SwarmEventKind::LeaseReclaimed,
-        "task_completed" => SwarmEventKind::TaskCompleted,
-        "message_sent" => SwarmEventKind::MessageSent,
-        "message_acked" => SwarmEventKind::MessageAcked,
-        "note_posted" => SwarmEventKind::NotePosted,
-        "plan_proposed" => SwarmEventKind::PlanProposed,
-        "plan_validated" => SwarmEventKind::PlanValidated,
-        "plan_activated" => SwarmEventKind::PlanActivated,
-        "capacity_changed" => SwarmEventKind::CapacityChanged,
-        "dead_letter" => SwarmEventKind::DeadLetter,
-        "recovery_action" => SwarmEventKind::RecoveryAction,
-        _ => SwarmEventKind::CredentialIssued,
+        "credential_issued" => Ok(SwarmEventKind::CredentialIssued),
+        "credential_rotated" => Ok(SwarmEventKind::CredentialRotated),
+        "credential_revoked" => Ok(SwarmEventKind::CredentialRevoked),
+        "worker_registered" => Ok(SwarmEventKind::WorkerRegistered),
+        "heartbeat" => Ok(SwarmEventKind::Heartbeat),
+        "worker_disconnected" => Ok(SwarmEventKind::WorkerDisconnected),
+        "lease_claimed" => Ok(SwarmEventKind::LeaseClaimed),
+        "lease_expired" => Ok(SwarmEventKind::LeaseExpired),
+        "lease_reclaimed" => Ok(SwarmEventKind::LeaseReclaimed),
+        "task_completed" => Ok(SwarmEventKind::TaskCompleted),
+        "message_sent" => Ok(SwarmEventKind::MessageSent),
+        "message_acked" => Ok(SwarmEventKind::MessageAcked),
+        "note_posted" => Ok(SwarmEventKind::NotePosted),
+        "plan_proposed" => Ok(SwarmEventKind::PlanProposed),
+        "plan_validated" => Ok(SwarmEventKind::PlanValidated),
+        "plan_activated" => Ok(SwarmEventKind::PlanActivated),
+        "capacity_changed" => Ok(SwarmEventKind::CapacityChanged),
+        "dead_letter" => Ok(SwarmEventKind::DeadLetter),
+        "recovery_action" => Ok(SwarmEventKind::RecoveryAction),
+        _ => Err(invalid_enum("event kind", s)),
     }
 }
 
-fn trust_from(s: &str) -> TrustClass {
+fn trust_from(s: &str) -> rusqlite::Result<TrustClass> {
     match s {
-        "corroborated" => TrustClass::Corroborated,
-        "attested" => TrustClass::Attested,
-        "contested" => TrustClass::Contested,
-        _ => TrustClass::Unverified,
+        "unverified" => Ok(TrustClass::Unverified),
+        "corroborated" => Ok(TrustClass::Corroborated),
+        "attested" => Ok(TrustClass::Attested),
+        "contested" => Ok(TrustClass::Contested),
+        _ => Err(invalid_enum("trust class", s)),
+    }
+}
+
+fn proposal_status_from(s: &str) -> rusqlite::Result<ProposalStatus> {
+    match s {
+        "draft" => Ok(ProposalStatus::Draft),
+        "proposed" => Ok(ProposalStatus::Proposed),
+        "validated" => Ok(ProposalStatus::Validated),
+        "activated" => Ok(ProposalStatus::Activated),
+        "rejected" => Ok(ProposalStatus::Rejected),
+        "superseded" => Ok(ProposalStatus::Superseded),
+        _ => Err(invalid_enum("proposal status", s)),
     }
 }
 
@@ -119,6 +146,37 @@ fn to_json<T: serde::Serialize>(v: &T) -> Result<String> {
 #[async_trait]
 impl SwarmStore for SqliteSwarmStore {
     async fn migrate(&self) -> Result<()> {
+        // Refuse a database created by newer Phoenix code before issuing any DDL.
+        // The marker table may not exist for older installations, so inspect SQLite's
+        // catalog first and treat an unmarked database as the legacy starting point.
+        {
+            let conn = self.get_conn();
+            let has_version_table = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='_schema_version')",
+                [],
+                |row| row.get::<_, bool>(0),
+            )?;
+            if has_version_table {
+                let version = conn.query_row(
+                    "SELECT MAX(version) FROM _schema_version",
+                    [],
+                    |row| row.get::<_, Option<i64>>(0),
+                )?;
+                if let Some(version) = version {
+                    if version < 0 {
+                        return Err(SwarmError::Storage(format!(
+                            "invalid negative Swarm schema revision {version}"
+                        )));
+                    }
+                    if version as u64 > crate::storage::migrate::CURRENT_SCHEMA_VERSION as u64 {
+                        return Err(SwarmError::Storage(format!(
+                            "database Swarm schema revision {version} is newer than this Phoenix build supports ({})",
+                            crate::storage::migrate::CURRENT_SCHEMA_VERSION
+                        )));
+                    }
+                }
+            }
+        }
         // Idempotent: each statement uses CREATE TABLE IF NOT EXISTS / CREATE INDEX IF NOT EXISTS.
         self.get_conn().execute_batch(
             r#"
@@ -233,14 +291,21 @@ impl SwarmStore for SqliteSwarmStore {
             CREATE INDEX IF NOT EXISTS idx_msg_worker ON messages(target_type, target_worker);
             CREATE INDEX IF NOT EXISTS idx_msg_topic ON messages(target_type, target_topic);
             CREATE INDEX IF NOT EXISTS idx_event_seq ON events(seq);
+            CREATE INDEX IF NOT EXISTS idx_event_swarm_seq ON events(swarm_id, seq);
             CREATE INDEX IF NOT EXISTS idx_note_swarm ON notes(swarm_id);
             CREATE INDEX IF NOT EXISTS idx_prop_swarm ON proposals(swarm_id);
             "#,
         )?;
-        // Seed schema version marker (idempotent: only insert if missing).
-        self.get_conn().execute_batch(
-            "INSERT INTO _schema_version (version) SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM _schema_version);",
+        // Record the installed schema only after every idempotent DDL statement has
+        // succeeded. Existing data tables are untouched; the marker is metadata only.
+        let mut conn = self.get_conn();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM _schema_version", [])?;
+        tx.execute(
+            "INSERT INTO _schema_version (version) VALUES (?1)",
+            [crate::storage::migrate::CURRENT_SCHEMA_VERSION as i64],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -449,14 +514,28 @@ impl SwarmStore for SqliteSwarmStore {
     async fn reclaim_lease(&self, lease_id: &str, reason: &str, now: &str) -> Result<TaskLease> {
         let conn = self.get_conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let cur: Option<(u64, u64)> = tx
+        let cur: Option<(u64, u64, String)> = tx
             .query_row(
-                "SELECT fence, generation FROM leases WHERE lease_id = ?1",
+                "SELECT fence, generation, state FROM leases WHERE lease_id = ?1",
                 params![lease_id],
-                |r| Ok((r.get::<_, u64>(0)?, r.get::<_, u64>(1)?)),
+                |r| {
+                    Ok((
+                        r.get::<_, u64>(0)?,
+                        r.get::<_, u64>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                },
             )
             .optional()?;
-        let (fence, generation) = cur.ok_or_else(|| SwarmError::NotFound(lease_id.into()))?;
+        let (fence, generation, state) =
+            cur.ok_or_else(|| SwarmError::NotFound(lease_id.into()))?;
+        let state = lease_state_from(&state)?;
+        if state.is_terminal() {
+            return Err(SwarmError::LeaseStateInvalid(
+                lease_id.into(),
+                state.as_str().into(),
+            ));
+        }
         let new_fence = FencingToken(fence).next().as_u64();
         let new_gen = generation + 1;
         let expires_at = crate::storage::add_secs_rfc3339_pub(now, 0);
@@ -568,6 +647,16 @@ impl SwarmStore for SqliteSwarmStore {
              FROM events WHERE seq > ?1 ORDER BY seq ASC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![after_seq, limit as i64], |r| event_from_row(r))?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    async fn replay_events_for_swarm(&self, swarm_id: &str, after_seq: EventSeq, limit: usize) -> Result<Vec<SwarmEvent>> {
+        let conn = self.get_conn();
+        let mut stmt = conn.prepare(
+            "SELECT seq, id, swarm_id, task_id, worker_id, kind, payload, ts
+             FROM events WHERE swarm_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![swarm_id, after_seq, limit as i64], |r| event_from_row(r))?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
@@ -722,7 +811,7 @@ fn session_from_row(r: R<'_>) -> rusqlite::Result<WorkerSession> {
         swarm_id: r.get(3)?,
         credential_id: r.get(4)?,
         fence: FencingToken(r.get::<_, u64>(5)?),
-        status: session_status_from(&r.get::<_, String>(6)?),
+        status: session_status_from(&r.get::<_, String>(6)?)?,
         registered_at: r.get(7)?,
         last_heartbeat: r.get(8)?,
         label: r.get(9)?,
@@ -739,7 +828,7 @@ fn lease_from_row(r: R<'_>) -> rusqlite::Result<TaskLease> {
         worker_id: r.get(4)?,
         fence: FencingToken(r.get::<_, u64>(5)?),
         generation: r.get(6)?,
-        state: lease_state_from(&r.get::<_, String>(7)?),
+        state: lease_state_from(&r.get::<_, String>(7)?)?,
         claimed_at: r.get(8)?,
         expires_at: r.get(9)?,
         partial_result: match r.get::<_, Option<String>>(10)? {
@@ -775,7 +864,7 @@ fn event_from_row(r: R<'_>) -> rusqlite::Result<SwarmEvent> {
         swarm_id: r.get(2)?,
         task_id: r.get(3)?,
         worker_id: r.get(4)?,
-        kind: event_kind_from(&r.get::<_, String>(5)?),
+        kind: event_kind_from(&r.get::<_, String>(5)?)?,
         payload: serde_json::from_str(&r.get::<_, String>(6)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
         ts: r.get(7)?,
     })
@@ -791,7 +880,7 @@ fn note_from_row(r: R<'_>) -> rusqlite::Result<BlackboardNote> {
         body: r.get(5)?,
         evidence: serde_json::from_str(&r.get::<_, String>(6)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
         confidence: r.get(7)?,
-        trust: trust_from(&r.get::<_, String>(8)?),
+        trust: trust_from(&r.get::<_, String>(8)?)?,
         revision_of: r.get(9)?,
         supersedes: serde_json::from_str(&r.get::<_, String>(10)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
         tags: serde_json::from_str(&r.get::<_, String>(11)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
@@ -810,18 +899,96 @@ fn proposal_from_row(r: R<'_>) -> rusqlite::Result<PlanProposal> {
         requested_roles: serde_json::from_str(&r.get::<_, String>(6)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
         budget: serde_json::from_str(&r.get::<_, String>(7)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
         acceptance: serde_json::from_str(&r.get::<_, String>(8)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
-        status: match r.get::<_, String>(9)?.as_str() {
-            "proposed" => ProposalStatus::Proposed,
-            "validated" => ProposalStatus::Validated,
-            "activated" => ProposalStatus::Activated,
-            "rejected" => ProposalStatus::Rejected,
-            "superseded" => ProposalStatus::Superseded,
-            _ => ProposalStatus::Draft,
-        },
+        status: proposal_status_from(&r.get::<_, String>(9)?)?,
         created_at: r.get(10)?,
         validated_at: r.get(11)?,
         activated_at: r.get(12)?,
         activated_by: r.get(13)?,
         reject_reason: r.get(14)?,
     })
+}
+
+#[cfg(test)]
+mod persisted_enum_tests {
+    use super::{
+        event_kind_from, lease_state_from, proposal_status_from, session_status_from,
+        trust_from,
+    };
+
+    #[test]
+    fn every_known_persisted_enum_value_round_trips() {
+        for value in ["available", "claimed", "held", "completed", "expired", "reclaimed"] {
+            assert!(lease_state_from(value).is_ok(), "lease state {value}");
+        }
+        for value in ["registered", "active", "idle", "draining", "disconnected", "revoked"] {
+            assert!(session_status_from(value).is_ok(), "session status {value}");
+        }
+        for value in [
+            "credential_issued", "credential_rotated", "credential_revoked", "worker_registered",
+            "heartbeat", "worker_disconnected", "lease_claimed", "lease_expired", "lease_reclaimed",
+            "task_completed", "message_sent", "message_acked", "note_posted", "plan_proposed",
+            "plan_validated", "plan_activated", "capacity_changed", "dead_letter", "recovery_action",
+        ] {
+            assert!(event_kind_from(value).is_ok(), "event kind {value}");
+        }
+        for value in ["unverified", "corroborated", "attested", "contested"] {
+            assert!(trust_from(value).is_ok(), "trust class {value}");
+        }
+        for value in ["draft", "proposed", "validated", "activated", "rejected", "superseded"] {
+            assert!(proposal_status_from(value).is_ok(), "proposal status {value}");
+        }
+    }
+
+    #[test]
+    fn unknown_persisted_enum_values_fail_instead_of_becoming_valid_states() {
+        assert!(lease_state_from("future_state").is_err());
+        assert!(session_status_from("future_status").is_err());
+        assert!(event_kind_from("future_event").is_err());
+        assert!(trust_from("future_trust").is_err());
+        assert!(proposal_status_from("future_proposal").is_err());
+    }
+
+    #[tokio::test]
+    async fn migration_records_current_revision_after_idempotent_setup() {
+        let store = super::SqliteSwarmStore::open(":memory:").unwrap();
+        store.migrate().await.unwrap();
+        store.migrate().await.unwrap();
+
+        let conn = store.get_conn();
+        let version: i64 = conn
+            .query_row("SELECT version FROM _schema_version", [], |row| row.get(0))
+            .unwrap();
+        let event_scope_index: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_event_swarm_seq'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(version as u32, crate::storage::migrate::CURRENT_SCHEMA_VERSION);
+        assert_eq!(event_scope_index, 1);
+    }
+
+    #[tokio::test]
+    async fn migration_refuses_newer_schema_without_touching_domain_tables() {
+        let store = super::SqliteSwarmStore::open(":memory:").unwrap();
+        store
+            .get_conn()
+            .execute_batch(
+                "CREATE TABLE _schema_version (version INTEGER NOT NULL); INSERT INTO _schema_version(version) VALUES (999);",
+            )
+            .unwrap();
+
+        let error = store.migrate().await.unwrap_err().to_string();
+        assert!(error.contains("newer than this Phoenix build supports"));
+        let conn = store.get_conn();
+        let domain_table_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='credentials'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(domain_table_count, 0);
+    }
 }

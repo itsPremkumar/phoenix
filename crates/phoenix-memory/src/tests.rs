@@ -926,6 +926,22 @@ fn contradiction_detection_compares_subjects_and_wording() {
 
 // ---- the second wave: affect, decay, procedures, summaries, benchmarks, backups ---
 
+#[test]
+fn the_decay_plugin_uses_one_shared_assessment_for_all_scores() {
+    let mut memory = item("a recent event");
+    memory.memory_type = MemoryType::Episodic;
+    memory.created_at = (chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339();
+    let assessment = crate::MemoryDecayService.assess(&memory);
+
+    assert_eq!(assessment.daily_rate, crate::daily_decay_rate(memory.memory_type));
+    assert_eq!(assessment.salience, memory.salience.clamp(0.0, 1.0) * assessment.factor);
+    assert_eq!(
+        assessment.importance,
+        memory.importance.clamp(0.0, 1.0) * assessment.factor
+    );
+    assert!(assessment.factor < 1.0);
+}
+
 #[tokio::test]
 async fn a_record_carries_its_affect() {
     let service = service().await;

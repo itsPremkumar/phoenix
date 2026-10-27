@@ -10,6 +10,7 @@
 //! chosen for no reason is worse than no expert.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +78,92 @@ pub struct Routing {
 pub struct ExpertPanel {
     /// The experts, in the order they were added.
     pub experts: Vec<Expert>,
+}
+
+/// Lifecycle-managed expert catalog shared by API and agent integrations.
+///
+/// The selected host repository owns durable state. A shared mutation lock also serializes
+/// catalog updates made through clones of this service inside one process.
+#[derive(Clone)]
+pub struct ExpertPanelService {
+    repository: Arc<dyn phoenix_storage::ExpertRepository>,
+    mutation_lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl ExpertPanelService {
+    pub fn new(repository: Arc<dyn phoenix_storage::ExpertRepository>) -> Self {
+        Self {
+            repository,
+            mutation_lock: Arc::new(tokio::sync::Mutex::new(())),
+        }
+    }
+
+    /// Seed the legacy defaults once when the durable catalog is empty. Existing operator
+    /// edits are never overwritten on startup.
+    pub async fn initialize(&self, defaults: ExpertPanel) -> phoenix_core::Result<()> {
+        let _guard = self.mutation_lock.lock().await;
+        let rows = defaults
+            .experts
+            .iter()
+            .enumerate()
+            .map(|(ordinal, expert)| Self::to_row(expert, ordinal as u32))
+            .collect::<Vec<_>>();
+        self.repository.initialize_experts(&rows).await
+    }
+
+    pub async fn snapshot(&self) -> phoenix_core::Result<ExpertPanel> {
+        let rows = self.repository.list_experts().await?;
+        let mut panel = ExpertPanel::new();
+        for row in rows {
+            panel.add(Expert {
+                id: row.id,
+                name: row.name,
+                domain: row.domain,
+                strengths: row.strengths,
+                priority: row.priority,
+                enabled: row.enabled,
+            }).map_err(phoenix_core::PhoenixError::Invalid)?;
+        }
+        Ok(panel)
+    }
+
+    pub async fn add(&self, expert: Expert) -> phoenix_core::Result<ExpertPanel> {
+        let _guard = self.mutation_lock.lock().await;
+        let rows = self.repository.list_experts().await?;
+        let mut candidate = self.snapshot().await?;
+        let existing_ordinal = rows.iter().find(|held| held.id == expert.id).map(|held| held.ordinal);
+        candidate.add(expert.clone()).map_err(phoenix_core::PhoenixError::Invalid)?;
+        let ordinal = existing_ordinal.unwrap_or_else(|| {
+            rows.iter().map(|row| row.ordinal).max().unwrap_or(0).saturating_add(1)
+        });
+        self.repository.upsert_expert(&Self::to_row(&expert, ordinal)).await?;
+        self.snapshot().await
+    }
+
+    pub async fn remove(&self, id: &str) -> phoenix_core::Result<Option<ExpertPanel>> {
+        let _guard = self.mutation_lock.lock().await;
+        if self.repository.remove_expert(id).await? {
+            self.snapshot().await.map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub async fn route(&self, task: &str) -> phoenix_core::Result<Vec<Routing>> {
+        Ok(self.snapshot().await?.route(task))
+    }
+
+    fn to_row(expert: &Expert, ordinal: u32) -> phoenix_storage::ExpertCatalogRow {
+        phoenix_storage::ExpertCatalogRow {
+            id: expert.id.clone(),
+            name: expert.name.clone(),
+            domain: expert.domain.clone(),
+            strengths: expert.strengths.clone(),
+            priority: expert.priority,
+            enabled: expert.enabled,
+            ordinal,
+        }
+    }
 }
 
 impl ExpertPanel {
@@ -305,5 +392,57 @@ mod tests {
         let routings = panel.route("audit the sql pipeline");
         let ids: Vec<&str> = routings.iter().map(|r| r.expert_id.as_str()).collect();
         assert_eq!(ids[0], "security");
+    }
+
+    #[tokio::test]
+    async fn the_managed_catalog_shares_mutations_across_service_clones() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(phoenix_storage::Store::new(&directory.path().join("experts.db")).unwrap());
+        let service = ExpertPanelService::new(store);
+        service.initialize(default_panel()).await.unwrap();
+        let clone = service.clone();
+        clone
+            .add(Expert::new("surreal", "SurrealDB Specialist", "surrealdb", vec!["database".into()]))
+            .await
+            .unwrap();
+        let panel = service.snapshot().await;
+        assert!(panel.expert("surreal").is_some());
+        assert!(service.route("review the surrealdb database schema").await.unwrap().iter().any(|route| route.expert_id == "surreal"));
+        assert!(service.remove("surreal").await.unwrap().is_some());
+        assert!(clone.snapshot().await.unwrap().expert("surreal").is_none());
+    }
+
+    #[tokio::test]
+    async fn initializing_an_existing_catalog_never_overwrites_operator_edits() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("expert-restart.db");
+        let store = Arc::new(phoenix_storage::Store::new(&database).unwrap());
+        let first_process = ExpertPanelService::new(store.clone());
+        first_process.initialize(default_panel()).await.unwrap();
+        first_process
+            .add(Expert::new("custom", "Custom Expert", "custom", vec!["specialty".into()]))
+            .await
+            .unwrap();
+
+        let next_process = ExpertPanelService::new(store);
+        next_process.initialize(default_panel()).await.unwrap();
+        let restored = next_process.snapshot().await.unwrap();
+        assert!(restored.expert("custom").is_some());
+        assert_eq!(restored.expert("security").unwrap().priority, 100);
+    }
+
+    #[tokio::test]
+    async fn an_operator_can_remove_every_expert_without_startup_reseeding_them() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(phoenix_storage::Store::new(&directory.path().join("empty.db")).unwrap());
+        let service = ExpertPanelService::new(store.clone());
+        service.initialize(default_panel()).await.unwrap();
+        for expert in service.snapshot().await.unwrap().experts {
+            service.remove(&expert.id).await.unwrap();
+        }
+
+        let restarted = ExpertPanelService::new(store);
+        restarted.initialize(default_panel()).await.unwrap();
+        assert!(restarted.snapshot().await.unwrap().experts.is_empty());
     }
 }

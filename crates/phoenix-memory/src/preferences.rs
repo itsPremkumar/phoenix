@@ -229,6 +229,12 @@ impl PreferenceService {
     }
 }
 
+impl crate::MemoryServiceBinding for PreferenceService {
+    fn bind_memory(&self, service: MemoryService) -> Self {
+        Self { service }
+    }
+}
+
 fn preference_from_row(row: phoenix_storage::MemoryPreferenceRow) -> MemoryPreference {
     MemoryPreference {
         id: row.id,

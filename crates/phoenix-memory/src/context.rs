@@ -197,6 +197,15 @@ impl ContextAssembler {
     }
 }
 
+impl crate::MemoryServiceBinding for ContextAssembler {
+    fn bind_memory(&self, service: MemoryService) -> Self {
+        Self {
+            retriever: crate::MemoryServiceBinding::bind_memory(&self.retriever, service.clone()),
+            service,
+        }
+    }
+}
+
 /// A small alias so the intent reads clearly at the call site.
 type HashMapOfType = std::collections::HashMap<MemoryType, f64>;
 

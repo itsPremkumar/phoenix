@@ -221,3 +221,11 @@ impl ConsensusService {
         Ok(grouped.into_iter().collect())
     }
 }
+
+impl crate::MemoryServiceBinding for ConsensusService {
+    fn bind_memory(&self, service: MemoryService) -> Self {
+        let mut bound = self.clone();
+        bound.service = service;
+        bound
+    }
+}

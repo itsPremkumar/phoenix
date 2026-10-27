@@ -14,7 +14,7 @@ use phoenix_durable_core::registry::Registry;
 use phoenix_durable_core::{Harness, HarnessError};
 use phoenix_durable_env::process::ProcessEnv;
 use phoenix_durable_storage::{SurrealEndpoint, SurrealStorage};
-use phoenix_plugins::{PhoenixPlugin, PluginManifest, PluginContext, PLUGIN_API_VERSION};
+use phoenix_plugins::{PLUGIN_API_VERSION, PhoenixPlugin, PluginContext, PluginManifest};
 use serde::Deserialize;
 
 /// Operator settings, deserialized from the plugin's `settings` value.
@@ -76,13 +76,15 @@ pub struct DurablePlugin {
 }
 
 impl DurablePlugin {
-    pub fn new(settings: DurablePluginSettings, model_client: Option<Arc<dyn ModelClient>>) -> Self {
+    pub fn new(
+        settings: DurablePluginSettings,
+        model_client: Option<Arc<dyn ModelClient>>,
+    ) -> Self {
         Self {
             settings,
             model_client,
             harness: Arc::new(tokio::sync::Mutex::new(None)),
         }
-
     }
 
     /// The live harness handle after activation (for the API layer and host
@@ -104,6 +106,7 @@ impl DurablePlugin {
 impl PhoenixPlugin for DurablePlugin {
     fn manifest(&self) -> PluginManifest {
         let mut manifest = PluginManifest::new("phoenix.durable", env!("CARGO_PKG_VERSION"));
+        manifest.category = Some(phoenix_plugins::PluginCategory::new("harness", "durable"));
         manifest.capabilities = vec![
             "durable.sessions".into(),
             "durable.watch".into(),
@@ -194,7 +197,9 @@ impl PhoenixPlugin for DurablePlugin {
 
     async fn deactivate(&self) -> Result<(), String> {
         if let Some(harness) = self.harness.lock().await.as_ref() {
-            let _ = harness.close(&phoenix_durable_core::Ctx::background()).await;
+            let _ = harness
+                .close(&phoenix_durable_core::Ctx::background())
+                .await;
         }
         Ok(())
     }

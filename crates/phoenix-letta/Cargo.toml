@@ -11,6 +11,8 @@ description = "The Letta Code ecosystem layer for Phoenix: memory blocks, MemFS,
 [dependencies]
 phoenix-core = { workspace = true }
 phoenix-config = { workspace = true }
+phoenix-plugins = { workspace = true }
+async-trait = { workspace = true }
 chrono = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

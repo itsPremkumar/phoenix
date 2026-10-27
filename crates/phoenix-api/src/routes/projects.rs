@@ -107,11 +107,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/projects/{project_id}/presence", get(list_presence))
         .route("/api/projects/{project_id}/crew", get(list_crew))
         .route("/api/projects/{project_id}/state", get(project_state))
-        .route("/api/projects/{project_id}/memory", get(project_memory))
-        .route(
-            "/api/projects/{project_id}/memory/compact",
-            post(compact_memory),
-        )
         .route(
             "/api/projects/{project_id}/constitution",
             get(get_constitution).put(set_constitution),
@@ -222,6 +217,17 @@ pub fn router() -> Router<AppState> {
             post(replay_trajectory),
         )
         .route("/api/projects/{project_id}/war-room", get(war_room))
+}
+
+/// Project endpoints backed by the core memory capability. They are composed separately so the
+/// host can apply the memory plugin lifecycle gate without affecting unrelated project routes.
+pub fn memory_router() -> Router<AppState> {
+    Router::new()
+        .route("/api/projects/{project_id}/memory", get(project_memory))
+        .route(
+            "/api/projects/{project_id}/memory/compact",
+            post(compact_memory),
+        )
 }
 
 /// Body of `POST /api/projects`.

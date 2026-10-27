@@ -2,9 +2,11 @@
 //!
 //! This crate is Phoenix's SurrealDB integration: the embedded engine, schema,
 //! agent-memory repository, core record mappings, migration helpers, and backup
-//! story. The current Phoenix API and complete alpha runtime still use SQLite for
-//! application state; selecting SurrealDB for those paths is gated until adapters
-//! preserve their behavior.
+//! story. `phoenix serve` selects its repository composition from the configured
+//! database engine. With SurrealDB selected, adapted conversations, runs/events,
+//! tasks/goals, approvals, identity, memory, usage and operator records use
+//! `SurrealRepositories`; the SQLite `Store` remains as a compatibility facade for
+//! code paths not yet moved behind repository contracts.
 //!
 //! # What the engine gives Phoenix that the previous store could not
 //!
@@ -41,18 +43,20 @@
 //!
 //! # What this crate does not do yet
 //!
-//! `SurrealRepositories` now composes owner-scoped adapters for conversations,
+//! `SurrealRepositories` composes owner-scoped adapters for conversations,
 //! transcripts, runs/events, tasks/goals, approvals, audit reads, usage, automation,
 //! scheduled jobs, identity, ownership, memory, and installation-level operator
-//! records. This
-//! is not full application parity: the CLI server still requires a concrete SQLite
-//! `Store`, and other route/runtime families—including cross-session messaging,
-//! workforce/project operations, scheduler recovery and several operational tools—
-//! still call Store directly. An adapter existing does not mean every path uses it.
+//! records. This is not full application parity: the CLI server still constructs a
+//! SQLite `Store` compatibility facade, and cross-session messaging, workforce/project
+//! operations, scheduler recovery and some operational tools still call Store directly.
+//! Some independent feature stores (including stateful-agent and cognition data) now wrap
+//! the primary SurrealDB connection through their own namespaced schemas. An adapter or
+//! shared handle existing does not prove every API, worker and recovery path uses it.
 //!
-//! SQLite remains the served alpha runtime until the route/runtime inventory is
-//! closed and an end-to-end Surreal-only local run proves that the selected database
-//! is the sole application persistence source.
+//! SurrealDB is Phoenix's selected primary application database; SQLite remains a migration
+//! and compatibility dependency until the route/runtime inventory is closed. A fully
+//! Surreal-only deployment is not claimed until the SQLite facade is no longer required and
+//! an end-to-end restart, recovery, backup and restore run proves sole-database operation.
 
 pub mod agent_message_repository;
 pub mod approval_repository;
@@ -73,6 +77,7 @@ pub mod cross_session;
 pub mod engine;
 pub mod error;
 pub mod estop_repository;
+pub mod expert_repository;
 pub mod evolution_repository;
 pub mod file_intents;
 pub mod goal_contract_repository;
@@ -139,6 +144,7 @@ pub use cross_session::SurrealCrossSessionRepository;
 pub use engine::SurrealEngine;
 pub use error::{SurrealError, SurrealResult};
 pub use estop_repository::SurrealEstopRepository;
+pub use expert_repository::SurrealExpertRepository;
 pub use evolution_repository::SurrealEvolutionRepository;
 pub use file_intents::SurrealFileIntentRepository;
 pub use goal_contract_repository::SurrealGoalContractRepository;

@@ -158,3 +158,76 @@ async fn typed_memory_api_uses_surreal_for_records_recall_and_graph_relations() 
         .unwrap();
     assert!(other_owner_records.is_empty());
 }
+
+#[tokio::test]
+async fn composed_api_does_not_fall_back_when_core_memory_plugin_is_absent() {
+    let directory = tempdir().unwrap();
+    let sqlite = Store::new(&directory.path().join("legacy-core.db")).unwrap();
+    let config = Config::default();
+    let models = ModelRouter::new(
+        Vec::new(),
+        ModelRegistry::build(&config.models, &config.providers),
+        None,
+        None,
+    );
+    let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let memory = SurrealMemoryStore::new(engine);
+    let app = phoenix_api::router_with_extras(
+        sqlite,
+        config,
+        models,
+        tools,
+        vec![phoenix_plugins::PluginStatus {
+            id: "phoenix.bots.directory".into(),
+            version: "test".into(),
+            category: None,
+            dependencies: Vec::new(),
+            capabilities: Vec::new(),
+            requested_permissions: Vec::new(),
+            granted_permissions: Vec::new(),
+            state: phoenix_plugins::PluginState::Active,
+            failure_reason: None,
+        }],
+        phoenix_api::Extras {
+            // Providing a repository must not reactivate memory once a composed host omitted
+            // the core memory plugin.
+            memory_repository: Some(std::sync::Arc::new(memory)),
+            ..Default::default()
+        },
+    );
+
+    let (status, body) = send(
+        app.clone(),
+        post("/api/memory/records", json!({"content":"x"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    let (status, body) = send(
+        app.clone(),
+        Request::get("/api/memory")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    for path in [
+        "/api/world",
+        "/api/experience",
+        "/api/projects/unknown/memory",
+    ] {
+        let (status, body) = send(
+            app.clone(),
+            Request::get(path).body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}: {body}");
+    }
+    let (status, body) = send(
+        app,
+        Request::get("/api/presets").body(Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"], json!([]), "a composed host must list active presets only");
+}

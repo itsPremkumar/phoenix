@@ -16,7 +16,7 @@ use phoenix_storage::{
     AgentMessageRepository, ApprovalRepository, ArtifactRepository, AssistantRepository,
     AuditReadRepository, AutomationRepository, BotConfigRepository, BotRepository,
     CapabilityRepository, ContextWindowRepository, ConversationRepository, CronRepository,
-    CrossSessionRepository, EstopRepository, EvolutionRepository, FileIntentRepository,
+    CrossSessionRepository, EstopRepository, EvolutionRepository, ExpertRepository, FileIntentRepository,
     GoalContractRepository, GoalRepository, GroupGraphRepository, IdentityRepository,
     LearningRepository, ManagedSubagentRepository, MemoryRepository, ModRepository,
     NotificationRepository, OperationsRepository, OwnershipRepository, PeerRepository,
@@ -33,7 +33,7 @@ use crate::{
     SurrealAssistantRepository, SurrealAuditRepository, SurrealAutomationRepository,
     SurrealBotConfigRepository, SurrealBotRepository, SurrealCapabilityRepository, SurrealConfig,
     SurrealContextWindowRepository, SurrealConversationRepository, SurrealCoreStore,
-    SurrealCronRepository, SurrealCrossSessionRepository, SurrealEngine, SurrealEstopRepository,
+    SurrealCronRepository, SurrealCrossSessionRepository, SurrealEngine, SurrealEstopRepository, SurrealExpertRepository,
     SurrealEvolutionRepository, SurrealFileIntentRepository, SurrealGoalContractRepository,
     SurrealGoalRepository, SurrealGroupGraphRepository, SurrealIdentityRepository,
     SurrealLearningRepository, SurrealManagedSubagentRepository, SurrealMemoryStore,
@@ -55,6 +55,8 @@ pub struct SurrealRepositories {
     pub engine: SurrealEngine,
     /// Database liveness/readiness checks on the same engine.
     pub health: Arc<dyn StorageHealthRepository>,
+    /// Installation-level expert routing catalog.
+    pub experts: Arc<dyn ExpertRepository>,
     /// The transactional storage facade used by the typed repositories.
     pub core: SurrealCoreStore,
     /// Native memory and graph API, including SurrealDB-specific hybrid retrieval.
@@ -83,8 +85,6 @@ pub struct SurrealRepositories {
     pub managed_subagents: Arc<dyn ManagedSubagentRepository>,
     /// Owner-bound task persistence.
     pub tasks: Arc<dyn TaskRepository>,
-    /// Owner-bound durable swarm lifecycle, membership, assignments, and events.
-    pub swarms: Arc<dyn SwarmRepository>,
     /// Owner-bound routing decision persistence.
     pub routing: Arc<dyn RoutingRepository>,
     /// Owner-bound goal loop persistence.
@@ -188,6 +188,7 @@ impl SurrealRepositories {
         Self {
             engine: engine.clone(),
             health: Arc::new(engine.clone()),
+            experts: Arc::new(SurrealExpertRepository::new(engine.clone())),
             core: core.clone(),
             memory_store: memory_store.clone(),
             memory: memory_store.scoped_to(&owner_id),
@@ -221,11 +222,6 @@ impl SurrealRepositories {
                 owner_id.clone(),
             )),
             tasks: Arc::new(SurrealTaskRepository::new(core.clone(), owner_id.clone())),
-            swarms: Arc::new(SurrealSwarmRepository::new(
-                core.clone(),
-                owner_id.clone(),
-                Arc::new(SurrealTaskRepository::new(core.clone(), owner_id.clone())),
-            )),
             routing: Arc::new(SurrealRoutingRepository::new(
                 core.clone(),
                 owner_id.clone(),
@@ -346,6 +342,7 @@ impl SurrealRepositories {
         Self {
             engine: self.engine.clone(),
             health: self.health.clone(),
+            experts: self.experts.clone(),
             core,
             memory_store: memory_store.clone(),
             memory: memory_store.scoped_to(&owner_id),
@@ -390,14 +387,6 @@ impl SurrealRepositories {
             tasks: Arc::new(SurrealTaskRepository::new(
                 self.core.clone(),
                 owner_id.clone(),
-            )),
-            swarms: Arc::new(SurrealSwarmRepository::new(
-                self.core.clone(),
-                owner_id.clone(),
-                Arc::new(SurrealTaskRepository::new(
-                    self.core.clone(),
-                    owner_id.clone(),
-                )),
             )),
             routing: Arc::new(SurrealRoutingRepository::new(
                 self.core.clone(),
@@ -515,8 +504,50 @@ impl SurrealRepositories {
 mod tests {
     use super::*;
     use phoenix_storage::{
-        MemoryRecordFilter, MemoryRow, NotificationRepository, OperationsRepository,
+        ExpertCatalogRow, ExpertRepository, MemoryRecordFilter, MemoryRow,
+        NotificationRepository, OperationsRepository,
     };
+
+    #[tokio::test]
+    async fn surreal_expert_catalog_round_trips_ordered_configuration() {
+        let repositories = SurrealRepositories::open_in_memory("local")
+            .await
+            .expect("repositories open over one in-memory database");
+        let expert = ExpertCatalogRow {
+            id: "security".into(),
+            name: "Security Reviewer".into(),
+            domain: "security".into(),
+            strengths: vec!["audit".into(), "threat modeling".into()],
+            priority: 100,
+            enabled: true,
+            ordinal: 3,
+        };
+        repositories.experts.upsert_expert(&expert).await.unwrap();
+        assert_eq!(repositories.experts.list_experts().await.unwrap(), vec![expert]);
+        assert!(repositories.experts.remove_expert("security").await.unwrap());
+        assert!(repositories.experts.list_experts().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn surreal_expert_catalog_initializes_only_once_even_when_emptied() {
+        let repositories = SurrealRepositories::open_in_memory("local")
+            .await
+            .expect("repositories open over one in-memory database");
+        let default = ExpertCatalogRow {
+            id: "compiler".into(),
+            name: "Compiler Engineer".into(),
+            domain: "compiler".into(),
+            strengths: vec!["rust".into()],
+            priority: 0,
+            enabled: true,
+            ordinal: 0,
+        };
+        repositories.experts.initialize_experts(&[default.clone()]).await.unwrap();
+        assert_eq!(repositories.experts.list_experts().await.unwrap(), vec![default]);
+        repositories.experts.remove_expert("compiler").await.unwrap();
+        repositories.experts.initialize_experts(&[default]).await.unwrap();
+        assert!(repositories.experts.list_experts().await.unwrap().is_empty());
+    }
 
     #[tokio::test]
     async fn in_memory_composition_opens_one_schema_and_binds_memory_owner() {
@@ -592,5 +623,42 @@ mod tests {
             .unwrap()
             .is_empty());
         assert!(Arc::ptr_eq(&installation.identity, &owner_a.identity));
+    }
+
+    #[tokio::test]
+    async fn delegated_run_heartbeats_use_the_owner_scoped_primary_run_repository() {
+        let repositories = SurrealRepositories::open_in_memory("heartbeat-owner")
+            .await
+            .expect("the primary SurrealDB repositories open");
+        let thread = phoenix_core::ThreadId::new();
+        repositories
+            .conversations
+            .create_thread(thread, Some("delegated run"), None)
+            .await
+            .expect("the run thread is owned by this repository");
+        let run = phoenix_core::RunId::new();
+        repositories
+            .runs
+            .create_run_with_parent(run, thread, "delegated task", None)
+            .await
+            .expect("the run is persisted in the primary run table");
+
+        assert!(repositories
+            .runs
+            .append_agent_heartbeat(run, "delegated agent is still working")
+            .await
+            .expect("a heartbeat is persisted"));
+        assert!(!repositories
+            .runs
+            .append_agent_heartbeat(run, "duplicate immediate heartbeat")
+            .await
+            .expect("the heartbeat rate limit is evaluated atomically"));
+        let events = repositories
+            .runs
+            .list_events_after(run, 0, 20)
+            .await
+            .expect("the heartbeat is readable from the primary event journal");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, "agent.heartbeat");
     }
 }

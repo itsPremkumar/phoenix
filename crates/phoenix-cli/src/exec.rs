@@ -727,15 +727,8 @@ async fn execute_turn(
     let reviewer = setup::guardian_approval_reviewer(config, &models);
     let mut agent = AgentRunner::new(store.clone(), config.clone(), models, tools)
         .with_auto_review(args.approve_for_me);
-    // The stateful-agent layer is opt-in; a turn without it has no memory blocks
-    // and no transcript search.
-    match phoenix_letta::service_from_config(config).await {
-        Ok(Some(service)) => agent = agent.with_letta(service),
-        Ok(None) => {}
-        Err(error) => {
-            tracing::warn!(%error, "the stateful-agent layer could not be opened; it stays unavailable");
-        }
-    }
+    // `AgentRunner::new` resolves the stateful-agent service from the plugin-host runtime
+    // services installed by `build_tooling`; do not open a second database connection here.
     // The cognition superstructure is opt-in the same way: without it a turn has
     // no knowledge-graph expansion, no stream scoring and no cue engine.
     match phoenix_cognition::service_from_config(config, "local", "default").await {

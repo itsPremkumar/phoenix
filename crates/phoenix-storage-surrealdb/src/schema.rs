@@ -1165,6 +1165,21 @@ pub const COGNITION_SCHEMA: &[&str] = &[
 /// `ON DELETE CASCADE`, not with a hand-written trigger.
 pub const CORE_SCHEMA: &[&str] = &[
     r#"
+    DEFINE TABLE IF NOT EXISTS expert_catalog SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE expert_catalog TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE expert_catalog TYPE string ASSERT string::len(string::trim($value)) > 0;
+    DEFINE FIELD IF NOT EXISTS domain ON TABLE expert_catalog TYPE string;
+    DEFINE FIELD IF NOT EXISTS strengths ON TABLE expert_catalog TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS priority ON TABLE expert_catalog TYPE int DEFAULT 0 ASSERT $value >= 0 AND $value <= 255;
+    DEFINE FIELD IF NOT EXISTS enabled ON TABLE expert_catalog TYPE bool DEFAULT true;
+    DEFINE FIELD IF NOT EXISTS ordinal ON TABLE expert_catalog TYPE int DEFAULT 0 ASSERT $value >= 0;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE expert_catalog TYPE datetime DEFAULT time::now();
+    DEFINE INDEX IF NOT EXISTS expert_catalog_order ON TABLE expert_catalog FIELDS ordinal, record_id;
+    DEFINE TABLE IF NOT EXISTS expert_catalog_state SCHEMAFULL CHANGEFEED 365d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE expert_catalog_state TYPE string;
+    DEFINE FIELD IF NOT EXISTS initialized_at ON TABLE expert_catalog_state TYPE datetime;
+    "#,
+    r#"
     DEFINE TABLE IF NOT EXISTS thread SCHEMAFULL
         CHANGEFEED 7d
         PERMISSIONS NONE;

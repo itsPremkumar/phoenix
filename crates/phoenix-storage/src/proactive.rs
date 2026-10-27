@@ -11,9 +11,10 @@
 //! updates a row whose status is still decidable, so two tabs and a race produce
 //! one decision, and the loser reads the winner's answer.
 
-use crate::{PhoenixError, Result, Store};
+use crate::Store;
 use chrono::Utc;
-use rusqlite::params;
+use phoenix_core::{PhoenixError, Result};
+use rusqlite::{named_params, params};
 use serde::{Deserialize, Serialize};
 
 // ---------------------------------------------------------------------------
@@ -106,7 +107,9 @@ impl ProposalKind {
     pub fn tier_ceiling(&self) -> ReversibilityTier {
         match self {
             ProposalKind::OpenThread | ProposalKind::ShowBrief => ReversibilityTier::Safe,
-            ProposalKind::WriteMemory | ProposalKind::CreateAutomation => ReversibilityTier::Reversible,
+            ProposalKind::WriteMemory | ProposalKind::CreateAutomation => {
+                ReversibilityTier::Reversible
+            }
             ProposalKind::RunToolApproval => ReversibilityTier::EffortToReverse,
         }
     }
@@ -138,7 +141,11 @@ impl Proposal {
         Proposal {
             kind,
             label: label.into(),
-            tier: if requested > ceiling { ceiling } else { requested },
+            tier: if requested > ceiling {
+                ceiling
+            } else {
+                requested
+            },
             args,
         }
     }
@@ -394,24 +401,28 @@ impl WatchRule {
 /// filling up, and runs failing repeatedly. They can be muted, never removed.
 pub fn system_watches(now: chrono::DateTime<chrono::Utc>) -> Vec<WatchRule> {
     let created_at = now.to_rfc3339();
-    let watch =
-        |name: &str, description: &str, metric: WatchMetric, op: WatchOp, threshold: f64, severity: &str| {
-            WatchRule {
-                id: format!("system-{}", name),
-                owner_id: None,
-                name: name.to_string(),
-                description: description.to_string(),
-                metric,
-                op,
-                threshold,
-                cooldown_minutes: 120,
-                severity: severity.to_string(),
-                enabled: true,
-                system: true,
-                created_at: created_at.clone(),
-                last_triggered_at: None,
-            }
-        };
+    let watch = |name: &str,
+                 description: &str,
+                 metric: WatchMetric,
+                 op: WatchOp,
+                 threshold: f64,
+                 severity: &str| {
+        WatchRule {
+            id: format!("system-{}", name),
+            owner_id: None,
+            name: name.to_string(),
+            description: description.to_string(),
+            metric,
+            op,
+            threshold,
+            cooldown_minutes: 120,
+            severity: severity.to_string(),
+            enabled: true,
+            system: true,
+            created_at: created_at.clone(),
+            last_triggered_at: None,
+        }
+    };
     vec![
         watch(
             "approval-queue",
@@ -666,8 +677,9 @@ impl Store {
         let now = Utc::now().to_rfc3339();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|connection| {
-                let status = ItemStatus::parse(&decision)
-                    .ok_or_else(|| PhoenixError::Invalid(format!("`{decision}` is not a decision")))?;
+                let status = ItemStatus::parse(&decision).ok_or_else(|| {
+                    PhoenixError::Invalid(format!("`{decision}` is not a decision"))
+                })?;
                 if status == ItemStatus::Pending {
                     return Err(PhoenixError::Invalid(
                         "a decision cannot put an item back into pending; snooze it instead".into(),
@@ -1133,11 +1145,9 @@ impl Store {
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|connection| {
                 let value: Option<String> = connection
-                    .query_row(
-                        "SELECT MAX(created_at) FROM proactive_items",
-                        [],
-                        |row| row.get(0),
-                    )
+                    .query_row("SELECT MAX(created_at) FROM proactive_items", [], |row| {
+                        row.get(0)
+                    })
                     .map(Some)
                     .or_else(|error| match error {
                         rusqlite::Error::QueryReturnedNoRows => Ok(None),
@@ -1323,7 +1333,11 @@ mod tests {
         // The proposal asked for irreversible; the open_thread ceiling clamps it.
         assert_eq!(written.proposals.highest_tier(), ReversibilityTier::Safe);
         store.proactive_upsert_item(&written).await.unwrap();
-        let read = store.proactive_get_item(&written.id).await.unwrap().unwrap();
+        let read = store
+            .proactive_get_item(&written.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(read.title, "a run failed");
         assert_eq!(read.proposals.0.len(), 1);
         assert_eq!(read.proposals.0[0].tier, ReversibilityTier::Safe);
@@ -1364,15 +1378,25 @@ mod tests {
         snoozed.status = ItemStatus::Snoozed.as_str().into();
         snoozed.snooze_until = Some((Utc::now() - chrono::Duration::minutes(5)).to_rfc3339());
         store.proactive_upsert_item(&snoozed).await.unwrap();
-        let woke = store.proactive_wake_snoozed(&Utc::now().to_rfc3339()).await.unwrap();
+        let woke = store
+            .proactive_wake_snoozed(&Utc::now().to_rfc3339())
+            .await
+            .unwrap();
         assert_eq!(woke, 1);
-        let read = store.proactive_get_item(&snoozed.id).await.unwrap().unwrap();
+        let read = store
+            .proactive_get_item(&snoozed.id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(read.status, ItemStatus::Pending.as_str());
 
         let mut stale = item("sig-4");
         stale.expires_at = Some((Utc::now() - chrono::Duration::minutes(5)).to_rfc3339());
         store.proactive_upsert_item(&stale).await.unwrap();
-        let expired = store.proactive_expire_items(&Utc::now().to_rfc3339()).await.unwrap();
+        let expired = store
+            .proactive_expire_items(&Utc::now().to_rfc3339())
+            .await
+            .unwrap();
         assert_eq!(expired, 1);
         let read = store.proactive_get_item(&stale.id).await.unwrap().unwrap();
         assert_eq!(read.status, ItemStatus::Expired.as_str());

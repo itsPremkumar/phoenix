@@ -27,6 +27,9 @@ use tokio::sync::{mpsc, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 mod approvals;
+pub mod bot_modes;
+pub mod bots;
+pub mod roles;
 mod browser;
 mod cognition;
 pub mod compaction;
@@ -40,6 +43,7 @@ pub mod lifecycle;
 pub mod micro;
 pub mod middleware;
 pub mod middleware_builtins;
+pub mod middleware_plugins;
 pub mod personality;
 pub mod presets;
 pub mod recipes;
@@ -48,7 +52,15 @@ pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
 };
-pub use middleware::{AgentMiddleware, MiddlewareContext, MiddlewareStack, ToolGate};
+pub use bots::BotDirectory;
+pub use bot_modes::{BotBehaviorMode, BotBehaviorModePlugin, BotBehaviorModeRegistry, StaticBotBehaviorMode};
+pub use phoenix_subagents::{
+    SubagentExtension, SubagentExtensionInfo, SubagentExtensionKind, SubagentExtensionPlugin,
+    SubagentExtensionRegistry, SubagentPresetDefinition, SubagentRoleDefinition,
+};
+pub use roles::SpecialistRoleExtension;
+pub use middleware::{AgentMiddleware, MiddlewareContext, MiddlewareRunGuard, MiddlewareStack, ToolGate};
+pub use middleware::AgentMiddlewareRegistry;
 pub use middleware_builtins::{
     InputSanitizationMiddleware, LoopDetectionMiddleware, SubagentLimitMiddleware,
     SystemMessageCoalescingMiddleware, TokenBudgetMiddleware,
@@ -296,15 +308,22 @@ pub struct AgentRunner {
     config: Config,
     models: ModelRouter,
     tools: ToolRegistry,
-    memory: MemoryService,
+    memory: Option<Arc<MemoryService>>,
     /// The hybrid retriever: a lexical index and a vector index, fused.
-    retriever: HybridRetriever,
+    retriever: Option<HybridRetriever>,
     /// The context assembler: what the agent is allowed to hold right now.
-    assembler: ContextAssembler,
+    assembler: Option<ContextAssembler>,
     /// The user preferences, with their sensitivity and consent controls.
-    preferences: PreferenceService,
+    preferences: Option<PreferenceService>,
     active_runs: Arc<Mutex<HashMap<String, CancellationToken>>>,
     identity: Option<TaskIdentity>,
+    bot_behavior_modes: Option<Arc<BotBehaviorModeRegistry>>,
+    subagent_extensions: Arc<SubagentExtensionRegistry>,
+    /// Whether the extension catalog came from the plugin host. This distinguishes an
+    /// intentionally absent contribution from a legacy runner that has no plugin composition.
+    subagent_extensions_plugin_hosted: bool,
+    delegation_registry: Arc<delegation::DelegationRegistry>,
+    delegation_switch: Arc<delegation::DelegationSwitch>,
     approvals: Arc<ApprovalStore>,
     auto_review: bool,
     /// An optional reviewer that may decide approval requests before they reach an operator.
@@ -332,9 +351,10 @@ pub struct AgentRunner {
     middleware: MiddlewareStack,
     /// The stateful-agent layer, when it is enabled.
     ///
-    /// It is optional because it opens its own store. An installation that did
-    /// not turn it on does not get memory blocks, a searchable transcript or a
-    /// subagent catalogue, and the tools that reach them are not advertised.
+    /// The server supplies this through the lifecycle-managed `phoenix.memory.stateful_agent`
+    /// plugin. Its SurrealDB adapter shares the primary connection; compatibility constructors
+    /// can still provide a configured service directly. When disabled, its tools and context
+    /// contributions are not advertised.
     letta: Option<phoenix_letta::LettaService>,
     /// The owner this runner acts as in the stateful-agent layer.
     letta_owner: String,
@@ -345,27 +365,73 @@ pub struct AgentRunner {
     dream_counter: Arc<Mutex<phoenix_letta::DreamCounter>>,
     /// The cognition superstructure, when it is enabled.
     ///
-    /// It is optional for the same reason the letta layer is: it opens its own
-    /// SurrealDB engine, and an installation that did not turn it on does not pay
-    /// for what it never reads. The knowledge graph, hippocampal retrieval, the
-    /// reflection tree, the retrieval bandit, affect, metamemory, the blackboard
-    /// and the sensory/working buffers all hang off this one handle.
+    /// The server supplies this through the cognition plugin over the primary SurrealDB handle.
+    /// It remains optional when disabled, and its graph, hippocampal retrieval, reflection tree,
+    /// retrieval bandit, affect, metamemory, blackboard and sensory/working buffers share one
+    /// service instance.
     cognition: Option<phoenix_cognition::CognitionService>,
 }
 
 impl AgentRunner {
     pub fn new(store: Store, config: Config, models: ModelRouter, tools: ToolRegistry) -> Self {
-        let memory = MemoryService::new(Arc::new(store.clone()))
-            .with_retention_days(config.memory.retention_days)
-            .with_decay_enabled(config.memory.decay_enabled);
-        // The embedder the configuration names makes the semantic half of hybrid
-        // retrieval work; the local embedder is the fallback when none is configured.
-        let memory = memory.with_embedder(phoenix_memory::embedder_for(&config));
-        let retriever = HybridRetriever::new(memory.clone());
-        let assembler = ContextAssembler::new(memory.clone());
-        let preferences = PreferenceService::new(memory.clone());
+        // Reuse the memory service selected by plugin/repository composition so the agent and
+        // memory tools share one configured implementation. Direct AgentRunner callers that do
+        // not supply a service keep the legacy Store-backed construction path.
+        let memory = tools.memory_service().or_else(|| {
+            // An explicit unavailable marker means the host deliberately disabled this
+            // capability. Keep the legacy Store adapter only for direct callers that did
+            // not participate in plugin composition.
+            tools
+                .unavailable_plugin_reason(phoenix_memory::MemoryPlugin::ID)
+                .is_none()
+                .then(|| {
+                Arc::new(
+                    MemoryService::new(Arc::new(store.clone()))
+                        .with_retention_days(config.memory.retention_days)
+                        .with_decay_enabled(config.memory.decay_enabled)
+                        .with_embedder(phoenix_memory::embedder_for(&config)),
+                )
+            })
+        });
+        // Plugin composition supplies these typed facets over the same memory store.
+        // Direct AgentRunner callers retain the canonical constructors as a compatibility path.
+        let retriever = memory.as_ref().map(|memory| {
+            tools
+                .runtime_service::<HybridRetriever>()
+                .map(|service| (*service).clone())
+                .unwrap_or_else(|| HybridRetriever::new(memory.as_ref().clone()))
+        });
+        let assembler = memory.as_ref().map(|memory| {
+            tools.runtime_service::<ContextAssembler>()
+                .map(|service| (*service).clone())
+                .unwrap_or_else(|| ContextAssembler::new(memory.as_ref().clone()))
+        });
+        let preferences = memory.as_ref().map(|memory| {
+            tools.runtime_service::<PreferenceService>()
+                .map(|service| (*service).clone())
+                .unwrap_or_else(|| PreferenceService::new(memory.as_ref().clone()))
+        });
+        let middleware = tools
+            .runtime_service::<AgentMiddlewareRegistry>()
+            .map(|registry| registry.build_stack())
+            .unwrap_or_default();
         let delegation_concurrency = config.orchestrator.max_concurrency.clamp(1, 128);
         let audit = phoenix_storage::AuditRecorder::new(store.clone());
+        let bot_behavior_modes = tools.runtime_service::<BotBehaviorModeRegistry>();
+        let letta = tools
+            .runtime_service::<phoenix_letta::LettaService>()
+            .map(|service| (*service).clone());
+        let hosted_subagent_extensions = tools.runtime_service::<SubagentExtensionRegistry>();
+        let subagent_extensions_plugin_hosted = hosted_subagent_extensions.is_some();
+        let subagent_extensions = hosted_subagent_extensions
+            .unwrap_or_else(|| Arc::new(SubagentExtensionRegistry::new()));
+        let delegation_registry = tools
+            .runtime_service::<delegation::DelegationRegistry>()
+            .unwrap_or_else(delegation::global_registry_handle);
+        let delegation_switch = Arc::new(delegation::DelegationSwitch::with_registry(
+            config.delegation.configured_backend(),
+            delegation_registry.clone(),
+        ));
         Self {
             store,
             conversation_repository: None,
@@ -388,6 +454,11 @@ impl AgentRunner {
             preferences,
             active_runs: Arc::new(Mutex::new(HashMap::new())),
             identity: None,
+            bot_behavior_modes,
+            subagent_extensions,
+            subagent_extensions_plugin_hosted,
+            delegation_registry,
+            delegation_switch,
             approvals: Arc::new(ApprovalStore::new()),
             auto_review: false,
             approval_reviewer: None,
@@ -399,9 +470,9 @@ impl AgentRunner {
             budget_observers: Vec::new(),
             task_goal_budgets: Arc::new(Mutex::new(HashMap::new())),
             audit,
-            middleware: MiddlewareStack::new(),
+            middleware,
             origin: phoenix_tools::Origin::LoopRun,
-            letta: None,
+            letta,
             letta_owner: "local".to_string(),
             dream_counter: Arc::new(Mutex::new(phoenix_letta::DreamCounter::default())),
             cognition: None,
@@ -417,14 +488,17 @@ impl AgentRunner {
         mut self,
         repository: Arc<dyn phoenix_storage::MemoryRepository>,
     ) -> Self {
-        let memory = MemoryService::with_repository(repository)
-            .with_retention_days(self.config.memory.retention_days)
-            .with_decay_enabled(self.config.memory.decay_enabled)
-            .with_embedder(phoenix_memory::embedder_for(&self.config));
-        self.retriever = HybridRetriever::new(memory.clone());
-        self.assembler = ContextAssembler::new(memory.clone());
-        self.preferences = PreferenceService::new(memory.clone());
-        self.memory = memory;
+        let memory = Arc::new(
+            MemoryService::with_repository(repository)
+                .with_retention_days(self.config.memory.retention_days)
+                .with_decay_enabled(self.config.memory.decay_enabled)
+                .with_embedder(phoenix_memory::embedder_for(&self.config)),
+        );
+        self.tools = self.tools.with_memory_service(memory.clone());
+        self.retriever = Some(HybridRetriever::new(memory.as_ref().clone()));
+        self.assembler = Some(ContextAssembler::new(memory.as_ref().clone()));
+        self.preferences = Some(PreferenceService::new(memory.as_ref().clone()));
+        self.memory = Some(memory);
         self
     }
 
@@ -433,8 +507,11 @@ impl AgentRunner {
     /// Long-lived API runners are shared between requests, so database adapters that
     /// enforce row ownership must receive a request-local scope before a turn runs.
     pub fn with_memory_owner(self, owner_id: &str) -> Self {
-        let repository = self.memory.store().scoped_to(owner_id);
-        let mut runner = self.with_memory_repository(repository);
+        let mut runner = self;
+        if let Some(memory) = runner.memory.as_ref() {
+            let repository = memory.store().scoped_to(owner_id);
+            runner = runner.with_memory_repository(repository);
+        }
         runner.tools = runner.tools.scoped_session_search_to(owner_id);
         let conversations = runner
             .conversation_repository
@@ -800,6 +877,233 @@ impl AgentRunner {
         self.identity.as_ref()
     }
 
+    /// The delegation provider catalog composed for this agent runtime.
+    pub fn delegation_registry(&self) -> &Arc<delegation::DelegationRegistry> {
+        &self.delegation_registry
+    }
+
+    /// The typed subagent extension catalog composed for this agent runtime.
+    pub fn subagent_extensions(&self) -> &Arc<SubagentExtensionRegistry> {
+        &self.subagent_extensions
+    }
+
+    /// Bind the host-composed extension catalog when constructing the runner outside the
+    /// standard CLI tool setup.
+    pub fn with_subagent_extensions(mut self, registry: Arc<SubagentExtensionRegistry>) -> Self {
+        self.subagent_extensions = registry;
+        self.subagent_extensions_plugin_hosted = true;
+        self
+    }
+
+    /// The session-aware backend switch shared with the API surface.
+    pub fn delegation_switch(&self) -> &Arc<delegation::DelegationSwitch> {
+        &self.delegation_switch
+    }
+
+    /// Resolve delegation routes using the provider registry composed for this runner.
+    pub fn resolve_delegation_routes(
+        &self,
+        tasks: &[delegation::DelegationTaskInput],
+        pinned_backend: Option<&str>,
+    ) -> (Vec<delegation::TaskRoute>, Option<String>) {
+        delegation::resolve_task_routes_with_registry(
+            &self.delegation_registry,
+            tasks,
+            &self.config.delegation,
+            pinned_backend,
+        )
+    }
+
+    /// Build the provider-specific task schema against this runner's registry.
+    pub fn delegation_schema_extension(
+        &self,
+    ) -> (std::collections::BTreeMap<String, serde_json::Value>, String) {
+        delegation::schema_extension_with_registry(
+            &self.delegation_registry,
+            &self.config.delegation,
+        )
+    }
+
+    fn delegation_config_for_session(&self, session_key: &str) -> phoenix_config::DelegationConfig {
+        let mut config = self.config.delegation.clone();
+        config.backend = self.delegation_switch.pinned_for(session_key);
+        config
+    }
+
+    /// Bind the plugin registry used to resolve behavior modes stored in bot metadata.
+    pub fn with_bot_behavior_modes(
+        mut self,
+        registry: Arc<BotBehaviorModeRegistry>,
+    ) -> Self {
+        self.bot_behavior_modes = Some(registry);
+        self
+    }
+
+    fn specialist_role_instruction(&self, role_id: &str) -> Result<Option<String>> {
+        if let Some(role) = self
+            .subagent_extensions
+            .role(role_id.trim())
+            .map(|role| role.instruction)
+        {
+            return Ok(Some(role));
+        }
+        if self.subagent_extensions_plugin_hosted {
+            return if phoenix_core::SpecialistRole::parse(role_id.trim()).is_some() {
+                Err(PhoenixError::Config(format!(
+                    "specialist role `{}` has no active plugin contribution",
+                    role_id.trim()
+                )))
+            } else {
+                Ok(None)
+            };
+        }
+        Ok(phoenix_core::SpecialistRole::parse(role_id.trim())
+            .map(|role| role.instruction().to_owned()))
+    }
+
+    fn subagent_preset_definition(
+        &self,
+        preset_id: &str,
+    ) -> Option<phoenix_subagents::SubagentPresetDefinition> {
+        self.subagent_extensions
+            .preset(preset_id.trim())
+            .or_else(|| {
+                if self.subagent_extensions_plugin_hosted {
+                    return None;
+                }
+                let preset = presets::preset(preset_id)?;
+                Some(phoenix_subagents::SubagentPresetDefinition {
+                    id: preset.id.into(),
+                    name: preset.name.into(),
+                    description: preset.description.into(),
+                    role: preset.role.into(),
+                    soul: preset.soul.into(),
+                    guidelines: preset
+                        .guidelines
+                        .iter()
+                        .map(|guideline| (*guideline).to_string())
+                        .collect(),
+                    max_steps: preset.max_steps,
+                    budget: preset.budget(),
+                })
+            })
+    }
+
+    fn selected_subagent_preset(
+        &self,
+        bot_id: &str,
+        metadata: &serde_json::Value,
+    ) -> Result<Option<phoenix_subagents::SubagentPresetDefinition>> {
+        let Some(selected) = metadata.get("subagent_preset") else {
+            return Ok(None);
+        };
+        let preset_id = selected.as_str().ok_or_else(|| {
+            PhoenixError::Invalid(format!(
+                "bot `{bot_id}` metadata.subagent_preset must be a string"
+            ))
+        })?;
+        let preset_id = preset_id.trim();
+        if preset_id.is_empty() || preset_id.len() > 64 {
+            return Err(PhoenixError::Invalid(format!(
+                "bot `{bot_id}` metadata.subagent_preset must be 1..64 bytes"
+            )));
+        }
+        self.subagent_preset_definition(preset_id)
+            .map(Some)
+            .ok_or_else(|| {
+                PhoenixError::Config(format!(
+                    "bot `{bot_id}` selects unavailable subagent preset `{preset_id}`"
+                ))
+            })
+    }
+
+    fn bot_subagent_preset(
+        &self,
+        bot: &BotRow,
+    ) -> Result<Option<phoenix_subagents::SubagentPresetDefinition>> {
+        let Some(metadata) = bot.metadata.as_deref() else {
+            return Ok(None);
+        };
+        let metadata: serde_json::Value = serde_json::from_str(metadata).map_err(|error| {
+            PhoenixError::Invalid(format!("bot `{}` metadata is invalid JSON: {error}", bot.id))
+        })?;
+        self.selected_subagent_preset(&bot.id, &metadata)
+    }
+
+    /// Resolve the plugin-selected specialist role and optional metadata-selected behavior mode.
+    /// Both may add bounded prompt focus only; neither changes tools, permissions, approval policy
+    /// or budget.
+    pub fn bot_profile_soul(&self, bot: &BotRow) -> Result<Option<String>> {
+        let mut soul = bot.soul.clone().unwrap_or_default();
+        let role_instruction = self.specialist_role_instruction(&bot.role)?;
+        let role_added = role_instruction.is_some();
+        if let Some(instruction) = role_instruction {
+            soul.push_str("\n\nSpecialist role focus (host policy remains authoritative):\n");
+            soul.push_str(&instruction);
+        }
+        let Some(metadata) = bot.metadata.as_deref() else {
+            return Ok(if role_added { Some(soul) } else { bot.soul.clone() });
+        };
+        let metadata: serde_json::Value = serde_json::from_str(metadata).map_err(|error| {
+            PhoenixError::Invalid(format!("bot `{}` metadata is invalid JSON: {error}", bot.id))
+        })?;
+        let selected_preset = self.selected_subagent_preset(&bot.id, &metadata)?;
+        let preset_added = if let Some(preset) = selected_preset.as_ref() {
+            soul.push_str(&format!(
+                "\n\nSubagent preset `{}` (task focus only; host policy remains authoritative):\n{}",
+                preset.id, preset.soul
+            ));
+            if !preset.guidelines.is_empty() {
+                soul.push_str("\nPreset guidelines:\n");
+                for guideline in &preset.guidelines {
+                    soul.push_str("- ");
+                    soul.push_str(guideline);
+                    soul.push('\n');
+                }
+            }
+            true
+        } else {
+            false
+        };
+        let modes = selected_bot_behavior_modes(&metadata).map_err(|message| {
+            PhoenixError::Invalid(format!("bot `{}` {message}", bot.id))
+        })?;
+        if modes.is_empty() {
+            return Ok(if role_added || preset_added {
+                Some(soul)
+            } else {
+                bot.soul.clone()
+            });
+        }
+        let registry = self.bot_behavior_modes.as_ref().ok_or_else(|| {
+            PhoenixError::Config(format!(
+                "bot `{}` selects behavior mode(s) [{}], but the bot mode plugin registry is not mounted",
+                bot.id,
+                modes.join(", ")
+            ))
+        })?;
+        let mut instructions = Vec::with_capacity(modes.len());
+        for mode in &modes {
+            let instruction = registry.instruction(mode).ok_or_else(|| {
+                PhoenixError::Config(format!(
+                    "bot `{}` selects unavailable behavior mode `{mode}`",
+                    bot.id
+                ))
+            })?;
+            instructions.push((mode, instruction));
+        }
+        if instructions.len() == 1 {
+            soul.push_str("\n\nBot behavior mode (focus instructions only; host policy remains authoritative):\n");
+            soul.push_str(&instructions[0].1);
+        } else {
+            soul.push_str("\n\nBot behavior modes (focus instructions only; host policy remains authoritative):\n");
+            for (mode, instruction) in instructions {
+                soul.push_str(&format!("\n### {mode}\n{instruction}"));
+            }
+        }
+        Ok(Some(soul))
+    }
+
     async fn budget_for_persisted_run(&self, run: &RunRow) -> Result<Budget> {
         let Some(agent_id) = run.agent_id.as_deref() else {
             return Ok(self.config.agent.budget);
@@ -1126,13 +1430,14 @@ impl AgentRunner {
     ///
     /// The per-bot tools name the specialist in the tool itself; this tool names it in an
     /// `agent` argument. Everything after the lookup is the same path: the sanitized
-    /// arguments go through `parse_delegation_tasks`, so the single and batch forms, the
-    /// output schema and the group reporting behave identically.
+    /// arguments go through `resolve_delegation`, so the single and batch forms, provider
+    /// parameters, output schema and group reporting share one validated execution path.
     fn resolve_unified_delegation<'a>(
         &'a self,
         call: &'a ToolCall,
         delegation_targets: &'a HashMap<String, (BotRow, DelegationMode)>,
         parent_run_id: RunId,
+        thread_id: ThreadId,
         parent_budget: Arc<phoenix_core::BudgetTracker>,
         cancellation: &'a CancellationToken,
     ) -> futures_util::future::BoxFuture<'a, ToolOutcome> {
@@ -1198,6 +1503,7 @@ impl AgentRunner {
                 bot,
                 mode,
                 parent_run_id,
+                thread_id,
                 parent_budget,
                 cancellation,
             )
@@ -1336,6 +1642,7 @@ impl AgentRunner {
         bot: &'a BotRow,
         mode: DelegationMode,
         parent_run_id: RunId,
+        thread_id: ThreadId,
         parent_budget: Arc<phoenix_core::BudgetTracker>,
         cancellation: &'a CancellationToken,
     ) -> futures_util::future::BoxFuture<'a, ToolOutcome> {
@@ -1353,12 +1660,43 @@ impl AgentRunner {
             let Some(arguments) = call.arguments.as_object() else {
                 return failure("delegation arguments must be a JSON object".into());
             };
-            let tasks = match parse_delegation_tasks(arguments) {
+            let delegation_config = self.delegation_config_for_session(&thread_id.to_string());
+            let (provider_parameters, _) = match delegation::checked_schema_extension_with_registry(
+                &self.delegation_registry,
+                &delegation_config,
+            ) {
+                Ok(extension) => extension,
+                Err(error) => return failure(error.to_string()),
+            };
+            let provider_parameter_names = provider_parameters.keys().cloned().collect();
+            let tasks = match parse_delegation_tasks_with_parameters(arguments, &provider_parameter_names) {
                 Ok(tasks) => tasks,
                 Err(error) => return failure(error),
             };
             if tasks.is_empty() {
                 return failure("delegation requires at least one task".into());
+            }
+            let task_inputs = tasks
+                .iter()
+                .enumerate()
+                .map(|(index, task)| delegation::DelegationTaskInput {
+                    goal: task.task.clone(),
+                    context: task.context.clone(),
+                    index,
+                    parameters: task.parameters.clone(),
+                })
+                .collect::<Vec<_>>();
+            let (routes, route_error) = delegation::resolve_task_routes_with_registry(
+                &self.delegation_registry,
+                &task_inputs,
+                &delegation_config,
+                Some(&delegation_config.backend),
+            );
+            if let Some(error) = route_error {
+                return failure(error);
+            }
+            if routes.len() != tasks.len() {
+                return failure("delegation provider returned an incomplete route set".into());
             }
             if tasks.len() == 1 {
                 let result = self
@@ -1366,6 +1704,7 @@ impl AgentRunner {
                         bot,
                         mode,
                         &tasks[0],
+                        &routes[0],
                         parent_run_id,
                         parent_budget,
                         cancellation,
@@ -1382,7 +1721,7 @@ impl AgentRunner {
             // reported together, and an ungrouped task is reported on its own.
             let mut set = tokio::task::JoinSet::new();
             let transfer_call_id = call.id.clone();
-            for task in tasks.clone() {
+            for (task, route) in tasks.clone().into_iter().zip(routes.into_iter()) {
                 let bot = bot.clone();
                 let budget = parent_budget.clone();
                 let cancellation = cancellation.clone();
@@ -1396,6 +1735,7 @@ impl AgentRunner {
                             &bot,
                             mode,
                             &task,
+                            &route,
                             parent_run_id,
                             budget,
                             &cancellation,
@@ -1443,19 +1783,26 @@ impl AgentRunner {
         if seconds == 0 {
             return None;
         }
-        let store = self.store.clone();
+        let runs = self.runs();
         Some(tokio::spawn(async move {
             let mut ticker = tokio::time::interval(std::time::Duration::from_secs(seconds));
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             ticker.tick().await;
             loop {
                 ticker.tick().await;
-                if store
+                match runs
                     .append_agent_heartbeat(run_id, "delegated agent is still working")
                     .await
-                    .is_err()
                 {
-                    break;
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            run_id = %run_id,
+                            "delegated agent heartbeat persistence stopped"
+                        );
+                        break;
+                    }
                 }
             }
         }))
@@ -1467,11 +1814,15 @@ impl AgentRunner {
         bot: &BotRow,
         mode: DelegationMode,
         task: &DelegationTask,
+        route: &delegation::TaskRoute,
         parent_run_id: RunId,
         parent_budget: Arc<phoenix_core::BudgetTracker>,
         cancellation: &CancellationToken,
         transfer_call_id: &str,
     ) -> Result<DelegationResult, String> {
+        if let Some(error) = &route.error {
+            return Err(error.clone());
+        }
         let permit = tokio::select! {
             _ = cancellation.cancelled() => return Err("delegation cancelled".into()),
             permit = self.delegation_slots.clone().acquire_owned() => match permit {
@@ -1490,7 +1841,7 @@ impl AgentRunner {
             Ok(budget) => budget,
             Err(error) => return Err(error.public_message()),
         };
-        let model = match subagent_model(self, bot.model.clone()) {
+        let model = match routed_subagent_model(self, bot.model.clone(), &route.route) {
             Ok(model) => model,
             Err(error) => return Err(error),
         };
@@ -1499,13 +1850,41 @@ impl AgentRunner {
                 agent_id: target_id,
                 name: bot.name.clone(),
                 display_name: bot.display_name.clone(),
-                soul: bot.soul.clone(),
+                soul: self.bot_profile_soul(bot)?,
                 toolsets: bot_toolsets(bot),
             }),
             model,
             Some(budget),
         );
         let mut child = child;
+        if let Some(preset) = self.bot_subagent_preset(bot)? {
+            // Presets may narrow a child profile's configured step ceiling, never widen it.
+            child.config.agent.max_steps = child
+                .config
+                .agent
+                .max_steps
+                .min(preset.max_steps.clamp(1, 100));
+        }
+        if let Some(effort) = route
+            .route
+            .reasoning_effort
+            .as_deref()
+            .filter(|effort| !effort.trim().is_empty())
+        {
+            if child
+                .config
+                .agent
+                .reasoning_effort
+                .as_deref()
+                .is_some_and(|configured| configured != effort)
+            {
+                return Err(format!(
+                    "delegation provider `{}` selected reasoning effort `{effort}`, which conflicts with the host's configured subagent reasoning effort",
+                    route.route.backend
+                ));
+            }
+            child.config.agent.reasoning_effort = Some(effort.to_string());
+        }
         child.delegation_depth = self.delegation_depth.saturating_add(1);
         child.delegated_child = true;
         child.budget_observers.push(parent_budget);
@@ -1572,7 +1951,7 @@ impl AgentRunner {
         let started = std::time::Instant::now();
         let child_run_id = RunId::new();
         if mode == DelegationMode::Spawn {
-            self.store
+            self.runs()
                 .create_run_with_parent(child_run_id, child_thread_id, &prompt, Some(parent_run_id))
                 .await
                 .map_err(|error| {
@@ -1582,7 +1961,7 @@ impl AgentRunner {
                     )
                 })?;
             let child_cancellation = cancellation.child_token();
-            let store = self.store.clone();
+            let runs = self.runs();
             let heartbeat = self.spawn_delegation_heartbeat(child_run_id);
             tokio::spawn(async move {
                 let child_task = tokio::spawn(async move {
@@ -1611,7 +1990,7 @@ impl AgentRunner {
                 };
                 if let Some(reason) = failure {
                     tracing::error!(run_id = %child_run_id, %reason);
-                    let nonterminal = store
+                    let nonterminal = runs
                         .get_run(child_run_id)
                         .await
                         .ok()
@@ -1619,11 +1998,11 @@ impl AgentRunner {
                         .and_then(|run| RunState::parse(&run.state))
                         .is_some_and(|state| !state.is_terminal());
                     if nonterminal {
-                        let _ = store
-                            .transition_run_state_with_error(
+                        let _ = runs
+                            .transition_state(
                                 child_run_id,
                                 RunState::Failed,
-                                Some(truncate_text_bytes(&reason, 4096).to_string()),
+                                Some(truncate_text_bytes(&reason, 4096)),
                             )
                             .await;
                     }
@@ -1646,6 +2025,7 @@ impl AgentRunner {
                 group: task.group.clone(),
                 schema_valid: None,
                 schema_errors: Vec::new(),
+                route_report: route.route.report(),
                 child_run_id: Some(child_run_id),
                 duration_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
             });
@@ -1700,6 +2080,7 @@ impl AgentRunner {
             group: task.group.clone(),
             schema_valid,
             schema_errors,
+            route_report: route.route.report(),
             child_run_id: Some(child_run_id),
             duration_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
         })
@@ -3217,6 +3598,7 @@ impl AgentRunner {
                 call,
                 delegation_targets,
                 run_id,
+                thread_id,
                 budget.clone(),
                 cancellation,
             ))
@@ -3264,6 +3646,7 @@ impl AgentRunner {
                 &bot,
                 DelegationMode::Delegate,
                 run_id,
+                thread_id,
                 budget.clone(),
                 cancellation,
             ))
@@ -3283,6 +3666,7 @@ impl AgentRunner {
                 bot,
                 *mode,
                 run_id,
+                thread_id,
                 budget.clone(),
                 cancellation,
             ))
@@ -3701,6 +4085,14 @@ impl AgentRunner {
     /// Every part is untrusted data. None of it is policy, and none of it is
     /// permission.
     async fn recall_context(&self, query: &str) -> Result<MemoryRecall> {
+        let (Some(memory), Some(retriever), Some(assembler), Some(preferences)) = (
+            self.memory.as_ref(),
+            self.retriever.as_ref(),
+            self.assembler.as_ref(),
+            self.preferences.as_ref(),
+        ) else {
+            return Ok(MemoryRecall { text: String::new(), memory_ids: Vec::new() });
+        };
         let total_budget = self.config.memory.context_budget_bytes.clamp(512, 8192);
         let mut blocks: Vec<String> = Vec::new();
         let mut memory_ids: Vec<String> = Vec::new();
@@ -3712,8 +4104,7 @@ impl AgentRunner {
             .parametric_budget_bytes
             .clamp(256, 8192)
             .min(total_budget / 2);
-        match self
-            .assembler
+        match assembler
             .parametric_digest(MEMORY_SCOPE, parametric_budget)
             .await
         {
@@ -3732,8 +4123,7 @@ impl AgentRunner {
             .preference_budget_bytes
             .min(total_budget / 4);
         if preference_budget > 0 {
-            match self
-                .preferences
+            match preferences
                 .context_block(MEMORY_SCOPE, preference_budget)
                 .await
             {
@@ -3757,12 +4147,10 @@ impl AgentRunner {
                 // silently unavailable, so the operator can see which mode is in use.
                 options.vector_weight = 0.0;
             }
-            let hits = self
-                .retriever
+            let hits = retriever
                 .retrieve(query, Some(MEMORY_SCOPE), &options)
                 .await?;
-            let context = self
-                .assembler
+            let context = assembler
                 .assemble_from(hits, remaining.saturating_sub(UNTRUSTED_PREFIX.len()));
             if !context.text.is_empty() {
                 memory_ids.extend(context.memory_ids);
@@ -3773,7 +4161,7 @@ impl AgentRunner {
         // The belief ledger: what the agent itself currently thinks, and how sure it
         // is. It is its own estimate, not a fact, and a contested belief is marked as
         // contested â€” the agent must not read a belief it no longer trusts as settled.
-        let epistemic = phoenix_memory::EpistemicService::new(self.memory.clone());
+        let epistemic = phoenix_memory::EpistemicService::new(memory.as_ref().clone());
         match epistemic.beliefs(MEMORY_SCOPE).await {
             Ok(beliefs) => {
                 let block = phoenix_memory::EpistemicService::ledger_block(
@@ -3852,26 +4240,27 @@ impl AgentRunner {
         // A claim the evidence contradicts is worth remembering: the agent should not
         // make it again.
         if grounded.contradicted > 0 {
-            let _ = self
-                .memory
-                .write(phoenix_memory::MemoryWrite {
-                    memory_type: Some(phoenix_memory::MemoryType::Reflective),
-                    scope: Some(MEMORY_SCOPE.to_string()),
-                    content: format!(
-                        "the run's report claimed something the tool output contradicted: {}",
-                        grounded.contradicted_claims.join("; ")
-                    ),
-                    summary: Some("a report claim was contradicted by the evidence".into()),
-                    source_kind: Some("grounding".into()),
-                    salience: Some(0.7),
-                    importance: Some(0.7),
-                    provenance: phoenix_memory::Provenance::single(
-                        phoenix_memory::ProvenanceSource::new("grounding")
-                            .with_reference(run_id.to_string()),
-                    ),
-                    ..phoenix_memory::MemoryWrite::default()
-                })
-                .await;
+            if let Some(memory) = self.memory.as_ref() {
+                let _ = memory
+                    .write(phoenix_memory::MemoryWrite {
+                        memory_type: Some(phoenix_memory::MemoryType::Reflective),
+                        scope: Some(MEMORY_SCOPE.to_string()),
+                        content: format!(
+                            "the run's report claimed something the tool output contradicted: {}",
+                            grounded.contradicted_claims.join("; ")
+                        ),
+                        summary: Some("a report claim was contradicted by the evidence".into()),
+                        source_kind: Some("grounding".into()),
+                        salience: Some(0.7),
+                        importance: Some(0.7),
+                        provenance: phoenix_memory::Provenance::single(
+                            phoenix_memory::ProvenanceSource::new("grounding")
+                                .with_reference(run_id.to_string()),
+                        ),
+                        ..phoenix_memory::MemoryWrite::default()
+                    })
+                    .await;
+            }
         }
     }
 
@@ -3906,8 +4295,10 @@ impl AgentRunner {
             ),
             ..phoenix_memory::MemoryWrite::default()
         };
-        if let Err(error) = self.memory.write(record).await {
-            tracing::debug!(%error, "the turn episode was not recorded");
+        if let Some(memory) = self.memory.as_ref() {
+            if let Err(error) = memory.write(record).await {
+                tracing::debug!(%error, "the turn episode was not recorded");
+            }
         }
     }
 
@@ -4508,12 +4899,19 @@ impl AgentRunner {
                         agent_id,
                         name: bot.name.clone(),
                         display_name: bot.display_name.clone(),
-                        soul: bot.soul.clone(),
+                        soul: self.bot_profile_soul(&bot)?,
                         toolsets: bot_toolsets(&bot),
                     }),
                     bot.model.clone(),
                     Some(profile_budget),
                 );
+                if let Some(preset) = self.bot_subagent_preset(&bot)? {
+                    runner.config.agent.max_steps = runner
+                        .config
+                        .agent
+                        .max_steps
+                        .min(preset.max_steps.clamp(1, 100));
+                }
                 runner.delegated_child = true;
                 child_model = bot.model;
 
@@ -5312,14 +5710,12 @@ impl AgentRunner {
             task_prompt.push_str("\n\nAcceptance criteria:\n");
             task_prompt.push_str(acceptance);
         }
-        if let Some(role) = claim
-            .task
-            .role
-            .as_deref()
-            .and_then(phoenix_core::SpecialistRole::parse)
-        {
-            task_prompt.push_str("\n\nSpecialist focus (does not grant tools or permissions):\n");
-            task_prompt.push_str(role.instruction());
+        if let Some(role_id) = claim.task.role.as_deref() {
+            if let Some(role) = self.specialist_role_instruction(role_id)? {
+                task_prompt
+                    .push_str("\n\nSpecialist focus (does not grant tools or permissions):\n");
+                task_prompt.push_str(&role);
+            }
         }
         if let Some(identity) = &self.identity {
             task_prompt.push_str("\n\nActing as bot profile `");
@@ -5867,6 +6263,15 @@ impl AgentRunner {
         mode: phoenix_tools::SessionMode,
         session_context: Vec<String>,
     ) -> Result<MessageRow> {
+        let _middleware_run = MiddlewareRunGuard::new(
+            self.middleware.clone(),
+            MiddlewareContext {
+                thread_id: thread_id.to_string(),
+                run_id: run_id.to_string(),
+                model: model_id.clone(),
+                step: 0,
+            },
+        );
         let mut turn_diff = RunTurnDiff::new(initial_patch_delta);
         // The mode is the session's posture for this turn. It is a local variable because
         // the model may change it mid-turn, and the change applies to the rest of the
@@ -6175,6 +6580,13 @@ impl AgentRunner {
                 .clone()
                 .unwrap_or_else(|| Arc::new(self.store.clone()));
             let bots = repository.list_bots(Some("active"), None, 32).await?;
+            let delegation_config = self.delegation_config_for_session(&thread_id.to_string());
+            let (provider_parameters, provider_description) =
+                delegation::checked_schema_extension_with_registry(
+                    &self.delegation_registry,
+                    &delegation_config,
+                )
+                .map_err(|error| PhoenixError::Config(error.to_string()))?;
             let mut agent_names: Vec<String> = Vec::new();
             for bot in bots.iter() {
                 if self
@@ -6212,10 +6624,14 @@ impl AgentRunner {
                     let context_schema = json!({"type":"string","description":"Optional bounded context from the parent agent"});
                     let output_schema_schema = json!({"type":"object","description":"Optional JSON Schema the specialist's final answer must satisfy. The raw answer is always returned, with `schema_valid` reporting whether it matched."});
                     let tasks_schema = json!({"type":"array","description":"Optional batch of tasks to run concurrently instead of a single `task`. Each entry takes `task`, optional `context`, optional `group` and optional `output_schema`. Tasks that share a `group` are reported together.","items":{"type":"object","properties":{"task":{"type":"string","maxLength":8192,"description":"What this specialist must do"},"context":context_schema,"group":{"type":"string","description":"Tasks that share a group are reported together"},"output_schema":output_schema_schema},"required":["task"],"additionalProperties":false}});
+                    let mut schema = json!({"type":"object","properties":{"task":{"type":"string","maxLength":8192,"description":"The specific task for the specialist"},"tasks":tasks_schema,"context":context_schema,"output_schema":output_schema_schema},"additionalProperties":false});
+                    add_provider_task_parameters(&mut schema, &provider_parameters);
+                    let description =
+                        append_provider_description(description, &provider_description);
                     let spec = ToolSpec::new(
                         name.clone(),
                         description,
-                        json!({"type":"object","properties":{"task":{"type":"string","maxLength":8192,"description":"The specific task for the specialist"},"tasks":tasks_schema,"context":context_schema,"output_schema":output_schema_schema},"additionalProperties":false}),
+                        schema,
                         RiskLevel::ReadOnly,
                     )
                     .with_timeout_ms(600_000)
@@ -6235,18 +6651,20 @@ impl AgentRunner {
                 let context_schema = json!({"type":"string","description":"Optional bounded context from the parent agent"});
                 let output_schema_schema = json!({"type":"object","description":"Optional JSON Schema the specialist's final answer must satisfy. The raw answer is always returned, with `schema_valid` reporting whether it matched."});
                 let tasks_schema = json!({"type":"array","description":"Optional batch of tasks to run concurrently instead of a single `task`.","items":{"type":"object","properties":{"task":{"type":"string","maxLength":8192},"context":context_schema,"group":{"type":"string"},"output_schema":output_schema_schema},"required":["task"],"additionalProperties":false}});
+                let mut schema = json!({"type":"object","properties":{
+                    "agent":{"type":"string","enum":names,"description":"The specialist's name"},
+                    "mode":{"type":"string","enum":["delegate","transfer","spawn"],"description":"How the child relates to this turn; defaults to delegate"},
+                    "task":{"type":"string","maxLength":8192,"description":"The specific task for the specialist"},
+                    "tasks":tasks_schema,
+                    "context":context_schema,
+                    "output_schema":output_schema_schema
+                },"required":["agent"],"additionalProperties":false});
+                add_provider_task_parameters(&mut schema, &provider_parameters);
                 tool_specs.push(
                     ToolSpec::new(
                         DELEGATE_TASK_TOOL,
-                        "Delegate a bounded task to a named Phoenix specialist. Choose the `agent` by name and either one `task` or a `tasks` batch. `mode` defaults to `delegate` (the child returns findings); `transfer` hands the turn over; `spawn` runs the child independently for `collect_subagent`.",
-                        json!({"type":"object","properties":{
-                            "agent":{"type":"string","enum":names,"description":"The specialist's name"},
-                            "mode":{"type":"string","enum":["delegate","transfer","spawn"],"description":"How the child relates to this turn; defaults to delegate"},
-                            "task":{"type":"string","maxLength":8192,"description":"The specific task for the specialist"},
-                            "tasks":tasks_schema,
-                            "context":context_schema,
-                            "output_schema":output_schema_schema
-                        },"required":["agent"],"additionalProperties":false}),
+                        append_provider_description("Delegate a bounded task to a named Phoenix specialist. Choose the `agent` by name and either one `task` or a `tasks` batch. `mode` defaults to `delegate` (the child returns findings); `transfer` hands the turn over; `spawn` runs the child independently for `collect_subagent`.", &provider_description),
+                        schema,
                         RiskLevel::ReadOnly,
                     )
                     .with_timeout_ms(600_000)
@@ -7180,6 +7598,92 @@ fn subagent_model(
     }
 }
 
+fn routed_subagent_model(
+    runner: &AgentRunner,
+    bot_model: Option<String>,
+    route: &delegation::DelegationRoute,
+) -> Result<Option<String>, String> {
+    if route.service_tier.is_some() {
+        return Err(format!(
+            "delegation provider `{}` selected a service tier, which the child request path does not support",
+            route.backend
+        ));
+    }
+    let configured = subagent_model(runner, bot_model)?;
+    let route_model = route.model.as_deref().map(str::trim).filter(|value| !value.is_empty());
+    let route_provider = route
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let routed_config = route_model
+        .map(|model| {
+            runner.config.models.iter().find(|candidate| {
+                candidate.id == model || candidate.aliases.iter().any(|alias| alias == model)
+            })
+        })
+        .flatten();
+    if let Some(model) = route_model {
+        let Some(candidate) = routed_config else {
+            return Err(format!(
+                "delegation provider `{}` selected model `{model}`, which is not configured in `[[models]]`",
+                route.backend
+            ));
+        };
+        if route_provider.is_some_and(|provider| candidate.provider != provider) {
+            return Err(format!(
+                "delegation provider `{}` selected model `{model}` that does not belong to provider `{}`",
+                route.backend,
+                route_provider.unwrap_or_default()
+            ));
+        }
+        if let Some(configured) = configured.as_deref() {
+            let configured_candidate = runner.config.models.iter().find(|candidate| {
+                candidate.id == configured
+                    || candidate.aliases.iter().any(|alias| alias == configured)
+            });
+            if configured_candidate.is_some_and(|selected| selected.id != candidate.id) {
+                return Err(format!(
+                    "delegation provider `{}` selected `{model}`, which conflicts with the bot or host's configured subagent model `{configured}`",
+                    route.backend
+                ));
+            }
+            return Ok(Some(configured.to_string()));
+        }
+        return Ok(Some(model.to_string()));
+    }
+
+    if let Some(provider) = route_provider {
+        if let Some(configured) = configured.as_deref() {
+            let selected_provider = runner
+                .config
+                .models
+                .iter()
+                .find(|candidate| {
+                    candidate.id == configured
+                        || candidate.aliases.iter().any(|alias| alias == configured)
+                })
+                .map(|candidate| candidate.provider.as_str());
+            if selected_provider.is_some_and(|selected| selected != provider) {
+                return Err(format!(
+                    "delegation provider `{}` selected provider `{provider}`, which conflicts with the bot or host's configured subagent model `{configured}`",
+                    route.backend
+                ));
+            }
+            return Ok(Some(configured.to_string()));
+        }
+        return runner
+            .config
+            .models
+            .iter()
+            .find(|candidate| candidate.provider == provider)
+            .map(|candidate| Some(candidate.id.clone()))
+            .ok_or_else(|| format!("no configured model is served by provider `{provider}`"));
+    }
+
+    Ok(configured)
+}
+
 /// Map a typed tool outcome onto the crash-ledger status of the invocation.
 ///
 /// Only `Output` means the tool body ran; every other variant stopped before the side effect.
@@ -7229,6 +7733,58 @@ fn delegation_tool_name(prefix: &str, bot: &BotRow) -> String {
     format!("{prefix}{}{suffix}", &slug[..slug.len().min(available)])
 }
 
+/// Read behavior mode selections from a bot's metadata.
+///
+/// `behavior_mode` is the original singular setting and remains supported. Profiles may also
+/// use `behavior_modes` to compose up to eight independently installed mode plugins. When both
+/// keys are present, the singular value is first and duplicate IDs are collapsed in order.
+/// Unknown IDs are deliberately left for the plugin registry lookup to reject; they are never
+/// silently ignored.
+fn selected_bot_behavior_modes(metadata: &serde_json::Value) -> Result<Vec<String>, String> {
+    const MAX_MODES: usize = 8;
+    let mut modes = Vec::new();
+    if let Some(value) = metadata.get("behavior_mode") {
+        let mode = value
+            .as_str()
+            .map(str::trim)
+            .filter(|mode| !mode.is_empty())
+            .ok_or_else(|| "metadata.behavior_mode must be a non-empty string".to_string())?;
+        modes.push(mode.to_owned());
+    }
+    if let Some(value) = metadata.get("behavior_modes") {
+        let values = value
+            .as_array()
+            .ok_or_else(|| "metadata.behavior_modes must be an array of mode IDs".to_string())?;
+        if values.len() > MAX_MODES {
+            return Err(format!(
+                "metadata.behavior_modes may contain at most {MAX_MODES} mode IDs"
+            ));
+        }
+        for value in values {
+            let mode = value
+                .as_str()
+                .map(str::trim)
+                .filter(|mode| !mode.is_empty())
+                .ok_or_else(|| {
+                    "every metadata.behavior_modes item must be a non-empty string".to_string()
+                })?;
+            modes.push(mode.to_owned());
+        }
+    }
+    let mut unique = Vec::with_capacity(modes.len());
+    for mode in modes {
+        if !unique.iter().any(|existing| existing == &mode) {
+            unique.push(mode);
+        }
+    }
+    if unique.len() > MAX_MODES {
+        return Err(format!(
+            "bot profiles may select at most {MAX_MODES} unique behavior modes"
+        ));
+    }
+    Ok(unique)
+}
+
 fn configured_delegation_budget(encoded: Option<&str>) -> Result<Budget> {
     match encoded {
         None => Ok(Budget::default()),
@@ -7259,6 +7815,8 @@ struct DelegationTask {
     group: Option<String>,
     /// The schema the answer must satisfy.
     output_schema: Option<serde_json::Value>,
+    /// Parameters declared by the selected delegation provider.
+    parameters: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 /// The outcome of one delegated task.
@@ -7272,6 +7830,8 @@ struct DelegationResult {
     schema_valid: Option<bool>,
     /// Why the answer did not satisfy the schema.
     schema_errors: Vec<String>,
+    /// Non-secret route identity for diagnostics and parent-visible provenance.
+    route_report: Option<serde_json::Value>,
     /// The child's run id.
     child_run_id: Option<RunId>,
     /// How long the child took.
@@ -7286,12 +7846,75 @@ struct DelegationResult {
 fn parse_delegation_tasks(
     arguments: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Vec<DelegationTask>, String> {
+    parse_delegation_tasks_with_parameters(arguments, &std::collections::BTreeSet::new())
+}
+
+fn add_provider_task_parameters(
+    schema: &mut serde_json::Value,
+    parameters: &std::collections::BTreeMap<String, serde_json::Value>,
+) {
+    let Some(properties) = schema
+        .get_mut("properties")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    for (name, definition) in parameters {
+        properties.entry(name.clone()).or_insert_with(|| definition.clone());
+    }
+    if let Some(task_properties) = schema
+        .pointer_mut("/properties/tasks/items/properties")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        for (name, definition) in parameters {
+            task_properties
+                .entry(name.clone())
+                .or_insert_with(|| definition.clone());
+        }
+    }
+
+    // Keep the advertised tool contract aligned with the parser: a call chooses exactly one
+    // of `task` and `tasks`, and provider parameters move inside each task in batch form.
+    let batch_parameter_exclusions = parameters
+        .keys()
+        .map(|name| json!({"not":{"required":[name]}}))
+        .collect::<Vec<_>>();
+    schema["oneOf"] = json!([
+        {"required":["task"],"not":{"required":["tasks"]}},
+        {
+            "required":["tasks"],
+            "not":{"required":["task"]},
+            "allOf":batch_parameter_exclusions
+        }
+    ]);
+}
+
+fn append_provider_description(mut description: String, provider: &str) -> String {
+    if !provider.trim().is_empty() {
+        description.push_str("\n\nDelegation provider guidance: ");
+        description.push_str(provider.trim());
+    }
+    description
+}
+
+fn parse_delegation_tasks_with_parameters(
+    arguments: &serde_json::Map<String, serde_json::Value>,
+    provider_parameters: &std::collections::BTreeSet<String>,
+) -> Result<Vec<DelegationTask>, String> {
     let has_single = arguments.contains_key("task");
     let has_batch = arguments.contains_key("tasks");
     if has_single && has_batch {
         return Err("delegation accepts either `task` or `tasks`, not both".into());
     }
-    let allowed = |key: &str| matches!(key, "task" | "context" | "output_schema" | "tasks");
+    if has_batch && arguments.keys().any(|key| provider_parameters.contains(key)) {
+        return Err(
+            "provider parameters must be placed on each entry in a `tasks` batch".into(),
+        );
+    }
+    let allowed = |key: &str| {
+        matches!(key, "task" | "context" | "output_schema" | "tasks")
+            || provider_parameters.contains(key)
+    };
     if arguments.keys().any(|key| !allowed(key)) {
         return Err(
             "delegation accepts only `task`, `tasks`, optional `context` and optional `output_schema`"
@@ -7349,10 +7972,10 @@ fn parse_delegation_tasks(
             let Some(object) = item.as_object() else {
                 return Err("each entry in `tasks` must be a JSON object".into());
             };
-            if object
-                .keys()
-                .any(|key| !matches!(key.as_str(), "task" | "context" | "group" | "output_schema"))
-            {
+            if object.keys().any(|key| {
+                !matches!(key.as_str(), "task" | "context" | "group" | "output_schema")
+                    && !provider_parameters.contains(key)
+            }) {
                 return Err(
                     "each entry in `tasks` accepts only `task`, optional `context`, optional `group` and optional `output_schema`"
                         .into(),
@@ -7380,6 +8003,11 @@ fn parse_delegation_tasks(
                 context: read_context(object.get("context"))?,
                 group,
                 output_schema: read_schema(object.get("output_schema"))?,
+                parameters: object
+                    .iter()
+                    .filter(|(key, _)| provider_parameters.contains(*key))
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect(),
             });
         }
         return Ok(tasks);
@@ -7398,6 +8026,11 @@ fn parse_delegation_tasks(
         context: read_context(arguments.get("context"))?,
         group: None,
         output_schema: read_schema(arguments.get("output_schema"))?,
+        parameters: arguments
+            .iter()
+            .filter(|(key, _)| provider_parameters.contains(*key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
     }])
 }
 
@@ -7409,12 +8042,10 @@ fn delegation_outcome(
 ) -> ToolOutcome {
     let mut output = ToolOutput::ok(result.answer.clone()).truncate_to(MAX_DELEGATION_OUTPUT_BYTES);
     output.duration_ms = result.duration_ms;
+    let mut structured = serde_json::Map::new();
     if let Some(valid) = result.schema_valid {
-        output.structured = Some(json!({
-            "schema_valid": valid,
-            "schema_errors": result.schema_errors,
-            "child_run_id": result.child_run_id.map(|id| id.to_string()),
-        }));
+        structured.insert("schema_valid".into(), json!(valid));
+        structured.insert("schema_errors".into(), json!(result.schema_errors.clone()));
         if !valid {
             output.content = format!(
                 "{}\n\n[note] the answer did not satisfy the requested schema: {}",
@@ -7422,6 +8053,15 @@ fn delegation_outcome(
                 result.schema_errors.join("; ")
             );
         }
+    }
+    if let Some(route) = result.route_report {
+        structured.insert("route".into(), route);
+    }
+    if let Some(child_run_id) = result.child_run_id {
+        structured.insert("child_run_id".into(), json!(child_run_id.to_string()));
+    }
+    if !structured.is_empty() {
+        output.structured = Some(serde_json::Value::Object(structured));
     }
     let _ = task;
     ToolOutcome {
@@ -7465,6 +8105,9 @@ fn render_delegation_batch(
             match result {
                 Ok(result) => {
                     let mut line = format!("### {}\n{}", task.task, result.answer);
+                    if let Some(route) = &result.route_report {
+                        line.push_str(&format!("\n[route] {}", route));
+                    }
                     if let Some(false) = result.schema_valid {
                         line.push_str(&format!(
                             "\n[note] the answer did not satisfy the requested schema: {}",
@@ -8534,6 +9177,44 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     #[test]
+    fn bot_behavior_modes_accept_the_legacy_key_and_ordered_composition() {
+        let legacy = serde_json::json!({"behavior_mode": "review"});
+        assert_eq!(
+            selected_bot_behavior_modes(&legacy).unwrap(),
+            vec!["review".to_string()]
+        );
+
+        let composed = serde_json::json!({
+            "behavior_mode": "review",
+            "behavior_modes": ["planning", "review", "research"]
+        });
+        assert_eq!(
+            selected_bot_behavior_modes(&composed).unwrap(),
+            vec![
+                "review".to_string(),
+                "planning".to_string(),
+                "research".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn bot_behavior_mode_composition_rejects_invalid_and_oversized_values() {
+        assert!(selected_bot_behavior_modes(&serde_json::json!({
+            "behavior_modes": "review"
+        }))
+        .is_err());
+        assert!(selected_bot_behavior_modes(&serde_json::json!({
+            "behavior_modes": ["review", " "]
+        }))
+        .is_err());
+        assert!(selected_bot_behavior_modes(&serde_json::json!({
+            "behavior_modes": ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
+        }))
+        .is_err());
+    }
+
+    #[test]
     fn compaction_summary_is_bounded_and_deterministic() {
         let messages: Vec<Message> = (0..100)
             .map(|index| Message::user(format!("message number {index}")))
@@ -8637,6 +9318,85 @@ mod tests {
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
         AgentRunner::new(store, config, models, tools)
+    }
+
+    #[test]
+    fn hosted_subagent_catalog_does_not_reactivate_a_missing_static_role() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let legacy = runner(store.clone(), Config::default());
+        assert!(legacy
+            .specialist_role_instruction("researcher")
+            .unwrap()
+            .is_some());
+
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[])
+            .unwrap()
+            .with_runtime_service(Arc::new(SubagentExtensionRegistry::new()))
+            .unwrap();
+        let hosted = AgentRunner::new(store, config, models, tools);
+        assert!(hosted
+            .specialist_role_instruction("researcher")
+            .is_err(),
+            "an empty host catalog must not silently restore a known role"
+        );
+    }
+
+    #[test]
+    fn mounted_subagent_preset_changes_the_real_child_profile_prompt() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let extensions = Arc::new(SubagentExtensionRegistry::new());
+        extensions
+            .register(Arc::new(presets::PresetExtension(presets::DEEP_RESEARCH)))
+            .unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[])
+            .unwrap()
+            .with_runtime_service(extensions)
+            .unwrap();
+        let agent = AgentRunner::new(store.clone(), config, models, tools);
+        let bot = BotRow {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: "Researcher".into(),
+            display_name: None,
+            role: "general".into(),
+            state: "active".into(),
+            model: None,
+            soul: None,
+            department: "research".into(),
+            capabilities: "[]".into(),
+            toolsets: "[]".into(),
+            skills: "[]".into(),
+            budget: None,
+            max_concurrency: 1,
+            paused_reason: None,
+            paused_at: None,
+            last_heartbeat_at: None,
+            heartbeat_task_id: None,
+            heartbeat_details: None,
+            version: 1,
+            metadata: Some(json!({"subagent_preset":"deep-research"}).to_string()),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            updated_at: None,
+            archived_at: None,
+        };
+
+        let soul = agent.bot_profile_soul(&bot).unwrap().unwrap();
+        assert!(soul.contains("research specialist"), "{soul}");
+        assert!(soul.contains("Every claim is followed by the source"), "{soul}");
+
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[])
+            .unwrap()
+            .with_runtime_service(Arc::new(SubagentExtensionRegistry::new()))
+            .unwrap();
+        let without_preset = AgentRunner::new(store, config, models, tools);
+        assert!(without_preset.bot_profile_soul(&bot).is_err());
     }
 
     #[tokio::test]
@@ -11224,6 +11984,7 @@ mod tests {
                 &bot,
                 DelegationMode::Spawn,
                 parent_id,
+                parent_thread,
                 Arc::new(phoenix_core::BudgetTracker::new(Budget::default())),
                 &CancellationToken::new(),
             )
@@ -13644,12 +14405,58 @@ mod tests {
     }
 
     #[test]
+    fn provider_parameters_are_preserved_for_single_and_batch_tasks() {
+        let allowed = std::collections::BTreeSet::from(["depth".to_string()]);
+        let mut single = serde_json::Map::new();
+        single.insert("task".into(), json!("research"));
+        single.insert("depth".into(), json!("deep"));
+        let parsed = parse_delegation_tasks_with_parameters(&single, &allowed).unwrap();
+        assert_eq!(parsed[0].parameters.get("depth"), Some(&json!("deep")));
+
+        let mut batch = serde_json::Map::new();
+        batch.insert(
+            "tasks".into(),
+            json!([{"task":"one","depth":"shallow"},{"task":"two","depth":"deep"}]),
+        );
+        let parsed = parse_delegation_tasks_with_parameters(&batch, &allowed).unwrap();
+        assert_eq!(parsed[1].parameters.get("depth"), Some(&json!("deep")));
+
+        batch.insert("depth".into(), json!("deep"));
+        assert!(parse_delegation_tasks_with_parameters(&batch, &allowed).is_err());
+    }
+
+    #[test]
+    fn delegation_schema_requires_one_form_and_places_provider_fields_on_batch_items() {
+        let mut schema = json!({
+            "type":"object",
+            "properties":{
+                "task":{"type":"string"},
+                "tasks":{"type":"array","items":{"type":"object","properties":{"task":{"type":"string"}}}}
+            },
+            "additionalProperties":false
+        });
+        let parameters = std::collections::BTreeMap::from([(
+            "depth".to_string(),
+            json!({"type":"string","enum":["shallow","deep"]}),
+        )]);
+        add_provider_task_parameters(&mut schema, &parameters);
+        assert_eq!(schema["oneOf"].as_array().map(Vec::len), Some(2));
+        assert_eq!(schema["properties"]["depth"]["type"], "string");
+        assert_eq!(
+            schema["properties"]["tasks"]["items"]["properties"]["depth"]["enum"][1],
+            "deep"
+        );
+        assert_eq!(schema["oneOf"][1]["allOf"][0]["not"]["required"][0], "depth");
+    }
+
+    #[test]
     fn a_batch_is_rendered_in_groups_and_reports_failures() {
         let task = |name: &str, group: Option<&str>| DelegationTask {
             task: name.into(),
             context: String::new(),
             group: group.map(|value| value.to_string()),
             output_schema: None,
+            parameters: std::collections::BTreeMap::new(),
         };
         let tasks = vec![
             task("first", Some("a")),
@@ -13663,6 +14470,7 @@ mod tests {
                 schema_valid: None,
                 schema_errors: Vec::new(),
                 child_run_id: None,
+                route_report: None,
                 duration_ms: 0,
             })
         };

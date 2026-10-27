@@ -41,10 +41,10 @@
 //! tables this crate declares are in [`schema`], and the engine that applies them
 //! is in [`engine`].
 //!
-//! The layer owns both, and does not touch the core storage crate's. That crate
-//! is being ported from SQLite one repository at a time, and a layer that added
-//! itself there would be editing a file that is being edited right now. The two
-//! share a database without sharing a schema, so neither blocks the other.
+//! The layer owns its namespaced schema and typed queries. In server composition it wraps the
+//! already-open primary SurrealDB connection; standalone compatibility entry points can still
+//! open the engine from the shared Phoenix database configuration. It never creates a second
+//! database authority for these records.
 
 pub mod blocks;
 pub mod commands;
@@ -57,6 +57,7 @@ pub mod git;
 pub mod glob;
 pub mod memfs;
 pub mod mods;
+pub mod plugin;
 pub mod schema;
 pub mod search;
 pub mod store;
@@ -89,6 +90,7 @@ pub use mods::{
     Capability, InstalledMod, ModCommand, ModManifest, ModPanel, ModRegistry, ModSource, ModStore,
     ModTool,
 };
+pub use plugin::LettaPlugin;
 pub use search::{
     MessageEntry, MessageHit, MessageSearchStore, SearchMode, SearchOutcome, SearchQuery,
 };
@@ -277,6 +279,29 @@ pub async fn service_from_config(
         return Ok(None);
     }
     let store = LettaStore::open(&surreal_config(config)).await?;
+    Ok(Some(configure_service(config, store)))
+}
+
+/// Build the configured stateful-agent service over a SurrealDB connection already opened by
+/// Phoenix's primary storage composition. This keeps every subsystem in the same selected
+/// namespace/database and avoids a second SurrealKV lock or remote connection.
+pub async fn service_from_shared_db(
+    config: &phoenix_config::Config,
+    db: crate::engine::Db,
+) -> Result<Option<LettaService>, LettaError> {
+    if !config.letta.enabled {
+        return Ok(None);
+    }
+    let engine = SurrealEngine::from_shared_db(db);
+    let store = LettaStore::new(engine);
+    store.apply_schema().await?;
+    Ok(Some(configure_service(config, store)))
+}
+
+fn configure_service(
+    config: &phoenix_config::Config,
+    store: LettaStore,
+) -> LettaService {
     let mut service = LettaService::new(store)
         .with_layout(layout_from_str(&config.letta.memory_layout))
         .with_constraints(constraints_from_config(&config.letta.memory_constraints))
@@ -284,7 +309,7 @@ pub async fn service_from_config(
     if let Some(root) = &config.letta.memory_root {
         service = service.with_memory_root(root.clone());
     }
-    Ok(Some(service))
+    service
 }
 
 /// Read the layout from its name.
@@ -355,6 +380,42 @@ impl LettaService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stateful_agent_can_attach_to_an_already_open_surreal_connection() {
+        let primary = SurrealEngine::open_in_memory().await.unwrap();
+        let mut config = phoenix_config::Config::default();
+        config.letta.enabled = true;
+
+        let service = service_from_shared_db(&config, primary.db().clone())
+            .await
+            .unwrap()
+            .expect("the enabled feature builds over the supplied connection");
+        service.health_check().await.unwrap();
+        primary.health_check().await.unwrap();
+
+        let block = MemoryBlock {
+            label: "shared-handle-check".into(),
+            value: "written through the hosted service".into(),
+            description: "test shared database identity".into(),
+            limit: Some(256),
+            read_only: false,
+            version: 1,
+            owner_id: "owner-a".into(),
+            scope: "workspace".into(),
+            metadata: None,
+            created_at: now(),
+            updated_at: now(),
+        };
+        service.blocks().put(&block).await.unwrap();
+        let key = blocks::block_key(&block.owner_id, &block.scope, &block.label);
+        let visible_from_primary: Option<serde_json::Value> = primary
+            .db()
+            .select(("memory_block", key))
+            .await
+            .unwrap();
+        assert!(visible_from_primary.is_some());
+    }
 
     #[test]
     fn the_default_memory_root_is_under_the_phoenix_home() {

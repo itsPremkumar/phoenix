@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
+use crate::config::SwarmConfig;
 use crate::error::{Result, SwarmError};
 use crate::storage::SwarmStore;
 use crate::types::*;
@@ -175,6 +176,44 @@ impl LeaseService {
         Ok(())
     }
 
+    /// Manually reassign a non-terminal lease and record the new fenced generation.
+    ///
+    /// The storage adapter performs the terminal-state guard and increments the
+    /// fence/generation. This service owns the corresponding durable lifecycle event.
+    pub async fn reassign(&self, lease_id: &str, reason: &str, now: &str) -> Result<TaskLease> {
+        let current = self
+            .store
+            .get_lease(lease_id)
+            .await?
+            .ok_or_else(|| SwarmError::NotFound(lease_id.into()))?;
+        if current.state.is_terminal() {
+            return Err(SwarmError::LeaseStateInvalid(
+                lease_id.into(),
+                current.state.as_str().into(),
+            ));
+        }
+
+        let reassigned = self.store.reclaim_lease(lease_id, reason, now).await?;
+        let event = SwarmEvent::new(
+            format!("evt:{}:reassigned:{}", lease_id, reassigned.generation),
+            Some(reassigned.swarm_id.clone()),
+            Some(reassigned.task_id.clone()),
+            None,
+            SwarmEventKind::LeaseReclaimed,
+            serde_json::json!({
+                "lease_id": lease_id,
+                "previous_generation": current.generation,
+                "generation": reassigned.generation,
+                "fence": reassigned.fence.as_u64(),
+                "reason": reason,
+                "operator_reassignment": true,
+            }),
+            now.to_string(),
+        );
+        self.store.append_event(&event).await?;
+        Ok(reassigned)
+    }
+
     /// Reclaim every lease whose `expires_at` is before `now` and is still `Claimed`/`Held`.
     ///
     /// For each expired lease we emit [`SwarmEventKind::LeaseExpired`], then call the
@@ -183,10 +222,53 @@ impl LeaseService {
     /// to `Reclaimed`), then emit [`SwarmEventKind::LeaseReclaimed`]. The reclaimed leases
     /// are returned for the caller's bookkeeping.
     pub async fn reclaim_expired(&self, now: &str) -> Result<Vec<TaskLease>> {
+        self.reclaim_expired_matching(None, None, "ttl_expired", now)
+            .await
+    }
+
+    /// Reclaim expired leases in one swarm only.
+    ///
+    /// This is the request-scoped variant for operator routes; it prevents a
+    /// swarm-specific action from changing leases owned by unrelated swarms.
+    pub async fn reclaim_expired_in_swarm(
+        &self,
+        swarm_id: &str,
+        now: &str,
+    ) -> Result<Vec<TaskLease>> {
+        self.reclaim_expired_matching(Some(swarm_id), None, "ttl_expired", now)
+            .await
+    }
+
+    /// Reclaim only the expired lease for one task in one swarm.
+    pub async fn reclaim_expired_for_task(
+        &self,
+        swarm_id: &str,
+        task_id: &str,
+        reason: &str,
+        now: &str,
+    ) -> Result<Vec<TaskLease>> {
+        self.reclaim_expired_matching(Some(swarm_id), Some(task_id), reason, now)
+            .await
+    }
+
+    async fn reclaim_expired_matching(
+        &self,
+        swarm_id: Option<&str>,
+        task_id: Option<&str>,
+        reason: &str,
+        now: &str,
+    ) -> Result<Vec<TaskLease>> {
         let expired = self.store.expired_leases(now).await?;
+        let expired: Vec<_> = expired
+            .into_iter()
+            .filter(|lease| {
+                swarm_id.is_none_or(|id| lease.swarm_id == id)
+                    && task_id.is_none_or(|id| lease.task_id == id)
+            })
+            .collect();
         let mut reclaimed = Vec::with_capacity(expired.len());
 
-        for lease in &expired {
+        for lease in expired {
             let expired_event = SwarmEvent::new(
                 format!("evt:{}:expired", lease.lease_id),
                 Some(lease.swarm_id.clone()),
@@ -196,6 +278,7 @@ impl LeaseService {
                 serde_json::json!({
                     "lease_id": lease.lease_id,
                     "expires_at": lease.expires_at,
+                    "reason": reason,
                 }),
                 now.to_string(),
             );
@@ -203,7 +286,7 @@ impl LeaseService {
 
             let reclaimed_lease = self
                 .store
-                .reclaim_lease(&lease.lease_id, "ttl_expired", now)
+                .reclaim_lease(&lease.lease_id, reason, now)
                 .await?;
 
             let reclaimed_event = SwarmEvent::new(
@@ -216,7 +299,7 @@ impl LeaseService {
                     "lease_id": reclaimed_lease.lease_id,
                     "generation": reclaimed_lease.generation,
                     "fence": reclaimed_lease.fence.as_u64(),
-                    "reason": "ttl_expired",
+                    "reason": reason,
                 }),
                 now.to_string(),
             );
@@ -225,5 +308,76 @@ impl LeaseService {
         }
 
         Ok(reclaimed)
+    }
+}
+
+#[cfg(test)]
+mod scoped_reclaim_tests {
+    use super::*;
+    use crate::storage::{MemorySwarmStore, SwarmStore};
+
+    fn expired_lease(task_id: &str, swarm_id: &str) -> TaskLease {
+        TaskLease {
+            lease_id: format!("lease:{task_id}"),
+            task_id: task_id.into(),
+            swarm_id: swarm_id.into(),
+            owner_id: "owner".into(),
+            worker_id: Some("worker".into()),
+            fence: FencingToken(3),
+            generation: 3,
+            state: LeaseState::Claimed,
+            claimed_at: Some("2020-01-01T00:00:00Z".into()),
+            expires_at: Some("2020-01-01T00:01:00Z".into()),
+            partial_result: None,
+            reclaim_reason: None,
+            retries: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn task_scoped_reclaim_does_not_change_another_swarms_lease() {
+        let store = Arc::new(MemorySwarmStore::new());
+        let target = expired_lease("task-a", "swarm-a");
+        let other = expired_lease("task-b", "swarm-b");
+        store.put_lease(&target).await.unwrap();
+        store.put_lease(&other).await.unwrap();
+        let service = LeaseService::new(store.clone(), Arc::new(SwarmConfig::default()));
+        let now = chrono::Utc::now().to_rfc3339();
+
+        let reclaimed = service
+            .reclaim_expired_for_task(
+                "swarm-a",
+                "task-a",
+                "operator reassign",
+                &now,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(reclaimed.len(), 1);
+        assert_eq!(reclaimed[0].swarm_id, "swarm-a");
+        assert_eq!(store.get_lease(&other.lease_id).await.unwrap().unwrap().state, LeaseState::Claimed);
+    }
+
+    #[tokio::test]
+    async fn manual_reassignment_records_its_generation_transition() {
+        let store = Arc::new(MemorySwarmStore::new());
+        let mut lease = expired_lease("task-manual", "swarm-a");
+        lease.state = LeaseState::Available;
+        lease.worker_id = None;
+        lease.expires_at = None;
+        store.put_lease(&lease).await.unwrap();
+        let service = LeaseService::new(store.clone(), Arc::new(SwarmConfig::default()));
+        let now = chrono::Utc::now().to_rfc3339();
+
+        let reassigned = service
+            .reassign(&lease.lease_id, "operator requested", &now)
+            .await
+            .unwrap();
+        let events = store.replay_events(0, 10).await.unwrap();
+
+        assert_eq!(reassigned.state, LeaseState::Reclaimed);
+        assert_eq!(reassigned.generation, lease.generation + 1);
+        assert_eq!(events.len(), 1);
     }
 }

@@ -20,7 +20,7 @@
 //! Windows-only. Other platforms keep the (fully tested) decision layer and
 //! report that no backend is compiled in.
 
-use crate::computer::{ElementAction, ObservedElement, Observation};
+use crate::computer::{ElementAction, Observation, ObservedElement};
 
 /// The window handles of the *same capture* an observation came from. Kept
 /// beside the observation, never inside it: the observation is data for the
@@ -34,7 +34,9 @@ pub struct CaptureHandles {
 /// Capture the current desktop state: one element per visible top-level
 /// window, plus optional BMP bytes of the whole desktop.
 #[cfg(windows)]
-pub fn capture(include_screenshot: bool) -> Result<(Observation, CaptureHandles, Option<Vec<u8>>), String> {
+pub fn capture(
+    include_screenshot: bool,
+) -> Result<(Observation, CaptureHandles, Option<Vec<u8>>), String> {
     unsafe {
         let mut handles: Vec<isize> = Vec::new();
         let mut elements: Vec<ObservedElement> = Vec::new();
@@ -62,7 +64,12 @@ pub fn capture(include_screenshot: bool) -> Result<(Observation, CaptureHandles,
             if text.trim().is_empty() {
                 return 1;
             }
-            let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            let mut rect = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
             if GetWindowRect(window, &mut rect) == 0 {
                 return 1;
             }
@@ -220,17 +227,18 @@ fn bmp_bytes(pixels: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
 /// Perform a resolved action against a window handle from the *fresh*
 /// capture. The address is computed here, from the fresh rectangle only.
 #[cfg(windows)]
-pub fn perform(
-    action: &ElementAction,
-    handle: isize,
-    allow_paste: bool,
-) -> Result<(), String> {
+pub fn perform(action: &ElementAction, handle: isize, allow_paste: bool) -> Result<(), String> {
     if matches!(action, ElementAction::PasteClipboard { .. }) && !allow_paste {
         return Err("paste through the model is not enabled".into());
     }
     unsafe {
         let window: HWND = handle as *mut core::ffi::c_void;
-        let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
         if GetWindowRect(window, &mut rect) == 0 {
             return Err("the window is gone".into());
         }
@@ -323,8 +331,7 @@ unsafe fn send_mouse(x: i32, y: i32, down: u32, up: u32) -> Result<(), String> {
             },
         };
         let inputs = [press, release];
-        let delivered =
-            SendInput(2, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32);
+        let delivered = SendInput(2, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32);
         if delivered != 2 {
             return Err("the click was not delivered".into());
         }
@@ -459,7 +466,10 @@ mod ffi {
 
     #[link(name = "user32")]
     extern "system" {
-        pub fn EnumWindows(callback: Option<unsafe extern "system" fn(HWND, LPARAM) -> BOOL>, state: LPARAM) -> BOOL;
+        pub fn EnumWindows(
+            callback: Option<unsafe extern "system" fn(HWND, LPARAM) -> BOOL>,
+            state: LPARAM,
+        ) -> BOOL;
         pub fn IsWindowVisible(window: HWND) -> BOOL;
         pub fn GetWindowTextW(window: HWND, buffer: *mut u16, maximum: i32) -> i32;
         pub fn GetWindowRect(window: HWND, rect: *mut RECT) -> BOOL;
@@ -478,8 +488,26 @@ mod ffi {
         pub fn CreateCompatibleBitmap(context: HDC, width: i32, height: i32) -> HBITMAP;
         pub fn SelectObject(context: HDC, object: HGDIOBJ) -> HGDIOBJ;
         pub fn DeleteObject(object: HGDIOBJ) -> BOOL;
-        pub fn BitBlt(target: HDC, x: i32, y: i32, width: i32, height: i32, source: HDC, source_x: i32, source_y: i32, operation: u32) -> BOOL;
-        pub fn GetDIBits(context: HDC, bitmap: HBITMAP, start: u32, lines: u32, buffer: *mut u8, info: *mut BITMAPINFO, usage: u32) -> i32;
+        pub fn BitBlt(
+            target: HDC,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+            source: HDC,
+            source_x: i32,
+            source_y: i32,
+            operation: u32,
+        ) -> BOOL;
+        pub fn GetDIBits(
+            context: HDC,
+            bitmap: HBITMAP,
+            start: u32,
+            lines: u32,
+            buffer: *mut u8,
+            info: *mut BITMAPINFO,
+            usage: u32,
+        ) -> i32;
     }
 }
 
@@ -492,9 +520,11 @@ use ffi::*;
 pub fn capture(
     _include_screenshot: bool,
 ) -> Result<(Observation, CaptureHandles, Option<Vec<u8>>), String> {
-    Err("the desktop-control backend is compiled for Windows; this build has \
+    Err(
+        "the desktop-control backend is compiled for Windows; this build has \
          the decision layer only"
-        .into())
+            .into(),
+    )
 }
 
 #[cfg(not(windows))]

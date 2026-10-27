@@ -1,9 +1,8 @@
-//! Server bootstrap for the operator API (draft).
+//! Server bootstrap for the operator API (local-only).
 //!
 //! [`serve`] builds the router from a [`SwarmApiState`], prints the route table, and
-//! binds a TCP listener. The `axum::serve` binding is implemented minimally here; in
-//! production this is where TLS, `tower-http` layers (CORS, trace, auth), and graceful
-//! shutdown would be wired in.
+//! binds a TCP listener. This standalone server has no TLS termination or trusted
+//! reverse-proxy contract yet, so it refuses non-loopback bind addresses.
 
 #[cfg(feature = "server")]
 use std::net::SocketAddr;
@@ -19,6 +18,7 @@ use crate::error::Result;
 /// process is terminated. Returns a [`SwarmError`] if binding or serving fails.
 #[cfg(feature = "server")]
 pub async fn serve(state: SwarmApiState, addr: SocketAddr) -> Result<()> {
+    validate_bind_address(addr)?;
     let app = router(state);
     println!("phoenix-swarm operator API route table:\n{}", route_table());
 
@@ -31,6 +31,17 @@ pub async fn serve(state: SwarmApiState, addr: SocketAddr) -> Result<()> {
         .map_err(|e| crate::error::SwarmError::Invalid(format!("serve: {e}")))?;
 
     Ok(())
+}
+
+#[cfg(feature = "server")]
+fn validate_bind_address(addr: SocketAddr) -> Result<()> {
+    if addr.ip().is_loopback() {
+        Ok(())
+    } else {
+        Err(crate::error::SwarmError::PolicyDenied(format!(
+            "the standalone swarm API has no TLS boundary and may only bind to loopback; refusing {addr}"
+        )))
+    }
 }
 
 /// Human-readable list of mounted routes (used for the startup banner).
@@ -59,4 +70,17 @@ fn route_table() -> String {
         .map(|(m, p, who)| format!("  {m:6} {p:55} [{who}]"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[cfg(all(test, feature = "server"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn standalone_swarm_api_only_accepts_loopback_bind_addresses() {
+        assert!(validate_bind_address("127.0.0.1:8182".parse().unwrap()).is_ok());
+        assert!(validate_bind_address("[::1]:8182".parse().unwrap()).is_ok());
+        assert!(validate_bind_address("0.0.0.0:8182".parse().unwrap()).is_err());
+        assert!(validate_bind_address("192.0.2.10:8182".parse().unwrap()).is_err());
+    }
 }

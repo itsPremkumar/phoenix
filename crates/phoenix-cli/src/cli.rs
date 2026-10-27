@@ -2069,6 +2069,17 @@ pub enum PluginsSubcommand {
         /// The package directory, which must hold a `phoenix-plugin.json` manifest.
         path: PathBuf,
     },
+    /// Verify an installed external plugin against its pinned source catalog.
+    Verify {
+        /// The external plugin id.
+        id: String,
+        /// The external plugin source root (defaults to Phoenix's external plugin directory).
+        #[arg(long)]
+        root: Option<PathBuf>,
+        /// The pinned catalog file (defaults to `<root>/catalog.toml`).
+        #[arg(long)]
+        catalog: Option<PathBuf>,
+    },
     /// Enable an installed plugin package.
     Enable {
         /// The plugin id.
@@ -2711,6 +2722,33 @@ impl LocalProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugins_verify_parses_optional_catalog_and_root_paths() {
+        let cli = Cli::try_parse_from([
+            "phoenix",
+            "plugins",
+            "verify",
+            "my-plugin",
+            "--root",
+            "C:/phoenix/plugins",
+            "--catalog",
+            "C:/phoenix/plugins/catalog.toml",
+        ])
+        .unwrap();
+        let Some(Command::Plugins(args)) = cli.command else {
+            panic!("expected plugins command");
+        };
+        let Some(PluginsSubcommand::Verify { id, root, catalog }) = args.command else {
+            panic!("expected plugins verify");
+        };
+        assert_eq!(id, "my-plugin");
+        assert_eq!(root, Some(PathBuf::from("C:/phoenix/plugins")));
+        assert_eq!(
+            catalog,
+            Some(PathBuf::from("C:/phoenix/plugins/catalog.toml"))
+        );
+    }
 
     #[test]
     fn the_service_command_parses_its_verbs() {

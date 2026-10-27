@@ -4736,6 +4736,7 @@ dependencies = [
  "phoenix-security",
  "phoenix-skills",
  "phoenix-storage",
+ "phoenix-subagents",
  "phoenix-tools",
  "regex",
  "serde",
@@ -4795,6 +4796,7 @@ dependencies = [
  "phoenix-skills",
  "phoenix-storage",
  "phoenix-storage-surrealdb",
+ "phoenix-swarm",
  "phoenix-tools",
  "phoenix-trust",
  "phoenix-vitals",
@@ -4969,7 +4971,9 @@ dependencies = [
  "phoenix-skills",
  "phoenix-storage",
  "phoenix-storage-surrealdb",
+ "phoenix-subagents",
  "phoenix-supervisor",
+ "phoenix-swarm",
  "phoenix-tools",
  "phoenix-trust",
  "phoenix-voice",
@@ -5026,6 +5030,7 @@ dependencies = [
  "phoenix-core",
  "phoenix-memory",
  "phoenix-models",
+ "phoenix-plugins",
  "phoenix-storage-surrealdb",
  "serde",
  "serde_json",
@@ -5162,21 +5167,6 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
-]
-
-[[package]]
-name = "phoenix-durable-env"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "phoenix-durable-core",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "walkdir",
 ]
 
 [[package]]
@@ -5415,9 +5405,11 @@ dependencies = [
 name = "phoenix-letta"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-plugins",
  "serde",
  "serde_json",
  "sha2",
@@ -5454,6 +5446,7 @@ dependencies = [
  "phoenix-config",
  "phoenix-core",
  "phoenix-models",
+ "phoenix-plugins",
  "phoenix-storage",
  "serde",
  "serde_json",
@@ -5567,9 +5560,11 @@ name = "phoenix-plugins"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "futures-util",
  "hex",
  "phoenix-core",
  "phoenix-security",
+ "phoenix-unified-exec",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -5578,6 +5573,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "toml",
+ "tracing",
  "url",
 ]
 
@@ -5805,6 +5801,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-subagents"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "futures-util",
+ "phoenix-core",
+ "phoenix-plugins",
+ "serde",
+ "serde_json",
+ "surrealdb",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "phoenix-supervisor"
 version = "0.1.0"
 dependencies = [
@@ -5825,6 +5838,37 @@ dependencies = [
  "tracing",
  "uuid",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "phoenix-swarm"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "hex",
+ "hmac",
+ "parking_lot",
+ "phoenix-core",
+ "phoenix-plugins",
+ "phoenix-trust",
+ "rand 0.8.8",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "surrealdb",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower-http",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

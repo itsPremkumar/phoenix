@@ -19,8 +19,8 @@ use phoenix_security::Secret;
 pub mod profile;
 
 pub use profile::{
-    apply_profile, builtin_profiles, AuthType, ProfileWireApi, ProviderProfile,
-    ProviderProfileRegistry, BUILTIN_PROFILES,
+    AuthType, BUILTIN_PROFILES, ProfileWireApi, ProviderProfile, ProviderProfileRegistry,
+    apply_profile, builtin_profiles,
 };
 
 /// Custom (de)serialization for credentials in config files: resolves env/file references on
@@ -1451,7 +1451,7 @@ impl Config {
                 return Err(ConfigError::Parse {
                     path: path.display().to_string(),
                     message: "`profiles` must be a table of profile tables".into(),
-                })
+                });
             }
         };
         let mut merged = toml::Value::Table(table);
@@ -2042,7 +2042,8 @@ impl Config {
             if !verification_criteria.insert(recipe.criterion.trim()) {
                 errs.push(ValidationError {
                     path: format!("{path}.criterion"),
-                    message: "each acceptance criterion may have only one verification recipe".into(),
+                    message: "each acceptance criterion may have only one verification recipe"
+                        .into(),
                 });
             }
             if recipe.program.trim().is_empty()
@@ -2051,11 +2052,16 @@ impl Config {
             {
                 errs.push(ValidationError {
                     path: format!("{path}.program"),
-                    message: "must be non-empty, at most 512 bytes, and contain no control characters".into(),
+                    message:
+                        "must be non-empty, at most 512 bytes, and contain no control characters"
+                            .into(),
                 });
             }
             if recipe.args.len() > 128
-                || recipe.args.iter().any(|argument| argument.len() > 8 * 1024 || argument.contains('\0'))
+                || recipe
+                    .args
+                    .iter()
+                    .any(|argument| argument.len() > 8 * 1024 || argument.contains('\0'))
             {
                 errs.push(ValidationError {
                     path: format!("{path}.args"),
@@ -2074,7 +2080,12 @@ impl Config {
                     || cwd.contains('\0')
                     || path.is_absolute()
                     || path.components().any(|component| {
-                        matches!(component, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_))
+                        matches!(
+                            component,
+                            std::path::Component::ParentDir
+                                | std::path::Component::RootDir
+                                | std::path::Component::Prefix(_)
+                        )
                     })
             }) {
                 errs.push(ValidationError {
@@ -2394,7 +2405,7 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
             return Err(llm_validation(
                 "enabled",
                 "`llm.enabled` must be true or false",
-            ))
+            ));
         }
     };
     if !enabled {
@@ -2407,7 +2418,7 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
             return Err(llm_validation(
                 "file",
                 "`llm.file` must be a non-empty path string",
-            ))
+            ));
         }
     };
     let settings_profile = match table.get("profile") {
@@ -2422,7 +2433,7 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
             return Err(llm_validation(
                 "require_env_keys",
                 "`llm.require_env_keys` must be true or false",
-            ))
+            ));
         }
     };
 
@@ -2466,7 +2477,7 @@ fn apply_llm_file(config_path: &Path, root: &mut toml::Value) -> Result<(), Conf
                 &path,
                 "profile",
                 "`profile` must be a non-empty string",
-            ))
+            ));
         }
     };
     let defaults = object
@@ -2868,7 +2879,7 @@ fn normalize_providers(
                 path,
                 "providers",
                 "`providers` must be a mapping of id -> provider, or a list",
-            ))
+            ));
         }
     }
 
@@ -2923,7 +2934,7 @@ fn normalize_providers(
                     path,
                     &format!("providers.{id}.preset"),
                     "`preset` must be a string",
-                ))
+                ));
             }
         };
         let preset = match preset_name.as_deref() {
@@ -2975,7 +2986,7 @@ fn normalize_providers(
                         path,
                         &format!("providers.{id}.api_key_env"),
                         "`api_key_env` must be a name or a list of names",
-                    ))
+                    ));
                 }
             }
         } else if let Some(preset) = preset {
@@ -3099,7 +3110,7 @@ fn capability_state(value: &JsonValue, field: &str, path: &Path) -> Result<Strin
                 path,
                 field,
                 "a capability must be true, false, or one of supported/unsupported/unknown/not_verified",
-            ))
+            ));
         }
     };
     match state {
@@ -3219,7 +3230,7 @@ fn normalize_model(
                     path,
                     &field("capabilities"),
                     "`capabilities` must be a mapping",
-                ))
+                ));
             }
         };
         for (key, target) in shorthand {
@@ -3282,7 +3293,7 @@ fn normalize_model(
                     path,
                     &field("pricing"),
                     "`pricing` must be a mapping",
-                ))
+                ));
             }
         };
         let mut normalized = serde_json::Map::new();
@@ -3303,7 +3314,7 @@ fn normalize_model(
                         path,
                         &field(&format!("pricing.{other}")),
                         "unrecognized price; use input_per_million, output_per_million or cached_input_per_million",
-                    ))
+                    ));
                 }
             }
         }
@@ -3364,7 +3375,7 @@ fn normalize_models(
                 path,
                 "models",
                 "`models` must be a mapping of id -> model, or a list",
-            ))
+            ));
         }
     }
 
@@ -3516,7 +3527,7 @@ fn normalize_llm_layer(
                 path,
                 "default_provider",
                 "`default_provider` must be a provider id",
-            ))
+            ));
         }
     };
     let provider_defaults = match object.remove("provider_defaults") {
@@ -3527,7 +3538,7 @@ fn normalize_llm_layer(
                 path,
                 "provider_defaults",
                 "`provider_defaults` must be a mapping",
-            ))
+            ));
         }
     };
     let model_defaults = match object.remove("model_defaults") {
@@ -3538,7 +3549,7 @@ fn normalize_llm_layer(
                 path,
                 "model_defaults",
                 "`model_defaults` must be a mapping",
-            ))
+            ));
         }
     };
 
@@ -3624,7 +3635,7 @@ fn normalize_llm_layer(
                             path,
                             "embeddings.enabled",
                             "`enabled` must be true or false",
-                        ))
+                        ));
                     }
                     _ => {
                         memory.insert(target.into(), value.clone());
@@ -3718,7 +3729,7 @@ fn normalize_llm_layer(
                         path,
                         &format!("auxiliary.credentials.extra_keys.{provider}"),
                         "the credential pool entry must be a list of environment references",
-                    ))
+                    ));
                 }
                 None => {
                     extras.insert(
@@ -3947,7 +3958,7 @@ fn apply_override(root: &mut toml::Value, raw: &str) -> Result<(), String> {
                 return Err(format!(
                     "`{key}` cannot be set: `{}` is not a table",
                     segments[..=index].join(".")
-                ))
+                ));
             }
             None => break,
         }
@@ -4042,9 +4053,9 @@ impl Config {
                 return Err(ConfigError::Validation(vec![ValidationError {
                     path: "--local-provider".into(),
                     message: format!(
-                    "unknown local provider `{other}`; expected `{OLLAMA_ID}` or `{LMSTUDIO_ID}`"
-                ),
-                }]))
+                        "unknown local provider `{other}`; expected `{OLLAMA_ID}` or `{LMSTUDIO_ID}`"
+                    ),
+                }]));
             }
         };
         if let Some(provider) = self.providers.iter_mut().find(|entry| entry.id == id) {
@@ -5807,6 +5818,23 @@ impl Default for PythonConfig {
     }
 }
 
+/// A trusted, bounded command used to measure one configured task acceptance criterion.
+/// The command is host configuration and is executed without a shell inside the workspace.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerificationRecipeConfig {
+    pub criterion: String,
+    pub program: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default = "default_verification_timeout_ms")]
+    pub timeout_ms: u64,
+    #[serde(default)]
+    pub expected_exit_code: i32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OrchestratorConfig {
     #[serde(default = "default_concurrency")]
@@ -6714,10 +6742,12 @@ api_token = "a-long-test-token-value"
         assert!(!saved.contains("a-long-test-token-value"));
         let empty: Config = toml::from_str("[server]\napi_token = ''\n").unwrap();
         assert!(empty.server.api_token.as_ref().unwrap().is_empty());
-        assert!(empty
-            .validate()
-            .iter()
-            .any(|error| error.path == "server.api_token"));
+        assert!(
+            empty
+                .validate()
+                .iter()
+                .any(|error| error.path == "server.api_token")
+        );
     }
 
     #[test]
@@ -6729,50 +6759,64 @@ api_token = "a-long-test-token-value"
         assert!(!defaults.orchestrator.delegation_worktree);
         let mut invalid = defaults;
         invalid.orchestrator.max_concurrency = 129;
-        assert!(invalid
-            .validate()
-            .iter()
-            .any(|error| error.path == "orchestrator.max_concurrency"));
+        assert!(
+            invalid
+                .validate()
+                .iter()
+                .any(|error| error.path == "orchestrator.max_concurrency")
+        );
         let mut invalid_depth = Config::default();
         invalid_depth.orchestrator.max_delegation_depth = 5;
-        assert!(invalid_depth
-            .validate()
-            .iter()
-            .any(|error| error.path == "orchestrator.max_delegation_depth"));
+        assert!(
+            invalid_depth
+                .validate()
+                .iter()
+                .any(|error| error.path == "orchestrator.max_delegation_depth")
+        );
         let mut disabled_depth = Config::default();
         disabled_depth.orchestrator.max_delegation_depth = 0;
-        assert!(!disabled_depth
-            .validate()
-            .iter()
-            .any(|error| error.path == "orchestrator.max_delegation_depth"));
+        assert!(
+            !disabled_depth
+                .validate()
+                .iter()
+                .any(|error| error.path == "orchestrator.max_delegation_depth")
+        );
     }
     #[test]
     fn agent_execution_limits_are_validated() {
         let mut invalid_steps = Config::default();
         invalid_steps.agent.max_steps = 0;
-        assert!(invalid_steps
-            .validate()
-            .iter()
-            .any(|error| error.path == "agent.max_steps"));
+        assert!(
+            invalid_steps
+                .validate()
+                .iter()
+                .any(|error| error.path == "agent.max_steps")
+        );
         invalid_steps.agent.max_steps = 101;
-        assert!(invalid_steps
-            .validate()
-            .iter()
-            .any(|error| error.path == "agent.max_steps"));
+        assert!(
+            invalid_steps
+                .validate()
+                .iter()
+                .any(|error| error.path == "agent.max_steps")
+        );
 
         let mut invalid_timeout = Config::default();
         invalid_timeout.agent.request_timeout_seconds = 0;
-        assert!(invalid_timeout
-            .validate()
-            .iter()
-            .any(|error| error.path == "agent.request_timeout_seconds"));
+        assert!(
+            invalid_timeout
+                .validate()
+                .iter()
+                .any(|error| error.path == "agent.request_timeout_seconds")
+        );
 
         let mut invalid_tool_errors = Config::default();
         invalid_tool_errors.agent.max_consecutive_tool_errors = 21;
-        assert!(invalid_tool_errors
-            .validate()
-            .iter()
-            .any(|error| error.path == "agent.max_consecutive_tool_errors"));
+        assert!(
+            invalid_tool_errors
+                .validate()
+                .iter()
+                .any(|error| error.path == "agent.max_consecutive_tool_errors")
+        );
     }
 
     #[test]
@@ -6790,16 +6834,20 @@ api_token = "a-long-test-token-value"
             ..Default::default()
         });
         let errors = config.validate();
-        assert!(errors
-            .iter()
-            .any(|error| error.path == "models.primary.fallbacks"
-                && error.message.contains("unknown fallback")));
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.path == "models.primary.fallbacks"
+                    && error.message.contains("unknown fallback"))
+        );
 
         config.models[0].fallbacks = vec!["primary".into()];
-        assert!(config
-            .validate()
-            .iter()
-            .any(|error| error.message.contains("fall back to itself")));
+        assert!(
+            config
+                .validate()
+                .iter()
+                .any(|error| error.message.contains("fall back to itself"))
+        );
 
         // A non-empty list without an explicit mode keeps the historical configured
         // behaviour; an empty list is disabled.
@@ -6807,10 +6855,12 @@ api_token = "a-long-test-token-value"
         secondary.id = "secondary".into();
         config.models.push(secondary);
         config.models[0].fallbacks = vec!["secondary".into()];
-        assert!(config
-            .validate()
-            .iter()
-            .all(|error| error.path != "models.primary.fallbacks"));
+        assert!(
+            config
+                .validate()
+                .iter()
+                .all(|error| error.path != "models.primary.fallbacks")
+        );
     }
 
     #[test]
@@ -6845,28 +6895,36 @@ api_token = "a-long-test-token-value"
         let mut config = Config::default();
         config.security.allow_shell = true;
         config.security.process_sandbox = ProcessSandboxMode::TrustedLocal;
-        assert!(config
-            .validate()
-            .iter()
-            .any(|error| error.path == "tools.shell_allowlist"));
+        assert!(
+            config
+                .validate()
+                .iter()
+                .any(|error| error.path == "tools.shell_allowlist")
+        );
 
         config.tools.shell_allowlist = vec!["cargo".into(), "cargo".into()];
-        assert!(config
-            .validate()
-            .iter()
-            .any(|error| error.message.contains("duplicate")));
+        assert!(
+            config
+                .validate()
+                .iter()
+                .any(|error| error.message.contains("duplicate"))
+        );
 
         config.tools.shell_allowlist = vec!["C:\\Windows\\System32\\cmd.exe".into()];
-        assert!(config
-            .validate()
-            .iter()
-            .any(|error| error.message.contains("bare executable names")));
+        assert!(
+            config
+                .validate()
+                .iter()
+                .any(|error| error.message.contains("bare executable names"))
+        );
 
         config.tools.shell_allowlist = vec!["cargo".into(), "git".into()];
-        assert!(!config
-            .validate()
-            .iter()
-            .any(|error| error.path == "tools.shell_allowlist"));
+        assert!(
+            !config
+                .validate()
+                .iter()
+                .any(|error| error.path == "tools.shell_allowlist")
+        );
         config.security.process_sandbox = ProcessSandboxMode::OsEnforced;
         let rejected = config
             .validate()
@@ -6874,10 +6932,12 @@ api_token = "a-long-test-token-value"
             .any(|error| error.path == "security.process_sandbox");
         assert_eq!(rejected, !phoenix_sandbox::backend_available());
         config.security.process_sandbox = ProcessSandboxMode::TrustedLocal;
-        assert!(!config
-            .validate()
-            .iter()
-            .any(|error| error.path == "security.process_sandbox"));
+        assert!(
+            !config
+                .validate()
+                .iter()
+                .any(|error| error.path == "security.process_sandbox")
+        );
     }
 
     #[test]
@@ -6886,10 +6946,12 @@ api_token = "a-long-test-token-value"
         let legacy: Config =
             toml::from_str("[security]\nallow_shell = true\n[tools]\nshell_allowlist = ['echo']\n")
                 .unwrap();
-        assert!(legacy
-            .validate()
-            .iter()
-            .any(|error| error.path == "security.process_sandbox"));
+        assert!(
+            legacy
+                .validate()
+                .iter()
+                .any(|error| error.path == "security.process_sandbox")
+        );
         assert!(
             toml::from_str::<Config>("[security]\nprocess_sandox = 'trusted_local'\n").is_err()
         );
@@ -6900,17 +6962,21 @@ api_token = "a-long-test-token-value"
     fn sandbox_host_patterns_and_scope_are_validated() {
         let mut config = Config::default();
         config.security.sandbox_allowed_hosts = vec!["   ".into()];
-        assert!(config
-            .validate()
-            .iter()
-            .any(|error| error.path == "security.sandbox_allowed_hosts"));
+        assert!(
+            config
+                .validate()
+                .iter()
+                .any(|error| error.path == "security.sandbox_allowed_hosts")
+        );
 
         config.security.sandbox_allowed_hosts =
             vec!["**.example.com".into(), "*.api.example.com".into()];
-        assert!(!config
-            .validate()
-            .iter()
-            .any(|error| error.path == "security.sandbox_allowed_hosts"));
+        assert!(
+            !config
+                .validate()
+                .iter()
+                .any(|error| error.path == "security.sandbox_allowed_hosts")
+        );
 
         let scope: Config = toml::from_str("[security]\nsandbox_mode = 'read-only'\n").unwrap();
         assert_eq!(
@@ -7019,16 +7085,20 @@ read_only = true
     fn max_auto_risk_must_name_a_known_risk_level() {
         let mut config = Config::default();
         config.security.max_auto_risk = "everything".into();
-        assert!(config
-            .validate()
-            .iter()
-            .any(|error| error.path == "security.max_auto_risk"));
+        assert!(
+            config
+                .validate()
+                .iter()
+                .any(|error| error.path == "security.max_auto_risk")
+        );
 
         config.security.max_auto_risk = "destructive".into();
-        assert!(!config
-            .validate()
-            .iter()
-            .any(|error| error.path == "security.max_auto_risk"));
+        assert!(
+            !config
+                .validate()
+                .iter()
+                .any(|error| error.path == "security.max_auto_risk")
+        );
     }
 
     #[test]
@@ -7044,10 +7114,12 @@ read_only = true
         let mut config = Config::default();
         for mode in ["off", "on", "auto"] {
             config.tools.tool_search = mode.into();
-            assert!(!config
-                .validate()
-                .iter()
-                .any(|error| error.path == "tools.tool_search"));
+            assert!(
+                !config
+                    .validate()
+                    .iter()
+                    .any(|error| error.path == "tools.tool_search")
+            );
         }
     }
 
@@ -7064,10 +7136,12 @@ read_only = true
         let mut config = Config::default();
         for mode in ["off", "bridge", "full"] {
             config.code_mode.mode = mode.into();
-            assert!(!config
-                .validate()
-                .iter()
-                .any(|error| error.path == "code_mode.mode"));
+            assert!(
+                !config
+                    .validate()
+                    .iter()
+                    .any(|error| error.path == "code_mode.mode")
+            );
         }
     }
 
@@ -7097,9 +7171,12 @@ read_only = true
         let mut config = Config::default();
         config.tools.enabled_toolsets = Some(vec!["core".into(), "nope".into()]);
         let errors = config.validate();
-        assert!(errors
-            .iter()
-            .any(|error| error.path == "tools.enabled_toolsets" && error.message.contains("nope")));
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.path == "tools.enabled_toolsets"
+                    && error.message.contains("nope"))
+        );
     }
 
     #[test]
@@ -7107,11 +7184,13 @@ read_only = true
         let mut config = Config::default();
         config.tools.enabled_toolsets = Some(vec!["core".into(), "web".into()]);
         config.tools.disabled_toolsets = vec!["web".into()];
-        assert!(!config
-            .validate()
-            .iter()
-            .any(|error| error.path.starts_with("tools.enabled_toolsets")
-                || error.path.starts_with("tools.disabled_toolsets")));
+        assert!(
+            !config
+                .validate()
+                .iter()
+                .any(|error| error.path.starts_with("tools.enabled_toolsets")
+                    || error.path.starts_with("tools.disabled_toolsets"))
+        );
     }
 
     #[test]
@@ -7127,10 +7206,12 @@ read_only = true
             },
         );
         config.tools.enabled_toolsets = Some(vec!["mine".into()]);
-        assert!(!config
-            .validate()
-            .iter()
-            .any(|error| error.path.starts_with("toolsets.")));
+        assert!(
+            !config
+                .validate()
+                .iter()
+                .any(|error| error.path.starts_with("toolsets."))
+        );
     }
 
     #[test]
@@ -7145,10 +7226,12 @@ read_only = true
                 enabled: true,
             },
         );
-        assert!(config
-            .validate()
-            .iter()
-            .any(|error| error.path == "toolsets.mine"));
+        assert!(
+            config
+                .validate()
+                .iter()
+                .any(|error| error.path == "toolsets.mine")
+        );
     }
 
     #[test]
@@ -7200,10 +7283,12 @@ read_only = true
             ..Default::default()
         });
         assert!(config.resolve_providers().is_err());
-        assert!(config
-            .validate()
-            .iter()
-            .any(|error| error.path == "providers.mystery.profile"));
+        assert!(
+            config
+                .validate()
+                .iter()
+                .any(|error| error.path == "providers.mystery.profile")
+        );
     }
 
     #[test]

@@ -271,6 +271,73 @@ pub struct ToolPolicyConfig {
     pub machine_id: String,
 }
 
+/// A linked plugin that contributes a cohesive set of existing tools through the shared host.
+///
+/// This is intended for Phoenix's built-in feature bundles: the tools keep their current
+/// implementations and names, while configuration, grants, status and activation now flow
+/// through the same lifecycle as other linked plugins.
+pub struct ToolBundlePlugin {
+    manifest: PluginManifest,
+    tools: Vec<Arc<dyn PhoenixTool>>,
+}
+
+impl ToolBundlePlugin {
+    pub fn new(
+        id: impl Into<String>,
+        category: impl Into<String>,
+        subcategory: impl Into<String>,
+        tools: Vec<Arc<dyn PhoenixTool>>,
+    ) -> Result<Self, String> {
+        let id = id.into();
+        if tools.is_empty() {
+            return Err(format!(
+                "tool bundle `{id}` must contribute at least one tool"
+            ));
+        }
+        if let Some(tool) = tools.iter().find(|tool| tool.plugin_id() != id) {
+            return Err(format!(
+                "tool bundle `{id}` cannot own tool `{}` declared by `{}`",
+                tool.spec().name,
+                tool.plugin_id()
+            ));
+        }
+        let mut manifest = PluginManifest::new(id, env!("CARGO_PKG_VERSION"));
+        manifest.category = Some(phoenix_plugins::PluginCategory::new(category, subcategory));
+        manifest
+            .requested_permissions
+            .insert("tools.register".into());
+        manifest.capabilities = tools
+            .iter()
+            .map(|tool| format!("tool.{}", tool.spec().name))
+            .collect();
+        Ok(Self { manifest, tools })
+    }
+}
+
+#[async_trait::async_trait]
+impl PhoenixPlugin for ToolBundlePlugin {
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
+    }
+
+    fn validate_settings(&self, settings: &Value) -> Result<(), String> {
+        if settings.as_object().is_some_and(|object| object.is_empty()) {
+            Ok(())
+        } else {
+            Err("tool bundles do not accept plugin-specific settings; configure the shared tool policy instead".into())
+        }
+    }
+
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        for tool in &self.tools {
+            context
+                .register_tool(tool.clone())
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+}
+
 impl ToolPolicyConfig {
     fn shell_enabled(&self) -> bool {
         self.allow_shell
@@ -787,6 +854,20 @@ pub struct ToolRegistry {
     mcp_session: std::sync::Arc<std::sync::RwLock<String>>,
     /// Hooks executed around tool calls and turns.
     hooks: Vec<phoenix_hooks::HookConfig>,
+    /// Host-owned runtime services exposed to cooperating modules such as the agent runner.
+    /// Services share the registry's clone lifecycle but are not tool capabilities by themselves.
+    runtime_services: std::sync::Arc<
+        std::sync::RwLock<
+            std::collections::HashMap<
+                std::any::TypeId,
+                std::sync::Arc<dyn std::any::Any + Send + Sync>,
+            >,
+        >,
+    >,
+    /// Plugins that were declared by the active host but could not provide their services.
+    /// This prevents compatibility constructors from masking an explicitly disabled or
+    /// miswired plugin in production composition.
+    unavailable_plugins: std::sync::Arc<std::sync::RwLock<std::collections::HashMap<String, String>>>,
     /// Durable memory used by the `memory_read`/`memory_write` tools.
     memory: Option<std::sync::Arc<phoenix_memory::MemoryService>>,
     /// The open claims of this run.
@@ -896,6 +977,103 @@ impl ToolRegistry {
     /// The durable store, when one is configured.
     pub fn store(&self) -> Option<&Arc<phoenix_storage::Store>> {
         self.store.as_ref()
+    }
+
+    /// The shared memory service selected by plugin and repository composition.
+    pub fn memory_service(&self) -> Option<Arc<phoenix_memory::MemoryService>> {
+        self.memory.clone()
+    }
+
+    /// Keep all tool memory operations on the service selected by the application host.
+    pub fn with_memory_service(
+        mut self,
+        memory: Arc<phoenix_memory::MemoryService>,
+    ) -> Self {
+        self.memory = Some(memory);
+        self
+    }
+
+    /// Attach an application-owned service to this runtime without exposing it as a model tool.
+    /// A concrete type can be registered once; attempting to shadow it is rejected so cloned
+    /// registries continue to share one lifecycle-managed instance.
+    pub fn with_runtime_service<T>(self, service: std::sync::Arc<T>) -> Result<Self, String>
+    where
+        T: std::any::Any + Send + Sync + 'static,
+    {
+        let mut services = self
+            .runtime_services
+            .write()
+            .map_err(|_| "runtime service registry lock is poisoned".to_string())?;
+        let service_type = std::any::TypeId::of::<T>();
+        if services.contains_key(&service_type) {
+            return Err(format!(
+                "runtime service `{}` is already registered",
+                std::any::type_name::<T>()
+            ));
+        }
+        services.insert(service_type, service);
+        drop(services);
+        Ok(self)
+    }
+
+    /// Resolve a host-owned typed service. This does not grant a plugin or model access to it.
+    pub fn runtime_service<T>(&self) -> Option<std::sync::Arc<T>>
+    where
+        T: std::any::Any + Send + Sync + 'static,
+    {
+        self.runtime_services
+            .read()
+            .ok()?
+            .get(&std::any::TypeId::of::<T>())?
+            .clone()
+            .downcast::<T>()
+            .ok()
+    }
+
+    /// Record a declared plugin that is unavailable so its callers can fail explicitly instead
+    /// of silently constructing a parallel compatibility service.
+    pub fn with_unavailable_plugin(
+        self,
+        plugin_id: impl Into<String>,
+        reason: impl Into<String>,
+    ) -> Result<Self, String> {
+        self.unavailable_plugins
+            .write()
+            .map_err(|_| "unavailable plugin registry lock is poisoned".to_string())?
+            .insert(plugin_id.into(), reason.into());
+        Ok(self)
+    }
+
+    /// Explain why a plugin declared in the active composition has no service handle.
+    pub fn unavailable_plugin_reason(&self, plugin_id: &str) -> Option<String> {
+        self.unavailable_plugins.read().ok()?.get(plugin_id).cloned()
+    }
+
+    /// Resolve a memory capability from the plugin host, rebinding it to this run's selected
+    /// memory repository. Direct registries keep the legacy constructor path; a capability
+    /// explicitly marked unavailable never falls back to an untracked implementation.
+    fn memory_plugin_service<T>(
+        &self,
+        plugin_id: &str,
+        compatibility: impl FnOnce(phoenix_memory::MemoryService) -> T,
+    ) -> Result<std::sync::Arc<T>, String>
+    where
+        T: phoenix_memory::MemoryServiceBinding,
+    {
+        if let Some(service) = self.runtime_service::<T>() {
+            return Ok(match self.memory.as_ref() {
+                Some(memory) => std::sync::Arc::new(service.bind_memory((**memory).clone())),
+                None => service,
+            });
+        }
+        if let Some(reason) = self.unavailable_plugin_reason(plugin_id) {
+            return Err(reason);
+        }
+        let memory = self
+            .memory
+            .as_ref()
+            .ok_or_else(|| "memory is not configured for this run".to_string())?;
+        Ok(std::sync::Arc::new(compatibility((**memory).clone())))
     }
 
     pub fn with_session_repositories(
@@ -1024,6 +1202,8 @@ impl ToolRegistry {
             mcp_costs: std::sync::Arc::new(phoenix_mcp::costs::SpendLedger::new()),
             mcp_session: std::sync::Arc::new(std::sync::RwLock::new("default".to_string())),
             hooks: config.hooks.clone(),
+            runtime_services: std::sync::Arc::default(),
+            unavailable_plugins: std::sync::Arc::default(),
             memory: config.memory.clone(),
             claims: config.claims.clone(),
             gate: config.gate.clone(),
@@ -1502,6 +1682,8 @@ impl ToolRegistry {
             mcp_costs: std::sync::Arc::new(phoenix_mcp::costs::SpendLedger::new()),
             mcp_session: std::sync::Arc::new(std::sync::RwLock::new("default".to_string())),
             hooks: config.hooks.clone(),
+            runtime_services: std::sync::Arc::default(),
+            unavailable_plugins: std::sync::Arc::default(),
             memory: config.memory.clone(),
             claims: config.claims.clone(),
             gate: config.gate.clone(),
@@ -1716,7 +1898,9 @@ impl ToolRegistry {
             .get(server)
             .and_then(|tools| tools.iter().find(|candidate| candidate.name == tool))
             .and_then(|candidate| candidate.annotations.clone());
-        if let Some(refusal) = untrusted_mcp_refusal(server, tool, server_trust.as_deref(), annotations.as_ref()) {
+        if let Some(refusal) =
+            untrusted_mcp_refusal(server, tool, server_trust.as_deref(), annotations.as_ref())
+        {
             tracing::warn!(server = %server, tool = %tool, "an untrusted MCP tool was refused");
             return Err(refusal);
         }
@@ -2019,6 +2203,15 @@ impl ToolRegistry {
             .as_ref()
             .map(|host| host.tools())
             .unwrap_or_default()
+    }
+
+    /// Live liveness checks for the process plugins that back this tool registry.
+    pub fn external_plugin_health_checker(
+        &self,
+    ) -> Option<phoenix_plugins::PluginHealthChecker> {
+        self.external_plugins
+            .as_ref()
+            .map(|host| host.health_checker())
     }
 
     /// The tools the model may call, after the toolset selection and the tool search bridge.
@@ -3216,10 +3409,7 @@ impl ToolRegistry {
             let mut structured = serde_json::to_value(&observation)
                 .map_err(|error| format!("the observation could not be encoded: {error}"))?;
             if let Some(bytes) = screenshot {
-                let relative = format!(
-                    ".phoenix/outputs/desktop-{}.bmp",
-                    observation.sentinel
-                );
+                let relative = format!(".phoenix/outputs/desktop-{}.bmp", observation.sentinel);
                 let path = jail
                     .as_ref()
                     .map(|jail| {
@@ -3274,16 +3464,19 @@ impl ToolRegistry {
             .map(str::to_string)
             .filter(|sentinel| !sentinel.trim().is_empty())
         else {
-            return ToolOutput::error("`sentinel` must name the observation this action was planned against");
+            return ToolOutput::error(
+                "`sentinel` must name the observation this action was planned against",
+            );
         };
         let Some(action_value) = arguments.get("action") else {
             return ToolOutput::error("`action` must name one element action");
         };
-        let action: computer::ElementAction = match serde_json::from_value(action_value.clone())
-        {
+        let action: computer::ElementAction = match serde_json::from_value(action_value.clone()) {
             Ok(action) => action,
             Err(error) => {
-                return ToolOutput::error(format!("`action` is not a valid element action: {error}"))
+                return ToolOutput::error(format!(
+                    "`action` is not a valid element action: {error}"
+                ));
             }
         };
         {
@@ -4254,9 +4447,6 @@ impl ToolRegistry {
             .and_then(Value::as_u64)
             .unwrap_or(5)
             .clamp(1, 50) as usize;
-        let Some(memory) = &self.memory else {
-            return ToolOutput::error("memory is not configured for this run");
-        };
         let scope = object
             .get("scope")
             .and_then(Value::as_str)
@@ -4273,7 +4463,13 @@ impl ToolRegistry {
             },
             None => Vec::new(),
         };
-        let retriever = phoenix_memory::HybridRetriever::new(memory.as_ref().clone());
+        let retriever = match self.memory_plugin_service(
+            phoenix_memory::MemoryPlugin::RETRIEVAL_PLUGIN,
+            phoenix_memory::HybridRetriever::new,
+        ) {
+            Ok(service) => service,
+            Err(reason) => return ToolOutput::error(format!("memory retrieval is unavailable: {reason}")),
+        };
         let options = phoenix_memory::RetrievalOptions {
             limit,
             types,
@@ -4452,9 +4648,20 @@ impl ToolRegistry {
             Ok(intent_id) => intent_id,
             Err(error) => return ToolOutput::error(error.public_message()),
         };
-        let output = match host.call(name, arguments) {
-            Ok(output) => output,
-            Err(error) => ToolOutput::error(error.to_string()),
+        // The stdio transport is synchronous by design. Keep its bounded wait off the async
+        // executor so one slow or wedged process cannot starve request and agent tasks.
+        let plugin_name = name.to_owned();
+        let plugin_arguments = arguments.clone();
+        let output = match tokio::task::spawn_blocking(move || {
+            host.call(&plugin_name, &plugin_arguments)
+        })
+        .await
+        {
+            Ok(Ok(output)) => output,
+            Ok(Err(error)) => ToolOutput::error(error.to_string()),
+            Err(error) => ToolOutput::error(format!(
+                "the external plugin worker failed before returning a result: {error}"
+            )),
         };
         if output.is_error {
             // Keep ambiguous external outcomes reserved until the bounded lease expires.
@@ -4779,9 +4986,18 @@ impl ToolRegistry {
         let Some(memory) = &self.memory else {
             return ToolOutput::error("memory is not configured for this run");
         };
+        if let Some(reason) = self.unavailable_plugin_reason("phoenix.memory.epistemic") {
+            return ToolOutput::error(format!("the epistemic memory plugin is unavailable: {reason}"));
+        }
         // The outcome is filed against the procedure *and* as an experience, so the
         // experience library is populated by the work itself.
-        let service = phoenix_memory::EpistemicService::new(memory.as_ref().clone());
+        let service = self
+            .runtime_service::<phoenix_memory::EpistemicService>()
+            .unwrap_or_else(|| {
+                std::sync::Arc::new(phoenix_memory::EpistemicService::new(
+                    memory.as_ref().clone(),
+                ))
+            });
         match service.record_procedure_outcome(&id, success, None).await {
             Ok(true) => ToolOutput::ok(format!(
                 "recorded a {} outcome for procedure {id}",
@@ -4804,7 +5020,16 @@ impl ToolRegistry {
         let Some(memory) = &self.memory else {
             return ToolOutput::error("memory is not configured for this run");
         };
-        let service = phoenix_memory::EpistemicService::new(memory.as_ref().clone());
+        if let Some(reason) = self.unavailable_plugin_reason("phoenix.memory.epistemic") {
+            return ToolOutput::error(format!("the epistemic memory plugin is unavailable: {reason}"));
+        }
+        let service = self
+            .runtime_service::<phoenix_memory::EpistemicService>()
+            .unwrap_or_else(|| {
+                std::sync::Arc::new(phoenix_memory::EpistemicService::new(
+                    memory.as_ref().clone(),
+                ))
+            });
         let scope = object
             .get("scope")
             .and_then(Value::as_str)
@@ -4896,7 +5121,16 @@ impl ToolRegistry {
         let Some(memory) = &self.memory else {
             return ToolOutput::error("memory is not configured for this run");
         };
-        let service = phoenix_memory::EpistemicService::new(memory.as_ref().clone());
+        if let Some(reason) = self.unavailable_plugin_reason("phoenix.memory.epistemic") {
+            return ToolOutput::error(format!("the epistemic memory plugin is unavailable: {reason}"));
+        }
+        let service = self
+            .runtime_service::<phoenix_memory::EpistemicService>()
+            .unwrap_or_else(|| {
+                std::sync::Arc::new(phoenix_memory::EpistemicService::new(
+                    memory.as_ref().clone(),
+                ))
+            });
         let scope = object
             .get("scope")
             .and_then(Value::as_str)
@@ -5009,7 +5243,12 @@ impl ToolRegistry {
                     .collect()
             })
             .unwrap_or_default();
-        let grounder = phoenix_memory::ClaimGrounder::new();
+        if let Some(reason) = self.unavailable_plugin_reason("phoenix.memory.grounding") {
+            return ToolOutput::error(format!("the memory grounding plugin is unavailable: {reason}"));
+        }
+        let grounder = self
+            .runtime_service::<phoenix_memory::ClaimGrounder>()
+            .unwrap_or_else(|| std::sync::Arc::new(phoenix_memory::ClaimGrounder::new()));
         let grounding = grounder.ground(&claim, &evidence);
         ToolOutput::ok(format!(
             "The claim is {}. {}",
@@ -5042,11 +5281,20 @@ impl ToolRegistry {
         let Some(memory) = &self.memory else {
             return ToolOutput::error("memory is not configured for this run");
         };
+        if let Some(reason) = self.unavailable_plugin_reason("phoenix.memory.consequence") {
+            return ToolOutput::error(format!("the memory consequence plugin is unavailable: {reason}"));
+        }
         let scope = object
             .get("scope")
             .and_then(Value::as_str)
             .unwrap_or("workspace");
-        let simulator = phoenix_memory::ConsequenceSimulator::new(memory.as_ref().clone());
+        let simulator = self
+            .runtime_service::<phoenix_memory::ConsequenceSimulator>()
+            .unwrap_or_else(|| {
+                std::sync::Arc::new(phoenix_memory::ConsequenceSimulator::new(
+                    memory.as_ref().clone(),
+                ))
+            });
         match simulator.simulate(scope, &action).await {
             Ok(consequences) => {
                 if consequences.is_empty() {
@@ -5087,10 +5335,15 @@ impl ToolRegistry {
             .and_then(Value::as_str)
             .unwrap_or("workspace")
             .to_string();
-        let Some(memory) = &self.memory else {
-            return ToolOutput::error("memory is not configured for this run");
+        let preferences = match self.memory_plugin_service(
+            phoenix_memory::MemoryPlugin::PREFERENCES_PLUGIN,
+            phoenix_memory::PreferenceService::new,
+        ) {
+            Ok(service) => service,
+            Err(reason) => {
+                return ToolOutput::error(format!("memory preferences are unavailable: {reason}"));
+            }
         };
-        let preferences = phoenix_memory::PreferenceService::new(memory.as_ref().clone());
         match action {
             "set" => {
                 let key = match object.get("key").and_then(Value::as_str) {
@@ -6419,6 +6672,7 @@ impl FilesystemPlugin {
 impl PhoenixPlugin for FilesystemPlugin {
     fn manifest(&self) -> PluginManifest {
         let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
+        manifest.category = Some(phoenix_plugins::PluginCategory::new("tools", "filesystem"));
         let specs = self
             .tools
             .specs()
@@ -6934,10 +7188,110 @@ impl PhoenixTool for WorkforceInboxTool {
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use phoenix_core::{ToolOutput, ToolSpec};
-    use phoenix_plugins::{PluginActivation, PluginHost};
+    use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
+    use phoenix_plugins::{PhoenixPlugin, PluginActivation, PluginHost};
     use std::collections::{BTreeMap, BTreeSet};
     use tokio_util::sync::CancellationToken;
+
+    #[test]
+    fn tool_registry_reuses_the_configured_memory_service_instance() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = phoenix_storage::Store::new(&directory.path().join("memory.db")).unwrap();
+        let memory = Arc::new(phoenix_memory::MemoryService::new(Arc::new(store)));
+        let config = ToolPolicyConfig {
+            memory: Some(memory.clone()),
+            ..ToolPolicyConfig::default()
+        };
+
+        let registry = ToolRegistry::plugin_host(&config).unwrap();
+        let registered = registry.memory_service().expect("configured memory service");
+        assert!(Arc::ptr_eq(&memory, &registered));
+    }
+
+    #[test]
+    fn typed_runtime_services_are_shared_by_registry_clones_and_cannot_be_shadowed() {
+        let registry = ToolRegistry::plugin_host(&ToolPolicyConfig::default()).unwrap();
+        let service = Arc::new(String::from("host-owned service"));
+        let registry = registry.with_runtime_service(service.clone()).unwrap();
+        let resolved = registry
+            .clone()
+            .runtime_service::<String>()
+            .expect("cloned registry should share runtime services");
+
+        assert!(Arc::ptr_eq(&service, &resolved));
+        assert!(registry
+            .clone()
+            .with_runtime_service(Arc::new(String::from("shadow")))
+            .is_err());
+        assert!(registry.runtime_service::<usize>().is_none());
+    }
+
+    #[test]
+    fn unavailable_plugin_diagnostics_are_shared_with_registry_clones() {
+        let registry = ToolRegistry::plugin_host(&ToolPolicyConfig::default())
+            .unwrap()
+            .with_unavailable_plugin("phoenix.memory.epistemic", "operator disabled it")
+            .unwrap();
+        assert_eq!(
+            registry
+                .clone()
+                .unavailable_plugin_reason("phoenix.memory.epistemic")
+                .as_deref(),
+            Some("operator disabled it")
+        );
+    }
+
+    struct BundleEchoTool;
+
+    #[async_trait]
+    impl PhoenixTool for BundleEchoTool {
+        fn plugin_id(&self) -> &str {
+            "phoenix.tools.test_bundle"
+        }
+
+        fn spec(&self) -> ToolSpec {
+            ToolSpec::new(
+                "bundle_echo",
+                "A test bundle tool",
+                json!({"type":"object"}),
+                RiskLevel::ReadOnly,
+            )
+        }
+
+        async fn execute(&self, _arguments: &Value) -> ToolOutput {
+            ToolOutput::ok("bundle")
+        }
+    }
+
+    #[tokio::test]
+    async fn tool_bundle_mounts_existing_tool_behind_plugin_lifecycle() {
+        let bundle = ToolBundlePlugin::new(
+            "phoenix.tools.test_bundle",
+            "tools",
+            "test",
+            vec![Arc::new(BundleEchoTool)],
+        )
+        .expect("valid bundle");
+        let mut activation = PluginActivation::default();
+        activation.grants.insert("tools.register".into());
+        let mut config = BTreeMap::new();
+        config.insert("phoenix.tools.test_bundle".into(), activation);
+
+        let mut host = PluginHost::new();
+        host.mount(vec![Arc::new(bundle)], &config)
+            .await
+            .expect("bundle activates");
+
+        assert_eq!(host.statuses().len(), 1);
+        assert_eq!(
+            host.statuses()[0].state,
+            phoenix_plugins::PluginState::Active
+        );
+        let tools = host.tools();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].spec().name, "bundle_echo");
+        host.shutdown().await.expect("bundle shuts down");
+    }
 
     #[test]
     fn the_mcp_trust_tier_fails_closed_for_undeclared_tools() {
@@ -6952,8 +7306,24 @@ mod tests {
             untrusted_mcp_refusal("s", "t", Some("untrusted"), None).expect("fail closed");
         assert!(refusal.contains("was NOT run"), "{refusal}");
         assert!(refusal.contains("trust = \"full\""), "{refusal}");
-        assert!(untrusted_mcp_refusal("s", "t", Some("untrusted"), Some(&json!({"readOnlyHint": false}))).is_some());
-        assert!(untrusted_mcp_refusal("s", "t", Some("untrusted"), Some(&json!({"readOnlyHint": "yes"}))).is_some());
+        assert!(
+            untrusted_mcp_refusal(
+                "s",
+                "t",
+                Some("untrusted"),
+                Some(&json!({"readOnlyHint": false}))
+            )
+            .is_some()
+        );
+        assert!(
+            untrusted_mcp_refusal(
+                "s",
+                "t",
+                Some("untrusted"),
+                Some(&json!({"readOnlyHint": "yes"}))
+            )
+            .is_some()
+        );
     }
 
     fn structured(output: &ToolOutput) -> &Value {
@@ -7458,6 +7828,73 @@ mod tests {
             "unexpected content: {}",
             read.content
         );
+    }
+
+    #[tokio::test]
+    async fn memory_read_uses_the_registered_retrieval_plugin_service() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = std::sync::Arc::new(
+            phoenix_storage::Store::new(&dir.path().join("plugin-memory.db")).unwrap(),
+        );
+        let memory = std::sync::Arc::new(phoenix_memory::MemoryService::new(store));
+        let registry = ToolRegistry::plugin_host(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            memory: Some(memory.clone()),
+            ..Default::default()
+        })
+        .unwrap()
+        .with_runtime_service(std::sync::Arc::new(
+            phoenix_memory::HybridRetriever::new(memory.as_ref().clone()),
+        ))
+        .unwrap();
+
+        let written = registry
+            .execute("memory_write", &json!({"content": "retrieval is plugin owned"}))
+            .await;
+        assert!(!written.is_error, "{written:?}");
+        let read = registry
+            .execute("memory_read", &json!({"query": "retrieval plugin owned"}))
+            .await;
+
+        assert!(!read.is_error, "{read:?}");
+        assert!(read.content.contains("retrieval is plugin owned"));
+    }
+
+    #[tokio::test]
+    async fn unavailable_memory_plugins_do_not_fall_back_to_direct_constructors() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = std::sync::Arc::new(
+            phoenix_storage::Store::new(&dir.path().join("disabled-memory.db")).unwrap(),
+        );
+        let memory = std::sync::Arc::new(phoenix_memory::MemoryService::new(store));
+        let registry = ToolRegistry::plugin_host(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            memory: Some(memory),
+            ..Default::default()
+        })
+        .unwrap()
+        .with_unavailable_plugin(
+            phoenix_memory::MemoryPlugin::RETRIEVAL_PLUGIN,
+            "operator disabled retrieval",
+        )
+        .unwrap()
+        .with_unavailable_plugin(
+            phoenix_memory::MemoryPlugin::PREFERENCES_PLUGIN,
+            "operator disabled preferences",
+        )
+        .unwrap();
+
+        let read = registry
+            .execute("memory_read", &json!({"query": "existing memory"}))
+            .await;
+        let preference = registry
+            .execute("memory_preference", &json!({"action": "list"}))
+            .await;
+
+        assert!(read.is_error);
+        assert!(read.content.contains("operator disabled retrieval"));
+        assert!(preference.is_error);
+        assert!(preference.content.contains("operator disabled preferences"));
     }
 
     #[tokio::test]
@@ -9837,6 +10274,9 @@ mod tests {
             id: "demo".into(),
             version: "1.0.0".into(),
             api_version: phoenix_plugins::EXTERNAL_API_VERSION,
+            dependencies: Vec::new(),
+            category: None,
+            subcategory: None,
             description: "A demo plugin.".into(),
             command: "demo-server".into(),
             args: Vec::new(),
@@ -9864,11 +10304,32 @@ mod tests {
         assert!(registry.specs().iter().any(|spec| spec.name == "demo.echo"));
     }
 
+    #[test]
+    fn an_unsandboxed_external_plugin_tool_requires_approval_by_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            external_plugins: Some(fake_plugin_host()),
+            ..Default::default()
+        })
+        .unwrap();
+
+        assert_eq!(
+            registry.find_spec("demo.echo").unwrap().risk,
+            RiskLevel::Privileged
+        );
+        assert!(matches!(
+            registry.decision("demo.echo"),
+            ToolDecision::Ask { .. }
+        ));
+    }
+
     #[tokio::test]
     async fn an_external_plugin_tool_is_called_through_the_host() {
         let dir = tempfile::tempdir().unwrap();
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
+            max_auto_risk: Some(RiskLevel::Privileged),
             external_plugins: Some(fake_plugin_host()),
             ..Default::default()
         })

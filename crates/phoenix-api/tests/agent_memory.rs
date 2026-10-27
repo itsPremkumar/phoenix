@@ -9,6 +9,7 @@ use axum::http::{header, StatusCode};
 use http::Request;
 use phoenix_config::Config;
 use phoenix_models::build_router;
+use phoenix_plugins::{PluginCategory, PluginState, PluginStatus};
 use phoenix_storage::Store;
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
@@ -564,6 +565,49 @@ async fn the_consequence_simulator_reports_what_an_action_would_touch() {
     assert_eq!(response.status(), StatusCode::OK);
     let body = body_json(response).await;
     assert!(!body["data"]["procedures"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn disabled_memory_plugin_is_reported_instead_of_using_a_compatibility_instance() {
+    let directory = tempdir().unwrap();
+    let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+    let mut config = Config::default();
+    config.auth.enabled = false;
+    let models = build_router(&config, None, None).unwrap();
+    let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+    let plugin_status = PluginStatus {
+        id: "phoenix.memory.grounding".into(),
+        version: "1".into(),
+        category: Some(PluginCategory::new("memory", "evidence_grounding")),
+        dependencies: vec!["phoenix.memory.core".into()],
+        capabilities: vec!["memory.claim_grounding".into()],
+        requested_permissions: vec!["services.register".into()],
+        granted_permissions: vec!["services.register".into()],
+        state: PluginState::Disabled,
+        failure_reason: None,
+    };
+    let app = phoenix_api::router_with_extras(
+        store,
+        config,
+        models,
+        tools,
+        vec![plugin_status],
+        phoenix_api::Extras::default(),
+    );
+
+    let response = app
+        .oneshot(
+            Request::post("/api/memory/ground")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"claim":"the build passed"}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = to_bytes(response.into_body(), 1024).await.unwrap();
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert!(body["error"].as_str().unwrap().contains("not active"));
 }
 
 #[tokio::test]

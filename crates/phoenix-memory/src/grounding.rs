@@ -221,6 +221,12 @@ impl ClaimGrounder {
     }
 }
 
+impl crate::MemoryServiceBinding for ClaimGrounder {
+    fn bind_memory(&self, _service: crate::MemoryService) -> Self {
+        self.clone()
+    }
+}
+
 /// The grounding of a whole report.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GroundReport {

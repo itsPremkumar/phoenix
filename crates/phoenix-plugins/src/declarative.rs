@@ -64,6 +64,14 @@ impl DeclarativePlugin {
 impl PhoenixPlugin for DeclarativePlugin {
     fn manifest(&self) -> crate::PluginManifest {
         let mut manifest = crate::PluginManifest::new(&self.manifest.id, &self.manifest.version);
+        manifest.category = self
+            .manifest
+            .category
+            .as_ref()
+            .zip(self.manifest.subcategory.as_ref())
+            .map(|(category, subcategory)| {
+                crate::PluginCategory::new(category, subcategory)
+            });
         manifest.dependencies = self.manifest.dependencies.clone();
         manifest.capabilities = self.manifest.capabilities.clone();
         manifest.requested_permissions = self
@@ -248,6 +256,8 @@ mod tests {
             id: "acme.status".into(),
             version: "1.0.0".into(),
             api_version: crate::PLUGIN_API_VERSION,
+            category: Some("integration".into()),
+            subcategory: Some("status".into()),
             description: "a test package".into(),
             dependencies: Vec::new(),
             capabilities: vec!["tool.acme_status".into()],
@@ -265,6 +275,15 @@ mod tests {
                 },
             }],
         }
+    }
+
+    #[test]
+    fn declarative_plugins_keep_the_package_inventory_category() {
+        let plugin = DeclarativePlugin::new(manifest());
+        assert_eq!(
+            PhoenixPlugin::manifest(&plugin).category,
+            Some(crate::PluginCategory::new("integration", "status"))
+        );
     }
 
     #[tokio::test]

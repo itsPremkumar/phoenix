@@ -55,6 +55,7 @@ pub mod hierarchy;
 pub mod hippo;
 pub mod metamemory;
 pub mod os;
+pub mod plugin;
 pub mod profiles;
 pub mod prospective;
 pub mod reflection;
@@ -70,5 +71,6 @@ pub mod working;
 pub mod zettel;
 
 pub use repo::CognitionRepo;
+pub use plugin::CognitionPlugin;
 pub use service::{service_from_config, CognitionService};
 pub use types::*;

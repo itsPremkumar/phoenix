@@ -13,7 +13,6 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use phoenix_agent::delegation;
 use phoenix_identity::Principal;
 use serde::Deserialize;
 use serde_json::json;
@@ -73,7 +72,7 @@ async fn mcp_spend(
 
 /// The routing picture: the selected backend, its status, and the registry.
 async fn delegation_routing(State(state): State<AppState>) -> Response {
-    let registry = delegation::global_registry();
+    let registry = state.agent.delegation_registry();
     let switch = state.agent.delegation_switch();
     let configured = switch.current();
     let active = registry.backend_info(&configured);

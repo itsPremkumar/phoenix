@@ -574,6 +574,15 @@ impl HybridRetriever {
     }
 }
 
+impl crate::MemoryServiceBinding for HybridRetriever {
+    fn bind_memory(&self, service: MemoryService) -> Self {
+        let mut bound = self.clone();
+        bound.embedder = service.embedder();
+        bound.service = service;
+        bound
+    }
+}
+
 /// The record's own relevance signals: how important it is, how confident the system
 /// is, and how recently it was touched.
 ///

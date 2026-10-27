@@ -232,6 +232,12 @@ impl Sentinel {
     }
 }
 
+impl crate::MemoryServiceBinding for Sentinel {
+    fn bind_memory(&self, service: MemoryService) -> Self {
+        Self::new(service)
+    }
+}
+
 /// The embedder the sentinel uses when the service has none.
 ///
 /// A store with no embedder still has a vector index, written by a local embedder at

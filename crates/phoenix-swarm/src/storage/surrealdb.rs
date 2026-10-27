@@ -18,6 +18,7 @@
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use surrealdb::engine::any::Any;
 use surrealdb::engine::local::Db;
 use surrealdb::engine::remote::ws::Ws;
 use surrealdb::Surreal;
@@ -28,10 +29,28 @@ use crate::storage::SwarmStore;
 
 const DB_NAME: &str = "swarm";
 
+#[derive(serde::Deserialize)]
+struct SchemaVersionRecord {
+    version: u32,
+}
+
 /// A SurrealDB-backed durable store, generic over the engine (`Db` in-memory by default,
 /// `Ws` for a remote endpoint).
 pub struct SurrealSwarmStore<E = Db> {
     db: Surreal<E>,
+    /// Prefix used only when the store is sharing Phoenix's primary database.
+    /// Standalone legacy stores retain their original record names.
+    table_prefix: &'static str,
+}
+
+impl<E> SurrealSwarmStore<E> {
+    fn table(&self, name: &str) -> String {
+        format!("{}{}", self.table_prefix, name)
+    }
+
+    fn index(&self, name: &str) -> String {
+        format!("{}{}", self.table_prefix, name)
+    }
 }
 
 impl<E> std::fmt::Debug for SurrealSwarmStore<E> {
@@ -87,7 +106,7 @@ impl SurrealSwarmStore<Db> {
         let db = Surreal::new::<Db>(()).await.map_err(surr)?;
         db.use_ns(namespace).await.map_err(surr)?;
         db.use_db(DB_NAME).await.map_err(surr)?;
-        Ok(SurrealSwarmStore { db })
+        Ok(SurrealSwarmStore { db, table_prefix: "" })
     }
 
     /// Connect to a remote SurrealDB server over WebSocket.
@@ -95,7 +114,21 @@ impl SurrealSwarmStore<Db> {
         let db = Surreal::new::<Ws>(endpoint.to_string()).await.map_err(surr)?;
         db.use_ns(namespace).await.map_err(surr)?;
         db.use_db(DB_NAME).await.map_err(surr)?;
-        Ok(SurrealSwarmStore { db })
+        Ok(SurrealSwarmStore { db, table_prefix: "" })
+    }
+}
+
+impl SurrealSwarmStore<Any> {
+    /// Build the swarm adapter over an already-selected SurrealDB database handle.
+    ///
+    /// Phoenix's primary storage composition owns database connection, namespace and
+    /// database selection. This constructor deliberately performs none of those actions;
+    /// it shares that configured handle and stores swarm records in the same primary DB.
+    pub fn from_shared_database(db: Surreal<Any>) -> Self {
+        Self {
+            db,
+            table_prefix: "phoenix_swarm_",
+        }
     }
 }
 
@@ -107,38 +140,83 @@ macro_rules! impl_swarm_store_for {
             async fn migrate(&self) -> Result<()> {
                 // Tables are lazily created on first write; we still define them (and a few
                 // lookup indexes) idempotently so the schema is explicit.
+                let credential = self.table("credential");
+                let session = self.table("session");
+                let lease = self.table("task_lease");
+                let message = self.table("message");
+                let event = self.table("swarm_event");
+                let schema_version = self.table("schema_version");
+                let note = self.table("note");
+                let proposal = self.table("proposal");
+                // Define the tiny metadata table first, then refuse a newer revision
+                // before touching the domain schema. A missing marker is an older legacy
+                // database and remains eligible for additive setup.
+                let mut response = self
+                    .db
+                    .query(format!("DEFINE TABLE IF NOT EXISTS {schema_version} SCHEMALESS;"))
+                    .await
+                    .map_err(surr)?;
+                response.check().map_err(surr)?;
+                let mut response = self
+                    .db
+                    .query(format!("SELECT * FROM {schema_version}:current;"))
+                    .await
+                    .map_err(surr)?;
+                response.check().map_err(surr)?;
+                let versions: Vec<SchemaVersionRecord> = response.take(0).map_err(surr)?;
+                if let Some(version) = versions.first().map(|record| record.version) {
+                    if version > crate::storage::migrate::CURRENT_SCHEMA_VERSION {
+                        return Err(SwarmError::Storage(format!(
+                            "database Swarm schema revision {version} is newer than this Phoenix build supports ({})",
+                            crate::storage::migrate::CURRENT_SCHEMA_VERSION
+                        )));
+                    }
+                }
                 let stmts = [
-                    "DEFINE TABLE IF NOT EXISTS credential SCHEMAFULL;",
-                    "DEFINE TABLE IF NOT EXISTS session SCHEMAFULL;",
-                    "DEFINE TABLE IF NOT EXISTS task_lease SCHEMAFULL;",
-                    "DEFINE TABLE IF NOT EXISTS message SCHEMAFULL;",
-                    "DEFINE TABLE IF NOT EXISTS swarm_event SCHEMAFULL;",
-                    "DEFINE TABLE IF NOT EXISTS note SCHEMAFULL;",
-                    "DEFINE TABLE IF NOT EXISTS proposal SCHEMAFULL;",
-                    "DEFINE INDEX IF NOT EXISTS cred_swarm ON TABLE credential FIELDS swarm_id;",
-                    "DEFINE INDEX IF NOT EXISTS sess_worker ON TABLE session FIELDS swarm_id, worker_id;",
-                    "DEFINE INDEX IF NOT EXISTS lease_task ON TABLE task_lease FIELDS task_id;",
-                    "DEFINE INDEX IF NOT EXISTS event_seq ON TABLE swarm_event FIELDS seq;",
-                    "DEFINE INDEX IF NOT EXISTS note_swarm ON TABLE note FIELDS swarm_id;",
-                    "DEFINE INDEX IF NOT EXISTS prop_swarm ON TABLE proposal FIELDS swarm_id;",
+                    format!("DEFINE TABLE IF NOT EXISTS {credential} SCHEMALESS;"),
+                    format!("DEFINE TABLE IF NOT EXISTS {session} SCHEMALESS;"),
+                    format!("DEFINE TABLE IF NOT EXISTS {lease} SCHEMALESS;"),
+                    format!("DEFINE TABLE IF NOT EXISTS {message} SCHEMALESS;"),
+                    format!("DEFINE TABLE IF NOT EXISTS {event} SCHEMALESS;"),
+                    format!("DEFINE TABLE IF NOT EXISTS {note} SCHEMALESS;"),
+                    format!("DEFINE TABLE IF NOT EXISTS {proposal} SCHEMALESS;"),
+                    format!("DEFINE INDEX IF NOT EXISTS {} ON TABLE {credential} FIELDS swarm_id;", self.index("cred_swarm")),
+                    format!("DEFINE INDEX IF NOT EXISTS {} ON TABLE {session} FIELDS swarm_id, worker_id;", self.index("sess_worker")),
+                    format!("DEFINE INDEX IF NOT EXISTS {} ON TABLE {lease} FIELDS task_id;", self.index("lease_task")),
+                    format!("DEFINE INDEX IF NOT EXISTS {} ON TABLE {event} FIELDS seq;", self.index("event_seq")),
+                    format!("DEFINE INDEX IF NOT EXISTS {} ON TABLE {event} FIELDS swarm_id, seq;", self.index("event_swarm_seq")),
+                    format!("DEFINE INDEX IF NOT EXISTS {} ON TABLE {note} FIELDS swarm_id;", self.index("note_swarm")),
+                    format!("DEFINE INDEX IF NOT EXISTS {} ON TABLE {proposal} FIELDS swarm_id;", self.index("prop_swarm")),
                 ];
                 for s in stmts {
-                    // DEFINE failures (e.g. already exists on some versions) are non-fatal.
-                    let _ = self.db.query(s).await;
+                    // Do not report the storage plugin as active when schema setup failed.
+                    // `IF NOT EXISTS` makes these definitions safe to retry during recovery.
+                    let mut response = self.db.query(s).await.map_err(surr)?;
+                    response.check().map_err(surr)?;
                 }
+                // Publish the revision only after the idempotent table/index setup
+                // succeeded. Use a prefixed record so shared-database tenants cannot
+                // overwrite Phoenix's other migration ledgers.
+                let version_statement = format!(
+                    "UPSERT {schema_version}:current CONTENT {{ version: {}, applied_at: time::now() }}",
+                    crate::storage::migrate::CURRENT_SCHEMA_VERSION,
+                );
+                let mut response = self.db.query(version_statement).await.map_err(surr)?;
+                response.check().map_err(surr)?;
                 Ok(())
             }
 
             // --- Credentials -----------------------------------------------
 
             async fn put_credential(&self, c: &Credential) -> Result<()> {
-                upsert(&self.db, "credential", &c.id, c).await
+                upsert(&self.db, &self.table("credential"), &c.id, c).await
             }
 
             async fn get_credential(&self, id: &str) -> Result<Option<Credential>> {
                 let resp = self
                     .db
-                    .query("SELECT * FROM type::thing('credential', $id)")
+                    .query("SELECT * FROM type::thing($table, $id)")
+                    .bind(("table", self.table("credential")))
                     .bind(("id", id))
                     .await
                     .map_err(surr)?;
@@ -149,8 +227,9 @@ macro_rules! impl_swarm_store_for {
                 let mut resp = self
                     .db
                     .query(
-                        "UPDATE type::thing('credential', $id) SET revoked_at = $at, revoke_reason = $r RETURN AFTER",
+                        "UPDATE type::thing($table, $id) SET revoked_at = $at, revoke_reason = $r RETURN AFTER",
                     )
+                    .bind(("table", self.table("credential")))
                     .bind(("id", id))
                     .bind(("at", at))
                     .bind(("r", reason))
@@ -167,13 +246,14 @@ macro_rules! impl_swarm_store_for {
             // --- Sessions ---------------------------------------------------
 
             async fn put_session(&self, s: &WorkerSession) -> Result<()> {
-                upsert(&self.db, "session", &s.session_id, s).await
+                upsert(&self.db, &self.table("session"), &s.session_id, s).await
             }
 
             async fn get_session(&self, id: &str) -> Result<Option<WorkerSession>> {
                 let resp = self
                     .db
-                    .query("SELECT * FROM type::thing('session', $id)")
+                    .query("SELECT * FROM type::thing($table, $id)")
+                    .bind(("table", self.table("session")))
                     .bind(("id", id))
                     .await
                     .map_err(surr)?;
@@ -183,7 +263,7 @@ macro_rules! impl_swarm_store_for {
             async fn session_by_worker(&self, swarm_id: &str, worker_id: &str) -> Result<Option<WorkerSession>> {
                 let resp = self
                     .db
-                    .query("SELECT * FROM session WHERE swarm_id = $s AND worker_id = $w LIMIT 1")
+                    .query(format!("SELECT * FROM {} WHERE swarm_id = $s AND worker_id = $w LIMIT 1", self.table("session")))
                     .bind(("s", swarm_id))
                     .bind(("w", worker_id))
                     .await
@@ -194,7 +274,7 @@ macro_rules! impl_swarm_store_for {
             async fn active_sessions(&self, swarm_id: &str) -> Result<Vec<WorkerSession>> {
                 let resp = self
                     .db
-                    .query("SELECT * FROM session WHERE swarm_id = $s")
+                    .query(format!("SELECT * FROM {} WHERE swarm_id = $s", self.table("session")))
                     .bind(("s", swarm_id))
                     .await
                     .map_err(surr)?;
@@ -205,7 +285,7 @@ macro_rules! impl_swarm_store_for {
             async fn session_by_reconnect_token(&self, token: &str) -> Result<Option<WorkerSession>> {
                 let resp = self
                     .db
-                    .query("SELECT * FROM session WHERE reconnect_token = $t LIMIT 1")
+                    .query(format!("SELECT * FROM {} WHERE reconnect_token = $t LIMIT 1", self.table("session")))
                     .bind(("t", token))
                     .await
                     .map_err(surr)?;
@@ -215,13 +295,14 @@ macro_rules! impl_swarm_store_for {
             // --- Leases -----------------------------------------------------
 
             async fn put_lease(&self, l: &TaskLease) -> Result<()> {
-                upsert(&self.db, "task_lease", &l.lease_id, l).await
+                upsert(&self.db, &self.table("task_lease"), &l.lease_id, l).await
             }
 
             async fn get_lease(&self, id: &str) -> Result<Option<TaskLease>> {
                 let resp = self
                     .db
-                    .query("SELECT * FROM type::thing('task_lease', $id)")
+                    .query("SELECT * FROM type::thing($table, $id)")
+                    .bind(("table", self.table("task_lease")))
                     .bind(("id", id))
                     .await
                     .map_err(surr)?;
@@ -231,7 +312,7 @@ macro_rules! impl_swarm_store_for {
             async fn lease_for_task(&self, task_id: &str) -> Result<Option<TaskLease>> {
                 let resp = self
                     .db
-                    .query("SELECT * FROM task_lease WHERE task_id = $t LIMIT 1")
+                    .query(format!("SELECT * FROM {} WHERE task_id = $t LIMIT 1", self.table("task_lease")))
                     .bind(("t", task_id))
                     .await
                     .map_err(surr)?;
@@ -251,9 +332,9 @@ macro_rules! impl_swarm_store_for {
                 let mut resp = self
                     .db
                     .query(
-                        "UPDATE task_lease SET state = 'claimed', worker_id = $w, fence = $f,
+                        format!("UPDATE {} SET state = 'claimed', worker_id = $w, fence = $f,
                          generation = $g, claimed_at = $now, expires_at = $exp
-                         WHERE task_id = $t AND state = 'available' RETURN AFTER",
+                         WHERE task_id = $t AND state = 'available' RETURN AFTER", self.table("task_lease")),
                     )
                     .bind(("t", task_id))
                     .bind(("w", worker_id))
@@ -280,9 +361,10 @@ macro_rules! impl_swarm_store_for {
                 let mut resp = self
                     .db
                     .query(
-                        "UPDATE type::thing('task_lease', $id) SET state = 'completed',
+                        "UPDATE type::thing($table, $id) SET state = 'completed',
                          partial_result = $p, reclaim_reason = $r RETURN AFTER",
                     )
+                    .bind(("table", self.table("task_lease")))
                     .bind(("id", lease_id))
                     .bind(("p", partial))
                     .bind(("r", reason))
@@ -301,10 +383,12 @@ macro_rules! impl_swarm_store_for {
                 let mut resp = self
                     .db
                     .query(
-                        "UPDATE type::thing('task_lease', $id)
+                        "UPDATE type::thing($table, $id)
                          SET state = 'reclaimed', worker_id = NONE, generation = generation + 1,
-                             fence = fence + 1, reclaim_reason = $r, expires_at = $now RETURN AFTER",
+                             fence = fence + 1, reclaim_reason = $r, expires_at = $now
+                         WHERE state != 'completed' AND state != 'reclaimed' RETURN AFTER",
                     )
+                    .bind(("table", self.table("task_lease")))
                     .bind(("id", lease_id))
                     .bind(("r", reason))
                     .bind(("now", expires_at))
@@ -312,15 +396,25 @@ macro_rules! impl_swarm_store_for {
                     .map_err(surr)?;
                 resp.check().map_err(surr)?;
                 let updated: Vec<TaskLease> = resp.take(0).map_err(surr)?;
-                updated.into_iter().next().ok_or_else(|| SwarmError::NotFound(lease_id.into()))
+                if let Some(lease) = updated.into_iter().next() {
+                    return Ok(lease);
+                }
+                match self.get_lease(lease_id).await? {
+                    Some(lease) => Err(SwarmError::LeaseStateInvalid(
+                        lease_id.into(),
+                        lease.state.as_str().into(),
+                    )),
+                    None => Err(SwarmError::NotFound(lease_id.into())),
+                }
             }
 
             async fn expired_leases(&self, now: &str) -> Result<Vec<TaskLease>> {
                 let resp = self
                     .db
                     .query(
-                        "SELECT * FROM task_lease WHERE (state = 'claimed' OR state = 'held')
+                        format!("SELECT * FROM {} WHERE (state = 'claimed' OR state = 'held')
                          AND expires_at IS NOT NONE AND expires_at <= $now",
+                            self.table("task_lease")),
                     )
                     .bind(("now", now))
                     .await
@@ -329,14 +423,14 @@ macro_rules! impl_swarm_store_for {
             }
 
             async fn all_leases(&self) -> Result<Vec<TaskLease>> {
-                let resp = self.db.query("SELECT * FROM task_lease").await.map_err(surr)?;
+                let resp = self.db.query(format!("SELECT * FROM {}", self.table("task_lease"))).await.map_err(surr)?;
                 many::<$engine, TaskLease>(resp).await
             }
 
             async fn active_leases(&self, swarm_id: &str) -> Result<Vec<TaskLease>> {
                 let resp = self
                     .db
-                    .query("SELECT * FROM task_lease WHERE swarm_id = $s")
+                    .query(format!("SELECT * FROM {} WHERE swarm_id = $s", self.table("task_lease")))
                     .bind(("s", swarm_id))
                     .await
                     .map_err(surr)?;
@@ -346,15 +440,16 @@ macro_rules! impl_swarm_store_for {
             // --- Messaging --------------------------------------------------
 
             async fn append_message(&self, m: &PeerMessage) -> Result<()> {
-                upsert(&self.db, "message", &m.id, m).await
+                upsert(&self.db, &self.table("message"), &m.id, m).await
             }
 
             async fn ack_message(&self, id: &str, at: &str) -> Result<()> {
                 let mut resp = self
                     .db
                     .query(
-                        "UPDATE type::thing('message', $id) SET acked = true, acked_at = $at RETURN AFTER",
+                        "UPDATE type::thing($table, $id) SET acked = true, acked_at = $at RETURN AFTER",
                     )
+                    .bind(("table", self.table("message")))
                     .bind(("id", id))
                     .bind(("at", at))
                     .await
@@ -371,8 +466,9 @@ macro_rules! impl_swarm_store_for {
                 let resp = self
                     .db
                     .query(
-                        "SELECT * FROM message WHERE target.type = 'worker' AND target.value = $w
+                        format!("SELECT * FROM {} WHERE target.type = 'worker' AND target.value = $w
                          ORDER BY created_at DESC LIMIT $limit",
+                            self.table("message")),
                     )
                     .bind(("w", worker_id))
                     .bind(("limit", limit as i64))
@@ -385,8 +481,9 @@ macro_rules! impl_swarm_store_for {
                 let resp = self
                     .db
                     .query(
-                        "SELECT * FROM message WHERE target.type = 'topic' AND target.value = $t
+                        format!("SELECT * FROM {} WHERE target.type = 'topic' AND target.value = $t
                          ORDER BY created_at DESC LIMIT $limit",
+                            self.table("message")),
                     )
                     .bind(("t", topic))
                     .bind(("limit", limit as i64))
@@ -401,14 +498,14 @@ macro_rules! impl_swarm_store_for {
                 let mut resp = self
                     .db
                     .query(
-                        "BEGIN TRANSACTION;
-                         LET $m = SELECT VALUE max(seq) FROM swarm_event;
+                        format!("BEGIN TRANSACTION;
+                         LET $m = SELECT VALUE max(seq) FROM {event};
                          LET $seq = IF array::len($m) = 0 OR $m[0] IS NONE THEN 1 ELSE $m[0] + 1 END;
-                         CREATE swarm_event CONTENT {
+                         CREATE {event} CONTENT {{
                              seq: $seq, id: $id, swarm_id: $swarm_id, task_id: $task_id,
                              worker_id: $worker_id, kind: $kind, payload: $payload, ts: $ts
-                         } RETURN AFTER;
-                         COMMIT TRANSACTION;",
+                         }} RETURN AFTER;
+                         COMMIT TRANSACTION;", event = self.table("swarm_event")),
                     )
                     .bind(("id", e.id.clone()))
                     .bind(("swarm_id", e.swarm_id.clone()))
@@ -432,8 +529,20 @@ macro_rules! impl_swarm_store_for {
                 let resp = self
                     .db
                     .query(
-                        "SELECT * FROM swarm_event WHERE seq > $after ORDER BY seq ASC LIMIT $limit",
+                        format!("SELECT * FROM {} WHERE seq > $after ORDER BY seq ASC LIMIT $limit", self.table("swarm_event")),
                     )
+                    .bind(("after", after_seq))
+                    .bind(("limit", limit as i64))
+                    .await
+                    .map_err(surr)?;
+                many::<$engine, SwarmEvent>(resp).await
+            }
+
+            async fn replay_events_for_swarm(&self, swarm_id: &str, after_seq: EventSeq, limit: usize) -> Result<Vec<SwarmEvent>> {
+                let resp = self
+                    .db
+                    .query(format!("SELECT * FROM {} WHERE swarm_id = $swarm AND seq > $after ORDER BY seq ASC LIMIT $limit", self.table("swarm_event")))
+                    .bind(("swarm", swarm_id))
                     .bind(("after", after_seq))
                     .bind(("limit", limit as i64))
                     .await
@@ -444,7 +553,7 @@ macro_rules! impl_swarm_store_for {
             async fn next_event_seq(&self) -> Result<EventSeq> {
                 let resp = self
                     .db
-                    .query("SELECT VALUE max(seq) FROM swarm_event")
+                    .query(format!("SELECT VALUE max(seq) FROM {}", self.table("swarm_event")))
                     .await
                     .map_err(surr)?;
                 let v: Vec<u64> = many::<$engine, u64>(resp).await?;
@@ -454,13 +563,13 @@ macro_rules! impl_swarm_store_for {
             // --- Shared context (blackboard) --------------------------------
 
             async fn append_note(&self, n: &BlackboardNote) -> Result<()> {
-                upsert(&self.db, "note", &n.id, n).await
+                upsert(&self.db, &self.table("note"), &n.id, n).await
             }
 
             async fn notes(&self, swarm_id: &str, scope: &str) -> Result<Vec<BlackboardNote>> {
                 let resp = self
                     .db
-                    .query("SELECT * FROM note WHERE swarm_id = $s")
+                    .query(format!("SELECT * FROM {} WHERE swarm_id = $s", self.table("note")))
                     .bind(("s", swarm_id))
                     .await
                     .map_err(surr)?;
@@ -475,7 +584,7 @@ macro_rules! impl_swarm_store_for {
             async fn note_conflicts(&self, swarm_id: &str) -> Result<Vec<(NoteId, Vec<NoteId>)>> {
                 let resp = self
                     .db
-                    .query("SELECT * FROM note WHERE swarm_id = $s")
+                    .query(format!("SELECT * FROM {} WHERE swarm_id = $s", self.table("note")))
                     .bind(("s", swarm_id))
                     .await
                     .map_err(surr)?;
@@ -490,13 +599,14 @@ macro_rules! impl_swarm_store_for {
             // --- Planning ---------------------------------------------------
 
             async fn put_proposal(&self, p: &PlanProposal) -> Result<()> {
-                upsert(&self.db, "proposal", &p.id, p).await
+                upsert(&self.db, &self.table("proposal"), &p.id, p).await
             }
 
             async fn get_proposal(&self, id: &str) -> Result<Option<PlanProposal>> {
                 let resp = self
                     .db
-                    .query("SELECT * FROM type::thing('proposal', $id)")
+                    .query("SELECT * FROM type::thing($table, $id)")
+                    .bind(("table", self.table("proposal")))
                     .bind(("id", id))
                     .await
                     .map_err(surr)?;
@@ -506,7 +616,7 @@ macro_rules! impl_swarm_store_for {
             async fn proposals_for_swarm(&self, swarm_id: &str) -> Result<Vec<PlanProposal>> {
                 let resp = self
                     .db
-                    .query("SELECT * FROM proposal WHERE swarm_id = $s")
+                    .query(format!("SELECT * FROM {} WHERE swarm_id = $s", self.table("proposal")))
                     .bind(("s", swarm_id))
                     .await
                     .map_err(surr)?;
@@ -517,4 +627,5 @@ macro_rules! impl_swarm_store_for {
 }
 
 impl_swarm_store_for!(Db);
+impl_swarm_store_for!(Any);
 impl_swarm_store_for!(Ws);

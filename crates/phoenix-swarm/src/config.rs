@@ -80,8 +80,23 @@ impl SwarmConfig {
         if self.lease_ttl_secs == 0 {
             return Err("lease_ttl_secs must be at least 1".into());
         }
+        if self.credential_ttl_secs == 0 {
+            return Err("credential_ttl_secs must be at least 1".into());
+        }
+        if self.session_heartbeat_secs == 0 {
+            return Err("session_heartbeat_secs must be at least 1".into());
+        }
         if self.session_timeout_secs <= self.session_heartbeat_secs {
             return Err("session_timeout_secs must exceed session_heartbeat_secs".into());
+        }
+        if self.max_payload_bytes == 0 {
+            return Err("max_payload_bytes must be at least 1".into());
+        }
+        if self.message_ttl_secs == 0 {
+            return Err("message_ttl_secs must be at least 1".into());
+        }
+        if self.replay_batch == 0 {
+            return Err("replay_batch must be at least 1".into());
         }
         Ok(())
     }

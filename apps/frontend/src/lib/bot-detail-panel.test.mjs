@@ -14,6 +14,10 @@ const panel = readFileSync(
   new URL("../components/chat-shell/BotDetailPanel.tsx", import.meta.url),
   "utf8",
 );
+const presetControl = readFileSync(
+  new URL("../components/chat-shell/BotSubagentPresetControl.tsx", import.meta.url),
+  "utf8",
+);
 
 test("the update client refuses an empty body, because the server rejects it", () => {
   assert.match(
@@ -86,4 +90,13 @@ test("a successful save shows the server's profile, not the draft", () => {
 test("a failed save surfaces the server's reason rather than a generic failure", () => {
   assert.match(panel, /err instanceof Error \? err\.message : String\(err\)/);
   assert.match(panel, /<ErrorBox message=\{error\}/, "the reason must be rendered");
+});
+
+test("the existing bot editor mounts the plugin-owned subagent preset control", () => {
+  assert.match(panel, /<BotSubagentPresetControl botId=\{bot\.name\} \/>/);
+  assert.match(presetControl, /fetchSubagentPresets\(\)/);
+  assert.match(presetControl, /fetchBotSubagentPreset\(botId\)/);
+  assert.match(presetControl, /saveBotSubagentPreset\(/);
+  assert.match(presetControl, /role="alert"/);
+  assert.match(presetControl, /role="status"/);
 });

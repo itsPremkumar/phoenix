@@ -24,6 +24,8 @@ phoenix-storage.workspace = true
 phoenix-tools.workspace = true
 phoenix-learning.workspace = true
 phoenix-letta.workspace = true
+phoenix-plugins.workspace = true
+phoenix-subagents.workspace = true
 async-trait.workspace = true
 futures-util.workspace = true
 chrono.workspace = true
@@ -42,6 +44,5 @@ uuid.workspace = true
 
 [dev-dependencies]
 phoenix-execpolicy.workspace = true
-phoenix-plugins.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

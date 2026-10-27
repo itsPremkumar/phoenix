@@ -62,6 +62,8 @@ phoenix-storage.workspace = true
 phoenix-storage-surrealdb.workspace = true
 phoenix-graphrag.workspace = true
 phoenix-supervisor.workspace = true
+phoenix-subagents = { workspace = true, features = ["surreal"] }
+phoenix-swarm.workspace = true
 phoenix-tools.workspace = true
 phoenix-trust.workspace = true
 anyhow.workspace = true

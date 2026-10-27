@@ -347,6 +347,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0067_swarm_plan_revisions",
         include_str!("../../../migrations/0067_swarm_plan_revisions.sql"),
     ),
+    (
+        "0068_expert_catalog",
+        include_str!("../../../migrations/0068_expert_catalog.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.

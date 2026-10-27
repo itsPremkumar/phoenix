@@ -105,10 +105,103 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         None => phoenix_models::build_router(&config, Some(usage_sink), None)?,
     };
     let capture_sink = capture.as_ref().map(|(sink, _)| sink.clone());
+    // The feature configuration controls whether cognition is requested at all;
+    // the plugin activation is the operator's final switch for the SurrealDB
+    // plugin-backed implementation. Missing plugin configuration keeps the
+    // existing feature default (enabled).
+    let cognition_plugin_enabled = config
+        .plugins
+        .get(phoenix_cognition::CognitionPlugin::ID)
+        .map(|activation| activation.enabled)
+        .unwrap_or(true);
     // The durable agent harness (phoenix.durable): opt-in via [plugins."phoenix.durable"].
     // SurrealDB is its only persistent backend (ADR-012); settings come from the
     // plugin's TOML settings and the model client adapts the router built above.
-    let mut durable_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>> = Vec::new();
+    let mut host_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>> = Vec::new();
+    let bot_directory = Arc::new(phoenix_agent::BotDirectory::new(repos.bots()));
+    host_plugins.push(Arc::new(phoenix_plugins::SharedServicePlugin::new(
+        "phoenix.bots.directory",
+        env!("CARGO_PKG_VERSION"),
+        "bots",
+        "directory",
+        "phoenix.bots.directory",
+        bot_directory,
+    )?));
+    let expert_panel = Arc::new(phoenix_agent::experts::ExpertPanelService::new(
+        repos.experts(),
+    ));
+    if config
+        .plugins
+        .get("phoenix.experts.panel")
+        .is_none_or(|activation| activation.enabled)
+    {
+        expert_panel
+            .initialize(phoenix_agent::experts::default_panel())
+            .await?;
+    }
+    host_plugins.push(Arc::new(phoenix_plugins::SharedServicePlugin::new(
+        "phoenix.experts.panel",
+        env!("CARGO_PKG_VERSION"),
+        "experts",
+        "routing_catalog",
+        "phoenix.experts.panel",
+        expert_panel,
+    )?));
+    let memory_service = Arc::new(
+        phoenix_memory::MemoryService::with_repository(memory_repository.clone())
+            .with_retention_days(config.memory.retention_days)
+            .with_decay_enabled(config.memory.decay_enabled)
+            .with_embedder(phoenix_memory::embedder_for(&config)),
+    );
+    host_plugins.extend(phoenix_memory::MemoryPlugin::builtin_plugins(
+        (*memory_service).clone(),
+    )?);
+    // The swarm adapter shares the already-open primary SurrealDB handle. It does not
+    // open a second endpoint/database; swarm sessions, leases and messages use Phoenix's
+    // selected namespace/database and the same connection lifecycle.
+    if let EngineRepos::Surreal(repositories) = &repos {
+        let swarm_store = Arc::new(
+            phoenix_swarm::storage::surrealdb::SurrealSwarmStore::from_shared_database(
+                repositories.engine.db().clone(),
+            ),
+        );
+        host_plugins.push(Arc::new(phoenix_swarm::SwarmPlugin::new(swarm_store)));
+        let subagent_store = Arc::new(
+            phoenix_subagents::surreal_store::SurrealSubagentStore::from_primary_database(
+                repositories.engine.db().clone(),
+            ),
+        );
+        host_plugins.push(Arc::new(
+            phoenix_subagents::SurrealSubagentStorePlugin::new(subagent_store),
+        ));
+        let letta_plugin_enabled = config
+            .plugins
+            .get(phoenix_letta::LettaPlugin::ID)
+            .is_none_or(|activation| activation.enabled);
+        if config.letta.enabled && letta_plugin_enabled {
+            if let Some(service) = phoenix_letta::service_from_shared_db(
+                &config,
+                repositories.engine.db().clone(),
+            )
+            .await?
+            {
+                host_plugins.push(Arc::new(phoenix_letta::LettaPlugin::new(service)));
+            }
+        }
+        if config.memory.cognition.enabled && cognition_plugin_enabled {
+            let cognition = phoenix_cognition::CognitionService::new(
+                repositories.engine.clone(),
+                config.memory.cognition.clone(),
+                phoenix_cognition::OwnerScope {
+                    owner_id: "local".into(),
+                    scope: config.memory.scope_name(),
+                },
+                "default",
+            )
+            .with_embedder(Some(phoenix_memory::embedder_for(&config)));
+            host_plugins.push(Arc::new(phoenix_cognition::CognitionPlugin::new(cognition)));
+        }
+    }
     let durable_plugin = if config
         .plugins
         .get("phoenix.durable")
@@ -120,41 +213,60 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             .get("phoenix.durable")
             .map(|activation| activation.settings.clone())
             .unwrap_or_default();
-        match phoenix_durable_plugin::DurablePluginSettings::from_value(&settings_value) {
-            Ok(settings) => {
-                let model_client: Arc<dyn phoenix_durable_agent::model::ModelClient> = Arc::new(
-                    phoenix_durable_agent::model::PhoenixModelsClient::new(Arc::new(models.clone())),
-                );
-                let plugin = Arc::new(phoenix_durable_plugin::DurablePlugin::new(
-                    settings,
-                    Some(model_client),
-                ));
-                durable_plugins.push(plugin.clone());
-                Some(plugin)
-            }
-            Err(error) => {
-                tracing::warn!(%error, "phoenix.durable settings invalid; the durable harness stays off");
-                None
-            }
-        }
+        let settings =
+            phoenix_durable_plugin::DurablePluginSettings::from_value(&settings_value).map_err(
+                |error| {
+                    anyhow::anyhow!(
+                        "phoenix.durable is enabled but its settings are invalid: {error}"
+                    )
+                },
+            )?;
+        let model_client: Arc<dyn phoenix_durable_agent::model::ModelClient> = Arc::new(
+            phoenix_durable_agent::model::PhoenixModelsClient::new(Arc::new(models.clone())),
+        );
+        let plugin = Arc::new(phoenix_durable_plugin::DurablePlugin::new(
+            settings,
+            Some(model_client),
+        ));
+        host_plugins.push(plugin.clone());
+        Some(plugin)
     } else {
         None
     };
     let (tools, mut plugin_host, plugin_statuses) =
-        setup::build_tooling_with(&config, store.clone(), /*ignore_rules*/ false, durable_plugins)
+        setup::build_tooling_with(&config, store.clone(), /*ignore_rules*/ false, host_plugins)
             .await
             .map_err(|error| error.to_string())?;
+    let memory_service = config
+        .plugins
+        .get(phoenix_memory::MemoryPlugin::ID)
+        .is_none_or(|activation| activation.enabled)
+        .then(|| {
+            plugin_host.service::<phoenix_memory::MemoryService>(
+                phoenix_memory::MemoryPlugin::SERVICE,
+            )
+        })
+        .transpose()?;
+    let bot_repository = plugin_host
+        .service::<phoenix_agent::BotDirectory>("phoenix.bots.directory")?
+        .repository();
     // The plugin mounted (and therefore activated) above; re-acquire the
     // harness handle for the API surface and the supervised host loop.
     let durable_harness = match &durable_plugin {
-        Some(plugin) => match plugin.try_harness().await {
-            Ok(harness) => Some(harness),
-            Err(error) => {
-                tracing::warn!(%error, "the durable harness did not activate");
-                None
-            }
-        },
+        Some(plugin) => Some(plugin.try_harness().await.map_err(|error| {
+            anyhow::anyhow!("phoenix.durable activated without a live harness: {error}")
+        })?),
         None => None,
+    };
+    let shared_cognition = if config.memory.cognition.enabled
+        && cognition_plugin_enabled
+        && matches!(&repos, EngineRepos::Surreal(_))
+    {
+        Some(plugin_host.service::<phoenix_cognition::CognitionService>(
+            phoenix_cognition::CognitionPlugin::SERVICE,
+        )?)
+    } else {
+        None
     };
     let tools = tools.with_session_repositories(repos.cross_session(), repos.conversations());
     let tools = match repos.artifacts() {
@@ -169,14 +281,22 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         Some(search) => tools.with_session_search_repository(search),
         None => tools,
     };
-    // The stateful-agent layer is opt-in. When it is off, the routes that need it
-    // answer "unavailable" and the agent is not offered the memory tools.
-    let letta = match phoenix_letta::service_from_config(&config).await {
-        Ok(service) => service,
-        Err(error) => {
-            tracing::warn!(%error, "the stateful-agent layer could not be opened; it stays unavailable");
-            None
-        }
+    // The stateful-agent service is resolved from this host's plugin lifecycle on both
+    // database paths. The plugin uses the primary SurrealDB connection where available; an
+    // explicit plugin disable removes the feature from this host composition.
+    let letta_plugin_enabled = config
+        .plugins
+        .get(phoenix_letta::LettaPlugin::ID)
+        .is_none_or(|activation| activation.enabled);
+    let letta = if !config.letta.enabled || !letta_plugin_enabled {
+        None
+    } else {
+        Some(
+            (*plugin_host.service::<phoenix_letta::LettaService>(
+                phoenix_letta::LettaPlugin::SERVICE,
+            )?)
+            .clone(),
+        )
     };
     if let Some(service) = letta.as_ref() {
         tracing::info!(root = %service.memory_root().display(), "the stateful-agent layer is on");
@@ -185,16 +305,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // open handle; on SQLite it opens its own datastore next to the database
     // file, so the graph still stores its data in SurrealDB per the storage rule.
     let graph = if config.graph.enabled {
-        match build_graph_engine(&config, &repos).await {
-            Ok(engine) => {
-                tracing::info!("the graph engine is on");
-                Some(engine)
-            }
-            Err(error) => {
-                tracing::warn!(%error, "the graph engine could not be opened; it stays unavailable");
-                None
-            }
-        }
+        let engine =
+            build_graph_engine(&config, &repos)
+                .await
+                .map_err(|error| {
+                    anyhow::anyhow!(
+                        "graph.enabled is true but the graph engine could not be opened: {error}"
+                    )
+                })?;
+        tracing::info!("the graph engine is on");
+        Some(engine)
     } else {
         None
     };
@@ -226,8 +346,52 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     spawn_skill_curator(&config, cancellation.clone());
-    spawn_memory_maintenance(&config, &memory_repository, cancellation.clone());
-    spawn_memory_sentinel(&config, &memory_repository, cancellation.clone());
+    if config.memory.consolidation_enabled {
+        match plugin_host.service::<phoenix_memory::ConsolidationService>(
+            phoenix_memory::MemoryPlugin::CONSOLIDATION_ENGINE_SERVICE,
+        ) {
+            Ok(service) => spawn_memory_maintenance(
+                &config,
+                service
+                    .as_ref()
+                    .clone()
+                    .with_policy(phoenix_memory::ConsolidationPolicy {
+                        max_items_per_type: config.memory.max_items_per_type,
+                        ..phoenix_memory::ConsolidationPolicy::default()
+                    })
+                    .with_retention_days(0),
+                cancellation.clone(),
+            ),
+            Err(error) => tracing::warn!(
+                %error,
+                plugin = phoenix_memory::MemoryPlugin::CONSOLIDATION_PLUGIN,
+                "memory maintenance plugin is unavailable; scheduled consolidation will not start"
+            ),
+        }
+    }
+    if config.memory.consolidation_enabled {
+        match plugin_host.service::<phoenix_memory::Sentinel>("phoenix.memory.repair") {
+            Ok(service) => {
+                let memory = plugin_host
+                    .service::<phoenix_memory::MemoryService>(phoenix_memory::MemoryPlugin::SERVICE)?;
+                let memory = memory
+                    .as_ref()
+                    .clone()
+                    .with_retention_days(0)
+                    .with_embedder(phoenix_memory::embedder_for(&config));
+                let sentinel = phoenix_memory::MemoryServiceBinding::bind_memory(
+                    service.as_ref(),
+                    memory,
+                );
+                spawn_memory_sentinel(&config, sentinel, cancellation.clone());
+            }
+            Err(error) => tracing::warn!(
+                %error,
+                plugin = "phoenix.memory.repair",
+                "memory repair plugin is unavailable; scheduled repair will not start"
+            ),
+        }
+    }
     if let Some(repository) = repos.proactive_candidate_repository() {
         spawn_proactive_signal_worker(repository, cancellation.clone());
     }
@@ -297,10 +461,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             models.clone(),
             tools.clone(),
         )
-        .with_memory_repository(memory_repository.clone())
         .with_conversation_repository(repos.conversations())
         .with_cross_session_repository(repos.cross_session())
-        .with_bot_repository(repos.bots())
+        .with_bot_repository(bot_repository.clone())
         .with_goal_repository(repos.goals())
         .with_run_repository(run_repository.clone())
         .with_routing_repository(repos.routing())
@@ -310,19 +473,23 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             Some(repository) => agent.with_scorecard_repository(repository),
             None => agent,
         };
-        let agent = match letta.clone() {
-            Some(service) => agent.with_letta(service),
-            None => agent,
-        };
-        // The cognition superstructure shares the SurrealDB datastore the repos
-        // selected; a failure to open leaves the scheduled agent without it.
-        let agent = match phoenix_cognition::service_from_config(config, "local", "default").await {
-            Ok(Some(service)) => agent.with_cognition(service),
-            Ok(None) => agent,
-            Err(error) => {
-                tracing::warn!(%error, "the cognition layer could not be opened; it stays unavailable");
-                agent
+        // On the primary Surreal path cognition uses the already-open, plugin-hosted
+        // service. Keep the config-based constructor on the SQLite compatibility path.
+        let agent = if let Some(service) = shared_cognition.as_ref() {
+            agent.with_cognition((**service).clone())
+        } else if matches!(&repos, EngineRepos::Sqlite(_)) {
+            match phoenix_cognition::service_from_config(config, "local", "default").await {
+                Ok(Some(service)) => agent.with_cognition(service),
+                Ok(None) => agent,
+                Err(error) => {
+                    return Err(anyhow::anyhow!(
+                        "memory.cognition.enabled is true but the cognition service could not be opened: {error}"
+                    )
+                    .into());
+                }
             }
+        } else {
+            agent
         };
         let verifier = phoenix_orchestrator::acceptance::AcceptanceTaskVerifier::new(
             evidence_collector,
@@ -368,10 +535,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             models.clone(),
             tools.clone(),
         )
-        .with_memory_repository(memory_repository.clone())
         .with_conversation_repository(repos.conversations())
         .with_cross_session_repository(repos.cross_session())
-        .with_bot_repository(repos.bots())
+        .with_bot_repository(bot_repository.clone())
         .with_goal_repository(repos.goals())
         .with_run_repository(run_repository.clone())
         .with_routing_repository(repos.routing())
@@ -390,7 +556,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 config: config.clone(),
                 store: store.clone(),
                 tasks: task_repository.clone(),
-                bots: repos.bots(),
+                bots: bot_repository.clone(),
                 conversations: repos.conversations(),
                 contracts: Some(std::sync::Arc::new(store.clone())),
                 agent: autopilot_agent,
@@ -412,11 +578,104 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         automations: Some(automations),
         capture: capture_sink,
         letta,
+        memory_service,
         durable: durable_harness
             .clone()
             .map(|harness| Arc::new(phoenix_durable_api::DurableState::new(harness))),
         ..Default::default()
     };
+    let plugin_health_checker = plugin_host.health_checker();
+    extras.plugin_health_checker = Some(match tools.external_plugin_health_checker() {
+        Some(external) => plugin_health_checker.merge(external),
+        None => plugin_health_checker,
+    });
+    // The standalone Swarm router is now contributed by the lifecycle-managed
+    // Swarm plugin to Phoenix's main API composition. Its worker credential scheme
+    // is independent from the core API bearer token, so the plugin router owns auth.
+    if matches!(&repos, EngineRepos::Surreal(_))
+        && config
+            .plugins
+            .get(phoenix_swarm::SwarmPlugin::ID)
+            .is_none_or(|activation| activation.enabled)
+    {
+        match plugin_host.service::<phoenix_swarm::SwarmStoreService>(
+            phoenix_swarm::SwarmPlugin::STORE_SERVICE,
+        ) {
+            Ok(service) => match (
+                std::env::var("PHOENIX_SWARM_OPERATOR_TOKEN"),
+                std::env::var("PHOENIX_SWARM_IDENTITY_SECRET"),
+            ) {
+                (Ok(operator_token), Ok(identity_secret)) => {
+                    if identity_secret.as_bytes().len() < 32 {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "PHOENIX_SWARM_IDENTITY_SECRET must contain at least 32 bytes",
+                        )
+                        .into());
+                    }
+                    let swarm_config = plugin_host.service::<phoenix_swarm::SwarmConfigService>(
+                        phoenix_swarm::SwarmPlugin::CONFIG_SERVICE,
+                    ).map_err(|error| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::Other,
+                            format!("active Swarm plugin has no validated configuration service: {error}"),
+                        )
+                    })?;
+                    let state = phoenix_swarm::api::SwarmApiState::new(
+                        service.0.clone(),
+                        swarm_config.0.clone(),
+                        identity_secret,
+                    )
+                    .with_operator_token(operator_token.as_str())
+                    .map_err(|error| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            format!("invalid PHOENIX_SWARM_OPERATOR_TOKEN: {error}"),
+                        )
+                    })?;
+                    let routes = phoenix_api::PluginApiRoutes::new(
+                        phoenix_swarm::SwarmPlugin::ID,
+                        "/api/plugins/phoenix.swarm/v1",
+                        phoenix_swarm::api::plugin_router(state),
+                    )
+                    .map_err(|error| {
+                        std::io::Error::new(std::io::ErrorKind::InvalidInput, error)
+                    })?;
+                    extras.register_plugin_routes(routes).map_err(|error| {
+                        std::io::Error::new(std::io::ErrorKind::InvalidInput, error)
+                    })?;
+                    tracing::info!(plugin = phoenix_swarm::SwarmPlugin::ID, "mounted the Swarm API contribution");
+                }
+                (Err(std::env::VarError::NotPresent), _) => {
+                    tracing::warn!(
+                        plugin = phoenix_swarm::SwarmPlugin::ID,
+                        variable = "PHOENIX_SWARM_OPERATOR_TOKEN",
+                        "Swarm persistence is active, but its operator API was not mounted because a required secret is unset"
+                    );
+                }
+                (_, Err(std::env::VarError::NotPresent)) => {
+                    tracing::warn!(
+                        plugin = phoenix_swarm::SwarmPlugin::ID,
+                        variable = "PHOENIX_SWARM_IDENTITY_SECRET",
+                        "Swarm persistence is active, but its API was not mounted because a required secret is unset"
+                    );
+                }
+                (Err(error), _) | (_, Err(error)) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        format!("Swarm API secret is not valid Unicode: {error}"),
+                    )
+                    .into());
+                }
+            },
+            Err(error) => {
+                return Err(anyhow::anyhow!(
+                    "Swarm is enabled but its plugin service is unavailable: {error}"
+                )
+                .into());
+            }
+        }
+    }
     repos.configure_extras(&mut extras);
     tracing::info!("startup checkpoint 5: extras configured");
     // Bind the JCode-inspired control-plane features into the runtime lifecycle
@@ -507,7 +766,6 @@ pub fn build_automation_service_with_repositories(
 ) -> phoenix_automations::AutomationService {
     let agent =
         phoenix_agent::AgentRunner::new(store.clone(), config.clone(), models, tools.clone())
-            .with_memory_repository(memory_repository)
             .with_goal_repository(goal_repository)
             .with_run_repository(run_repository)
             .with_task_repository(task_repository)
@@ -633,7 +891,7 @@ fn spawn_automation_scheduler(
 /// for is a write the operator did not want.
 fn spawn_memory_maintenance(
     config: &Config,
-    repository: &Arc<dyn phoenix_storage::MemoryRepository>,
+    consolidation: phoenix_memory::ConsolidationService,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
     if !config.memory.consolidation_enabled {
@@ -647,10 +905,9 @@ fn spawn_memory_maintenance(
             * 3600,
     );
     let scope = config.memory.scope_name();
-    let max_items_per_type = config.memory.max_items_per_type;
-    let repository = repository.clone();
+    let consolidation = consolidation.clone();
     spawn_supervised("memory-maintenance", shutdown.clone(), move || {
-        let repository = repository.clone();
+        let consolidation = consolidation.clone();
         let scope = scope.clone();
         let shutdown = shutdown.clone();
         Box::pin(async move {
@@ -660,13 +917,6 @@ fn spawn_memory_maintenance(
                 tokio::select! {
                     _ = shutdown.cancelled() => break,
                     _ = ticker.tick() => {
-                        let memory = phoenix_memory::MemoryService::with_repository(repository.clone())
-                            .with_retention_days(0);
-                        let consolidation = phoenix_memory::ConsolidationService::new(memory)
-                            .with_policy(phoenix_memory::ConsolidationPolicy {
-                                max_items_per_type,
-                                ..phoenix_memory::ConsolidationPolicy::default()
-                            });
                         match consolidation.consolidate(&scope).await {
                             Ok(report) => tracing::info!(
                                 scope=%scope,
@@ -730,7 +980,7 @@ fn spawn_proactive_signal_worker(
 /// that has expired.
 fn spawn_memory_sentinel(
     config: &Config,
-    repository: &Arc<dyn phoenix_storage::MemoryRepository>,
+    sentinel: phoenix_memory::Sentinel,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
     if !config.memory.consolidation_enabled {
@@ -744,10 +994,7 @@ fn spawn_memory_sentinel(
             * 3600,
     );
     let scope = config.memory.scope_name();
-    // The embedder is built here, before the task is spawned, because the task
-    // outlives the borrow of the configuration.
-    let embedder = phoenix_memory::embedder_for(config);
-    let repository = repository.clone();
+    let sentinel = sentinel.clone();
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(interval);
         ticker.tick().await;
@@ -755,10 +1002,6 @@ fn spawn_memory_sentinel(
             tokio::select! {
                 _ = shutdown.cancelled() => break,
                 _ = ticker.tick() => {
-                    let memory = phoenix_memory::MemoryService::with_repository(repository.clone())
-                        .with_retention_days(0)
-                        .with_embedder(embedder.clone());
-                    let sentinel = phoenix_memory::Sentinel::new(memory);
                     match sentinel.repair(&scope).await {
                         Ok(report) if !report.is_clean() => {
                             tracing::info!(scope=%scope, "{}", report.summary());

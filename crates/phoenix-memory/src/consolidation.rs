@@ -285,6 +285,12 @@ impl ConsolidationService {
         self
     }
 
+    /// Build a retention view for a scheduled worker without opening another repository.
+    pub fn with_retention_days(mut self, days: u32) -> Self {
+        self.service = self.service.clone().with_retention_days(days);
+        self
+    }
+
     /// Confirm each conflict candidate with a model.
     ///
     /// The heuristic finds the candidates and the model decides. Without a detector
@@ -900,6 +906,14 @@ impl ConsolidationService {
             .resolve_memory_conflict(id, "resolved", resolution)
             .await?;
         Ok(resolved)
+    }
+}
+
+impl crate::MemoryServiceBinding for ConsolidationService {
+    fn bind_memory(&self, service: MemoryService) -> Self {
+        let mut bound = self.clone();
+        bound.service = service;
+        bound
     }
 }
 

@@ -86,6 +86,44 @@ pub trait SwarmStore: Send + Sync + std::fmt::Debug {
     async fn append_event(&self, e: &SwarmEvent) -> Result<EventSeq>;
     /// Resume from `after_seq`, returning at most `limit` events in ascending order.
     async fn replay_events(&self, after_seq: EventSeq, limit: usize) -> Result<Vec<SwarmEvent>>;
+    /// Resume from `after_seq` within one swarm, preserving global sequence cursors.
+    /// Implementations must filter before applying `limit` so unrelated swarm events
+    /// cannot create pagination gaps.
+    async fn replay_events_for_swarm(
+        &self,
+        swarm_id: &str,
+        after_seq: EventSeq,
+        limit: usize,
+    ) -> Result<Vec<SwarmEvent>> {
+        // Compatibility implementation for third-party stores. Built-in backends
+        // override this with an indexed query. Paging the global stream in bounded
+        // batches preserves cursor correctness without requiring an API break.
+        const SCAN_BATCH: usize = 256;
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut cursor = after_seq;
+        let mut scoped = Vec::with_capacity(limit.min(SCAN_BATCH));
+        loop {
+            let page = self.replay_events(cursor, SCAN_BATCH).await?;
+            if page.is_empty() {
+                break;
+            }
+            let exhausted = page.len() < SCAN_BATCH;
+            cursor = page.last().map(|event| event.seq).unwrap_or(cursor);
+            scoped.extend(page.into_iter().filter(|event| {
+                event.swarm_id.as_deref() == Some(swarm_id)
+            }));
+            if scoped.len() >= limit {
+                scoped.truncate(limit);
+                break;
+            }
+            if exhausted {
+                break;
+            }
+        }
+        Ok(scoped)
+    }
     /// The highest assigned sequence so far (0 if none).
     async fn next_event_seq(&self) -> Result<EventSeq>;
 
@@ -337,6 +375,20 @@ impl SwarmStore for MemorySwarmStore {
         Ok(out)
     }
 
+    async fn replay_events_for_swarm(
+        &self,
+        swarm_id: &str,
+        after_seq: EventSeq,
+        limit: usize,
+    ) -> Result<Vec<SwarmEvent>> {
+        let out = self.events.lock().iter()
+            .filter(|event| event.seq > after_seq && event.swarm_id.as_deref() == Some(swarm_id))
+            .take(limit)
+            .cloned()
+            .collect();
+        Ok(out)
+    }
+
     async fn next_event_seq(&self) -> Result<EventSeq> {
         Ok(self.event_seq.load(Ordering::SeqCst))
     }
@@ -436,4 +488,26 @@ pub async fn open_surrealdb(
     let store = surrealdb::SurrealSwarmStore::connect(endpoint, namespace).await?;
     store.migrate().await?;
     Ok(store)
+}
+
+#[cfg(test)]
+mod event_scope_tests {
+    use super::{MemorySwarmStore, SwarmStore};
+    use crate::types::{SwarmEvent, SwarmEventKind};
+
+    #[tokio::test]
+    async fn scoped_replay_filters_before_limit_and_keeps_global_cursor() {
+        let store = MemorySwarmStore::default();
+        for (id, swarm) in [("a1", Some("alpha")), ("b1", Some("beta")), ("a2", Some("alpha"))] {
+            store.append_event(&SwarmEvent::new(
+                id, swarm.map(str::to_owned), None, None, SwarmEventKind::MessageSent,
+                serde_json::json!({}), "2026-01-01T00:00:00Z",
+            )).await.unwrap();
+        }
+
+        let page = store.replay_events_for_swarm("alpha", 0, 2).await.unwrap();
+        assert_eq!(page.iter().map(|event| event.seq).collect::<Vec<_>>(), vec![1, 3]);
+        let resumed = store.replay_events_for_swarm("alpha", 1, 2).await.unwrap();
+        assert_eq!(resumed.iter().map(|event| event.seq).collect::<Vec<_>>(), vec![3]);
+    }
 }

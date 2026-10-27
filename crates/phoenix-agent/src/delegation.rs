@@ -28,7 +28,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock, RwLock};
 
+use async_trait::async_trait;
 use phoenix_config::DelegationConfig;
+use phoenix_plugins::{PhoenixPlugin, PluginContext, PluginManifest};
 use serde_json::{json, Value};
 
 /// The name of the bundled default backend.
@@ -36,12 +38,16 @@ pub const DEFAULT_BACKEND: &str = "default";
 
 /// Task keys owned by core: a backend's declared parameters may never take them.
 pub const RESERVED_TASK_PARAMETERS: &[&str] = &[
-    "goal",
+    "task",
+    "tasks",
+    "agent",
+    "mode",
     "context",
-    "index",
     "output_schema",
-    "images",
     "group",
+    "goal",
+    "index",
+    "images",
     "role",
     "toolsets",
     "acp_command",
@@ -311,6 +317,117 @@ impl DelegationProvider for DefaultDelegationProvider {
     }
 }
 
+/// Lifecycle adapter for an existing delegation backend. The provider continues to implement the
+/// same routing contract, while the plugin host now controls its registration lifetime and
+/// exposes its capability and category in plugin inventory.
+pub struct DelegationProviderPlugin {
+    provider: Arc<dyn DelegationProvider>,
+    normalized_name: String,
+    manifest: PluginManifest,
+    registry: Arc<DelegationRegistry>,
+    requires_composed_registry: bool,
+}
+
+impl DelegationProviderPlugin {
+    pub fn new(provider: Arc<dyn DelegationProvider>) -> Result<Self, String> {
+        Self::build(provider, global_registry_handle(), false)
+    }
+
+    /// Construct a provider contribution against an application-owned registry. The registry
+    /// service must be composed into the same host so API and agent consumers observe one set.
+    pub fn with_registry(
+        provider: Arc<dyn DelegationProvider>,
+        registry: Arc<DelegationRegistry>,
+    ) -> Result<Self, String> {
+        Self::build(provider, registry, true)
+    }
+
+    fn build(
+        provider: Arc<dyn DelegationProvider>,
+        registry: Arc<DelegationRegistry>,
+        declare_host_dependency: bool,
+    ) -> Result<Self, String> {
+        let normalized_name = provider.name().trim().to_ascii_lowercase();
+        if normalized_name.is_empty()
+            || normalized_name.len() > 64
+            || !normalized_name
+                .bytes()
+                .enumerate()
+                .all(|(index, byte)| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || (index > 0 && matches!(byte, b'_' | b'-'))
+                })
+            || !normalized_name.as_bytes()[0].is_ascii_lowercase()
+        {
+            return Err(format!(
+                "delegation provider name `{}` must start with a lowercase letter and contain only lowercase letters, digits, `_` or `-`",
+                provider.name()
+            ));
+        }
+        if normalized_name == DEFAULT_BACKEND {
+            return Err("the built-in default delegation provider is host-owned".into());
+        }
+        let slug = normalized_name.replace('-', "_");
+        let mut manifest = PluginManifest::new(
+            format!("phoenix.subagents.providers.{slug}"),
+            env!("CARGO_PKG_VERSION"),
+        );
+        manifest.category = Some(phoenix_plugins::PluginCategory::new(
+            "subagents",
+            "delegation_provider",
+        ));
+        if declare_host_dependency {
+            manifest
+                .dependencies
+                .push("phoenix.subagents.provider_registry".into());
+        }
+        manifest
+            .capabilities
+            .push(format!("subagent.route.{normalized_name}"));
+        Ok(Self {
+            provider,
+            normalized_name,
+            manifest,
+            registry,
+            requires_composed_registry: declare_host_dependency,
+        })
+    }
+
+    pub fn provider(&self) -> &Arc<dyn DelegationProvider> {
+        &self.provider
+    }
+}
+
+#[async_trait]
+impl PhoenixPlugin for DelegationProviderPlugin {
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
+    }
+
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        if self.requires_composed_registry {
+            let hosted = context
+                .service::<DelegationRegistry>("phoenix.subagents.provider_registry")
+                .map_err(|error| error.to_string())?;
+            if !Arc::ptr_eq(&hosted, &self.registry) {
+                return Err(
+                    "the provider was constructed with a different registry than its host service"
+                        .into(),
+                );
+            }
+        }
+        self.registry
+            .register_plugin(self.normalized_name.clone(), self.provider.clone())
+    }
+
+    async fn deactivate(&self) -> Result<(), String> {
+        self.registry
+            .unregister_plugin(&self.normalized_name, &self.provider);
+        Ok(())
+    }
+}
+
 /// Bridging types so the trait does not depend on a config value type directly.
 pub mod toml_deps {
     /// A backend's settings block, handed over verbatim.
@@ -341,6 +458,54 @@ impl DelegationRegistry {
             .write()
             .expect("delegation registry lock poisoned")
             .insert(key, provider);
+    }
+
+    /// Register a host-managed plugin provider without replacing another plugin or the built-in
+    /// default. The legacy `register` method remains available for callers that intentionally use
+    /// its documented replacement behavior.
+    pub fn register_plugin(
+        &self,
+        name: String,
+        provider: Arc<dyn DelegationProvider>,
+    ) -> Result<(), String> {
+        let key = name.trim().to_ascii_lowercase();
+        if key.is_empty() || provider.name().trim().to_ascii_lowercase() != key {
+            return Err("delegation plugin name must match its provider's stable name".into());
+        }
+        if key == DEFAULT_BACKEND {
+            return Err("delegation plugins cannot replace the built-in default provider".into());
+        }
+        let mut providers = self
+            .providers
+            .write()
+            .map_err(|_| "delegation provider registry lock is poisoned".to_string())?;
+        if providers.contains_key(&key) {
+            return Err(format!(
+                "delegation provider `{key}` is already registered"
+            ));
+        }
+        providers.insert(key, provider);
+        Ok(())
+    }
+
+    /// Remove a plugin provider only if the registry still contains that exact instance. This
+    /// prevents one plugin's shutdown from removing a provider installed later by another owner.
+    pub fn unregister_plugin(
+        &self,
+        name: &str,
+        expected: &Arc<dyn DelegationProvider>,
+    ) -> bool {
+        let key = name.trim().to_ascii_lowercase();
+        let Ok(mut providers) = self.providers.write() else {
+            return false;
+        };
+        let is_owner = providers
+            .get(&key)
+            .is_some_and(|current| Arc::ptr_eq(current, expected));
+        if is_owner {
+            providers.remove(&key);
+        }
+        is_owner
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<dyn DelegationProvider>> {
@@ -461,8 +626,18 @@ impl BackendInfo {
 /// The process-wide registry. Plugins register providers here; the bundled default
 /// is installed on first access.
 pub fn global_registry() -> &'static DelegationRegistry {
-    static REGISTRY: OnceLock<DelegationRegistry> = OnceLock::new();
-    REGISTRY.get_or_init(DelegationRegistry::new)
+    global_registry_cell().as_ref()
+}
+
+/// Shared handle for compatibility callers and the default CLI composition.
+pub fn global_registry_handle() -> Arc<DelegationRegistry> {
+    global_registry_cell().clone()
+}
+
+fn global_registry_cell() -> &'static Arc<DelegationRegistry> {
+    static REGISTRY: OnceLock<Arc<DelegationRegistry>> = OnceLock::new();
+    REGISTRY
+        .get_or_init(|| Arc::new(DelegationRegistry::new()))
 }
 
 /// The resolved outcome for one task: a route, or the refusal that parked it.
@@ -525,6 +700,131 @@ fn declared_parameters(
                  an object",
                 provider.name()
             )));
+        }
+        let allowed_keywords = [
+            "type",
+            "description",
+            "enum",
+            "minLength",
+            "maxLength",
+            "minimum",
+            "maximum",
+            "minItems",
+            "maxItems",
+        ];
+        if let Some(keyword) = schema
+            .as_object()
+            .and_then(|object| object.keys().find(|key| !allowed_keywords.contains(&key.as_str())))
+        {
+            return Err(DelegationRouteError::new(format!(
+                "delegation backend '{}' declared unsupported schema keyword '{keyword}' for '{name}'",
+                provider.name()
+            )));
+        }
+        let Some(kind) = schema.get("type").and_then(Value::as_str) else {
+            return Err(DelegationRouteError::new(format!(
+                "delegation backend '{}' must declare a supported JSON type for task parameter '{name}'",
+                provider.name()
+            )));
+        };
+        if !matches!(
+            kind,
+            "string" | "integer" | "number" | "boolean" | "object" | "array" | "null"
+        ) {
+            return Err(DelegationRouteError::new(format!(
+                "delegation backend '{}' declared an unsupported JSON type '{kind}' for '{name}'",
+                provider.name()
+            )));
+        }
+        if let Some(description) = schema.get("description") {
+            if !description.is_string() {
+                return Err(DelegationRouteError::new(format!(
+                    "delegation backend '{}' declared a non-string description for task parameter '{name}'",
+                    provider.name()
+                )));
+            }
+        }
+        for (keyword, integer_kind) in [
+            ("minLength", "string"),
+            ("maxLength", "string"),
+            ("minimum", "number"),
+            ("maximum", "number"),
+            ("minItems", "array"),
+            ("maxItems", "array"),
+        ] {
+            if let Some(constraint) = schema.get(keyword) {
+                let valid_value = if integer_kind == "number" {
+                    constraint.as_f64().is_some()
+                } else {
+                    constraint.as_u64().is_some()
+                };
+                if kind != integer_kind && !(integer_kind == "number" && kind == "integer") {
+                    return Err(DelegationRouteError::new(format!(
+                        "delegation backend '{}' used '{keyword}' on non-{integer_kind} task parameter '{name}'",
+                        provider.name()
+                    )));
+                }
+                if !valid_value {
+                    return Err(DelegationRouteError::new(format!(
+                        "delegation backend '{}' declared an invalid '{keyword}' bound for task parameter '{name}'",
+                        provider.name()
+                    )));
+                }
+            }
+        }
+        if let (Some(min), Some(max)) = (
+            schema.get("minLength").and_then(Value::as_u64),
+            schema.get("maxLength").and_then(Value::as_u64),
+        ) {
+            if min > max {
+                return Err(DelegationRouteError::new(format!(
+                    "delegation backend '{}' declared minLength greater than maxLength for '{name}'",
+                    provider.name()
+                )));
+            }
+        }
+        if let (Some(min), Some(max)) = (
+            schema.get("minimum").and_then(Value::as_f64),
+            schema.get("maximum").and_then(Value::as_f64),
+        ) {
+            if min > max {
+                return Err(DelegationRouteError::new(format!(
+                    "delegation backend '{}' declared minimum greater than maximum for '{name}'",
+                    provider.name()
+                )));
+            }
+        }
+        if let (Some(min), Some(max)) = (
+            schema.get("minItems").and_then(Value::as_u64),
+            schema.get("maxItems").and_then(Value::as_u64),
+        ) {
+            if min > max {
+                return Err(DelegationRouteError::new(format!(
+                    "delegation backend '{}' declared minItems greater than maxItems for '{name}'",
+                    provider.name()
+                )));
+            }
+        }
+        if let Some(options) = schema.get("enum") {
+            let Some(options) = options.as_array().filter(|options| !options.is_empty()) else {
+                return Err(DelegationRouteError::new(format!(
+                    "delegation backend '{}' declared an empty or invalid enum for task parameter '{name}'",
+                    provider.name()
+                )));
+            };
+            let mut value_schema = schema.clone();
+            value_schema
+                .as_object_mut()
+                .expect("schema was checked as an object")
+                .remove("enum");
+            for option in options {
+                if let Some(reason) = validate_provider_parameter(name, option, &value_schema) {
+                    return Err(DelegationRouteError::new(format!(
+                        "delegation backend '{}' declared invalid enum values for '{name}': {reason}",
+                        provider.name()
+                    )));
+                }
+            }
         }
         cleaned.insert(name, schema);
     }
@@ -626,6 +926,16 @@ pub fn resolve_task_routes(
     config: &DelegationConfig,
     pinned_backend: Option<&str>,
 ) -> (Vec<TaskRoute>, Option<String>) {
+    resolve_task_routes_with_registry(global_registry(), tasks, config, pinned_backend)
+}
+
+/// Resolve routes against the registry selected by an application host.
+pub fn resolve_task_routes_with_registry(
+    registry: &DelegationRegistry,
+    tasks: &[DelegationTaskInput],
+    config: &DelegationConfig,
+    pinned_backend: Option<&str>,
+) -> (Vec<TaskRoute>, Option<String>) {
     let mut effective = config.clone();
     if let Some(pinned) = pinned_backend
         .map(str::trim)
@@ -633,7 +943,7 @@ pub fn resolve_task_routes(
     {
         effective.backend = pinned.to_string();
     }
-    let provider = match global_registry().active_provider(&effective) {
+    let provider = match registry.active_provider(&effective) {
         Ok(provider) => provider,
         Err(error) => return (Vec::new(), Some(error.0)),
     };
@@ -666,7 +976,7 @@ fn route_one(
     // A task parameter the session's backend does not declare is refused before it
     // reaches the provider, naming the fix.
     for (name, value) in &task.parameters {
-        if value.is_null() {
+        if value.is_null() && !declared.contains_key(name) {
             continue;
         }
         if !declared.contains_key(name) {
@@ -682,32 +992,14 @@ fn route_one(
                 )),
             };
         }
-        // An `enum` in the declared schema is enforced by core before the provider
-        // sees the task.
-        if let Some(options) = declared
-            .get(name)
-            .and_then(|schema| schema.get("enum"))
-            .and_then(Value::as_array)
-        {
-            let allowed = options.contains(value);
-            if !allowed {
-                let words = options
-                    .iter()
-                    .map(|option| match option {
-                        Value::String(text) => text.clone(),
-                        other => other.to_string(),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
+        if let Some(schema) = declared.get(name) {
+            if let Some(reason) = validate_provider_parameter(name, value, schema) {
                 return TaskRoute {
                     route: DelegationRoute {
                         backend: backend.into(),
                         ..Default::default()
                     },
-                    error: Some(format!(
-                        "Task {}: '{name}' must be one of {words} (got {value}).",
-                        task.index
-                    )),
+                    error: Some(format!("Task {}: {reason}", task.index)),
                 };
             }
         }
@@ -724,12 +1016,13 @@ fn route_one(
                     error: Some(error.0),
                 };
             }
-            route.inherit_fallback(config);
             // Phoenix routes children through configured `[[models]]` entries: a
             // route naming an endpoint or request body of its own is refused
             // rather than silently ignored.
             if route.base_url.is_some()
                 || route.api_key.is_some()
+                || route.service_tier.is_some()
+                || route.fallback_providers.is_some()
                 || route
                     .request_overrides
                     .as_ref()
@@ -741,13 +1034,18 @@ fn route_one(
                         ..Default::default()
                     },
                     error: Some(format!(
-                        "Task {}: the route carries base_url/api_key/request_overrides, which \
-                         Phoenix does not apply: children are routed through configured \
-                         [[models]] entries. Remove those fields from the backend's route.",
+                        "Task {}: the route carries endpoint credentials, request overrides, \
+                         service tiers, or custom fallback providers that Phoenix does not apply; \
+                         children use configured [[models]] entries and the host's fallback policy. \
+                         Remove those unsupported fields from the backend's route.",
                         task.index
                     )),
                 };
             }
+            // The child runner already receives the host's normal model-router
+            // configuration. Keep the effective fallback visible in the route
+            // report, but do not mistake it for a provider-supplied override.
+            route.inherit_fallback(config);
             TaskRoute {
                 route,
                 error: None,
@@ -763,26 +1061,93 @@ fn route_one(
     }
 }
 
+fn validate_provider_parameter(name: &str, value: &Value, schema: &Value) -> Option<String> {
+    let kind = schema.get("type").and_then(Value::as_str);
+    let type_matches = match kind {
+        Some("string") => value.is_string(),
+        Some("integer") => value.as_i64().is_some() || value.as_u64().is_some(),
+        Some("number") => value.is_number(),
+        Some("boolean") => value.is_boolean(),
+        Some("object") => value.is_object(),
+        Some("array") => value.is_array(),
+        Some("null") => value.is_null(),
+        _ => true,
+    };
+    if !type_matches {
+        return Some(format!("'{name}' must have JSON type `{}`", kind.unwrap_or("any")));
+    }
+    if let Some(options) = schema.get("enum").and_then(Value::as_array) {
+        if !options.contains(value) {
+            let values = options
+                .iter()
+                .map(|option| option.as_str().map(str::to_owned).unwrap_or_else(|| option.to_string()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Some(format!("'{name}' must be one of {values}"));
+        }
+    }
+    if let Some(text) = value.as_str() {
+        let length = text.chars().count() as u64;
+        if schema.get("minLength").and_then(Value::as_u64).is_some_and(|min| length < min) {
+            return Some(format!("'{name}' is shorter than its declared minimum"));
+        }
+        if schema.get("maxLength").and_then(Value::as_u64).is_some_and(|max| length > max) {
+            return Some(format!("'{name}' is longer than its declared maximum"));
+        }
+    }
+    if let Some(number) = value.as_f64() {
+        if schema.get("minimum").and_then(Value::as_f64).is_some_and(|min| number < min) {
+            return Some(format!("'{name}' is below its declared minimum"));
+        }
+        if schema.get("maximum").and_then(Value::as_f64).is_some_and(|max| number > max) {
+            return Some(format!("'{name}' is above its declared maximum"));
+        }
+    }
+    if let Some(items) = value.as_array() {
+        let length = items.len() as u64;
+        if schema.get("minItems").and_then(Value::as_u64).is_some_and(|min| length < min) {
+            return Some(format!("'{name}' has fewer items than its declared minimum"));
+        }
+        if schema.get("maxItems").and_then(Value::as_u64).is_some_and(|max| length > max) {
+            return Some(format!("'{name}' has more items than its declared maximum"));
+        }
+    }
+    None
+}
+
 /// The task parameters a backend declares, for the `delegate_task` schema assembly.
 pub fn schema_extension(config: &DelegationConfig) -> (BTreeMap<String, Value>, String) {
-    let registry = global_registry();
-    match registry.active_provider(config) {
-        Ok(provider) => match declared_parameters(provider.as_ref(), config) {
-            Ok(parameters) => {
-                let settings = backend_settings(config, provider.name());
-                (parameters, provider.description(settings))
-            }
-            Err(error) => {
-                // A schema-build failure degrades gracefully: the tool keeps the base
-                // schema and the failure surfaces at spawn time.
-                tracing::warn!(%error, "delegation backend schema extension failed");
-                (BTreeMap::new(), String::new())
-            }
-        },
+    schema_extension_with_registry(global_registry(), config)
+}
+
+/// Build the provider-specific task schema from an application-owned registry.
+pub fn schema_extension_with_registry(
+    registry: &DelegationRegistry,
+    config: &DelegationConfig,
+) -> (BTreeMap<String, Value>, String) {
+    match checked_schema_extension_with_registry(registry, config) {
+        Ok(extension) => extension,
         Err(error) => {
-            tracing::warn!(%error, "delegation backend is unusable; the base schema is used");
+            tracing::warn!(%error, "delegation backend schema extension failed");
             (BTreeMap::new(), String::new())
         }
+    }
+}
+
+/// Build the provider-specific task schema and fail if the configured provider cannot
+/// contribute a valid schema. Runtime tool assembly uses this checked form so an unavailable
+/// explicit provider cannot silently appear as a default-only delegation tool.
+pub fn checked_schema_extension_with_registry(
+    registry: &DelegationRegistry,
+    config: &DelegationConfig,
+) -> Result<(BTreeMap<String, Value>, String), DelegationRouteError> {
+    match registry.active_provider(config) {
+        Ok(provider) => {
+            let parameters = declared_parameters(provider.as_ref(), config)?;
+            let settings = backend_settings(config, provider.name());
+            Ok((parameters, provider.description(settings)))
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -793,20 +1158,34 @@ pub fn schema_extension(config: &DelegationConfig) -> (BTreeMap<String, Value>, 
 /// A global switch applies to sessions from their next start. A session that asks
 /// for `apply_now` gets its pin dropped, so its next `delegate_task` assembly
 /// re-pins to the new backend — one deliberate prompt-cache break.
-#[derive(Default)]
 pub struct DelegationSwitch {
     backend: RwLock<String>,
     session_pins: std::sync::Mutex<HashMap<String, String>>,
     rebuild_requests: std::sync::Mutex<HashSet<String>>,
+    registry: Arc<DelegationRegistry>,
+}
+
+impl Default for DelegationSwitch {
+    fn default() -> Self {
+        Self::new(DEFAULT_BACKEND)
+    }
 }
 
 impl DelegationSwitch {
     pub fn new(initial: impl Into<String>) -> Self {
+        Self::with_registry(initial, global_registry_handle())
+    }
+
+    pub fn with_registry(
+        initial: impl Into<String>,
+        registry: Arc<DelegationRegistry>,
+    ) -> Self {
         let initial: String = initial.into();
         Self {
             backend: RwLock::new(initial.trim().to_lowercase()),
             session_pins: std::sync::Mutex::new(HashMap::new()),
             rebuild_requests: std::sync::Mutex::new(HashSet::new()),
+            registry,
         }
     }
 
@@ -852,7 +1231,7 @@ impl DelegationSwitch {
     /// session pins are untouched — they keep the backend they were built from.
     pub fn set_backend(&self, name: &str) -> Result<(), String> {
         let key = name.trim().to_lowercase();
-        let info = global_registry().backend_info(&key);
+        let info = self.registry.backend_info(&key);
         if !info.available {
             return Err(info.reason);
         }
@@ -921,6 +1300,59 @@ mod tests {
     }
 
     #[test]
+    fn provider_parameter_values_are_checked_against_declared_types_and_bounds() {
+        let schema = json!({
+            "type": "string",
+            "enum": ["shallow", "deep"],
+            "minLength": 4,
+            "maxLength": 8
+        });
+        assert!(validate_provider_parameter("depth", &json!("deep"), &schema).is_none());
+        assert!(validate_provider_parameter("depth", &json!("wide"), &schema).is_some());
+        assert!(validate_provider_parameter("depth", &json!(42), &schema).is_some());
+    }
+
+    struct SchemaBackend(BTreeMap<String, Value>);
+
+    impl DelegationProvider for SchemaBackend {
+        fn name(&self) -> &str {
+            "schema_test"
+        }
+
+        fn task_parameters(
+            &self,
+            _settings: Option<&toml_deps::Settings>,
+        ) -> Result<BTreeMap<String, Value>, DelegationRouteError> {
+            Ok(self.0.clone())
+        }
+
+        fn route_task(
+            &self,
+            _task: &DelegationTaskInput,
+            _config: &DelegationConfig,
+        ) -> Result<DelegationRoute, DelegationRouteError> {
+            Ok(DelegationRoute::default())
+        }
+    }
+
+    #[test]
+    fn provider_schema_rejects_constraints_the_runtime_does_not_validate() {
+        let unsupported = SchemaBackend(BTreeMap::from([(
+            "depth".into(),
+            json!({"type":"string","pattern":"^(shallow|deep)$"}),
+        )]));
+        let error = declared_parameters(&unsupported, &config()).unwrap_err();
+        assert!(error.to_string().contains("unsupported schema keyword 'pattern'"));
+
+        let malformed_enum = SchemaBackend(BTreeMap::from([(
+            "depth".into(),
+            json!({"type":"string","enum":["deep",42]}),
+        )]));
+        let error = declared_parameters(&malformed_enum, &config()).unwrap_err();
+        assert!(error.to_string().contains("invalid enum values"));
+    }
+
+    #[test]
     fn the_default_backend_routes_on_the_configured_model() {
         let mut config = config();
         config.model = Some("gpt-4o-mini".into());
@@ -963,6 +1395,87 @@ mod tests {
     }
 
     struct RefusingBackend;
+
+    struct PluginLifecycleBackend;
+
+    impl DelegationProvider for PluginLifecycleBackend {
+        fn name(&self) -> &str {
+            "plugin_lifecycle_test"
+        }
+
+        fn route_task(
+            &self,
+            _task: &DelegationTaskInput,
+            _config: &DelegationConfig,
+        ) -> Result<DelegationRoute, DelegationRouteError> {
+            Ok(DelegationRoute {
+                backend: "plugin_lifecycle_test".into(),
+                ..Default::default()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn delegation_provider_plugin_joins_and_leaves_the_live_registry() {
+        let registry = Arc::new(DelegationRegistry::new());
+        let provider: Arc<dyn DelegationProvider> = Arc::new(PluginLifecycleBackend);
+        let adapter = DelegationProviderPlugin::with_registry(provider, registry.clone()).unwrap();
+        let plugin_id = adapter.manifest().id;
+        let mut set = phoenix_plugins::PluginSet::new();
+        let registry_plugin = phoenix_plugins::SharedServicePlugin::new(
+            "phoenix.subagents.provider_registry",
+            "1.0.0",
+            "subagents",
+            "provider_registry",
+            "phoenix.subagents.provider_registry",
+            registry.clone(),
+        )
+        .unwrap();
+        set.register(Arc::new(registry_plugin)).unwrap();
+        set.register(Arc::new(adapter)).unwrap();
+        let mut registry_activation = phoenix_plugins::PluginActivation::default();
+        registry_activation
+            .grants
+            .insert("services.register".into());
+        set.configure(
+            "phoenix.subagents.provider_registry",
+            registry_activation,
+        )
+        .unwrap();
+        let mut provider_activation = phoenix_plugins::PluginActivation::default();
+        provider_activation
+            .accessible_services
+            .insert("phoenix.subagents.provider_registry".into());
+        set.configure(&plugin_id, provider_activation).unwrap();
+
+        let mut host = phoenix_plugins::PluginHost::new();
+        set.mount(&mut host).await.unwrap();
+        assert!(registry.get("plugin_lifecycle_test").is_some());
+        assert_eq!(host.statuses().len(), 2);
+        host.shutdown().await.unwrap();
+        assert!(registry.get("plugin_lifecycle_test").is_none());
+        assert!(registry.get(DEFAULT_BACKEND).is_some());
+    }
+
+    #[test]
+    fn explicit_registry_routes_and_backend_switches_are_isolated_from_global_registry() {
+        let registry = Arc::new(DelegationRegistry::new());
+        let provider: Arc<dyn DelegationProvider> = Arc::new(PluginLifecycleBackend);
+        registry
+            .register_plugin("plugin_lifecycle_test".into(), provider)
+            .unwrap();
+
+        let mut config = config();
+        config.backend = "plugin_lifecycle_test".into();
+        let (routes, error) =
+            resolve_task_routes_with_registry(&registry, &[task("route this")], &config, None);
+        assert!(error.is_none());
+        assert_eq!(routes[0].route.backend, "plugin_lifecycle_test");
+
+        let switch = DelegationSwitch::with_registry(DEFAULT_BACKEND, registry);
+        switch.set_backend("plugin_lifecycle_test").unwrap();
+        assert_eq!(switch.current(), "plugin_lifecycle_test");
+    }
 
     impl DelegationProvider for RefusingBackend {
         fn name(&self) -> &str {

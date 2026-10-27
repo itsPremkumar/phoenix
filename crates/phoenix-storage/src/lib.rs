@@ -44,6 +44,7 @@ pub mod engines;
 pub mod epistemic;
 pub mod estop;
 pub mod estop_repository;
+pub mod expert_repository;
 pub mod evolution;
 pub mod evolution_repository;
 pub mod export;
@@ -139,6 +140,7 @@ pub use delegation_repository::{
 };
 pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use estop_repository::EstopRepository;
+pub use expert_repository::{ExpertCatalogRow, ExpertRepository};
 pub use evolution_repository::EvolutionRepository;
 pub use export::{
     build_export, build_export_from_repositories, export_thread, export_thread_from_repositories,

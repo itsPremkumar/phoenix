@@ -30,6 +30,7 @@ pub mod identity;
 pub mod lease;
 pub mod messaging;
 pub mod planning;
+pub mod plugin;
 pub mod recovery;
 pub mod storage;
 pub mod telemetry;
@@ -49,6 +50,7 @@ pub use identity::IdentityService;
 pub use lease::LeaseService;
 pub use messaging::MessagingService;
 pub use planning::PlanningService;
+pub use plugin::{SwarmConfigService, SwarmPlugin, SwarmPluginSettings, SwarmStoreService};
 pub use telemetry::{SwarmMetrics, Telemetry};
 
 #[cfg(feature = "server")]

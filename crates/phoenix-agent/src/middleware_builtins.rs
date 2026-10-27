@@ -7,7 +7,7 @@
 //! ports the alpha middlewares that belong in that frame — each one is a small,
 //! testable guard the host composes into a [`MiddlewareStack`].
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 
 use phoenix_core::{Role, ToolCall, ToolOutput};
@@ -24,7 +24,7 @@ use crate::middleware::{AgentMiddleware, MiddlewareContext, ToolGate};
 #[derive(Debug)]
 pub struct LoopDetectionMiddleware {
     window: usize,
-    recent: Mutex<VecDeque<String>>,
+    recent: Mutex<HashMap<String, VecDeque<String>>>,
 }
 
 impl LoopDetectionMiddleware {
@@ -32,7 +32,7 @@ impl LoopDetectionMiddleware {
     pub fn new(window: usize) -> Self {
         Self {
             window: window.max(2),
-            recent: Mutex::new(VecDeque::new()),
+            recent: Mutex::new(HashMap::new()),
         }
     }
 
@@ -48,12 +48,13 @@ impl Default for LoopDetectionMiddleware {
 }
 
 impl AgentMiddleware for LoopDetectionMiddleware {
-    fn on_tool_call(&self, _context: &MiddlewareContext, call: &ToolCall) -> ToolGate {
+    fn on_tool_call(&self, context: &MiddlewareContext, call: &ToolCall) -> ToolGate {
         let fingerprint = Self::fingerprint(call);
-        let mut recent = self
+        let mut runs = self
             .recent
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
+        let recent = runs.entry(context.run_id.clone()).or_default();
         let repeated = recent
             .iter()
             .rev()
@@ -72,6 +73,13 @@ impl AgentMiddleware for LoopDetectionMiddleware {
         ToolGate::Allow
     }
 
+    fn on_run_finished(&self, context: &MiddlewareContext) {
+        self.recent
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(&context.run_id);
+    }
+
     fn on_tool_result(&self, _context: &MiddlewareContext, _call: &ToolCall, output: &ToolOutput) {
         // A denied or failed call still counts toward the loop; a *changed* outcome on
         // the same fingerprint is impossible because the fingerprint covers the
@@ -88,30 +96,41 @@ impl AgentMiddleware for LoopDetectionMiddleware {
 #[derive(Debug)]
 pub struct TokenBudgetMiddleware {
     max_total_tokens: u64,
-    used: Mutex<u64>,
+    used: Mutex<HashMap<String, u64>>,
 }
 
 impl TokenBudgetMiddleware {
     pub fn new(max_total_tokens: u64) -> Self {
         Self {
             max_total_tokens,
-            used: Mutex::new(0),
+            used: Mutex::new(HashMap::new()),
         }
     }
 
     /// Tokens charged so far, as the provider reported them.
     pub fn used_tokens(&self) -> u64 {
-        *self
+        self
             .used
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
+            .values()
+            .fold(0u64, |total, used| total.saturating_add(*used))
+    }
+
+    pub fn used_tokens_for(&self, run_id: &str) -> u64 {
+        self.used
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(run_id)
+            .copied()
+            .unwrap_or(0)
     }
 }
 
 impl AgentMiddleware for TokenBudgetMiddleware {
     fn on_model_response(
         &self,
-        _context: &MiddlewareContext,
+        context: &MiddlewareContext,
         response: &phoenix_models::ChatResponse,
     ) {
         let tokens = response
@@ -122,11 +141,12 @@ impl AgentMiddleware for TokenBudgetMiddleware {
             .used
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        *used = used.saturating_add(tokens);
+        let run_used = used.entry(context.run_id.clone()).or_default();
+        *run_used = run_used.saturating_add(tokens);
     }
 
     fn on_tool_call(&self, context: &MiddlewareContext, call: &ToolCall) -> ToolGate {
-        let used = self.used_tokens();
+        let used = self.used_tokens_for(&context.run_id);
         if used >= self.max_total_tokens {
             return ToolGate::Deny(format!(
                 "run `{}` exceeded its token budget ({} >= {}); wrap up with the information you have",
@@ -135,6 +155,13 @@ impl AgentMiddleware for TokenBudgetMiddleware {
         }
         let _ = call;
         ToolGate::Allow
+    }
+
+    fn on_run_finished(&self, context: &MiddlewareContext) {
+        self.used
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(&context.run_id);
     }
 }
 
@@ -147,7 +174,7 @@ impl AgentMiddleware for TokenBudgetMiddleware {
 pub struct SubagentLimitMiddleware {
     tool_names: Vec<String>,
     max_in_flight: usize,
-    in_flight: Mutex<usize>,
+    in_flight: Mutex<HashMap<String, HashSet<String>>>,
 }
 
 impl SubagentLimitMiddleware {
@@ -156,7 +183,7 @@ impl SubagentLimitMiddleware {
         Self {
             tool_names,
             max_in_flight: max_in_flight.max(1),
-            in_flight: Mutex::new(0),
+            in_flight: Mutex::new(HashMap::new()),
         }
     }
 
@@ -170,29 +197,42 @@ impl AgentMiddleware for SubagentLimitMiddleware {
         if !self.is_spawner(&call.name) {
             return ToolGate::Allow;
         }
-        let mut in_flight = self
+        let mut runs = self
             .in_flight
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        if *in_flight >= self.max_in_flight {
+        let in_flight = runs.entry(context.run_id.clone()).or_default();
+        if in_flight.len() >= self.max_in_flight {
             return ToolGate::Deny(format!(
                 "run `{}` already has {}/{} subagent calls in flight; wait for one to finish",
-                context.run_id, *in_flight, self.max_in_flight
+                context.run_id, in_flight.len(), self.max_in_flight
             ));
         }
-        *in_flight += 1;
+        in_flight.insert(call.id.clone());
         ToolGate::Allow
     }
 
-    fn on_tool_result(&self, _context: &MiddlewareContext, call: &ToolCall, _output: &ToolOutput) {
+    fn on_tool_result(&self, context: &MiddlewareContext, call: &ToolCall, _output: &ToolOutput) {
         if !self.is_spawner(&call.name) {
             return;
         }
-        let mut in_flight = self
+        let mut runs = self
             .in_flight
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        *in_flight = in_flight.saturating_sub(1);
+        if let Some(in_flight) = runs.get_mut(&context.run_id) {
+            in_flight.remove(&call.id);
+            if in_flight.is_empty() {
+                runs.remove(&context.run_id);
+            }
+        }
+    }
+
+    fn on_run_finished(&self, context: &MiddlewareContext) {
+        self.in_flight
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(&context.run_id);
     }
 }
 
@@ -302,6 +342,19 @@ mod tests {
     }
 
     #[test]
+    fn loop_state_is_isolated_by_run_and_released_when_a_run_exits() {
+        let middleware = LoopDetectionMiddleware::new(3);
+        let call = call("fs_read", json!({"path": "same"}));
+        middleware.on_tool_call(&context(), &call);
+        middleware.on_tool_call(&context(), &call);
+        let mut other_run = context();
+        other_run.run_id = "run_other".into();
+        assert_eq!(middleware.on_tool_call(&other_run, &call), ToolGate::Allow);
+        middleware.on_run_finished(&context());
+        assert_eq!(middleware.on_tool_call(&context(), &call), ToolGate::Allow);
+    }
+
+    #[test]
     fn token_budget_denies_once_exhausted() {
         let middleware = TokenBudgetMiddleware::new(1_000);
         let mut response = ChatResponse {
@@ -327,10 +380,39 @@ mod tests {
     }
 
     #[test]
+    fn token_usage_is_isolated_and_removed_per_run() {
+        let middleware = TokenBudgetMiddleware::new(1_000);
+        let mut response = ChatResponse {
+            content: String::new(),
+            tool_calls: Vec::new(),
+            reasoning_content: None,
+            finish_reason: phoenix_core::FinishReason::Stop,
+            usage: phoenix_core::Usage { input_tokens: 700, ..Default::default() },
+            model: "test-model".into(),
+            latency_ms: 0,
+            raw_finish: None,
+        };
+        middleware.on_model_response(&context(), &response);
+        let mut other_run = context();
+        other_run.run_id = "run_other".into();
+        response.usage.input_tokens = 400;
+        middleware.on_model_response(&other_run, &response);
+        assert_eq!(middleware.used_tokens_for("run_test"), 700);
+        assert_eq!(middleware.used_tokens_for("run_other"), 400);
+        middleware.on_run_finished(&context());
+        assert_eq!(middleware.used_tokens_for("run_test"), 0);
+        assert_eq!(middleware.used_tokens(), 400);
+    }
+
+    #[test]
     fn subagent_limit_tracks_in_flight_calls() {
         let middleware = SubagentLimitMiddleware::new(vec!["batch".into()], 1);
         let first = call("batch", json!({}));
         assert_eq!(middleware.on_tool_call(&context(), &first), ToolGate::Allow);
+        let denied = call("batch", json!({}));
+        assert!(matches!(middleware.on_tool_call(&context(), &denied), ToolGate::Deny(_)));
+        // A denied call has no reservation to release and cannot free the accepted call's slot.
+        middleware.on_tool_result(&context(), &denied, &ToolOutput::ok("{}"));
         assert!(matches!(
             middleware.on_tool_call(&context(), &call("batch", json!({}))),
             ToolGate::Deny(_)

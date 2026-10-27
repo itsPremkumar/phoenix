@@ -77,7 +77,11 @@ async fn self_status(
         .unwrap_or(serde_json::Value::Null);
 
     // The staged memory proposals awaiting an operator decision.
-    let pending_proposals = state.memory.pending_proposals().await.unwrap_or_default();
+    let pending_proposals = if state.memory_plugin_available {
+        state.memory.pending_proposals().await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
 
     // The learning posture.
     let learning = &state.config.learning;
@@ -92,6 +96,7 @@ async fn self_status(
         },
         "latest_improvement": latest_improvement,
         "recent_scorecards": recent,
+        "memory_available": state.memory_plugin_available,
         "learning": {
             "background_review_enabled": learning.background_review_enabled,
             "scorecards_enabled": learning.scorecards_enabled,

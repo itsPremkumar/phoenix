@@ -402,7 +402,7 @@ impl AgentTaskExecutor {
                 )?,
                 name: bot.name.clone(),
                 display_name: bot.display_name.clone(),
-                soul: bot.soul.clone(),
+                soul: base_runner.bot_profile_soul(&bot)?,
                 toolsets: serde_json::from_str(&bot.toolsets)
                     .unwrap_or_else(|_| vec!["<invalid-toolsets>".into()]),
             };
