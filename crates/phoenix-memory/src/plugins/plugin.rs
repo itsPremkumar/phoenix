@@ -271,24 +271,6 @@ impl MemoryServiceBinding for MemoryService {
     }
 }
 
-impl MemoryServiceBinding for HybridRetriever {
-    fn bind_memory(&self, service: MemoryService) -> Self {
-        HybridRetriever::bind_memory(self, service)
-    }
-}
-
-impl MemoryServiceBinding for ContextAssembler {
-    fn bind_memory(&self, service: MemoryService) -> Self {
-        ContextAssembler::bind_memory(self, service)
-    }
-}
-
-impl MemoryServiceBinding for PreferenceService {
-    fn bind_memory(&self, service: MemoryService) -> Self {
-        Self::new(service)
-    }
-}
-
 impl MemoryServiceBinding for FailureRecoveryService {
     fn bind_memory(&self, service: MemoryService) -> Self {
         FailureRecoveryService::bind_memory(self, service)

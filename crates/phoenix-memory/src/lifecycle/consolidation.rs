@@ -287,7 +287,7 @@ impl ConsolidationService {
 
     /// Build a retention view for a scheduled worker without opening another repository.
     pub fn with_retention_days(mut self, days: u32) -> Self {
-        self.service = self.service.clone().with_retention_days(days);
+        self.service = self.service.clone().with_retention_days(u64::from(days));
         self
     }
 

@@ -524,6 +524,7 @@ impl Store {
                     clauses.push(
                         "state = 'active' AND (expires_at IS NULL OR julianday(expires_at) > julianday('now')) AND superseded_by IS NULL"
                             .to_string(),
+                    );
                 }
                 if let Some(valid_at) = &filter.valid_at {
                     clauses.push(format!(

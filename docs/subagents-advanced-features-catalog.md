@@ -224,3 +224,55 @@ Every item ships as a `Subagent*ContributionPlugin` (or a new sibling registry
 following `TypedRegistry`) so it inherits fail-closed registration, owner
 scoping, and the plugin host's grant/permission model — exactly the format the
 existing crate already uses.
+
+---
+
+## 5. Wave 5 — Net-new advanced patterns from latest framework research (2025-2026)
+
+Wave 5 adds 10 genuinely new patterns discovered through research into the
+latest AI agent frameworks (Microsoft Agent Framework, A2A protocol,
+CrewAI Flows/Mem0, OpenAI Agents SDK, Google ADK, LangGraph state graphs).
+Each ships as a `WorkflowPattern` + `SubagentMode` variant, registered in
+the existing `WorkflowRegistry` and selectable via `SubagentsConfig.advanced_modes`.
+
+Total pattern count is now **15 builtins + 31 advanced = 46 patterns**.
+
+| # | Mode | Pattern name | What it does | Inspired by |
+|---|---|---|---|---|
+| W5-1 | `battle_royale` | `BattleRoyale` | Large-scale multi-round elimination tournament. A field of up to 100+ agents competes; each round a judge scores and eliminates the bottom fraction. Survivors advance until one champion remains. Distinct from the built-in `Arena` (single-pass small-scale scoring). | User request: "arena battle mode 100 agents fight together" |
+| W5-2 | `a2a_handoff` | `A2AHandoff` | Agent-to-Agent protocol handoff. Agents announce capabilities via "agent cards"; a router selects the best agent; agents hand off to peers via structured protocol messages. Peer-to-peer delegation without a central orchestrator. | Google A2A protocol, agentgateway |
+| W5-3 | `crew_flow` | `CrewFlow` | Event-driven state machine. The workflow progresses through named states; transitions are decided by a control-plane child that evaluates the current state and latest output. Enables conditional branching, loops, and early termination — not just linear pipelines. | CrewAI Flows, LangGraph state graphs |
+| W5-4 | `mem0_memory` | `Mem0Memory` | Persistent cross-run memory layer. Before the worker runs, relevant facts are recalled from a durable `Arc<RwLock<Vec<MemoryFact>>>` store; after execution, new facts are extracted and persisted with upsert semantics. Unlike `RetrievalMemory` (per-run), this survives across workflow invocations. | Mem0 persistent memory, CrewAI Mem0 integration |
+| W5-5 | `guardrail_filter` | `GuardrailFilter` | Input validation before and output filtering after child execution. Input guardrail can refuse unsafe tasks; output guardrail triggers fix-up attempts when the result violates policy. | OpenAI Agents SDK guardrails |
+| W5-6 | `evolutionary_search` | `EvolutionarySearch` | Genetic algorithm optimization. Initialize a population of candidate solutions, evaluate fitness via a judge, select elites, crossover + mutation to produce the next generation. After N generations, the fittest individual wins. | Evolutionary/genetic algorithms in MAS |
+| W5-7 | `tournament_debate` | `TournamentDebate` | Bracketed single-elimination debate tournament. Agents are paired off; each pair debates and a judge declares a winner. Winners advance through brackets until a champion emerges. Different from built-in `Debate` (all agents debate together). | Tournament bracket systems, MAS debate variants |
+| W5-8 | `agent_trace` | `AgentTrace` | OpenTelemetry-style tracing wrapper. Opens a span before execution, records metrics (token estimates, quality scores) after, and attaches observability metadata to the route report. Transparent — passes the goal through to the worker. | OpenTelemetry, OpenAI Agents SDK tracing |
+| W5-9 | `quorum_voting` | `QuorumVoting` | Byzantine-fault-tolerant quorum voting. From 3f+1 agents, a result is accepted only if 2f+1 agents agree (clustered by a judge). Tolerates up to f faulty agents. Stricter than the built-in `Voting` (simple majority). | Byzantine fault tolerance, PBFT, MAS consensus |
+| W5-10 | `speculative_execution` | `SpeculativeExecution` | Run multiple speculative branches concurrently (via sequential gate), verify each, and commit the first that passes. Remaining branches are discarded. Inspired by CPU speculative execution. | CPU speculative execution, OpenAI parallel tool calling |
+
+### Pattern parameters reference
+
+| Pattern | Parameters |
+|---|---|
+| `battle_royale` | `population` (usize, default 16), `elimination_rate` (f64, default 0.5), `judge_preset` (str, default "reviewer"), `contestant_presets` (array of str) |
+| `a2a_handoff` | `agent_cards` (array of {id, capabilities, preset}), `max_handoffs` (usize, default 6) |
+| `crew_flow` | `states` (array of str), `initial_state` (str), `terminal_states` (array of str), `max_transitions` (usize, default 10) |
+| `mem0_memory` | `memory_preset` (str, default "researcher"), `max_facts` (usize, default 100) |
+| `guardrail_filter` | `guardrail_preset` (str, default "reviewer"), `max_fix_attempts` (usize, default 2) |
+| `evolutionary_search` | `population` (usize, default 8), `generations` (usize, default 3), `elite_fraction` (f64, default 0.3), `judge_preset` (str, default "reviewer") |
+| `tournament_debate` | `participants` (usize, default 8), `judge_preset` (str, default "reviewer"), `debate_preset` (str, default "researcher") |
+| `agent_trace` | `service_name` (str, default "phoenix-subagents"), `trace_preset` (str, default "planner") |
+| `quorum_voting` | `agents` (usize, default 4), `faulty_tolerance` (usize, default 1), `judge_preset` (str, default "reviewer") |
+| `speculative_execution` | `branches` (usize, default 3), `verifier_preset` (str, default "reviewer"), `branch_presets` (array of str) |
+
+### SubagentMode variants (complete list — 31 explicit + Minimal + All)
+
+```
+DynamicWorkflow, Supervisor, Swarm, GroupChat, Loop, Negotiation, SelfRefine,
+Guardrail, SharedMemory, HumanApproval, ControlPlane, SessionHandoff,
+RetrievalMemory, MemoryCompaction, CodeExecution, WorktreeIsolation,
+CircuitBreaker, DeadLetterReplay, SelfConsistency, TreeOfThought, MultiCritic,
+BattleRoyale, A2AHandoff, CrewFlow, Mem0Memory, GuardrailFilter,
+EvolutionarySearch, TournamentDebate, AgentTrace, QuorumVoting,
+SpeculativeExecution
+```
