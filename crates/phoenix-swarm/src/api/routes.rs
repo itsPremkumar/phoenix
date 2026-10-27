@@ -52,12 +52,12 @@ use crate::types::*;
 pub struct SwarmApiState {
     pub store: Arc<dyn SwarmStore>,
     pub config: Arc<SwarmConfig>,
-    pub identity: identity::IdentityService,
-    pub leases: lease::LeaseService,
-    pub messaging: messaging::MessagingService,
-    pub blackboard: context::Blackboard,
+    pub identity: Arc<identity::IdentityService>,
+    pub leases: Arc<lease::LeaseService>,
+    pub messaging: Arc<messaging::MessagingService>,
+    pub blackboard: Arc<context::Blackboard>,
     pub planning: planning::PlanningService,
-    pub telemetry: telemetry::Telemetry,
+    pub telemetry: Arc<telemetry::Telemetry>,
     /// SHA-256 digest of the configured operator credential. The raw credential
     /// is never retained in router state.
     operator_token_digest: Option<[u8; 32]>,
@@ -92,12 +92,12 @@ impl SwarmApiState {
         SwarmApiState {
             store,
             config,
-            identity,
-            leases,
-            messaging,
-            blackboard,
+            identity: Arc::new(identity),
+            leases: Arc::new(leases),
+            messaging: Arc::new(messaging),
+            blackboard: Arc::new(blackboard),
             planning,
-            telemetry,
+            telemetry: Arc::new(telemetry),
             operator_token_digest: None,
         }
     }
@@ -172,7 +172,7 @@ impl axum::extract::FromRequestParts<SwarmApiState> for AuthenticatedWorker {
     async fn from_request_parts(
         parts: &mut axum::http::request::Parts,
         state: &SwarmApiState,
-    ) -> Result<Self, Self::Rejection> {
+    ) -> std::result::Result<Self, Self::Rejection> {
         let auth = parts
             .headers
             .get(AUTHORIZATION)

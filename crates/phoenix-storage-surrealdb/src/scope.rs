@@ -87,7 +87,7 @@ impl ScopeRepository for SurrealScopeRepository {
         let id = phoenix_core::EventId::new().to_string();
         let records: Vec<ScopeGrantRecord> = self
             .engine
-            .query_with(
+            .query_with::<ScopeGrantRecord>(
                 r#"
                 CREATE type::record('scope_grant', $id) CONTENT {
                     record_id: $id,
@@ -121,7 +121,7 @@ impl ScopeRepository for SurrealScopeRepository {
 
     async fn revoke(&self, grant_id: &str) -> Result<()> {
         self.engine
-            .query_with(
+            .query_with::<serde_json::Value>(
                 "DELETE type::record('scope_grant', $id) WHERE owner_id = $owner;",
                 vec![
                     ("id", value(grant_id.to_owned())),

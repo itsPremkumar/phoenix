@@ -7,7 +7,7 @@ use axum::extract::{Path, Query, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use futures_util::Stream;
+use futures_util::{Stream, StreamExt};
 use phoenix_durable_core::conversation::{SubmitInput, WhenBusy};
 use phoenix_durable_core::doc::{AgentConfig, DOC_AGENT};
 use phoenix_durable_core::{Ctx, Harness};
@@ -170,6 +170,7 @@ async fn configure(
     }
 }
 
+#[axum::debug_handler]
 async fn reset(
     State(state): State<Arc<DurableState>>,
     Path(id): Path<String>,
@@ -201,6 +202,7 @@ async fn compact(
     }
 }
 
+#[axum::debug_handler]
 async fn abort(
     State(state): State<Arc<DurableState>>,
     Path(id): Path<String>,
@@ -237,7 +239,9 @@ async fn conversation_events(
     Path(id): Path<String>,
 ) -> Sse<impl Stream<Item = Result<Event, std::convert::Infallible>>> {
     let rx = state.harness.watch_events();
-    let live = tokio_stream::wrappers::BroadcastStream::new(rx).filter_map(move |item| async move {
+    let live = tokio_stream::wrappers::BroadcastStream::new(rx).filter_map(move |item| {
+        let id = id.clone();
+        async move {
         match item {
             Ok(event) if event.conversation_id == id => Some(Ok::<_, std::convert::Infallible>(
                 Event::default()
@@ -245,6 +249,7 @@ async fn conversation_events(
                     .data(serde_json::to_string(&event).unwrap_or_default()),
             )),
             _ => None,
+        }
         }
     });
     Sse::new(live).keep_alive(KeepAlive::default())
@@ -328,6 +333,7 @@ async fn retry_task(
     }
 }
 
+#[axum::debug_handler]
 async fn abort_task(
     State(state): State<Arc<DurableState>>,
     Path(id): Path<String>,

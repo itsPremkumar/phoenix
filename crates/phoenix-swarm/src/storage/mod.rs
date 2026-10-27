@@ -30,7 +30,6 @@ pub mod sqlite;
 #[cfg(feature = "surrealdb")]
 pub mod surrealdb;
 pub mod migrate;
-pub mod replay;
 
 /// The durable contract every swarm backend satisfies.
 #[async_trait]

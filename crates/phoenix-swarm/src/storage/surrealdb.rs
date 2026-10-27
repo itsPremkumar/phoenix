@@ -19,8 +19,7 @@ use async_trait::async_trait;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use surrealdb::engine::any::Any;
-use surrealdb::engine::local::Db;
-use surrealdb::engine::remote::ws::Ws;
+use surrealdb::types::SurrealValue;
 use surrealdb::Surreal;
 
 use crate::error::{Result, SwarmError};
@@ -30,20 +29,21 @@ use crate::storage::SwarmStore;
 const DB_NAME: &str = "swarm";
 
 #[derive(serde::Deserialize)]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 struct SchemaVersionRecord {
     version: u32,
 }
 
 /// A SurrealDB-backed durable store, generic over the engine (`Db` in-memory by default,
 /// `Ws` for a remote endpoint).
-pub struct SurrealSwarmStore<E = Db> {
-    db: Surreal<E>,
+pub struct SurrealSwarmStore {
+    db: Surreal<Any>,
     /// Prefix used only when the store is sharing Phoenix's primary database.
     /// Standalone legacy stores retain their original record names.
     table_prefix: &'static str,
 }
 
-impl<E> SurrealSwarmStore<E> {
+impl SurrealSwarmStore {
     fn table(&self, name: &str) -> String {
         format!("{}{}", self.table_prefix, name)
     }
@@ -53,7 +53,7 @@ impl<E> SurrealSwarmStore<E> {
     }
 }
 
-impl<E> std::fmt::Debug for SurrealSwarmStore<E> {
+impl std::fmt::Debug for SurrealSwarmStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SurrealSwarmStore").finish()
     }
@@ -65,60 +65,54 @@ fn surr(e: surrealdb::Error) -> SwarmError {
 }
 
 /// Run a query and collect its first result set.
-async fn many<E, T: DeserializeOwned>(resp: surrealdb::Response) -> Result<Vec<T>> {
-    let mut resp = resp;
-    resp.check().map_err(surr)?;
+async fn many<T: DeserializeOwned + SurrealValue>(resp: surrealdb::IndexedResults) -> Result<Vec<T>> {
+    let mut resp = resp.check().map_err(surr)?;
     let v: Vec<T> = resp.take(0).map_err(surr)?;
     Ok(v)
 }
 
 /// Run a query and return at most one row.
-async fn one<E, T: DeserializeOwned>(resp: surrealdb::Response) -> Result<Option<T>> {
-    Ok(many::<E, T>(resp).await?.into_iter().next())
+async fn one<T: DeserializeOwned + SurrealValue>(resp: surrealdb::IndexedResults) -> Result<Option<T>> {
+    Ok(many::<T>(resp).await?.into_iter().next())
 }
 
 /// Idempotent create-or-replace of a single record under `table:<id>`.
-async fn upsert<E, T: Serialize>(db: &Surreal<E>, table: &str, id: &str, data: &T) -> Result<()> {
+async fn upsert<T: Serialize + Clone + SurrealValue>(db: &Surreal<Any>, table: &str, id: &str, data: &T) -> Result<()> {
     let mut resp = db
         .query("UPSERT type::thing($t, $id) CONTENT $data RETURN AFTER")
         .bind(("t", table))
         .bind(("id", id))
-        .bind(("data", data))
+        .bind(("data", data.clone()))
         .await
         .map_err(surr)?;
     resp.check().map_err(surr)?;
     Ok(())
 }
 
-impl SurrealSwarmStore<Db> {
+impl SurrealSwarmStore {
     /// Connect to an in-memory SurrealDB store (the documented development path). When
     /// `endpoint` is `None` this uses the local `Db` engine; a remote endpoint is served
     /// by [`SurrealSwarmStore::<Ws>::connect_remote`].
     pub async fn connect(endpoint: Option<&str>, namespace: &str) -> Result<Self> {
         if endpoint.is_some() {
-            // The requested field type is `Surreal<Db>`; a remote Ws engine is a distinct
-            // type. Callers wanting a remote endpoint should use `connect_remote`, which
-            // returns `SurrealSwarmStore<Ws>`.
-            return Err(SwarmError::Surreal(
-                "remote endpoint requires connect_remote() -> SurrealSwarmStore<Ws>".into(),
-            ));
+            return Self::connect_remote(endpoint.unwrap(), namespace).await;
         }
-        let db = Surreal::new::<Db>(()).await.map_err(surr)?;
+        let db = surrealdb::engine::any::connect("mem://").await.map_err(surr)?;
         db.use_ns(namespace).await.map_err(surr)?;
         db.use_db(DB_NAME).await.map_err(surr)?;
         Ok(SurrealSwarmStore { db, table_prefix: "" })
     }
 
     /// Connect to a remote SurrealDB server over WebSocket.
-    pub async fn connect_remote(endpoint: &str, namespace: &str) -> Result<SurrealSwarmStore<Ws>> {
-        let db = Surreal::new::<Ws>(endpoint.to_string()).await.map_err(surr)?;
+    pub async fn connect_remote(endpoint: &str, namespace: &str) -> Result<SurrealSwarmStore> {
+        let db = surrealdb::engine::any::connect(endpoint).await.map_err(surr)?;
         db.use_ns(namespace).await.map_err(surr)?;
         db.use_db(DB_NAME).await.map_err(surr)?;
         Ok(SurrealSwarmStore { db, table_prefix: "" })
     }
 }
 
-impl SurrealSwarmStore<Any> {
+impl SurrealSwarmStore {
     /// Build the swarm adapter over an already-selected SurrealDB database handle.
     ///
     /// Phoenix's primary storage composition owns database connection, namespace and
@@ -136,7 +130,7 @@ impl SurrealSwarmStore<Any> {
 macro_rules! impl_swarm_store_for {
     ($engine:ty) => {
         #[async_trait]
-        impl SwarmStore for SurrealSwarmStore<$engine> {
+        impl SwarmStore for SurrealSwarmStore {
             async fn migrate(&self) -> Result<()> {
                 // Tables are lazily created on first write; we still define them (and a few
                 // lookup indexes) idempotently so the schema is explicit.
@@ -151,18 +145,18 @@ macro_rules! impl_swarm_store_for {
                 // Define the tiny metadata table first, then refuse a newer revision
                 // before touching the domain schema. A missing marker is an older legacy
                 // database and remains eligible for additive setup.
-                let mut response = self
+                let response = self
                     .db
                     .query(format!("DEFINE TABLE IF NOT EXISTS {schema_version} SCHEMALESS;"))
                     .await
                     .map_err(surr)?;
                 response.check().map_err(surr)?;
-                let mut response = self
+                let response = self
                     .db
                     .query(format!("SELECT * FROM {schema_version}:current;"))
                     .await
                     .map_err(surr)?;
-                response.check().map_err(surr)?;
+                let mut response = response.check().map_err(surr)?;
                 let versions: Vec<SchemaVersionRecord> = response.take(0).map_err(surr)?;
                 if let Some(version) = versions.first().map(|record| record.version) {
                     if version > crate::storage::migrate::CURRENT_SCHEMA_VERSION {
@@ -220,7 +214,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("id", id))
                     .await
                     .map_err(surr)?;
-                one::<$engine, Credential>(resp).await
+                one::<Credential>(resp).await
             }
 
             async fn revoke_credential(&self, id: &str, at: &str, reason: &str) -> Result<()> {
@@ -235,7 +229,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("r", reason))
                     .await
                     .map_err(surr)?;
-                resp.check().map_err(surr)?;
+                let mut resp = resp.check().map_err(surr)?;
                 let updated: Vec<Credential> = resp.take(0).map_err(surr)?;
                 if updated.is_empty() {
                     return Err(SwarmError::NotFound(id.into()));
@@ -257,7 +251,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("id", id))
                     .await
                     .map_err(surr)?;
-                one::<$engine, WorkerSession>(resp).await
+                one::<WorkerSession>(resp).await
             }
 
             async fn session_by_worker(&self, swarm_id: &str, worker_id: &str) -> Result<Option<WorkerSession>> {
@@ -268,7 +262,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("w", worker_id))
                     .await
                     .map_err(surr)?;
-                one::<$engine, WorkerSession>(resp).await
+                one::<WorkerSession>(resp).await
             }
 
             async fn active_sessions(&self, swarm_id: &str) -> Result<Vec<WorkerSession>> {
@@ -278,7 +272,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("s", swarm_id))
                     .await
                     .map_err(surr)?;
-                let all: Vec<WorkerSession> = many::<$engine, WorkerSession>(resp).await?;
+                let all: Vec<WorkerSession> = many::<WorkerSession>(resp).await?;
                 Ok(all.into_iter().filter(|s| s.status.accepts_work()).collect())
             }
 
@@ -289,7 +283,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("t", token))
                     .await
                     .map_err(surr)?;
-                one::<$engine, WorkerSession>(resp).await
+                one::<WorkerSession>(resp).await
             }
 
             // --- Leases -----------------------------------------------------
@@ -306,7 +300,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("id", id))
                     .await
                     .map_err(surr)?;
-                one::<$engine, TaskLease>(resp).await
+                one::<TaskLease>(resp).await
             }
 
             async fn lease_for_task(&self, task_id: &str) -> Result<Option<TaskLease>> {
@@ -316,7 +310,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("t", task_id))
                     .await
                     .map_err(surr)?;
-                one::<$engine, TaskLease>(resp).await
+                one::<TaskLease>(resp).await
             }
 
             async fn claim_lease(
@@ -344,7 +338,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("exp", expires_at))
                     .await
                     .map_err(surr)?;
-                resp.check().map_err(surr)?;
+                let mut resp = resp.check().map_err(surr)?;
                 let updated: Vec<TaskLease> = resp.take(0).map_err(surr)?;
                 match updated.into_iter().next() {
                     Some(l) => Ok(l),
@@ -370,7 +364,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("r", reason))
                     .await
                     .map_err(surr)?;
-                resp.check().map_err(surr)?;
+                let mut resp = resp.check().map_err(surr)?;
                 let updated: Vec<TaskLease> = resp.take(0).map_err(surr)?;
                 if updated.is_empty() {
                     return Err(SwarmError::NotFound(lease_id.into()));
@@ -394,7 +388,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("now", expires_at))
                     .await
                     .map_err(surr)?;
-                resp.check().map_err(surr)?;
+                let mut resp = resp.check().map_err(surr)?;
                 let updated: Vec<TaskLease> = resp.take(0).map_err(surr)?;
                 if let Some(lease) = updated.into_iter().next() {
                     return Ok(lease);
@@ -419,12 +413,12 @@ macro_rules! impl_swarm_store_for {
                     .bind(("now", now))
                     .await
                     .map_err(surr)?;
-                many::<$engine, TaskLease>(resp).await
+                many::<TaskLease>(resp).await
             }
 
             async fn all_leases(&self) -> Result<Vec<TaskLease>> {
                 let resp = self.db.query(format!("SELECT * FROM {}", self.table("task_lease"))).await.map_err(surr)?;
-                many::<$engine, TaskLease>(resp).await
+                many::<TaskLease>(resp).await
             }
 
             async fn active_leases(&self, swarm_id: &str) -> Result<Vec<TaskLease>> {
@@ -434,7 +428,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("s", swarm_id))
                     .await
                     .map_err(surr)?;
-                many::<$engine, TaskLease>(resp).await
+                many::<TaskLease>(resp).await
             }
 
             // --- Messaging --------------------------------------------------
@@ -454,7 +448,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("at", at))
                     .await
                     .map_err(surr)?;
-                resp.check().map_err(surr)?;
+                let mut resp = resp.check().map_err(surr)?;
                 let updated: Vec<PeerMessage> = resp.take(0).map_err(surr)?;
                 if updated.is_empty() {
                     return Err(SwarmError::NotFound(id.into()));
@@ -474,7 +468,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("limit", limit as i64))
                     .await
                     .map_err(surr)?;
-                many::<$engine, PeerMessage>(resp).await
+                many::<PeerMessage>(resp).await
             }
 
             async fn messages_for_topic(&self, topic: &str, limit: usize) -> Result<Vec<PeerMessage>> {
@@ -489,7 +483,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("limit", limit as i64))
                     .await
                     .map_err(surr)?;
-                many::<$engine, PeerMessage>(resp).await
+                many::<PeerMessage>(resp).await
             }
 
             // --- Event log --------------------------------------------------
@@ -516,7 +510,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("ts", e.ts.clone()))
                     .await
                     .map_err(surr)?;
-                resp.check().map_err(surr)?;
+                let mut resp = resp.check().map_err(surr)?;
                 let created: Vec<SwarmEvent> = resp.take(0).map_err(surr)?;
                 created
                     .into_iter()
@@ -535,7 +529,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("limit", limit as i64))
                     .await
                     .map_err(surr)?;
-                many::<$engine, SwarmEvent>(resp).await
+                many::<SwarmEvent>(resp).await
             }
 
             async fn replay_events_for_swarm(&self, swarm_id: &str, after_seq: EventSeq, limit: usize) -> Result<Vec<SwarmEvent>> {
@@ -547,7 +541,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("limit", limit as i64))
                     .await
                     .map_err(surr)?;
-                many::<$engine, SwarmEvent>(resp).await
+                many::<SwarmEvent>(resp).await
             }
 
             async fn next_event_seq(&self) -> Result<EventSeq> {
@@ -556,7 +550,7 @@ macro_rules! impl_swarm_store_for {
                     .query(format!("SELECT VALUE max(seq) FROM {}", self.table("swarm_event")))
                     .await
                     .map_err(surr)?;
-                let v: Vec<u64> = many::<$engine, u64>(resp).await?;
+                let v: Vec<u64> = many::<u64>(resp).await?;
                 Ok(v.into_iter().next().unwrap_or(0))
             }
 
@@ -573,7 +567,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("s", swarm_id))
                     .await
                     .map_err(surr)?;
-                let all: Vec<BlackboardNote> = many::<$engine, BlackboardNote>(resp).await?;
+                let all: Vec<BlackboardNote> = many::<BlackboardNote>(resp).await?;
                 Ok(if scope == "*" {
                     all
                 } else {
@@ -588,7 +582,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("s", swarm_id))
                     .await
                     .map_err(surr)?;
-                let all: Vec<BlackboardNote> = many::<$engine, BlackboardNote>(resp).await?;
+                let all: Vec<BlackboardNote> = many::<BlackboardNote>(resp).await?;
                 Ok(all
                     .into_iter()
                     .filter(|n| !n.supersedes.is_empty())
@@ -610,7 +604,7 @@ macro_rules! impl_swarm_store_for {
                     .bind(("id", id))
                     .await
                     .map_err(surr)?;
-                one::<$engine, PlanProposal>(resp).await
+                one::<PlanProposal>(resp).await
             }
 
             async fn proposals_for_swarm(&self, swarm_id: &str) -> Result<Vec<PlanProposal>> {
@@ -620,12 +614,10 @@ macro_rules! impl_swarm_store_for {
                     .bind(("s", swarm_id))
                     .await
                     .map_err(surr)?;
-                many::<$engine, PlanProposal>(resp).await
+                many::<PlanProposal>(resp).await
             }
         }
     };
 }
 
-impl_swarm_store_for!(Db);
 impl_swarm_store_for!(Any);
-impl_swarm_store_for!(Ws);

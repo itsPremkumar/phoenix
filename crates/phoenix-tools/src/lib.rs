@@ -4636,6 +4636,7 @@ impl ToolRegistry {
         let Some(host) = &self.external_plugins else {
             return ToolOutput::error("no external plugins are running");
         };
+        let host = std::sync::Arc::clone(host);
         let Some(repository) = self.file_intent_repository.as_ref() else {
             return ToolOutput::error(
                 "external plugin calls require the SurrealDB file-intent repository",

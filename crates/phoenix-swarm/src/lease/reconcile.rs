@@ -151,8 +151,3 @@ impl LeaseService {
     }
 }
 
-// Keep `Arc` referenced for downstream tooling/clarity even though it is only used via
-// the fields of `LeaseService` (which are already `Arc`). Imported for symmetry with the
-// other lease modules; harmless if unused.
-#[allow(unused_imports)]
-use Arc as _ArcAlias;

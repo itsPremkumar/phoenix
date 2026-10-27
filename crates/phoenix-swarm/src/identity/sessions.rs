@@ -6,15 +6,13 @@
 //! carries the [`FencingToken`] the worker must stamp on every write. Reconnecting mints a
 //! fresh, higher fence so any late write from the previous connection is rejected.
 
-use std::sync::Arc;
-
 use uuid::Uuid;
 
 use crate::error::{Result, SwarmError};
 use crate::storage::SwarmStore;
 use crate::types::*;
 
-use super::add_secs_rfc3339;
+use super::{add_secs_rfc3339, IdentityService};
 
 impl IdentityService {
     /// Register a new worker session for `swarm_id`.

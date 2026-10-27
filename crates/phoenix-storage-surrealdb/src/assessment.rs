@@ -132,7 +132,7 @@ impl AssessmentRepository for SurrealAssessmentRepository {
         "#;
         let records: Vec<AssessmentRecord> = self
             .engine
-            .query_with(
+            .query_with::<AssessmentRecord>(
                 statement,
                 vec![
                     ("goal", value(goal_id.to_owned())),
@@ -240,7 +240,7 @@ impl AssessmentRepository for SurrealAssessmentRepository {
             .map_err(Self::storage)?;
 
         self.engine
-            .query_with(
+            .query_with::<serde_json::Value>(
                 "UPDATE type::record('assessment', $goal) SET iterations = $step, last_measured = $measured, converged = $stopped, updated_at = time::now() RETURN AFTER;",
                 vec![
                     ("goal", value(goal_id.to_owned())),

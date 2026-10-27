@@ -98,7 +98,7 @@ impl SessionSnapshotRepository for SurrealSessionSnapshotRepository {
         validate_snapshot_state(state)?;
         let checksum = snapshot_checksum(state);
         self.engine
-            .query_with(
+            .query_with::<serde_json::Value>(
                 "UPDATE session_snapshot SET current = false WHERE owner_id = $owner AND session_id = $session AND current = true;",
                 vec![
                     ("owner", value(self.owner_id.clone())),

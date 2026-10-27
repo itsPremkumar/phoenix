@@ -3338,7 +3338,9 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
             "SELECT * FROM proactive_outcome WHERE owner_id = $owner AND candidate_id = $candidate ORDER BY created_at DESC LIMIT $limit;",
             vec![("owner", value(owner_id.to_owned())), ("candidate", value(Self::id("proactive_candidate", candidate_id))), ("limit", value(limit.clamp(1, 100) as i64))],
         ).await.map_err(Self::storage)?;
-        rows.into_iter().map(Self::outcome_row).collect()
+        rows.into_iter()
+            .map(|row| Self::outcome_row(row).map_err(Self::storage))
+            .collect()
     }
 
     async fn process_pending_signals(&self, limit: usize) -> Result<usize> {

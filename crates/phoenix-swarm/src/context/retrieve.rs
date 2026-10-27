@@ -96,7 +96,7 @@ pub fn revision_chain(start: &BlackboardNote, all: &[BlackboardNote]) -> Vec<Bla
     while let Some(id) = cursor {
         match by_id.get(id) {
             Some(n) => {
-                chain.push(n.clone());
+                chain.push((*n).clone());
                 cursor = n.revision_of.as_ref();
             }
             None => break,

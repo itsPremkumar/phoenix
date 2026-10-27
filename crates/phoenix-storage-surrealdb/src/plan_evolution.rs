@@ -182,7 +182,7 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
         let acyclic = is_dag_acyclic(&nodes, &edges);
         if !acyclic {
             self.engine
-                .query_with(
+                .query_with::<serde_json::Value>(
                     "UPDATE type::record('plan_revision', $id) SET status = 'rejected', dag_valid = false RETURN AFTER;",
                     vec![("id", value(revision_id.to_owned()))],
                 )
@@ -194,7 +194,7 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
         }
 
         self.engine
-            .query_with(
+            .query_with::<serde_json::Value>(
                 "UPDATE plan_revision SET status = 'superseded' WHERE owner_id = $owner AND goal_id = $goal AND status = 'applied' AND record_id != $id;",
                 vec![
                     ("owner", value(self.owner_id.clone())),

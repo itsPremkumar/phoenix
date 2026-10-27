@@ -156,7 +156,7 @@ impl PhoenixPlugin for DurablePlugin {
         // 3. Services: model client + tool executor.
         let services = phoenix_durable_core::ServiceMap::new();
         if let Some(model_client) = &self.model_client {
-            services.put::<Arc<dyn ModelClient>>(model_client.clone());
+            services.put::<Arc<dyn ModelClient>>(Arc::new(model_client.clone()));
         }
         let env: Option<Arc<dyn EnvFactory>> = Some(Arc::new(SharedEnvFactory::new(
             ProcessEnv::shared(self.settings.workspace_root.clone()),
@@ -168,7 +168,7 @@ impl PhoenixPlugin for DurablePlugin {
         let options = HarnessOptions {
             registry,
             services: {
-                services.put::<Arc<ToolExecutor>>(executor);
+                services.put::<Arc<ToolExecutor>>(Arc::new(executor));
                 services
             },
             env,

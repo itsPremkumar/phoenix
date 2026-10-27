@@ -11,6 +11,7 @@ phoenix-durable-core.workspace = true
 phoenix-durable-storage.workspace = true
 phoenix-durable-agent.workspace = true
 phoenix-durable-ext.workspace = true
+phoenix-durable-env.workspace = true
 phoenix-core.workspace = true
 phoenix-plugins.workspace = true
 phoenix-models.workspace = true

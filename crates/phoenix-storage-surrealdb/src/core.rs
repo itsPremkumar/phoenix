@@ -1346,6 +1346,34 @@ impl SurrealCoreStore {
                     .check().map_err(|error| SurrealError::Query(format!("cannot find ready tasks: {error}")))?;
                 let candidates: Vec<TaskRecord> = candidates_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode ready tasks: {error}")))?;
                 for candidate in candidates {
+                    let mut goal_budget_guard = None;
+                    if let Some(goal_id) = candidate.goal_id.clone() {
+                        let mut goal_response = transaction.query(
+                            "SELECT * FROM $goal WHERE owner_id = $owner AND state = 'active' LIMIT 1;"
+                        ).bind(("goal", value(goal_id.clone()))).bind(("owner", value(owner_id.clone()))).await
+                            .map_err(|error| SurrealError::Query(format!("cannot read task goal budget: {error}")))?
+                            .check().map_err(|error| SurrealError::Query(format!("cannot read task goal budget: {error}")))?;
+                        let goals: Vec<GoalRecord> = goal_response.take(0)
+                            .map_err(|error| SurrealError::Query(format!("cannot decode task goal budget: {error}")))?;
+                        if let Some(goal) = goals.first() {
+                            if let Some(budget_json) = goal.budget.as_deref() {
+                                let budget: phoenix_core::Budget = serde_json::from_str(budget_json)
+                                    .map_err(|error| SurrealError::Record(format!("invalid persisted goal budget: {error}")))?;
+                                if !budget.is_unlimited() {
+                                    let mut active_goal_task = transaction.query(
+                                        "SELECT record_id FROM task WHERE owner_id = $owner AND goal_id = $goal AND id != $task AND state = 'running' AND lease_expires > time::now() LIMIT 1;"
+                                    ).bind(("owner", value(owner_id.clone()))).bind(("goal", value(goal_id.clone()))).bind(("task", value(candidate.id.clone()))).await
+                                        .map_err(|error| SurrealError::Query(format!("cannot check goal execution concurrency: {error}")))?
+                                        .check().map_err(|error| SurrealError::Query(format!("cannot check goal execution concurrency: {error}")))?;
+                                    if !active_goal_task.take::<Vec<Claimed>>(0)
+                                        .map_err(|error| SurrealError::Query(format!("cannot decode goal execution concurrency: {error}")))?.is_empty() {
+                                        continue;
+                                    }
+                                    goal_budget_guard = Some(goal_id);
+                                }
+                            }
+                        }
+                    }
                     if let Some(bot_id) = candidate.assigned_bot.as_ref() {
                         let mut bot_response = transaction.query(
                             "SELECT max_concurrency FROM bot WHERE id = $bot AND owner_id = $owner AND state IN ['active','sleeping'] AND paused_at = NONE LIMIT 1;"

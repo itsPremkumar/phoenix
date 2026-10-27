@@ -1576,13 +1576,14 @@ impl Harness {
             return Ok(());
         }
         self.cascade_abort_children(task_id).await;
-        if let Some(runtime) = self
-            .running
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(task_id)
-            .cloned()
-        {
+        let runtime = {
+            self.running
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(task_id)
+                .cloned()
+        };
+        if let Some(runtime) = runtime {
             *runtime.abort_kind.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(AbortReason::Requested);
             runtime.cancel.cancel();

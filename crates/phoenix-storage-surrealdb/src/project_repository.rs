@@ -277,7 +277,7 @@ impl ProjectRepository for SurrealProjectRepository {
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("")
             }
-            values.sort_by(|a, b| date(a).cmp(date(b)));
+            values.sort_by(|a, b| stamp(a).cmp(stamp(b)));
         }
         Ok(values)
     }

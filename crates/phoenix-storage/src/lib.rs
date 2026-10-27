@@ -268,3 +268,5 @@ pub use session_snapshot::{
 pub use worktree::{
     ChangedFile, ChangedFileInput, IntegrationReport, Worktree, WorktreeRepository, WorktreeStatus,
 };
+pub mod proactive_candidates;
+pub use proactive_candidates::*;

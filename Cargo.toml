@@ -179,7 +179,7 @@ surrealdb = { version = "3.3.4", default-features = false, features = ["kv-surre
 thiserror = "2"
 sysinfo = { version = "0.33", default-features = false, features = ["disk", "multithread", "system"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "process", "signal", "net", "io-util", "io-std"] }
-tokio-stream = "0.1"
+tokio-stream = { version = "0.1", features = ["sync"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 toml = "0.8"
 tower = { version = "0.5", features = ["util"] }

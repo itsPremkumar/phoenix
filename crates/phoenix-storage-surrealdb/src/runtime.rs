@@ -20,7 +20,7 @@ use phoenix_storage::{
     GoalContractRepository, GoalRepository, GroupGraphRepository, IdentityRepository,
     LearningRepository, ManagedSubagentRepository, MemoryRepository, ModRepository,
     NotificationRepository, OperationsRepository, OwnershipRepository, PeerRepository,
-    ProjectRepository, RepairRepository, RoutingRepository, RunRepository, ScheduledJobRepository,
+    ProjectRepository, ProactiveCandidateRepository, RepairRepository, RoutingRepository, RunRepository, ScheduledJobRepository,
     ScorecardRepository, SessionSearchRepository, SkillRepository, StorageHealthRepository,
     SwarmRepository, TaskRepository, ToolLedgerRepository, UsageRepository, WorkflowRepository,
     PlanEvolutionRepository, AssessmentRepository, ScopeRepository, WorktreeRepository,
@@ -38,7 +38,7 @@ use crate::{
     SurrealGoalRepository, SurrealGroupGraphRepository, SurrealIdentityRepository,
     SurrealLearningRepository, SurrealManagedSubagentRepository, SurrealMemoryStore,
     SurrealModRepository, SurrealNotificationRepository, SurrealOperationsRepository,
-    SurrealPeerRepository, SurrealProjectRepository, SurrealRepairRepository, SurrealResult,
+    SurrealPeerRepository, SurrealProjectRepository, SurrealProactiveCandidateRepository, SurrealRepairRepository, SurrealResult,
     SurrealRoutingRepository, SurrealRunRepository, SurrealScheduledJobRepository,
     SurrealScorecardRepository, SurrealSessionSearchRepository, SurrealSkillRepository,
     SurrealSwarmRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
@@ -402,10 +402,6 @@ impl SurrealRepositories {
             )),
             goal_contracts: Arc::new(SurrealGoalContractRepository::new(
                 self.core.clone(),
-                owner_id.clone(),
-            )),
-            scorecards: Arc::new(SurrealScorecardRepository::new(
-                self.engine.clone(),
                 owner_id.clone(),
             )),
             tool_ledger: Arc::new(SurrealToolLedgerRepository::new(

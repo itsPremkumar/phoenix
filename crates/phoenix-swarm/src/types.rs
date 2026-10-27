@@ -12,6 +12,8 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "surrealdb")]
+use surrealdb::types::SurrealValue;
 
 // ---------------------------------------------------------------------------
 // Identifier aliases
@@ -56,6 +58,7 @@ pub type EventSeq = u64;
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
 )]
 #[serde(transparent)]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub struct FencingToken(pub u64);
 
 impl FencingToken {
@@ -82,6 +85,7 @@ impl fmt::Display for FencingToken {
 /// The scopes a credential may exercise. Kept narrow so a leaked credential is bounded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub enum CredentialScope {
     /// Claim and execute assigned task leases.
     Execute,
@@ -110,6 +114,7 @@ impl CredentialScope {
 /// leak usable credentials. A credential is bound to exactly one owner, worker, and
 /// swarm, and is useless for any other combination.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub struct Credential {
     /// Credential identifier.
     pub id: CredentialId,
@@ -157,6 +162,7 @@ impl Credential {
 /// Liveness state of a worker session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub enum SessionStatus {
     /// Registered but has not completed its first heartbeat.
     Registered,
@@ -194,6 +200,7 @@ impl SessionStatus {
 /// A tracked worker session: registration, heartbeat liveness, and the fencing token
 /// that orders its writes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub struct WorkerSession {
     pub session_id: SessionId,
     pub worker_id: WorkerId,
@@ -223,6 +230,7 @@ pub struct WorkerSession {
 /// Lifecycle state of a task lease.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub enum LeaseState {
     /// Allocated for a task, not yet claimed.
     Available,
@@ -265,6 +273,7 @@ impl LeaseState {
 /// When a lease expires and is reassigned, `generation` increments and a fresh fence is
 /// minted, so any late write from the previous holder is rejected by the store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub struct TaskLease {
     pub lease_id: String,
     pub task_id: TaskId,
@@ -302,6 +311,7 @@ pub struct TaskLease {
 /// The typed kinds of swarm peer messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub enum PeerMessageKind {
     /// Direct 1:1 message to a worker.
     Direct,
@@ -333,6 +343,7 @@ impl PeerMessageKind {
 /// The verdict attached to a verification message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub enum Verdict {
     Supported,
     Refuted,
@@ -352,6 +363,7 @@ impl Verdict {
 /// Where a message is delivered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type", content = "value")]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub enum MessageTarget {
     /// A specific worker.
     Worker(WorkerId),
@@ -364,6 +376,7 @@ pub enum MessageTarget {
 /// The typed payload of a peer message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub enum PeerMessageBody {
     Direct { text: String },
     Topic { topic: String, text: String },
@@ -393,6 +406,7 @@ pub enum PeerMessageBody {
 
 /// A single typed peer message with delivery metadata.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub struct PeerMessage {
     pub id: MessageId,
     /// Correlation id for request/response pairing.
@@ -437,8 +451,9 @@ impl PeerMessage {
 // ---------------------------------------------------------------------------
 
 /// Trust classification of a blackboard note.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub enum TrustClass {
     /// No corroboration yet.
     Unverified,
@@ -465,7 +480,8 @@ impl TrustClass {
 ///
 /// Notes are never edited in place. A correction posts a *new* note that references the
 /// one it supersedes, preserving the history and making conflicts detectable.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub struct BlackboardNote {
     pub id: NoteId,
     pub swarm_id: SwarmId,
@@ -497,6 +513,7 @@ pub struct BlackboardNote {
 
 /// A single task in a proposed decomposition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub struct PlanTask {
     pub id: String,
     pub title: String,
@@ -518,6 +535,7 @@ fn default_priority() -> u32 {
 /// The relationship between two plan tasks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub enum EdgeKind {
     /// `from` must finish before `to` may start.
     DependsOn,
@@ -529,6 +547,7 @@ pub enum EdgeKind {
 
 /// A directed edge in a proposed plan graph.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub struct PlanEdge {
     pub from: String,
     pub to: String,
@@ -537,6 +556,7 @@ pub struct PlanEdge {
 
 /// A request for a specialist role with a count and skill set.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub struct RoleRequest {
     pub role: String,
     #[serde(default = "one")]
@@ -550,7 +570,8 @@ fn one() -> u32 {
 }
 
 /// Bounds attached to a proposal.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub struct Budget {
     pub max_tokens: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -560,7 +581,8 @@ pub struct Budget {
 }
 
 /// The criteria a proposal must satisfy to be considered done.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub struct AcceptanceCriteria {
     pub definition_of_done: String,
     #[serde(default)]
@@ -577,6 +599,7 @@ fn default_confidence() -> f32 {
 /// Lifecycle of a plan proposal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub enum ProposalStatus {
     Draft,
     Proposed,
@@ -600,7 +623,8 @@ impl ProposalStatus {
 }
 
 /// A bounded, self-organizing decomposition proposed by a worker.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub struct PlanProposal {
     pub id: PlanId,
     pub swarm_id: SwarmId,
@@ -634,6 +658,7 @@ pub struct PlanProposal {
 /// The kind of a swarm event, used for replay, streaming, and dead-letter routing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub enum SwarmEventKind {
     CredentialIssued,
     CredentialRotated,
@@ -688,6 +713,7 @@ impl SwarmEventKind {
 /// `seq` is assigned by the store and is strictly increasing, so a consumer can resume
 /// from the last `seq` it saw without missing or duplicating entries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub struct SwarmEvent {
     /// Monotonic sequence assigned by the store.
     pub seq: EventSeq,

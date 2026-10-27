@@ -207,7 +207,7 @@ impl IdentityService {
 
         // Constant-time comparison against the stored HMAC.
         let expected = hmac_hex(&self.secret, cred_id)?;
-        let matches = expected.as_bytes().ct_eq(presented.as_bytes()).into();
+        let matches = bool::from(expected.as_bytes().ct_eq(presented.as_bytes()));
         if !matches {
             return Err(SwarmError::CredentialInvalid(cred_id.to_string()));
         }

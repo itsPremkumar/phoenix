@@ -106,7 +106,7 @@ impl OvernightRunRepository for SurrealOvernightRunRepository {
         let id = phoenix_core::EventId::new().to_string();
         let records: Vec<BackgroundRunRecord> = self
             .engine
-            .query_with(
+            .query_with::<BackgroundRunRecord>(
                 r#"
                 CREATE type::record('background_run', $id) CONTENT {
                     record_id: $id,
@@ -202,7 +202,7 @@ impl OvernightRunRepository for SurrealOvernightRunRepository {
             .await
             .map_err(Self::storage)?;
         self.engine
-            .query_with(
+            .query_with::<BackgroundRunRecord>(
                 "UPDATE type::record('background_run', $id) SET steps = $steps, tokens = $tokens, cost_micros = $cost, progress = $message, updated_at = time::now() RETURN AFTER;",
                 vec![
                     ("id", value(background_run_id.to_owned())),

@@ -14,6 +14,7 @@ use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::error::{Result, SwarmError};
+use crate::config::SwarmConfig;
 use crate::storage::SwarmStore;
 use crate::telemetry::deadletter::DeadLetter;
 use crate::types::*;

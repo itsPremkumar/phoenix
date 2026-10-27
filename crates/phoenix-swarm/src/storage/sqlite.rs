@@ -17,7 +17,7 @@
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 
 use crate::error::{Result, SwarmError};
 use crate::types::*;
@@ -454,7 +454,7 @@ impl SwarmStore for SqliteSwarmStore {
         now: &str,
         ttl_secs: u64,
     ) -> Result<TaskLease> {
-        let conn = self.get_conn();
+        let mut conn = self.get_conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
         // Find the lease for the task. Absent lease => lost race.
@@ -512,7 +512,7 @@ impl SwarmStore for SqliteSwarmStore {
     }
 
     async fn reclaim_lease(&self, lease_id: &str, reason: &str, now: &str) -> Result<TaskLease> {
-        let conn = self.get_conn();
+        let mut conn = self.get_conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let cur: Option<(u64, u64, String)> = tx
             .query_row(
@@ -625,7 +625,7 @@ impl SwarmStore for SqliteSwarmStore {
     // --- Event log ---------------------------------------------------------
 
     async fn append_event(&self, e: &SwarmEvent) -> Result<EventSeq> {
-        let conn = self.get_conn();
+        let mut conn = self.get_conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute(
             "INSERT INTO events (seq, id, swarm_id, task_id, worker_id, kind, payload, ts)

@@ -5171,6 +5171,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-durable-env"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-durable-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "walkdir",
+]
+
+[[package]]
 name = "phoenix-durable-ext"
 version = "0.1.0"
 dependencies = [
@@ -5188,6 +5203,7 @@ dependencies = [
  "phoenix-core",
  "phoenix-durable-agent",
  "phoenix-durable-core",
+ "phoenix-durable-env",
  "phoenix-durable-ext",
  "phoenix-durable-storage",
  "phoenix-models",
@@ -8891,6 +8907,7 @@ dependencies = [
  "futures-core",
  "pin-project-lite",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]

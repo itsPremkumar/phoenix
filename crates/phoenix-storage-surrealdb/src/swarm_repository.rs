@@ -29,6 +29,7 @@ struct SwarmRecord {
     result: Option<String>,
     error: Option<String>,
     terminal_reason: Option<String>,
+    event_seq: i64,
     created_at: Datetime,
     updated_at: Datetime,
     started_at: Option<Datetime>,
