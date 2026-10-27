@@ -3,6 +3,7 @@
 //! after storage accepts the batch.
 
 use serde_json::Value;
+use serde::{Deserialize, Serialize};
 
 use crate::entry::{Entry, EntryData};
 use crate::storage::{DocumentHistoryRow, DocumentRow, EntryRow, MemoRow};
@@ -13,7 +14,7 @@ use crate::{CommitError, Ownership};
 pub type Seq = u64;
 
 /// Collected writes of one commit; handed to the storage backend as a unit.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CommitBatch {
     pub conversations: Vec<ConversationRow>,
     pub entries: Vec<EntryRow>,

@@ -232,7 +232,11 @@ macro_rules! tx_query {
 async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), StorageError> {
     let batch_json =
         serde_json::to_string(batch).map_err(|e| StorageError::Backend(e.to_string()))?;
-    let mut tx = db.begin().await.map_err(|e| query_err(format_args!("cannot begin: {e}")))?;
+    let mut tx = db
+        .clone()
+        .begin()
+        .await
+        .map_err(|e| query_err(format_args!("cannot begin: {e}")))?;
 
     tx_query!(tx, "UPSERT durable_meta:global SET seq = $seq;", "seq" => seq as i64);
 
@@ -362,7 +366,7 @@ fn history_mode_parse(s: &str) -> phoenix_durable_core::storage::HistoryMode {
     }
 }
 
-async fn read_all<T: for<'de> Deserialize<'de>>(
+async fn read_all<T: for<'de> Deserialize<'de> + SurrealValue>(
     db: &Db,
     sql: &str,
 ) -> Result<Vec<T>, StorageError> {

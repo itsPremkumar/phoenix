@@ -76,7 +76,7 @@ pub struct CommittedRecord {
     pub batch: CommitBatch,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StorageCaps {
     pub durable: bool,
     pub rewindable: bool,
