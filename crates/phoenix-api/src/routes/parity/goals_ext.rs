@@ -58,6 +58,18 @@ pub fn router() -> Router<AppState> {
         )
 }
 
+/// One contract as JSON (`GoalContract` deliberately does not implement `Serialize`).
+fn contract_json(contract: &phoenix_storage::GoalContract) -> Value {
+    json!({
+        "id": contract.id,
+        "goal_id": contract.goal_id,
+        "criteria": contract.criteria,
+        "verification": contract.verification,
+        "state": contract.state,
+        "created_at": contract.created_at,
+    })
+}
+
 fn repository(state: &AppState) -> Result<std::sync::Arc<dyn GoalContractRepository>, Response> {
     state
         .goal_contract_repository
@@ -135,11 +147,12 @@ async fn get_contract(
         if let Ok(goal_id) = contract_id.parse::<phoenix_core::GoalId>() {
             match repository.list_goal_contracts(goal_id).await {
                 Ok(contracts) if !contracts.is_empty() => {
+                    let rows: Vec<Value> = contracts.iter().map(contract_json).collect();
                     return ok(json!({
                         "contract_id": contract_id,
                         "source": "goal-contract repository",
-                        "contracts": contracts,
-                        "count": contracts.len(),
+                        "contracts": rows,
+                        "count": rows.len(),
                     }));
                 }
                 Ok(_) => {}

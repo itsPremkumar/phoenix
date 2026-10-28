@@ -771,14 +771,18 @@ async fn step_sprint(
                 item["execution_output"] = json!(error.public_message());
             });
             derive_sprint_state(&mut failed_body);
+            // Read the status into an owned value first: borrowing `failed_body` for the
+            // status and moving it in the same call is what the borrow checker refused.
+            let failed_status = failed_body
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("blocked")
+                .to_owned();
             record = match persist_event(
                 &ledger,
                 SPRINTS,
                 &sprint_id,
-                failed_body
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .unwrap_or("blocked"),
+                &failed_status,
                 failed_body,
                 Some(record.version),
                 "sprint_task_start_failed",
@@ -818,14 +822,16 @@ async fn step_sprint(
                     item["execution_output"] = json!(bounded_output(&error.public_message()));
                 });
                 derive_sprint_state(&mut failed_body);
+                let failed_status = failed_body
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("blocked")
+                    .to_owned();
                 record = match persist_event(
                     &ledger,
                     SPRINTS,
                     &sprint_id,
-                    failed_body
-                        .get("status")
-                        .and_then(Value::as_str)
-                        .unwrap_or("blocked"),
+                    &failed_status,
                     failed_body,
                     Some(record.version),
                     "sprint_task_start_failed",

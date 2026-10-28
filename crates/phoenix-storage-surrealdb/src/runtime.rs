@@ -505,6 +505,10 @@ impl SurrealRepositories {
                 self.engine.clone(),
                 owner_id.clone(),
             )),
+            mcp_tasks: Arc::new(SurrealMcpTaskRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
         }
     }
 }

@@ -231,7 +231,7 @@ async fn read_owned_batch(
     let ledger = ledger_for(state, principal)?;
     match ledger.get(BATCHES, id).await {
         Ok(Some(record))
-            if record.body.get("thread_id").and_then(Value::as_str) == Some(thread_id.as_str()) =>
+            if record.body.get("thread_id").and_then(Value::as_str).is_some_and(|value| value == thread_id.to_string()) =>
         {
             Ok((ledger, record))
         }
@@ -635,7 +635,7 @@ async fn list_batches(
     let limit = query.limit.clamp(1, 100);
     let batches: Vec<Value> = rows
         .into_iter()
-        .filter(|row| row.body.get("thread_id").and_then(Value::as_str) == Some(thread_id.as_str()))
+        .filter(|row| row.body.get("thread_id").and_then(Value::as_str).is_some_and(|value| value == thread_id.to_string()))
         .take(limit)
         .map(|row| {
             let status = row

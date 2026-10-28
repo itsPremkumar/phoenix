@@ -20,7 +20,7 @@
 
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, post};
+use axum::routing::post;
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
@@ -34,16 +34,16 @@ use super::{
 use crate::AppState;
 
 const REPLAN: &str = "workflow_replan_request";
-const TRIGGER: &str = "workflow_trigger";
 
-/// The workflow authoring routes.
+/// The workflow authoring routes that the runtime does not already serve.
+///
+/// `POST /api/workflows`, `POST /api/workflows/{id}/plans`, `POST /api/workflows/triggers`
+/// and `DELETE /api/workflows/triggers/{id}` already exist in `routes/workflows.rs`; this
+/// module deliberately does not register them twice (axum panics on an overlapping route).
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/workflows/{workflow_id}/plans", post(add_plan))
         .route("/api/workflows/{workflow_id}/runs", post(start_run))
         .route("/api/workflows/runs/{run_id}/replan", post(replan_run))
-        .route("/api/workflows/triggers", post(create_trigger))
-        .route("/api/workflows/triggers/{trigger_id}", delete(delete_trigger))
 }
 
 fn repository(state: &AppState) -> Result<std::sync::Arc<dyn WorkflowRepository>, Response> {
@@ -53,57 +53,6 @@ fn repository(state: &AppState) -> Result<std::sync::Arc<dyn WorkflowRepository>
         .ok_or_else(|| unavailable("the workflow repository is not configured for this installation"))
 }
 
-async fn add_plan(
-    State(state): State<AppState>,
-    principal: Principal,
-    Path(workflow_id): Path<String>,
-    Json(body): Json<Value>,
-) -> Response {
-    let repository = match repository(&state) {
-        Ok(repository) => repository,
-        Err(response) => return response,
-    };
-    if let Err(error) = repository.get_workflow(&workflow_id).await {
-        return map_error(error);
-    }
-    match repository.get_workflow(&workflow_id).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return not_found(format!("workflow `{workflow_id}`")),
-        Err(error) => return map_error(error),
-    }
-    let steps = match body.get("steps").and_then(Value::as_array) {
-        Some(steps) if !steps.is_empty() => steps.clone(),
-        _ => return bad("`steps` must be a non-empty array"),
-    };
-    let existing = match repository.list_workflow_plans(&workflow_id).await {
-        Ok(plans) => plans,
-        Err(error) => return map_error(error),
-    };
-    let version = existing.iter().map(|plan| plan.version).max().unwrap_or(0) + 1;
-    let plan = WorkflowPlanRow {
-        id: format!("{workflow_id}:v{version}"),
-        workflow_id: workflow_id.clone(),
-        version,
-        graph: serde_json::to_string(&json!({"steps": steps})).unwrap_or_else(|_| "{}".into()),
-        criteria: body
-            .get("criteria")
-            .map(|criteria| serde_json::to_string(criteria).unwrap_or_else(|_| "[]".into()))
-            .unwrap_or_else(|| "[]".into()),
-        state: "draft".into(),
-        author: Some(super::owner(&principal)),
-        created_at: crate::routes::iso_now(),
-        approved_at: None,
-    };
-    match repository.insert_workflow_plan(&plan).await {
-        Ok(()) => created(json!({
-            "workflow_id": workflow_id,
-            "version": version,
-            "state": "draft",
-            "note": "plan versions start as draft; approval is a runtime transition",
-        })),
-        Err(error) => map_error(error),
-    }
-}
 
 async fn start_run(
     State(state): State<AppState>,
@@ -229,73 +178,4 @@ async fn replan_run(
     }
 }
 
-async fn create_trigger(
-    State(state): State<AppState>,
-    principal: Principal,
-    Json(body): Json<Value>,
-) -> Response {
-    let repository = match repository(&state) {
-        Ok(repository) => repository,
-        Err(response) => return response,
-    };
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
-    let workflow_id = match required_str(&body, "workflow_id") {
-        Ok(workflow_id) => workflow_id,
-        Err(response) => return response,
-    };
-    match repository.get_workflow(&workflow_id).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return not_found(format!("workflow `{workflow_id}`")),
-        Err(error) => return map_error(error),
-    }
-    let kind = body.get("kind").and_then(Value::as_str).unwrap_or("manual").to_owned();
-    if !matches!(kind.as_str(), "manual" | "schedule" | "event") {
-        return bad("`kind` must be manual, schedule or event");
-    }
-    if kind == "schedule" && body.get("schedule").and_then(Value::as_str).is_none() {
-        return bad("`schedule` is required for a schedule trigger");
-    }
-    let id = new_id("trigger");
-    let record = json!({
-        "trigger_id": id,
-        "workflow_id": workflow_id,
-        "kind": kind,
-        "schedule": body.get("schedule").cloned().unwrap_or(Value::Null),
-        "event": body.get("event").cloned().unwrap_or(Value::Null),
-        "armed": false,
-        "created_at": crate::routes::iso_now(),
-    });
-    match ledger.put(TRIGGER, &id, "created", record, Some(0)).await {
-        Ok(record) => {
-            let _ = journal(&ledger, TRIGGER, &id, "trigger_created", json!({"kind": kind})).await;
-            created(json!({
-                "trigger": record_json(&record),
-                "armed": false,
-                "detail": "the trigger definition is recorded; arming is the runtime's trigger protocol",
-            }))
-        }
-        Err(error) => map_error(error),
-    }
-}
 
-async fn delete_trigger(
-    State(state): State<AppState>,
-    principal: Principal,
-    Path(trigger_id): Path<String>,
-) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
-    match ledger.delete(TRIGGER, &trigger_id).await {
-        Ok(true) => {
-            let _ = journal(&ledger, TRIGGER, &trigger_id, "trigger_deleted", json!({})).await;
-            ok(json!({"trigger_id": trigger_id, "deleted": true}))
-        }
-        Ok(false) => not_found(format!("trigger `{trigger_id}`")),
-        Err(error) => map_error(error),
-    }
-}

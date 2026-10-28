@@ -32,7 +32,7 @@ use phoenix_identity::Principal;
 use phoenix_storage::capability_ledger::{CapabilityLedger, LedgerRecord};
 
 use super::{
-    bad, conflict, journal, ledger_for, load, map_error, mutate, mutate_with_state, new_id, ok,
+    bad, conflict, created, journal, ledger_for, load, map_error, mutate, mutate_with_state, new_id, ok,
     record_json, record_with_events_json, required_str,
 };
 use crate::AppState;
@@ -69,10 +69,6 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/projects/{project_id}/perpetual/consolidate",
             post(perpetual_consolidate),
-        )
-        .route(
-            "/api/projects/{project_id}/perpetual/goals",
-            get(perpetual_goals),
         )
         .route(
             "/api/projects/{project_id}/meta-compiler/compile",

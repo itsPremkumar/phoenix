@@ -301,7 +301,7 @@ impl McpTaskRepository for crate::Store {
     }
 }
 
-impl Store {
+impl crate::Store {
     fn unsupported() -> PhoenixError {
         PhoenixError::Storage("MCP task persistence requires the SurrealDB repository".into())
     }

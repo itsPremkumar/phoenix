@@ -837,20 +837,22 @@ async fn list_scopes(
             "the SurrealDB completion ledger only exposes the authenticated owner's scopes",
         );
     }
-    let states: Option<Vec<&str>> = match status.as_deref() {
-        Some("planning") => Some(vec!["draft", "scheduled"]),
-        Some("running") => Some(vec!["active"]),
-        Some("complete") => Some(vec!["completed"]),
-        Some("cancelled") => Some(vec!["cancelled"]),
+    // `params.get` yields `Option<&String>`; `as_deref()` would stay `&String` (because
+    // `&String: Deref<Target = String>`), so map to `&str` explicitly.
+    let states: Option<Vec<String>> = match status.map(String::as_str) {
+        Some("planning") => Some(vec!["draft".to_owned(), "scheduled".to_owned()]),
+        Some("running") => Some(vec!["active".to_owned()]),
+        Some("complete") => Some(vec!["completed".to_owned()]),
+        Some("cancelled") => Some(vec!["cancelled".to_owned()]),
         Some(_) => Some(Vec::new()),
-        None if !include_terminal => Some(vec!["draft", "scheduled", "active"]),
+        None if !include_terminal => Some(vec!["draft".to_owned(), "scheduled".to_owned(), "active".to_owned()]),
         None => None,
     };
     let mut scopes = Vec::new();
     let read_result = if let Some(states) = states {
         let mut failure = None;
         for state in states {
-            match ledger.list(COLLECTION, Some(state), 500).await {
+            match ledger.list(COLLECTION, Some(state.as_str()), 500).await {
                 Ok(rows) => scopes.extend(rows),
                 Err(error) => {
                     failure = Some(error);

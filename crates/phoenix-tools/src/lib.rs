@@ -5460,7 +5460,7 @@ impl ToolRegistry {
         let content_len = content.len();
         let content_bytes = content.clone().into_bytes();
         let intent_id = match self
-            .begin_file_write_intent(context, &relative, "write", "fs_write")
+            .begin_file_write_intent(context.clone(), &relative, "write", "fs_write")
             .await
         {
             Ok(intent_id) => intent_id,
@@ -5634,7 +5634,7 @@ impl ToolRegistry {
                     path, new_content, ..
                 } => (path.as_str(), "file", new_content.as_str()),
             };
-            self.record_lineage(context, path, kind, content.as_bytes(), Some("apply_patch"))
+            self.record_lineage(context.clone(), path, kind, content.as_bytes(), Some("apply_patch"))
                 .await;
         }
     }
@@ -5722,7 +5722,7 @@ impl ToolRegistry {
         let mut intent_ids = Vec::new();
         for path in intent_paths {
             match self
-                .begin_file_write_intent(context, &path, "patch", "apply_patch")
+                .begin_file_write_intent(context.clone(), &path, "patch", "apply_patch")
                 .await
             {
                 Ok(Some(intent_id)) => intent_ids.push(intent_id),

@@ -86,10 +86,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/peer-network/events", get(peer_events))
         .route("/api/subagents/scenarios", get(list_scenarios))
         .route("/api/supervision/anomalies", get(list_anomalies))
-        .route(
-            "/api/threads/{thread_id}/runs/{run_id}/cancel",
-            post(cancel_thread_run),
-        )
+
         .route(
             "/api/threads/{thread_id}/runs/{run_id}/artifacts/archive",
             get(read_archive).post(archive_run_artifacts),
@@ -540,11 +537,27 @@ async fn goal_contracts(
         Err(_) => return bad(format!("`{goal_id}` is not a valid goal id")),
     };
     match repository.list_goal_contracts(parsed).await {
-        Ok(contracts) => ok(json!({
-            "goal_id": goal_id,
-            "contracts": contracts,
-            "count": contracts.len(),
-        })),
+        Ok(contracts) => {
+            let rows: Vec<Value> = contracts
+                .iter()
+                .map(|contract| {
+                    // `GoalContract` does not implement Serialize; map the fields explicitly.
+                    json!({
+                        "id": contract.id,
+                        "goal_id": contract.goal_id,
+                        "criteria": contract.criteria,
+                        "verification": contract.verification,
+                        "state": contract.state,
+                        "created_at": contract.created_at,
+                    })
+                })
+                .collect();
+            ok(json!({
+                "goal_id": goal_id,
+                "contracts": rows,
+                "count": rows.len(),
+            }))
+        }
         Err(error) => map_error(error),
     }
 }
@@ -841,37 +854,6 @@ async fn list_anomalies(State(state): State<AppState>, principal: Principal) -> 
     }
 }
 
-async fn cancel_thread_run(
-    State(state): State<AppState>,
-    principal: Principal,
-    Path((thread_id, run_id)): Path<(String, String)>,
-) -> Response {
-    let _ = principal;
-    let repository = match state.run_repository.as_ref() {
-        Some(repository) => repository.clone(),
-        None => {
-            return super::unavailable("the run repository is not configured for this installation")
-        }
-    };
-    let parsed: phoenix_core::RunId = match run_id.parse() {
-        Ok(parsed) => parsed,
-        Err(_) => return bad(format!("`{run_id}` is not a valid run id")),
-    };
-    match repository.get_run(parsed).await {
-        Ok(Some(run)) if run.thread_id.to_string() == thread_id => {}
-        Ok(Some(_)) => return not_found(format!("run `{run_id}` in thread `{thread_id}`")),
-        Ok(None) => return not_found(format!("run `{run_id}`")),
-        Err(error) => return map_error(error),
-    }
-    match repository.request_run_cancellation(parsed).await {
-        Ok(()) => ok(json!({
-            "thread_id": thread_id,
-            "run_id": run_id,
-            "cancellation": "requested",
-        })),
-        Err(error) => map_error(error),
-    }
-}
 
 async fn archive_run_artifacts(
     State(state): State<AppState>,

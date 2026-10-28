@@ -547,31 +547,49 @@ async fn line_advance(State(state): State<AppState>, principal: Principal, Json(
         Err(response) => return response,
     };
     let mut moved = Value::Null;
+    // Each array is borrowed in its own scope: holding three `&mut` into the same
+    // document at once is what the borrow checker (correctly) refused.
     match mutate(&ledger, LINE, LINE_ID, |current| {
-        let queued = current.get_mut("queued").and_then(Value::as_array_mut);
-        let in_progress = current.get_mut("in_progress").and_then(Value::as_array_mut);
-        let completed = current.get_mut("completed").and_then(Value::as_array_mut);
-        match (stage.as_str(), queued, in_progress, completed) {
-            ("start", Some(queued), Some(in_progress), _) => {
+        for key in ["queued", "in_progress", "completed"] {
+            if !current.get(key).map(Value::is_array).unwrap_or(false) {
+                current[key] = json!([]);
+            }
+        }
+        if stage == "start" {
+            let item = {
+                let queued = current["queued"].as_array_mut().expect("array is ensured above");
                 if queued.is_empty() {
                     return Err(conflict("the production line has no queued work to start"));
                 }
                 let mut item = queued.remove(0);
                 item["assignee"] = json!(assignee);
                 item["started_at"] = json!(crate::routes::iso_now());
-                moved = item.clone();
-                in_progress.push(item);
-            }
-            ("complete", _, Some(in_progress), Some(completed)) => {
+                item
+            };
+            moved = item.clone();
+            current["in_progress"]
+                .as_array_mut()
+                .expect("array is ensured above")
+                .push(item);
+        } else {
+            let item = {
+                let in_progress = current["in_progress"]
+                    .as_array_mut()
+                    .expect("array is ensured above");
                 if in_progress.is_empty() {
-                    return Err(conflict("the production line has no work in progress to complete"));
+                    return Err(conflict(
+                        "the production line has no work in progress to complete",
+                    ));
                 }
                 let mut item = in_progress.remove(0);
                 item["completed_at"] = json!(crate::routes::iso_now());
-                moved = item.clone();
-                completed.push(item);
-            }
-            _ => return Err(conflict("the production line record is malformed")),
+                item
+            };
+            moved = item.clone();
+            current["completed"]
+                .as_array_mut()
+                .expect("array is ensured above")
+                .push(item);
         }
         Ok(())
     })

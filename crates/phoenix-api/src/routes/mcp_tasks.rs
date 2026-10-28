@@ -40,7 +40,7 @@ fn list_item(row: &McpTaskRow) -> Value {
         "task_id": row.id,
         "task_name": row.task_name,
         "status": row.status,
-        "error": row.error.map(|error| error.chars().take(500).collect::<String>()),
+        "error": row.error.as_ref().map(|error| error.chars().take(500).collect::<String>()),
         "tracking_degraded": row.consecutive_poll_error_count >= 3,
         "cancel_requested": row.cancel_requested,
         "created_at": row.created_at,

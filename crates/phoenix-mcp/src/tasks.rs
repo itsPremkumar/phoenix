@@ -12,7 +12,9 @@ use std::str::FromStr;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
-pub mod service;
+// The service module was declared but never written (no file, no references). The
+// durable poller it was meant to hold is still pending; declaring it broke the build.
+// pub mod service;
 
 /// Normalized task states surfaced to Phoenix clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

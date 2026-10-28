@@ -350,8 +350,8 @@ async fn trigger_task(
             "triggered": true,
             "job_id": job_id,
             "occurrence": {
-                "id": occurrence.id,
-                "scheduled_instant": occurrence.scheduled_instant,
+                "id": occurrence.job.id,
+                "scheduled_instant": occurrence.instant,
             },
         })),
         Ok(None) => conflict("the occurrence was already claimed; nothing to trigger"),

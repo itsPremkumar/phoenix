@@ -568,6 +568,20 @@ async fn enterprise_discovery(State(state): State<AppState>, principal: Principa
     }
 }
 
+/// One assistant as JSON (`AssistantCompatRow` deliberately does not implement `Serialize`).
+fn assistant_json(row: &phoenix_storage::assistants::AssistantCompatRow) -> Value {
+    json!({
+        "id": row.id,
+        "object": "assistant",
+        "bot_id": row.bot_id,
+        "name": row.name,
+        "model": row.model,
+        "instructions": row.instructions,
+        "state": row.state,
+        "created_at": row.created_at,
+    })
+}
+
 fn assistant_repository(state: &AppState) -> Result<std::sync::Arc<dyn AssistantRepository>, Response> {
     state
         .assistant_repository
@@ -586,7 +600,7 @@ async fn get_assistant(
         Err(response) => return response,
     };
     match repository.get_assistant(&assistant_id).await {
-        Ok(Some(row)) => ok(json!({"assistant": row})),
+        Ok(Some(row)) => ok(json!({"assistant": assistant_json(&row)})),
         Ok(None) => not_found(format!("assistant `{assistant_id}`")),
         Err(error) => map_error(error),
     }
@@ -607,7 +621,7 @@ async fn assistant_graph(
         Ok(None) => return not_found(format!("assistant `{assistant_id}`")),
         Err(error) => return map_error(error),
     };
-    let value = serde_json::to_value(&row).unwrap_or(Value::Null);
+    let value = assistant_json(&row);
     let mut nodes = vec![json!({"id": assistant_id, "kind": "assistant", "label": value.get("name").cloned().unwrap_or(Value::Null)})];
     let mut edges = Vec::new();
     if let Some(model) = value.get("model").and_then(Value::as_str) {
@@ -702,7 +716,7 @@ async fn search_assistants(
     };
     let mut hits = Vec::new();
     for row in rows {
-        let value = serde_json::to_value(&row).unwrap_or(Value::Null);
+        let value = assistant_json(&row);
         let haystack = ["name", "instructions", "model"]
             .iter()
             .filter_map(|key| value.get(*key).and_then(Value::as_str))
