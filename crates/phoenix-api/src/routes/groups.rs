@@ -114,6 +114,10 @@ pub fn router() -> Router<AppState> {
             "/api/groups/{name}/coordination/claims/{claim_id}/release",
             post(coordination_release),
         )
+        .route(
+            "/api/groups/{name}/coordination/claims/{claim_id}/reclaim",
+            post(coordination_reclaim),
+        )
         // Rules.
         .route(
             "/api/groups/{name}/rules",
@@ -1203,6 +1207,33 @@ async fn coordination_release(
     Path((name, claim_id)): Path<(String, String)>,
 ) -> Response {
     release_claim(State(state), Path((name, claim_id))).await
+}
+
+async fn coordination_reclaim(
+    State(state): State<AppState>,
+    Path((name, claim_id)): Path<(String, String)>,
+) -> Response {
+    let group = match resolve(&state, &name).await {
+        Ok(group) => group,
+        Err(response) => return response,
+    };
+    let claims = state
+        .groups()
+        .list_group_claims(&group.id)
+        .await
+        .unwrap_or_default();
+    let Some(claim) = claims.into_iter().find(|claim| claim.id == claim_id) else {
+        return api_error(StatusCode::NOT_FOUND, "claim not found");
+    };
+    match state
+        .groups()
+        .reclaim_group_claim(&group.id, &claim.resource)
+        .await
+    {
+        Ok(true) => Json(json!({"reclaimed": true})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "claim not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
 }
 
 async fn list_rules(State(state): State<AppState>, Path(name): Path<String>) -> Response {

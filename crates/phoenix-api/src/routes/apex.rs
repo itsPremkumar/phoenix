@@ -32,6 +32,25 @@ static LOCKS: LazyLock<Mutex<LockRegistry>> = LazyLock::new(|| Mutex::new(LockRe
 /// The one agent factory.
 static FACTORY: LazyLock<Mutex<AgentFactory>> = LazyLock::new(|| Mutex::new(AgentFactory::new()));
 
+/// SurrealDB session record.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SessionRecord {
+    /// Phoenix's identifier.
+    pub record_id: String,
+    /// The principal (owner) of the session.
+    pub principal: String,
+    /// The capabilities the session needs.
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    /// The state the session is in (e.g. active, completed, failed).
+    #[serde(default)]
+    pub state: String,
+    /// When the session was created.
+    pub created_at: String,
+    /// When the session expires.
+    pub expires_at: Option<String>,
+}
+
 /// The APEX and enterprise routes.
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -43,6 +62,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/apex/locks/{name}", delete(drop_lock))
         .route("/api/apex/strategy", post(resolve_strategy))
         .route("/api/apex/agents/spawn", post(spawn_agent))
+        .route("/api/apex/sessions", get(list_sessions).post(create_session))
         .route("/api/enterprise/hierarchy", get(the_hierarchy))
         .route("/api/enterprise/dag/validate", post(validate_dag))
         .route("/api/enterprise/rfc/verdict", post(rfc_verdict))
