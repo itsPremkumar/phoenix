@@ -80,6 +80,15 @@ pub struct ModelRouter {
     auxiliary: AuxiliaryRouter,
 }
 
+/// The result of querying one configured provider's live model catalog.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ProviderModelDiscovery {
+    pub provider: String,
+    pub ok: bool,
+    pub models: Vec<UpstreamModel>,
+    pub error: Option<String>,
+}
+
 impl ModelRouter {
     /// The auxiliary router.
     pub fn auxiliary(&self) -> &AuxiliaryRouter {
@@ -863,6 +872,39 @@ impl ModelRouter {
             }
         }
         out
+    }
+
+    /// Discover models independently for every configured provider and retain
+    /// failures as data so callers can distinguish an empty catalog from an
+    /// unreachable provider.
+    pub async fn discover_provider_models(&self) -> Vec<ProviderModelDiscovery> {
+        let results = futures_util::future::join_all(self.providers.iter().map(|(provider, entry)| {
+            let provider = provider.clone();
+            let adapter = Arc::clone(&entry.adapter);
+            async move {
+                match adapter.list_models().await {
+                    Ok(models) => ProviderModelDiscovery {
+                        provider,
+                        ok: true,
+                        models,
+                        error: None,
+                    },
+                    Err(error) => {
+                        let (message, _) = phoenix_core::redact(&error.to_string());
+                        ProviderModelDiscovery {
+                            provider,
+                            ok: false,
+                            models: Vec::new(),
+                            error: Some(message),
+                        }
+                    }
+                }
+            }
+        }))
+        .await;
+        let mut results = results;
+        results.sort_by(|left, right| left.provider.cmp(&right.provider));
+        results
     }
 
     /// Embedding vectors for the given texts using the named model id.

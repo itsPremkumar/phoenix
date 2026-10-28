@@ -84,7 +84,7 @@ export interface DiscoveredModel {
   supported_parameters?: string[] | null;
   input_price_per_million?: number | null;
   output_price_per_million?: number | null;
-  is_free?: boolean;
+  is_free?: boolean | null;
   configured?: boolean;
 }
 

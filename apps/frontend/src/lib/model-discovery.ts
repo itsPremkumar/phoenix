@@ -34,8 +34,8 @@ export interface DiscoveredProvider {
   /** True when the cache is older than its freshness window. */
   stale: boolean;
   source_url: string | null;
-  model_count: number;
-  free_count: number;
+  model_count: number | null;
+  free_count: number | null;
   models: DiscoveredModel[];
 }
 
@@ -66,7 +66,7 @@ function asDiscoveredModel(raw: any): DiscoveredModel | null {
     supported_parameters: list(raw.supported_parameters),
     input_price_per_million: num(raw.input_price_per_million),
     output_price_per_million: num(raw.output_price_per_million),
-    is_free: Boolean(raw.is_free),
+    is_free: typeof raw.is_free === "boolean" ? raw.is_free : null,
     configured: Boolean(raw.configured),
   };
 }
@@ -85,8 +85,8 @@ function asProvider(raw: any): DiscoveredProvider {
     age_seconds: typeof raw?.age_seconds === "number" ? raw.age_seconds : null,
     stale: raw?.stale === true,
     source_url: typeof raw?.source_url === "string" ? raw.source_url : null,
-    model_count: typeof raw?.model_count === "number" ? raw.model_count : models.length,
-    free_count: typeof raw?.free_count === "number" ? raw.free_count : 0,
+    model_count: typeof raw?.model_count === "number" ? raw.model_count : null,
+    free_count: typeof raw?.free_count === "number" ? raw.free_count : null,
     models,
   };
 }
@@ -97,7 +97,7 @@ export interface FetchDiscoveryOptions {
 }
 
 /**
- * Read the cached discovery catalogs.
+ * Read each configured provider's live discovery catalog.
  *
  * Rejects on a non-2xx with the server's reason rather than resolving to an
  * empty list — an empty list would read as "no provider publishes anything",

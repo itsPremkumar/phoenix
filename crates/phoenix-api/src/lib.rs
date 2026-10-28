@@ -6,7 +6,7 @@ pub mod routes;
 mod workforce;
 
 use axum::{
-    extract::{FromRequestParts, Path, Request, State},
+    extract::{FromRequestParts, Path, Query, Request, State},
     http::{header, HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{
@@ -943,6 +943,7 @@ pub fn router_with_extras(
             axum::routing::delete(delete_memory),
         )
         .merge(routes::memory::router())
+        .merge(routes::models::router())
         .merge(routes::agent_memory::router())
         .merge(routes::experience::router())
         .merge(routes::world::router())
@@ -987,6 +988,10 @@ pub fn router_with_extras(
         .route(
             "/api/threads/{thread_id}/runs/{run_id}/resume",
             axum::routing::post(resume_thread_run),
+        )
+        .route(
+            "/api/threads/{thread_id}/runs/{run_id}/stream",
+            get(stream_thread_run).post(control_thread_run_stream),
         )
         .route(
             "/api/runs/{run_id}/resume",
@@ -1787,7 +1792,20 @@ async fn models(State(state): State<AppState>) -> Json<Value> {
     Json(json!({"data":models,"default_model":state.config.default_model}))
 }
 
-async fn model_detail(State(state): State<AppState>, Path(model_id): Path<String>) -> Response {
+async fn model_detail(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(model_id): Path<String>,
+) -> Response {
+    if !state.auth.allows(
+        &principal,
+        phoenix_identity::Permission::new(
+            phoenix_identity::Resource::Models,
+            phoenix_identity::Action::Read,
+        ),
+    ) {
+        return api_error(StatusCode::FORBIDDEN, "model read permission is required");
+    }
     match state.config.models.iter().find(|model| model.id == model_id) {
         Some(model) => Json(json!({
             "id": model.id,
@@ -3228,6 +3246,151 @@ async fn stream_run_events(
         axum::http::HeaderValue::from_static("no"),
     );
     response
+}
+
+/// Join the durable run event stream after verifying the run belongs to the
+/// requested owner-scoped thread. GET observes; POST preserves Alpha's join verb.
+async fn stream_thread_run(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((raw_thread_id, raw_run_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    if !state.auth.allows(
+        &principal,
+        phoenix_identity::Permission::new(
+            phoenix_identity::Resource::Runs,
+            phoenix_identity::Action::Read,
+        ),
+    ) {
+        return api_error(StatusCode::FORBIDDEN, "run read permission is required");
+    }
+    let thread_id = match ThreadId::from_str(&raw_thread_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let run_id = match RunId::from_str(&raw_run_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    let repository: std::sync::Arc<dyn RunRepository> = state
+        .run_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+    match repository
+        .scoped_to(&memory_owner_for_principal(&principal))
+        .get_run(run_id)
+        .await
+    {
+        Ok(Some(run)) if run.thread_id == thread_id.to_string() => {}
+        Ok(_) => return api_error(StatusCode::NOT_FOUND, "run not found for this thread"),
+        Err(error) => return phoenix_error(error),
+    }
+    stream_run_events(State(state), Path(raw_run_id), principal, headers).await
+}
+
+#[derive(Deserialize)]
+struct ThreadRunStreamControl {
+    action: Option<String>,
+    wait: Option<u8>,
+}
+
+/// The POST join surface also supports Alpha's interrupt action. Rollback is
+/// rejected until Phoenix can restore the exact run checkpoint semantics.
+async fn control_thread_run_stream(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((raw_thread_id, raw_run_id)): Path<(String, String)>,
+    Query(control): Query<ThreadRunStreamControl>,
+    headers: HeaderMap,
+) -> Response {
+    let action = if control.action.is_some() {
+        phoenix_identity::Action::Execute
+    } else {
+        phoenix_identity::Action::Read
+    };
+    if !state.auth.allows(
+        &principal,
+        phoenix_identity::Permission::new(phoenix_identity::Resource::Runs, action),
+    ) {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            if action == phoenix_identity::Action::Execute {
+                "run cancellation permission is required"
+            } else {
+                "run read permission is required"
+            },
+        );
+    }
+    let thread_id = match ThreadId::from_str(&raw_thread_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let run_id = match RunId::from_str(&raw_run_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    let repository: std::sync::Arc<dyn RunRepository> = state
+        .run_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+    match repository
+        .scoped_to(&memory_owner_for_principal(&principal))
+        .get_run(run_id)
+        .await
+    {
+        Ok(Some(run)) if run.thread_id == thread_id.to_string() => {}
+        Ok(_) => return api_error(StatusCode::NOT_FOUND, "run not found for this thread"),
+        Err(error) => return phoenix_error(error),
+    }
+    if control.action.is_none() {
+        if control.wait.unwrap_or(0) > 0 {
+            return api_error(StatusCode::BAD_REQUEST, "wait requires a cancellation action");
+        }
+        return stream_run_events(State(state), Path(raw_run_id), principal, headers).await;
+    }
+    match control.action.as_deref() {
+        Some("interrupt") => {
+            // The action-specific permission was checked before resolving the run.
+        }
+        Some("rollback") => {
+            return api_error(
+                StatusCode::NOT_IMPLEMENTED,
+                "run rollback requires the checkpoint restore capability",
+            );
+        }
+        Some(_) => return api_error(StatusCode::BAD_REQUEST, "action must be interrupt or rollback"),
+        None => return api_error(StatusCode::BAD_REQUEST, "action is required"),
+    }
+    let agent = state
+        .agent
+        .clone()
+        .with_memory_owner(&memory_owner_for_principal(&principal));
+    if let Err(error) = agent.request_run_cancellation(run_id).await {
+        return phoenix_error(error);
+    }
+    if control.wait.unwrap_or(0) > 0 {
+        let started = tokio::time::Instant::now();
+        loop {
+            match repository
+                .scoped_to(&memory_owner_for_principal(&principal))
+                .get_run(run_id)
+                .await
+            {
+                Ok(Some(run)) if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") => {
+                    return StatusCode::NO_CONTENT.into_response();
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
+                Err(error) => return phoenix_error(error),
+            }
+            if started.elapsed() >= std::time::Duration::from_secs(30) {
+                return StatusCode::ACCEPTED.into_response();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+    stream_run_events(State(state), Path(raw_run_id), principal, headers).await
 }
 async fn list_threads(State(state): State<AppState>, principal: Principal) -> Response {
     if let Some(repository) = state.conversation_repository.as_ref() {

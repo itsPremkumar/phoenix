@@ -49,6 +49,7 @@ pub mod learning;
 pub mod letta;
 pub mod lifecycle;
 pub mod memory;
+pub mod models;
 pub mod mods;
 pub mod operations;
 pub mod operator;

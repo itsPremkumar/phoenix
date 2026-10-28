@@ -51,7 +51,7 @@ pub use phoenix_config::{
 pub use provider::{ChatProvider, UsageRecord, UsageSink};
 pub use registry::{adapter_configs, ModelRegistry};
 pub use retry::RetryPolicy;
-pub use router::{ModelRouter, RouterAttempt, RouterTrace};
+pub use router::{ModelRouter, ProviderModelDiscovery, RouterAttempt, RouterTrace};
 pub use schema::{normalize as normalize_tool_schema, NormalizationReport};
 pub use selection::{ModelPreferences, ModelSelectionPolicy, SelectionError, UserModelPreference};
 pub use smart_routing::{

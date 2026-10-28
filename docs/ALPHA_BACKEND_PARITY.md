@@ -73,7 +73,7 @@ side effects, persistence, and response meaning are preserved.
 | Unified execution mode and cognitive plan mode | `phoenix-api::routes::plan_mode` | Ported: durable `work|code.normal|plan` mode with read-back verification, the eight-dimension evaluation, gated dispatch, and the plan gap interview. Verification commands and non-direct dispatch subsystems remain unported (see below) |
 | War room operator surface | `phoenix-api::routes::war_rooms`, `phoenix-storage::war_rooms` | Endpoints exist, but persistence currently uses SQLite `Store` instead of the required primary SurrealDB repository. Contribution/quorum behavior also needs comparison with Alpha. Not parity complete |
 | Run feedback | `phoenix-api::routes::threads`, conversation repository | Ported: one-rating-per-run upsert, run-scoped delete, and the run-scoped read `GET /api/runs/{run_id}/feedback` |
-| Provider credentials and model discovery | `phoenix-models`, `phoenix-secrets`, configuration loader | Model listing exists; mutable provider/discovery UI actions need a secure backend implementation |
+| Provider credentials and model discovery | `phoenix-models`, `phoenix-secrets`, configuration loader | Configured model listing and live per-provider discovery are implemented; Alpha's provider catalog and credential-management UI are not equivalent |
 | Channels, notifications and peer connectivity | `phoenix-channels`, `phoenix-a2a`, Phoenix peer routes | Partial; each external provider needs capability and secret handling verified |
 | Arena, capability mesh and enterprise panels | `phoenix-harness`, `phoenix-evals`, `phoenix-orchestrator`, Phoenix APEX/enterprise routes | Related evaluators exist; Alpha routes with different lifecycle or persistence remain gaps |
 
@@ -104,8 +104,8 @@ Examples of confirmed contract gaps or non-equivalent APIs:
   authentication, `Threads:Execute`, and owner-scoped thread validation.
   Review-gated entries return conflict; system entries without a registered
   Rust handler return not implemented. Alpha command handlers, autotrigger,
-  phase transitions, and autonomous lifecycle dispatch remain unavailable.
-  as if it had Alpha's handlers.
+  phase transitions, and autonomous lifecycle dispatch remain unavailable;
+  Phoenix does not report a native command entry as if it had Alpha's handler.
 - Alpha's harness-lab bundles/candidates/promotions and Phoenix's harness
   run/lesson records have overlapping vocabulary but different behavior.
 
@@ -157,11 +157,26 @@ backend used the configured embedded SurrealDB datastore.
   remains the persisted Phoenix suggestion listing.
 - Thread agent status: **PATCH compatibility added, not yet verified**; it
   shares the existing roster update implementation with PUT.
+- Model inspection, discovery and MoA: **implemented, not yet verified**.
+  Configured model details are available at `GET /api/models/{model_id}`;
+  provider catalog discovery is available at `GET /api/models/discovery`, and
+  administrators can refresh it with `POST /api/models/discovery/refresh`.
+  Refresh performs live provider queries and does not mutate model configuration;
+  responses preserve per-provider failures. `GET /api/models/moa`
+  reports Phoenix's engine and its bounded limits; `POST /api/models/moa/run`
+  calls the configured models independently in parallel, keeps failed
+  perspectives visible, redacts their content before synthesis, and returns an
+  explicit evidence status. Alpha's provider catalog and MoA slash-command
+  integration are still unimplemented.
 - Group coordination read: **implemented, not yet verified** at
   `GET /api/groups/{name}/coordination`, returning persisted claim records.
 - Run-message inspection: **implemented, not yet verified** at
   `GET /api/threads/{thread_id}/runs/{run_id}/messages`, with run/thread and
   owner checks and sequence fields.
+- Existing-run streaming: **implemented, not yet verified** for GET and POST
+  at `/api/threads/{thread_id}/runs/{run_id}/stream`, using the durable run
+  event journal after owner/thread validation. POST supports interrupt and
+  bounded wait; Alpha rollback remains unavailable without checkpoint restore.
 - Verification is pending because the current instruction is to write code
   without compiling or testing. These latest changes are not build- or
   integration-verified.
