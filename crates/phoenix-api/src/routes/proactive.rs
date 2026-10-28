@@ -119,8 +119,12 @@ async fn record_outcome(
     let Some(repository) = state.proactive_candidate_repository.as_ref() else {
         return unavailable();
     };
-    if !matches!(request.kind.as_str(), "useful" | "not_useful" | "false_positive")
-        || request.rating.is_some_and(|rating| !(-2..=2).contains(&rating))
+    if !matches!(
+        request.kind.as_str(),
+        "useful" | "not_useful" | "false_positive"
+    ) || request
+        .rating
+        .is_some_and(|rating| !(-2..=2).contains(&rating))
         || serde_json::to_vec(&request.detail).map_or(true, |detail| detail.len() > 4_000)
     {
         return api_error(StatusCode::BAD_REQUEST, "invalid proactive outcome");
@@ -135,7 +139,10 @@ async fn record_outcome(
         rating: request.rating,
         detail: request.detail,
     };
-    match repository.record_outcome(&owner_id, &candidate.id, &input).await {
+    match repository
+        .record_outcome(&owner_id, &candidate.id, &input)
+        .await
+    {
         Ok(Some(outcome)) => Json(json!({"outcome": outcome})).into_response(),
         Ok(None) => unavailable(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),

@@ -82,7 +82,11 @@ async fn list_commands(State(state): State<AppState>) -> Response {
 /// pretending that Alpha's handlers were ported.
 async fn list_categories(State(state): State<AppState>) -> Response {
     let (catalog, error) = catalog(&state);
-    let builtin = catalog.commands.iter().filter(|command| command.built_in).count();
+    let builtin = catalog
+        .commands
+        .iter()
+        .filter(|command| command.built_in)
+        .count();
     let custom = catalog.commands.len().saturating_sub(builtin);
     let categories = [
         json!({ "name": "phoenix", "count": builtin }),
@@ -119,15 +123,17 @@ async fn search_commands(
             command.name.to_lowercase().contains(&needle)
                 || command.description.to_lowercase().contains(&needle)
         })
-        .map(|command| json!({
-            "name": command.name,
-            "description": command.description,
-            "category": command_category(command.built_in),
-            "action": command.action.as_str(),
-            "review_gate": command.review_gate,
-            "aliases": command.aliases,
-            "built_in": command.built_in,
-        }))
+        .map(|command| {
+            json!({
+                "name": command.name,
+                "description": command.description,
+                "category": command_category(command.built_in),
+                "action": command.action.as_str(),
+                "review_gate": command.review_gate,
+                "aliases": command.aliases,
+                "built_in": command.built_in,
+            })
+        })
         .collect::<Vec<_>>();
 
     Json(json!({
@@ -140,7 +146,11 @@ async fn search_commands(
 }
 
 fn command_category(built_in: bool) -> &'static str {
-    if built_in { "phoenix" } else { "custom" }
+    if built_in {
+        "phoenix"
+    } else {
+        "custom"
+    }
 }
 
 /// Execute a prompt-backed catalog command through the same persisted agent
@@ -189,7 +199,11 @@ async fn execute_command(
                 .any(|alias| alias.eq_ignore_ascii_case(&name))
     }) else {
         let message = catalog_error
-            .map(|error| format!("unknown command; the configured command catalog could not be loaded: {error}"))
+            .map(|error| {
+                format!(
+                    "unknown command; the configured command catalog could not be loaded: {error}"
+                )
+            })
             .unwrap_or_else(|| format!("unknown Phoenix command: /{name}"));
         return crate::api_error(StatusCode::NOT_FOUND, message);
     };

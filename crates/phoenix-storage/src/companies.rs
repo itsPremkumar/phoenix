@@ -16,7 +16,7 @@
 //!   `hired` into doing anything by the row alone.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{OptionalExtension, Row, params};
 
 /// The measurement bases a figure may carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +93,7 @@ pub struct CompanyEmployeeRow {
 }
 
 /// One figure the company recorded.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CompanyFigureRow {
     pub id: String,
     pub company_id: String,

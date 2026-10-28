@@ -71,8 +71,7 @@ pub struct AppState {
     /// SurrealDB-only declared file/artifact scope registry and enforcement.
     pub(crate) scope_repository: Option<std::sync::Arc<dyn phoenix_storage::ScopeRepository>>,
     /// SurrealDB-only isolated worktree tracking and integration.
-    pub(crate) worktree_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::WorktreeRepository>>,
+    pub(crate) worktree_repository: Option<std::sync::Arc<dyn phoenix_storage::WorktreeRepository>>,
     /// SurrealDB-only durable session snapshots and import adapters.
     pub(crate) session_snapshot_repository:
         Option<std::sync::Arc<dyn phoenix_storage::SessionSnapshotRepository>>,
@@ -171,7 +170,8 @@ pub struct AppState {
     /// Optional owner-scoped backend for project CRUD.
     pub(crate) project_repository: Option<std::sync::Arc<dyn phoenix_storage::ProjectRepository>>,
     /// SurrealDB-backed proactive candidate agenda.
-    pub(crate) proactive_candidate_repository: Option<std::sync::Arc<dyn phoenix_storage::ProactiveCandidateRepository>>,
+    pub(crate) proactive_candidate_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::ProactiveCandidateRepository>>,
     /// Owner-scoped backend for peer identities, invitations, pairings and receipts.
     pub(crate) peer_repository: Option<std::sync::Arc<dyn phoenix_storage::PeerRepository>>,
     /// Health checks for the selected primary database.
@@ -181,8 +181,7 @@ pub struct AppState {
     pub(crate) scorecard_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ScorecardRepository>>,
     /// The goal-driven autopilot, when `[autonomy] enabled` is set.
-    pub(crate) autopilot:
-        Option<std::sync::Arc<phoenix_orchestrator::goal_engine::GoalEngine>>,
+    pub(crate) autopilot: Option<std::sync::Arc<phoenix_orchestrator::goal_engine::GoalEngine>>,
     /// The universal provider abstraction.
     ///
     /// The self-evolution subsystem uses it to generate and judge candidates, so it shares
@@ -213,6 +212,10 @@ impl AppState {
         &self,
     ) -> Option<std::sync::Arc<dyn phoenix_storage::CompanyOsRepository>> {
         self.company_os_repository.clone()
+    }
+
+    pub(crate) fn tasks(&self) -> Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>> {
+        self.task_repository.clone()
     }
 
     pub(crate) async fn database_health(&self) -> phoenix_core::Result<()> {
@@ -720,7 +723,8 @@ pub struct Extras {
     /// Optional backend for owner-scoped project CRUD.
     pub project_repository: Option<std::sync::Arc<dyn phoenix_storage::ProjectRepository>>,
     /// SurrealDB-backed proactive candidate agenda.
-    pub proactive_candidate_repository: Option<std::sync::Arc<dyn phoenix_storage::ProactiveCandidateRepository>>,
+    pub proactive_candidate_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::ProactiveCandidateRepository>>,
     /// Optional owner-scoped peer network persistence.
     pub peer_repository: Option<std::sync::Arc<dyn phoenix_storage::PeerRepository>>,
     /// Health checks for the selected primary database.
@@ -755,8 +759,7 @@ pub struct Extras {
     pub overnight_run_repository:
         Option<std::sync::Arc<dyn phoenix_storage::OvernightRunRepository>>,
     /// Company documents and append-only ticks use SurrealDB when configured.
-    pub company_os_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::CompanyOsRepository>>,
+    pub company_os_repository: Option<std::sync::Arc<dyn phoenix_storage::CompanyOsRepository>>,
 }
 
 /// A named API surface owned by a plugin.
@@ -836,8 +839,12 @@ impl Extras {
         }
         if let Some(existing) = self.plugin_routes.iter().find(|existing| {
             routes.namespace == existing.namespace
-                || routes.namespace.starts_with(&format!("{}/", existing.namespace))
-                || existing.namespace.starts_with(&format!("{}/", routes.namespace))
+                || routes
+                    .namespace
+                    .starts_with(&format!("{}/", existing.namespace))
+                || existing
+                    .namespace
+                    .starts_with(&format!("{}/", routes.namespace))
         }) {
             return Err(format!(
                 "plugin {} namespace `{}` overlaps plugin {} namespace `{}`",
@@ -1042,11 +1049,26 @@ pub fn router_with_extras(
         )
         .route("/api/tasks", get(list_tasks))
         .route("/api/workers/claim", axum::routing::post(claim_worker_task))
-        .route("/api/workers/leases/{task_id}/renew", axum::routing::post(renew_worker_lease))
-        .route("/api/workers/leases/{task_id}/complete", axum::routing::post(complete_worker_task))
-        .route("/api/workers/leases/{task_id}/fail", axum::routing::post(fail_worker_task))
-        .route("/api/workers/leases/{task_id}/cancellation", get(worker_cancellation_status).post(acknowledge_worker_cancellation))
-        .route("/api/workers/recover-expired", axum::routing::post(recover_worker_leases))
+        .route(
+            "/api/workers/leases/{task_id}/renew",
+            axum::routing::post(renew_worker_lease),
+        )
+        .route(
+            "/api/workers/leases/{task_id}/complete",
+            axum::routing::post(complete_worker_task),
+        )
+        .route(
+            "/api/workers/leases/{task_id}/fail",
+            axum::routing::post(fail_worker_task),
+        )
+        .route(
+            "/api/workers/leases/{task_id}/cancellation",
+            get(worker_cancellation_status).post(acknowledge_worker_cancellation),
+        )
+        .route(
+            "/api/workers/recover-expired",
+            axum::routing::post(recover_worker_leases),
+        )
         .route("/api/threads", get(list_threads).post(create_thread))
         .route(
             "/api/threads/{thread_id}/messages",
@@ -1077,6 +1099,7 @@ pub fn router_with_extras(
         .merge(routes::commands::router())
         .merge(routes::council::router())
         .merge(routes::company::router())
+        .merge(routes::companies::router())
         .merge(routes::cron::router())
         .merge(routes::peers::router())
         .merge(routes::operator::router())
@@ -1305,7 +1328,9 @@ pub fn router_with_extras(
         .into_iter()
         .fold(app, |app, contribution| app.merge(contribution.router));
     app.layer(cors)
-        .layer(tower_http::catch_panic::CatchPanicLayer::custom(handle_panic))
+        .layer(tower_http::catch_panic::CatchPanicLayer::custom(
+            handle_panic,
+        ))
 }
 
 /// Turn a panicking request handler into a failed request.
@@ -1356,7 +1381,13 @@ mod plugin_api_route_tests {
     #[test]
     fn plugin_route_contributions_require_unique_non_empty_ids() {
         let mut extras = Extras::default();
-        for id in ["", "  ", "Phoenix.Example", "phoenix/unsafe", "phoenix..example"] {
+        for id in [
+            "",
+            "  ",
+            "Phoenix.Example",
+            "phoenix/unsafe",
+            "phoenix..example",
+        ] {
             assert!(
                 PluginApiRoutes::new(id, "/api/plugins/example/v1", Router::new()).is_err(),
                 "id {id:?}"
@@ -1378,22 +1409,48 @@ mod plugin_api_route_tests {
             );
         }
         extras
-            .register_plugin_routes(PluginApiRoutes::new("phoenix.example", "/api/plugins/phoenix.example/v1", Router::new()).unwrap())
+            .register_plugin_routes(
+                PluginApiRoutes::new(
+                    "phoenix.example",
+                    "/api/plugins/phoenix.example/v1",
+                    Router::new(),
+                )
+                .unwrap(),
+            )
             .unwrap();
         assert!(extras
-            .register_plugin_routes(PluginApiRoutes::new("phoenix.example", "/api/plugins/phoenix.example/v2", Router::new()).unwrap())
+            .register_plugin_routes(
+                PluginApiRoutes::new(
+                    "phoenix.example",
+                    "/api/plugins/phoenix.example/v2",
+                    Router::new()
+                )
+                .unwrap()
+            )
             .is_err());
         assert!(extras
-            .register_plugin_routes(PluginApiRoutes::new("phoenix.durable", "/api/plugins/phoenix.durable/v1", Router::new()).unwrap())
+            .register_plugin_routes(
+                PluginApiRoutes::new(
+                    "phoenix.durable",
+                    "/api/plugins/phoenix.durable/v1",
+                    Router::new()
+                )
+                .unwrap()
+            )
             .is_err());
-        assert!(PluginApiRoutes::new(
-            "phoenix.durable.child",
-            "/api/durable/extra",
-            Router::new()
-        )
-        .is_err());
+        assert!(
+            PluginApiRoutes::new("phoenix.durable.child", "/api/durable/extra", Router::new())
+                .is_err()
+        );
         assert!(extras
-            .register_plugin_routes(PluginApiRoutes::new("phoenix.overlap", "/api/plugins/phoenix.example/v1/admin", Router::new()).unwrap())
+            .register_plugin_routes(
+                PluginApiRoutes::new(
+                    "phoenix.overlap",
+                    "/api/plugins/phoenix.example/v1/admin",
+                    Router::new()
+                )
+                .unwrap()
+            )
             .is_err());
     }
 }
@@ -1606,23 +1663,34 @@ async fn health(State(state): State<AppState>) -> Response {
 
 /// Secret-free snapshot of configured model/provider capability and routing metadata.
 async fn provider_diagnostics(State(state): State<AppState>) -> Response {
-    let configured = state.config.providers.iter().filter(|provider| provider.enabled).map(|provider| provider.id.as_str()).collect::<std::collections::BTreeSet<_>>();
-    let data = state.config.models.iter().map(|model| {
-        let provider_configured = configured.contains(model.provider.as_str());
-        json!({
-            "model_id": model.id,
-            "provider": model.provider,
-            "upstream_model": model.model,
-            "display_name": model.display_name,
-            "configured": provider_configured,
-            "capabilities": model.capabilities,
-            "context_window": model.context_window,
-            "max_output_tokens": model.max_output_tokens,
-            "fallbacks": model.fallbacks,
-            "fallback_mode": model.fallback_mode,
-            "pricing_configured": !model.pricing.is_zero()
+    let configured = state
+        .config
+        .providers
+        .iter()
+        .filter(|provider| provider.enabled)
+        .map(|provider| provider.id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let data = state
+        .config
+        .models
+        .iter()
+        .map(|model| {
+            let provider_configured = configured.contains(model.provider.as_str());
+            json!({
+                "model_id": model.id,
+                "provider": model.provider,
+                "upstream_model": model.model,
+                "display_name": model.display_name,
+                "configured": provider_configured,
+                "capabilities": model.capabilities,
+                "context_window": model.context_window,
+                "max_output_tokens": model.max_output_tokens,
+                "fallbacks": model.fallbacks,
+                "fallback_mode": model.fallback_mode,
+                "pricing_configured": !model.pricing.is_zero()
+            })
         })
-    }).collect::<Vec<_>>();
+        .collect::<Vec<_>>();
     Json(json!({"data": data, "default_model": state.config.default_model})).into_response()
 }
 
@@ -2406,12 +2474,17 @@ async fn create_tool_effect_reconciliation(
     Json(request): Json<ToolEffectReconciliationRequest>,
 ) -> Response {
     let evidence = request.evidence.unwrap_or(Value::Null);
-    if !matches!(request.disposition.as_str(), "applied" | "not_applied" | "still_uncertain")
-        || request.reason.trim().is_empty()
+    if !matches!(
+        request.disposition.as_str(),
+        "applied" | "not_applied" | "still_uncertain"
+    ) || request.reason.trim().is_empty()
         || request.reason.len() > 2_000
         || serde_json::to_vec(&evidence).map_or(true, |bytes| bytes.len() > 8_000)
     {
-        return api_error(StatusCode::BAD_REQUEST, "invalid tool-effect reconciliation decision");
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "invalid tool-effect reconciliation decision",
+        );
     }
     let run_id = match RunId::from_str(&raw_run_id) {
         Ok(id) => id,
@@ -2509,7 +2582,7 @@ async fn list_tool_effect_reconciliations(
                 "created_at": record.created_at,
             })).collect::<Vec<_>>(),
         }))
-            .into_response(),
+        .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
@@ -2603,7 +2676,10 @@ async fn list_active_runs(State(state): State<AppState>, principal: Principal) -
 /// Owner-scoped active run recovery view assembled from the selected durable journal.
 async fn run_recovery_snapshot(State(state): State<AppState>, principal: Principal) -> Response {
     let Some(repository) = state.run_repository.as_ref() else {
-        return api_error(StatusCode::SERVICE_UNAVAILABLE, "durable run recovery requires the selected run repository");
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "durable run recovery requires the selected run repository",
+        );
     };
     let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
     let runs = match repository.list_active_runs().await {
@@ -2612,9 +2688,15 @@ async fn run_recovery_snapshot(State(state): State<AppState>, principal: Princip
     };
     let mut data = Vec::with_capacity(runs.len());
     for run in runs {
-        let Ok(id) = RunId::from_str(&run.id) else { continue };
+        let Ok(id) = RunId::from_str(&run.id) else {
+            continue;
+        };
         let latest = match repository.latest_event_seq(id).await {
-            Ok(seq) if seq > 0 => repository.list_events_after(id, seq - 1, 1).await.ok().and_then(|mut rows| rows.pop()),
+            Ok(seq) if seq > 0 => repository
+                .list_events_after(id, seq - 1, 1)
+                .await
+                .ok()
+                .and_then(|mut rows| rows.pop()),
             _ => None,
         };
         data.push(json!({
@@ -3487,8 +3569,12 @@ struct WorkerClaimRequest {
     lease_seconds: u64,
 }
 
-fn default_worker_concurrency() -> usize { 1 }
-fn default_worker_lease() -> u64 { 60 }
+fn default_worker_concurrency() -> usize {
+    1
+}
+fn default_worker_lease() -> u64 {
+    60
+}
 
 async fn claim_worker_task(
     state: ScopedAppState,
@@ -3496,17 +3582,33 @@ async fn claim_worker_task(
     Json(input): Json<WorkerClaimRequest>,
 ) -> Response {
     if !principal.can_own_resources() {
-        return api_error(StatusCode::UNAUTHORIZED, "authenticated worker identity required");
+        return api_error(
+            StatusCode::UNAUTHORIZED,
+            "authenticated worker identity required",
+        );
     }
     let worker_id = input.worker_id.trim();
     if worker_id.is_empty() || worker_id.len() > 128 {
-        return api_error(StatusCode::BAD_REQUEST, "worker_id must contain 1 to 128 bytes");
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "worker_id must contain 1 to 128 bytes",
+        );
     }
     if !(1..=128).contains(&input.max_concurrency) || !(5..=3600).contains(&input.lease_seconds) {
-        return api_error(StatusCode::BAD_REQUEST, "max_concurrency must be 1..128 and lease_seconds 5..3600");
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "max_concurrency must be 1..128 and lease_seconds 5..3600",
+        );
     }
-    match state.tasks().claim_next_task(worker_id, input.max_concurrency, input.lease_seconds).await {
-        Ok(Some(claim)) => Json(json!({"data": task_json(claim.task), "lease_expires_at": claim.lease_expires_at})).into_response(),
+    match state
+        .tasks()
+        .claim_next_task(worker_id, input.max_concurrency, input.lease_seconds)
+        .await
+    {
+        Ok(Some(claim)) => {
+            Json(json!({"data": task_json(claim.task), "lease_expires_at": claim.lease_expires_at}))
+                .into_response()
+        }
         Ok(None) => (StatusCode::NO_CONTENT, "").into_response(),
         Err(error) => phoenix_error(error),
     }
@@ -3519,7 +3621,10 @@ async fn renew_worker_lease(
     Json(input): Json<WorkerLeaseRenewRequest>,
 ) -> Response {
     if !principal.can_own_resources() {
-        return api_error(StatusCode::UNAUTHORIZED, "authenticated worker identity required");
+        return api_error(
+            StatusCode::UNAUTHORIZED,
+            "authenticated worker identity required",
+        );
     }
     let task_id = match TaskId::from_str(&raw_task_id) {
         Ok(id) => id,
@@ -3527,11 +3632,23 @@ async fn renew_worker_lease(
     };
     let worker_id = input.worker_id.trim();
     if worker_id.is_empty() || worker_id.len() > 128 || !(5..=3600).contains(&input.lease_seconds) {
-        return api_error(StatusCode::BAD_REQUEST, "worker_id must contain 1 to 128 bytes and lease_seconds must be 5..3600");
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "worker_id must contain 1 to 128 bytes and lease_seconds must be 5..3600",
+        );
     }
-    match state.tasks().renew_task_lease(task_id, worker_id, input.lease_seconds).await {
-        Ok(Some(lease_expires_at)) => Json(json!({"task_id":task_id,"lease_expires_at":lease_expires_at})).into_response(),
-        Ok(None) => api_error(StatusCode::CONFLICT, "task lease is not owned by this worker or has expired"),
+    match state
+        .tasks()
+        .renew_task_lease(task_id, worker_id, input.lease_seconds)
+        .await
+    {
+        Ok(Some(lease_expires_at)) => {
+            Json(json!({"task_id":task_id,"lease_expires_at":lease_expires_at})).into_response()
+        }
+        Ok(None) => api_error(
+            StatusCode::CONFLICT,
+            "task lease is not owned by this worker or has expired",
+        ),
         Err(error) => phoenix_error(error),
     }
 }
@@ -3560,16 +3677,34 @@ async fn complete_worker_task(
     Json(input): Json<WorkerTaskResultRequest>,
 ) -> Response {
     if !principal.can_own_resources() {
-        return api_error(StatusCode::UNAUTHORIZED, "authenticated worker identity required");
+        return api_error(
+            StatusCode::UNAUTHORIZED,
+            "authenticated worker identity required",
+        );
     }
     let task_id = match TaskId::from_str(&raw_task_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid task id"),
     };
-    if input.worker_id.trim().is_empty() || input.worker_id.len() > 128 || input.result.len() > 1_000_000 {
-        return api_error(StatusCode::BAD_REQUEST, "worker_id and result exceed allowed bounds");
+    if input.worker_id.trim().is_empty()
+        || input.worker_id.len() > 128
+        || input.result.len() > 1_000_000
+    {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "worker_id and result exceed allowed bounds",
+        );
     }
-    match state.tasks().complete_task_claim(task_id, input.worker_id.trim(), &input.result, &input.evidence).await {
+    match state
+        .tasks()
+        .complete_task_claim(
+            task_id,
+            input.worker_id.trim(),
+            &input.result,
+            &input.evidence,
+        )
+        .await
+    {
         Ok(()) => Json(json!({"task_id":task_id,"accepted":true})).into_response(),
         Err(error) => phoenix_error(error),
     }
@@ -3589,16 +3724,29 @@ async fn fail_worker_task(
     Json(input): Json<WorkerTaskFailureRequest>,
 ) -> Response {
     if !principal.can_own_resources() {
-        return api_error(StatusCode::UNAUTHORIZED, "authenticated worker identity required");
+        return api_error(
+            StatusCode::UNAUTHORIZED,
+            "authenticated worker identity required",
+        );
     }
     let task_id = match TaskId::from_str(&raw_task_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid task id"),
     };
-    if input.worker_id.trim().is_empty() || input.worker_id.len() > 128 || input.error.len() > 16_384 {
-        return api_error(StatusCode::BAD_REQUEST, "worker_id and error exceed allowed bounds");
+    if input.worker_id.trim().is_empty()
+        || input.worker_id.len() > 128
+        || input.error.len() > 16_384
+    {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "worker_id and error exceed allowed bounds",
+        );
     }
-    match state.tasks().fail_task_claim(task_id, input.worker_id.trim(), &input.error).await {
+    match state
+        .tasks()
+        .fail_task_claim(task_id, input.worker_id.trim(), &input.error)
+        .await
+    {
         Ok(()) => Json(json!({"task_id":task_id,"failed":true})).into_response(),
         Err(error) => phoenix_error(error),
     }
@@ -3618,7 +3766,10 @@ async fn worker_cancellation_status(
     axum::extract::Query(query): axum::extract::Query<WorkerCancellationQuery>,
 ) -> Response {
     if !principal.can_own_resources() {
-        return api_error(StatusCode::UNAUTHORIZED, "authenticated worker identity required");
+        return api_error(
+            StatusCode::UNAUTHORIZED,
+            "authenticated worker identity required",
+        );
     }
     let task_id = match TaskId::from_str(&raw_task_id) {
         Ok(id) => id,
@@ -3627,8 +3778,15 @@ async fn worker_cancellation_status(
     if query.worker_id.trim().is_empty() || query.worker_id.len() > 128 || query.attempt < 1 {
         return api_error(StatusCode::BAD_REQUEST, "worker_id and attempt are invalid");
     }
-    match state.tasks().task_cancellation_requested(task_id, query.worker_id.trim(), query.attempt).await {
-        Ok(requested) => Json(json!({"task_id":task_id,"attempt":query.attempt,"cancellation_requested":requested})).into_response(),
+    match state
+        .tasks()
+        .task_cancellation_requested(task_id, query.worker_id.trim(), query.attempt)
+        .await
+    {
+        Ok(requested) => Json(
+            json!({"task_id":task_id,"attempt":query.attempt,"cancellation_requested":requested}),
+        )
+        .into_response(),
         Err(error) => phoenix_error(error),
     }
 }
@@ -3640,7 +3798,10 @@ async fn acknowledge_worker_cancellation(
     Json(query): Json<WorkerCancellationQuery>,
 ) -> Response {
     if !principal.can_own_resources() {
-        return api_error(StatusCode::UNAUTHORIZED, "authenticated worker identity required");
+        return api_error(
+            StatusCode::UNAUTHORIZED,
+            "authenticated worker identity required",
+        );
     }
     let task_id = match TaskId::from_str(&raw_task_id) {
         Ok(id) => id,
@@ -3649,15 +3810,23 @@ async fn acknowledge_worker_cancellation(
     if query.worker_id.trim().is_empty() || query.worker_id.len() > 128 || query.attempt < 1 {
         return api_error(StatusCode::BAD_REQUEST, "worker_id and attempt are invalid");
     }
-    match state.tasks().finish_task_cancellation(task_id, query.worker_id.trim(), query.attempt).await {
-        Ok(()) => Json(json!({"task_id":task_id,"attempt":query.attempt,"acknowledged":true})).into_response(),
+    match state
+        .tasks()
+        .finish_task_cancellation(task_id, query.worker_id.trim(), query.attempt)
+        .await
+    {
+        Ok(()) => Json(json!({"task_id":task_id,"attempt":query.attempt,"acknowledged":true}))
+            .into_response(),
         Err(error) => phoenix_error(error),
     }
 }
 
 async fn recover_worker_leases(state: ScopedAppState, principal: Principal) -> Response {
     if !principal.can_own_resources() {
-        return api_error(StatusCode::UNAUTHORIZED, "authenticated owner identity required");
+        return api_error(
+            StatusCode::UNAUTHORIZED,
+            "authenticated owner identity required",
+        );
     }
     match state.tasks().recover_expired_task_leases().await {
         Ok(recovered) => Json(json!({"recovered":recovered})).into_response(),
@@ -5733,9 +5902,7 @@ mod tests {
                 &std::collections::BTreeMap::from([(
                     "phoenix.test.plugin".into(),
                     phoenix_plugins::PluginActivation {
-                        grants: std::collections::BTreeSet::from([
-                            "services.register".into(),
-                        ]),
+                        grants: std::collections::BTreeSet::from(["services.register".into()]),
                         ..Default::default()
                     },
                 )]),
@@ -5757,7 +5924,14 @@ mod tests {
             plugin_health_checker: Some(plugin_host.health_checker()),
             ..Default::default()
         };
-        let app = router_with_extras(store, config.clone(), models, tools, vec![status.clone()], extras);
+        let app = router_with_extras(
+            store,
+            config.clone(),
+            models,
+            tools,
+            vec![status.clone()],
+            extras,
+        );
         let response = app
             .clone()
             .oneshot(Request::get("/api/plugins").body(Body::empty()).unwrap())
@@ -5811,7 +5985,10 @@ mod tests {
         let body: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(body["data"][0]["category"], "memory.retrieval");
         assert_eq!(body["data"][0]["category_detail"]["category"], "memory");
-        assert_eq!(body["data"][0]["category_detail"]["subcategory"], "retrieval");
+        assert_eq!(
+            body["data"][0]["category_detail"]["subcategory"],
+            "retrieval"
+        );
         plugin_host.shutdown().await.unwrap();
     }
 
@@ -5829,9 +6006,7 @@ mod tests {
         let mut plugins = phoenix_plugins::PluginSet::new();
         plugins.register(plugin).unwrap();
         let mut activation = phoenix_plugins::PluginActivation::default();
-        activation
-            .grants
-            .insert("services.register".to_string());
+        activation.grants.insert("services.register".to_string());
         plugins
             .configure(phoenix_graphrag::GraphPlugin::ID, activation)
             .unwrap();
@@ -5856,7 +6031,11 @@ mod tests {
         );
 
         let response = app
-            .oneshot(Request::get("/api/graph/health").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::get("/api/graph/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);

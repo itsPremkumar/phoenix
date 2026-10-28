@@ -56,7 +56,10 @@ pub fn router() -> Router<AppState> {
             "/api/control/scopes/{scope_id}/grants",
             post(grant_scope).get(list_grants),
         )
-        .route("/api/control/scopes/{scope_id}/check/path", post(check_path))
+        .route(
+            "/api/control/scopes/{scope_id}/check/path",
+            post(check_path),
+        )
         .route(
             "/api/control/scopes/{scope_id}/check/external",
             post(check_external),
@@ -92,10 +95,7 @@ pub fn router() -> Router<AppState> {
             post(record_diagnostic),
         )
         .route("/api/control/providers/routes", post(set_route))
-        .route(
-            "/api/control/providers/routes/{capability}",
-            get(get_route),
-        )
+        .route("/api/control/providers/routes/{capability}", get(get_route))
         .route(
             "/api/control/providers/{provider}/recent",
             get(recent_diagnostics),
@@ -109,7 +109,10 @@ pub fn router() -> Router<AppState> {
             "/api/control/recovery/{recovery_id}/status",
             post(set_recovery_status),
         )
-        .route("/api/control/runs/{run_id}/ambiguous", post(record_ambiguous))
+        .route(
+            "/api/control/runs/{run_id}/ambiguous",
+            post(record_ambiguous),
+        )
         .route(
             "/api/control/ambiguous/{outcome_id}/resolve",
             post(resolve_ambiguous),
@@ -329,10 +332,7 @@ async fn propose_revision(
     }
 }
 
-async fn list_revisions(
-    State(state): State<AppState>,
-    Path(goal_id): Path<String>,
-) -> Response {
+async fn list_revisions(State(state): State<AppState>, Path(goal_id): Path<String>) -> Response {
     let repo = match state.plan_evolution_repository {
         Some(repo) => repo,
         None => return unavailable(),
@@ -357,10 +357,7 @@ async fn apply_revision(
     }
 }
 
-async fn plan_history(
-    State(state): State<AppState>,
-    Path(goal_id): Path<String>,
-) -> Response {
+async fn plan_history(State(state): State<AppState>, Path(goal_id): Path<String>) -> Response {
     let repo = match state.plan_evolution_repository {
         Some(repo) => repo,
         None => return unavailable(),
@@ -398,17 +395,18 @@ async fn set_assessment(
     }
 }
 
-async fn get_assessment(
-    State(state): State<AppState>,
-    Path(goal_id): Path<String>,
-) -> Response {
+async fn get_assessment(State(state): State<AppState>, Path(goal_id): Path<String>) -> Response {
     let repo = match state.assessment_repository {
         Some(repo) => repo,
         None => return unavailable(),
     };
     match repo.get_assessment(&goal_id).await {
         Ok(Some(assessment)) => Json(json!(assessment)).into_response(),
-        Ok(None) => (StatusCode::NOT_FOUND, Json(json!({"error": "no assessment"}))).into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "no assessment"})),
+        )
+            .into_response(),
         Err(error) => api_err(error),
     }
 }
@@ -438,10 +436,7 @@ async fn record_iteration(
     }
 }
 
-async fn list_iterations(
-    State(state): State<AppState>,
-    Path(goal_id): Path<String>,
-) -> Response {
+async fn list_iterations(State(state): State<AppState>, Path(goal_id): Path<String>) -> Response {
     let repo = match state.assessment_repository {
         Some(repo) => repo,
         None => return unavailable(),
@@ -478,10 +473,7 @@ async fn grant_scope(
     }
 }
 
-async fn list_grants(
-    State(state): State<AppState>,
-    Path(scope_id): Path<String>,
-) -> Response {
+async fn list_grants(State(state): State<AppState>, Path(scope_id): Path<String>) -> Response {
     let repo = match state.scope_repository {
         Some(repo) => repo,
         None => return unavailable(),
@@ -518,7 +510,10 @@ async fn check_external(
         Some(repo) => repo,
         None => return unavailable(),
     };
-    match repo.check_external(&scope_id, &body.path, &body.access).await {
+    match repo
+        .check_external(&scope_id, &body.path, &body.access)
+        .await
+    {
         Ok(grant) => Json(json!(grant)).into_response(),
         Err(ScopeViolation { reason, .. }) => {
             (StatusCode::FORBIDDEN, Json(json!({"error": reason}))).into_response()
@@ -551,10 +546,7 @@ async fn provision_worktree(
     }
 }
 
-async fn list_worktrees(
-    State(state): State<AppState>,
-    Path(scope_id): Path<String>,
-) -> Response {
+async fn list_worktrees(State(state): State<AppState>, Path(scope_id): Path<String>) -> Response {
     let repo = match state.worktree_repository {
         Some(repo) => repo,
         None => return unavailable(),
@@ -589,7 +581,10 @@ async fn integrate_worktree(
         Some(repo) => repo,
         None => return unavailable(),
     };
-    match repo.integrate(&worktree_id, &body.outcome, &body.summary).await {
+    match repo
+        .integrate(&worktree_id, &body.outcome, &body.summary)
+        .await
+    {
         Ok(report) => Json(json!(report)).into_response(),
         Err(error) => api_err(error),
     }
@@ -620,10 +615,7 @@ async fn save_snapshot(
     }
 }
 
-async fn list_snapshots(
-    State(state): State<AppState>,
-    Path(session_id): Path<String>,
-) -> Response {
+async fn list_snapshots(State(state): State<AppState>, Path(session_id): Path<String>) -> Response {
     let repo = match state.session_snapshot_repository {
         Some(repo) => repo,
         None => return unavailable(),
@@ -715,10 +707,7 @@ async fn record_diagnostic(
     }
 }
 
-async fn set_route(
-    State(state): State<AppState>,
-    Json(body): Json<SetRouteBody>,
-) -> Response {
+async fn set_route(State(state): State<AppState>, Json(body): Json<SetRouteBody>) -> Response {
     let repo = match state.provider_diagnostics_repository {
         Some(repo) => repo,
         None => return unavailable(),
@@ -732,10 +721,7 @@ async fn set_route(
     }
 }
 
-async fn get_route(
-    State(state): State<AppState>,
-    Path(capability): Path<String>,
-) -> Response {
+async fn get_route(State(state): State<AppState>, Path(capability): Path<String>) -> Response {
     let repo = match state.provider_diagnostics_repository {
         Some(repo) => repo,
         None => return unavailable(),
@@ -778,10 +764,7 @@ async fn begin_recovery(
     }
 }
 
-async fn get_recovery(
-    State(state): State<AppState>,
-    Path(run_id): Path<String>,
-) -> Response {
+async fn get_recovery(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
     let repo = match state.run_recovery_repository {
         Some(repo) => repo,
         None => return unavailable(),
@@ -898,7 +881,11 @@ async fn report_progress(
         let _ = repo
             .set_state(&background_run_id, RunControlState::BudgetExceeded)
             .await;
-        return (StatusCode::CONFLICT, Json(json!({"error": "budget exceeded"}))).into_response();
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": "budget exceeded"})),
+        )
+            .into_response();
     }
     match repo
         .report_progress(
@@ -925,9 +912,11 @@ async fn get_background(
     };
     match repo.get(&background_run_id).await {
         Ok(Some(background)) => Json(json!(background)).into_response(),
-        Ok(None) => {
-            (StatusCode::NOT_FOUND, Json(json!({"error": "no background run"}))).into_response()
-        }
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "no background run"})),
+        )
+            .into_response(),
         Err(error) => api_err(error),
     }
 }

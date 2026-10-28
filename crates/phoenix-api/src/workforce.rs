@@ -426,7 +426,8 @@ async fn list_workers(state: ScopedAppState, Query(query): Query<WorkerListQuery
         },
         "basis": "bot heartbeat age; open worker sessions are not reported",
         "stale_after_seconds": 90,
-    })).into_response()
+    }))
+    .into_response()
 }
 
 async fn get_bot(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {

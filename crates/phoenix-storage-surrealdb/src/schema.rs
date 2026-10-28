@@ -96,48 +96,48 @@ pub const PEER_RECEIPT_TABLE: &str = "phoenix_peer_receipt";
 pub const LEARNING_FEEDBACK_TABLE: &str = "learning_feedback";
 /// Deterministic tool decision cache.
 pub const LEARNING_DECISION_TABLE: &str = "learning_decision";
-    /// Legacy key/value beliefs exposed by the learning endpoints.
-    pub const LEARNING_BELIEF_TABLE: &str = "learning_belief";
+/// Legacy key/value beliefs exposed by the learning endpoints.
+pub const LEARNING_BELIEF_TABLE: &str = "learning_belief";
 
-    // ---- the cognition superstructure (see docs/MEMORY_MATRIX_PLAN.md) -------
-    /// The bi-temporal entity knowledge graph: entity nodes.
-    pub const MEMORY_ENTITY_TABLE: &str = "memory_entity";
-    /// The bi-temporal entity knowledge graph: typed fact edges between entities.
-    pub const MEMORY_FACT_TABLE: &str = "memory_fact";
-    /// The reflection tree grown from consolidated episodes.
-    pub const MEMORY_REFLECTION_TABLE: &str = "memory_reflection";
-    /// A label-propagation community over the fact graph.
-    pub const MEMORY_COMMUNITY_TABLE: &str = "memory_community";
-    /// A distilled entity/user/bot/project profile.
-    pub const MEMORY_PROFILE_TABLE: &str = "memory_profile";
-    /// One agent's current affect (mood) state.
-    pub const MEMORY_AFFECT_TABLE: &str = "memory_affect_state";
-    /// A swarm's shared blackboard.
-    pub const MEMORY_BLACKBOARD_TABLE: &str = "memory_blackboard";
-    /// Per-strategy retrieval bandit statistics.
-    pub const MEMORY_BANDIT_TABLE: &str = "memory_bandit";
-    /// Usefulness feedback for one recall trace.
-    pub const MEMORY_FEEDBACK_TABLE: &str = "memory_recall_feedback";
-    /// A known unknown: something the agent knows it does not know.
-    pub const MEMORY_UNKNOWN_TABLE: &str = "memory_unknown";
-    /// A fired prospective-memory cue match.
-    pub const MEMORY_CUE_HIT_TABLE: &str = "memory_cue_hit";
-    /// A durable snapshot of the in-process sensory ring buffer.
-    pub const MEMORY_SENSORY_TABLE: &str = "memory_sensory_snapshot";
-    /// One page of an agent's paged working set.
-    pub const MEMORY_WORKING_PAGE_TABLE: &str = "memory_working_page";
-    /// A memory snapshot handed from one agent to another.
-    pub const MEMORY_HANDOFF_TABLE: &str = "memory_handoff";
-    /// The Voyager-style procedural skill library (phase 2).
-    pub const MEMORY_SKILL_TABLE: &str = "memory_skill";
-    /// Multi-resolution summary tree nodes (phase 2).
-    pub const MEMORY_HIERARCHY_TABLE: &str = "memory_hierarchy";
-    /// Theory-of-mind models between agents (phase 2).
-    pub const MEMORY_AGENT_MODEL_TABLE: &str = "memory_agent_model";
-    /// The confidence-calibration ledger (phase 2).
-    pub const MEMORY_CALIBRATION_TABLE: &str = "memory_calibration";
-    /// The fact-invalidation audit sink written by the schema event (phase 2).
-    pub const MEMORY_FACT_EVENT_TABLE: &str = "memory_fact_event";
+// ---- the cognition superstructure (see docs/MEMORY_MATRIX_PLAN.md) -------
+/// The bi-temporal entity knowledge graph: entity nodes.
+pub const MEMORY_ENTITY_TABLE: &str = "memory_entity";
+/// The bi-temporal entity knowledge graph: typed fact edges between entities.
+pub const MEMORY_FACT_TABLE: &str = "memory_fact";
+/// The reflection tree grown from consolidated episodes.
+pub const MEMORY_REFLECTION_TABLE: &str = "memory_reflection";
+/// A label-propagation community over the fact graph.
+pub const MEMORY_COMMUNITY_TABLE: &str = "memory_community";
+/// A distilled entity/user/bot/project profile.
+pub const MEMORY_PROFILE_TABLE: &str = "memory_profile";
+/// One agent's current affect (mood) state.
+pub const MEMORY_AFFECT_TABLE: &str = "memory_affect_state";
+/// A swarm's shared blackboard.
+pub const MEMORY_BLACKBOARD_TABLE: &str = "memory_blackboard";
+/// Per-strategy retrieval bandit statistics.
+pub const MEMORY_BANDIT_TABLE: &str = "memory_bandit";
+/// Usefulness feedback for one recall trace.
+pub const MEMORY_FEEDBACK_TABLE: &str = "memory_recall_feedback";
+/// A known unknown: something the agent knows it does not know.
+pub const MEMORY_UNKNOWN_TABLE: &str = "memory_unknown";
+/// A fired prospective-memory cue match.
+pub const MEMORY_CUE_HIT_TABLE: &str = "memory_cue_hit";
+/// A durable snapshot of the in-process sensory ring buffer.
+pub const MEMORY_SENSORY_TABLE: &str = "memory_sensory_snapshot";
+/// One page of an agent's paged working set.
+pub const MEMORY_WORKING_PAGE_TABLE: &str = "memory_working_page";
+/// A memory snapshot handed from one agent to another.
+pub const MEMORY_HANDOFF_TABLE: &str = "memory_handoff";
+/// The Voyager-style procedural skill library (phase 2).
+pub const MEMORY_SKILL_TABLE: &str = "memory_skill";
+/// Multi-resolution summary tree nodes (phase 2).
+pub const MEMORY_HIERARCHY_TABLE: &str = "memory_hierarchy";
+/// Theory-of-mind models between agents (phase 2).
+pub const MEMORY_AGENT_MODEL_TABLE: &str = "memory_agent_model";
+/// The confidence-calibration ledger (phase 2).
+pub const MEMORY_CALIBRATION_TABLE: &str = "memory_calibration";
+/// The fact-invalidation audit sink written by the schema event (phase 2).
+pub const MEMORY_FACT_EVENT_TABLE: &str = "memory_fact_event";
 
 // ---------------------------------------------------------- the graph engine
 //
@@ -2721,6 +2721,17 @@ pub const COMPANY_OS_SCHEMA: &[&str] = &[r#"
     DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_company_tick TYPE string;
     DEFINE INDEX IF NOT EXISTS phoenix_company_tick_identity ON TABLE phoenix_company_tick FIELDS owner_id, company_id, tick_id UNIQUE;
     DEFINE INDEX IF NOT EXISTS phoenix_company_tick_recent ON TABLE phoenix_company_tick FIELDS owner_id, company_id, started_at;
+
+    DEFINE TABLE IF NOT EXISTS phoenix_company_figure SCHEMAFULL CHANGEFEED 365d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_company_figure TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS company_id ON TABLE phoenix_company_figure TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS figure_id ON TABLE phoenix_company_figure TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS basis ON TABLE phoenix_company_figure TYPE string ASSERT $value IN ['actual', 'budgeted', 'projected', 'quote'];
+    DEFINE FIELD IF NOT EXISTS recorded_at ON TABLE phoenix_company_figure TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_company_figure TYPE string;
+    DEFINE INDEX IF NOT EXISTS phoenix_company_figure_identity ON TABLE phoenix_company_figure FIELDS owner_id, company_id, figure_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_company_figure_recent ON TABLE phoenix_company_figure FIELDS owner_id, company_id, recorded_at;
+    DEFINE INDEX IF NOT EXISTS phoenix_company_figure_basis ON TABLE phoenix_company_figure FIELDS owner_id, company_id, basis, recorded_at;
 "#];
 
 /// Installed skill records and their curation lifecycle.

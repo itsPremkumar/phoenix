@@ -50,6 +50,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/bots/{bot_id}/mode", get(bot_mode))
         .route("/api/bots/{bot_id}/performance", get(bot_performance))
         .route("/api/bots/{bot_id}/groups", get(bot_groups))
+        .route("/api/bots/{bot_id}/companies", get(bot_companies))
+        .route("/api/bots/{bot_id}/projects", get(bot_projects))
         .route("/api/bots/{bot_id}/working", get(bot_working))
         .route("/api/bots/{bot_id}/smoke", post(bot_smoke))
         .route("/api/bots/{bot_id}/escalate", post(bot_escalate))
@@ -134,6 +136,108 @@ pub fn router() -> Router<AppState> {
             "/api/subagents/control/{subagent_id}/result",
             get(subagent_result),
         )
+}
+
+/// Company employment lookup used by the bot detail view. Company documents
+/// are read from the owner-scoped Company OS repository; missing SurrealDB
+/// configuration is an explicit service error, never an empty result.
+async fn bot_companies(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+    principal: crate::Principal,
+) -> Response {
+    let handle = bot_id.trim().to_ascii_lowercase();
+    if handle.is_empty() || handle.len() > 128 {
+        return crate::api_error(StatusCode::BAD_REQUEST, "invalid bot name");
+    }
+    let owner = crate::memory_owner_for_principal(&principal);
+    let docs = match super::companies::list_company_docs(&state, &owner, 500).await {
+        Ok(docs) => docs,
+        Err(error) => return crate::api_error(error.0, error.1),
+    };
+    let companies: Vec<Value> = docs
+        .iter()
+        .filter_map(|doc| {
+            let employment = doc.employment(&handle)?;
+            let role = doc.role(employment.role_id.as_deref());
+            let unit = doc.unit(employment.unit_id.as_deref());
+            Some(json!({
+                "company_id": doc.company_id,
+                "name": doc.name,
+                "archetype": doc.archetype,
+                "state": doc.state,
+                "created_at": doc.created_at,
+                "employment": employment,
+                "role": role,
+                "unit": unit,
+            }))
+        })
+        .collect();
+    Json(json!({
+        "bot": handle,
+        "companies": companies,
+        "companies_checked": docs.len(),
+        "note": "Employment is indexed on Company.employments[].agent_handle; past employment status is preserved and dangling role or unit references are null.",
+    })).into_response()
+}
+
+/// Project membership lookup used by the bot detail view. Project and crew
+/// rows are fetched through the authenticated owner's project repository.
+async fn bot_projects(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+    principal: crate::Principal,
+) -> Response {
+    let handle = bot_id.trim().to_ascii_lowercase();
+    if handle.is_empty() || handle.len() > 128 {
+        return crate::api_error(StatusCode::BAD_REQUEST, "invalid bot name");
+    }
+    let Some(repository) = state.project_repository.as_ref() else {
+        return crate::api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The SurrealDB project repository is not configured.",
+        );
+    };
+    let repository = repository.scoped_to(&crate::memory_owner_for_principal(&principal));
+    let projects = match repository.list_projects(10_000).await {
+        Ok(projects) => projects,
+        Err(error) => {
+            return crate::api_error(StatusCode::SERVICE_UNAVAILABLE, &error.public_message())
+        }
+    };
+    let mut memberships = Vec::new();
+    let mut unreadable = Vec::new();
+    for project in &projects {
+        let crew = match repository.list_domain_rows("crew", &project.id).await {
+            Ok(rows) => rows,
+            Err(error) => {
+                unreadable.push(json!({"id": project.id, "name": project.name, "reason": error.public_message()}));
+                continue;
+            }
+        };
+        let member = crew.iter().find(|row| {
+            row.get("agent")
+                .and_then(Value::as_str)
+                .is_some_and(|agent| agent.eq_ignore_ascii_case(&handle))
+        });
+        if let Some(member) = member {
+            memberships.push(json!({
+                "id": project.id,
+                "name": project.name,
+                "status": project.state,
+                "role": member.get("role").cloned().unwrap_or(Value::Null),
+                "member_status": member.get("state").cloned().unwrap_or(Value::Null),
+                "updated_at": project.updated_at,
+            }));
+        }
+    }
+    Json(json!({
+        "bot": handle,
+        "projects": memberships,
+        "unreadable": unreadable,
+        "memory_scoped": "project",
+        "memory_note": "Cognitive memory is project scoped. Read the project memory endpoint for each project listed here.",
+    })).into_response()
 }
 
 /// Body of `PUT /api/bots/{bot_id}/capabilities`.
@@ -315,7 +419,12 @@ async fn set_bot_subagent_preset(
             Some(id.to_string())
         }
         Value::Null => None,
-        _ => return api_error(StatusCode::BAD_REQUEST, "preset_id must be a string or null"),
+        _ => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "preset_id must be a string or null",
+            )
+        }
     };
 
     let mut metadata = match bot.metadata.as_deref() {

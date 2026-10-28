@@ -32,26 +32,128 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 
-use phoenix_core::workforce::BotState;
 use phoenix_core::{GoalId, SpecialistRole, TaskId, TaskState};
 use phoenix_storage::company_os::{
-    basis, new_id, now_ts, state as company_state, tier,
-    Accountability, ApprovalRequest, CompanyDoc, CompanyMetrics, Employment, GroupLink,
-    ProjectLink, ScheduleLink, TickRecord, WorkItemLink,
+    basis, new_id, now_ts, state as company_state, tier, ApprovalRequest, CompanyDoc,
+    CompanyMetrics, Employment, ProjectLink, TickRecord, WorkItemLink,
 };
-use phoenix_storage::companies::CompanyRow;
 use phoenix_storage::{BotRow, GoalRow, GroupMessageRow, GroupRow, TaskRow};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::company_blueprints::{
-    blueprint_for, display_from_handle, slugify_department, Blueprint, Planned,
-    ARCHETYPE_CATALOGUE,
+    blueprint_for, display_from_handle, slugify_department, Blueprint, Planned, ARCHETYPE_CATALOGUE,
 };
 use crate::{api_error, memory_owner_for_principal, AppState, Principal};
 
+/// Mount the implemented Company OS endpoints. The legacy `/api/companies`,
+/// `/{slug}`, and `/{slug}/employees` paths remain owned by `routes::company`
+/// to preserve Phoenix's existing payloads while their storage migration is
+/// completed. This router only adds non-overlapping Company OS operations.
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/companies/archetypes", get(list_archetypes))
+        .route("/api/companies/preview", post(preview_blueprint))
+        .route("/api/companies/{slug}/charter", patch(patch_charter))
+        .route("/api/companies/{slug}/state", post(set_state))
+        .route("/api/companies/{slug}/archive", post(archive_company))
+        .route("/api/companies/{slug}/overview", get(overview))
+        .route("/api/companies/{slug}/metrics", get(metrics_endpoint))
+        .route("/api/companies/{slug}/org", get(org_endpoint))
+        .route(
+            "/api/companies/{slug}/work",
+            get(list_work).post(create_work_item),
+        )
+        .route(
+            "/api/companies/{slug}/work/{task_id}/move",
+            post(move_work_item),
+        )
+        .route(
+            "/api/companies/{slug}/loop",
+            get(loop_history).patch(set_loop_policy),
+        )
+        .route("/api/companies/{slug}/loop/tick", post(run_tick))
+        .route("/api/companies/{slug}/loop/rituals", get(loop_rituals))
+        .route("/api/companies/{slug}/projects", post(attach_project))
+        .route("/api/companies/{slug}/projects/index", post(index_projects))
+        .route("/api/companies/{slug}/groups", post(create_company_group))
+        .route(
+            "/api/companies/{slug}/announce",
+            post(announce_to_company_group),
+        )
+        .route("/api/companies/{slug}/schedules", post(attach_schedule))
+        .route("/api/companies/{slug}/approvals", get(list_approvals))
+        .route(
+            "/api/companies/{slug}/approvals/{approval_id}",
+            get(get_approval),
+        )
+        .route(
+            "/api/companies/{slug}/approvals/{approval_id}/reject",
+            post(reject_approval),
+        )
+        .route(
+            "/api/companies/{slug}/approvals/{approval_id}/approve",
+            post(approve_approval),
+        )
+        .route(
+            "/api/companies/{slug}/employees/{handle}",
+            get(employee_detail),
+        )
+        .route("/api/companies/{slug}/objectives", post(add_objective))
+        .route(
+            "/api/companies/{slug}/objectives/{objective_id}",
+            delete(delete_objective),
+        )
+        .route(
+            "/api/companies/{slug}/employees/clone",
+            post(clone_employee),
+        )
+        .route(
+            "/api/companies/{slug}/employees/terminate",
+            post(terminate_employee),
+        )
+        .route(
+            "/api/companies/{slug}/employees/promote",
+            post(promote_employee),
+        )
+        .route(
+            "/api/companies/{slug}/employees/review",
+            post(review_employee),
+        )
+}
+
 /// A refusal carrying the HTTP status Alpha's router would answer with.
-type RouteError = (StatusCode, String);
+pub(crate) type RouteError = (StatusCode, String);
+
+/// Alpha-compatible company creation input. The owner is always taken from the
+/// authenticated principal; no caller-supplied owner field is accepted.
+#[derive(Debug, Deserialize)]
+pub(crate) struct CreateCompanyRequest {
+    pub prompt: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub archetype: Option<String>,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub vision: String,
+    #[serde(default)]
+    pub values: Vec<String>,
+    #[serde(default = "default_tier")]
+    pub autonomy_tier: String,
+    #[serde(default)]
+    pub budget_total_usd: Option<f64>,
+    #[serde(default)]
+    pub budget_daily_usd: Option<f64>,
+    #[serde(default = "default_currency")]
+    pub currency: String,
+    #[serde(default = "default_hire")]
+    pub hire: bool,
+    /// Present only when adapting the older Phoenix name/charter request.
+    #[serde(default)]
+    pub legacy_charter: Option<String>,
+}
 
 fn fail(status: StatusCode, detail: impl Into<String>) -> RouteError {
     (status, detail.into())
@@ -68,6 +170,214 @@ pub(crate) fn owner_of(principal: &Principal) -> String {
 
 fn company_json(doc: &CompanyDoc) -> Value {
     serde_json::to_value(doc).expect("a company document serializes to JSON")
+}
+
+/// Legacy Phoenix company-row projection kept in the shared response so
+/// existing clients can continue reading `data.id`, `data.charter`, and state.
+pub(crate) fn legacy_company_json(doc: &CompanyDoc) -> Value {
+    json!({
+        "id": doc.company_id,
+        "name": doc.name,
+        "slug": doc.company_id,
+        "charter": doc.charter.mission,
+        "state": if doc.state == company_state::ARCHIVED { "archived" } else { "active" },
+        "owner_id": doc.owner_id,
+        "created_at": chrono::DateTime::from_timestamp_millis((doc.created_at * 1000.0) as i64)
+            .map(|value| value.to_rfc3339()),
+        "updated_at": chrono::DateTime::from_timestamp_millis((doc.updated_at * 1000.0) as i64)
+            .map(|value| value.to_rfc3339()),
+        "archived_at": doc.archived_at,
+    })
+}
+
+/// Read through legacy rows into SurrealDB once, then return one owner's
+/// documents newest first. Rows without an owner are visible only to the local
+/// installation owner, matching the existing local-data compatibility rule.
+pub(crate) async fn list_company_docs(
+    state: &AppState,
+    owner: &str,
+    limit: usize,
+) -> Result<Vec<CompanyDoc>, RouteError> {
+    let repository = state.company_os().ok_or_else(|| {
+        fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SurrealDB Company OS repository is not configured.",
+        )
+    })?;
+    let mut docs = Vec::new();
+    for id in repository.list_company_ids(owner).await.map_err(|error| {
+        fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("The company store could not be read: {error}"),
+        )
+    })? {
+        if let Some(doc) = repository
+            .get_company_doc(owner, &id)
+            .await
+            .map_err(|error| {
+                fail(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("The company store could not be read: {error}"),
+                )
+            })?
+        {
+            docs.push(doc);
+        }
+    }
+    let legacy = state.store.list_companies(500).await.map_err(|error| {
+        fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("The legacy company catalog could not be read: {error}"),
+        )
+    })?;
+    for row in legacy {
+        let belongs_to_owner = row.owner_id.as_deref() == Some(owner)
+            || (owner == "local-user" && row.owner_id.as_deref().is_none_or(str::is_empty));
+        if !belongs_to_owner || docs.iter().any(|doc| doc.company_id == row.id) {
+            continue;
+        }
+        let doc = CompanyDoc::from_legacy_row(
+            &row.id,
+            owner,
+            &row.name,
+            &row.charter,
+            &row.state,
+            &row.created_at,
+        );
+        repository.save_company_doc(&doc).await.map_err(|error| {
+            fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("The legacy company could not be imported: {error}"),
+            )
+        })?;
+        docs.push(doc);
+    }
+    docs.sort_by(|left, right| right.created_at.total_cmp(&left.created_at));
+    docs.truncate(limit.clamp(1, 500));
+    Ok(docs)
+}
+
+/// Create a Company OS document in the primary SurrealDB repository. Bot
+/// profiles remain in Phoenix's shared bot repository; newly-created profiles
+/// are archived on batch failure as a compensating action, and the company is
+/// retained in a degraded state for operator repair.
+pub(crate) async fn create_company_doc(
+    state: &AppState,
+    owner: &str,
+    request: CreateCompanyRequest,
+) -> Result<(CompanyDoc, Value), RouteError> {
+    if request.prompt.trim().len() < 5 {
+        return Err(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "prompt must be at least 5 characters",
+        ));
+    }
+    if !valid_tier(&request.autonomy_tier) {
+        return Err(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "autonomy_tier is not recognized",
+        ));
+    }
+    let legacy_charter = request.legacy_charter;
+    let name = if request.name.trim().is_empty() {
+        default_create_name()
+    } else {
+        request.name.trim().to_string()
+    };
+    let blueprint = blueprint_for(
+        name,
+        request.prompt,
+        request.archetype.as_deref(),
+        request.description,
+        request.vision,
+        request.values,
+        request.autonomy_tier,
+        request.budget_total_usd,
+        request.budget_daily_usd,
+        request.currency,
+    );
+    let mut doc = CompanyDoc::default_company();
+    doc.company_id = new_id("co");
+    doc.owner_id = owner.to_string();
+    doc.name = blueprint.name;
+    doc.archetype = blueprint.archetype;
+    doc.description = blueprint.description;
+    doc.charter = blueprint.charter;
+    if let Some(legacy_charter) = legacy_charter {
+        doc.charter.mission = legacy_charter;
+    }
+    doc.roles = blueprint.roles;
+    doc.units = blueprint.units;
+    doc.accountabilities = blueprint.accountabilities;
+    doc.objectives = blueprint.objectives;
+    doc.cost.budget_total_usd = doc.charter.budget_total_usd;
+    doc.cost.budget_daily_usd = doc.charter.budget_daily_usd;
+    doc.loop_policy.daily_cost_ceiling_usd = doc.charter.budget_daily_usd;
+
+    let hire_report = if request.hire {
+        let mut created = Vec::new();
+        let mut reused = Vec::new();
+        let mut failed = Vec::new();
+        for planned in &blueprint.employees {
+            let outcome = hire_into(state, &mut doc, planned).await;
+            if outcome["ok"] == json!(true) {
+                if outcome["already_existed"] == json!(true) {
+                    reused.push(outcome["handle"].clone());
+                } else {
+                    created.push(outcome["handle"].clone());
+                }
+            } else {
+                failed.push(outcome);
+            }
+        }
+        if !failed.is_empty() {
+            // Company-wide creation is not a cross-repository transaction.
+            // Compensate newly-created profiles and keep an explicit degraded
+            // document so neither partial success nor rollback is hidden.
+            for handle in &created {
+                if let Some(handle) = handle.as_str() {
+                    let _ = state
+                        .bots()
+                        .scoped_to(owner)
+                        .archive_bot(
+                            handle,
+                            "Company creation hire batch compensation",
+                            "company_os",
+                        )
+                        .await;
+                }
+            }
+            doc.employments.clear();
+            doc.state = company_state::DEGRADED.to_string();
+        } else {
+            doc.state = company_state::ACTIVE.to_string();
+        }
+        json!({
+            "ok": failed.is_empty(),
+            "created": created,
+            "reused": reused,
+            "failed": failed,
+            "rolled_back": if failed.is_empty() { Vec::<String>::new() } else { created.iter().filter_map(Value::as_str).map(str::to_string).collect() },
+            "rolled_back_entirely": !failed.is_empty(),
+            "profiles_created_count": if failed.is_empty() { created.len() } else { 0 },
+        })
+    } else {
+        json!({ "skipped": true, "reason": "Workforce hiring was not requested." })
+    };
+    doc.touch();
+    let repository = state.company_os().ok_or_else(|| {
+        fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SurrealDB Company OS repository is not configured.",
+        )
+    })?;
+    repository.save_company_doc(&doc).await.map_err(|error| {
+        fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("The company could not be saved: {error}"),
+        )
+    })?;
+    Ok((doc, hire_report))
 }
 
 fn reachable(work: &Value) -> bool {
@@ -110,14 +420,24 @@ pub(crate) async fn load_company(
             "A company_id is required; no default company is assumed.",
         ));
     }
-    match state.company_os().ok_or_else(|| fail(StatusCode::SERVICE_UNAVAILABLE, "SurrealDB Company OS repository is not configured."))?.get_company_doc(owner, key).await {
+    match state
+        .company_os()
+        .ok_or_else(|| {
+            fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "SurrealDB Company OS repository is not configured.",
+            )
+        })?
+        .get_company_doc(owner, key)
+        .await
+    {
         Ok(Some(doc)) => return Ok(doc),
         Ok(None) => {}
         Err(error) => {
             return Err(fail(
                 StatusCode::SERVICE_UNAVAILABLE,
                 format!("The company store could not be read: {error}"),
-            ))
+            ));
         }
     }
     let row = match state.store.company_by_slug(key).await {
@@ -135,7 +455,7 @@ pub(crate) async fn load_company(
             return Err(fail(
                 StatusCode::SERVICE_UNAVAILABLE,
                 format!("The company store could not be read: {error}"),
-            ))
+            ));
         }
     };
     let Some(row) = row else {
@@ -155,7 +475,12 @@ pub(crate) async fn load_company(
     }
     if let Some(doc) = state
         .company_os()
-        .ok_or_else(|| fail(StatusCode::SERVICE_UNAVAILABLE, "SurrealDB Company OS repository is not configured."))?
+        .ok_or_else(|| {
+            fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "SurrealDB Company OS repository is not configured.",
+            )
+        })?
         .get_company_doc(owner, &row.id)
         .await
         .map_err(|error| {
@@ -175,31 +500,61 @@ pub(crate) async fn load_company(
         &row.state,
         &row.created_at,
     );
-    state.company_os().ok_or_else(|| fail(StatusCode::SERVICE_UNAVAILABLE, "SurrealDB Company OS repository is not configured."))?.save_company_doc(&doc).await.map_err(|error| {
-        fail(
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("The company store could not be written: {error}"),
-        )
-    })?;
+    state
+        .company_os()
+        .ok_or_else(|| {
+            fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "SurrealDB Company OS repository is not configured.",
+            )
+        })?
+        .save_company_doc(&doc)
+        .await
+        .map_err(|error| {
+            fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("The company store could not be written: {error}"),
+            )
+        })?;
     Ok(doc)
 }
 
 async fn save_doc(state: &AppState, doc: &CompanyDoc) -> Result<(), RouteError> {
-    state.company_os().ok_or_else(|| fail(StatusCode::SERVICE_UNAVAILABLE, "SurrealDB Company OS repository is not configured."))?.save_company_doc(doc).await.map_err(|error| {
-        fail(
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("The company store could not be written: {error}"),
-        )
-    })
+    state
+        .company_os()
+        .ok_or_else(|| {
+            fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "SurrealDB Company OS repository is not configured.",
+            )
+        })?
+        .save_company_doc(doc)
+        .await
+        .map_err(|error| {
+            fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("The company store could not be written: {error}"),
+            )
+        })
 }
 
 async fn append_tick(state: &AppState, owner: &str, tick: &TickRecord) -> Result<(), RouteError> {
-    state.company_os().ok_or_else(|| fail(StatusCode::SERVICE_UNAVAILABLE, "SurrealDB Company OS repository is not configured."))?.append_company_tick(owner, tick).await.map_err(|error| {
-        fail(
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("The company ledger could not be written: {error}"),
-        )
-    })
+    state
+        .company_os()
+        .ok_or_else(|| {
+            fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "SurrealDB Company OS repository is not configured.",
+            )
+        })?
+        .append_company_tick(owner, tick)
+        .await
+        .map_err(|error| {
+            fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("The company ledger could not be written: {error}"),
+            )
+        })
 }
 
 // --------------------------------------------------------------------------- #
@@ -280,7 +635,7 @@ async fn ensure_bot_profile(
     state: &AppState,
     doc: &CompanyDoc,
     planned: &Planned,
-) -> Result<(BotRow, bool), Value> {
+) -> Result<bool, Value> {
     let handle = planned.handle.trim().to_lowercase();
     if handle.is_empty() {
         return Err(hire_outcome(
@@ -291,11 +646,22 @@ async fn ensure_bot_profile(
             false,
         ));
     }
-    match state.bots().scoped_to(&doc.owner_id).get_bot_by_name(&handle).await {
-        Ok(Some(bot)) => return Ok((bot, true)),
+    match state
+        .bots()
+        .scoped_to(&doc.owner_id)
+        .get_bot_by_name(&handle)
+        .await
+    {
+        Ok(Some(_)) => return Ok(true),
         Ok(None) => {}
         Err(error) => {
-            return Err(hire_outcome(&handle, false, false, &error.to_string(), false))
+            return Err(hire_outcome(
+                &handle,
+                false,
+                false,
+                &error.to_string(),
+                false,
+            ));
         }
     }
     let display_name = if planned.display_name.is_empty() {
@@ -312,7 +678,10 @@ async fn ensure_bot_profile(
             "authority_grant": planned.authority_grant,
         }
     });
-    match state.bots().scoped_to(&doc.owner_id).create_bot(
+    match state
+        .bots()
+        .scoped_to(&doc.owner_id)
+        .create_bot(
             &handle,
             Some(&display_name),
             specialist_role(&planned.role_title, planned.bot_template.as_deref()),
@@ -329,8 +698,14 @@ async fn ensure_bot_profile(
         )
         .await
     {
-        Ok(bot) => Ok((bot, false)),
-        Err(error) => Err(hire_outcome(&handle, false, false, &error.to_string(), false)),
+        Ok(_) => Ok(false),
+        Err(error) => Err(hire_outcome(
+            &handle,
+            false,
+            false,
+            &error.to_string(),
+            false,
+        )),
     }
 }
 
@@ -351,11 +726,7 @@ fn first_backup(doc: &CompanyDoc, unit_id: Option<&str>, handle: &str) -> Option
 /// the unit's lead when the unit has none. Returns the outcome Alpha returns;
 /// the caller decides the HTTP status and always saves the document, because a
 /// refused hire still committed its unit and role.
-async fn hire_into(
-    state: &AppState,
-    doc: &mut CompanyDoc,
-    planned: &Planned,
-) -> Value {
+async fn hire_into(state: &AppState, doc: &mut CompanyDoc, planned: &Planned) -> Value {
     // Unit by name (case-insensitive), created when absent.
     let unit_id = {
         let existing = doc
@@ -376,7 +747,11 @@ async fn hire_into(
                     board_id: None,
                     role_id: None,
                 });
-                doc.units.last().expect("the unit was just pushed").unit_id.clone()
+                doc.units
+                    .last()
+                    .expect("the unit was just pushed")
+                    .unit_id
+                    .clone()
             }
         }
     };
@@ -399,7 +774,11 @@ async fn hire_into(
                     max_concurrent_assignments: planned.max_concurrent_assignments,
                     bot_template: planned.bot_template.clone(),
                 });
-                doc.roles.last().expect("the role was just pushed").role_id.clone()
+                doc.roles
+                    .last()
+                    .expect("the role was just pushed")
+                    .role_id
+                    .clone()
             }
         }
     };
@@ -407,7 +786,7 @@ async fn hire_into(
     let handle = planned.handle.trim().to_lowercase();
     match ensure_bot_profile(state, doc, planned).await {
         Err(outcome) => return outcome,
-        Ok((bot, already_existed)) => {
+        Ok(already_existed) => {
             if doc.employment(&handle).is_none() {
                 let backup = first_backup(doc, Some(&unit_id), &handle);
                 doc.employments.push(Employment {
@@ -451,7 +830,12 @@ async fn workforce_drift(state: &AppState, doc: &CompanyDoc) -> Result<Value, Ro
     let mut missing_profiles: Vec<String> = Vec::new();
     let mut status_counts = Map::new();
     for employment in &doc.employments {
-        match state.bots().scoped_to(&doc.owner_id).get_bot_by_name(&employment.agent_handle).await {
+        match state
+            .bots()
+            .scoped_to(&doc.owner_id)
+            .get_bot_by_name(&employment.agent_handle)
+            .await
+        {
             Ok(Some(bot)) => {
                 let entry = status_counts
                     .entry(bot.state.clone())
@@ -465,7 +849,7 @@ async fn workforce_drift(state: &AppState, doc: &CompanyDoc) -> Result<Value, Ro
                 return Err(fail(
                     StatusCode::SERVICE_UNAVAILABLE,
                     format!("The bot registry could not be read: {error}"),
-                ))
+                ));
             }
         }
     }
@@ -474,12 +858,17 @@ async fn workforce_drift(state: &AppState, doc: &CompanyDoc) -> Result<Value, Ro
         .iter()
         .map(|employment| employment.agent_handle.trim().to_lowercase())
         .collect();
-    let bots = state.bots().scoped_to(&doc.owner_id).list_bots(None, None, 500).await.map_err(|error| {
-        fail(
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("The bot registry could not be read: {error}"),
-        )
-    })?;
+    let bots = state
+        .bots()
+        .scoped_to(&doc.owner_id)
+        .list_bots(None, None, 500)
+        .await
+        .map_err(|error| {
+            fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("The bot registry could not be read: {error}"),
+            )
+        })?;
     let mut unassigned: Vec<String> = bots
         .iter()
         .map(|bot| bot.name.clone())
@@ -497,6 +886,65 @@ async fn workforce_drift(state: &AppState, doc: &CompanyDoc) -> Result<Value, Ro
         "bot_status_counts": Value::Object(status_counts),
         "measured": true,
     }))
+}
+
+pub(crate) async fn list_company_employees(
+    state: &AppState,
+    owner: &str,
+    key: &str,
+) -> Result<Value, RouteError> {
+    let doc = load_company(state, owner, key).await?;
+    let roster = workforce_drift(state, &doc).await?;
+    let employments: Vec<Value> = doc
+        .employments
+        .iter()
+        .map(|employment| serde_json::to_value(employment).expect("employment serializes"))
+        .collect();
+    Ok(json!({
+        "employments": employments,
+        "count": doc.employments.len(),
+        "active_count": doc.active_employments().len(),
+        "roster": roster,
+    }))
+}
+
+async fn employee_detail(
+    State(state): State<AppState>,
+    Path((slug, handle)): Path<(String, String)>,
+    principal: Principal,
+) -> Response {
+    let owner = owner_of(&principal);
+    let doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    let Some(employment) = doc.employment(&handle) else {
+        return respond(fail(
+            StatusCode::NOT_FOUND,
+            format!("'{handle}' is not an employee of this company."),
+        ));
+    };
+    let profile = match state
+        .bots()
+        .scoped_to(&doc.owner_id)
+        .get_bot_by_name(&employment.agent_handle)
+        .await
+    {
+        Ok(bot) => bot.as_ref().map(bot_profile),
+        Err(error) => {
+            return respond(fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("The bot registry could not be read: {error}"),
+            ));
+        }
+    };
+    Json(json!({
+        "employment": employment,
+        "role": doc.role(employment.role_id.as_deref()),
+        "unit": doc.unit(employment.unit_id.as_deref()),
+        "agent_profile": profile,
+    }))
+    .into_response()
 }
 
 // --------------------------------------------------------------------------- #
@@ -535,16 +983,22 @@ fn normalize_column(raw: &str) -> Option<TaskState> {
 /// Ensure the company has a board goal to own its cards. A task row always
 /// belongs to a goal, so the company's board starts with exactly one.
 async fn ensure_board_goal(state: &AppState, doc: &mut CompanyDoc) -> Result<String, RouteError> {
+    let tasks = state.tasks().ok_or_else(|| {
+        fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The configured work-board database is unavailable.".to_string(),
+        )
+    })?;
     if let Some(raw) = doc.board_goal_id.clone() {
         if let Ok(goal_id) = GoalId::from_str(&raw) {
-            match state.tasks().scoped_to(&doc.owner_id).get_goal(goal_id).await {
+            match tasks.scoped_to(&doc.owner_id).get_goal(goal_id).await {
                 Ok(Some(_)) => return Ok(raw),
                 Ok(None) => {}
                 Err(error) => {
                     return Err(fail(
                         StatusCode::SERVICE_UNAVAILABLE,
                         format!("The work board could not be read: {error}"),
-                    ))
+                    ));
                 }
             }
         }
@@ -553,7 +1007,10 @@ async fn ensure_board_goal(state: &AppState, doc: &mut CompanyDoc) -> Result<Str
     let goal = GoalRow {
         id: goal_id.clone(),
         title: format!("Company board: {}", doc.name),
-        description: Some(format!("Kanban cards owned by company '{}'.", doc.company_id)),
+        description: Some(format!(
+            "Kanban cards owned by company '{}'.",
+            doc.company_id
+        )),
         state: "active".to_string(),
         plan: None,
         created_at: chrono::Utc::now().to_rfc3339(),
@@ -562,12 +1019,16 @@ async fn ensure_board_goal(state: &AppState, doc: &mut CompanyDoc) -> Result<Str
         budget: None,
         result: None,
     };
-    state.tasks().scoped_to(&doc.owner_id).insert_goal(&goal).await.map_err(|error| {
-        fail(
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("The work board could not be written: {error}"),
-        )
-    })?;
+    tasks
+        .scoped_to(&doc.owner_id)
+        .insert_goal(&goal)
+        .await
+        .map_err(|error| {
+            fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("The work board could not be written: {error}"),
+            )
+        })?;
     doc.board_goal_id = Some(goal_id.clone());
     save_doc(state, doc).await?;
     Ok(goal_id)
@@ -582,6 +1043,12 @@ async fn ensure_board_goal(state: &AppState, doc: &mut CompanyDoc) -> Result<Str
 /// A failed read reports `reachable: false` so a broken board never renders as
 /// an empty one.
 async fn measure_work(state: &AppState, doc: &mut CompanyDoc) -> Value {
+    let Some(tasks) = state.tasks() else {
+        return json!({
+            "reachable": false,
+            "error": "The configured work-board database is unavailable.",
+        });
+    };
     let mut stale: HashSet<String> = HashSet::new();
     for link in doc.work_items.iter_mut() {
         let task_id = match TaskId::from_str(&link.task_id) {
@@ -591,12 +1058,12 @@ async fn measure_work(state: &AppState, doc: &mut CompanyDoc) -> Value {
                 continue;
             }
         };
-        match state.tasks().scoped_to(&doc.owner_id).get_task(task_id).await {
+        match tasks.scoped_to(&doc.owner_id).get_task(task_id).await {
             Err(error) => {
                 return json!({
                     "reachable": false,
                     "error": format!("The work board could not be read: {error}"),
-                })
+                });
             }
             Ok(None) => {
                 stale.insert(link.task_id.clone());
@@ -614,7 +1081,9 @@ async fn measure_work(state: &AppState, doc: &mut CompanyDoc) -> Value {
         .iter()
         .filter(|link| !stale.contains(&link.task_id))
         .collect();
-    let count = |predicate: fn(&WorkItemLink) -> bool| measured.iter().filter(|link| predicate(link)).count() as i64;
+    let count = |predicate: fn(&WorkItemLink) -> bool| {
+        measured.iter().filter(|link| predicate(link)).count() as i64
+    };
     let open = count(|link| OPEN_COLUMNS.contains(&link.column.as_str()));
     let ready = count(|link| READY_COLUMNS.contains(&link.column.as_str()));
     let blocked = count(|link| link.column == "blocked");
@@ -767,16 +1236,23 @@ fn run_rituals(doc: &CompanyDoc) -> Value {
         ("board", policy.board_cadence.as_str()),
     ];
     let tables: [&[(&str, f64)]; 4] = [
-        &[("hourly", 1.0 / 24.0), ("daily", 1.0), ("weekly", 7.0), ("manual", 0.0)],
-        &[("weekly", 7.0), ("biweekly", 14.0), ("monthly", 30.0), ("manual", 0.0)],
+        &[
+            ("hourly", 1.0 / 24.0),
+            ("daily", 1.0),
+            ("weekly", 7.0),
+            ("manual", 0.0),
+        ],
+        &[
+            ("weekly", 7.0),
+            ("biweekly", 14.0),
+            ("monthly", 30.0),
+            ("manual", 0.0),
+        ],
         &[("monthly", 30.0), ("quarterly", 91.0), ("manual", 0.0)],
         &[("quarterly", 91.0), ("manual", 0.0)],
     ];
-    let mut stamps: Map<String, Value> = doc
-        .last_ritual_at
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
+    let mut stamps: Map<String, Value> =
+        doc.last_ritual_at.as_object().cloned().unwrap_or_default();
     let mut due: Vec<String> = Vec::new();
     let mut ran: Vec<String> = Vec::new();
     for (index, (name, mode)) in configured.iter().enumerate() {
@@ -863,13 +1339,13 @@ async fn pre_tick_gate(state: &AppState, doc: &CompanyDoc) -> Option<(String, St
             return Some((
                 "paused".to_string(),
                 format!("The company is {}.", doc.state),
-            ))
+            ));
         }
         company_state::DRAFT => {
             return Some((
                 "paused".to_string(),
                 "The company is still a draft; finish setup or set it active.".to_string(),
-            ))
+            ));
         }
         _ => {}
     }
@@ -878,7 +1354,7 @@ async fn pre_tick_gate(state: &AppState, doc: &CompanyDoc) -> Option<(String, St
             return Some((
                 "paused".to_string(),
                 "The global kill switch is engaged.".to_string(),
-            ))
+            ));
         }
         Ok(false) => {}
         // The kill-switch state is unreadable, so the tick is refused: an
@@ -886,8 +1362,10 @@ async fn pre_tick_gate(state: &AppState, doc: &CompanyDoc) -> Option<(String, St
         Err(error) => {
             return Some((
                 "paused".to_string(),
-                format!("The emergency-stop state could not be read, so the tick is refused: {error}"),
-            ))
+                format!(
+                    "The emergency-stop state could not be read, so the tick is refused: {error}"
+                ),
+            ));
         }
     }
     let ceiling = doc
@@ -987,7 +1465,10 @@ fn action_tier(kind: &str) -> Option<&'static str> {
 /// Whether the company's configured tier permits an action.
 fn autonomy_refusal(doc: &CompanyDoc, required: &str) -> Option<String> {
     let current = doc.charter.autonomy_tier.as_str();
-    match (phoenix_storage::company_os::tier_rank(current), phoenix_storage::company_os::tier_rank(required)) {
+    match (
+        phoenix_storage::company_os::tier_rank(current),
+        phoenix_storage::company_os::tier_rank(required),
+    ) {
         (Some(current_rank), Some(required_rank)) if current_rank >= required_rank => None,
         (Some(_), Some(_)) => Some(format!(
             "This action needs autonomy {required} but the company is set to {current}."
@@ -1052,7 +1533,10 @@ fn plan_tick(doc: &CompanyDoc, work: &Value, workforce: &Value) -> Vec<PlannedAc
         .work_items
         .iter()
         .filter(|link| {
-            matches!(link.column.as_str(), "running" | "waiting_dependency" | "retrying")
+            matches!(
+                link.column.as_str(),
+                "running" | "waiting_dependency" | "retrying"
+            )
         })
         .collect();
     let in_review = select("verifying");
@@ -1155,8 +1639,10 @@ fn plan_tick(doc: &CompanyDoc, work: &Value, workforce: &Value) -> Vec<PlannedAc
 /// so refusals route to `deferred` instead. Failures are returned, never
 /// raised, so one bad action cannot abort a tick that has other work to do.
 async fn execute_action(state: &AppState, doc: &mut CompanyDoc, action: &PlannedAction) -> Value {
-    let failed = |error: String| json!({"ok": false, "skipped": false, "reason": "", "error": error});
-    let skipped = |reason: String| json!({"ok": true, "skipped": true, "reason": reason, "error": ""});
+    let failed =
+        |error: String| json!({"ok": false, "skipped": false, "reason": "", "error": error});
+    let skipped =
+        |reason: String| json!({"ok": true, "skipped": true, "reason": reason, "error": ""});
     let ok = || json!({"ok": true, "skipped": false, "reason": "", "error": ""});
 
     let Some(required) = action_tier(action.kind) else {
@@ -1178,13 +1664,18 @@ async fn execute_action(state: &AppState, doc: &mut CompanyDoc, action: &Planned
                 .iter()
                 .position(|link| link.task_id == work_item_id)
             else {
-                return failed(format!("Card '{work_item_id}' is not on this company's board."));
+                return failed(format!(
+                    "Card '{work_item_id}' is not on this company's board."
+                ));
             };
             let task_id = match TaskId::from_str(&doc.work_items[index].task_id) {
                 Ok(task_id) => task_id,
                 Err(_) => return failed(format!("Card '{work_item_id}' has an unreadable id.")),
             };
-            let task = match state.tasks().scoped_to(&doc.owner_id).get_task(task_id).await {
+            let Some(tasks) = state.tasks() else {
+                return failed("The configured work-board database is unavailable.".to_string());
+            };
+            let task = match tasks.scoped_to(&doc.owner_id).get_task(task_id).await {
                 Err(error) => return failed(error.to_string()),
                 Ok(None) => return failed(format!("Card '{work_item_id}' is not on the board.")),
                 Ok(Some(task)) => task,
@@ -1195,10 +1686,17 @@ async fn execute_action(state: &AppState, doc: &mut CompanyDoc, action: &Planned
             if task.state != TaskState::Ready.as_str() {
                 match TaskState::parse(&task.state) {
                     None => {
-                        return failed(format!("The board reports an invalid state '{}'.", task.state))
+                        return failed(format!(
+                            "The board reports an invalid state '{}'.",
+                            task.state
+                        ));
                     }
                     Some(current) if current.can_transition_to(TaskState::Ready) => {
-                        if let Err(error) = state.tasks().scoped_to(&doc.owner_id).update_task_state(task_id, TaskState::Ready).await {
+                        if let Err(error) = tasks
+                            .scoped_to(&doc.owner_id)
+                            .update_task_state(task_id, TaskState::Ready)
+                            .await
+                        {
                             return failed(error.to_string());
                         }
                     }
@@ -1206,7 +1704,7 @@ async fn execute_action(state: &AppState, doc: &mut CompanyDoc, action: &Planned
                         return failed(format!(
                             "The board refuses the transition {} -> ready.",
                             current.as_str()
-                        ))
+                        ));
                     }
                 }
             }
@@ -1223,13 +1721,18 @@ async fn execute_action(state: &AppState, doc: &mut CompanyDoc, action: &Planned
                 .iter()
                 .position(|link| link.task_id == work_item_id)
             else {
-                return failed(format!("Card '{work_item_id}' is not on this company's board."));
+                return failed(format!(
+                    "Card '{work_item_id}' is not on this company's board."
+                ));
             };
             let task_id = match TaskId::from_str(&doc.work_items[index].task_id) {
                 Ok(task_id) => task_id,
                 Err(_) => return failed(format!("Card '{work_item_id}' has an unreadable id.")),
             };
-            let task = match state.tasks().scoped_to(&doc.owner_id).get_task(task_id).await {
+            let Some(tasks) = state.tasks() else {
+                return failed("The configured work-board database is unavailable.".to_string());
+            };
+            let task = match tasks.scoped_to(&doc.owner_id).get_task(task_id).await {
                 Err(error) => return failed(error.to_string()),
                 Ok(None) => return failed(format!("Card '{work_item_id}' is not on the board.")),
                 Ok(Some(task)) => task,
@@ -1237,11 +1740,16 @@ async fn execute_action(state: &AppState, doc: &mut CompanyDoc, action: &Planned
             if task.state != TaskState::Blocked.as_str() {
                 match TaskState::parse(&task.state) {
                     None => {
-                        return failed(format!("The board reports an invalid state '{}'.", task.state))
+                        return failed(format!(
+                            "The board reports an invalid state '{}'.",
+                            task.state
+                        ));
                     }
                     Some(current) if current.can_transition_to(TaskState::Blocked) => {
-                        if let Err(error) =
-                            state.tasks().scoped_to(&doc.owner_id).update_task_state(task_id, TaskState::Blocked).await
+                        if let Err(error) = tasks
+                            .scoped_to(&doc.owner_id)
+                            .update_task_state(task_id, TaskState::Blocked)
+                            .await
                         {
                             return failed(error.to_string());
                         }
@@ -1250,7 +1758,7 @@ async fn execute_action(state: &AppState, doc: &mut CompanyDoc, action: &Planned
                         return failed(format!(
                             "The board refuses the transition {} -> blocked.",
                             current.as_str()
-                        ))
+                        ));
                     }
                 }
             }
@@ -1266,7 +1774,10 @@ async fn execute_action(state: &AppState, doc: &mut CompanyDoc, action: &Planned
                     && approval.status == "pending"
                     && approval.payload["work_item_ids"]
                         .as_array()
-                        .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(work_item_id.as_str())))
+                        .is_some_and(|ids| {
+                            ids.iter()
+                                .any(|id| id.as_str() == Some(work_item_id.as_str()))
+                        })
             });
             if already {
                 return skipped("Already escalated.".to_string());
@@ -1352,7 +1863,11 @@ fn record_tick_result(doc: &mut CompanyDoc, verified_outcomes: i64) {
 /// measurable board state feeds this: an objective whose key results have never
 /// been measured is left `active` rather than declared at risk on no evidence.
 fn refresh_objectives(doc: &mut CompanyDoc) {
-    let blocked = doc.work_items.iter().filter(|item| item.column == "blocked").count();
+    let blocked = doc
+        .work_items
+        .iter()
+        .filter(|item| item.column == "blocked")
+        .count();
     for objective in doc.objectives.iter_mut() {
         if objective.status != "active" {
             continue;
@@ -1649,6 +2164,1217 @@ fn default_loop_limit() -> usize {
 struct ApprovalsQuery {
     #[serde(default)]
     status: Option<String>,
+}
+
+async fn list_work(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    principal: Principal,
+) -> Response {
+    let owner = memory_owner_for_principal(&principal);
+    let mut doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    let work = measure_work(&state, &mut doc).await;
+    if reachable(&work) {
+        doc.touch();
+        if let Err(error) = save_doc(&state, &doc).await {
+            return respond(error);
+        }
+    }
+    Json(json!({ "work": work, "items": doc.work_items })).into_response()
+}
+
+async fn attach_project(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    principal: Principal,
+    Json(body): Json<AttachProjectRequest>,
+) -> Response {
+    let owner = memory_owner_for_principal(&principal);
+    let mut doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    let project_id = body.project_id.trim();
+    if project_id.is_empty() || project_id.len() > 128 {
+        return respond(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "project_id must contain between 1 and 128 characters.",
+        ));
+    }
+    if body.objective_ids.iter().any(|id| {
+        !doc.objectives
+            .iter()
+            .any(|objective| objective.objective_id == *id)
+    }) {
+        return respond(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "every linked objective must belong to this company.",
+        ));
+    }
+    let Some(projects) = state.project_repository.as_ref() else {
+        return respond(fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The configured project repository is unavailable.",
+        ));
+    };
+    let projects = projects.scoped_to(&owner);
+    let project = match projects.get_project(project_id).await {
+        Ok(Some(project)) => project,
+        Ok(None) => return respond(fail(StatusCode::NOT_FOUND, "no such project")),
+        Err(error) => {
+            return respond(fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("The project store could not be read: {error}"),
+            ));
+        }
+    };
+    let link = doc
+        .projects
+        .iter_mut()
+        .find(|link| link.project_id == project.id);
+    if let Some(link) = link {
+        if !body.title.trim().is_empty() {
+            link.title = body.title.trim().to_string();
+        } else {
+            link.title = project.name.clone();
+        }
+        link.status = project_status(&project.state).to_string();
+        link.status_basis = basis::MEASURED.to_string();
+        link.last_synced_at = Some(now_ts());
+        for objective_id in body.objective_ids {
+            if !link.objective_ids.contains(&objective_id) {
+                link.objective_ids.push(objective_id);
+            }
+        }
+    } else {
+        doc.projects.push(ProjectLink {
+            project_id: project.id,
+            title: if body.title.trim().is_empty() {
+                project.name
+            } else {
+                body.title.trim().to_string()
+            },
+            lead_agent_handle: None,
+            objective_ids: body.objective_ids,
+            status: project_status(&project.state).to_string(),
+            status_basis: basis::MEASURED.to_string(),
+            last_synced_at: Some(now_ts()),
+        });
+    }
+    doc.touch();
+    if let Err(error) = save_doc(&state, &doc).await {
+        return respond(error);
+    }
+    (StatusCode::CREATED, Json(json!({ "company": doc }))).into_response()
+}
+
+async fn index_projects(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    principal: Principal,
+    Json(body): Json<IndexProjectsRequest>,
+) -> Response {
+    let owner = memory_owner_for_principal(&principal);
+    let mut doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    let Some(rows) = body.rows else {
+        return Json(json!({
+            "reachable": false,
+            "error": "The project store was not readable by the caller.",
+            "company": doc,
+        }))
+        .into_response();
+    };
+    let Some(projects) = state.project_repository.as_ref() else {
+        return Json(json!({
+            "reachable": false,
+            "error": "The project store was not readable by the caller.",
+            "company": doc,
+        }))
+        .into_response();
+    };
+    let projects = projects.scoped_to(&owner);
+    let mut added = 0;
+    for row in rows {
+        let project_id = row
+            .get("project_id")
+            .or_else(|| row.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        if project_id.is_empty() {
+            continue;
+        }
+        let project = match projects.get_project(project_id).await {
+            Ok(Some(project)) => project,
+            Ok(None) => continue,
+            Err(error) => {
+                return respond(fail(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("The project store could not be read: {error}"),
+                ));
+            }
+        };
+        let link = match doc
+            .projects
+            .iter_mut()
+            .find(|link| link.project_id == project.id)
+        {
+            Some(link) => link,
+            None => {
+                added += 1;
+                doc.projects.push(ProjectLink {
+                    project_id: project.id.clone(),
+                    title: String::new(),
+                    lead_agent_handle: None,
+                    objective_ids: Vec::new(),
+                    status: "unknown".to_string(),
+                    status_basis: basis::UNMEASURED.to_string(),
+                    last_synced_at: None,
+                });
+                doc.projects
+                    .last_mut()
+                    .expect("project link was just added")
+            }
+        };
+        link.title = project.name;
+        link.status = project_status(&project.state).to_string();
+        link.status_basis = basis::MEASURED.to_string();
+        link.last_synced_at = Some(now_ts());
+    }
+    doc.touch();
+    if let Err(error) = save_doc(&state, &doc).await {
+        return respond(error);
+    }
+    Json(json!({
+        "reachable": true,
+        "project_count": doc.projects.len(),
+        "added": added,
+        "measured": true,
+        "company": doc,
+    }))
+    .into_response()
+}
+
+fn project_status(state: &str) -> &'static str {
+    match state.trim().to_ascii_lowercase().as_str() {
+        "active" => "active",
+        "blocked" => "blocked",
+        "done" => "done",
+        "paused" => "paused",
+        "archived" | "stopped" => "paused",
+        _ => "unknown",
+    }
+}
+
+async fn create_work_item(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    principal: Principal,
+    Json(body): Json<CreateWorkItemRequest>,
+) -> Response {
+    let owner = memory_owner_for_principal(&principal);
+    let mut doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    let title = body.title.trim();
+    if title.is_empty() || title.len() > 500 {
+        return respond(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "title must contain between 1 and 500 characters.",
+        ));
+    }
+    if body.objective_id.as_deref().is_some_and(|id| {
+        !doc.objectives
+            .iter()
+            .any(|objective| objective.objective_id == id)
+    }) {
+        return respond(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "objective_id does not belong to this company.",
+        ));
+    }
+    let assignee = body
+        .assignee_agent_handle
+        .as_deref()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty());
+    if assignee.as_deref().is_some_and(|handle| {
+        !doc.employment(handle)
+            .is_some_and(phoenix_storage::company_os::Employment::is_active)
+    }) {
+        return respond(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "assignee_agent_handle must name an active company employee.",
+        ));
+    }
+    let priority_name = body
+        .priority
+        .as_deref()
+        .unwrap_or("medium")
+        .trim()
+        .to_ascii_lowercase();
+    let priority = match priority_name.as_str() {
+        "low" => 1,
+        "medium" => 5,
+        "high" => 8,
+        "urgent" | "critical" => 10,
+        _ => {
+            return respond(fail(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "priority must be low, medium, high, or urgent.",
+            ));
+        }
+    };
+    if body.definition_of_done.len() > 32
+        || body
+            .definition_of_done
+            .iter()
+            .any(|item| item.trim().is_empty() || item.len() > 1000)
+    {
+        return respond(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "definition_of_done must contain at most 32 non-empty entries of at most 1000 characters.",
+        ));
+    }
+    let goal_id = match ensure_board_goal(&state, &mut doc).await {
+        Ok(id) => id,
+        Err(error) => return respond(error),
+    };
+    let Some(tasks) = state.tasks() else {
+        return respond(fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The SurrealDB work-board repository is unavailable.",
+        ));
+    };
+    let task_id = TaskId::new();
+    let task = TaskRow {
+        id: task_id.to_string(),
+        goal_id,
+        parent_id: None,
+        title: title.to_string(),
+        description: (!body.description.trim().is_empty())
+            .then(|| body.description.trim().to_string()),
+        role: None,
+        state: TaskState::Pending.as_str().to_string(),
+        priority,
+        acceptance: (!body.definition_of_done.is_empty())
+            .then(|| body.definition_of_done.join("\n")),
+        result: None,
+        error: None,
+        attempts: 0,
+        max_attempts: 3,
+        model: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+        updated_at: None,
+        started_at: None,
+        ended_at: None,
+        tokens_in: 0,
+        tokens_out: 0,
+        cost_micros: 0,
+        owner_agent: assignee.clone(),
+    };
+    if let Err(error) = tasks.scoped_to(&owner).insert_task(&task).await {
+        return respond(fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("The work item could not be created: {error}"),
+        ));
+    }
+    doc.work_items.push(WorkItemLink {
+        task_id: task.id.clone(),
+        board_id: board_id(&doc),
+        title: task.title.clone(),
+        assignee_agent_handle: assignee,
+        column: TaskState::Pending.as_str().to_string(),
+        priority: priority_name,
+        objective_id: body.objective_id,
+        definition_of_done: body.definition_of_done,
+        cost_usd: None,
+        cost_basis: basis::UNMEASURED.to_string(),
+        evidence_run_ids: Vec::new(),
+    });
+    doc.touch();
+    if let Err(error) = save_doc(&state, &doc).await {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": error.1, "task_id": task.id, "created": true, "linked": false })),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "company": company_json(&doc),
+            "result": {
+                "ok": true,
+                "task": {
+                    "id": task.id,
+                    "goal_id": task.goal_id,
+                    "title": task.title,
+                    "description": task.description,
+                    "state": task.state,
+                    "priority": task.priority,
+                    "acceptance": task.acceptance,
+                    "owner_agent": task.owner_agent,
+                    "created_at": task.created_at,
+                },
+            },
+        })),
+    )
+        .into_response()
+}
+
+async fn move_work_item(
+    State(state): State<AppState>,
+    Path((slug, raw_task_id)): Path<(String, String)>,
+    principal: Principal,
+    Json(body): Json<MoveWorkItemRequest>,
+) -> Response {
+    let owner = memory_owner_for_principal(&principal);
+    let mut doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    let Some(index) = doc
+        .work_items
+        .iter()
+        .position(|item| item.task_id == raw_task_id)
+    else {
+        return respond(fail(StatusCode::NOT_FOUND, "Unknown company work item."));
+    };
+    let Some(target) = normalize_column(&body.column) else {
+        return respond(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Unknown task column.",
+        ));
+    };
+    let Ok(task_id) = TaskId::from_str(&raw_task_id) else {
+        return respond(fail(
+            StatusCode::NOT_FOUND,
+            "The linked task id is invalid.",
+        ));
+    };
+    let Some(tasks) = state.tasks() else {
+        return respond(fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The SurrealDB work-board repository is unavailable.",
+        ));
+    };
+    let scoped = tasks.scoped_to(&owner);
+    let task = match scoped.get_task(task_id).await {
+        Ok(Some(task)) => task,
+        Ok(None) => {
+            return respond(fail(
+                StatusCode::NOT_FOUND,
+                "The linked task no longer exists.",
+            ));
+        }
+        Err(error) => {
+            return respond(fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("The work item could not be read: {error}"),
+            ));
+        }
+    };
+    let Some(current) = TaskState::parse(&task.state) else {
+        return respond(fail(
+            StatusCode::CONFLICT,
+            "The task has an unrecognized state.",
+        ));
+    };
+    if current != target {
+        if !current.can_transition_to(target) {
+            return respond(fail(
+                StatusCode::CONFLICT,
+                format!(
+                    "The task cannot transition from {} to {}.",
+                    current.as_str(),
+                    target.as_str()
+                ),
+            ));
+        }
+        if let Err(error) = scoped.update_task_state(task_id, target).await {
+            return respond(fail(
+                StatusCode::CONFLICT,
+                format!("The task transition was refused: {error}"),
+            ));
+        }
+    }
+    doc.work_items[index].column = target.as_str().to_string();
+    doc.touch();
+    if let Err(error) = save_doc(&state, &doc).await {
+        return respond(error);
+    }
+    Json(json!({ "ok": true, "task_id": raw_task_id, "column": target.as_str(), "company": company_json(&doc) })).into_response()
+}
+
+async fn loop_history(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    principal: Principal,
+    Query(query): Query<LoopQuery>,
+) -> Response {
+    let owner = memory_owner_for_principal(&principal);
+    let doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    let Some(repository) = state.company_os() else {
+        return respond(fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SurrealDB Company OS repository is unavailable.",
+        ));
+    };
+    match repository
+        .list_company_ticks(&owner, &doc.company_id, query.limit.clamp(1, 200))
+        .await
+    {
+        Ok(ticks) => Json(json!({ "ticks": ticks, "count": ticks.len() })).into_response(),
+        Err(error) => respond(fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("The loop history could not be read: {error}"),
+        )),
+    }
+}
+
+async fn run_tick(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    principal: Principal,
+) -> Response {
+    let owner = memory_owner_for_principal(&principal);
+    let mut doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    let started = now_ts();
+    let mut tick = TickRecord {
+        company_id: doc.company_id.clone(),
+        started_at: started,
+        ..TickRecord::default()
+    };
+
+    if let Some((outcome, reason)) = pre_tick_gate(&state, &doc).await {
+        tick.outcome = outcome;
+        tick.reason = reason;
+        finish_tick(&mut tick, started);
+        if let Err(error) = append_tick(&state, &owner, &tick).await {
+            return respond(error);
+        }
+        return Json(json!({ "tick": tick, "company": company_json(&doc) })).into_response();
+    }
+
+    let work = measure_work(&state, &mut doc).await;
+    let workforce = match workforce_drift(&state, &doc).await {
+        Ok(workforce) => workforce,
+        Err(error) => {
+            tick.outcome = "error".to_string();
+            tick.reason = error.1;
+            finish_tick(&mut tick, started);
+            if let Err(storage_error) = append_tick(&state, &owner, &tick).await {
+                return respond(storage_error);
+            }
+            return Json(json!({ "tick": tick, "company": company_json(&doc) })).into_response();
+        }
+    };
+    tick.observed = json!({
+        "open_work_items": work["open_items"].as_i64().unwrap_or(0),
+        "ready_items": work["ready_items"].as_i64().unwrap_or(0),
+        "blocked_items": work["blocked_items"].as_i64().unwrap_or(0),
+        "in_review_items": work["in_review_items"].as_i64().unwrap_or(0),
+        "done_items": work["done_items"].as_i64().unwrap_or(0),
+        "headcount": workforce["employment_count"].as_i64().unwrap_or(0),
+    });
+    if !reachable(&work) {
+        tick.outcome = "error".to_string();
+        tick.reason = format!(
+            "The work board could not be read: {}",
+            work["error"].as_str().unwrap_or("unknown error")
+        );
+        finish_tick(&mut tick, started);
+        if let Err(error) = append_tick(&state, &owner, &tick).await {
+            return respond(error);
+        }
+        return Json(json!({ "tick": tick, "company": company_json(&doc) })).into_response();
+    }
+
+    let actions = plan_tick(&doc, &work, &workforce);
+    let action_limit = doc.loop_policy.max_actions_per_tick.max(1) as usize;
+    for action in actions.iter().skip(action_limit) {
+        tick.deferred.push(action.deferred_entry());
+    }
+    let runnable = actions.into_iter().take(action_limit).collect::<Vec<_>>();
+    let mut failures = 0usize;
+    let mut verified = 0i64;
+    for action in runnable {
+        let outcome = execute_action(&state, &mut doc, &action).await;
+        if outcome["ok"] == json!(true) {
+            if outcome["skipped"] == json!(true) {
+                tick.deferred.push(json!({
+                    "kind": action.kind,
+                    "reason": outcome["reason"].as_str().unwrap_or_default(),
+                    "work_item_id": action.work_item_id,
+                }));
+                continue;
+            }
+            verified += 1;
+            tick.dispatched.push(action.dispatched_entry());
+            record_outcome(&mut doc, "ok");
+        } else {
+            failures += 1;
+            let error = outcome["error"]
+                .as_str()
+                .or_else(|| outcome["reason"].as_str())
+                .unwrap_or("action failed");
+            tick.failures
+                .push(json!({ "kind": action.kind, "error": error }));
+            record_outcome(&mut doc, "failed");
+        }
+    }
+    record_tick_result(&mut doc, verified);
+    tick.outcome = if failures > 0 && verified > 0 {
+        "partial"
+    } else if failures > 0 {
+        "error"
+    } else if verified > 0 {
+        "dispatched"
+    } else if !tick.deferred.is_empty() {
+        "deferred"
+    } else {
+        "idle"
+    }
+    .to_string();
+    tick.reason = if failures > 0 && verified > 0 {
+        format!("{verified} action(s) completed, {failures} failed.")
+    } else if failures > 0 {
+        format!("All {failures} attempted action(s) failed.")
+    } else if verified > 0 {
+        format!("Dispatched {verified} action(s).")
+    } else if !tick.deferred.is_empty() {
+        format!("{} action(s) deferred by policy.", tick.deferred.len())
+    } else {
+        "No actionable work. The company is idle and spent nothing.".to_string()
+    };
+    refresh_objectives(&mut doc);
+    if tick.dispatched.is_empty() {
+        tick.cost_usd = Some(0.0);
+        tick.cost_basis = basis::MEASURED.to_string();
+    } else {
+        tick.cost_usd = None;
+        tick.cost_basis = basis::UNMEASURED.to_string();
+    }
+    doc.touch();
+    finish_tick(&mut tick, started);
+    if let Err(error) = append_tick(&state, &owner, &tick).await {
+        return respond(error);
+    }
+    if let Err(error) = save_doc(&state, &doc).await {
+        return respond(error);
+    }
+    Json(json!({ "tick": tick, "company": company_json(&doc) })).into_response()
+}
+
+async fn set_loop_policy(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    principal: Principal,
+    Json(body): Json<LoopPolicyRequest>,
+) -> Response {
+    let owner = memory_owner_for_principal(&principal);
+    let mut doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    if body
+        .interval_seconds
+        .is_some_and(|v| !(10..=86_400).contains(&v))
+        || body
+            .max_actions_per_tick
+            .is_some_and(|v| !(1..=100).contains(&v))
+        || body
+            .no_progress_tolerance
+            .is_some_and(|v| !(1..=100).contains(&v))
+        || body
+            .failure_storm_window
+            .is_some_and(|v| !(1..=1000).contains(&v))
+        || body
+            .failure_storm_threshold
+            .is_some_and(|v| !v.is_finite() || !(0.0..=1.0).contains(&v))
+        || body
+            .daily_cost_ceiling_usd
+            .is_some_and(|v| !v.is_finite() || v < 0.0)
+    {
+        return respond(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Loop policy values are outside supported bounds.",
+        ));
+    }
+    let p = &mut doc.loop_policy;
+    if let Some(v) = body.enabled {
+        p.enabled = v;
+    }
+    if let Some(v) = body.interval_seconds {
+        p.interval_seconds = v;
+    }
+    if let Some(v) = body.max_actions_per_tick {
+        p.max_actions_per_tick = v;
+    }
+    if let Some(v) = body.daily_cost_ceiling_usd {
+        p.daily_cost_ceiling_usd = Some(v);
+    }
+    if let Some(v) = body.no_progress_tolerance {
+        p.no_progress_tolerance = v;
+    }
+    if let Some(v) = body.failure_storm_threshold {
+        p.failure_storm_threshold = v;
+    }
+    if let Some(v) = body.failure_storm_window {
+        p.failure_storm_window = v;
+    }
+    if let Some(v) = body.standup_cadence {
+        p.standup_cadence = v;
+    }
+    if let Some(v) = body.review_cadence {
+        p.review_cadence = v;
+    }
+    if let Some(v) = body.okr_cadence {
+        p.okr_cadence = v;
+    }
+    if let Some(v) = body.board_cadence {
+        p.board_cadence = v;
+    }
+    doc.touch();
+    match save_doc(&state, &doc).await {
+        Ok(()) => Json(json!({ "company": company_json(&doc) })).into_response(),
+        Err(error) => respond(error),
+    }
+}
+
+async fn loop_rituals(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    principal: Principal,
+) -> Response {
+    let owner = memory_owner_for_principal(&principal);
+    let doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    let now = now_ts();
+    let cadence = json!({
+        "standup": doc.loop_policy.standup_cadence,
+        "review": doc.loop_policy.review_cadence,
+        "okr": doc.loop_policy.okr_cadence,
+        "board": doc.loop_policy.board_cadence,
+    });
+    let cadence_days =
+        |ritual: &str, value: &str| match (ritual, value.trim().to_ascii_lowercase().as_str()) {
+            ("standup", "hourly") => Some(1.0 / 24.0),
+            ("standup", "daily") => Some(1.0),
+            ("standup", "weekly") => Some(7.0),
+            ("review", "weekly") => Some(7.0),
+            ("review", "biweekly") => Some(14.0),
+            ("review", "monthly") => Some(30.0),
+            ("okr", "monthly") => Some(30.0),
+            ("okr", "quarterly") => Some(91.0),
+            ("board", "quarterly") => Some(91.0),
+            _ => None,
+        };
+    let mut last_ritual_at = doc.last_ritual_at.clone();
+    let mut due = Vec::new();
+    for ritual in ["standup", "review", "okr", "board"] {
+        let Some(days) = cadence_days(ritual, cadence[ritual].as_str().unwrap_or_default()) else {
+            continue;
+        };
+        let last = last_ritual_at.get(ritual).and_then(Value::as_f64);
+        if last.is_none_or(|last| now - last >= days * 86_400.0) {
+            due.push(ritual);
+            if let Some(object) = last_ritual_at.as_object_mut() {
+                object.insert(ritual.to_string(), json!(now));
+            }
+        }
+    }
+    Json(json!({
+        "due": due,
+        "ran": due.clone(),
+        "last_ritual_at": last_ritual_at,
+        "cadence": cadence,
+    }))
+    .into_response()
+}
+
+async fn create_company_group(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    principal: Principal,
+    Json(body): Json<CreateGroupRequest>,
+) -> Response {
+    let owner = owner_of(&principal);
+    let mut doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    let name = body.name.trim();
+    if name.is_empty() || name.len() > 128 || body.topic.len() > 2_000 {
+        return respond(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "name must be 1–128 characters and topic at most 2000 characters.",
+        ));
+    }
+    if body.members.len() > 100 {
+        return respond(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "A company room may have at most 100 members.",
+        ));
+    }
+    let mut members = Vec::new();
+    for value in body.members {
+        let handle = value.trim().to_ascii_lowercase();
+        if !doc.employment(&handle).is_some_and(Employment::is_active) {
+            return respond(fail(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("'{value}' is not an active company employee."),
+            ));
+        }
+        if !members.contains(&handle) {
+            members.push(handle);
+        }
+    }
+    let groups = match company_group_repository(&state) {
+        Ok(repository) => repository,
+        Err(error) => return respond(error),
+    };
+    let room_id = new_id("grp");
+    let group = GroupRow {
+        id: room_id.clone(),
+        name: name.to_string(),
+        parent_id: None,
+        project_id: None,
+        description: Some(body.topic.trim().to_string()),
+        state: "active".into(),
+        policy: "{}".into(),
+        owner_id: Some(owner.clone()),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        updated_at: None,
+        archived_at: None,
+    };
+    if let Err(error) = groups.insert_group(&group).await {
+        return respond(fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("The group store could not create the room: {error}"),
+        ));
+    }
+    for member in &members {
+        if let Err(error) = groups.add_group_member(&room_id, member, None).await {
+            let cleanup = groups.delete_group(&room_id).await;
+            if let Err(cleanup_error) = cleanup {
+                tracing::error!(%cleanup_error, room_id, "failed to compensate partially-created company room");
+            }
+            return respond(fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("The room member could not be added: {error}"),
+            ));
+        }
+    }
+    doc.groups.push(phoenix_storage::company_os::GroupLink {
+        room_id: room_id.clone(),
+        name: name.to_string(),
+        purpose: body.topic.trim().to_string(),
+        unit_id: None,
+        member_agent_handles: members,
+    });
+    doc.touch();
+    if let Err(error) = save_doc(&state, &doc).await {
+        // Retain the real room if the aggregate write fails; it is safer to
+        // leave a recoverable orphan than to delete data after a partial commit.
+        tracing::error!(error = ?error, room_id, "company room created but company link save failed");
+        return respond(error);
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({"company": doc, "result": group})),
+    )
+        .into_response()
+}
+
+async fn find_company_group(
+    state: &AppState,
+    room_id: &str,
+    owner: &str,
+) -> Result<Option<GroupRow>, RouteError> {
+    let groups = company_group_repository(state)?;
+    let mut pending = groups.list_groups(None, 10_000).await.map_err(|error| {
+        fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("The group store could not be read: {error}"),
+        )
+    })?;
+    let mut seen = HashSet::new();
+    while let Some(group) = pending.pop() {
+        if !seen.insert(group.id.clone()) {
+            continue;
+        }
+        if group.id == room_id {
+            return Ok((group.owner_id.as_deref() == Some(owner)).then_some(group));
+        }
+        let children = groups
+            .list_groups(Some(&group.id), 10_000)
+            .await
+            .map_err(|error| {
+                fail(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("The group store could not be read: {error}"),
+                )
+            })?;
+        pending.extend(children);
+    }
+    Ok(None)
+}
+
+fn company_group_repository(
+    state: &AppState,
+) -> Result<std::sync::Arc<dyn phoenix_storage::GroupGraphRepository>, RouteError> {
+    state.group_graph_repository.clone().ok_or_else(|| {
+        fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The SurrealDB group repository is not configured.",
+        )
+    })
+}
+
+async fn announce_to_company_group(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    principal: Principal,
+    Json(body): Json<AnnounceRequest>,
+) -> Response {
+    let owner = owner_of(&principal);
+    let mut doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    let content = body.content.trim();
+    if content.is_empty() || content.len() > 20_000 {
+        return respond(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "content must contain 1–20000 characters.",
+        ));
+    }
+    if !doc.groups.iter().any(|link| link.room_id == body.room_id) {
+        return respond(fail(
+            StatusCode::NOT_FOUND,
+            "The room is not attached to this company.",
+        ));
+    }
+    match find_company_group(&state, &body.room_id, &owner).await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return respond(fail(
+                StatusCode::NOT_FOUND,
+                "The company room does not exist.",
+            ))
+        }
+        Err(error) => return respond(error),
+    }
+    let sender = body.sender.as_deref().unwrap_or("company").trim();
+    if sender.is_empty() || sender.len() > 128 {
+        return respond(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "sender must contain 1–128 characters.",
+        ));
+    }
+    let message = GroupMessageRow {
+        id: new_id("msg"),
+        group_id: body.room_id.clone(),
+        from_bot: sender.to_string(),
+        to_bot: None,
+        kind: "announcement".into(),
+        content: content.to_string(),
+        payload: "{}".into(),
+        correlation_id: None,
+        reply_to: None,
+        status: "unread".into(),
+        pinned: false,
+        read_at: None,
+        acked_at: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    let groups = match company_group_repository(&state) {
+        Ok(repository) => repository,
+        Err(error) => return respond(error),
+    };
+    if let Err(error) = groups.insert_group_message(&message).await {
+        return respond(fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("The announcement could not be stored: {error}"),
+        ));
+    }
+    doc.touch();
+    if let Err(error) = save_doc(&state, &doc).await {
+        return respond(error);
+    }
+    Json(json!({"ok": true, "room_id": body.room_id, "message": message})).into_response()
+}
+
+async fn attach_schedule(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    principal: Principal,
+    Json(body): Json<AttachScheduleRequest>,
+) -> Response {
+    let owner = owner_of(&principal);
+    let mut doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    let id = body.schedule_id.trim();
+    if id.is_empty()
+        || id.len() > 200
+        || body.backend_task_id.len() > 200
+        || body.title.len() > 500
+        || body.recurrence.len() > 1000
+    {
+        return respond(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "schedule identifiers, title, or recurrence exceed the supported limits.",
+        ));
+    }
+    let backend = body.backend.as_deref().unwrap_or("scheduler").trim();
+    if !matches!(backend, "scheduler" | "automations") {
+        return respond(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "backend must be scheduler or automations.",
+        ));
+    }
+    let handle = body
+        .owner_agent_handle
+        .as_deref()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty());
+    if handle
+        .as_deref()
+        .is_some_and(|handle| !doc.employment(handle).is_some_and(Employment::is_active))
+    {
+        return respond(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "owner_agent_handle must name an active company employee.",
+        ));
+    }
+    let link = phoenix_storage::company_os::ScheduleLink {
+        schedule_id: id.to_string(),
+        backend: backend.to_string(),
+        backend_task_id: body.backend_task_id.trim().to_string(),
+        title: body.title.trim().to_string(),
+        recurrence: body.recurrence.trim().to_string(),
+        owner_agent_handle: handle,
+        enabled: true,
+        next_run_at: None,
+    };
+    if let Some(existing) = doc.schedules.iter_mut().find(|item| item.schedule_id == id) {
+        *existing = link;
+    } else {
+        doc.schedules.push(link);
+    }
+    doc.touch();
+    if let Err(error) = save_doc(&state, &doc).await {
+        return respond(error);
+    }
+    (StatusCode::CREATED, Json(json!({"company": doc}))).into_response()
+}
+
+async fn list_approvals(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    principal: Principal,
+    Query(query): Query<ApprovalsQuery>,
+) -> Response {
+    let owner = memory_owner_for_principal(&principal);
+    let doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    let approvals: Vec<_> = doc
+        .approvals
+        .iter()
+        .filter(|a| {
+            query
+                .status
+                .as_deref()
+                .is_none_or(|status| status == a.status)
+        })
+        .collect();
+    Json(json!({ "approvals": approvals, "count": approvals.len() })).into_response()
+}
+
+async fn get_approval(
+    State(state): State<AppState>,
+    Path((slug, approval_id)): Path<(String, String)>,
+    principal: Principal,
+) -> Response {
+    let owner = memory_owner_for_principal(&principal);
+    let doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    match doc.approvals.iter().find(|a| a.approval_id == approval_id) {
+        Some(approval) => {
+            Json(json!({ "approval": approval, "is_pending": approval.status == "pending" }))
+                .into_response()
+        }
+        None => respond(fail(
+            StatusCode::NOT_FOUND,
+            "No such approval on this company.",
+        )),
+    }
+}
+
+async fn reject_approval(
+    State(state): State<AppState>,
+    Path((slug, approval_id)): Path<(String, String)>,
+    principal: Principal,
+    Json(body): Json<DecisionRequest>,
+) -> Response {
+    let owner = memory_owner_for_principal(&principal);
+    let mut doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    let Some(approval) = doc
+        .approvals
+        .iter_mut()
+        .find(|a| a.approval_id == approval_id)
+    else {
+        return respond(fail(
+            StatusCode::NOT_FOUND,
+            "No such approval on this company.",
+        ));
+    };
+    if approval.status != "pending" {
+        return respond(fail(
+            StatusCode::CONFLICT,
+            "This approval has already been decided.",
+        ));
+    }
+    approval.status = "rejected".to_string();
+    approval.decided_at = Some(now_ts());
+    approval.decided_by = Some(owner);
+    approval.decision_note = body.note;
+    doc.touch();
+    match save_doc(&state, &doc).await {
+        Ok(()) => Json(json!({ "company": company_json(&doc), "result": { "ok": true, "status": "rejected" } })).into_response(),
+        Err(error) => respond(error),
+    }
+}
+
+async fn approve_approval(
+    State(state): State<AppState>,
+    Path((slug, approval_id)): Path<(String, String)>,
+    principal: Principal,
+    Json(body): Json<DecisionRequest>,
+) -> Response {
+    let owner = owner_of(&principal);
+    if body.note.len() > 4_000 {
+        return respond(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "note may contain at most 4000 characters.",
+        ));
+    }
+    let mut doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    let Some(index) = doc
+        .approvals
+        .iter()
+        .position(|item| item.approval_id == approval_id)
+    else {
+        return respond(fail(
+            StatusCode::NOT_FOUND,
+            "No such approval on this company.",
+        ));
+    };
+    if doc.approvals[index].status != "pending" {
+        return respond(fail(
+            StatusCode::CONFLICT,
+            "This approval has already been decided.",
+        ));
+    }
+    let approval = doc.approvals[index].clone();
+    let outcome = if approval.kind == "hire" {
+        let payload = &approval.payload;
+        let Some(handle) = payload
+            .get("handle")
+            .or_else(|| payload.get("agent_handle"))
+            .and_then(Value::as_str)
+        else {
+            return respond(fail(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "The hire approval has no valid handle.",
+            ));
+        };
+        let role = payload
+            .get("role_title")
+            .or_else(|| payload.get("role"))
+            .and_then(Value::as_str)
+            .unwrap_or("Employee");
+        let unit = payload
+            .get("unit_name")
+            .or_else(|| payload.get("department"))
+            .and_then(Value::as_str)
+            .unwrap_or("General");
+        let request = HireAlphaBody {
+            handle: handle.to_string(),
+            role_title: role.to_string(),
+            unit_name: unit.to_string(),
+            reports_to_handle: payload
+                .get("reports_to_handle")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            bot_template: payload
+                .get("bot_template")
+                .or_else(|| payload.get("template"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            authority_grant: payload
+                .get("authority_grant")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                }),
+        };
+        let planned = planned_from_body(&request);
+        let result = hire_into(&state, &mut doc, &planned).await;
+        if result["ok"] != true {
+            let reason = result["reason"]
+                .as_str()
+                .unwrap_or("The hire was refused.")
+                .to_string();
+            return respond(fail(StatusCode::CONFLICT, reason));
+        }
+        result
+    } else {
+        json!({"ok": true, "message": "Recorded. No automatic action was required."})
+    };
+    let approval = &mut doc.approvals[index];
+    approval.status = "approved".to_string();
+    approval.decided_at = Some(now_ts());
+    approval.decided_by = Some(owner);
+    approval.decision_note = body.note;
+    doc.touch();
+    match save_doc(&state, &doc).await {
+        Ok(()) => Json(json!({"company": company_json(&doc), "result": outcome})).into_response(),
+        Err(error) => respond(error),
+    }
 }
 
 // --------------------------------------------------------------------------- #
@@ -1959,7 +3685,7 @@ async fn add_objective(
                 return respond(fail(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     format!("key_result is invalid: {error}"),
-                ))
+                ));
             }
         }
     }
@@ -1977,7 +3703,11 @@ async fn add_objective(
     if let Err(error) = save_doc(&state, &doc).await {
         return respond(error);
     }
-    (StatusCode::CREATED, Json(json!({ "company": company_json(&doc) }))).into_response()
+    (
+        StatusCode::CREATED,
+        Json(json!({ "company": company_json(&doc) })),
+    )
+        .into_response()
 }
 
 async fn delete_objective(
@@ -1990,7 +3720,8 @@ async fn delete_objective(
         Ok(doc) => doc,
         Err(error) => return respond(error),
     };
-    doc.objectives.retain(|objective| objective.objective_id != objective_id);
+    doc.objectives
+        .retain(|objective| objective.objective_id != objective_id);
     doc.touch();
     if let Err(error) = save_doc(&state, &doc).await {
         return respond(error);
@@ -2067,19 +3798,24 @@ async fn clone_employee(
         let (status, reason) = refused("A clone needs a non-empty handle.".to_string());
         return respond(fail(status, reason));
     }
-    let source_bot = match state.bots().scoped_to(&doc.owner_id).get_bot_by_name(&source).await {
+    let source_bot = match state
+        .bots()
+        .scoped_to(&doc.owner_id)
+        .get_bot_by_name(&source)
+        .await
+    {
         Ok(Some(bot)) => bot,
         Ok(None) => {
             return respond(fail(
                 StatusCode::CONFLICT,
                 format!("Source agent '{source}' does not exist."),
-            ))
+            ));
         }
         Err(error) => {
             return respond(fail(
                 StatusCode::SERVICE_UNAVAILABLE,
                 format!("The bot registry could not be read: {error}"),
-            ))
+            ));
         }
     };
     let source_employment = doc.employment(&source).cloned();
@@ -2088,18 +3824,16 @@ async fn clone_employee(
         .clone()
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| display_from_handle(&target));
-    let role = body
-        .role
-        .clone()
-        .unwrap_or_else(|| source_bot.role.clone());
+    let role = body.role.clone().unwrap_or_else(|| source_bot.role.clone());
     let department = match body.department.as_deref() {
         Some(department) => slugify_department(department),
         None => source_bot.department.clone(),
     };
-    let reports_to = body
-        .reports_to
-        .clone()
-        .or_else(|| source_employment.as_ref().and_then(|emp| emp.reports_to_handle.clone()));
+    let reports_to = body.reports_to.clone().or_else(|| {
+        source_employment
+            .as_ref()
+            .and_then(|emp| emp.reports_to_handle.clone())
+    });
     let metadata = source_bot
         .metadata
         .as_deref()
@@ -2108,12 +3842,18 @@ async fn clone_employee(
     // Cloning copies configuration and skills but never memory: the new hire
     // starts with a clean history, the honest analogue of onboarding a
     // specialist from a senior colleague's playbook.
-    let bot = match state.bots().scoped_to(&doc.owner_id).create_bot(
+    let bot = match state
+        .bots()
+        .scoped_to(&doc.owner_id)
+        .create_bot(
             &target,
             Some(&display_name),
             specialist_role(&role, None),
             source_bot.soul.as_deref(),
-            body.model.clone().as_deref().or(source_bot.model.as_deref()),
+            body.model
+                .clone()
+                .as_deref()
+                .or(source_bot.model.as_deref()),
             Some(&department),
             &parse_json_list(&source_bot.capabilities),
             &parse_json_list(&source_bot.toolsets),
@@ -2136,8 +3876,12 @@ async fn clone_employee(
             agent_handle: bot.name.clone(),
             employment_type: "employee".to_string(),
             status: "active".to_string(),
-            role_id: source_employment.as_ref().and_then(|emp| emp.role_id.clone()),
-            unit_id: source_employment.as_ref().and_then(|emp| emp.unit_id.clone()),
+            role_id: source_employment
+                .as_ref()
+                .and_then(|emp| emp.role_id.clone()),
+            unit_id: source_employment
+                .as_ref()
+                .and_then(|emp| emp.unit_id.clone()),
             reports_to_handle: reports_to,
             hired_at: now_ts(),
             // Alpha searches for a peer with the same unit id; a clone's unit is
@@ -2151,13 +3895,21 @@ async fn clone_employee(
             notes: String::new(),
         });
     }
-    let role_title = body.role.clone().unwrap_or_else(|| source_bot.role.clone());
     doc.touch();
     if let Err(error) = save_doc(&state, &doc).await {
         return respond(error);
     }
-    let outcome = hire_outcome(&bot.name, true, false, &format!("Cloned from '{source}'."), false);
-    (StatusCode::CREATED, Json(json!({ "company": company_json(&doc), "outcome": outcome })))
+    let outcome = hire_outcome(
+        &bot.name,
+        true,
+        false,
+        &format!("Cloned from '{source}'."),
+        false,
+    );
+    (
+        StatusCode::CREATED,
+        Json(json!({ "company": company_json(&doc), "outcome": outcome })),
+    )
         .into_response()
 }
 
@@ -2173,17 +3925,20 @@ async fn terminate_employee(
         Err(error) => return respond(error),
     };
     let handle = body.handle.trim().to_lowercase();
-    let refused = |reason: String| -> Response {
-        respond(fail(StatusCode::NOT_FOUND, reason))
-    };
-    let bot = match state.bots().scoped_to(&doc.owner_id).get_bot_by_name(&handle).await {
+    let refused = |reason: String| -> Response { respond(fail(StatusCode::NOT_FOUND, reason)) };
+    let bot = match state
+        .bots()
+        .scoped_to(&doc.owner_id)
+        .get_bot_by_name(&handle)
+        .await
+    {
         Ok(Some(bot)) => bot,
         Ok(None) => return refused(format!("No bot profile named '{handle}'.")),
         Err(error) => {
             return respond(fail(
                 StatusCode::SERVICE_UNAVAILABLE,
                 format!("The bot registry could not be read: {error}"),
-            ))
+            ));
         }
     };
     // Retirement is a soft delete that archives in place, so the profile stays
@@ -2201,7 +3956,9 @@ async fn terminate_employee(
         return refused(error.to_string());
     }
 
-    let backup = doc.employment(&handle).and_then(|emp| emp.backup_agent_handle.clone());
+    let backup = doc
+        .employment(&handle)
+        .and_then(|emp| emp.backup_agent_handle.clone());
     if let Some(employment) = doc.employment_mut(&handle) {
         // Kept rather than removed, so the org chart still shows who used to
         // hold the role.
@@ -2288,13 +4045,7 @@ async fn promote_employee(
     let outcome = match employment.employment_type.as_str() {
         "employee" => {
             employment.employment_type = "manager".to_string();
-            hire_outcome(
-                &handle,
-                true,
-                false,
-                "Promoted to manager.",
-                false,
-            )
+            hire_outcome(&handle, true, false, "Promoted to manager.", false)
         }
         "manager" => {
             employment.employment_type = "executive".to_string();
@@ -2332,11 +4083,20 @@ async fn review_employee(
         Ok(doc) => doc,
         Err(error) => return respond(error),
     };
-    let Some(score) = body.score.filter(|score| score.is_finite() && (0.0..=1.0).contains(score)) else {
-        return respond(fail(StatusCode::BAD_REQUEST, "score must be a finite number between 0 and 1."));
+    let Some(score) = body
+        .score
+        .filter(|score| score.is_finite() && (0.0..=1.0).contains(score))
+    else {
+        return respond(fail(
+            StatusCode::BAD_REQUEST,
+            "score must be a finite number between 0 and 1.",
+        ));
     };
     let Some(employment) = doc.employment_mut(&body.handle) else {
-        return respond(fail(StatusCode::NOT_FOUND, format!("Employee '{}' not found.", body.handle)));
+        return respond(fail(
+            StatusCode::NOT_FOUND,
+            format!("Employee '{}' not found.", body.handle),
+        ));
     };
     employment.performance_score = Some(score);
     employment.performance_basis = basis::MEASURED.to_string();

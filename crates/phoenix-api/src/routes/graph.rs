@@ -177,7 +177,9 @@ async fn ingest(
     let scope = scope_of(&principal, request.workspace.as_deref());
     let input = GraphIngest {
         text: request.text,
-        title: request.title.unwrap_or_else(|| "Untitled document".to_string()),
+        title: request
+            .title
+            .unwrap_or_else(|| "Untitled document".to_string()),
         source_kind: request.source_kind.unwrap_or_else(|| "text".to_string()),
         source_ref: request.source_ref,
     };
@@ -250,7 +252,10 @@ async fn list_entities(
     };
     let scope = scope_of(&principal, query.workspace.as_deref());
     let limit = query.limit.unwrap_or(20).clamp(1, 200);
-    match engine.search_entities(&scope, query.q.as_deref(), limit).await {
+    match engine
+        .search_entities(&scope, query.q.as_deref(), limit)
+        .await
+    {
         Ok(hits) => Json(json!({"data": hits})).into_response(),
         Err(error) => error_response(error),
     }

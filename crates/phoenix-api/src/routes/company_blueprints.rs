@@ -234,7 +234,12 @@ fn company_roster() -> Vec<Planned> {
             EXEC,
             "executive",
             4,
-            &["Company strategy", "Budget allocation", "Governance", "Hiring and restructuring"],
+            &[
+                "Company strategy",
+                "Budget allocation",
+                "Governance",
+                "Hiring and restructuring",
+            ],
             &["planning", "delegation", "governance"],
             &[
                 "budget_approval",
@@ -254,9 +259,18 @@ fn company_roster() -> Vec<Planned> {
             DIRECTOR,
             "employee",
             5,
-            &["System architecture", "Technical standards", "Code review sign-off", "Tech stack selection"],
+            &[
+                "System architecture",
+                "Technical standards",
+                "Code review sign-off",
+                "Tech stack selection",
+            ],
             &["planning", "code_review", "documentation"],
-            &["architecture_sign_off", "rfc_approval", "tech_stack_selection"],
+            &[
+                "architecture_sign_off",
+                "rfc_approval",
+                "tech_stack_selection",
+            ],
         ),
         Planned::new(
             "product-manager",
@@ -267,7 +281,12 @@ fn company_roster() -> Vec<Planned> {
             LEAD,
             "employee",
             3,
-            &["Requirements", "Prioritization", "Acceptance criteria", "Stakeholder synthesis"],
+            &[
+                "Requirements",
+                "Prioritization",
+                "Acceptance criteria",
+                "Stakeholder synthesis",
+            ],
             &["research", "planning", "documentation"],
             &["backlog_prioritization"],
         ),
@@ -306,7 +325,11 @@ fn company_roster() -> Vec<Planned> {
             LEAD,
             "employee",
             3,
-            &["Test strategy", "Regression verification", "Definition-of-Done enforcement"],
+            &[
+                "Test strategy",
+                "Regression verification",
+                "Definition-of-Done enforcement",
+            ],
             &["testing", "code_review"],
             &["work_acceptance"],
         ),
@@ -485,7 +508,11 @@ fn soc_roster() -> Vec<Planned> {
             SPECIALIST,
             "employee",
             3,
-            &["Log analysis", "Anomaly detection", "Threat feed monitoring"],
+            &[
+                "Log analysis",
+                "Anomaly detection",
+                "Threat feed monitoring",
+            ],
             &["security", "monitoring"],
             &[],
         ),
@@ -555,7 +582,11 @@ fn research_lab_roster() -> Vec<Planned> {
             EXEC,
             "executive",
             3,
-            &["Research direction", "Publication standards", "Funding narrative"],
+            &[
+                "Research direction",
+                "Publication standards",
+                "Funding narrative",
+            ],
             &["research", "governance"],
             &["publication_approval", "hire_terminate"],
         ),
@@ -607,7 +638,11 @@ fn research_lab_roster() -> Vec<Planned> {
             LEAD,
             "employee",
             3,
-            &["Manuscript preparation", "Figures", "Supplementary material"],
+            &[
+                "Manuscript preparation",
+                "Figures",
+                "Supplementary material",
+            ],
             &["documentation", "research"],
             &["manuscript_sign_off"],
         ),
@@ -636,7 +671,14 @@ const CUSTOM_DOMAIN_PROFILES: [(&[&str], &str, &str, &str); 5] = [
         "coder",
     ),
     (
-        &["trading", "finance", "crypto", "arbitrage", "portfolio", "market"],
+        &[
+            "trading",
+            "finance",
+            "crypto",
+            "arbitrage",
+            "portfolio",
+            "market",
+        ],
         "Trading Desk",
         "Trading",
         "coder",
@@ -797,7 +839,13 @@ pub(crate) fn detect_archetype(prompt: &str) -> &'static str {
         "simulation",
         "patent",
     ];
-    const CUSTOM: [&str; 5] = ["game", "rpg", "custom collective", "newsroom", "data pipeline"];
+    const CUSTOM: [&str; 5] = [
+        "game",
+        "rpg",
+        "custom collective",
+        "newsroom",
+        "data pipeline",
+    ];
 
     if OPEN_SOURCE.iter().any(|w| p.contains(*w)) {
         return "open_source";
@@ -1016,9 +1064,7 @@ fn default_duties(employees: &[Planned]) -> Vec<(String, String, Option<String>)
         seen_units.push(&employee.unit_name);
         let backup = employees
             .iter()
-            .find(|peer| {
-                peer.unit_name == employee.unit_name && peer.handle != employee.handle
-            })
+            .find(|peer| peer.unit_name == employee.unit_name && peer.handle != employee.handle)
             .map(|peer| peer.handle.clone());
         duties.push((
             format!("{} delivery", employee.unit_name),
@@ -1034,9 +1080,7 @@ fn default_duties(employees: &[Planned]) -> Vec<(String, String, Option<String>)
 /// `baseline` and `target` are operator intent. The resulting key results
 /// report `current=None` until the loop measures something, so a brand-new
 /// company never opens with invented progress.
-fn default_objectives(
-    archetype: &str,
-) -> Vec<(String, Vec<(String, Option<f64>, Option<f64>)>)> {
+fn default_objectives(archetype: &str) -> Vec<(String, Vec<(String, Option<f64>, Option<f64>)>)> {
     match archetype {
         "company" => vec![
             (
@@ -1049,8 +1093,16 @@ fn default_objectives(
             (
                 "Maintain a secure, reviewable codebase".to_string(),
                 vec![
-                    ("Open high-severity findings".to_string(), Some(0.0), Some(0.0)),
-                    ("Work accepted on first review".to_string(), None, Some(80.0)),
+                    (
+                        "Open high-severity findings".to_string(),
+                        Some(0.0),
+                        Some(0.0),
+                    ),
+                    (
+                        "Work accepted on first review".to_string(),
+                        None,
+                        Some(80.0),
+                    ),
                 ],
             ),
         ],
@@ -1075,7 +1127,11 @@ fn default_objectives(
             "Detect and contain quickly".to_string(),
             vec![
                 ("Mean time to detect (minutes)".to_string(), None, Some(5.0)),
-                ("Mean time to remediate (minutes)".to_string(), None, Some(30.0)),
+                (
+                    "Mean time to remediate (minutes)".to_string(),
+                    None,
+                    Some(30.0),
+                ),
             ],
         )],
         "research_lab" => vec![(

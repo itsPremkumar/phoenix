@@ -59,7 +59,9 @@ fn normalized_mode(mode: Option<&str>) -> Result<String, Response> {
     }
 }
 
-fn engine(state: &AppState) -> Result<&std::sync::Arc<phoenix_orchestrator::goal_engine::GoalEngine>, Response> {
+fn engine(
+    state: &AppState,
+) -> Result<&std::sync::Arc<phoenix_orchestrator::goal_engine::GoalEngine>, Response> {
     state.autopilot.as_ref().ok_or_else(|| {
         crate::api_error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -106,7 +108,13 @@ async fn create_enrolled_goal(
         Err(response) => return response,
     };
     let title = input.title.trim();
-    if title.is_empty() || title.len() > 512 || input.description.as_ref().is_some_and(|text| text.len() > 16 * 1024) {
+    if title.is_empty()
+        || title.len() > 512
+        || input
+            .description
+            .as_ref()
+            .is_some_and(|text| text.len() > 16 * 1024)
+    {
         return crate::api_error(
             StatusCode::BAD_REQUEST,
             "title must be 1-512 bytes and the description at most 16 KiB",
@@ -126,12 +134,7 @@ async fn create_enrolled_goal(
     };
     let owner = crate::memory_owner_for_principal(&principal);
     let insert = match &state.task_repository {
-        Some(repository) => {
-            repository
-                .scoped_to(&owner)
-                .insert_goal(&goal)
-                .await
-        }
+        Some(repository) => repository.scoped_to(&owner).insert_goal(&goal).await,
         None => state.store.insert_goal(&goal).await,
     };
     if let Err(error) = insert {

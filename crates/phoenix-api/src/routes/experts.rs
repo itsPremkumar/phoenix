@@ -103,10 +103,9 @@ async fn panel_service(
     let service = std::sync::Arc::new(phoenix_agent::experts::ExpertPanelService::new(
         std::sync::Arc::new(state.store.clone()),
     ));
-    service
-        .initialize(default_panel())
-        .await
-        .map_err(|error| crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()))?;
+    service.initialize(default_panel()).await.map_err(|error| {
+        crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+    })?;
     Ok(service)
 }
 
@@ -118,7 +117,9 @@ async fn list_experts(State(state): State<AppState>, Query(query): Query<PanelQu
     };
     let panel = match panel_service.snapshot().await {
         Ok(panel) => panel,
-        Err(error) => return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+        }
     };
     let data = json!({
         "experts": panel.experts,
@@ -159,7 +160,9 @@ async fn remove_expert(
         Err(response) => return response,
     };
     match service.remove(&id).await {
-        Ok(Some(panel)) => Json(json!({"data": {"removed": id, "experts": panel.experts}})).into_response(),
+        Ok(Some(panel)) => {
+            Json(json!({"data": {"removed": id, "experts": panel.experts}})).into_response()
+        }
         Ok(None) => crate::api_error(StatusCode::NOT_FOUND, "no expert with that identifier"),
         Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     }
@@ -173,7 +176,9 @@ async fn route_task(State(state): State<AppState>, Json(body): Json<RouteRequest
     };
     let routing = match service.route(&body.task).await {
         Ok(routing) => routing,
-        Err(error) => return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+        }
     };
     Json(json!({
         "data": {

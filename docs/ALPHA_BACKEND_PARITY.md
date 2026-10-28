@@ -193,10 +193,10 @@ backend used the configured embedded SurrealDB datastore.
 - Supervision fleet: **not implemented**. The route in
   `crates/phoenix-api/src/routes/supervision.rs` reports an unobserved fleet,
   but Phoenix has no heartbeat intake, lease tracking, or watchdog worker.
-- Route syntax inventory: `node scripts/alpha_frontend_gap.mjs` finds 962 Alpha
-  method/path rows and 986 Phoenix registrations; 473 Alpha rows lack an exact
-  method/path registration, and 130 pending rows share a path prefix referenced
-  by the frontend. These are syntax counts only. The ledger uses `registered`
+- Route syntax inventory (2026-10-28): `node scripts/alpha_frontend_gap.mjs`
+  finds 962 Alpha method/path rows and 1019 Phoenix registrations; 440 Alpha
+  rows lack an exact method/path registration, and 98 pending rows share a
+  path prefix referenced by the frontend. These are syntax counts only. The ledger uses `registered`
   to distinguish route presence from verified behavior, auth, response
   contract, SurrealDB persistence, and lifecycle integration.
 - Verification for this pass: `cargo check -p phoenix-api` is clean; the new
@@ -218,10 +218,46 @@ backend used the configured embedded SurrealDB datastore.
 - Full Alpha-to-Phoenix feature parity: **in progress; not complete**. The
   largest remaining frontend-referenced families include thread run/subagent-batch
   operations (28), `projects` self-improvement operations (19), `groups`
-  coordination (17), and the `apex`/`completion` lifecycles. The staged Company
-  OS route modules are not connected: they are not exported or mounted,
-  `AppState::company_os()` is missing, and the only repository implementation
-  found is SQLite.
+  coordination (17), and the `apex`/`completion` lifecycles. A partial Company
+  OS route contribution is mounted for archetypes, preview, charter, lifecycle,
+  metrics, org, objectives, and employee clone/retire/promote/review operations.
+  The Alpha-facing company portfolio routes (`GET/POST /api/companies` and
+  `GET /api/companies/{id}`) now create/read owner-scoped Company OS documents
+  through SurrealDB. The existing `data` response projection remains for older
+  Phoenix clients, and list reads import only owner-matching legacy company rows
+  on demand. The shared employee list/hire routes dispatch to Company OS for
+  SurrealDB, and employee detail is mounted; these use owner-scoped Surreal bot
+  repositories. Work list/create/move use the owner-scoped Surreal task
+  repository and persist the company index in SurrealDB; loop policy/history/
+  ritual reads and approval queue/detail/reject use the owner-scoped Company OS
+  document and append-only tick repository. A bounded, fail-closed manual loop
+  tick now records gate decisions and action outcomes into SurrealDB, and the
+  rituals read preserves Alpha's `due`/`ran`/cadence response contract. An HTTP
+  integration test verifies create/list/detail, employee hire/list/detail,
+  work create/move/list, loop policy/history/ritual reads, a safely gated tick,
+  project attach/index, and legacy figure import against in-memory SurrealDB.
+  Phoenix-created company and figure records stay out of SQLite, and imported
+  source rows remain intact. Company list/create/detail and employee list/hire now
+  require the owner-scoped SurrealDB repositories; they do not fall back to
+  SQLite when SurrealDB is unavailable. Existing SQLite company rows are read
+  only by the compatibility importer, which copies owner-matching records into
+  SurrealDB before serving them. Company figures now use an owner-scoped,
+  append-only SurrealDB ledger; the first figure read imports legacy SQLite
+  figures idempotently and records a migration stamp on the company document.
+  Company room creation writes a real owner-tagged group and member rows to the
+  group repository, then links it from the SurrealDB company document;
+  announcements validate company membership and group ownership before
+  appending a real group message. Schedule attachment records an index link in
+  the company document (it does not create or change the scheduler job, matching
+  Alpha's attach-only behavior). Pending hire approvals create or reuse the
+  actual bot profile and employment before recording approval; other approval
+  kinds are recorded with Alpha's no-automatic-action result. These new flows,
+  the remaining employee lifecycle methods, and approval rejection still need
+  dedicated end-to-end contract tests. The frontend's bot detail page also has
+  owner-scoped `/api/bots/{name}/companies` and `/api/bots/{name}/projects`
+  lookups. They query Company OS and project crew records through SurrealDB,
+  preserve terminated employment, and report unreadable crew rows separately
+  rather than treating them as empty memberships.
 - SurrealDB is Phoenix's configured primary engine. Existing legacy SQLite
   compatibility surfaces still require per-feature review before calling the
   backend fully SurrealDB-only.

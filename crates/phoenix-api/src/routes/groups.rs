@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use phoenix_storage::{
     GroupActivityRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow, GroupMessageRow,
@@ -1782,12 +1782,10 @@ async fn node_json(state: &AppState, group: &GroupRow) -> Value {
         .await
         .unwrap_or_default();
     let mut node = group_json(&group);
-    node["children"] = json!(
-        children
+    node["children"] = json!(children
         .iter()
         .map(|child| group_json(child))
-            .collect::<Vec<_>>()
-    );
+        .collect::<Vec<_>>());
     node
 }
 

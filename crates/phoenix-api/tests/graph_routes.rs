@@ -18,7 +18,9 @@ use tower::ServiceExt;
 async fn send(app: axum::Router, request: Request<Body>) -> (StatusCode, Value) {
     let response = app.oneshot(request).await.unwrap();
     let status = response.status();
-    let body = to_bytes(response.into_body(), 4 * 1024 * 1024).await.unwrap();
+    let body = to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
     (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
@@ -109,7 +111,10 @@ async fn graph_ingest_query_and_analysis_round_trip() {
     // Re-ingesting the same content is a skipped no-op.
     let (status, body) = send(
         app.clone(),
-        post("/api/graph/ingest", json!({"text": DOCUMENT, "title": "again"})),
+        post(
+            "/api/graph/ingest",
+            json!({"text": DOCUMENT, "title": "again"}),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -149,18 +154,17 @@ async fn graph_ingest_query_and_analysis_round_trip() {
     assert_eq!(status, StatusCode::OK, "{body}");
 
     // Analysis builds communities; the hierarchy endpoint exposes them.
-    let (status, body) = send(
-        app.clone(),
-        post("/api/graph/analyze", json!({})),
-    )
-    .await;
+    let (status, body) = send(app.clone(), post("/api/graph/analyze", json!({}))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["data"]["entities"].as_i64().unwrap() >= 2);
 
     // An unknown mode is a bad request, not a 500.
     let (status, body) = send(
         app.clone(),
-        post("/api/graph/query", json!({"query": "x", "mode": "nonsense"})),
+        post(
+            "/api/graph/query",
+            json!({"query": "x", "mode": "nonsense"}),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");

@@ -205,9 +205,7 @@ async fn composed_api_does_not_fall_back_when_core_memory_plugin_is_absent() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     let (status, body) = send(
         app.clone(),
-        Request::get("/api/memory")
-            .body(Body::empty())
-            .unwrap(),
+        Request::get("/api/memory").body(Body::empty()).unwrap(),
     )
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
@@ -216,11 +214,8 @@ async fn composed_api_does_not_fall_back_when_core_memory_plugin_is_absent() {
         "/api/experience",
         "/api/projects/unknown/memory",
     ] {
-        let (status, body) = send(
-            app.clone(),
-            Request::get(path).body(Body::empty()).unwrap(),
-        )
-        .await;
+        let (status, body) =
+            send(app.clone(), Request::get(path).body(Body::empty()).unwrap()).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}: {body}");
     }
     let (status, body) = send(
@@ -229,5 +224,9 @@ async fn composed_api_does_not_fall_back_when_core_memory_plugin_is_absent() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["data"], json!([]), "a composed host must list active presets only");
+    assert_eq!(
+        body["data"],
+        json!([]),
+        "a composed host must list active presets only"
+    );
 }

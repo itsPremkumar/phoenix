@@ -2,6 +2,7 @@
 
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
+use phoenix_storage::companies::CompanyFigureRow;
 use phoenix_storage::{CompanyDoc, CompanyOsRepository, CompanyTickRecord};
 use serde::Deserialize;
 use surrealdb::types::{RecordId, SurrealValue};
@@ -25,6 +26,17 @@ struct CompanyTickRecordRow {
     company_id: String,
     tick_id: String,
     started_at: f64,
+    payload: String,
+}
+
+#[derive(Debug, Clone, SurrealValue, Deserialize)]
+struct CompanyFigureRecord {
+    id: RecordId,
+    owner_id: String,
+    company_id: String,
+    figure_id: String,
+    basis: String,
+    recorded_at: String,
     payload: String,
 }
 
@@ -228,6 +240,114 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
                     ));
                 }
                 Ok(tick)
+            })
+            .collect()
+    }
+
+    async fn append_company_figure(&self, owner_id: &str, figure: &CompanyFigureRow) -> Result<()> {
+        if owner_id.trim().is_empty()
+            || figure.company_id.trim().is_empty()
+            || figure.id.trim().is_empty()
+        {
+            return Err(PhoenixError::Invalid(
+                "company figure owner, company, and id are required".into(),
+            ));
+        }
+        if self
+            .get_company_doc(owner_id, &figure.company_id)
+            .await?
+            .is_none()
+        {
+            return Err(PhoenixError::Invalid(
+                "company figure must reference an existing company owned by the caller".into(),
+            ));
+        }
+        let payload = serde_json::to_string(figure).map_err(Self::storage)?;
+        let id = RecordId::new(
+            "phoenix_company_figure",
+            Self::stable_id(&[owner_id, &figure.company_id, &figure.id]),
+        );
+        let row = CompanyFigureRecord {
+            id: id.clone(),
+            owner_id: owner_id.to_owned(),
+            company_id: figure.company_id.clone(),
+            figure_id: figure.id.clone(),
+            basis: figure.basis.clone(),
+            recorded_at: figure.recorded_at.clone(),
+            payload,
+        };
+        let existing: Vec<CompanyFigureRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM phoenix_company_figure WHERE owner_id = $owner_id AND company_id = $company_id AND figure_id = $figure_id LIMIT 1;",
+                vec![
+                    ("owner_id", crate::engine::value(owner_id.to_owned())),
+                    ("company_id", crate::engine::value(figure.company_id.clone())),
+                    ("figure_id", crate::engine::value(figure.id.clone())),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        if let Some(existing) = existing.first() {
+            return if existing.payload == row.payload {
+                Ok(())
+            } else {
+                Err(PhoenixError::Invalid(
+                    "company figure id already exists with different content".into(),
+                ))
+            };
+        }
+        let _: Option<CompanyFigureRecord> = self
+            .engine
+            .db()
+            .create(id)
+            .content(row)
+            .await
+            .map_err(Self::storage)?;
+        Ok(())
+    }
+
+    async fn list_company_figures(
+        &self,
+        owner_id: &str,
+        company_id: &str,
+        basis: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<CompanyFigureRow>> {
+        let query = if basis.is_some() {
+            "SELECT * FROM phoenix_company_figure WHERE owner_id = $owner_id AND company_id = $company_id AND basis = $basis ORDER BY recorded_at DESC LIMIT $limit;"
+        } else {
+            "SELECT * FROM phoenix_company_figure WHERE owner_id = $owner_id AND company_id = $company_id ORDER BY recorded_at DESC LIMIT $limit;"
+        };
+        let mut params = vec![
+            ("owner_id", crate::engine::value(owner_id.to_owned())),
+            ("company_id", crate::engine::value(company_id.to_owned())),
+            ("limit", crate::engine::value(limit.clamp(1, 1000) as i64)),
+        ];
+        if let Some(basis) = basis {
+            params.push(("basis", crate::engine::value(basis.to_owned())));
+        }
+        let rows: Vec<CompanyFigureRecord> = self
+            .engine
+            .query_with(query, params)
+            .await
+            .map_err(Self::storage)?;
+        rows.into_iter()
+            .map(|row| {
+                let figure: CompanyFigureRow =
+                    serde_json::from_str(&row.payload).map_err(Self::storage)?;
+                if row.owner_id != owner_id
+                    || row.company_id != company_id
+                    || row.figure_id != figure.id
+                    || row.basis != figure.basis
+                    || row.recorded_at != figure.recorded_at
+                    || figure.company_id != company_id
+                {
+                    return Err(PhoenixError::Storage(
+                        "Company OS figure index does not match its immutable payload".into(),
+                    ));
+                }
+                Ok(figure)
             })
             .collect()
     }

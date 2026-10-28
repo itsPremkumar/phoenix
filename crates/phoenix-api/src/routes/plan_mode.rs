@@ -22,7 +22,7 @@ use axum::{Json, Router};
 use phoenix_core::Message;
 use phoenix_models::ChatRequest;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::AppState;
 
@@ -1465,20 +1465,16 @@ mod tests {
         let known = serde_json::Map::new();
         let questions = derive_gap_questions("deploy the new service", &known);
         let asked: Vec<&str> = questions.iter().map(|q| q.question.as_str()).collect();
-        assert!(
-            asked
-                .iter()
-                .any(|question| question.contains("out of scope"))
-        );
+        assert!(asked
+            .iter()
+            .any(|question| question.contains("out of scope")));
         assert!(asked.iter().any(|question| question.contains("rollback")));
 
         let mut answered = serde_json::Map::new();
         answered.insert("scope".to_string(), json!("everything else"));
         let remaining = derive_gap_questions("deploy", &answered);
-        assert!(
-            !remaining
-                .iter()
-                .any(|q| q.question.contains("out of scope"))
-        );
+        assert!(!remaining
+            .iter()
+            .any(|q| q.question.contains("out of scope")));
     }
 }

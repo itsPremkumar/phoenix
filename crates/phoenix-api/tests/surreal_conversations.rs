@@ -3,13 +3,13 @@ use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
 use phoenix_storage::{
-    BeliefRow, ConversationRepository, MemoryRepository, MessageRow, RunRepository, Store,
-    ToolLedgerRepository, UsageRecord, UsageRepository,
+    BeliefRow, ConversationRepository, MemoryRepository, MessageRow, ProjectRow, RunRepository,
+    Store, ToolLedgerRepository, UsageRecord, UsageRepository,
 };
 use phoenix_storage_surrealdb::{
     RunRecord, SurrealConversationRepository, SurrealCoreStore, SurrealEngine,
     SurrealGoalContractRepository, SurrealMemoryStore, SurrealNotificationRepository,
-    SurrealRunRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
+    SurrealRepositories, SurrealRunRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
     SurrealUsageRepository,
 };
 use phoenix_tools::ToolRegistry;
@@ -682,7 +682,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
         .iter()
         .all(|thread| thread["id"] != foreign_thread.to_string()));
 
-    for request in [
+    for http_request in [
         Request::get(format!("/api/threads/{foreign_thread}/state"))
             .body(Body::empty())
             .unwrap(),
@@ -704,7 +704,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
             .body(Body::empty())
             .unwrap(),
     ] {
-        let (status, body) = request(app.clone(), request).await;
+        let (status, body) = request(app.clone(), http_request).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     }
 
@@ -904,6 +904,18 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     assert_eq!(run["state"], "completed");
     assert!(sqlite.get_run(run_id).await.unwrap().is_none());
 
+    let (status, thread_run) = request(
+        app.clone(),
+        Request::get(format!("/api/threads/{id}/runs/{run_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{thread_run}");
+    assert_eq!(thread_run["run_id"], run_id.to_string());
+    assert_eq!(thread_run["thread_id"], id.to_string());
+    assert_eq!(thread_run["status"], "completed");
+
     let (status, events) = request(
         app.clone(),
         Request::get(format!("/api/runs/{run_id}/events"))
@@ -958,6 +970,502 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
         .await
         .unwrap()
         .is_none());
+}
+
+#[tokio::test]
+async fn alpha_company_portfolio_routes_create_and_read_surreal_documents() {
+    let directory = tempdir().unwrap();
+    let legacy_store = Store::new(&directory.path().join("legacy-company.db")).unwrap();
+    let legacy_company = legacy_store
+        .create_company("Legacy Figure Co", "Keep existing records", None)
+        .await
+        .unwrap();
+    legacy_store
+        .record_figure(
+            &legacy_company.id,
+            "legacy_revenue",
+            phoenix_storage::companies::MeasurementBasis::Budgeted,
+            900,
+            "USD",
+            "legacy-migration-test",
+        )
+        .await
+        .unwrap();
+    let config = Config::default();
+    let models = ModelRouter::new(
+        Vec::new(),
+        ModelRegistry::build(&config.models, &config.providers),
+        None,
+        None,
+    );
+    let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+    let repositories = SurrealRepositories::open_in_memory("company-api")
+        .await
+        .unwrap();
+    let project_repository = repositories.projects.clone();
+    for (id, name) in [
+        ("portfolio-project", "Portfolio Project"),
+        ("indexed-project", "Indexed Project"),
+    ] {
+        project_repository
+            .scoped_to("local-user")
+            .create_project(&ProjectRow {
+                id: id.to_string(),
+                name: name.to_string(),
+                description: None,
+                constitution: "{}".to_string(),
+                phase: "planning".to_string(),
+                state: "active".to_string(),
+                owner_id: None,
+                created_at: "2026-10-28T00:00:00Z".to_string(),
+                updated_at: None,
+                archived_at: None,
+            })
+            .await
+            .unwrap();
+    }
+    let company_os = repositories.company_os.clone();
+    let app = phoenix_api::router_with_extras(
+        legacy_store.clone(),
+        config,
+        models,
+        tools,
+        Vec::new(),
+        phoenix_api::Extras {
+            bot_repository: Some(repositories.bots.clone()),
+            company_os_repository: Some(company_os.clone()),
+            task_repository: Some(repositories.tasks.clone()),
+            project_repository: Some(project_repository.clone()),
+            group_graph_repository: Some(repositories.group_graph.clone()),
+            ..Default::default()
+        },
+    );
+
+    let (status, created) = request(
+        app.clone(),
+        Request::post("/api/companies")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "prompt": "Build a secure local agent platform",
+                    "name": "Parity Studio",
+                    "archetype": "custom",
+                    "hire": false
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["company"]["name"], "Parity Studio");
+    assert_eq!(created["hire"]["skipped"], true);
+    let company_id = created["company"]["company_id"].as_str().unwrap();
+    assert!(company_os
+        .get_company_doc("local-user", company_id)
+        .await
+        .unwrap()
+        .is_some());
+
+    let (status, room) = request(
+        app.clone(),
+        Request::post(format!("/api/companies/{company_id}/groups"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"name":"Parity Room", "topic":"Company coordination"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{room}");
+    let room_id = room["result"]["id"].as_str().unwrap();
+    let (status, announcement) = request(
+        app.clone(),
+        Request::post(format!("/api/companies/{company_id}/announce"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"room_id":room_id, "content":"Company update"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{announcement}");
+    assert_eq!(announcement["message"]["content"], "Company update");
+
+    let (status, scheduled) = request(
+        app.clone(),
+        Request::post(format!("/api/companies/{company_id}/schedules"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"schedule_id":"schedule-1", "backend_task_id":"task-1", "title":"Daily review", "recurrence":"daily"}).to_string()))
+            .unwrap(),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{scheduled}");
+    assert_eq!(
+        scheduled["company"]["schedules"][0]["schedule_id"],
+        "schedule-1"
+    );
+
+    let mut approval_doc = company_os
+        .get_company_doc("local-user", company_id)
+        .await
+        .unwrap()
+        .unwrap();
+    approval_doc.approvals.push(serde_json::from_value(json!({
+        "approval_id":"approval-1", "kind":"external_side_effect", "title":"Review external action",
+        "status":"pending", "payload":{}, "requested_at": 1793145600.0
+    })).unwrap());
+    company_os.save_company_doc(&approval_doc).await.unwrap();
+    let (status, approved) = request(
+        app.clone(),
+        Request::post(format!(
+            "/api/companies/{company_id}/approvals/approval-1/approve"
+        ))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"note":"Reviewed"}).to_string()))
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    assert_eq!(approved["company"]["approvals"][0]["status"], "approved");
+
+    let (status, listed) = request(
+        app.clone(),
+        Request::get("/api/companies").body(Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(listed["count"], 2);
+    assert!(listed["companies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|company| company["company_id"] == company_id));
+    assert!(listed["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|company| company["id"] == company_id));
+
+    let (status, attached) = request(
+        app.clone(),
+        Request::post(format!("/api/companies/{company_id}/projects"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "project_id": "portfolio-project",
+                    "objective_ids": [],
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{attached}");
+    assert_eq!(
+        attached["company"]["projects"][0]["title"],
+        "Portfolio Project"
+    );
+    assert_eq!(
+        attached["company"]["projects"][0]["status_basis"],
+        "measured"
+    );
+
+    let (status, indexed) = request(
+        app.clone(),
+        Request::post(format!("/api/companies/{company_id}/projects/index"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "rows": [{ "id": "indexed-project" }] }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{indexed}");
+    assert_eq!(indexed["reachable"], true);
+    assert_eq!(indexed["added"], 1);
+    assert_eq!(indexed["company"]["projects"].as_array().unwrap().len(), 2);
+
+    let (status, hired) = request(
+        app.clone(),
+        Request::post(format!("/api/companies/{company_id}/employees"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "handle":"parity-worker", "role_title":"Engineer", "unit_name":"Platform"
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{hired}");
+    let (status, bot_companies) = request(
+        app.clone(),
+        Request::get("/api/bots/parity-worker/companies")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{bot_companies}");
+    assert_eq!(bot_companies["companies"][0]["company_id"], company_id);
+    assert_eq!(
+        bot_companies["companies"][0]["employment"]["status"],
+        "active"
+    );
+
+    project_repository
+        .scoped_to("local-user")
+        .put_domain_row(
+            "crew",
+            json!({
+                "project_id":"portfolio-project", "agent":"parity-worker", "role":"engineer",
+                "state":"active", "joined_at":"2026-10-28T00:00:00Z"
+            }),
+        )
+        .await
+        .unwrap();
+    let (status, bot_projects) = request(
+        app.clone(),
+        Request::get("/api/bots/parity-worker/projects")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{bot_projects}");
+    assert_eq!(bot_projects["projects"][0]["id"], "portfolio-project");
+    assert_eq!(bot_projects["projects"][0]["role"], "engineer");
+
+    let (status, migrated_figures) = request(
+        app.clone(),
+        Request::get(format!("/api/companies/{}/figures", legacy_company.id))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{migrated_figures}");
+    assert_eq!(
+        migrated_figures["data"]["figures"][0]["metric"],
+        "legacy_revenue"
+    );
+    assert_eq!(migrated_figures["data"]["figures"][0]["basis"], "budgeted");
+    assert!(company_os
+        .get_company_doc("local-user", &legacy_company.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .legacy_figures_imported_at
+        .is_some());
+    assert_eq!(
+        legacy_store
+            .list_figures(&legacy_company.id, None, 10)
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "migration must leave the original SQLite data intact"
+    );
+
+    let (status, figure_created) = request(
+        app.clone(),
+        Request::post(format!("/api/companies/{company_id}/figures"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "metric": "revenue",
+                    "basis": "actual",
+                    "value": 1200,
+                    "unit": "USD",
+                    "recorded_by": "operator"
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{figure_created}");
+    assert_eq!(figure_created["data"]["basis"], "actual");
+    assert_eq!(figure_created["data"]["value"], 1200);
+    let (status, figures) = request(
+        app.clone(),
+        Request::get(format!("/api/companies/{company_id}/figures?basis=actual"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{figures}");
+    assert_eq!(figures["data"]["figures"].as_array().unwrap().len(), 1);
+    assert_eq!(figures["data"]["figures"][0]["metric"], "revenue");
+    assert!(legacy_store
+        .list_figures(
+            company_id,
+            Some(phoenix_storage::companies::MeasurementBasis::Actual),
+            10
+        )
+        .await
+        .unwrap()
+        .is_empty());
+
+    let (status, hired) = request(
+        app.clone(),
+        Request::post(format!("/api/companies/{company_id}/employees"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "handle": "operations-lead",
+                    "role_title": "Operations Lead",
+                    "unit_name": "Operations"
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{hired}");
+    assert_eq!(hired["outcome"]["ok"], true);
+
+    let (status, workforce) = request(
+        app.clone(),
+        Request::get(format!("/api/companies/{company_id}/employees"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{workforce}");
+    assert_eq!(workforce["active_count"], 2);
+    assert!(workforce["employments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["agent_handle"] == "operations-lead"));
+    assert!(workforce["employments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["agent_handle"] == "parity-worker"));
+
+    let (status, employee) = request(
+        app.clone(),
+        Request::get(format!(
+            "/api/companies/{company_id}/employees/operations-lead"
+        ))
+        .body(Body::empty())
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{employee}");
+    assert_eq!(employee["employment"]["agent_handle"], "operations-lead");
+    assert_eq!(employee["agent_profile"]["handle"], "operations-lead");
+
+    let (status, work_created) = request(
+        app.clone(),
+        Request::post(format!("/api/companies/{company_id}/work"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "title": "Review the integration",
+                    "description": "Exercise the company work board",
+                    "priority": "high",
+                    "assignee_agent_handle": "operations-lead",
+                    "definition_of_done": ["The card is persisted", "The state transition is visible"]
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{work_created}");
+    let task_id = work_created["result"]["task"]["id"].as_str().unwrap();
+    let (status, moved) = request(
+        app.clone(),
+        Request::post(format!("/api/companies/{company_id}/work/{task_id}/move"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "column": "todo" }).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_eq!(moved["column"], "ready");
+    let (status, work) = request(
+        app.clone(),
+        Request::get(format!("/api/companies/{company_id}/work"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{work}");
+    assert_eq!(work["work"]["reachable"], true);
+    assert_eq!(work["items"][0]["task_id"], task_id);
+    assert_eq!(work["items"][0]["column"], "ready");
+
+    let (status, policy) = request(
+        app.clone(),
+        Request::patch(format!("/api/companies/{company_id}/loop"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "enabled": true, "interval_seconds": 120 }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{policy}");
+    assert_eq!(policy["company"]["loop_policy"]["enabled"], true);
+    let (status, loop_history) = request(
+        app.clone(),
+        Request::get(format!("/api/companies/{company_id}/loop?limit=10"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{loop_history}");
+    assert_eq!(loop_history["ticks"].as_array().unwrap().len(), 0);
+
+    let (status, rituals) = request(
+        app.clone(),
+        Request::get(format!("/api/companies/{company_id}/loop/rituals"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{rituals}");
+    assert_eq!(rituals["due"].as_array().unwrap().len(), 4);
+    assert_eq!(rituals["ran"].as_array().unwrap().len(), 4);
+
+    let (status, tick) = request(
+        app.clone(),
+        Request::post(format!("/api/companies/{company_id}/loop/tick"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tick}");
+    assert_eq!(tick["tick"]["outcome"], "paused");
+    assert!(tick["tick"]["reason"].as_str().unwrap().contains("draft"));
+    let (status, loop_history) = request(
+        app.clone(),
+        Request::get(format!("/api/companies/{company_id}/loop?limit=10"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{loop_history}");
+    assert_eq!(loop_history["ticks"].as_array().unwrap().len(), 1);
+
+    let (status, detail) = request(
+        app,
+        Request::get(format!("/api/companies/{company_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["company"]["company_id"], company_id);
+    let legacy_rows = legacy_store.list_companies(20).await.unwrap();
+    assert_eq!(
+        legacy_rows.len(),
+        1,
+        "SurrealDB-created companies stay out of SQLite"
+    );
+    assert_eq!(legacy_rows[0].id, legacy_company.id);
 }
 
 #[tokio::test]

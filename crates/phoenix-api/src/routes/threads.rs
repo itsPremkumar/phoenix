@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use phoenix_core::{RunId, ThreadId};
 use phoenix_storage::{
@@ -21,7 +21,7 @@ use phoenix_storage::{
     ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow,
 };
 
-use crate::{AppState, Principal, memory_owner_for_principal};
+use crate::{memory_owner_for_principal, AppState, Principal};
 
 fn thread_error(error: phoenix_core::PhoenixError) -> Response {
     let status = match &error {
@@ -117,6 +117,10 @@ pub fn router() -> Router<AppState> {
             get(get_artifact).put(put_artifact),
         )
         .route("/api/threads/{thread_id}/runs/page", get(page_runs))
+        .route(
+            "/api/threads/{thread_id}/runs/{run_id}",
+            get(get_thread_run),
+        )
         .route("/api/runs/{run_id}/feedback", get(list_run_feedback))
         .route(
             "/api/threads/{thread_id}/runs/{run_id}/events",
@@ -191,6 +195,54 @@ pub fn router() -> Router<AppState> {
         .route("/api/threads/{thread_id}/mode", get(get_mode).put(set_mode))
         .route("/api/threads/{thread_id}/name", get(get_name).put(set_name))
         .route("/api/threads/{thread_id}/fork", post(fork_thread))
+}
+
+/// Read a run only when it belongs to this thread and the authenticated owner.
+/// Keep the Alpha response fields that Phoenix can measure from its durable run
+/// row; fields without a Phoenix source retain the response model defaults.
+async fn get_thread_run(
+    State(state): State<AppState>,
+    Path((thread_raw, run_raw)): Path<(String, String)>,
+    principal: Principal,
+) -> Response {
+    let thread_id = match ThreadId::from_str(&thread_raw) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let run_id = match RunId::from_str(&run_raw) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    let repository: std::sync::Arc<dyn RunRepository> = state
+        .run_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+    match repository
+        .scoped_to(&memory_owner_for_principal(&principal))
+        .get_run(run_id)
+        .await
+    {
+        Ok(Some(run)) if run.thread_id == thread_id.to_string() => Json(json!({
+            "run_id": run.id,
+            "thread_id": run.thread_id,
+            "assistant_id": Value::Null,
+            "status": run.state,
+            "metadata": {},
+            "kwargs": {},
+            "multitask_strategy": "reject",
+            "created_at": run.created_at.clone(),
+            "updated_at": run.ended_at.as_deref().unwrap_or(&run.created_at),
+            "model": run.model,
+            "error": run.error,
+            "total_input_tokens": run.tokens_in,
+            "total_output_tokens": run.tokens_out,
+            "total_tokens": run.tokens_in.saturating_add(run.tokens_out),
+            "token_usage_by_model": Value::Null,
+        }))
+        .into_response(),
+        Ok(_) => api_error(StatusCode::NOT_FOUND, "run not found"),
+        Err(error) => thread_error(error),
+    }
 }
 
 /// Body of `POST /api/threads/search`.

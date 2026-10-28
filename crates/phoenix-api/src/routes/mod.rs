@@ -21,12 +21,12 @@ pub mod captures;
 pub mod channels;
 pub mod checkpoints;
 pub mod commands;
+pub mod companies;
 pub mod company;
 pub mod company_blueprints;
-pub mod companies;
 pub mod context_windows;
-pub mod control_plane;
 pub mod contracts;
+pub mod control_plane;
 pub mod council;
 pub mod cron;
 pub mod effects;
@@ -55,9 +55,9 @@ pub mod operator;
 pub mod peers;
 pub mod plan_mode;
 pub mod policy;
+pub mod proactive;
 pub mod project_instructions;
 pub mod projects;
-pub mod proactive;
 pub mod quality;
 pub mod recipes;
 pub mod repair;
@@ -84,19 +84,12 @@ use crate::AppState;
 /// The identity repository uses the SurrealDB `kv` table when SurrealDB is
 /// selected. The SQLite compatibility route retains its existing key/value
 /// table, without introducing a second store for SurrealDB deployments.
-pub(crate) async fn kv_read(
-    state: &AppState,
-    key: &str,
-) -> phoenix_core::Result<Option<String>> {
+pub(crate) async fn kv_read(state: &AppState, key: &str) -> phoenix_core::Result<Option<String>> {
     state.auth.identity().kv_get(key).await
 }
 
 /// Write one durable key/value record to the selected primary datastore.
-pub(crate) async fn kv_write(
-    state: &AppState,
-    key: &str,
-    value: &str,
-) -> phoenix_core::Result<()> {
+pub(crate) async fn kv_write(state: &AppState, key: &str, value: &str) -> phoenix_core::Result<()> {
     state.auth.identity().kv_set(key, value).await
 }
 

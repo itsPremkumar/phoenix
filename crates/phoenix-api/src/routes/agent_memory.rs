@@ -496,14 +496,13 @@ async fn recall(
         }
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     };
-    let assembler = match memory_plugin_service(
-        &state,
-        phoenix_memory::MemoryPlugin::CONTEXT_PLUGIN,
-        || ContextAssembler::new(state.memory.clone()),
-    ) {
-        Ok(service) => service,
-        Err(response) => return response,
-    };
+    let assembler =
+        match memory_plugin_service(&state, phoenix_memory::MemoryPlugin::CONTEXT_PLUGIN, || {
+            ContextAssembler::new(state.memory.clone())
+        }) {
+            Ok(service) => service,
+            Err(response) => return response,
+        };
     let budget = body
         .context_budget_bytes
         .unwrap_or(state.config.memory.context_budget_bytes)
@@ -877,16 +876,15 @@ fn consolidation_service(
     let service = memory_plugin_service(
         state,
         phoenix_memory::MemoryPlugin::CONSOLIDATION_PLUGIN,
-        || {
-        phoenix_memory::ConsolidationService::new(state.memory.clone())
-        },
+        || phoenix_memory::ConsolidationService::new(state.memory.clone()),
     )?;
-    let service = service.as_ref().clone().with_policy(
-        phoenix_memory::ConsolidationPolicy {
+    let service = service
+        .as_ref()
+        .clone()
+        .with_policy(phoenix_memory::ConsolidationPolicy {
             max_items_per_type: state.config.memory.max_items_per_type,
             ..phoenix_memory::ConsolidationPolicy::default()
-        },
-    );
+        });
     if !state.config.memory.model_conflict_detection {
         return Ok(service);
     }
@@ -945,7 +943,9 @@ where
             &format!("memory plugin `{plugin_id}` is not part of the active composition"),
         ));
     };
-    Ok(std::sync::Arc::new(prototype.bind_memory(state.memory.clone())))
+    Ok(std::sync::Arc::new(
+        prototype.bind_memory(state.memory.clone()),
+    ))
 }
 
 /// The summary service, with a model summarizer when one is configured.
@@ -963,10 +963,12 @@ fn summary_service(state: &AppState) -> Result<phoenix_memory::SummaryService, R
     let Some(model) = state.config.default_model.clone() else {
         return Ok(service);
     };
-    Ok(service.with_summarizer(std::sync::Arc::new(phoenix_memory::ModelSummarizer::new(
-        std::sync::Arc::new(state.models.clone()),
-        model,
-    ))))
+    Ok(
+        service.with_summarizer(std::sync::Arc::new(phoenix_memory::ModelSummarizer::new(
+            std::sync::Arc::new(state.models.clone()),
+            model,
+        ))),
+    )
 }
 
 fn api_error(status: StatusCode, message: &str) -> Response {

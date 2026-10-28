@@ -21,14 +21,16 @@ use phoenix_core::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-
 /// Bump when an on-disk shape changes incompatibly. A document written by a
 /// newer version is refused by the loader, never guessed at.
 pub const COMPANY_STORE_SCHEMA_VERSION: u32 = 1;
 
 /// A short, collision-resistant, prefixed identifier.
 pub fn new_id(prefix: &str) -> String {
-    format!("{prefix}-{}", &uuid::Uuid::new_v4().simple().to_string()[..10])
+    format!(
+        "{prefix}-{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..10]
+    )
 }
 
 /// A timestamp in the Unix-seconds shape the frontend renders.
@@ -75,12 +77,24 @@ pub mod tier {
 
 /// Rank of an autonomy tier, or `None` for an unknown value.
 pub fn tier_rank(value: &str) -> Option<u8> {
-    value.as_bytes().first().copied().filter(|b| (b'0'..=b'4').contains(b)).map(|b| b - b'0')
+    Some(match value.trim() {
+        tier::T0_OBSERVE => 0,
+        tier::T1_ADVISE => 1,
+        tier::T2_EXECUTE_ROUTINE => 2,
+        tier::T3_SELF_DIRECT => 3,
+        tier::T4_AUTONOMOUS => 4,
+        _ => return None,
+    })
 }
 
 /// Rank of a clearance level (`L1_WORKER` … `L5_EXECUTIVE`), or `None`.
 pub fn clearance_rank(value: &str) -> Option<u8> {
-    value.as_bytes().get(1).copied().filter(|b| (b'1'..=b'5').contains(b)).map(|b| b - b'0')
+    value
+        .as_bytes()
+        .get(1)
+        .copied()
+        .filter(|b| (b'1'..=b'5').contains(b))
+        .map(|b| b - b'0')
 }
 
 // --------------------------------------------------------------------------- #
@@ -382,7 +396,9 @@ fn acct_id() -> String {
 
 impl Accountability {
     pub fn active_or_primary(&self) -> &str {
-        self.active_agent_handle.as_deref().unwrap_or(&self.primary_agent_handle)
+        self.active_agent_handle
+            .as_deref()
+            .unwrap_or(&self.primary_agent_handle)
     }
 }
 
@@ -752,6 +768,9 @@ pub struct CompanyDoc {
     /// When each ritual last actually ran, as a Unix timestamp.
     #[serde(default)]
     pub last_ritual_at: Value,
+    /// Completion stamp for the one-time import of legacy SQLite figures.
+    #[serde(default)]
+    pub legacy_figures_imported_at: Option<f64>,
     #[serde(default = "now_ts")]
     pub created_at: f64,
     #[serde(default = "now_ts")]
@@ -844,6 +863,7 @@ impl CompanyDoc {
             consecutive_no_progress_ticks: 0,
             recent_outcomes: Vec::new(),
             last_ritual_at: Value::Object(Default::default()),
+            legacy_figures_imported_at: None,
             created_at: now_ts(),
             updated_at: now_ts(),
             archived_at: None,
@@ -880,11 +900,17 @@ impl CompanyDoc {
     }
 
     pub fn active_employments(&self) -> Vec<&Employment> {
-        self.employments.iter().filter(|emp| emp.is_active()).collect()
+        self.employments
+            .iter()
+            .filter(|emp| emp.is_active())
+            .collect()
     }
 
     pub fn pending_approvals(&self) -> Vec<&ApprovalRequest> {
-        self.approvals.iter().filter(|a| a.status == "pending").collect()
+        self.approvals
+            .iter()
+            .filter(|a| a.status == "pending")
+            .collect()
     }
 
     /// Structural self-check: reports rather than raises, so a partially
@@ -934,8 +960,11 @@ impl CompanyDoc {
                 }
             }
         }
-        let seen_objectives: Vec<&str> =
-            self.objectives.iter().map(|o| o.objective_id.as_str()).collect();
+        let seen_objectives: Vec<&str> = self
+            .objectives
+            .iter()
+            .map(|o| o.objective_id.as_str())
+            .collect();
         for project in &self.projects {
             for objective_id in &project.objective_ids {
                 if !seen_objectives.contains(&objective_id.as_str()) {
@@ -964,16 +993,16 @@ impl CompanyDoc {
 // Repository contract
 // --------------------------------------------------------------------------- #
 
-/// Owner-scoped persistence for company documents and the append-only tick
-/// ledger. The SurrealDB implementation is primary; the SQLite `Store`
-/// implementation is the compatibility facade.
+/// Owner-scoped persistence for company documents and append-only company ledgers.
+/// SurrealDB is the active repository; SQLite remains only a legacy import source.
 #[async_trait]
 pub trait CompanyOsRepository: Send + Sync {
     /// One company document, or `None` when this owner has no such company.
     /// An unreadable document is an error, never an empty roster: an empty
     /// roster reads exactly like "this owner has no companies" and would be
     /// indistinguishable from data loss.
-    async fn get_company_doc(&self, owner_id: &str, company_id: &str) -> Result<Option<CompanyDoc>>;
+    async fn get_company_doc(&self, owner_id: &str, company_id: &str)
+    -> Result<Option<CompanyDoc>>;
 
     /// Every company id this owner has, oldest first.
     async fn list_company_ids(&self, owner_id: &str) -> Result<Vec<String>>;
@@ -992,5 +1021,20 @@ pub trait CompanyOsRepository: Send + Sync {
         company_id: &str,
         limit: usize,
     ) -> Result<Vec<TickRecord>>;
-}
 
+    /// Append a company figure, idempotently accepting an identical retry.
+    async fn append_company_figure(
+        &self,
+        owner_id: &str,
+        figure: &crate::companies::CompanyFigureRow,
+    ) -> Result<()>;
+
+    /// Read owner-scoped figures newest first, optionally filtered by basis.
+    async fn list_company_figures(
+        &self,
+        owner_id: &str,
+        company_id: &str,
+        basis: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<crate::companies::CompanyFigureRow>>;
+}
