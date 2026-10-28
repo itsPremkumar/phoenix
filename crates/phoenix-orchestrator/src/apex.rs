@@ -1064,4 +1064,9 @@ mod tests {
         assert!(!ApexAgentRole::Observer.requires_isolated_workspace());
         assert!(ApexAgentRole::Reviewer.is_reviewer());
     }
+
+/// Get the current APEX mode.
+pub fn get_mode() -> &'static str {
+    "off"
+}
 }

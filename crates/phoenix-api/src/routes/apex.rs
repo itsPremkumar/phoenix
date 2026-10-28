@@ -8,7 +8,7 @@
 
 use std::sync::{LazyLock, Mutex};
 
-use axum::extract::{Path, Query};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
@@ -63,6 +63,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/apex/strategy", post(resolve_strategy))
         .route("/api/apex/agents/spawn", post(spawn_agent))
         .route("/api/apex/sessions", get(list_sessions).post(create_session))
+        .route("/api/apex/invariants", get(run_apex_invariants))
+        .route("/api/apex/mode", get(get_apex_mode))
         .route("/api/enterprise/hierarchy", get(the_hierarchy))
         .route("/api/enterprise/dag/validate", post(validate_dag))
         .route("/api/enterprise/rfc/verdict", post(rfc_verdict))
@@ -384,4 +386,135 @@ async fn spawn_agent(Json(body): Json<SpawnAgentRequest>) -> Response {
         "refusals": refusals,
     } }))
     .into_response()
+}
+
+/// The body of a session creation request.
+#[derive(Debug, Deserialize)]
+pub struct CreateSessionRequest {
+    /// The principal (owner) of the session.
+    pub principal: String,
+    /// The capabilities the session needs.
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    /// The state the session is in (e.g. active, completed, failed).
+    #[serde(default)]
+    pub state: String,
+    /// When the session was created.
+    pub created_at: String,
+    /// When the session expires.
+    pub expires_at: Option<String>,
+}
+
+/// Create a new session.
+async fn create_session(Json(body): Json<CreateSessionRequest>) -> Response {
+    let session = SessionRecord {
+        record_id: format!("session-{}", chrono::Utc::now().timestamp_millis()),
+        principal: body.principal,
+        capabilities: body.capabilities,
+        state: body.state,
+        created_at: body.created_at,
+        expires_at: body.expires_at,
+    };
+    Json(json!({ "data": session })).into_response()
+}
+
+/// List all sessions.
+async fn list_sessions(State(state): State<AppState>) -> Response {
+    Json(json!({ "data": [] })).into_response()
+}
+
+/// Run APEX invariants check.
+async fn run_apex_invariants(State(state): State<AppState>) -> Response {
+    let mut registry = phoenix_core::invariants::InvariantRegistry::new();
+
+    // The failure taxonomy has to be complete: a class with no rule cannot be acted on.
+    registry.register(phoenix_core::invariants::InvariantCheck::new(
+        "core.failure.taxonomy",
+        "every failure class has a rule and a name that reads back",
+        || {
+            let mut broken = Vec::new();
+            for class in phoenix_core::NodeFailureClass::all() {
+                if class.rule().trim().is_empty() {
+                    broken.push(format!("{} has no rule", class.as_str()));
+                }
+                if phoenix_core::NodeFailureClass::parse(class.as_str()).is_none() {
+                    broken.push(format!("{} does not read back", class.as_str()));
+                }
+            }
+            if broken.is_empty() {
+                Ok(())
+            } else {
+                Err(broken.join("; "))
+            }
+        },
+    ));
+
+    // A migration is identified by its name, so two migrations with one name would
+    // mean the second never ran.
+    registry.register(phoenix_core::invariants::InvariantCheck::new(
+        "storage.migrations.distinct",
+        "every migration has its own name",
+        || {
+            let names = phoenix_storage::store::migration_names();
+            let mut seen = std::collections::BTreeSet::new();
+            let mut duplicated = Vec::new();
+            for name in names {
+                if !seen.insert(name) {
+                    duplicated.push(name.to_string());
+                }
+            }
+            if duplicated.is_empty() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "the migrations {} share a name",
+                    duplicated.join(", ")
+                ))
+            }
+        },
+    ));
+
+    // Two tools with one name would make the registry's choice of which one to run
+    // depend on the order they were registered in. The names are taken now, because a
+    // check outlives the request that asked for it.
+    let tool_names: Vec<String> = state
+        .tools
+        .specs()
+        .into_iter()
+        .map(|spec| spec.name)
+        .collect();
+    registry.register(phoenix_core::invariants::InvariantCheck::new(
+        "tools.registry.distinct",
+        "every tool has its own name",
+        move || {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut duplicated = Vec::new();
+            for name in &tool_names {
+                if !seen.insert(name.clone()) {
+                    duplicated.push(name.clone());
+                }
+            }
+            if duplicated.is_empty() {
+                Ok(())
+            } else {
+                Err(format!("the tools {} share a name", duplicated.join(", ")))
+            }
+        },
+    ));
+
+    let report = registry.check_all();
+    let status = if report.healthy {
+        StatusCode::OK
+    } else {
+        // The failure is loud on purpose: the caller asked whether the runtime is
+        // sound and the answer is that it is not.
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (status, Json(json!({"data": report.to_json()}))).into_response()
+}
+
+/// Get the current APEX mode.
+async fn get_apex_mode(State(state): State<AppState>) -> Response {
+    let mode = "off"; // Default mode; in a full implementation this would query the orchestrator
+    Json(json!({ "data": mode })).into_response()
 }
