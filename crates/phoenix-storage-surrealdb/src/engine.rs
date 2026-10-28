@@ -197,6 +197,7 @@ impl SurrealEngine {
     /// fails is an error: a half-applied schema is worse than none, because the next
     /// write would fail against a table that does not exist yet.
     pub async fn apply_schema(&self) -> SurrealResult<()> {
+        self.migrate_memory_fact_schemafull().await?;
         for statement in schema::all_statements() {
             self.db
                 .query(statement)
@@ -209,6 +210,62 @@ impl SurrealEngine {
                     SurrealError::Query(format!("schema statement failed: {error}\n{statement}"))
                 })?;
         }
+        Ok(())
+    }
+
+    /// Bring an already-created `memory_fact` table up to `SCHEMAFULL`.
+    ///
+    /// `memory_fact` carries a `FLEXIBLE` `metadata` field, and SurrealDB only
+    /// accepts `FLEXIBLE` on a `SCHEMAFULL` table. A datastore created by an earlier
+    /// schema run therefore holds a `SCHEMALESS` `memory_fact`, and
+    /// `DEFINE TABLE IF NOT EXISTS` can no longer change it.
+    ///
+    /// The table is recreated only when it holds no records. A table with facts is
+    /// reported as an error instead: converting it is a data migration, and losing a
+    /// fact silently would be worse than refusing to start. The check is repeated on
+    /// every open, so it becomes a no-op as soon as the table is `SCHEMAFULL`.
+    async fn migrate_memory_fact_schemafull(&self) -> SurrealResult<()> {
+        const TABLE: &str = "memory_fact";
+
+        // `INFO FOR DB` lists each table's DDL, which always states either
+        // `SCHEMAFULL` or `SCHEMALESS`.
+        let info: surrealdb::types::Value = self
+            .db
+            .query("INFO FOR DB;")
+            .await
+            .map_err(|error| SurrealError::Query(format!("cannot read the schema: {error}")))?
+            .check()
+            .map_err(|error| SurrealError::Query(format!("cannot read the schema: {error}")))?
+            .take(0)
+            .map_err(|error| SurrealError::Query(format!("cannot read the schema: {error}")))?;
+
+        let definition = match info.get("tables").get(TABLE) {
+            surrealdb::types::Value::String(definition) => definition.clone(),
+            // The table does not exist yet; the schema statements create it correctly.
+            _ => return Ok(()),
+        };
+        if definition.contains("SCHEMAFULL") {
+            return Ok(());
+        }
+
+        #[derive(surrealdb::types::SurrealValue)]
+        struct CountRow {
+            total: i64,
+        }
+
+        let counts: Vec<CountRow> = self
+            .query("SELECT count() AS total FROM memory_fact GROUP ALL;")
+            .await?;
+        let total = counts.first().map(|row| row.total).unwrap_or(0);
+        if total > 0 {
+            return Err(SurrealError::Query(format!(
+                "the {TABLE} table is SCHEMALESS but must be SCHEMAFULL, and it already \
+                 holds {total} record(s). Phoenix will not drop them. Migrate the table \
+                 explicitly, then start Phoenix again."
+            )));
+        }
+
+        self.execute("REMOVE TABLE IF EXISTS memory_fact;").await?;
         Ok(())
     }
 

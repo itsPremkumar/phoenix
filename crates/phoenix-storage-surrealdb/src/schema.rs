@@ -750,7 +750,7 @@ pub const COGNITION_SCHEMA: &[&str] = &[
     // `observed_at` (when the agent learned it). A fact is never deleted: it is
     // invalidated, so the graph keeps its history.
     r#"
-    DEFINE TABLE IF NOT EXISTS memory_fact TYPE RELATION IN memory_entity OUT memory_entity
+    DEFINE TABLE IF NOT EXISTS memory_fact TYPE RELATION IN memory_entity OUT memory_entity SCHEMAFULL
         CHANGEFEED 30d
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS fact_id ON TABLE memory_fact TYPE string;
@@ -1042,7 +1042,7 @@ pub const COGNITION_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS memory_skill_name ON TABLE memory_skill FIELDS owner_id, scope, name_normalized UNIQUE;
     DEFINE INDEX IF NOT EXISTS memory_skill_status ON TABLE memory_skill FIELDS owner_id, scope, status;
     DEFINE INDEX IF NOT EXISTS memory_skill_fts
-        ON TABLE memory_skill FIELDS name_normalized, description
+        ON TABLE memory_skill FIELDS name_normalized
         FULLTEXT ANALYZER phoenix_prose BM25;
     DEFINE INDEX IF NOT EXISTS memory_skill_hnsw
         ON TABLE memory_skill FIELDS embedding
