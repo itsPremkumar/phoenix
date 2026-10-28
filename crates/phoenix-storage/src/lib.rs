@@ -27,6 +27,7 @@ pub mod bot_repository;
 pub mod brain;
 pub mod browser_runs;
 pub mod capability;
+pub mod capability_ledger;
 pub mod capability_repository;
 pub mod channels;
 pub mod chunks;
@@ -121,6 +122,11 @@ pub use bot_config_repository::BotConfigRepository;
 pub use bot_repository::{BotRepository, SwarmRepository};
 pub use brain::NewBrainProposal;
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
+pub use capability_ledger::{
+    clamp_limit, validate_collection, validate_record_id, CapabilityLedger, LedgerEvent,
+    LedgerRecord, RecordWithEvents, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
+};
+
 pub use capability_repository::CapabilityRepository;
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
 pub use context_windows::{

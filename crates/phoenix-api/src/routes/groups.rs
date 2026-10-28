@@ -51,6 +51,15 @@ pub fn router() -> Router<AppState> {
             "/api/groups/{name}/members/{bot_name}/exclude",
             post(exclude_member),
         )
+        // Coordination.
+        .route(
+            "/api/groups/{name}/coordination",
+            post(claim_resource).delete(release_claim),
+        )
+        .route(
+            "/api/groups/{name}/reconcile",
+            post(initiate_reconcile),
+        )
         // Messages.
         .route(
             "/api/groups/{name}/messages",
@@ -184,6 +193,26 @@ pub struct AddMember {
     pub bot_name: String,
     #[serde(default)]
     pub role: Option<String>,
+}
+
+/// Body of `POST /api/groups/{name}/coordination/claim`.
+#[derive(Debug, Deserialize)]
+pub struct ClaimResource {
+    /// The resource to claim (e.g. a tool, a capability, a task).
+    pub resource: String,
+    /// The purpose of the claim.
+    #[serde(default)]
+    pub purpose: Option<String>,
+}
+
+/// Body of `POST /api/groups/{name}/reconcile`.
+#[derive(Debug, Deserialize)]
+pub struct ReconcileRequest {
+    /// The resolution mode: "accept" or "reject".
+    pub resolution: String,
+    /// Optional reason for the resolution.
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 /// Body of `POST /api/groups/{name}/messages`.
@@ -593,6 +622,45 @@ async fn exclude_member(
     {
         Ok(true) => Json(json!({"excluded": bot_name})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "member not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn claim_resource(
+    State(state): State<AppState>,
+    Path((name, claim_id)): Path<(String, String)>,
+    Json(body): Json<ClaimResource>,
+) -> Response {
+    let group = match resolve(&state, &name).await {
+        Ok(group) => group,
+        Err(response) => return response,
+    };
+    match state
+        .groups()
+        .claim_resource(&group.id, &claim_id, &body.resource)
+        .await
+    {
+        Ok(()) => Json(json!({"claimed": body.resource})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "claim not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn initiate_reconcile(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<ReconcileRequest>,
+) -> Response {
+    let group = match resolve(&state, &name).await {
+        Ok(group) => group,
+        Err(response) => return response,
+    };
+    match state
+        .groups()
+        .initiate_reconcile(&group.id, &body.resolution)
+        .await
+    {
+        Ok(()) => Json(json!({"reconciled": true})).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
@@ -1227,7 +1295,7 @@ async fn coordination_reclaim(
     };
     match state
         .groups()
-        .reclaim_group_claim(&group.id, &claim.resource)
+        .release_group_claim(&group.id, &claim.resource)
         .await
     {
         Ok(true) => Json(json!({"reclaimed": true})).into_response(),

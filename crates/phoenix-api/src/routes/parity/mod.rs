@@ -1,0 +1,303 @@
+//! Shared plumbing for the Alpha-parity capability routes.
+//!
+//! Every module under `parity::` follows the same contract:
+//!
+//! * storage is the durable [`CapabilityLedger`] (SurrealDB). When the ledger is not
+//!   configured the route answers **503** with an explicit reason instead of writing
+//!   anywhere else - the storage rule is fail-closed, never "fall back to SQLite".
+//! * reads and writes are owner-scoped through [`Principal`], so two operators on one
+//!   installation never see each other's capability records.
+//! * mutations are optimistic: the record version read is the version written back.
+//!   A concurrent writer produces **409**, never a lost update.
+//! * every state change appends a journal event, so a capability's history is
+//!   replayable (`/events`, `/ledger` surfaces) without a second audit table.
+
+use std::sync::Arc;
+
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use phoenix_core::PhoenixError;
+use phoenix_identity::Principal;
+use phoenix_storage::capability_ledger::{
+    CapabilityLedger, LedgerEvent, LedgerRecord, RecordWithEvents,
+};
+use serde_json::{json, Value};
+
+use crate::{memory_owner_for_principal, AppState};
+
+/// The owner string every capability record is partitioned by.
+pub(crate) fn owner(principal: &Principal) -> String {
+    memory_owner_for_principal(principal)
+}
+
+/// Resolve the owner-scoped ledger, or the 503 the caller must report.
+pub(crate) fn ledger_for(
+    state: &AppState,
+    principal: &Principal,
+) -> Result<Arc<dyn CapabilityLedger>, Response> {
+    match state.capability_ledger.as_ref() {
+        Some(ledger) => Ok(ledger.scoped_to(&owner(principal))),
+        None => Err(unavailable(
+            "the durable capability ledger is not configured; select SurrealDB as the primary engine",
+        )),
+    }
+}
+
+/// 503 for a capability whose durable backend is absent.
+pub(crate) fn unavailable(message: &str) -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({"error": message, "backend": "surrealdb", "durable": false})),
+    )
+        .into_response()
+}
+
+/// 200 with a JSON body.
+pub(crate) fn ok(value: Value) -> Response {
+    Json(value).into_response()
+}
+
+/// 201 with a JSON body.
+pub(crate) fn created(value: Value) -> Response {
+    (StatusCode::CREATED, Json(value)).into_response()
+}
+
+/// 400 with the caller's message.
+pub(crate) fn bad(message: impl Into<String>) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({"error": message.into()})),
+    )
+        .into_response()
+}
+
+/// 404 naming the resource that is missing.
+pub(crate) fn not_found(what: impl std::fmt::Display) -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({"error": format!("{what} not found")})),
+    )
+        .into_response()
+}
+
+/// 409 for a state or version conflict.
+pub(crate) fn conflict(message: impl Into<String>) -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({"error": message.into()})),
+    )
+        .into_response()
+}
+
+/// 422 for a request that is well-formed but not acceptable in the current state.
+pub(crate) fn unprocessable(message: impl Into<String>) -> Response {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(json!({"error": message.into()})),
+    )
+        .into_response()
+}
+
+/// Map a storage error onto the HTTP contract.
+pub(crate) fn map_error(error: PhoenixError) -> Response {
+    match &error {
+        PhoenixError::Invalid(message) if message.starts_with("version_conflict") => {
+            conflict(message.clone())
+        }
+        PhoenixError::Invalid(message) => bad(message.clone()),
+        PhoenixError::NotFound { entity, id } => not_found(format!("{entity} `{id}`")),
+        PhoenixError::PermissionDenied(message) => (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": message.clone()})),
+        )
+            .into_response(),
+        other => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": other.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+/// A fresh identifier with a capability prefix.
+pub(crate) fn new_id(prefix: &str) -> String {
+    format!("{prefix}_{}", uuid::Uuid::now_v7().simple())
+}
+
+/// The public JSON shape of a ledger record.
+pub(crate) fn record_json(record: &LedgerRecord) -> Value {
+    json!({
+        "id": record.record_id,
+        "collection": record.collection,
+        "state": record.state,
+        "version": record.version,
+        "body": record.body,
+        "created_at": record.created_at,
+        "updated_at": record.updated_at,
+    })
+}
+
+/// The public JSON shape of a record plus its journal.
+pub(crate) fn record_with_events_json(value: &RecordWithEvents) -> Value {
+    let mut body = record_json(&value.record);
+    body["events"] = json!(value.events.iter().map(event_json).collect::<Vec<_>>());
+    body
+}
+
+/// The public JSON shape of one journal event.
+pub(crate) fn event_json(event: &LedgerEvent) -> Value {
+    json!({
+        "event_id": event.event_id,
+        "seq": event.seq,
+        "kind": event.kind,
+        "body": event.body,
+        "at": event.at,
+    })
+}
+
+/// Load a record or answer 404.
+pub(crate) async fn load(
+    ledger: &Arc<dyn CapabilityLedger>,
+    collection: &str,
+    id: &str,
+) -> Result<LedgerRecord, Response> {
+    ledger
+        .get(collection, id)
+        .await
+        .map_err(map_error)?
+        .ok_or_else(|| not_found(format!("{collection} `{id}`")))
+}
+
+/// Refuse a transition the record's current state does not allow.
+pub(crate) fn require_state(record: &LedgerRecord, allowed: &[&str]) -> Result<(), Response> {
+    if allowed.iter().any(|state| *state == record.state) {
+        Ok(())
+    } else {
+        Err(conflict(format!(
+            "`{}` is in state `{}`; this operation requires one of: {}",
+            record.record_id,
+            record.state,
+            allowed.join(", ")
+        )))
+    }
+}
+
+/// Read-modify-write one record under its version, retrying once on a lost race.
+///
+/// The closure runs at most twice, so it must be a pure transformation of the body.
+pub(crate) async fn mutate_with_state<F>(
+    ledger: &Arc<dyn CapabilityLedger>,
+    collection: &str,
+    id: &str,
+    next_state: Option<&str>,
+    mut apply: F,
+) -> Result<LedgerRecord, Response>
+where
+    F: FnMut(&mut Value) -> Result<(), Response>,
+{
+    for attempt in 0..2 {
+        let record = load(ledger, collection, id).await?;
+        let mut body = record.body.clone();
+        apply(&mut body)?;
+        let state = next_state.unwrap_or(&record.state).to_owned();
+        match ledger
+            .put(collection, id, &state, body, Some(record.version))
+            .await
+        {
+            Ok(updated) => return Ok(updated),
+            Err(PhoenixError::Invalid(message))
+                if message.starts_with("version_conflict") && attempt == 0 =>
+            {
+                continue;
+            }
+            Err(error) => return Err(map_error(error)),
+        }
+    }
+    Err(conflict(format!(
+        "`{id}` changed while it was being updated; retry the request"
+    )))
+}
+
+/// [`mutate_with_state`] without a state change.
+pub(crate) async fn mutate<F>(
+    ledger: &Arc<dyn CapabilityLedger>,
+    collection: &str,
+    id: &str,
+    apply: F,
+) -> Result<LedgerRecord, Response>
+where
+    F: FnMut(&mut Value) -> Result<(), Response>,
+{
+    mutate_with_state(ledger, collection, id, None, apply).await
+}
+
+/// Transition a record and journal the change in one call.
+pub(crate) async fn transition<F>(
+    ledger: &Arc<dyn CapabilityLedger>,
+    collection: &str,
+    id: &str,
+    allowed: &[&str],
+    next_state: &str,
+    kind: &str,
+    mut apply: F,
+) -> Result<RecordWithEvents, Response>
+where
+    F: FnMut(&mut Value) -> Result<(), Response>,
+{
+    let current = load(ledger, collection, id).await?;
+    require_state(&current, allowed)?;
+    let updated = mutate_with_state(ledger, collection, id, Some(next_state), &mut apply).await?;
+    let events = ledger
+        .record_event(
+            collection,
+            id,
+            kind,
+            json!({"from": current.state, "to": next_state}),
+        )
+        .await
+        .map_err(map_error)?;
+    let _ = updated;
+    Ok(events)
+}
+
+/// Append a journal event without changing the record.
+pub(crate) async fn journal(
+    ledger: &Arc<dyn CapabilityLedger>,
+    collection: &str,
+    id: &str,
+    kind: &str,
+    body: Value,
+) -> Result<RecordWithEvents, Response> {
+    ledger
+        .record_event(collection, id, kind, body)
+        .await
+        .map_err(map_error)
+}
+
+/// Clamp a `limit` query parameter.
+pub(crate) fn limit_from(raw: Option<&str>) -> usize {
+    raw.and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(phoenix_storage::capability_ledger::DEFAULT_LIST_LIMIT)
+}
+
+/// A required non-empty string field from a JSON body.
+pub(crate) fn required_str(body: &Value, field: &str) -> Result<String, Response> {
+    match body.get(field).and_then(Value::as_str) {
+        Some(value) if !value.trim().is_empty() => Ok(value.trim().to_owned()),
+        _ => Err(bad(format!("`{field}` is required and must be a non-empty string"))),
+    }
+}
+pub mod completion;
+
+use axum::Router;
+
+
+// (AppState is imported once at the top of this file; the aggregate router uses it.)
+
+/// Every Alpha-parity capability router, merged.
+///
+/// One merge point keeps the main router assembly readable as modules are added.
+pub fn router() -> Router<AppState> {
+    Router::new().merge(completion::router())
+}

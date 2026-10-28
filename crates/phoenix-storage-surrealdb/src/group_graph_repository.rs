@@ -470,6 +470,45 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         .await
     }
 
+    async fn claim_resource(&self, group_id: &str, claim_id: &str, resource: &str) -> Result<()> {
+        let id = Self::stable_id("resource_claim", &format!("{group_id}\u{1f}{claim_id}\u{1f}{resource}"));
+        let doc = GroupResourceClaim {
+            group_id: group_id.to_owned(),
+            claim_id: claim_id.to_owned(),
+            resource: resource.to_owned(),
+            state: "claimed".into(),
+        };
+        let record = Self::document(
+            "resource_claim",
+            &id,
+            Some(group_id),
+            Some(claim_id),
+            Some(resource),
+            None,
+            Some("claimed"),
+            None,
+            &chrono::Utc::now().to_rfc3339(),
+            &doc,
+        )?;
+        self.save(record).await
+    }
+
+    async fn initiate_reconcile(&self, group_id: &str, resolution: &str) -> Result<()> {
+        let id = Self::stable_id("reconciliation", &format!("{group_id}\u{1f}{resolution}"));
+        let record = Self::document(
+            "reconciliation",
+            &id,
+            Some(group_id),
+            None,
+            None,
+            None,
+            None,
+            Some(resolution),
+            &chrono::Utc::now().to_rfc3339(),
+        )?;
+        self.save(record).await
+    }
+
     async fn exclude_group_member(&self, group_id: &str, bot_name: &str) -> Result<bool> {
         let id = Self::stable_id("member", &format!("{group_id}\u{1f}{bot_name}"));
         let Some(mut row): Option<GroupMemberRow> = self.find("member", &id).await? else {

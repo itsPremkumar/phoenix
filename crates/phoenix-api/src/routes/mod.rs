@@ -51,6 +51,7 @@ pub mod lifecycle;
 pub mod memory;
 pub mod mods;
 pub mod operations;
+pub mod parity;
 pub mod operator;
 pub mod peers;
 pub mod plan_mode;

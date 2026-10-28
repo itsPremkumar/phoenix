@@ -55,6 +55,9 @@ pub struct AppState {
     pub(crate) channels: std::sync::Arc<tokio::sync::RwLock<phoenix_channels::ChannelManager>>,
     pub(crate) a2a_cards: routes::a2a::CardRegistry,
     pub(crate) council_cases: routes::council::CouncilRegistry,
+    /// Durable SurrealDB-backed ledger for every Alpha-parity capability.
+    pub(crate) capability_ledger:
+        Option<std::sync::Arc<dyn phoenix_storage::CapabilityLedger>>,
     /// Whether the memory service is backed by an injected repository.
     pub(crate) memory_repository_injected: bool,
     /// Owner-scoped artifact lineage backend from the selected persistence engine.
@@ -445,6 +448,9 @@ impl FromRequestParts<AppState> for ScopedAppState {
         if let Some(repository) = state.bot_repository.as_ref() {
             scoped.bot_repository = Some(repository.scoped_to(&owner));
         }
+        if let Some(ledger) = state.capability_ledger.as_ref() {
+            scoped.capability_ledger = Some(ledger.scoped_to(&owner));
+        }
         Ok(ScopedAppState(scoped))
     }
 }
@@ -552,6 +558,7 @@ pub fn router_with_automations(
         Extras {
             plugin_routes: Vec::new(),
             plugin_health_checker: None,
+            capability_ledger: None,
             durable: None,
             autopilot: None,
             automations: Some(automations),
@@ -617,6 +624,8 @@ pub fn router_with_automations(
 /// The optional services the routes need beyond the core runtime.
 #[derive(Clone, Default)]
 pub struct Extras {
+    /// Durable SurrealDB-backed ledger for the Alpha-parity capabilities.
+    pub capability_ledger: Option<std::sync::Arc<dyn phoenix_storage::CapabilityLedger>>,
     /// Independently authenticated route surfaces contributed by mounted plugins.
     ///
     /// These routers are merged after the core API's auth middleware has been applied,
@@ -1098,6 +1107,7 @@ pub fn router_with_extras(
         .merge(routes::assistants::router())
         .merge(routes::commands::router())
         .merge(routes::council::router())
+        .merge(routes::parity::router())
         .merge(routes::company::router())
         .merge(routes::companies::router())
         .merge(routes::cron::router())
@@ -1175,6 +1185,7 @@ pub fn router_with_extras(
             )),
             a2a_cards: std::sync::Arc::default(),
             council_cases: std::sync::Arc::default(),
+            capability_ledger: extras.capability_ledger.clone(),
             config: config.clone(),
             autopilot: extras.autopilot,
             agent: {
