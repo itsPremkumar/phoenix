@@ -643,7 +643,10 @@ impl SurrealProactiveCandidateRepository {
             let now = Datetime::now();
             let engine = self.engine.clone();
             let result = engine.transaction(move |transaction| Box::pin(async move {
-            let mut selected = transaction.query("SELECT * FROM proactive_notification_outbox WHERE available_at <= $now AND (state = 'queued' OR (state = 'leased' AND lease_until <= $now)) ORDER BY available_at ASC LIMIT $limit FOR UPDATE;")
+            // SurrealDB's FOR UPDATE only accepts record-id targets, not a filtered
+            // table scan. The transaction below writes each selected record by its
+            // stable id; transaction conflicts are retried by this bounded loop.
+            let mut selected = transaction.query("SELECT * FROM proactive_notification_outbox WHERE available_at <= $now AND (state = 'queued' OR (state = 'leased' AND lease_until <= $now)) ORDER BY available_at ASC LIMIT $limit;")
                 .bind(("now", value(now.clone())))
                 .bind(("limit", value(batch_limit)))
                 .await.map_err(|error| SurrealError::Query(error.to_string()))?
@@ -2679,7 +2682,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let engine = self.engine.clone();
         let claimed = engine.transaction(move |transaction| {
             Box::pin(async move {
-                let mut selected = transaction.query("SELECT * FROM proactive_notification_outbox WHERE owner_id = $owner AND ((state = 'queued' AND available_at <= $now) OR (state = 'leased' AND lease_until <= $now)) ORDER BY available_at ASC LIMIT 1 FOR UPDATE;")
+                let mut selected = transaction.query("SELECT * FROM proactive_notification_outbox WHERE owner_id = $owner AND ((state = 'queued' AND available_at <= $now) OR (state = 'leased' AND lease_until <= $now)) ORDER BY available_at ASC LIMIT 1;")
                     .bind(("owner", value(owner_id.clone())))
                     .bind(("now", value(now.clone())))
                     .await.map_err(|error| SurrealError::Query(error.to_string()))?
@@ -2956,7 +2959,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         let goal_id_owned = goal_id.to_owned();
         let expected_digest = actual_digest;
         let result = engine.transaction(move |transaction| Box::pin(async move {
-            let mut current_candidate = transaction.query("SELECT * FROM $candidate WHERE owner_id = $owner AND status = 'accepted' AND promoted_goal_id = $goal LIMIT 1 FOR UPDATE;")
+            let mut current_candidate = transaction.query("SELECT * FROM $candidate WHERE owner_id = $owner AND status = 'accepted' AND promoted_goal_id = $goal LIMIT 1;")
                 .bind(("candidate", value(candidate_key.clone())))
                 .bind(("owner", value(record_clone.owner_id.clone())))
                 .bind(("goal", value(goal_id_owned.clone())))
@@ -3128,7 +3131,7 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
             created_at: now.clone(),
         };
         engine.transaction(move |transaction| Box::pin(async move {
-            let mut candidate_response = transaction.query("SELECT * FROM $candidate WHERE owner_id = $owner AND status = 'accepted' AND promoted_goal_id = $goal_id LIMIT 1 FOR UPDATE;")
+            let mut candidate_response = transaction.query("SELECT * FROM $candidate WHERE owner_id = $owner AND status = 'accepted' AND promoted_goal_id = $goal_id LIMIT 1;")
                 .bind(("candidate", value(candidate_record.clone())))
                 .bind(("owner", value(owner.clone())))
                 .bind(("goal_id", value(expected_goal_id.clone())))
@@ -3346,25 +3349,25 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
     async fn process_pending_signals(&self, limit: usize) -> Result<usize> {
         self.collect_due_prospective_memory_signals(limit.clamp(1, 200))
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(format!("collect due prospective-memory signals: {error}")))?;
         self.collect_goal_completion_signals(limit.clamp(1, 200))
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(format!("collect goal-completion signals: {error}")))?;
         self.collect_scheduled_failure_signals(limit.clamp(1, 200))
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(format!("collect scheduled-failure signals: {error}")))?;
         self.collect_run_failure_signals(limit.clamp(1, 200))
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(format!("collect run-failure signals: {error}")))?;
         self.collect_stalled_task_signals(limit.clamp(1, 200))
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(format!("collect stalled-task signals: {error}")))?;
         self.collect_task_ready_signals(limit.clamp(1, 200))
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(format!("collect task-ready signals: {error}")))?;
         self.collect_task_failure_signals(limit.clamp(1, 200))
             .await
-            .map_err(Self::storage)?;
+            .map_err(|error| PhoenixError::Storage(format!("collect task-failure signals: {error}")))?;
         let now = Datetime::now();
         let lease_until = (Utc::now() + Duration::seconds(60))
             .to_rfc3339()

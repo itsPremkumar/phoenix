@@ -1,0 +1,168 @@
+# Alpha backend parity in Phoenix
+
+## Scope and rule of record
+
+This document tracks the work to make the existing Alpha Next.js frontend operate
+against Phoenix's Rust backend while bringing over useful Alpha backend
+capabilities. Alpha is a reference implementation; its Python runtime and its
+database are not production dependencies of Phoenix. Phoenix remains the sole
+backend, and SurrealDB remains the primary durable database. Existing Phoenix
+behavior and data must remain available throughout the port.
+
+The frontend's server-side relay in
+`apps/frontend/src/app/api/[...path]/route.ts` is the only browser-to-backend
+boundary. It targets `PHOENIX_API_URL` (default
+`http://127.0.0.1:8181`), preserves request identity headers, and contains
+contract bridges in `apps/frontend/src/lib/phoenix/rules.ts`. New behavioral
+differences belong in those bridges, not in individual components. A bridge is
+only valid when Phoenix provides the same capability and its authorization,
+side effects, persistence, and response meaning are preserved.
+
+## Current architecture
+
+### Alpha reference
+
+- `backend/app/gateway/` is a FastAPI HTTP composition root. Its router modules
+  expose the UI contract and call the runtime/harness packages.
+- `backend/packages/harness/alpha/` contains the agent harness: execution,
+  middleware, memory, tools, sandbox, MCP, skills, subagents, groups, swarm,
+  workflows, autonomy, and supporting services.
+- Alpha's feature set is spread across Gateway routers and harness packages.
+  It includes runtime behavior as well as capability previews and operator
+  surfaces; route presence alone does not mean a feature dispatches work.
+- Alpha's persistence/configuration choices are not assumed to match Phoenix.
+  Alpha-owned databases and file layouts must not be opened by Phoenix.
+
+### Phoenix implementation target
+
+- `crates/phoenix-cli` owns process startup and composition.
+- `crates/phoenix-api` owns Axum route contracts and request authorization.
+- Domain crates own execution and business logic (`phoenix-agent`,
+  `phoenix-memory`, `phoenix-subagents`, `phoenix-swarm`,
+  `phoenix-orchestrator` and related crates).
+- `crates/phoenix-storage-surrealdb` owns Phoenix's primary SurrealDB
+  repositories and schema; `crates/phoenix-storage` contains compatibility
+  interfaces and legacy SQLite facilities. A newly ported durable feature must
+  use the selected SurrealDB repository in Surreal mode. It must not silently
+  persist into SQLite just because a legacy route already does.
+- `crates/phoenix-plugins` owns plugin activation, lifecycle, permissions,
+  contribution registration, and health. Optional Alpha-inspired capability
+  families should follow those boundaries instead of adding another global
+  singleton.
+- `apps/frontend/src/lib/phoenix/` owns frontend/runtime contract translation.
+
+## Feature-family map and status
+
+| Alpha capability family | Phoenix implementation to reuse/extend | Parity status |
+| --- | --- | --- |
+| Agent runs, tools, provider/model routing | `phoenix-agent`, `phoenix-tools`, `phoenix-models`, `phoenix-runtime`, `phoenix-api` | Core run path exists; Alpha-specific run contracts need route-by-route verification |
+| Conversations, transcripts, checkpoints | Phoenix thread/run routes, `phoenix-storage-surrealdb`, `phoenix-checkpoint` | Main chat relay is connected; page/stream bridges exist; remaining inspector paths need audit |
+| Cognitive and agent memory | `phoenix-memory`, `phoenix-brain`, `phoenix-cognition`, SurrealDB memory repositories | Rich memory behavior exists; validate each Alpha UI contract and migrate no data by replacement |
+| Knowledge graph and retrieval | `phoenix-graphrag`, `phoenix-codegraph`, SurrealDB graph repositories | Existing capability; Alpha endpoint parity is partial |
+| Tools, sandbox, terminal and browser | `phoenix-tools`, `phoenix-sandbox`, `phoenix-environments`, `phoenix-unified-exec`, `phoenix-browser` | Existing capability; test each UI action and policy boundary |
+| MCP and extensions | `phoenix-mcp`, `phoenix-plugins`, `phoenix-extensions` | Core runtimes exist; Alpha configuration-management API parity is incomplete |
+| Subagents and swarms | `phoenix-subagents`, `phoenix-swarm`, `phoenix-orchestrator`; durable task/run repositories | Execution capabilities exist; Alpha batch/thread contract differs and current batch routes use the compatibility store |
+| Groups, teams, workforce and company operations | SurrealDB workforce/group repositories, `phoenix-swarm`, Phoenix groups/workforce/teams API | Partial; compare ownership, claim/reclaim, task transitions, and telemetry semantics before bridging |
+| Schedules and automations | `phoenix-scheduler`, `phoenix-cron`, `phoenix-automations` | Existing Phoenix automation routes are bridged for scheduled-task basics; blueprint operations need parity review |
+| Workflows | `phoenix-durable-*`, `phoenix-recipes`, Phoenix workflow API | Durable Phoenix workflow API exists; Alpha dynamic workflow and lifecycle contracts need comparison |
+| APEX/autonomy sessions | `phoenix-orchestrator`, `phoenix-proactive`, `phoenix-supervisor`, Phoenix autopilot/APEX routes | Not equivalent yet: Phoenix has a separate APEX evaluator and goal autopilot; Alpha's session, policy, acceptance, dispatch, and steering lifecycle is not a path alias |
+| Completion contracts and gates | Existing task/goal contracts, approvals, verification, checkpoints | No equivalent complete Completion Engine surface; implement as a Rust capability with SurrealDB state before enabling its UI |
+| Harness Lab / self-improvement | `phoenix-harness`, `phoenix-learning`, `phoenix-evolution`, `phoenix-skill-evolution` | Related capabilities exist, but Alpha's run/candidate/promotion lifecycle is not the same API |
+| Commands | `phoenix-brain::CommandCatalog` and CLI command registry | Phoenix catalog list/category/search and prompt-backed execution are exposed. Alpha's approval-aware command dispatcher, auto-trigger, phase transitions, system handlers, and handler inventory are not ported |
+| Provider credentials and model discovery | `phoenix-models`, `phoenix-secrets`, configuration loader | Model listing exists; mutable provider/discovery UI actions need a secure backend implementation |
+| Channels, notifications and peer connectivity | `phoenix-channels`, `phoenix-a2a`, Phoenix peer routes | Partial; each external provider needs capability and secret handling verified |
+| Arena, capability mesh and enterprise panels | `phoenix-harness`, `phoenix-evals`, `phoenix-orchestrator`, Phoenix APEX/enterprise routes | Related evaluators exist; Alpha routes with different lifecycle or persistence remain gaps |
+
+## Frontend route audit baseline
+
+On 2026-10-28, `node scripts/phoenix-coverage.mjs --json` found 336 distinct
+client path patterns: 176 classified as wired, 13 as translated, and 147 as
+unavailable. This is a static heuristic, not proof that all methods, response
+shapes, authorization, or persistence work. Template/query combinations can be
+reported as malformed patterns (for example an interpolated query suffix), and
+the checker does not prove runtime behavior. Keep that distinction in reports.
+
+Examples of confirmed contract gaps or non-equivalent APIs:
+
+- Alpha's `/api/apex/sessions`, goals, approvals, mode, policy, and per-session
+  cycle/dispatch/replan/steer/acceptance operations have no equivalent lifecycle
+  in Phoenix's `/api/apex/status`, `/cycle`, `/estop`, `/contract`, and
+  `/locks`.
+- Alpha's `/api/completion/*` scope, dispatch, verification, approval, recovery,
+  and finalization API is not covered by Phoenix's project completion check.
+- Alpha's thread-scoped `/api/threads/{thread_id}/subagent-batches/*` lifecycle
+  differs from Phoenix's `/api/subagents/batches/*`. Phoenix's current batch
+  implementation uses the SQLite compatibility store, so adding aliases would
+  violate the primary-SurrealDB requirement.
+- Phoenix command search/categories use its actual merged `CommandCatalog`.
+  Prompt-backed entries execute via the persisted AgentRunner turn after
+  authentication, `Threads:Execute`, and owner-scoped thread validation.
+  Review-gated entries return conflict; system entries without a registered
+  Rust handler return not implemented. Alpha command handlers, autotrigger,
+  phase transitions, and autonomous lifecycle dispatch remain unavailable.
+  as if it had Alpha's handlers.
+- Alpha's harness-lab bundles/candidates/promotions and Phoenix's harness
+  run/lesson records have overlapping vocabulary but different behavior.
+
+The live local frontend/backend connection was verified separately: the
+frontend page and its `/api/health` relay both returned HTTP 200 while the Rust
+backend used the configured embedded SurrealDB datastore.
+
+## Implementation stages
+
+1. **Freeze a parity inventory.** Extract Alpha router paths/contracts and
+   capability ownership; compare them with Axum routes, Phoenix plugin
+   contributions, Surreal repositories, and actual frontend clients. Classify
+   each as equivalent, bridgeable, partial, absent, or deliberately excluded.
+2. **Protect the shared frontend contract.** Keep the Next.js stack and relay.
+   Add rules only for verified equivalents; make the bridge preserve errors,
+   auth, stream events, pagination, and measured-state semantics.
+3. **Port durable capability families in Rust.** For every accepted capability,
+   define a crate/API interface, config and plugin identity, lifecycle hooks,
+   authorization, observability, and SurrealDB repository/schema before
+   exposing mutating routes. No production mocks and no quiet SQLite fallback.
+4. **Migrate storage reversibly.** Add versioned, idempotent SurrealDB schema
+   migrations. Where legacy SQLite data exists, implement an explicit
+   copy/verify/backup/cutover procedure with counts/checksums and a rollback
+   path. Do not drop or replace existing records.
+5. **Wire UI contracts.** Add endpoint-specific relay transformations only
+   after the Rust behavior is implemented. Keep unavailable states explicit
+   until then.
+6. **Verify in slices.** For each family run focused Rust unit/API tests,
+   SurrealDB repository and migration tests, frontend client tests, route
+   coverage, and frontend-to-Rust HTTP checks. For streamed or mutating
+   workflows also verify cancellation, restart recovery, permissions, and
+   duplicate/retry behavior. Record each result and unresolved gap.
+7. **Finish the inventory.** Publish the final route/feature matrix, plugin and
+   module inventory, dependency map, migration/recovery instructions, build/run
+   steps for Windows, and known limitations. A route is complete only after
+   its integration and storage path have been exercised.
+
+## Current implementation status
+
+- Frontend relay to Phoenix: **verified connected** at `localhost:3000` to
+  `127.0.0.1:8181`; both page and health relay returned 200.
+- Phoenix command catalog: **implemented** `GET /api/commands/categories` and
+  `GET /api/commands/search?q=...` using the merged Phoenix catalog. Category
+  labels intentionally mean Phoenix built-in vs operator custom commands; they
+  do not claim Alpha's command families.
+- Phoenix prompt-backed command execution: **implemented** at
+  `POST /api/commands/execute`; authentication and thread permissions are
+  enforced, and execution follows the normal persisted agent-turn path. The
+  frontend relay was verified to forward the route (unauthenticated request
+  correctly returned 403).
+- Phoenix proactive agenda SurrealDB persistence: **schema wired** for candidates,
+  signal inbox/receipts/events, source cursors, notification policy/outbox,
+  approvals, goal audit events, and outcomes. An integration test verifies
+  candidate create/read isolation, audit events, and decisions against an
+  in-memory SurrealDB datastore. The worker integration also verifies an empty
+  processing pass. The rebuilt backend now starts against the existing embedded
+  datastore without the prior missing-table or unsupported `FOR UPDATE` worker
+  errors.
+- Alpha command handlers/autotrigger/phase transitions and full command
+  registry: **not implemented**.
+- Full Alpha-to-Phoenix feature parity: **in progress; not complete**.
+- SurrealDB is Phoenix's configured primary engine. Existing legacy SQLite
+  compatibility surfaces still require per-feature review before calling the
+  backend fully SurrealDB-only.
+
