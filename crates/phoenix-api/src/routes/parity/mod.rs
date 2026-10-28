@@ -287,6 +287,11 @@ pub(crate) fn required_str(body: &Value, field: &str) -> Result<String, Response
     }
 }
 pub mod completion;
+pub mod harness;
+pub mod office;
+pub mod projects;
+pub mod scheduled;
+pub mod surfaces;
 
 use axum::Router;
 
@@ -296,5 +301,11 @@ use axum::Router;
 ///
 /// One merge point keeps the main router assembly readable as modules are added.
 pub fn router() -> Router<AppState> {
-    Router::new().merge(completion::router())
+    Router::new()
+        .merge(completion::router())
+        .merge(harness::router())
+        .merge(office::router())
+        .merge(projects::router())
+        .merge(scheduled::router())
+        .merge(surfaces::router())
 }

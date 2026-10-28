@@ -63,6 +63,9 @@ pub fn router() -> Router<AppState> {
             get(list_sessions).post(create_session),
         )
         .route("/api/apex/sessions/{session_id}", get(get_session))
+        // Legacy alias the shared frontend still calls. Same handler, same ledger
+        // record - not a second storage path.
+        .route("/api/apex/{session_id}", get(get_session))
         .route("/api/apex/sessions/{session_id}/dispatch", post(dispatch_session))
         .route("/api/apex/sessions/{session_id}/cycle", post(cycle_session))
         .route("/api/apex/sessions/{session_id}/steer", post(steer_session))

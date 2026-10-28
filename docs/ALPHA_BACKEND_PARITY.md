@@ -314,3 +314,47 @@ backend used the configured embedded SurrealDB datastore.
   compatibility surfaces still require per-feature review before calling the
   backend fully SurrealDB-only.
 
+
+---
+
+## Capability ledger status (frontend route parity)
+
+The shared frontend's route surface is now fully registered: **312** normalized path
+shapes resolve — 304 directly, 8 through an alias, 0 missing. The per-path evidence is
+generated from code in [`ALPHA_FRONTEND_PARITY_MATRIX.md`](ALPHA_FRONTEND_PARITY_MATRIX.md);
+the execution record, including what was *not* run, is
+[`ALPHA_PARITY_VERIFICATION.md`](ALPHA_PARITY_VERIFICATION.md).
+
+All capabilities added for this pass persist through one durable, owner-scoped contract
+(`phoenix-storage::capability_ledger`, SurrealDB tables `capability_record` /
+`capability_event`) rather than a second store. Architecture, schema, reversible
+migrations, recovery procedure and the Windows build/run/debug recipe are in
+[`CAPABILITY_LEDGER.md`](CAPABILITY_LEDGER.md).
+
+### Fully wired
+
+| Capability | Route module | Notes |
+|---|---|---|
+| Completion scopes: contract, tasks, gates, dispatches, finalization | `routes/parity/completion.rs` | guarded state machine; finalization refuses while a gate or task is open |
+| Project autonomy: perpetual loop, meta-compiler, self-config, RSI, AVO | `routes/parity/projects.rs` | durable state + history; **state-only** for compile/infer/RSI generation |
+| Harness: bundles, candidates, promotions, active pointer, run controls | `routes/parity/harness.rs` | promotion moves the active pointer and keeps rollback history |
+| `/api/scheduled-tasks` | `routes/parity/scheduled.rs` | compatibility over the existing durable `ScheduledJobRepository`; trigger claims the occurrence instead of duplicating it |
+| Company board/attendance/KPIs, arena | `routes/parity/office.rs` | board moves journalled; arena snapshots profiles at run start |
+| Operator surfaces: jobs, missions, MCP config, mods, group runs, provider config, peers, scenarios, anomalies, run artifact archive | `routes/parity/surfaces.rs` | secrets are refused at the boundary; only `credential_ref` is accepted |
+| Group claim reclaim | `routes/groups.rs` | repaired: release + re-claim instead of release-only |
+
+### Partial — route serves, behaviour does not
+
+| Capability | Gap |
+|---|---|
+| Multimodal OCR/STT/TTS/image/voice | requests persist as `queued` with `executor: "unconfigured"`; no provider is wired and no worker claims them |
+| Model discovery / free probe / local health | records the request; no outbound probing |
+| Mission, evolution-ledger, peer-event, scenario and anomaly lists | durable read surfaces; the producers that would append to them (engines, peers, supervisor) are not wired to these collections |
+| `/api/goals/contracts` | requires `goal_id`; no global contract list exists on this backend |
+| `/api/apex/{id}` | alias of `/api/apex/sessions/{id}` (same handler, same ledger record) |
+
+### Not verified
+
+The modules added after the last successful `cargo check` were not compiled, and no test
+or runtime probe was executed. Treat them as **written, unverified code** until the
+commands in `ALPHA_PARITY_VERIFICATION.md` §5 are run.

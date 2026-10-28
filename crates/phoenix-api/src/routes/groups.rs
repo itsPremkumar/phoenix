@@ -1479,15 +1479,37 @@ async fn coordination_reclaim(
     let Some(claim) = claims.into_iter().find(|claim| claim.id == claim_id) else {
         return api_error(StatusCode::NOT_FOUND, "claim not found");
     };
+    // Reclaim = release the stale claim, then claim the same resource again for the
+    // same bot under a fresh claim id. Releasing alone would leave the resource
+    // unclaimed, which is not what "reclaim" means to the caller.
     match state
         .groups()
         .release_group_claim(&group.id, &claim.resource)
         .await
     {
-        Ok(true) => Json(json!({"reclaimed": true})).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "claim not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Ok(true) => {}
+        Ok(false) => return api_error(StatusCode::NOT_FOUND, "claim not found"),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
+    let id = format!("gclm_{}", uuid::Uuid::now_v7().simple());
+    if let Err(error) = state
+        .groups()
+        .claim_group_resource(
+            &id,
+            &group.id,
+            &claim.bot_name,
+            &claim.resource,
+            claim.detail.as_deref(),
+        )
+        .await
+    {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({"reclaimed": true, "id": id, "resource": claim.resource})),
+    )
+        .into_response()
 }
 
 async fn list_rules(State(state): State<AppState>, Path(name): Path<String>) -> Response {
