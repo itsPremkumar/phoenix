@@ -6,6 +6,73 @@ use phoenix_security::Redactor;
 use std::time::Duration;
 
 impl AgentRunner {
+    /// Admit a thread run through the configured conversation and run repositories,
+    /// then execute it independently of the HTTP connection. Unlike the browser
+    /// transport adapter below, this path remains on the selected primary database.
+    pub async fn start_api_run(
+        &self,
+        run_id: RunId,
+        thread_id: ThreadId,
+        content: String,
+        model: Option<String>,
+    ) -> Result<bool> {
+        if content.trim().is_empty() || content.len() > 64 * 1024 {
+            return Err(PhoenixError::Invalid(
+                "content must be non-empty and at most 64 KiB".into(),
+            ));
+        }
+        if self.conversations().get_thread(thread_id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "thread",
+                id: thread_id.to_string(),
+            });
+        }
+        let requested = model
+            .or_else(|| self.config.default_model.clone())
+            .ok_or_else(|| PhoenixError::Config("no default model is configured".into()))?;
+        let model_id = self.config.resolve_model_id(&requested).ok_or_else(|| {
+            PhoenixError::Invalid(format!("unknown configured model `{requested}`"))
+        })?;
+        let descriptor = self.models.registry().get(&model_id).ok_or_else(|| {
+            PhoenixError::Invalid(format!("unknown configured model `{model_id}`"))
+        })?;
+        if !self
+            .config
+            .providers
+            .iter()
+            .any(|provider| provider.id == descriptor.provider && provider.enabled)
+        {
+            return Err(PhoenixError::Unavailable(format!(
+                "provider `{}` is not enabled",
+                descriptor.provider
+            )));
+        }
+        self.runs()
+            .create_run_with_parent(run_id, thread_id, &content, None)
+            .await?;
+        let mut runner = self.clone();
+        runner.config.default_model = Some(model_id);
+        tokio::spawn(async move {
+            if let Err(error) = runner
+                .execute_turn_inner(
+                    thread_id,
+                    &content,
+                    Vec::new(),
+                    None,
+                    CancellationToken::new(),
+                    None,
+                    None,
+                    Some(run_id),
+                    true,
+                )
+                .await
+            {
+                tracing::error!(%error, %run_id, "background thread run failed");
+            }
+        });
+        Ok(true)
+    }
+
     /// Start a browser turn once, returning after durable admission. Retrying the same ID
     /// and body only observes the accepted run, including when it has already finished.
     pub async fn start_browser_run(

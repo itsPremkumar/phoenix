@@ -537,6 +537,27 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         self.find("message", id).await
     }
 
+    async fn update_group_message_content(&self, id: &str, content: &str) -> Result<bool> {
+        let Some(mut row): Option<GroupMessageRow> = self.find("message", id).await? else {
+            return Ok(false);
+        };
+        row.content = content.to_owned();
+        let record = Self::document(
+            "message",
+            id,
+            Some(&row.group_id),
+            Some(&row.from_bot),
+            row.to_bot.as_deref(),
+            Some(&row.kind),
+            Some(&row.status),
+            None,
+            &row.created_at,
+            &row,
+        )?;
+        self.save(record).await?;
+        Ok(true)
+    }
+
     async fn update_group_message(
         &self,
         id: &str,
@@ -882,6 +903,71 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         let mut rows: Vec<GroupLinkRow> = self.list_docs("link", group_id).await?;
         rows.sort_by_key(|row| row.position);
         Ok(rows)
+    }
+
+    async fn reorder_group_links(
+        &self,
+        group_id: &str,
+        ordered_ids: &[String],
+    ) -> Result<Vec<GroupLinkRow>> {
+        let existing = self.list_group_links(group_id).await?;
+        let existing_ids = existing
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        let requested_ids = ordered_ids
+            .iter()
+            .map(String::as_str)
+            .collect::<std::collections::HashSet<_>>();
+        if existing.len() != ordered_ids.len()
+            || requested_ids.len() != ordered_ids.len()
+            || requested_ids != existing_ids
+        {
+            return Err(PhoenixError::Invalid(
+                "link_ids must contain every current group link exactly once".into(),
+            ));
+        }
+        let updates = ordered_ids
+            .iter()
+            .enumerate()
+            .map(|(position, id)| {
+                let mut row = existing
+                    .iter()
+                    .find(|row| &row.id == id)
+                    .ok_or_else(|| {
+                        PhoenixError::Invalid("group link changed during reorder".into())
+                    })?
+                    .clone();
+                row.position = position as i64;
+                Ok((row.id.clone(), row.position, Self::encode(&row)?))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let group_id = group_id.to_owned();
+        let stored_group_id = group_id.clone();
+        self.engine
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    for (record_id, position, payload) in updates {
+                        let response = transaction
+                            .query(
+                                "UPDATE phoenix_group_document SET order_num = $position, payload = $payload WHERE domain = 'link' AND group_id = $group_id AND record_id = $record_id;",
+                            )
+                            .bind(("position", position))
+                            .bind(("payload", payload))
+                            .bind(("group_id", stored_group_id.clone()))
+                            .bind(("record_id", record_id))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        response
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    }
+                    Ok(())
+                })
+            })
+            .await
+            .map_err(Self::storage)?;
+        self.list_group_links(&group_id).await
     }
 
     async fn delete_group_link(&self, id: &str) -> Result<bool> {

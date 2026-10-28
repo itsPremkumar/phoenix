@@ -224,6 +224,16 @@ pub trait GroupGraphRepository: Send + Sync {
             .get_group_message(id)
             .await
     }
+    async fn update_group_message_content(&self, id: &str, content: &str) -> Result<bool> {
+        self.sqlite_store()
+            .ok_or_else(|| {
+                PhoenixError::Storage(
+                    "group message editing is not implemented by this storage backend".into(),
+                )
+            })?
+            .update_group_message_content(id, content)
+            .await
+    }
     async fn update_group_message(
         &self,
         id: &str,
@@ -483,6 +493,20 @@ pub trait GroupGraphRepository: Send + Sync {
                 )
             })?
             .list_group_links(group_id)
+            .await
+    }
+    async fn reorder_group_links(
+        &self,
+        group_id: &str,
+        ordered_ids: &[String],
+    ) -> Result<Vec<GroupLinkRow>> {
+        self.sqlite_store()
+            .ok_or_else(|| {
+                PhoenixError::Storage(
+                    "group link ordering is not implemented by this storage backend".into(),
+                )
+            })?
+            .reorder_group_links(group_id, ordered_ids)
             .await
     }
     async fn delete_group_link(&self, id: &str) -> Result<bool> {

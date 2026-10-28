@@ -56,7 +56,7 @@ pub fn router() -> Router<AppState> {
         // Coordination.
         .route(
             "/api/groups/{name}/coordination",
-            post(claim_resource).delete(release_claim),
+            get(get_coordination).post(claim_resource).delete(release_claim),
         )
         .route("/api/groups/{name}/reconcile", post(initiate_reconcile))
         // Messages.
@@ -66,7 +66,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/groups/{name}/messages/{message_id}",
-            delete(delete_message),
+            patch(edit_message).delete(delete_message),
         )
         .route(
             "/api/groups/{name}/messages/{message_id}/reactions",
@@ -94,6 +94,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/groups/{name}/pinned", get(pinned_messages))
         .route("/api/groups/{name}/unread", get(unread_count))
+        .route("/api/groups/{name}/threads", get(list_threads))
         // Typing is intentionally ephemeral; it expires automatically and is never
         // written to SurrealDB, matching the source API's volatile contract.
         .route(
@@ -148,6 +149,7 @@ pub fn router() -> Router<AppState> {
             "/api/groups/{name}/links",
             get(list_links).post(create_link),
         )
+        .route("/api/groups/{name}/links/reorder", patch(reorder_links))
         .route("/api/groups/{name}/links/{link_id}", delete(delete_link))
         // Goals.
         .route(
@@ -241,6 +243,12 @@ pub struct PostMessage {
     pub from_bot: Option<String>,
 }
 
+/// Body of `PATCH /api/groups/{name}/messages/{message_id}`.
+#[derive(Debug, Deserialize)]
+pub struct EditMessage {
+    pub content: String,
+}
+
 /// Body of `POST /api/groups/{name}/messages/{message_id}/reactions`.
 #[derive(Debug, Deserialize)]
 pub struct Reaction {
@@ -279,6 +287,12 @@ pub struct CreateRule {
     pub action: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
+}
+
+/// Body of `PATCH /api/groups/{name}/links/reorder`.
+#[derive(Debug, Deserialize)]
+pub struct ReorderLinks {
+    pub link_ids: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -705,6 +719,36 @@ async fn list_messages(
     }
 }
 
+/// Return message roots which have at least one reply, matching the group thread view.
+async fn list_threads(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    let group = match resolve(&state, &name).await {
+        Ok(group) => group,
+        Err(response) => return response,
+    };
+    let messages = match state.groups().list_group_messages(&group.id, 1_000).await {
+        Ok(messages) => messages,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+    let mut replies = HashMap::<String, usize>::new();
+    for message in &messages {
+        if let Some(root_id) = message.reply_to.as_deref() {
+            *replies.entry(root_id.to_owned()).or_default() += 1;
+        }
+    }
+    let threads = messages
+        .iter()
+        .filter_map(|message| {
+            let reply_count = replies.get(&message.id).copied().unwrap_or_default();
+            (message.reply_to.is_none() && reply_count > 0).then(|| {
+                let mut value = message_json(message);
+                value["reply_count"] = json!(reply_count);
+                value
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"room": group.name, "threads": threads, "count": threads.len()})).into_response()
+}
+
 async fn post_message(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -768,6 +812,42 @@ async fn post_message(
         })
         .await;
     (StatusCode::CREATED, Json(message_json(&message))).into_response()
+}
+
+async fn edit_message(
+    State(state): State<AppState>,
+    Path((name, message_id)): Path<(String, String)>,
+    Json(body): Json<EditMessage>,
+) -> Response {
+    let group = match resolve(&state, &name).await {
+        Ok(group) => group,
+        Err(response) => return response,
+    };
+    let content = body.content.trim();
+    if content.is_empty() {
+        return api_error(
+            StatusCode::CONFLICT,
+            "edited message content must not be empty",
+        );
+    }
+    let existing = match state.groups().get_group_message(&message_id).await {
+        Ok(Some(message)) if message.group_id == group.id => message,
+        Ok(_) => return api_error(StatusCode::NOT_FOUND, "message not found in this group"),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+    match state
+        .groups()
+        .update_group_message_content(&existing.id, content)
+        .await
+    {
+        Ok(true) => match state.groups().get_group_message(&existing.id).await {
+            Ok(Some(message)) => Json(json!({"message": message_json(&message)})).into_response(),
+            Ok(None) => api_error(StatusCode::NOT_FOUND, "message not found"),
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        },
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "message not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
 }
 
 async fn delete_message(
@@ -1027,6 +1107,73 @@ async fn unread_count(State(state): State<AppState>, Path(name): Path<String>) -
     Json(json!({"unread": count})).into_response()
 }
 
+async fn set_typing(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<TypingRequest>,
+) -> Response {
+    let group = match resolve(&state, &name).await {
+        Ok(group) => group,
+        Err(response) => return response,
+    };
+    let bot_name = body.bot_name.trim();
+    if bot_name.is_empty() || bot_name.len() > 64 {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "bot_name must be 1 to 64 characters",
+        );
+    }
+    match state.groups().is_group_member(&group.id, bot_name).await {
+        Ok(true) => {}
+        Ok(false) => return api_error(StatusCode::FORBIDDEN, "bot is not a member of this group"),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+    let map = GROUP_TYPING.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut indicators = match map.lock() {
+        Ok(indicators) => indicators,
+        Err(_) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "typing state is unavailable",
+            )
+        }
+    };
+    let now = chrono::Utc::now();
+    indicators.retain(|_, seen| (now - *seen).num_seconds() < TYPING_TTL_SECONDS);
+    let key = (group.id, bot_name.to_owned());
+    if body.is_typing {
+        indicators.insert(key, now);
+    } else {
+        indicators.remove(&key);
+    }
+    Json(json!({"room": name, "bot_name": bot_name, "is_typing": body.is_typing})).into_response()
+}
+
+async fn get_typing(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    let group = match resolve(&state, &name).await {
+        Ok(group) => group,
+        Err(response) => return response,
+    };
+    let map = GROUP_TYPING.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut indicators = match map.lock() {
+        Ok(indicators) => indicators,
+        Err(_) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "typing state is unavailable",
+            )
+        }
+    };
+    let now = chrono::Utc::now();
+    indicators.retain(|_, seen| (now - *seen).num_seconds() < TYPING_TTL_SECONDS);
+    let typing = indicators
+        .iter()
+        .filter(|((group_id, _), _)| group_id == &group.id)
+        .map(|((_, bot_name), seen)| json!({"bot_name": bot_name, "last_seen_at": seen.to_rfc3339()}))
+        .collect::<Vec<_>>();
+    Json(json!({"room": name, "typing": typing, "count": typing.len()})).into_response()
+}
+
 async fn list_presence(State(state): State<AppState>, Path(name): Path<String>) -> Response {
     let group = match resolve(&state, &name).await {
         Ok(group) => group,
@@ -1218,6 +1365,24 @@ async fn list_claims(State(state): State<AppState>, Path(name): Path<String>) ->
         Ok(claims) => {
             Json(json!({"data": claims.iter().map(claim_json).collect::<Vec<_>>()})).into_response()
         }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+/// Read the active coordination state using the canonical group claim records.
+async fn get_coordination(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    let group = match resolve(&state, &name).await {
+        Ok(group) => group,
+        Err(response) => return response,
+    };
+    match state.groups().list_group_claims(&group.id).await {
+        Ok(claims) => Json(json!({
+            "group_id": group.id,
+            "group_name": group.name,
+            "active_claims": claims.len(),
+            "claims": claims.iter().map(claim_json).collect::<Vec<_>>(),
+        }))
+        .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
@@ -1421,6 +1586,39 @@ async fn list_links(State(state): State<AppState>, Path(name): Path<String>) -> 
     match state.groups().list_group_links(&group.id).await {
         Ok(links) => {
             Json(json!({"data": links.iter().map(link_json).collect::<Vec<_>>()})).into_response()
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn reorder_links(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<ReorderLinks>,
+) -> Response {
+    let group = match resolve(&state, &name).await {
+        Ok(group) => group,
+        Err(response) => return response,
+    };
+    if body.link_ids.len() > 1_000 {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "at most 1000 links can be reordered",
+        );
+    }
+    match state
+        .groups()
+        .reorder_group_links(&group.id, &body.link_ids)
+        .await
+    {
+        Ok(links) => Json(json!({
+            "room": group.name,
+            "links": links.iter().map(link_json).collect::<Vec<_>>(),
+            "count": links.len(),
+        }))
+        .into_response(),
+        Err(phoenix_core::PhoenixError::Invalid(message)) => {
+            api_error(StatusCode::BAD_REQUEST, &message)
         }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }

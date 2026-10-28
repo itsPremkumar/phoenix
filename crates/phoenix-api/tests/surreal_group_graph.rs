@@ -37,6 +37,87 @@ async fn nested_group_routes_use_the_injected_surreal_graph_repository() {
         },
     );
 
+    for (id, target_group_id) in [
+        ("surreal-link-a", "grp_parent"),
+        ("surreal-link-b", "edit-room"),
+    ] {
+        repositories
+            .group_graph
+            .insert_group_link(&phoenix_storage::GroupLinkRow {
+                id: id.into(),
+                group_id: "grp_child".into(),
+                target_group_id: target_group_id.into(),
+                kind: "peer".into(),
+                position: 0,
+                created_at: "2026-01-01T00:00:00Z".into(),
+            })
+            .await
+            .unwrap();
+    }
+    let reordered_links = repositories
+        .group_graph
+        .reorder_group_links(
+            "grp_child",
+            &["surreal-link-b".into(), "surreal-link-a".into()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(reordered_links[0].id, "surreal-link-b");
+    assert_eq!(reordered_links[0].position, 0);
+    assert_eq!(reordered_links[1].id, "surreal-link-a");
+    assert_eq!(reordered_links[1].position, 1);
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/api/groups")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"name":"edit-room"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
+    let group_id = body["id"].as_str().unwrap().to_owned();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/api/groups/edit-room/messages")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"content":"before edit"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
+    let message_id = body["id"].as_str().unwrap();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::patch(format!("/api/groups/edit-room/messages/{message_id}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"content":"after edit"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
+    assert_eq!(body["message"]["content"], "after edit");
+    assert!(sqlite
+        .list_group_messages(&group_id, 10)
+        .await
+        .unwrap()
+        .is_empty());
+
     let response = app
         .clone()
         .oneshot(

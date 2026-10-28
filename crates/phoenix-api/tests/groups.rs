@@ -115,6 +115,17 @@ impl Client {
         .await
     }
 
+    /// `PATCH` a JSON body.
+    async fn patch(&self, path: &str, body: Value) -> axum::response::Response {
+        self.send(
+            Request::patch(path)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+    }
+
     /// `DELETE` a path.
     async fn delete(&self, path: &str) -> axum::response::Response {
         self.send(Request::delete(path).body(Body::empty()).unwrap())
@@ -217,9 +228,116 @@ async fn messages_are_posted_and_read_back() {
     assert_eq!(body["content"], json!("the build is green"));
     assert_eq!(body["status"], json!("unread"));
 
+    let message_id = body["id"].as_str().expect("created message id");
+    let edited = client
+        .patch(
+            &format!("/api/groups/engineering/messages/{message_id}"),
+            json!({"content": "the build is green after editing"}),
+        )
+        .await;
+    assert_eq!(edited.status(), StatusCode::OK);
+    let edited = body_json(edited).await;
+    assert_eq!(
+        edited["message"]["content"],
+        json!("the build is green after editing")
+    );
+
     let listed = client.get("/api/groups/engineering/messages").await;
     let body = body_json(listed).await;
     assert_eq!(body["data"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        body["data"][0]["content"],
+        json!("the build is green after editing")
+    );
+
+    let reply = client
+        .post(
+            "/api/groups/engineering/messages",
+            json!({"content": "confirmed", "reply_to": message_id}),
+        )
+        .await;
+    assert_eq!(reply.status(), StatusCode::CREATED);
+    let threads = client.get("/api/groups/engineering/threads").await;
+    assert_eq!(threads.status(), StatusCode::OK);
+    let threads = body_json(threads).await;
+    assert_eq!(threads["count"], json!(1));
+    assert_eq!(threads["threads"][0]["reply_count"], json!(1));
+}
+
+#[tokio::test]
+async fn typing_indicators_are_group_scoped_and_can_be_cleared() {
+    let (client, _store, _dir) = Client::new().await;
+    create_group(&client, "engineering").await;
+
+    let set = client
+        .post(
+            "/api/groups/engineering/typing",
+            json!({"bot_name": "alpha", "is_typing": true}),
+        )
+        .await;
+    assert_eq!(set.status(), StatusCode::OK);
+
+    let current = client.get("/api/groups/engineering/typing").await;
+    assert_eq!(current.status(), StatusCode::OK);
+    let body = body_json(current).await;
+    assert_eq!(body["count"], json!(1));
+    assert_eq!(body["typing"][0]["bot_name"], json!("alpha"));
+
+    let cleared = client
+        .post(
+            "/api/groups/engineering/typing",
+            json!({"bot_name": "alpha", "is_typing": false}),
+        )
+        .await;
+    assert_eq!(cleared.status(), StatusCode::OK);
+    let current = client.get("/api/groups/engineering/typing").await;
+    assert_eq!(body_json(current).await["count"], json!(0));
+}
+
+#[tokio::test]
+async fn group_links_can_be_reordered_without_accepting_partial_sets() {
+    let (client, _store, _dir) = Client::new().await;
+    create_group(&client, "engineering").await;
+    let _design_id = create_group(&client, "design").await;
+    let operations_id = create_group(&client, "operations").await;
+
+    let first = client
+        .post(
+            "/api/groups/engineering/links",
+            json!({"target": "design", "kind": "peer"}),
+        )
+        .await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let first_id = body_json(first).await["id"].as_str().unwrap().to_owned();
+    let second = client
+        .post(
+            "/api/groups/engineering/links",
+            json!({"target": "operations", "kind": "peer"}),
+        )
+        .await;
+    assert_eq!(second.status(), StatusCode::CREATED);
+    let second_id = body_json(second).await["id"].as_str().unwrap().to_owned();
+
+    let reordered = client
+        .patch(
+            "/api/groups/engineering/links/reorder",
+            json!({"link_ids": [second_id, first_id]}),
+        )
+        .await;
+    assert_eq!(reordered.status(), StatusCode::OK);
+    let body = body_json(reordered).await;
+    assert_eq!(body["links"][0]["target_group_id"], operations_id);
+    assert_eq!(body["links"][0]["position"], 0);
+    assert_eq!(body["links"][1]["target_group_id"], _design_id);
+    assert_eq!(body["links"][1]["position"], 1);
+
+    let invalid = client
+        .patch(
+            "/api/groups/engineering/links/reorder",
+            json!({"link_ids": [second_id, second_id]}),
+        )
+        .await;
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

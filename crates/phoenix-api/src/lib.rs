@@ -960,6 +960,7 @@ pub fn router_with_extras(
         .route("/api/ready", get(ready))
         .route("/api/vitals", get(vitals))
         .route("/api/models", get(models))
+        .route("/api/models/{model_id}", get(model_detail))
         .route("/api/tools", get(list_tools))
         .route("/api/tools/visible", get(list_visible_tools))
         .route("/api/toolsets", get(list_toolsets))
@@ -982,6 +983,10 @@ pub fn router_with_extras(
         .route(
             "/api/threads/{thread_id}/runs/{run_id}/cancel",
             axum::routing::post(cancel_thread_run),
+        )
+        .route(
+            "/api/threads/{thread_id}/runs/{run_id}/resume",
+            axum::routing::post(resume_thread_run),
         )
         .route(
             "/api/runs/{run_id}/resume",
@@ -1082,7 +1087,14 @@ pub fn router_with_extras(
             "/api/threads/{thread_id}/messages",
             get(list_messages).post(add_message),
         )
-        .route("/api/threads/{thread_id}/runs", get(list_thread_runs))
+        .route(
+            "/api/threads/{thread_id}/runs",
+            get(list_thread_runs).post(start_thread_run),
+        )
+        .route(
+            "/api/threads/{thread_id}/runs/wait",
+            axum::routing::post(wait_thread_run),
+        )
         .route(
             "/api/threads/{thread_id}/runs/stream",
             axum::routing::post(stream_message),
@@ -1773,6 +1785,25 @@ async fn models(State(state): State<AppState>) -> Json<Value> {
         "capabilities":model.capabilities,"pricing":model.pricing,"tags":model.tags,
     })).collect::<Vec<_>>();
     Json(json!({"data":models,"default_model":state.config.default_model}))
+}
+
+async fn model_detail(State(state): State<AppState>, Path(model_id): Path<String>) -> Response {
+    match state.config.models.iter().find(|model| model.id == model_id) {
+        Some(model) => Json(json!({
+            "id": model.id,
+            "provider": model.provider,
+            "model": model.model,
+            "display_name": model.display_name,
+            "context_window": model.context_window,
+            "max_output_tokens": model.max_output_tokens,
+            "capabilities": model.capabilities,
+            "pricing": model.pricing,
+            "tags": model.tags,
+            "default": state.config.default_model.as_deref() == Some(model.id.as_str()),
+        }))
+        .into_response(),
+        None => api_error(StatusCode::NOT_FOUND, "configured model not found"),
+    }
 }
 
 async fn list_tools(State(state): State<AppState>) -> Json<Value> {
@@ -2785,6 +2816,43 @@ async fn cancel_thread_run(
             Json(json!({"run_id":run_id,"cancel_requested":true})),
         )
             .into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+/// Resume an interrupted run only after verifying its owning thread and account.
+async fn resume_thread_run(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((raw_thread_id, raw_run_id)): Path<(String, String)>,
+) -> Response {
+    let thread_id = match ThreadId::from_str(&raw_thread_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let run_id = match RunId::from_str(&raw_run_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    let repository: std::sync::Arc<dyn RunRepository> = state
+        .run_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+    match repository
+        .scoped_to(&memory_owner_for_principal(&principal))
+        .get_run(run_id)
+        .await
+    {
+        Ok(Some(run)) if run.thread_id == thread_id.to_string() => {}
+        Ok(_) => return api_error(StatusCode::NOT_FOUND, "run not found for this thread"),
+        Err(error) => return phoenix_error(error),
+    }
+    let agent = state
+        .agent
+        .clone()
+        .with_memory_owner(&memory_owner_for_principal(&principal));
+    match agent.resume_interrupted_run(run_id).await {
+        Ok(row) => (StatusCode::OK, Json(message_json(row))).into_response(),
         Err(error) => phoenix_error(error),
     }
 }
@@ -5021,6 +5089,248 @@ async fn list_messages(
 #[derive(Deserialize)]
 struct NewMessage {
     content: String,
+}
+
+#[derive(Deserialize)]
+struct NewThreadRun {
+    #[serde(default)]
+    assistant_id: Option<String>,
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default)]
+    input: Option<Value>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    context: Option<Value>,
+}
+
+/// Start a durable background run from the thread-scoped Alpha API surface.
+/// The response is returned after the run is admitted; clients observe it through
+/// the existing durable run event stream without tying execution to the request.
+async fn start_thread_run(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+    Json(input): Json<NewThreadRun>,
+) -> Response {
+    if !state.auth.allows(
+        &principal,
+        phoenix_identity::Permission::new(
+            phoenix_identity::Resource::Threads,
+            phoenix_identity::Action::Execute,
+        ),
+    ) {
+        return api_error(StatusCode::FORBIDDEN, "thread execution permission is required");
+    }
+    if input.assistant_id.is_some() {
+        return api_error(
+            StatusCode::NOT_IMPLEMENTED,
+            "per-run assistant selection is not supported; select the agent on the thread before starting a run",
+        );
+    }
+    let thread_id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let content = input
+        .content
+        .as_deref()
+        .map(str::to_owned)
+        .or_else(|| extract_latest_user_input(input.input.as_ref()));
+    let Some(content) = content else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "input must include a non-empty user message",
+        );
+    };
+    if content.trim().is_empty() || content.len() > 64 * 1024 {
+        return api_error(StatusCode::BAD_REQUEST, "content must be non-empty and at most 64 KiB");
+    }
+    let conversations = state
+        .conversation_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&memory_owner_for_principal(&principal));
+    match conversations.get_thread(thread_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "thread not found"),
+        Err(error) => return phoenix_error(error),
+    }
+    let run_id = RunId::new();
+    let agent = state
+        .agent
+        .clone()
+        .with_memory_owner(&memory_owner_for_principal(&principal));
+    let model = input
+        .model
+        .or_else(|| {
+            input
+                .context
+                .as_ref()
+                .and_then(|context| context.get("model_name"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+    match agent
+        .start_api_run(run_id, thread_id, content, model)
+        .await
+    {
+        Ok(created) => {
+            let runs: std::sync::Arc<dyn RunRepository> = state
+                .run_repository
+                .clone()
+                .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+            match runs
+                .scoped_to(&memory_owner_for_principal(&principal))
+                .get_run(run_id)
+                .await
+            {
+                Ok(Some(run)) => (
+                    StatusCode::ACCEPTED,
+                    Json(json!({
+                        "run_id": run.id,
+                        "thread_id": run.thread_id,
+                        "assistant_id": Value::Null,
+                        "status": run.state,
+                        "metadata": {},
+                        "kwargs": {},
+                        "multitask_strategy": "reject",
+                        "created_at": run.created_at.clone(),
+                        "updated_at": run.ended_at.clone().unwrap_or_else(|| run.created_at.clone()),
+                        "model": run.model,
+                        "error": run.error,
+                        "total_input_tokens": run.tokens_in,
+                        "total_output_tokens": run.tokens_out,
+                        "total_tokens": run.tokens_in.saturating_add(run.tokens_out),
+                        "token_usage_by_model": Value::Null,
+                        "created": created,
+                        "events_url": format!("/api/runs/{run_id}/events/stream"),
+                    })),
+                )
+                    .into_response(),
+                Ok(None) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "admitted run was not persisted"),
+                Err(error) => phoenix_error(error),
+            }
+        }
+        Err(error) => phoenix_error(error),
+    }
+}
+
+/// Execute a thread turn synchronously and return its durable terminal run state.
+async fn wait_thread_run(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+    Json(input): Json<NewThreadRun>,
+) -> Response {
+    if !state.auth.allows(
+        &principal,
+        phoenix_identity::Permission::new(
+            phoenix_identity::Resource::Threads,
+            phoenix_identity::Action::Execute,
+        ),
+    ) {
+        return api_error(StatusCode::FORBIDDEN, "thread execution permission is required");
+    }
+    if input.assistant_id.is_some() || input.model.is_some() || input.context.is_some() {
+        return api_error(
+            StatusCode::NOT_IMPLEMENTED,
+            "per-run assistant and model overrides are not supported by synchronous execution",
+        );
+    }
+    let thread_id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let content = input
+        .content
+        .as_deref()
+        .map(str::to_owned)
+        .or_else(|| extract_latest_user_input(input.input.as_ref()));
+    let Some(content) = content else {
+        return api_error(StatusCode::BAD_REQUEST, "input must include a non-empty user message");
+    };
+    if content.trim().is_empty() || content.len() > 64 * 1024 {
+        return api_error(StatusCode::BAD_REQUEST, "content must be non-empty and at most 64 KiB");
+    }
+    let conversations = state
+        .conversation_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&memory_owner_for_principal(&principal));
+    match conversations.get_thread(thread_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "thread not found"),
+        Err(error) => return phoenix_error(error),
+    }
+    let agent = state
+        .agent
+        .clone()
+        .with_memory_owner(&memory_owner_for_principal(&principal));
+    let message = match agent.execute_turn(thread_id, &content).await {
+        Ok(message) => message,
+        Err(error) => return phoenix_error(error),
+    };
+    let run_id = match message.run_id.as_deref().and_then(|raw| RunId::from_str(raw).ok()) {
+        Some(run_id) => run_id,
+        None => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "completed turn has no run identifier"),
+    };
+    let runs: std::sync::Arc<dyn RunRepository> = state
+        .run_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+    match runs
+        .scoped_to(&memory_owner_for_principal(&principal))
+        .get_run(run_id)
+        .await
+    {
+        Ok(Some(run)) if run.thread_id == thread_id.to_string() => Json(json!({
+            "run_id": run.id,
+            "thread_id": run.thread_id,
+            "assistant_id": Value::Null,
+            "status": run.state,
+            "metadata": {},
+            "kwargs": {},
+            "multitask_strategy": "reject",
+            "created_at": run.created_at.clone(),
+            "updated_at": run.ended_at.clone().unwrap_or_else(|| run.created_at.clone()),
+            "model": run.model,
+            "error": run.error,
+            "total_input_tokens": run.tokens_in,
+            "total_output_tokens": run.tokens_out,
+            "total_tokens": run.tokens_in.saturating_add(run.tokens_out),
+            "message": message_json(message),
+        })).into_response(),
+        Ok(_) => api_error(StatusCode::NOT_FOUND, "run not found for this thread"),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+fn extract_latest_user_input(input: Option<&Value>) -> Option<String> {
+    let messages = input?.get("messages")?.as_array()?;
+    let message = messages.iter().rev().find(|message| {
+        matches!(
+            message.get("role").and_then(Value::as_str),
+            Some("user" | "human")
+        )
+    })?;
+    let content = message.get("content")?;
+    if let Some(text) = content.as_str() {
+        let text = text.trim();
+        return (!text.is_empty()).then(|| text.to_owned());
+    }
+    let parts = content.as_array()?;
+    let text = parts
+        .iter()
+        .filter_map(|part| {
+            part.get("text")
+                .and_then(Value::as_str)
+                .or_else(|| part.get("content").and_then(Value::as_str))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    (!text.trim().is_empty()).then_some(text)
 }
 
 async fn add_message(

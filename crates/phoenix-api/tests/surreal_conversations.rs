@@ -893,6 +893,21 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     })
     .await
     .unwrap();
+    conversations
+        .scoped_to("local-user")
+        .insert_message(&MessageRow {
+            id: phoenix_core::EventId::new().to_string(),
+            thread_id: id.to_string(),
+            role: "assistant".into(),
+            parts: json!([{"type":"text","text":"run-scoped answer"}]).to_string(),
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            run_id: Some(run_id.to_string()),
+        })
+        .await
+        .unwrap();
 
     let run_path = format!("/api/runs/{run_id}");
     let (status, run) = request(
@@ -915,6 +930,19 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     assert_eq!(thread_run["run_id"], run_id.to_string());
     assert_eq!(thread_run["thread_id"], id.to_string());
     assert_eq!(thread_run["status"], "completed");
+
+    let (status, run_messages) = request(
+        app.clone(),
+        Request::get(format!("/api/threads/{id}/runs/{run_id}/messages?limit=25"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{run_messages}");
+    assert_eq!(run_messages["data"].as_array().unwrap().len(), 1);
+    assert_eq!(run_messages["data"][0]["seq"], 1);
+    assert_eq!(run_messages["data"][0]["run_id"], run_id.to_string());
+    assert_eq!(run_messages["has_more"], false);
 
     let (status, events) = request(
         app.clone(),

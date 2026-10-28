@@ -97,7 +97,8 @@ Examples of confirmed contract gaps or non-equivalent APIs:
 - Alpha's thread-scoped `/api/threads/{thread_id}/subagent-batches/*` lifecycle
   differs from Phoenix's `/api/subagents/batches/*`. Phoenix's current batch
   implementation uses the SQLite compatibility store, so adding aliases would
-  violate the primary-SurrealDB requirement.
+  violate the primary-SurrealDB requirement. The thread-scoped lifecycle remains
+  unimplemented until its batch repository has a SurrealDB implementation.
 - Phoenix command search/categories use its actual merged `CommandCatalog`.
   Prompt-backed entries execute via the persisted AgentRunner turn after
   authentication, `Threads:Execute`, and owner-scoped thread validation.
@@ -143,6 +144,27 @@ backend used the configured embedded SurrealDB datastore.
    its integration and storage path have been exercised.
 
 ## Current implementation status
+
+- Thread run admission: **implemented, not yet verified** at
+  `POST /api/threads/{thread_id}/runs`. It admits a durable run through the
+  configured owner-scoped run and conversation repositories, executes in the
+  background, and returns the run/event identifiers. `POST .../runs/wait` runs
+  one turn synchronously and returns its terminal run record. Per-run assistant
+  selection and per-run model overrides remain explicitly unsupported.
+- Thread suggestions: **implemented, not yet verified** as
+  `POST /api/threads/{thread_id}/suggestions`, using a bounded auxiliary model
+  completion that does not create a conversation turn. The existing GET route
+  remains the persisted Phoenix suggestion listing.
+- Thread agent status: **PATCH compatibility added, not yet verified**; it
+  shares the existing roster update implementation with PUT.
+- Group coordination read: **implemented, not yet verified** at
+  `GET /api/groups/{name}/coordination`, returning persisted claim records.
+- Run-message inspection: **implemented, not yet verified** at
+  `GET /api/threads/{thread_id}/runs/{run_id}/messages`, with run/thread and
+  owner checks and sequence fields.
+- Verification is pending because the current instruction is to write code
+  without compiling or testing. These latest changes are not build- or
+  integration-verified.
 
 - Frontend relay to Phoenix: **verified connected** at `localhost:3000` to
   `127.0.0.1:8181`; both page and health relay returned 200.
@@ -190,12 +212,22 @@ backend used the configured embedded SurrealDB datastore.
   behavior also remains to be verified against Alpha.
 - Run feedback: **route implementation present** in `crates/phoenix-api/src/routes/threads.rs` (3
   routes: `PUT`/`DELETE` on a run's feedback and `GET /api/runs/{run_id}/feedback`).
+- Additional frontend API coverage: thread-scoped run-message pages now validate
+  run ownership and thread membership before returning bounded cursor-compatible
+  messages. Group typing indicators are process-local with a 60-second expiry,
+  matching Alpha's intentionally volatile behavior. Group message editing writes
+  through the configured group repository (including SurrealDB), and group thread
+  listing derives roots and reply counts from the stored group transcript. These
+  endpoints have focused route tests; typing state is per backend process and is
+  intentionally not durable. Group-link reordering validates the complete link
+  set and writes the new positions in a transaction for both SQLite compatibility
+  and SurrealDB primary storage.
 - Supervision fleet: **not implemented**. The route in
   `crates/phoenix-api/src/routes/supervision.rs` reports an unobserved fleet,
   but Phoenix has no heartbeat intake, lease tracking, or watchdog worker.
 - Route syntax inventory (2026-10-28): `node scripts/alpha_frontend_gap.mjs`
-  finds 962 Alpha method/path rows and 1019 Phoenix registrations; 440 Alpha
-  rows lack an exact method/path registration, and 98 pending rows share a
+  finds 962 Alpha method/path rows and 1064 Phoenix registrations; 401 Alpha
+  rows lack an exact method/path registration, and 88 pending rows share a
   path prefix referenced by the frontend. These are syntax counts only. The ledger uses `registered`
   to distinguish route presence from verified behavior, auth, response
   contract, SurrealDB persistence, and lifecycle integration.

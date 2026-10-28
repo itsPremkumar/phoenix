@@ -379,6 +379,42 @@ pub struct AgentRunner {
 }
 
 impl AgentRunner {
+    /// Run a bounded auxiliary completion without creating a conversation turn or
+    /// persisting user-visible messages. Used by affordances such as follow-up
+    /// suggestions that need a model response but are not agent runs.
+    pub async fn complete_auxiliary_text(
+        &self,
+        system: &str,
+        user: &str,
+        requested_model: Option<&str>,
+        max_tokens: u32,
+    ) -> Result<String> {
+        let requested = requested_model
+            .or(self.config.default_model.as_deref())
+            .ok_or_else(|| PhoenixError::Config("no default model is configured".into()))?;
+        let model = self
+            .config
+            .resolve_model_id(requested)
+            .ok_or_else(|| PhoenixError::Invalid(format!("unknown configured model `{requested}`")))?;
+        let request = ChatRequest::new(
+            model.clone(),
+            vec![Message::system(system), Message::user(user)],
+        )
+        .with_max_tokens(max_tokens);
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            self.models.complete_auxiliary(&request, Some(&model)),
+        )
+        .await
+        {
+            Ok(Ok(response)) => Ok(response.content),
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(PhoenixError::Timeout(
+                "the auxiliary model request exceeded its 60 second budget".into(),
+            )),
+        }
+    }
+
     pub fn new(store: Store, config: Config, models: ModelRouter, tools: ToolRegistry) -> Self {
         // Reuse the memory service selected by plugin/repository composition so the agent and
         // memory tools share one configured implementation. Direct AgentRunner callers that do

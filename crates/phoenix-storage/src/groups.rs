@@ -5,6 +5,7 @@
 
 use phoenix_core::{PhoenixError, Result};
 use rusqlite::{params, OptionalExtension, Row};
+use std::collections::HashSet;
 
 use crate::store::Store;
 
@@ -678,6 +679,27 @@ impl Store {
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
+    /// Replace the non-empty body of a group message without altering its identity,
+    /// delivery state, reactions, or relationship metadata.
+    pub async fn update_group_message_content(&self, id: &str, content: &str) -> Result<bool> {
+        let pool = self.pool.clone();
+        let id = id.to_owned();
+        let content = content.to_owned();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let changed = connection
+                    .execute(
+                        "UPDATE group_messages SET content = ?2 WHERE id = ?1",
+                        params![id, content],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(changed > 0)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
     /// Delete a message.
     pub async fn delete_group_message(&self, id: &str) -> Result<bool> {
         let pool = self.pool.clone();
@@ -1164,6 +1186,63 @@ impl Store {
         })
         .await
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Atomically replace the display order for exactly the links in one group.
+    pub async fn reorder_group_links(
+        &self,
+        group_id: &str,
+        ordered_ids: &[String],
+    ) -> Result<Vec<GroupLinkRow>> {
+        if ordered_ids.iter().collect::<HashSet<_>>().len() != ordered_ids.len() {
+            return Err(PhoenixError::Invalid(
+                "link_ids must not contain duplicates".into(),
+            ));
+        }
+        let pool = self.pool.clone();
+        let group_id = group_id.to_owned();
+        let stored_group_id = group_id.clone();
+        let ordered_ids = ordered_ids.to_vec();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let transaction = connection
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let mut statement = transaction
+                    .prepare("SELECT id FROM group_links WHERE group_id = ?1")
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let existing = statement
+                    .query_map(params![stored_group_id.clone()], |row| {
+                        row.get::<_, String>(0)
+                    })
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?
+                    .collect::<std::result::Result<HashSet<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                drop(statement);
+                if existing.len() != ordered_ids.len()
+                    || ordered_ids.iter().any(|id| !existing.contains(id))
+                {
+                    return Err(PhoenixError::Invalid(
+                        "link_ids must contain every current group link exactly once".into(),
+                    ));
+                }
+                for (position, id) in ordered_ids.iter().enumerate() {
+                    transaction
+                        .execute(
+                            "UPDATE group_links SET position = ?3 WHERE group_id = ?1 AND id = ?2",
+                            params![stored_group_id.clone(), id, position as i64],
+                        )
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                }
+                transaction
+                    .commit()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))??;
+        self.list_group_links(&group_id).await
     }
 
     /// Remove a link.
