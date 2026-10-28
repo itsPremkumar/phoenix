@@ -15,7 +15,7 @@ use std::sync::Arc;
 use phoenix_storage::{
     AgentMessageRepository, ApprovalRepository, ArtifactRepository, AssistantRepository,
     AuditReadRepository, AutomationRepository, BotConfigRepository, BotRepository,
-    CapabilityRepository, ContextWindowRepository, ConversationRepository, CronRepository,
+    CapabilityRepository, CompanyOsRepository, ContextWindowRepository, ConversationRepository, CronRepository,
     CrossSessionRepository, EstopRepository, EvolutionRepository, ExpertRepository, FileIntentRepository,
     GoalContractRepository, GoalRepository, GroupGraphRepository, IdentityRepository,
     LearningRepository, ManagedSubagentRepository, MemoryRepository, ModRepository,
@@ -31,7 +31,7 @@ use phoenix_storage::{
 use crate::{
     SurrealAgentMessageRepository, SurrealApprovalRepository, SurrealArtifactRepository,
     SurrealAssistantRepository, SurrealAuditRepository, SurrealAutomationRepository,
-    SurrealBotConfigRepository, SurrealBotRepository, SurrealCapabilityRepository, SurrealConfig,
+    SurrealBotConfigRepository, SurrealBotRepository, SurrealCapabilityRepository, SurrealCompanyOsRepository, SurrealConfig,
     SurrealContextWindowRepository, SurrealConversationRepository, SurrealCoreStore,
     SurrealCronRepository, SurrealCrossSessionRepository, SurrealEngine, SurrealEstopRepository, SurrealExpertRepository,
     SurrealEvolutionRepository, SurrealFileIntentRepository, SurrealGoalContractRepository,
@@ -143,6 +143,8 @@ pub struct SurrealRepositories {
     pub assistants: Arc<dyn AssistantRepository>,
     /// Installation-level capability profiles, observations and compositions.
     pub capabilities: Arc<dyn CapabilityRepository>,
+    /// Owner-scoped Company OS aggregate and append-only tick ledger.
+    pub company_os: Arc<dyn CompanyOsRepository>,
     /// Installation-level durable workflow plans, runs, events and triggers.
     pub workflows: Arc<dyn WorkflowRepository>,
     /// Nested-group parent links and relay provenance.
@@ -291,6 +293,7 @@ impl SurrealRepositories {
                 Arc::new(SurrealRunRepository::new(core.clone(), owner_id.clone())),
             )),
             capabilities: Arc::new(SurrealCapabilityRepository::new(engine.clone())),
+            company_os: Arc::new(SurrealCompanyOsRepository::new(engine.clone())),
             workflows: Arc::new(SurrealWorkflowRepository::new(engine.clone())),
             group_graph: Arc::new(SurrealGroupGraphRepository::new(engine.clone())),
             plan_evolution: Arc::new(SurrealPlanEvolutionRepository::new(
@@ -458,6 +461,7 @@ impl SurrealRepositories {
                 self.runs.scoped_to(&owner_id),
             )),
             capabilities: self.capabilities.clone(),
+            company_os: Arc::new(SurrealCompanyOsRepository::new(self.engine.clone())),
             workflows: self.workflows.clone(),
             group_graph: self.group_graph.clone(),
             plan_evolution: Arc::new(SurrealPlanEvolutionRepository::new(

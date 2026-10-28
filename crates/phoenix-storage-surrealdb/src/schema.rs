@@ -2703,6 +2703,26 @@ pub const MOD_SCHEMA: &[&str] = &[r#"
     DEFINE INDEX IF NOT EXISTS mod_audit_created ON TABLE mod_audit FIELDS created_at;
 "#];
 
+/// Owner-scoped Company OS aggregates and append-only autonomous-loop ticks.
+pub const COMPANY_OS_SCHEMA: &[&str] = &[r#"
+    DEFINE TABLE IF NOT EXISTS phoenix_company_document SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_company_document TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS company_id ON TABLE phoenix_company_document TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS revision ON TABLE phoenix_company_document TYPE int ASSERT $value > 0;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE phoenix_company_document TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_company_document TYPE string;
+    DEFINE INDEX IF NOT EXISTS phoenix_company_document_owner_company ON TABLE phoenix_company_document FIELDS owner_id, company_id UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS phoenix_company_tick SCHEMAFULL CHANGEFEED 365d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_company_tick TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS company_id ON TABLE phoenix_company_tick TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS tick_id ON TABLE phoenix_company_tick TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS started_at ON TABLE phoenix_company_tick TYPE float;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_company_tick TYPE string;
+    DEFINE INDEX IF NOT EXISTS phoenix_company_tick_identity ON TABLE phoenix_company_tick FIELDS owner_id, company_id, tick_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_company_tick_recent ON TABLE phoenix_company_tick FIELDS owner_id, company_id, started_at;
+"#];
+
 /// Installed skill records and their curation lifecycle.
 pub const SKILL_SCHEMA: &[&str] = &[r#"
     DEFINE TABLE IF NOT EXISTS skill SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
@@ -3540,6 +3560,7 @@ pub fn all_statements() -> Vec<&'static str> {
     out.extend_from_slice(COGNITION_SCHEMA);
     out.extend_from_slice(CORE_SCHEMA);
     out.extend_from_slice(MOD_SCHEMA);
+    out.extend_from_slice(COMPANY_OS_SCHEMA);
     out.extend_from_slice(SKILL_SCHEMA);
     out.extend_from_slice(EVOLUTION_SCHEMA);
     out.extend_from_slice(CAPABILITY_SCHEMA);

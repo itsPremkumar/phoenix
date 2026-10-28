@@ -32,6 +32,7 @@ pub mod channels;
 pub mod chunks;
 pub mod cognitive;
 pub mod companies;
+pub mod company_os;
 pub mod context_windows;
 pub mod contracts;
 pub mod conversation_repository;
@@ -139,6 +140,7 @@ pub use delegation_repository::{
     DelegationRecord, DelegationRepository, DelegationStatus, NoDelegationRepository,
 };
 pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
+pub use company_os::{CompanyDoc, CompanyOsRepository, TickRecord as CompanyTickRecord};
 pub use estop_repository::EstopRepository;
 pub use expert_repository::{ExpertCatalogRow, ExpertRepository};
 pub use evolution_repository::EvolutionRepository;

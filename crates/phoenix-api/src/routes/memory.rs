@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use phoenix_storage::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, WorkingRow};
 
@@ -20,11 +20,12 @@ use crate::{AppState, ScopedAppState};
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/memory/status", get(status))
+        .route("/api/memory", delete(clear_memory))
         .route("/api/memory/config", get(config))
         .route("/api/memory/export", get(export))
         .route("/api/memory/import", post(import))
         .route("/api/memory/reload", post(reload))
-        .route("/api/memory/facts", get(facts))
+        .route("/api/memory/facts", get(facts).post(create_fact))
         .route(
             "/api/memory/facts/{fact_id}",
             axum::routing::patch(update_fact).delete(delete_fact),
@@ -311,6 +312,26 @@ async fn reload(ScopedAppState(state): ScopedAppState) -> Response {
     Json(json!({"reloaded": true, "pruned": pruned})).into_response()
 }
 
+/// Clear every saved memory item in the workspace scope.
+///
+/// Alpha's `DELETE /api/memory` resets the memory store to an empty state. Phoenix has
+/// no single bulk-delete primitive, so this walks the scope's items and forgets each
+/// one, reporting how many were removed.
+async fn clear_memory(ScopedAppState(state): ScopedAppState) -> Response {
+    let scope = "workspace";
+    let items = match state.memory.list_all(scope, 100_000).await {
+        Ok(items) => items,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+    let mut cleared = 0usize;
+    for item in items {
+        if state.memory.forget(&item.id.to_string()).await.is_ok() {
+            cleared += 1;
+        }
+    }
+    Json(json!({"cleared": cleared, "scope": scope})).into_response()
+}
+
 async fn facts(ScopedAppState(state): ScopedAppState, Query(query): Query<ScopeQuery>) -> Response {
     let scope = scope_of(&query);
     let semantics = state
@@ -320,6 +341,76 @@ async fn facts(ScopedAppState(state): ScopedAppState, Query(query): Query<ScopeQ
         .await
         .unwrap_or_default();
     Json(json!({"data": semantics.iter().map(semantic_json).collect::<Vec<_>>()})).into_response()
+}
+
+/// Body of `POST /api/memory/facts`.
+///
+/// Mirrors Alpha's `FactCreateRequest`: `content` is required, `category`
+/// defaults to `"context"` (stored on the semantic row's `subject`), and
+/// `confidence` defaults to `0.5` and is clamped to `[0.0, 1.0]`.
+#[derive(Debug, Deserialize)]
+pub struct CreateFact {
+    /// The fact content. Must not be empty.
+    pub content: String,
+    /// The fact category. Defaults to `"context"`.
+    #[serde(default = "default_fact_category")]
+    pub category: String,
+    /// The confidence score in `[0.0, 1.0]`. Defaults to `0.5`.
+    #[serde(default = "default_memory_confidence")]
+    pub confidence: f64,
+    /// An optional scope override. Defaults to `"workspace"`.
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+fn default_fact_category() -> String {
+    "context".to_string()
+}
+
+fn default_memory_confidence() -> f64 {
+    0.5
+}
+
+/// Create a single memory fact manually.
+///
+/// Alpha stores facts as semantic-tier memories; a fact is a semantic row whose
+/// `subject` is the caller-supplied `category`. The created row is returned so the
+/// frontend can append it to the memory list without a second round trip.
+async fn create_fact(
+    ScopedAppState(state): ScopedAppState,
+    Json(body): Json<CreateFact>,
+) -> Response {
+    if body.content.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the content must not be empty");
+    }
+    if !(0.0..=1.0).contains(&body.confidence) {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "the confidence must be between 0.0 and 1.0",
+        );
+    }
+    let scope = body
+        .scope
+        .clone()
+        .filter(|scope| !scope.trim().is_empty())
+        .unwrap_or_else(|| "workspace".to_string());
+    let row = SemanticRow {
+        id: format!("msem_{}", uuid::Uuid::now_v7().simple()),
+        scope,
+        subject: body.category.trim().to_string(),
+        predicate: None,
+        object: None,
+        content: body.content.clone(),
+        state: "asserted".into(),
+        confidence: body.confidence,
+        sources: "[]".into(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        updated_at: None,
+    };
+    if let Err(error) = state.memory.repository().insert_semantic(&row).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(semantic_json(&row))).into_response()
 }
 
 async fn update_fact(

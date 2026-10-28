@@ -9,7 +9,7 @@ use std::str::FromStr;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use phoenix_core::RunId;
 use serde::Deserialize;
@@ -126,7 +126,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/ops/context-windows", get(ops_context_windows))
         .route("/api/ops/network", get(ops_network))
         .route("/api/ops/network/recheck", post(ops_network_recheck))
-        .route("/api/security/audit", get(security_audit))
+        .route(
+            "/api/security/audit",
+            get(security_audit).post(security_audit),
+        )
         // The failure taxonomy.
         .route("/api/failures/taxonomy", get(failure_taxonomy))
         // The metacognitive supervision and the execution modes.
@@ -178,7 +181,10 @@ pub fn router() -> Router<AppState> {
             get(pending_credentials).post(request_credential),
         )
         .route("/api/credentials/submit", post(submit_credential))
-        .route("/api/credentials/clear", post(clear_credentials))
+        .route(
+            "/api/credentials/clear",
+            post(clear_credentials).delete(clear_credentials),
+        )
         // Miscellaneous.
         .route("/api/suggestions/config", get(suggestions_config))
         .route("/api/input-polish", post(input_polish))
@@ -1199,7 +1205,10 @@ async fn unread_count(State(state): State<AppState>, principal: Principal) -> Re
 }
 
 async fn read_all(State(state): State<AppState>, principal: Principal) -> Response {
-    let read = match notifications(&state, &principal).read_all_notifications().await {
+    let read = match notifications(&state, &principal)
+        .read_all_notifications()
+        .await
+    {
         Ok(read) => read as u64,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };

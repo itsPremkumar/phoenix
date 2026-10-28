@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use phoenix_core::{RunId, ThreadId};
 use phoenix_storage::{
@@ -21,7 +21,7 @@ use phoenix_storage::{
     ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow,
 };
 
-use crate::{memory_owner_for_principal, AppState, Principal};
+use crate::{AppState, Principal, memory_owner_for_principal};
 
 fn thread_error(error: phoenix_core::PhoenixError) -> Response {
     let status = match &error {
@@ -117,6 +117,7 @@ pub fn router() -> Router<AppState> {
             get(get_artifact).put(put_artifact),
         )
         .route("/api/threads/{thread_id}/runs/page", get(page_runs))
+        .route("/api/runs/{run_id}/feedback", get(list_run_feedback))
         .route(
             "/api/threads/{thread_id}/runs/{run_id}/events",
             get(list_thread_run_events),
@@ -144,7 +145,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/threads/{thread_id}/runs/{run_id}/join", get(run_join))
         .route(
             "/api/threads/{thread_id}/runs/{run_id}/feedback",
-            get(list_feedback).post(create_feedback),
+            get(list_feedback)
+                .post(create_feedback)
+                .put(upsert_feedback)
+                .delete(delete_run_feedback),
         )
         .route(
             "/api/threads/{thread_id}/runs/{run_id}/feedback/{feedback_id}",
@@ -1480,6 +1484,112 @@ async fn create_feedback(
         return thread_error(error);
     }
     (StatusCode::CREATED, Json(feedback_json(&feedback))).into_response()
+}
+
+/// `PUT /api/threads/{thread_id}/runs/{run_id}/feedback`
+///
+/// One rating per run. Setting it again replaces the previous one instead of piling up
+/// ratings that a scorecard would then count twice.
+async fn upsert_feedback(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((raw_id, raw_run)): Path<(String, String)>,
+    Json(body): Json<CreateFeedback>,
+) -> Response {
+    if ThreadId::from_str(&raw_id).is_err() {
+        return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
+    }
+    let repository = conversation_repository(&state, &principal);
+    let existing = match repository
+        .list_thread_feedback(&raw_id, Some(&raw_run))
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) => return thread_error(error),
+    };
+    for row in &existing {
+        if let Err(error) = repository.delete_thread_feedback(&raw_id, &row.id).await {
+            return thread_error(error);
+        }
+    }
+    let feedback = ThreadFeedbackRow {
+        id: existing
+            .first()
+            .map(|row| row.id.clone())
+            .unwrap_or_else(|| format!("tfbk_{}", phoenix_core::MemoryId::new().simple())),
+        thread_id: raw_id.clone(),
+        run_id: Some(raw_run.clone()),
+        category: body.category.clone(),
+        rating: body.rating.unwrap_or(0).clamp(-1, 1),
+        comment: body.comment.clone(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Err(error) = repository.insert_thread_feedback(&feedback).await {
+        return thread_error(error);
+    }
+    Json(feedback_json(&feedback)).into_response()
+}
+
+/// `DELETE /api/threads/{thread_id}/runs/{run_id}/feedback`
+///
+/// Clears every rating recorded against one run. A run nobody rated is `404`, not a
+/// silent success that would hide a wrong run identifier.
+async fn delete_run_feedback(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((raw_id, raw_run)): Path<(String, String)>,
+) -> Response {
+    if ThreadId::from_str(&raw_id).is_err() {
+        return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
+    }
+    let repository = conversation_repository(&state, &principal);
+    let existing = match repository
+        .list_thread_feedback(&raw_id, Some(&raw_run))
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) => return thread_error(error),
+    };
+    if existing.is_empty() {
+        return api_error(StatusCode::NOT_FOUND, "No feedback found for this run");
+    }
+    for row in &existing {
+        if let Err(error) = repository.delete_thread_feedback(&raw_id, &row.id).await {
+            return thread_error(error);
+        }
+    }
+    Json(json!({"success": true})).into_response()
+}
+
+/// `GET /api/runs/{run_id}/feedback`
+///
+/// The run-scoped read Alpha's client uses. The run is resolved first so the answer is
+/// about a run that exists and belongs to the caller, and the feedback is read through
+/// that run's thread rather than by scanning every thread.
+async fn list_run_feedback(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_run): Path<String>,
+) -> Response {
+    let Ok(run_id) = phoenix_core::RunId::from_str(&raw_run) else {
+        return api_error(StatusCode::BAD_REQUEST, "invalid run id");
+    };
+    let run = match inspection_run(&state, &principal, run_id).await {
+        Ok(Some(run)) => run,
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, format!("run {raw_run} not found")),
+        Err(error) => return thread_error(error),
+    };
+    let thread_id = run.thread_id.to_string();
+    match conversation_repository(&state, &principal)
+        .list_thread_feedback(&thread_id, Some(&raw_run))
+        .await
+    {
+        Ok(rows) => Json(json!({
+            "data": rows.iter().map(feedback_json).collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(error) => thread_error(error),
+    }
 }
 
 async fn delete_feedback(

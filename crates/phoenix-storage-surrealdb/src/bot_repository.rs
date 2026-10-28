@@ -662,6 +662,50 @@ impl BotRepository for SurrealBotRepository {
             })
     }
 
+    async fn archive_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow> {
+        Self::validate_text(Some(reason), "reason", 8 * 1024)?;
+        Self::validate_text(Some(actor), "actor", 128)?;
+        if reason.trim().is_empty() || actor.trim().is_empty() {
+            return Err(PhoenixError::Invalid(
+                "reason and actor must be non-empty".into(),
+            ));
+        }
+        let current = self
+            .get_record(id)
+            .await?
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "bot",
+                id: id.to_string(),
+            })?;
+        if current.state == "archived" {
+            return Ok(Self::row(current));
+        }
+        let previous_state = current.state.clone();
+        self.core
+            .engine()
+            .execute_with(
+                "BEGIN TRANSACTION; LET $updated = UPDATE $id SET state = 'archived', archived_at = time::now(), updated_at = time::now(), event_seq = (event_seq ?? 0) + 1 WHERE owner_id = $owner AND state != 'archived' RETURN AFTER; IF array::len($updated) > 0 { CREATE type::record('workforce_event', $event_id) CONTENT { record_id: $event_id, owner_id: $owner, entity_kind: 'bot', entity_id: $bot_id, seq: $updated[0].event_seq, kind: 'bot.archived', from_state: $from_state, to_state: 'archived', actor: $actor, message: $reason, payload: '{}', created_at: time::now() }; }; COMMIT TRANSACTION;",
+                vec![
+                    ("id", value(Self::id(id))),
+                    ("owner", value(self.owner_id.clone())),
+                    ("reason", value(reason.to_string())),
+                    ("from_state", value(previous_state)),
+                    ("event_id", value(uuid::Uuid::new_v4().to_string())),
+                    ("bot_id", value(id.to_string())),
+                    ("actor", value(actor.to_string())),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        self.get_record(id)
+            .await?
+            .map(Self::row)
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "bot",
+                id: id.to_string(),
+            })
+    }
+
     async fn list_bot_profile_revisions(
         &self,
         bot_id: &str,

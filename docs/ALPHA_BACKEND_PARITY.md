@@ -69,6 +69,10 @@ side effects, persistence, and response meaning are preserved.
 | Completion contracts and gates | Existing task/goal contracts, approvals, verification, checkpoints | No equivalent complete Completion Engine surface; implement as a Rust capability with SurrealDB state before enabling its UI |
 | Harness Lab / self-improvement | `phoenix-harness`, `phoenix-learning`, `phoenix-evolution`, `phoenix-skill-evolution` | Related capabilities exist, but Alpha's run/candidate/promotion lifecycle is not the same API |
 | Commands | `phoenix-brain::CommandCatalog` and CLI command registry | Phoenix catalog list/category/search and prompt-backed execution are exposed. Alpha's approval-aware command dispatcher, auto-trigger, phase transitions, system handlers, and handler inventory are not ported |
+| Policy engine and approval requests | `phoenix-api::routes::policy`, primary-datastore `kv` | Route behavior implemented and exercised against the configured datastore in the API test harness. It is not yet wired into the shared runtime policy enforcement for every side effect |
+| Unified execution mode and cognitive plan mode | `phoenix-api::routes::plan_mode` | Ported: durable `work|code.normal|plan` mode with read-back verification, the eight-dimension evaluation, gated dispatch, and the plan gap interview. Verification commands and non-direct dispatch subsystems remain unported (see below) |
+| War room operator surface | `phoenix-api::routes::war_rooms`, `phoenix-storage::war_rooms` | Endpoints exist, but persistence currently uses SQLite `Store` instead of the required primary SurrealDB repository. Contribution/quorum behavior also needs comparison with Alpha. Not parity complete |
+| Run feedback | `phoenix-api::routes::threads`, conversation repository | Ported: one-rating-per-run upsert, run-scoped delete, and the run-scoped read `GET /api/runs/{run_id}/feedback` |
 | Provider credentials and model discovery | `phoenix-models`, `phoenix-secrets`, configuration loader | Model listing exists; mutable provider/discovery UI actions need a secure backend implementation |
 | Channels, notifications and peer connectivity | `phoenix-channels`, `phoenix-a2a`, Phoenix peer routes | Partial; each external provider needs capability and secret handling verified |
 | Arena, capability mesh and enterprise panels | `phoenix-harness`, `phoenix-evals`, `phoenix-orchestrator`, Phoenix APEX/enterprise routes | Related evaluators exist; Alpha routes with different lifecycle or persistence remain gaps |
@@ -161,7 +165,63 @@ backend used the configured embedded SurrealDB datastore.
   errors.
 - Alpha command handlers/autotrigger/phase transitions and full command
   registry: **not implemented**.
-- Full Alpha-to-Phoenix feature parity: **in progress; not complete**.
+- Policy routes: **implemented, runtime-wide integration incomplete** in
+  `crates/phoenix-api/src/routes/policy.rs` (7 routes).
+  `POST /api/policy/evaluate` evaluates operator policies before the built-in
+  fail-closed table and reports the rule that decided. Policies and approval
+  requests are durable JSON documents in the primary datastore's `kv` area,
+  scoped to the account that owns them, so one account's policy cannot
+  auto-approve another account's action. These route tests do not establish
+  integration with every runtime side effect or policy enforcement point.
+- Unified execution mode and cognitive plan mode: **route implementation present** in
+  `crates/phoenix-api/src/routes/plan_mode.rs` (6 routes). The mode is stored in
+  the primary datastore and is only reported as `persisted` after it has been
+  read back. The planner is a deterministic port of Alpha's eight-dimension
+  evaluator, including the swarm-benefit estimator and its refusal wording. Two
+  deliberate differences from Alpha are recorded here: `verification_command`
+  is `null` rather than an inferred command (Phoenix cannot know the target
+  project's test runner), and a paradigm whose Phoenix execution subsystem is
+  not wired runs as one labelled single-agent fallback with
+  `details.degraded = true` instead of claiming the subsystem ran.
+- War room operator surface: **partial and currently SQLite-backed** in
+  `crates/phoenix-api/src/routes/war_rooms.rs`. Although mounted, room CRUD and
+  contribution paths call legacy SQLite `Store` methods. No SurrealDB repository
+  exists in `SurrealRepositories` for this family. The simplified quorum
+  behavior also remains to be verified against Alpha.
+- Run feedback: **route implementation present** in `crates/phoenix-api/src/routes/threads.rs` (3
+  routes: `PUT`/`DELETE` on a run's feedback and `GET /api/runs/{run_id}/feedback`).
+- Supervision fleet: **not implemented**. The route in
+  `crates/phoenix-api/src/routes/supervision.rs` reports an unobserved fleet,
+  but Phoenix has no heartbeat intake, lease tracking, or watchdog worker.
+- Route syntax inventory: `node scripts/alpha_frontend_gap.mjs` finds 962 Alpha
+  method/path rows and 986 Phoenix registrations; 473 Alpha rows lack an exact
+  method/path registration, and 130 pending rows share a path prefix referenced
+  by the frontend. These are syntax counts only. The ledger uses `registered`
+  to distinguish route presence from verified behavior, auth, response
+  contract, SurrealDB persistence, and lifecycle integration.
+- Verification for this pass: `cargo check -p phoenix-api` is clean; the new
+  tests pass (`routes::policy`, `routes::plan_mode`, `routes::supervision`, the
+  router-collision test, and an end-to-end test that exercises the policy,
+  approval and execution-mode HTTP round trip against a real store);
+  `cargo test -p phoenix-api --lib` reports 65 passed, 4 failed. The same four
+  tests fail on `HEAD` with this work removed (64 passed, 4 failed), so they are
+  pre-existing: `routes::sessions::tests::an_unknown_decision_is_refused`
+  asserts that the literal `"maybe"` matches `accept|approve|deliver`,
+  `tests::bot_routes_lifecycle_state_and_kill_switch`,
+  `tests::sse_endpoint_emits_provider_deltas_and_persists_final_turn`, and
+  `tests::streaming_run_route_validates_thread_and_message_before_starting_work`.
+- `scripts/alpha_frontend_gap.mjs` is the frontend-facing route inventory: it
+  joins Alpha's route table, Phoenix's registered routes and the shared
+  frontend's `/api` call sites, and `--write-ledger` restates the syntax-only
+  registration inventory in `contracts/alpha-parity.md`. `registered` is not
+  a parity claim.
+- Full Alpha-to-Phoenix feature parity: **in progress; not complete**. The
+  largest remaining frontend-referenced families include thread run/subagent-batch
+  operations (28), `projects` self-improvement operations (19), `groups`
+  coordination (17), and the `apex`/`completion` lifecycles. The staged Company
+  OS route modules are not connected: they are not exported or mounted,
+  `AppState::company_os()` is missing, and the only repository implementation
+  found is SQLite.
 - SurrealDB is Phoenix's configured primary engine. Existing legacy SQLite
   compatibility surfaces still require per-feature review before calling the
   backend fully SurrealDB-only.

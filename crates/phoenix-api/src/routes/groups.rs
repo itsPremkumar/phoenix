@@ -7,10 +7,10 @@
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use phoenix_storage::{
     GroupActivityRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow, GroupMessageRow,
@@ -29,7 +29,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/groups/mentions/preview", post(preview_mentions))
         // One group.
         .route("/api/groups/{name}", get(get_group).delete(delete_group))
-        .route("/api/groups/{name}/lifecycle", put(update_lifecycle))
+        .route(
+            "/api/groups/{name}/lifecycle",
+            put(update_lifecycle).patch(update_lifecycle),
+        )
         .route(
             "/api/groups/{name}/profile",
             get(get_profile).patch(update_profile),
@@ -129,7 +132,10 @@ pub fn router() -> Router<AppState> {
             "/api/groups/{name}/goals",
             get(list_goals).post(create_goal),
         )
-        .route("/api/groups/{name}/goals/{goal_id}", put(update_goal_state))
+        .route(
+            "/api/groups/{name}/goals/{goal_id}",
+            put(update_goal_state).patch(update_goal_state),
+        )
         // Tree navigation.
         .route("/api/groups/{name}/children", get(children))
         .route("/api/groups/{name}/descendants", get(descendants))
@@ -139,7 +145,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/groups/{name}/move", post(move_group))
         .route("/api/groups/{name}/promote", post(promote_group))
         .route("/api/groups/{name}/subgroups", post(create_subgroup))
-        .route("/api/groups/{name}/policy", get(get_policy).put(set_policy))
+        .route(
+            "/api/groups/{name}/policy",
+            get(get_policy).put(set_policy).patch(set_policy),
+        )
         // Project binding and journal.
         .route(
             "/api/groups/{name}/project-link",
@@ -1773,10 +1782,12 @@ async fn node_json(state: &AppState, group: &GroupRow) -> Value {
         .await
         .unwrap_or_default();
     let mut node = group_json(&group);
-    node["children"] = json!(children
+    node["children"] = json!(
+        children
         .iter()
         .map(|child| group_json(child))
-        .collect::<Vec<_>>());
+            .collect::<Vec<_>>()
+    );
     node
 }
 

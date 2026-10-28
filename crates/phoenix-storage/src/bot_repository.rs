@@ -42,6 +42,7 @@ pub trait BotRepository: Send + Sync {
     async fn patch_bot(&self, id: &str, patch: BotPatch, actor: &str) -> Result<BotRow>;
     async fn pause_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow>;
     async fn resume_bot(&self, id: &str, actor: &str) -> Result<BotRow>;
+    async fn archive_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow>;
     async fn list_bot_profile_revisions(
         &self,
         bot_id: &str,
@@ -130,6 +131,17 @@ impl BotRepository for Store {
 
     async fn resume_bot(&self, id: &str, actor: &str) -> Result<BotRow> {
         Store::resume_bot(self, id, actor).await
+    }
+
+    async fn archive_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow> {
+        Store::transition_bot_state(
+            self,
+            id,
+            phoenix_core::workforce::BotState::Archived,
+            actor,
+            Some(reason),
+        )
+        .await
     }
 
     async fn list_bot_profile_revisions(
@@ -309,6 +321,18 @@ impl BotRepository for ScopedSqliteBotRepository {
     async fn resume_bot(&self, id: &str, actor: &str) -> Result<BotRow> {
         self.ensure_owned(id).await?;
         self.store.resume_bot(id, actor).await
+    }
+
+    async fn archive_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow> {
+        self.ensure_owned(id).await?;
+        self.store
+            .transition_bot_state(
+                id,
+                phoenix_core::workforce::BotState::Archived,
+                actor,
+                Some(reason),
+            )
+            .await
     }
 
     async fn list_bot_profile_revisions(

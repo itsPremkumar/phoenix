@@ -22,6 +22,8 @@ pub mod channels;
 pub mod checkpoints;
 pub mod commands;
 pub mod company;
+pub mod company_blueprints;
+pub mod companies;
 pub mod context_windows;
 pub mod control_plane;
 pub mod contracts;
@@ -51,6 +53,8 @@ pub mod mods;
 pub mod operations;
 pub mod operator;
 pub mod peers;
+pub mod plan_mode;
+pub mod policy;
 pub mod project_instructions;
 pub mod projects;
 pub mod proactive;
@@ -62,6 +66,7 @@ pub mod repo_twin;
 pub mod self_status;
 pub mod sessions;
 pub mod skills;
+pub mod supervision;
 pub mod teams;
 pub mod threads;
 pub mod tool_permissions;
@@ -71,3 +76,31 @@ pub mod webhooks;
 pub mod workflows;
 pub mod workforce;
 pub mod world;
+
+use crate::AppState;
+
+/// Read one durable key/value record from the selected primary datastore.
+///
+/// The identity repository uses the SurrealDB `kv` table when SurrealDB is
+/// selected. The SQLite compatibility route retains its existing key/value
+/// table, without introducing a second store for SurrealDB deployments.
+pub(crate) async fn kv_read(
+    state: &AppState,
+    key: &str,
+) -> phoenix_core::Result<Option<String>> {
+    state.auth.identity().kv_get(key).await
+}
+
+/// Write one durable key/value record to the selected primary datastore.
+pub(crate) async fn kv_write(
+    state: &AppState,
+    key: &str,
+    value: &str,
+) -> phoenix_core::Result<()> {
+    state.auth.identity().kv_set(key, value).await
+}
+
+/// Current UTC timestamp in the API's ISO 8601 response format.
+pub(crate) fn iso_now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}

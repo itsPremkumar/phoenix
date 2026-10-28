@@ -1337,6 +1337,13 @@ impl EngineRepos {
         }
     }
 
+    fn company_os(&self) -> Option<Arc<dyn phoenix_storage::CompanyOsRepository>> {
+        match self {
+            Self::Sqlite(_) => None,
+            Self::Surreal(repos) => Some(repos.company_os.clone()),
+        }
+    }
+
     /// The turn scorecard store, when the engine supplies one.
     fn scorecard(&self) -> Option<Arc<dyn phoenix_storage::ScorecardRepository>> {
         match self {
@@ -1352,6 +1359,7 @@ impl EngineRepos {
     /// embedded store, exactly as before; on SurrealDB every one of them binds
     /// its owner-scoped adapter.
     fn configure_extras(&self, extras: &mut phoenix_api::Extras) {
+        extras.company_os_repository = self.company_os();
         extras.memory_repository = Some(self.memory());
         extras.artifact_repository = self.artifacts();
         extras.file_intent_repository = self.file_intents();

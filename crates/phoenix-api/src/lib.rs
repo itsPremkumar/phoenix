@@ -85,6 +85,8 @@ pub struct AppState {
     /// SurrealDB-only background/overnight run control.
     pub(crate) overnight_run_repository:
         Option<std::sync::Arc<dyn phoenix_storage::OvernightRunRepository>>,
+    pub(crate) company_os_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::CompanyOsRepository>>,
     /// Optional backend for threads and transcripts, shared with the agent runtime.
     pub(crate) conversation_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ConversationRepository>>,
@@ -207,6 +209,12 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub(crate) fn company_os(
+        &self,
+    ) -> Option<std::sync::Arc<dyn phoenix_storage::CompanyOsRepository>> {
+        self.company_os_repository.clone()
+    }
+
     pub(crate) async fn database_health(&self) -> phoenix_core::Result<()> {
         match self.health_repository.as_ref() {
             Some(repository) => repository.health_check().await,
@@ -598,6 +606,7 @@ pub fn router_with_automations(
             provider_diagnostics_repository: None,
             run_recovery_repository: None,
             overnight_run_repository: None,
+            company_os_repository: None,
         },
     )
 }
@@ -745,6 +754,9 @@ pub struct Extras {
     /// SurrealDB-only background/overnight run control.
     pub overnight_run_repository:
         Option<std::sync::Arc<dyn phoenix_storage::OvernightRunRepository>>,
+    /// Company documents and append-only ticks use SurrealDB when configured.
+    pub company_os_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::CompanyOsRepository>>,
 }
 
 /// A named API surface owned by a plugin.
@@ -1268,6 +1280,7 @@ pub fn router_with_extras(
             provider_diagnostics_repository: extras.provider_diagnostics_repository.clone(),
             run_recovery_repository: extras.run_recovery_repository.clone(),
             overnight_run_repository: extras.overnight_run_repository.clone(),
+            company_os_repository: extras.company_os_repository.clone(),
             models: model_router,
             auth,
             automations: extras.automations.unwrap_or_else(|| {
