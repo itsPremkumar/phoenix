@@ -317,10 +317,19 @@ backend used the configured embedded SurrealDB datastore.
 
 ---
 
-## Capability ledger status (frontend route parity)
+## Capability ledger status (frontend route parity + measured backend surface)
 
-The shared frontend's route surface is now fully registered: **312** normalized path
-shapes resolve — 304 directly, 8 through an alias, 0 missing. The per-path evidence is
+Two measurements are tracked separately:
+
+| Measurement | Result | Evidence |
+|---|---|---|
+| Frontend-required path shapes (any method) | **312**, all resolve (304 direct, 8 aliased, **0 missing**) | [`ALPHA_FRONTEND_PARITY_MATRIX.md`](ALPHA_FRONTEND_PARITY_MATRIX.md) |
+| Alpha backend (method, path) pairs | **717 / 958 covered (74.8%)** — 116 method gaps, 125 unserved paths | [`ALPHA_FULL_SURFACE_MATRIX.md`](ALPHA_FULL_SURFACE_MATRIX.md) |
+
+The frontend surface is complete at the routing layer. The backend surface is not: the
+remaining 241 pairs are enumerated per area in the full-surface matrix, split into
+"method gap on a served path" (116) and "path not served" (125). Alpha's 31
+`/api/gateway/*` double-mounts are aliases of existing handlers, not extra capability. The per-path evidence is
 generated from code in [`ALPHA_FRONTEND_PARITY_MATRIX.md`](ALPHA_FRONTEND_PARITY_MATRIX.md);
 the execution record, including what was *not* run, is
 [`ALPHA_PARITY_VERIFICATION.md`](ALPHA_PARITY_VERIFICATION.md).
@@ -342,6 +351,12 @@ migrations, recovery procedure and the Windows build/run/debug recipe are in
 | Company board/attendance/KPIs, arena | `routes/parity/office.rs` | board moves journalled; arena snapshots profiles at run start |
 | Operator surfaces: jobs, missions, MCP config, mods, group runs, provider config, peers, scenarios, anomalies, run artifact archive | `routes/parity/surfaces.rs` | secrets are refused at the boundary; only `credential_ref` is accepted |
 | Group claim reclaim | `routes/groups.rs` | repaired: release + re-claim instead of release-only |
+| Peer network: pairing, trust, conversations, messages, transcripts, agent card | `routes/parity/peer_network.rs` | identity/pairing delegate to `PeerRepository`; inbound messages require an existing pairing |
+| Intelligence cockpit: state, mode, capabilities, inventory, experts, journal, replay, regressions, snapshots, investigations, paging, health, difficulty | `routes/parity/intelligence.rs` | projections over ledger state and the existing expert catalog |
+| Autonomy sentinel: derived signals, reports, escalations | `routes/parity/autonomy.rs` | each run derives signals from overdue jobs, failed/blocked records and undrained queues |
+| Mission lifecycle: detail, guarded transitions, threads, artifacts, observations, acceptance of record | `routes/parity/missions_ext.rs` | completion requires every acceptance criterion to be met |
+| Evolution: candidates, benchmark-gated promotion, rollback, update intent | `routes/parity/evolution_ext.rs` | gate requires a recorded benchmark; update lifecycle is recorded, not executed |
+| Company operations: org pause/resume, digest, work discovery, production line, kanban sync, channels, attendance pulse/heal/roll-call | `routes/parity/company_ops.rs` | extends the same board/attendance records `office.rs` serves; `check-and-heal` really drops stale presence |
 
 ### Partial — route serves, behaviour does not
 

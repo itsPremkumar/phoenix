@@ -89,7 +89,12 @@ All under `crates/phoenix-api/src/routes/parity/`, merged by `parity::router()`.
 | `scheduled.rs` | `/api/scheduled-tasks` compatibility over the job repository + blueprints | `scheduled_blueprint` |
 | `office.rs` | company board/attendance/KPIs, multimodal requests, arena | `company_board`, `company_attendance`, `multimodal_request`, `arena_config`, `arena_profile`, `arena_run` |
 | `surfaces.rs` | handoffs, task routing, jobs, missions, MCP config, mods, evolution ledger, group runs, memory actions, provider config, peers, scenarios, anomalies, run artifacts | `bot_handoff`, `bot_task_routing`, `background_job`, `mission`, `mcp_server`, `mod_command`, `mod_hold`, `evolution_ledger_entry`, `group_run`, `peer_event`, `subagent_scenario`, `supervision_anomaly`, `run_artifact_archive`, `model_provider`, ... |
-
+| `peer_network.rs` | peer identity/pairing/invites (via `PeerRepository`), trust, auto-reply, conversations, messages, transcripts, agent card, inbound messages | `peer_trust`, `peer_auto_reply`, `peer_conversation`, `peer_message`, `peer_discovery_run`, `peer_github_publish`, `peer_remote_pairing` |
+| `intelligence.rs` | state, mode, capabilities, inventory, experts (via the expert catalog), journal, replay, regressions, snapshots, investigations, paging, health, difficulty | `intelligence_mode`, `ops_page` |
+| `autonomy.rs` | sentinel run, signals, reports, analytics, escalations, kinds | `sentinel_report`, `sentinel_signal`, `sentinel_escalation` |
+| `missions_ext.rs` | mission detail, guarded transitions, threads, artifacts, observations, acceptance, events | `mission` (shared with `surfaces.rs`) |
+| `evolution_ext.rs` | candidate create/benchmark/gate/rollback, identity, update check/apply/skip/recover | `evolution_candidate`, `evolution_identity`, `evolution_update_check` |
+| `company_ops.rs` | org bootstrap/pause/resume, executive digest, work discovery, strategy replan, transfers, retro, production line, kanban sync + check-in, channels, attendance pulse/heal/roll-call, archetypes | `company_org`, `company_production_line`, `company_channel`, `company_channel_message`, `company_evolution_journal`, `company_retrospective` (+ the shared `company_board`, `company_attendance`) |
 Shared helpers in `parity/mod.rs`: `ledger_for` (owner-scoped, 503 when absent),
 `mutate`/`mutate_with_state` (read-modify-write under the version, one retry on a lost
 race, 409 if it loses twice), `transition` (state guard + journal in one call),
@@ -236,7 +241,8 @@ Debugging tips specific to this work:
    `executor: "unconfigured"` and the parity matrix marks them accordingly.
 2. **No background worker yet.** Queued `multimodal_request`, `background_job` and
    `model_free_probe` records have no consumer process. A lifecycle worker that claims
-   them (lease + retry + terminal state) is not implemented.
+   them (lease + retry + terminal state) is not implemented. The sentinel
+   (`autonomy.rs`) detects such queues; it does not drain them.
 3. **Group runs** have durable records and cancellation, but nothing dispatches them;
    group execution still belongs to the swarm runtime.
 4. **Response shapes** are Phoenix-native and documented in code; they are not a

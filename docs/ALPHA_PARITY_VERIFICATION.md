@@ -147,3 +147,60 @@ No test result is claimed here.
    handler defect.
 4. Compare response bodies against the frontend's actual read sites for the six new
    modules - the matrix proves routing, not payload shape.
+---
+
+## 6. Full backend surface measurement (executed)
+
+The frontend-only inventory under-counted Alpha: it excluded everything the UI does not
+call. This pass measures Alpha's **entire declared route table** (`backend/routes.json`,
+958 method/path pairs) with method awareness.
+
+```powershell
+node tools/diff-full-surface.mjs '<alpha>\backend\routes.json' '<phoenix>\crates\phoenix-api\src' full-surface-diff.json
+node tools/generate-full-surface-doc.mjs full-surface-diff.json docs/ALPHA_FULL_SURFACE_MATRIX.md
+```
+
+| Run | Covered | Coverage | Missing |
+|---|---|---|---|
+| Baseline (this session's start) | 612 / 958 | 63.9% | 346 |
+| After peer-network, intelligence, autonomy, missions, evolution, company ops | **717 / 958** | **74.8%** | 241 |
+
+Of the 241 still missing: **116 are method gaps** on paths Phoenix already serves
+(e.g. `PATCH /api/groups/{name}`, `DELETE /api/threads/{id}`) and **125 are unserved
+paths**. 31 of those 125 are Alpha's `/api/gateway/*` double-mounts of handlers that are
+also mounted under `/api/*` — aliases, not capability.
+
+Per-area breakdown and the full backlog: `docs/ALPHA_FULL_SURFACE_MATRIX.md`.
+
+## 7. Static integrity checks (executed, no build)
+
+```powershell
+node tools/check-duplicate-routes.mjs '<phoenix>\crates\phoenix-api\src'
+```
+
+| Check | Result |
+|---|---|
+| Duplicate `(method, path)` registrations across 97 route files / 741 paths | **0** (a duplicate would panic at router build) |
+| Routes registered vs handlers defined in every `parity/*` module | all defined (7–28 handlers per module) |
+| `use super::{...}` imports actually used | none unused |
+| Brace balance per module | balanced (59–615 pairs) |
+
+These catch the failure modes that would break the build or the router at startup. They
+do **not** prove the code compiles.
+
+## 8. Modules written in this pass — uncompiled
+
+`parity/peer_network.rs` (28), `parity/intelligence.rs` (19), `parity/autonomy.rs` (9),
+`parity/missions_ext.rs` (9), `parity/evolution_ext.rs` (10), `parity/company_ops.rs` (23),
+plus 11 new routes in `parity/scheduled.rs`. All were written after the last successful
+`cargo check`, under the implementation-first instruction. Nothing here was built or run.
+
+Highest compile risks to expect first:
+
+1. `parity/company_ops.rs` — `mutate` closures that both borrow `current` mutably and
+   write to captured counters; the `line_advance` handler mutates three arrays at once.
+2. `parity/peer_network.rs` — `PeerRepository` method signatures and the assumption that
+   its row types are `Serialize` (verified by reading `routes/peers.rs`, not by compiling).
+3. `parity/intelligence.rs` — `state.store.list_experts()` requires `ExpertRepository` in
+   scope (imported) and the `Store` facade to implement it (it does, in `expert_repository.rs`).
+4. `parity/scheduled.rs` — `CronSchedule::parse` argument order and `upcoming_local` return type.
