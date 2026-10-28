@@ -59,8 +59,22 @@ pub fn router() -> Router<AppState> {
         .route("/api/harness/runs/{run_id}/resume", post(resume_run))
         .route("/api/harness/active/{bundle_id}/activate", post(activate))
         .route("/api/harness/active/{bundle_id}/rollback", post(rollback))
+        // GET /api/harness/runs is already served by routes/harness.rs; only POST is new.
+        .route("/api/harness/runs", post(create_run))
+        .route("/api/harness/runs/{run_id}/events", get(run_events))
+        .route("/api/harness/bundles/{bundle_id}", get(get_bundle))
+        .route("/api/harness/bundles/{bundle_id}/diff", get(diff_bundle))
+        .route("/api/harness/experiences", get(list_experiences))
+        .route(
+            "/api/harness/experiences/maintain",
+            post(maintain_experiences),
+        )
+        .route("/api/harness/budgets", get(budgets))
         .route("/api/harness/{*rest}", get(unknown_surface))
 }
+
+const BUDGET: &str = "harness_budget";
+const BUDGET_ID: &str = "budget";
 
 fn active_initial() -> Value {
     json!({"active": Value::Null, "history": []})
@@ -491,4 +505,229 @@ async fn rollback(
 
 async fn unknown_surface(Path(rest): Path<String>) -> Response {
     not_found(format!("harness surface `/api/harness/{rest}`"))
+}
+
+async fn create_run(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let bundle_id = match body.get("bundle_id").and_then(Value::as_str) {
+        Some(bundle_id) => bundle_id.to_owned(),
+        None => return bad("`bundle_id` is required"),
+    };
+    // The bundle must exist: a run against a phantom bundle is not a run.
+    if let Err(response) = load(&ledger, BUNDLES, &bundle_id).await {
+        return response;
+    }
+    let run_id = body
+        .get("run_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| new_id("hrun"));
+    let record = json!({
+        "run_id": run_id,
+        "bundle_id": bundle_id,
+        "note": body.get("note").cloned().unwrap_or(Value::Null),
+        "started_at": crate::routes::iso_now(),
+    });
+    match ledger.put(RUNS, &run_id, "running", record, Some(0)).await {
+        Ok(record) => {
+            let _ = journal(&ledger, RUNS, &run_id, "harness_run_created",
+                json!({"bundle_id": bundle_id})).await;
+            created(record_json(&record))
+        }
+        Err(error) => map_error(error),
+    }
+}
+
+async fn run_events(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(run_id): Path<String>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    if let Err(response) = load(&ledger, RUNS, &run_id).await {
+        return response;
+    }
+    match ledger.events(RUNS, &run_id, 0, 500).await {
+        Ok(events) => ok(json!({
+            "run_id": run_id,
+            "events": events.iter().map(super::event_json).collect::<Vec<_>>(),
+            "count": events.len(),
+        })),
+        Err(error) => map_error(error),
+    }
+}
+
+async fn get_bundle(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(bundle_id): Path<String>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    match load(&ledger, BUNDLES, &bundle_id).await {
+        Ok(record) => {
+            let events = ledger.events(BUNDLES, &bundle_id, 0, 200).await;
+            let mut value = record_json(&record);
+            if let Ok(events) = events {
+                value["events"] = json!(events.iter().map(super::event_json).collect::<Vec<_>>());
+            }
+            ok(value)
+        }
+        Err(response) => response,
+    }
+}
+
+/// A structural diff of two bundles' `contents` objects.
+fn diff_contents(left: &Value, right: &Value) -> Value {
+    let left = left.as_object().cloned().unwrap_or_default();
+    let right = right.as_object().cloned().unwrap_or_default();
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    let mut changed = Vec::new();
+    for (key, value) in &right {
+        match left.get(key) {
+            None => added.push(json!({"key": key, "value": value})),
+            Some(previous) if previous != value => {
+                changed.push(json!({"key": key, "from": previous, "to": value}))
+            }
+            Some(_) => {}
+        }
+    }
+    for (key, value) in &left {
+        if !right.contains_key(key) {
+            removed.push(json!({"key": key, "value": value}));
+        }
+    }
+    json!({"added": added, "removed": removed, "changed": changed})
+}
+
+async fn diff_bundle(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(bundle_id): Path<String>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let bundle = match load(&ledger, BUNDLES, &bundle_id).await {
+        Ok(bundle) => bundle,
+        Err(response) => return response,
+    };
+    let active = match load_active(&ledger).await {
+        Ok(active) => active,
+        Err(response) => return response,
+    };
+    let active_id = active.get("active").cloned().unwrap_or(Value::Null);
+    let Some(active_id) = active_id.as_str() else {
+        return ok(json!({
+            "bundle_id": bundle_id,
+            "against": Value::Null,
+            "diff": diff_contents(&Value::Null, bundle.body.get("contents").unwrap_or(&Value::Null)),
+            "note": "no active bundle; the diff is against an empty baseline",
+        }));
+    };
+    let baseline = match load(&ledger, BUNDLES, active_id).await {
+        Ok(baseline) => baseline,
+        Err(response) => return response,
+    };
+    ok(json!({
+        "bundle_id": bundle_id,
+        "against": active_id,
+        "diff": diff_contents(
+            baseline.body.get("contents").unwrap_or(&Value::Null),
+            bundle.body.get("contents").unwrap_or(&Value::Null),
+        ),
+    }))
+}
+
+async fn list_experiences(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    match ledger.list(EXPERIENCES, None, 200).await {
+        Ok(experiences) => {
+            let rows: Vec<Value> = experiences.iter().map(record_json).collect();
+            ok(json!({"experiences": rows, "count": rows.len()}))
+        }
+        Err(error) => map_error(error),
+    }
+}
+
+async fn maintain_experiences(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let retention_days = body
+        .get("retention_days")
+        .and_then(Value::as_i64)
+        .unwrap_or(30)
+        .clamp(1, 365);
+    let cutoff = (chrono::Utc::now() - chrono::Duration::days(retention_days))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let experiences = match ledger.list(EXPERIENCES, None, 500).await {
+        Ok(experiences) => experiences,
+        Err(error) => return map_error(error),
+    };
+    let mut removed = Vec::new();
+    for record in experiences {
+        if record.updated_at < cutoff {
+            match ledger.delete(EXPERIENCES, &record.record_id).await {
+                Ok(true) => removed.push(record.record_id),
+                Ok(false) => {}
+                Err(error) => return map_error(error),
+            }
+        }
+    }
+    ok(json!({
+        "retention_days": retention_days,
+        "removed": removed,
+        "removed_count": removed.len(),
+        "cutoff": cutoff,
+    }))
+}
+
+async fn budgets(State(state): State<AppState>, principal: Principal) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    match ledger.get(BUDGET, BUDGET_ID).await {
+        Ok(Some(record)) => ok(json!({
+            "configured": true,
+            "budget": record.body,
+            "record": record_json(&record),
+        })),
+        Ok(None) => {
+            let runs = ledger.list(RUNS, None, 500).await.map(|rows| rows.len()).ok();
+            ok(json!({
+                "configured": false,
+                "reason": "no harness budget has been recorded for this owner",
+                "runs": runs,
+                "detail": "record a budget at collection `harness_budget` id `budget` to enforce one",
+            }))
+        }
+        Err(error) => map_error(error),
+    }
 }

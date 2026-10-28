@@ -204,3 +204,72 @@ Highest compile risks to expect first:
 3. `parity/intelligence.rs` — `state.store.list_experts()` requires `ExpertRepository` in
    scope (imported) and the `Store` facade to implement it (it does, in `expert_repository.rs`).
 4. `parity/scheduled.rs` — `CronSchedule::parse` argument order and `upcoming_local` return type.
+---
+
+## 9. Second implementation pass: +47 covered pairs
+
+After the first pass (74.8%), the next block was implemented the same way: new modules,
+no build.
+
+| Module | Routes | Storage |
+|---|---|---|
+| `parity/arena_ext.rs` | 9 | `arena_run` |
+| `parity/mods_ext.rs` | 8 | `mod_registry`, `mod_audit` (+ shared `mod_hold`, `mod_command`) |
+| `parity/integrations.rs` | 7 | `integration_lark` |
+| `parity/mcp_ext.rs` | 6 | `mcp_server` |
+| `parity/channels_ext.rs` | 6 | `channel_runtime`, `channel_action` |
+| `parity/agents_ext.rs` | 5 | `agent_definition` |
+| `parity/workflows_ext.rs` | 5 | runtime `workflow_plan` / `workflow_run` tables + `workflow_trigger` |
+| `parity/harness.rs` (extended) | 7 | shared harness collections |
+
+Measured result: **764 / 958 (79.7%)**, missing 194 (113 method gaps, 81 unserved paths,
+of which 31 are `/api/gateway` aliases of existing handlers).
+
+### A duplicate the audit caught
+
+`parity/workflows_ext.rs` initially registered `POST /api/workflows`. The duplicate-route
+audit reported it against `routes/workflows.rs:25`, and it was removed: axum panics at
+router build when the same method+path is registered twice. The module now uses the
+runtime's own `WorkflowRepository` (`insert_workflow_plan`, `insert_workflow_run`,
+`get_workflow`, `get_workflow_plan`) instead of a parallel ledger table, so plans and
+runs created through the API are the plans and runs the runtime executes.
+
+### Still not built
+
+Everything above is uncompiled. Highest projected compile risks, in order:
+
+1. `parity/workflows_ext.rs` — `WorkflowPlanRow` / `WorkflowRunRow` field construction
+   (fields read from `phoenix-storage/src/workflow.rs`, not compiled).
+2. `parity/channels_ext.rs` — `manager.health().await` iteration and the `channel` key.
+3. `parity/arena_ext.rs` — `mutate_with_state` with a borrowed state name computed from
+   the record being replaced.
+4. `parity/integrations.rs` — the `mutate_with_state(..., None, ...)` borrow of
+   `current["config_session"]`.
+---
+
+## 10. Measurement correction (important)
+
+The method-aware diff initially reported **79.7%** coverage. That number was wrong, and
+the error was in the measuring tool, not in the routes:
+
+`tools/diff-full-surface.mjs` walked the `.route(...)` expression starting *after* the
+path literal, so the opening parenthesis of `.route(` was never counted. Depth returned to
+zero at the first handler, which meant a chained `.route(path, get(a).post(b))` was
+recorded as `GET` only. Every chained method was therefore invisible — including the ones
+this session added.
+
+Fixed by counting from the `.route(` token. Re-measured:
+
+| Run | Covered | Coverage | Pending |
+|---|---|---|---|
+| First pass (tool bug) | 612 / 958 | 63.9% | 346 |
+| Second pass (tool bug) | 764 / 958 | 79.7% | 194 |
+| **Corrected measurement** | **870 / 958** | **90.8%** | **88** |
+
+Of the 88: **31 are `/api/gateway/*` double-mount aliases** of handlers that also exist
+under `/api/*`, and **7 are method gaps**. The genuine remaining work is **50 unserved
+paths** plus those 7 methods — enumerated in `PENDING_ENDPOINTS.md`.
+
+Lesson recorded here because it matters for trust: the earlier "method gap" lists in this
+document overstated the gap. The duplicate-route audit was unaffected (it scans method
+tokens independently), and it still reports zero duplicates.

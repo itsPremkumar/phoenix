@@ -324,11 +324,12 @@ Two measurements are tracked separately:
 | Measurement | Result | Evidence |
 |---|---|---|
 | Frontend-required path shapes (any method) | **312**, all resolve (304 direct, 8 aliased, **0 missing**) | [`ALPHA_FRONTEND_PARITY_MATRIX.md`](ALPHA_FRONTEND_PARITY_MATRIX.md) |
-| Alpha backend (method, path) pairs | **717 / 958 covered (74.8%)** — 116 method gaps, 125 unserved paths | [`ALPHA_FULL_SURFACE_MATRIX.md`](ALPHA_FULL_SURFACE_MATRIX.md) |
+| Alpha backend (method, path) pairs | **870 / 958 covered (90.8%)** — 7 method gaps, 81 unserved paths (31 of them `/api/gateway` aliases) | [`ALPHA_FULL_SURFACE_MATRIX.md`](ALPHA_FULL_SURFACE_MATRIX.md) |
 
-The frontend surface is complete at the routing layer. The backend surface is not: the
-remaining 241 pairs are enumerated per area in the full-surface matrix, split into
-"method gap on a served path" (116) and "path not served" (125). Alpha's 31
+The frontend surface is complete at the routing layer. The backend surface is close: 88
+pairs remain, of which 31 are `/api/gateway` double-mount aliases, leaving **57 real
+endpoints** — 50 unserved paths and 7 method gaps. The list is
+[`PENDING_ENDPOINTS.md`](PENDING_ENDPOINTS.md). Alpha's 31
 `/api/gateway/*` double-mounts are aliases of existing handlers, not extra capability. The per-path evidence is
 generated from code in [`ALPHA_FRONTEND_PARITY_MATRIX.md`](ALPHA_FRONTEND_PARITY_MATRIX.md);
 the execution record, including what was *not* run, is

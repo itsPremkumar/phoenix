@@ -95,7 +95,13 @@ All under `crates/phoenix-api/src/routes/parity/`, merged by `parity::router()`.
 | `missions_ext.rs` | mission detail, guarded transitions, threads, artifacts, observations, acceptance, events | `mission` (shared with `surfaces.rs`) |
 | `evolution_ext.rs` | candidate create/benchmark/gate/rollback, identity, update check/apply/skip/recover | `evolution_candidate`, `evolution_identity`, `evolution_update_check` |
 | `company_ops.rs` | org bootstrap/pause/resume, executive digest, work discovery, strategy replan, transfers, retro, production line, kanban sync + check-in, channels, attendance pulse/heal/roll-call, archetypes | `company_org`, `company_production_line`, `company_channel`, `company_channel_message`, `company_evolution_journal`, `company_retrospective` (+ the shared `company_board`, `company_attendance`) |
-Shared helpers in `parity/mod.rs`: `ledger_for` (owner-scoped, 503 when absent),
+| `arena_ext.rs` | arena estimate, run create/detail/resume/stop/delete, pairings, scoring cards, winner | `arena_run`, `arena_config` (shared with `office.rs`) |
+| `mods_ext.rs` | mod chain, UI cards, audit export, state, hold approve/reject, command runs, mod detail | `mod_registry`, `mod_audit` (+ shared `mod_hold`, `mod_command`) |
+| `integrations.rs` | Lark install → configure → credentials → authorise lifecycle | `integration_lark` |
+| `mcp_ext.rs` | MCP config replace/patch, server update/delete, cache reset | `mcp_server`, `mcp_cache_reset` |
+| `channels_ext.rs` | channel providers, runtime config, connect/restart requests, connection removal | `channel_runtime`, `channel_action` |
+| `agents_ext.rs` | agent definition create/read/update/delete and consistency check | `agent_definition` |
+| `workflows_ext.rs` | workflow plan versions and runs (runtime tables), replan requests, triggers | `workflow_plan`, `workflow_run_request` |Shared helpers in `parity/mod.rs`: `ledger_for` (owner-scoped, 503 when absent),
 `mutate`/`mutate_with_state` (read-modify-write under the version, one retry on a lost
 race, 409 if it loses twice), `transition` (state guard + journal in one call),
 `record_json`, `map_error` (storage error to HTTP status).
