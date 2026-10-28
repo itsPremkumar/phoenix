@@ -273,3 +273,58 @@ paths** plus those 7 methods — enumerated in `PENDING_ENDPOINTS.md`.
 Lesson recorded here because it matters for trust: the earlier "method gap" lists in this
 document overstated the gap. The duplicate-route audit was unaffected (it scans method
 tokens independently), and it still reports zero duplicates.
+---
+
+## 11. Final pass: route table complete
+
+| Run | Covered directly | Coverage | Remaining |
+|---|---|---|---|
+| First pass | 612 / 958 | 63.9% | 346 |
+| Second pass | 764 / 958 | 79.7% | 194 |
+| Corrected measurement | 870 / 958 | 90.8% | 88 |
+| **After the final pass** | **927 / 958** | **96.8%** | **31 aliases** |
+
+The 31 remaining rows are Alpha's `/api/gateway/*` double mounts. They are answered:
+
+| Family | Count | Mechanism |
+|---|---|---|
+| `/api/gateway/api/commands/*` | 7 | `lib.rs` `.nest("/api/gateway", routes::commands::router())` - the real handlers |
+| `/api/gateway/enterprise/*` | 24 | `parity/gateway_aliases.rs` wildcard `307` redirect to `/api/enterprise/*` |
+
+The diff tool only sees literal `.route("...")` paths, so it cannot credit a nest or a
+wildcard. That is a measurement limitation, stated rather than hidden.
+
+Modules added in the final pass: `apex_tail.rs` (3), `goals_ext.rs` (6),
+`ops_tail.rs` (18), `tail.rs` (15), `gateway_aliases.rs` (1 wildcard covering 24), plus 3
+routes in `parity/projects.rs`, 7 in `parity/surfaces.rs`, 2 in `routes/commands.rs` and
+1 alias in `routes/checkpoints.rs`.
+
+### What is *registered* but not fully executing
+
+Route presence is not functional parity. These answer honestly and say what they do not
+do; they are the remaining functional gap:
+
+| Surface | Behaviour |
+|---|---|
+| multimodal OCR/STT/TTS/image/voice | request persisted as `queued`, `executor: "unconfigured"` |
+| peer discovery, GitHub publish, remote pairing | request recorded, no network |
+| MCP cache reset | reports that no process-local cache exists |
+| channel connect/restart/removal | durable config with `applies_on_restart: true` |
+| Lark config/auth steps | lifecycle recorded, no client or token exchange |
+| evolution update check/apply/skip/recover | intent recorded, no binary swap |
+| group merge | request recorded, membership migration not performed |
+| supervision recover/adopt | request recorded for the supervisor |
+| thread browser navigate | request recorded for the browser driver |
+| skills distill / quarantine | decision recorded, tier transition not applied |
+| threads regenerate / edit-regenerate prepare | preparation recorded, stream route performs it |
+| threadless runs (`/api/runs/stream`, `/wait`) | prepared, points at the thread-scoped run route |
+| OAuth start/callback | flow state recorded, no client configured |
+| `/api/models/free/catalog`, `/api/side-effects/{id}`, `/api/swarms/{id}/tasks/{id}` | answer only from recorded projections; 503/404 when nothing is recorded |
+| `/api/compat/openai/chat/completions` | 503 by design, points at the supported surfaces |
+| projects meta-compiler / self-config / RSI / AVO generation | state and history only |
+
+### Verification status (unchanged)
+
+No `cargo build`, `cargo check`, `cargo test` or runtime probe has been run since the
+implementation-first instruction. Duplicate-route audit: **0** across 109 files / 813
+paths. Everything in this document is routing coverage; behaviour is unverified.

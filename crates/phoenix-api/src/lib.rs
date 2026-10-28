@@ -970,9 +970,12 @@ pub fn router_with_extras(
         .route("/", get(index))
         .route("/assets/{*path}", get(web_asset))
         .route("/api/health", get(health))
+        // Alpha also exposes the probes at the root; same handler, no second implementation.
+        .route("/health", get(health))
         .route("/api/providers/diagnostics", get(provider_diagnostics))
         .route("/api/live", get(live))
         .route("/api/ready", get(ready))
+        .route("/health/ready", get(ready))
         .route("/api/vitals", get(vitals))
         .route("/api/models", get(models))
         .route("/api/models/{model_id}", get(model_detail))
@@ -1139,6 +1142,9 @@ pub fn router_with_extras(
         .merge(routes::enterprise_releases::router())
         .merge(routes::assistants::router())
         .merge(routes::commands::router())
+        // Alpha double-mounts its command surface under /api/gateway. Nesting the same
+        // router reproduces those seven paths without a second implementation.
+        .nest("/api/gateway", routes::commands::router())
         .merge(routes::council::router())
         .merge(routes::parity::router())
         .merge(routes::company::router())

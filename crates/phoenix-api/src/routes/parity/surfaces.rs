@@ -40,6 +40,8 @@ const PEER_EVENT: &str = "peer_event";
 const SCENARIO: &str = "subagent_scenario";
 const ANOMALY: &str = "supervision_anomaly";
 const ARTIFACT_ARCHIVE: &str = "run_artifact_archive";
+const LINK: &str = "group_project_link";
+const MERGE: &str = "group_merge";
 
 /// The remaining operator surfaces.
 pub fn router() -> Router<AppState> {
@@ -58,7 +60,15 @@ pub fn router() -> Router<AppState> {
         .route("/api/mods/holds/{scope}/{target}", post(place_mod_hold))
         .route("/api/evolution/ledger", get(evolution_ledger))
         .route("/api/goals/contracts", get(goal_contracts))
-        .route("/api/groups/{name}/runs", get(group_runs))
+        .route(
+            "/api/groups/{name}/runs",
+            get(group_runs).post(create_group_run),
+        )
+        .route("/api/groups/{name}/runs/{run_id}", get(get_group_run))
+        .route("/api/groups/by-project/{project_id}", post(link_group_to_project))
+        .route("/api/groups/{name}/merge", post(merge_group))
+        .route("/api/jobs/{job_id}", get(get_job))
+        .route("/api/jobs/{job_id}/logs", get(job_logs))
         .route("/api/groups/{name}/runs/{run_id}/cancel", post(cancel_group_run))
         .route("/api/intelligence/control-plane", get(intelligence_control_plane))
         .route(
@@ -82,7 +92,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/threads/{thread_id}/runs/{run_id}/artifacts/archive",
-            post(archive_run_artifacts),
+            get(read_archive).post(archive_run_artifacts),
         )
 }
 
@@ -896,6 +906,214 @@ async fn archive_run_artifacts(
                 json!({"thread_id": record.body["thread_id"], "run_id": record.body["run_id"]})).await;
             ok(record_json(&record))
         }
+        Err(error) => map_error(error),
+    }
+}
+async fn create_group_run(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(name): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let objective = match required_str(&body, "objective") {
+        Ok(objective) => objective,
+        Err(response) => return response,
+    };
+    let id = body
+        .get("run_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| new_id("grun"));
+    let record = json!({
+        "run_id": id,
+        "group": name,
+        "objective": objective,
+        "members": body.get("members").cloned().unwrap_or_else(|| json!([])),
+        "created_at": crate::routes::iso_now(),
+    });
+    match ledger.put(GROUP_RUN, &id, "queued", record, Some(0)).await {
+        Ok(record) => {
+            let _ = journal(&ledger, GROUP_RUN, &id, "group_run_created",
+                json!({"group": name})).await;
+            created(json!({
+                "run": record_json(&record),
+                "dispatch": "pending",
+                "detail": "the run is durable; group execution belongs to the swarm runtime",
+            }))
+        }
+        Err(error) => map_error(error),
+    }
+}
+
+async fn get_group_run(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((name, run_id)): Path<(String, String)>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let run = match load(&ledger, GROUP_RUN, &run_id).await {
+        Ok(run) => run,
+        Err(response) => return response,
+    };
+    if run.body.get("group").and_then(Value::as_str) != Some(name.as_str()) {
+        return not_found(format!("run `{run_id}` in group `{name}`"));
+    }
+    let events = ledger.events(GROUP_RUN, &run_id, 0, 200).await;
+    let mut value = record_json(&run);
+    if let Ok(events) = events {
+        value["events"] = json!(events.iter().map(super::event_json).collect::<Vec<_>>());
+    }
+    ok(value)
+}
+
+async fn link_group_to_project(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(project_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let group = match required_str(&body, "group") {
+        Ok(group) => group,
+        Err(response) => return response,
+    };
+    let id = format!("{project_id}:{group}");
+    let record = json!({
+        "project_id": project_id,
+        "group": group,
+        "linked_at": crate::routes::iso_now(),
+    });
+    match ledger.put(LINK, &id, "linked", record, Some(0)).await {
+        Ok(record) => {
+            let _ = journal(&ledger, LINK, &id, "group_linked",
+                json!({"project_id": record.body["project_id"]})).await;
+            created(record_json(&record))
+        }
+        Err(error) => map_error(error),
+    }
+}
+
+async fn merge_group(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(name): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let into = match required_str(&body, "into") {
+        Ok(into) => into,
+        Err(response) => return response,
+    };
+    if into == name {
+        return bad("a group cannot be merged into itself");
+    }
+    let id = new_id("merge");
+    let record = json!({
+        "source": name,
+        "target": into,
+        "requested_at": crate::routes::iso_now(),
+        "state_only": true,
+        "detail": "the merge is recorded; moving members and messages between groups is owned by the group repository",
+    });
+    match ledger.put(MERGE, &id, "requested", record, Some(0)).await {
+        Ok(record) => {
+            let _ = journal(&ledger, MERGE, &id, "group_merge_requested",
+                json!({"source": name, "target": into})).await;
+            (
+                axum::http::StatusCode::ACCEPTED,
+                Json(json!({
+                    "merge_id": id,
+                    "source": name,
+                    "target": into,
+                    "state_only": true,
+                    "record": record_json(&record),
+                })),
+            )
+                .into_response()
+        }
+        Err(error) => map_error(error),
+    }
+}
+
+async fn get_job(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(job_id): Path<String>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    match load(&ledger, BACKGROUND_JOB, &job_id).await {
+        Ok(job) => {
+            let events = ledger.events(BACKGROUND_JOB, &job_id, 0, 200).await;
+            let mut value = record_json(&job);
+            if let Ok(events) = events {
+                value["events"] = json!(events.iter().map(super::event_json).collect::<Vec<_>>());
+            }
+            ok(value)
+        }
+        Err(response) => response,
+    }
+}
+
+async fn job_logs(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(job_id): Path<String>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    if let Err(response) = load(&ledger, BACKGROUND_JOB, &job_id).await {
+        return response;
+    }
+    match ledger.events(BACKGROUND_JOB, &job_id, 0, 500).await {
+        Ok(events) => ok(json!({
+            "job_id": job_id,
+            "logs": events.iter().map(super::event_json).collect::<Vec<_>>(),
+            "count": events.len(),
+        })),
+        Err(error) => map_error(error),
+    }
+}
+async fn read_archive(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((thread_id, run_id)): Path<(String, String)>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let id = format!("{thread_id}:{run_id}");
+    match ledger.get(ARTIFACT_ARCHIVE, &id).await {
+        Ok(Some(record)) => ok(json!({
+            "thread_id": thread_id,
+            "run_id": run_id,
+            "state": record.state,
+            "archive": record_json(&record),
+        })),
+        Ok(None) => ok(json!({
+            "thread_id": thread_id,
+            "run_id": run_id,
+            "state": "not_archived",
+            "archive": Value::Null,
+        })),
         Err(error) => map_error(error),
     }
 }

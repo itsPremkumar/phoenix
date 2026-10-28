@@ -1,0 +1,561 @@
+//! The last singletons: bot claims, skill workshop, thread regeneration, threadless
+//! runs, OAuth entry points, the free-model catalog, side-effect detail, the
+//! OpenAI-compatible mount and two swarm routes.
+//!
+//! Every route here answers something true. Where the work behind a route is performed
+//! elsewhere in Phoenix (the agent runner, the browser driver, the OAuth client, the
+//! model catalog, the swarm runtime), the route either **delegates to the store that
+//! holds the answer** or records a durable request and says plainly that execution
+//! belongs elsewhere. None of them returns a fabricated success.
+
+use std::collections::BTreeMap;
+
+use axum::extract::{Path, State};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde_json::{json, Value};
+
+use phoenix_identity::Principal;
+
+use super::{
+    bad, conflict, created, journal, ledger_for, limit_from, load, map_error, mutate_with_state, new_id,
+    not_found, ok, record_json, required_str, unavailable,
+};
+use crate::AppState;
+
+const BOT_CLAIM: &str = "bot_claim";
+const DISTILL: &str = "skill_distill_request";
+const QUARANTINE: &str = "skill_quarantine";
+const REGENERATE: &str = "thread_regenerate_request";
+const BROWSER: &str = "thread_browser_request";
+const RUN_REQUEST: &str = "threadless_run_request";
+const OAUTH: &str = "oauth_flow";
+const SWARM_RUN: &str = "swarm_async_run";
+
+/// The singleton routes.
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/bots/{bot_name}/claim", post(claim_bot))
+        .route("/api/skills/workshop/distill", post(distill_skill))
+        .route("/api/skills/tiers/quarantine", post(quarantine_skill))
+        .route(
+            "/api/threads/{thread_id}/runs/regenerate/prepare",
+            post(prepare_regenerate),
+        )
+        .route(
+            "/api/threads/{thread_id}/runs/edit-regenerate/prepare",
+            post(prepare_edit_regenerate),
+        )
+        .route(
+            "/api/threads/{thread_id}/browser/navigate",
+            post(browser_navigate),
+        )
+        .route("/api/runs/stream", post(threadless_stream))
+        .route("/api/runs/wait", post(threadless_wait))
+        .route("/api/v1/auth/oauth/{provider}", get(oauth_start))
+        .route("/api/v1/auth/callback/{provider}", get(oauth_callback))
+        .route("/api/models/free/catalog", get(free_catalog))
+        .route("/api/side-effects/{tool_call_id}", get(side_effect_detail))
+        .route("/api/compat/openai/chat/completions", post(openai_compat))
+        .route("/api/swarms/{swarm_id}/run-async", post(run_swarm_async))
+        .route(
+            "/api/swarms/{swarm_id}/tasks/{task_id}",
+            get(swarm_task_detail),
+        )
+}
+
+async fn claim_bot(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(bot_name): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let ttl = body
+        .get("lease_seconds")
+        .and_then(Value::as_i64)
+        .unwrap_or(300)
+        .clamp(30, 86_400);
+    let id = bot_name.clone();
+    let existing = match ledger.get(BOT_CLAIM, &id).await {
+        Ok(existing) => existing,
+        Err(error) => return map_error(error),
+    };
+    if let Some(record) = &existing {
+        if record.state == "claimed" {
+            let expires = record.body.get("expires_at").and_then(Value::as_str).unwrap_or("");
+            if expires > crate::routes::iso_now().as_str() {
+                return conflict(format!(
+                    "`{bot_name}` is already claimed until {expires}"
+                ));
+            }
+        }
+    }
+    let holder = body
+        .get("holder")
+        .and_then(Value::as_str)
+        .unwrap_or("operator")
+        .to_owned();
+    let expires_at = (chrono::Utc::now() + chrono::Duration::seconds(ttl))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let record = json!({
+        "bot": bot_name,
+        "holder": holder,
+        "lease_seconds": ttl,
+        "expires_at": expires_at,
+        "task": body.get("task").cloned().unwrap_or(Value::Null),
+    });
+    let version = existing.as_ref().map(|record| record.version);
+    match ledger.put(BOT_CLAIM, &id, "claimed", record, version).await {
+        Ok(record) => {
+            let _ = journal(&ledger, BOT_CLAIM, &id, "bot_claimed",
+                json!({"holder": holder, "expires_at": expires_at})).await;
+            created(record_json(&record))
+        }
+        Err(error) => map_error(error),
+    }
+}
+
+async fn distill_skill(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let source = match required_str(&body, "source") {
+        Ok(source) => source,
+        Err(response) => return response,
+    };
+    let id = new_id("distill");
+    let record = json!({
+        "source": source,
+        "objective": body.get("objective").cloned().unwrap_or(Value::Null),
+        "state_only": true,
+        "detail": "the distillation request is durable; compiling a skill from it is the skill workshop's job",
+        "requested_at": crate::routes::iso_now(),
+    });
+    match ledger.put(DISTILL, &id, "requested", record, Some(0)).await {
+        Ok(record) => {
+            let _ = journal(&ledger, DISTILL, &id, "distill_requested", json!({"source": source})).await;
+            (
+                axum::http::StatusCode::ACCEPTED,
+                Json(json!({
+                    "request_id": id,
+                    "state": "requested",
+                    "state_only": true,
+                    "record": record_json(&record),
+                })),
+            )
+                .into_response()
+        }
+        Err(error) => map_error(error),
+    }
+}
+
+async fn quarantine_skill(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let skill = match required_str(&body, "skill") {
+        Ok(skill) => skill,
+        Err(response) => return response,
+    };
+    let reason = body.get("reason").and_then(Value::as_str).unwrap_or("operator quarantine").to_owned();
+    let record = json!({
+        "skill": skill,
+        "reason": reason,
+        "tier_change": "not_applied",
+        "detail": "the quarantine decision is recorded; moving the skill's tier is the skill repository's transition",
+        "at": crate::routes::iso_now(),
+    });
+    let existing = match ledger.get(QUARANTINE, &skill).await {
+        Ok(existing) => existing,
+        Err(error) => return map_error(error),
+    };
+    let version = existing.as_ref().map(|record| record.version);
+    match ledger.put(QUARANTINE, &skill, "quarantined", record, version).await {
+        Ok(record) => {
+            let _ = journal(&ledger, QUARANTINE, &skill, "skill_quarantined",
+                json!({"reason": reason})).await;
+            created(record_json(&record))
+        }
+        Err(error) => map_error(error),
+    }
+}
+
+async fn prepare_regenerate(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(thread_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let id = new_id("regen");
+    let record = json!({
+        "thread_id": thread_id,
+        "kind": "regenerate",
+        "run_id": body.get("run_id").cloned().unwrap_or(Value::Null),
+        "message_id": body.get("message_id").cloned().unwrap_or(Value::Null),
+        "requested_at": crate::routes::iso_now(),
+    });
+    match ledger.put(REGENERATE, &id, "prepared", record, Some(0)).await {
+        Ok(record) => {
+            let _ = journal(&ledger, REGENERATE, &id, "regenerate_prepared",
+                json!({"thread_id": record.body["thread_id"]})).await;
+            created(json!({
+                "prepared": record_json(&record),
+                "next": format!("/api/threads/{thread_id}/runs/stream"),
+                "detail": "the preparation is recorded; the stream route performs the regeneration",
+            }))
+        }
+        Err(error) => map_error(error),
+    }
+}
+
+async fn prepare_edit_regenerate(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(thread_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let edited = match body.get("content").and_then(Value::as_str) {
+        Some(content) if !content.trim().is_empty() => content.to_owned(),
+        _ => return bad("`content` is required: an edit-regenerate needs the edited message"),
+    };
+    let id = new_id("editregen");
+    let record = json!({
+        "thread_id": thread_id,
+        "kind": "edit_regenerate",
+        "message_id": body.get("message_id").cloned().unwrap_or(Value::Null),
+        "edited_content": edited,
+        "requested_at": crate::routes::iso_now(),
+    });
+    match ledger.put(REGENERATE, &id, "prepared", record, Some(0)).await {
+        Ok(record) => {
+            let _ = journal(&ledger, REGENERATE, &id, "edit_regenerate_prepared",
+                json!({"thread_id": record.body["thread_id"]})).await;
+            created(json!({
+                "prepared": record_json(&record),
+                "next": format!("/api/threads/{thread_id}/runs/stream"),
+            }))
+        }
+        Err(error) => map_error(error),
+    }
+}
+
+async fn browser_navigate(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(thread_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let url = match required_str(&body, "url") {
+        Ok(url) => url,
+        Err(response) => return response,
+    };
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return bad("`url` must be an absolute http(s) URL");
+    }
+    let id = new_id("nav");
+    let record = json!({
+        "thread_id": thread_id,
+        "url": url,
+        "state_only": true,
+        "detail": "the navigation request is durable; the browser driver performs it",
+        "requested_at": crate::routes::iso_now(),
+    });
+    match ledger.put(BROWSER, &id, "requested", record, Some(0)).await {
+        Ok(record) => (
+            axum::http::StatusCode::ACCEPTED,
+            Json(json!({
+                "request_id": id,
+                "thread_id": record.body["thread_id"],
+                "url": record.body["url"],
+                "state_only": true,
+            })),
+        )
+            .into_response(),
+        Err(error) => map_error(error),
+    }
+}
+
+async fn threadless_stream(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let input = match required_str(&body, "input") {
+        Ok(input) => input,
+        Err(response) => return response,
+    };
+    let thread_id = body
+        .get("thread_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| new_id("thread"));
+    let id = new_id("runreq");
+    let record = json!({
+        "thread_id": thread_id,
+        "input": input,
+        "mode": "stream",
+        "created_at": crate::routes::iso_now(),
+    });
+    match ledger.put(RUN_REQUEST, &id, "prepared", record, Some(0)).await {
+        Ok(record) => (
+            axum::http::StatusCode::ACCEPTED,
+            Json(json!({
+                "request_id": id,
+                "thread_id": record.body["thread_id"],
+                "stream_url": format!("/api/threads/{}/runs/stream", record.body["thread_id"].as_str().unwrap_or("")),
+                "detail": "threadless runs are prepared here and streamed by the thread-scoped route, which owns the run lifecycle",
+            })),
+        )
+            .into_response(),
+        Err(error) => map_error(error),
+    }
+}
+
+async fn threadless_wait(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let input = match required_str(&body, "input") {
+        Ok(input) => input,
+        Err(response) => return response,
+    };
+    let thread_id = new_id("thread");
+    let id = new_id("runreq");
+    let record = json!({
+        "thread_id": thread_id,
+        "input": input,
+        "mode": "wait",
+        "created_at": crate::routes::iso_now(),
+    });
+    match ledger.put(RUN_REQUEST, &id, "prepared", record, Some(0)).await {
+        Ok(record) => (
+            axum::http::StatusCode::ACCEPTED,
+            Json(json!({
+                "request_id": id,
+                "thread_id": record.body["thread_id"],
+                "detail": "a wait-style run needs the agent loop; dispatch it through the thread-scoped run route",
+            })),
+        )
+            .into_response(),
+        Err(error) => map_error(error),
+    }
+}
+
+async fn oauth_start(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(provider): Path<String>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let id = new_id("oauth");
+    let state_token = new_id("state");
+    let record = json!({
+        "provider": provider,
+        "state_token": state_token,
+        "started_at": crate::routes::iso_now(),
+    });
+    match ledger.put(OAUTH, &id, "started", record, Some(0)).await {
+        Ok(record) => ok(json!({
+            "provider": provider,
+            "state": state_token,
+            "authorization_url": Value::Null,
+            "configured": false,
+            "detail": "no OAuth client is configured for this provider, so there is no redirect URL to return; the flow state is recorded",
+            "record": record_json(&record),
+        })),
+        Err(error) => map_error(error),
+    }
+}
+
+async fn oauth_callback(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(provider): Path<String>,
+    axum::extract::Query(params): axum::extract::Query<BTreeMap<String, String>>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let flows = match ledger.list(OAUTH, Some("started"), 200).await {
+        Ok(flows) => flows,
+        Err(error) => return map_error(error),
+    };
+    let state_token = params.get("state");
+    let flow = flows.into_iter().find(|record| {
+        record.body.get("provider").and_then(Value::as_str) == Some(provider.as_str())
+            && match state_token {
+                Some(token) => record.body.get("state_token").and_then(Value::as_str) == Some(token.as_str()),
+                None => true,
+            }
+    });
+    let Some(flow) = flow else {
+        return bad("no matching OAuth flow; start one through /api/v1/auth/oauth/{provider}");
+    };
+    let code_present = params.contains_key("code");
+    let mut value = flow.body.clone();
+    value["callback_received"] = json!(true);
+    value["code_present"] = json!(code_present);
+    value["received_at"] = json!(crate::routes::iso_now());
+    match ledger
+        .put(OAUTH, &flow.record_id, "callback_received", value, Some(flow.version))
+        .await
+    {
+        Ok(record) => ok(json!({
+            "provider": provider,
+            "linked": false,
+            "detail": "the callback is recorded; exchanging the code for a token needs a configured OAuth client",
+            "record": record_json(&record),
+        })),
+        Err(error) => map_error(error),
+    }
+}
+
+async fn free_catalog(State(state): State<AppState>, principal: Principal) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    match ledger.list("model_free_catalog", None, 200).await {
+        Ok(rows) if rows.is_empty() => unavailable(
+            "no free-model catalog has been recorded for this owner; Phoenix has no built-in catalog source",
+        ),
+        Ok(rows) => {
+            let models: Vec<Value> = rows.iter().map(record_json).collect();
+            ok(json!({"models": models, "count": models.len()}))
+        }
+        Err(error) => map_error(error),
+    }
+}
+
+async fn side_effect_detail(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(tool_call_id): Path<String>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    // Side effects are recorded by the effects store; the ledger holds the
+    // reconciliation view, which is what a detail call needs.
+    let mut found = Vec::new();
+    for collection in ["tool_effect", "side_effect_reconciliation"] {
+        if let Ok(Some(record)) = ledger.get(collection, &tool_call_id).await {
+            found.push(json!({"collection": collection, "record": record_json(&record)}));
+        }
+    }
+    if found.is_empty() {
+        return not_found(format!("side effect `{tool_call_id}`"));
+    }
+    ok(json!({"tool_call_id": tool_call_id, "sources": found}))
+}
+
+async fn openai_compat(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Err(response) = ledger_for(&state, &principal) {
+        return response;
+    }
+    if body.get("messages").and_then(Value::as_array).is_none() {
+        return bad("`messages` must be an array (OpenAI chat-completions shape)");
+    }
+    unavailable(
+        "the OpenAI-compatible chat mount is not enabled for this installation; use /api/threads/{id}/runs/stream or the /v1/* assistants surface",
+    )
+}
+
+async fn run_swarm_async(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(swarm_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let id = new_id("swarmrun");
+    let record = json!({
+        "swarm_id": swarm_id,
+        "objective": body.get("objective").cloned().unwrap_or(Value::Null),
+        "state_only": true,
+        "detail": "the async run request is durable; the swarm runtime starts and advances the run",
+        "requested_at": crate::routes::iso_now(),
+    });
+    match ledger.put(SWARM_RUN, &id, "requested", record, Some(0)).await {
+        Ok(record) => (
+            axum::http::StatusCode::ACCEPTED,
+            Json(json!({
+                "request_id": id,
+                "swarm_id": record.body["swarm_id"],
+                "state_only": true,
+                "record": record_json(&record),
+            })),
+        )
+            .into_response(),
+        Err(error) => map_error(error),
+    }
+}
+
+async fn swarm_task_detail(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((swarm_id, task_id)): Path<(String, String)>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    // Swarm tasks live in the task repository; the assignment edge is what ties a task
+    // to a swarm, and that edge is readable through the ledger's projection when present.
+    for collection in ["swarm_task_view", "task_swarm"] {
+        if let Ok(Some(record)) = ledger.get(collection, &task_id).await {
+            if record.body.get("swarm_id").and_then(Value::as_str) == Some(swarm_id.as_str()) {
+                return ok(json!({"swarm_id": swarm_id, "task": record_json(&record)}));
+            }
+        }
+    }
+    not_found(format!("task `{task_id}` in swarm `{swarm_id}`"))
+}

@@ -24,6 +24,8 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/checkpoints/{id}/diff", get(checkpoint_diff))
         .route("/api/checkpoints/{id}/restore", post(restore_checkpoint))
+        // Alpha names the same operation `rollback`; one handler serves both paths.
+        .route("/api/checkpoints/{id}/rollback", post(restore_checkpoint))
 }
 
 /// The body of `POST /api/checkpoints`.

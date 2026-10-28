@@ -324,12 +324,13 @@ Two measurements are tracked separately:
 | Measurement | Result | Evidence |
 |---|---|---|
 | Frontend-required path shapes (any method) | **312**, all resolve (304 direct, 8 aliased, **0 missing**) | [`ALPHA_FRONTEND_PARITY_MATRIX.md`](ALPHA_FRONTEND_PARITY_MATRIX.md) |
-| Alpha backend (method, path) pairs | **870 / 958 covered (90.8%)** — 7 method gaps, 81 unserved paths (31 of them `/api/gateway` aliases) | [`ALPHA_FULL_SURFACE_MATRIX.md`](ALPHA_FULL_SURFACE_MATRIX.md) |
+| Alpha backend (method, path) pairs | **927 / 958 covered (96.8%)** — the remaining 31 are `/api/gateway` double-mount aliases, answered by a router nest (7) and a wildcard 307 redirect (24) | [`ALPHA_FULL_SURFACE_MATRIX.md`](ALPHA_FULL_SURFACE_MATRIX.md) |
 
-The frontend surface is complete at the routing layer. The backend surface is close: 88
-pairs remain, of which 31 are `/api/gateway` double-mount aliases, leaving **57 real
-endpoints** — 50 unserved paths and 7 method gaps. The list is
-[`PENDING_ENDPOINTS.md`](PENDING_ENDPOINTS.md). Alpha's 31
+Every path Alpha mounts now has an answer in Phoenix: **927 direct + 31 aliases = 958 /
+958**. Direct coverage is measured; the 31 aliases are served by nesting the real command
+router (7) and a wildcard 307 redirect to the canonical enterprise routes (24), which the
+diff tool cannot see. See [`PENDING_ENDPOINTS.md`](PENDING_ENDPOINTS.md) and
+[`ALPHA_FULL_SURFACE_MATRIX.md`](ALPHA_FULL_SURFACE_MATRIX.md). Alpha's 31
 `/api/gateway/*` double-mounts are aliases of existing handlers, not extra capability. The per-path evidence is
 generated from code in [`ALPHA_FRONTEND_PARITY_MATRIX.md`](ALPHA_FRONTEND_PARITY_MATRIX.md);
 the execution record, including what was *not* run, is

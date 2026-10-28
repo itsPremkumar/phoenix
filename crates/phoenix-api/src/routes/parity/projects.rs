@@ -107,6 +107,12 @@ pub fn router() -> Router<AppState> {
             post(self_config_tune),
         )
         .route("/api/projects/{project_id}/rsi/cycle", post(rsi_cycle))
+        .route("/api/projects/{project_id}/rsi/status", get(rsi_status))
+        .route("/api/projects/{project_id}/avo/lineage", get(avo_lineage))
+        .route(
+            "/api/projects/{project_id}/perpetual/goals",
+            get(perpetual_goals).post(add_perpetual_goal),
+        )
         .route("/api/projects/{project_id}/avo/iterate", post(avo_iterate))
 }
 
@@ -972,4 +978,110 @@ async fn avo_iterate(
     value["iteration"] = json!(iteration);
     value["improved"] = json!(improved);
     ok(value)
+}
+async fn rsi_status(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(project_id): Path<String>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    match load_or_init(&ledger, RSI, &project_id, "idle", rsi_initial(&project_id)).await {
+        Ok(record) => {
+            let cycles = entries(&record, "cycles");
+            let latest = cycles.last().cloned().unwrap_or(Value::Null);
+            let best = cycles
+                .iter()
+                .filter_map(|cycle| cycle.get("metric").and_then(Value::as_f64))
+                .fold(None::<f64>, |best, metric| match best {
+                    Some(best) if best >= metric => Some(best),
+                    _ => Some(metric),
+                });
+            ok(json!({
+                "project_id": project_id,
+                "state": record.state,
+                "cycles": cycles.len(),
+                "next_step": record.body.get("next_step").cloned().unwrap_or(json!(1)),
+                "latest": latest,
+                "best_metric": best,
+            }))
+        }
+        Err(response) => response,
+    }
+}
+
+async fn avo_lineage(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(project_id): Path<String>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    match load_or_init(&ledger, AVO, &project_id, "idle", avo_initial(&project_id)).await {
+        Ok(record) => {
+            let iterations = entries(&record, "iterations");
+            let improving = iterations
+                .iter()
+                .filter(|iteration| iteration.get("improved").and_then(Value::as_bool) == Some(true))
+                .count();
+            ok(json!({
+                "project_id": project_id,
+                "iterations": iterations,
+                "count": iterations.len(),
+                "improving": improving,
+                "best_score": record.body.get("best_score").cloned().unwrap_or(Value::Null),
+            }))
+        }
+        Err(response) => response,
+    }
+}
+
+async fn add_perpetual_goal(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(project_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let title = match required_str(&body, "title") {
+        Ok(title) => title,
+        Err(response) => return response,
+    };
+    if let Err(response) = load_or_init(
+        &ledger,
+        PERPETUAL,
+        &project_id,
+        "stopped",
+        perpetual_initial(&project_id),
+    )
+    .await
+    {
+        return response;
+    }
+    let goal_id = new_id("goal");
+    match mutate(&ledger, PERPETUAL, &project_id, |current| {
+        push(
+            current,
+            "goals",
+            json!({"id": goal_id, "title": title, "state": "active", "added_at": crate::routes::iso_now()}),
+        );
+        Ok(())
+    })
+    .await
+    {
+        Ok(record) => {
+            let _ = journal(&ledger, PERPETUAL, &project_id, "perpetual_goal_added",
+                json!({"goal_id": goal_id})).await;
+            let goals = entries(&record, "goals");
+            created(json!({"goal_id": goal_id, "goals": goals}))
+        }
+        Err(response) => response,
+    }
 }

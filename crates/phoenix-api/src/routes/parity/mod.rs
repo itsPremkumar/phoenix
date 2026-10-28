@@ -288,11 +288,14 @@ pub(crate) fn required_str(body: &Value, field: &str) -> Result<String, Response
 }
 pub mod agents_ext;
 pub mod arena_ext;
+pub mod apex_tail;
 pub mod autonomy;
 pub mod channels_ext;
 pub mod company_ops;
 pub mod completion;
 pub mod evolution_ext;
+pub mod gateway_aliases;
+pub mod goals_ext;
 pub mod harness;
 pub mod integrations;
 pub mod intelligence;
@@ -300,11 +303,13 @@ pub mod mcp_ext;
 pub mod missions_ext;
 pub mod mods_ext;
 pub mod office;
+pub mod ops_tail;
 pub mod peer_network;
 pub mod projects;
 pub mod scheduled;
 pub mod workflows_ext;
 pub mod surfaces;
+pub mod tail;
 
 use axum::Router;
 
@@ -317,11 +322,14 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .merge(agents_ext::router())
         .merge(arena_ext::router())
+        .merge(apex_tail::router())
         .merge(autonomy::router())
         .merge(channels_ext::router())
         .merge(company_ops::router())
         .merge(completion::router())
         .merge(evolution_ext::router())
+        .merge(gateway_aliases::router())
+        .merge(goals_ext::router())
         .merge(harness::router())
         .merge(integrations::router())
         .merge(intelligence::router())
@@ -329,9 +337,11 @@ pub fn router() -> Router<AppState> {
         .merge(missions_ext::router())
         .merge(mods_ext::router())
         .merge(office::router())
+        .merge(ops_tail::router())
         .merge(peer_network::router())
         .merge(projects::router())
         .merge(scheduled::router())
         .merge(surfaces::router())
         .merge(workflows_ext::router())
+        .merge(tail::router())
 }

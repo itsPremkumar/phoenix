@@ -25,6 +25,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/commands/categories", get(list_categories))
         .route("/api/commands/search", get(search_commands))
         .route("/api/commands/execute", post(execute_command))
+        .route("/api/commands/lifecycle-rules", get(lifecycle_rules))
+        .route(
+            "/api/commands/phase-transition",
+            post(phase_transition),
+        )
 }
 
 #[derive(Debug, Deserialize)]
@@ -286,4 +291,128 @@ fn unusable() -> Response {
         Json(json!({"error": "the command catalog is unusable"})),
     )
         .into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Lifecycle vocabulary
+// ---------------------------------------------------------------------------
+
+/// The phases a command-driven workflow may occupy.
+const PHASES: [&str; 6] = ["draft", "active", "paused", "completed", "failed", "cancelled"];
+
+/// The allowed phase transitions, defined once and served to the UI.
+const TRANSITIONS: [(&str, &str); 8] = [
+    ("draft", "active"),
+    ("active", "paused"),
+    ("paused", "active"),
+    ("active", "completed"),
+    ("active", "failed"),
+    ("paused", "cancelled"),
+    ("draft", "cancelled"),
+    ("active", "cancelled"),
+];
+
+fn phase_allowed(from: &str, to: &str) -> bool {
+    TRANSITIONS
+        .iter()
+        .any(|(allowed_from, allowed_to)| *allowed_from == from && *allowed_to == to)
+}
+
+fn allowed_targets(from: &str) -> Vec<&'static str> {
+    TRANSITIONS
+        .iter()
+        .filter(|(allowed_from, _)| *allowed_from == from)
+        .map(|(_, allowed_to)| *allowed_to)
+        .collect()
+}
+
+/// The lifecycle rule set.
+async fn lifecycle_rules(State(state): State<AppState>) -> Response {
+    let _ = &state;
+    let rules: Vec<serde_json::Value> = TRANSITIONS
+        .iter()
+        .map(|(from, to)| json!({"from": from, "to": to}))
+        .collect();
+    Json(json!({
+        "source": "builtin",
+        "phases": PHASES,
+        "rules": rules,
+        "count": rules.len(),
+        "detail": "the vocabulary and its transitions are code, not operator configuration",
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct PhaseTransitionRequest {
+    from: String,
+    to: String,
+    #[serde(default)]
+    entity: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// Validate a phase transition and record it.
+async fn phase_transition(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<PhaseTransitionRequest>,
+) -> Response {
+    if !PHASES.contains(&body.from.as_str()) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": format!("`{}` is not a phase", body.from), "phases": PHASES})),
+        )
+            .into_response();
+    }
+    if !PHASES.contains(&body.to.as_str()) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": format!("`{}` is not a phase", body.to), "phases": PHASES})),
+        )
+            .into_response();
+    }
+    if !phase_allowed(&body.from, &body.to) {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": format!("`{}` cannot transition to `{}`", body.from, body.to),
+                "allowed": allowed_targets(&body.from),
+            })),
+        )
+            .into_response();
+    }
+    let ledger = match crate::routes::parity::ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let id = format!(
+        "phase_{}",
+        uuid::Uuid::now_v7().simple()
+    );
+    let record = json!({
+        "from": body.from,
+        "to": body.to,
+        "entity": body.entity,
+        "reason": body.reason,
+        "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    });
+    match ledger
+        .put("command_phase_transition", &id, &body.to, record, Some(0))
+        .await
+    {
+        Ok(record) => (
+            StatusCode::CREATED,
+            Json(json!({
+                "from": body.from,
+                "to": body.to,
+                "allowed": true,
+                "transition_id": id,
+                "record": record,
+            })),
+        )
+            .into_response(),
+        Err(error) => crate::routes::parity::map_error(error),
+    }
 }
