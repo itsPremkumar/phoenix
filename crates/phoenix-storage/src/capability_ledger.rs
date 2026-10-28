@@ -158,6 +158,30 @@ pub trait CapabilityLedger: Send + Sync {
         expected_version: Option<u64>,
     ) -> Result<LedgerRecord>;
 
+    /// Persist a record transition together with its journal event.
+    ///
+    /// Adapters with transaction support should override this method so neither
+    /// half can commit alone. The default preserves compatibility for adapters
+    /// that cannot transact, but is deliberately not atomic.
+    async fn put_and_append_event(
+        &self,
+        collection: &str,
+        record_id: &str,
+        state: &str,
+        body: Value,
+        expected_version: Option<u64>,
+        event_kind: &str,
+        event_body: Value,
+    ) -> Result<(LedgerRecord, LedgerEvent)> {
+        let record = self
+            .put(collection, record_id, state, body, expected_version)
+            .await?;
+        let event = self
+            .append_event(collection, record_id, event_kind, event_body)
+            .await?;
+        Ok((record, event))
+    }
+
     /// Read one record.
     async fn get(&self, collection: &str, record_id: &str) -> Result<Option<LedgerRecord>>;
 

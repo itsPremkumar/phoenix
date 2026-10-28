@@ -95,10 +95,14 @@ Examples of confirmed contract gaps or non-equivalent APIs:
 - Alpha's `/api/completion/*` scope, dispatch, verification, approval, recovery,
   and finalization API is not covered by Phoenix's project completion check.
 - Alpha's thread-scoped `/api/threads/{thread_id}/subagent-batches/*` lifecycle
-  differs from Phoenix's `/api/subagents/batches/*`. Phoenix's current batch
-  implementation uses the SQLite compatibility store, so adding aliases would
-  violate the primary-SurrealDB requirement. The thread-scoped lifecycle remains
-  unimplemented until its batch repository has a SurrealDB implementation.
+  differs from Phoenix's older `/api/subagents/batches/*` SQLite compatibility
+  surface. Phoenix now has owner-scoped thread routes backed by the SurrealDB
+  capability ledger, with run dispatch, control, retry, export, and a process-local
+  worker. This is only a partial port: Alpha creates native subagent batches through
+  its agent tool runtime, while Phoenix currently adds an HTTP creation route that
+  starts ordinary child runs. Its fixed concurrency, lease recovery, event/record
+  atomicity, response details, and cross-process worker coordination still need
+  implementation or verification. Do not treat route registration as behavior parity.
 - Phoenix command search/categories use its actual merged `CommandCatalog`.
   Prompt-backed entries execute via the persisted AgentRunner turn after
   authentication, `Threads:Execute`, and owner-scoped thread validation.
@@ -241,8 +245,8 @@ backend used the configured embedded SurrealDB datastore.
   `crates/phoenix-api/src/routes/supervision.rs` reports an unobserved fleet,
   but Phoenix has no heartbeat intake, lease tracking, or watchdog worker.
 - Route syntax inventory (2026-10-28): `node scripts/alpha_frontend_gap.mjs`
-  finds 962 Alpha method/path rows and 1064 Phoenix registrations; 401 Alpha
-  rows lack an exact method/path registration, and 88 pending rows share a
+  finds 962 Alpha method/path rows and 1,138 Phoenix registrations; 330 Alpha
+  rows lack an exact method/path registration, and 68 pending rows share a
   path prefix referenced by the frontend. These are syntax counts only. The ledger uses `registered`
   to distinguish route presence from verified behavior, auth, response
   contract, SurrealDB persistence, and lifecycle integration.

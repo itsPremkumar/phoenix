@@ -26,7 +26,7 @@ use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
 use crate::engine::{value, SurrealEngine};
-use crate::error::SurrealResult;
+use crate::error::{SurrealError, SurrealResult};
 
 #[derive(Debug, Clone, SurrealValue)]
 struct CapabilityRecordRow {
@@ -220,6 +220,162 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                     None => Err(Self::conflict(next, None)),
                 }
             }
+        }
+    }
+
+    async fn put_and_append_event(
+        &self,
+        collection: &str,
+        record_id: &str,
+        state: &str,
+        body: serde_json::Value,
+        expected_version: Option<u64>,
+        event_kind: &str,
+        event_body: serde_json::Value,
+    ) -> Result<(LedgerRecord, LedgerEvent)> {
+        validate_collection(collection)?;
+        validate_record_id(record_id)?;
+        if state.trim().is_empty() {
+            return Err(PhoenixError::Invalid("state must not be empty".into()));
+        }
+        if event_kind.trim().is_empty() {
+            return Err(PhoenixError::Invalid("event kind must not be empty".into()));
+        }
+        let body_json = serde_json::to_string(&body)
+            .map_err(|error| PhoenixError::Invalid(format!("body is not serialisable: {error}")))?;
+        let event_body_json = serde_json::to_string(&event_body).map_err(|error| {
+            PhoenixError::Invalid(format!("event body is not serialisable: {error}"))
+        })?;
+        let owner_id = self.owner_id.clone();
+        let collection = collection.to_owned();
+        let record_id = record_id.to_owned();
+        let state = state.to_owned();
+        let event_kind = event_kind.to_owned();
+        let event_id = phoenix_core::EventId::new().to_string();
+        let record_db_id = phoenix_core::EventId::new().to_string();
+
+        let write = self
+            .engine
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let mut current_response = transaction
+                        .query("SELECT * FROM capability_record WHERE owner_id = $owner AND collection = $collection AND record_id = $record_id LIMIT 1;")
+                        .bind(("owner", value(owner_id.clone())))
+                        .bind(("collection", value(collection.clone())))
+                        .bind(("record_id", value(record_id.clone())))
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("cannot read capability record in transaction: {error}")))?
+                        .check()
+                        .map_err(|error| SurrealError::Query(format!("cannot read capability record in transaction: {error}")))?;
+                    let current: Vec<CapabilityRecordRow> = current_response
+                        .take(0)
+                        .map_err(|error| SurrealError::Query(format!("cannot decode capability record in transaction: {error}")))?;
+                    let existing = current.into_iter().next();
+                    let next_version = match existing.as_ref() {
+                        Some(record) => {
+                            if let Some(expected) = expected_version {
+                                if expected != record.version.max(0) as u64 {
+                                    return Err(SurrealError::Other(format!(
+                                        "version_conflict: expected version {expected}, found {}",
+                                        record.version.max(0)
+                                    )));
+                                }
+                            }
+                            record.version.saturating_add(1)
+                        }
+                        None => {
+                            if let Some(expected) = expected_version {
+                                if expected != 0 {
+                                    return Err(SurrealError::Other(format!(
+                                        "version_conflict: expected version {expected}, found none"
+                                    )));
+                                }
+                            }
+                            1
+                        }
+                    };
+
+                    let mut record_response = if existing.is_some() {
+                        transaction
+                            .query("UPDATE capability_record SET state = $state, body_json = $body, version = $next, updated_at = time::now() WHERE owner_id = $owner AND collection = $collection AND record_id = $record_id AND version = $current RETURN AFTER;")
+                            .bind(("state", value(state.clone())))
+                            .bind(("body", value(body_json.clone())))
+                            .bind(("next", value(next_version)))
+                            .bind(("current", value(next_version.saturating_sub(1))))
+                            .bind(("owner", value(owner_id.clone())))
+                            .bind(("collection", value(collection.clone())))
+                            .bind(("record_id", value(record_id.clone())))
+                            .await
+                            .map_err(|error| SurrealError::Query(format!("cannot update capability record in transaction: {error}")))?
+                            .check()
+                            .map_err(|error| SurrealError::Query(format!("cannot update capability record in transaction: {error}")))?
+                    } else {
+                        transaction
+                            .query("CREATE type::record('capability_record', $rid) CONTENT { collection: $collection, record_id: $record_id, owner_id: $owner, state: $state, version: 1, body_json: $body, created_at: time::now(), updated_at: time::now() } RETURN AFTER;")
+                            .bind(("rid", value(record_db_id)))
+                            .bind(("collection", value(collection.clone())))
+                            .bind(("record_id", value(record_id.clone())))
+                            .bind(("owner", value(owner_id.clone())))
+                            .bind(("state", value(state)))
+                            .bind(("body", value(body_json)))
+                            .await
+                            .map_err(|error| SurrealError::Query(format!("cannot create capability record in transaction: {error}")))?
+                            .check()
+                            .map_err(|error| SurrealError::Query(format!("cannot create capability record in transaction: {error}")))?
+                    };
+                    let record_rows: Vec<CapabilityRecordRow> = record_response
+                        .take(0)
+                        .map_err(|error| SurrealError::Query(format!("cannot decode written capability record: {error}")))?;
+                    let Some(record_row) = record_rows.into_iter().next() else {
+                        return Err(SurrealError::Other(format!(
+                            "version_conflict: expected version {next_version}, found a concurrent update"
+                        )));
+                    };
+
+                    let mut max_response = transaction
+                        .query("SELECT math::max(seq) AS max_seq FROM capability_event WHERE owner_id = $owner AND collection = $collection AND record_id = $record_id GROUP ALL;")
+                        .bind(("owner", value(owner_id.clone())))
+                        .bind(("collection", value(collection.clone())))
+                        .bind(("record_id", value(record_id.clone())))
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("cannot allocate capability event sequence: {error}")))?
+                        .check()
+                        .map_err(|error| SurrealError::Query(format!("cannot allocate capability event sequence: {error}")))?;
+                    let max_rows: Vec<MaxSeqRow> = max_response
+                        .take(0)
+                        .map_err(|error| SurrealError::Query(format!("cannot decode capability event sequence: {error}")))?;
+                    let seq = max_rows.first().and_then(|row| row.max_seq).unwrap_or(0).saturating_add(1);
+                    let mut event_response = transaction
+                        .query("CREATE type::record('capability_event', $rid) CONTENT { event_id: $event_id, collection: $collection, record_id: $record_id, owner_id: $owner, seq: $seq, kind: $kind, body_json: $body, at: time::now() } RETURN AFTER;")
+                        .bind(("rid", value(event_id.clone())))
+                        .bind(("event_id", value(event_id)))
+                        .bind(("collection", value(collection)))
+                        .bind(("record_id", value(record_id)))
+                        .bind(("owner", value(owner_id)))
+                        .bind(("seq", value(seq)))
+                        .bind(("kind", value(event_kind)))
+                        .bind(("body", value(event_body_json)))
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("cannot append capability event in transaction: {error}")))?
+                        .check()
+                        .map_err(|error| SurrealError::Query(format!("cannot append capability event in transaction: {error}")))?;
+                    let event_rows: Vec<CapabilityEventRow> = event_response
+                        .take(0)
+                        .map_err(|error| SurrealError::Query(format!("cannot decode appended capability event: {error}")))?;
+                    let Some(event_row) = event_rows.into_iter().next() else {
+                        return Err(SurrealError::Record("capability event create returned no row".into()));
+                    };
+                    Ok((record_row, event_row))
+                })
+            })
+            .await;
+
+        match write {
+            Ok((record, event)) => Ok((Self::record(record)?, Self::event(event)?)),
+            Err(SurrealError::Other(message)) if message.starts_with("version_conflict:") => {
+                Err(PhoenixError::Invalid(message))
+            }
+            Err(error) => Err(Self::storage(error)),
         }
     }
 

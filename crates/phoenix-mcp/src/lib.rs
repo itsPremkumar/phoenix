@@ -10,6 +10,7 @@
 
 pub mod costs;
 pub mod server;
+pub mod tasks;
 
 use std::collections::HashMap;
 use std::process::Stdio;
