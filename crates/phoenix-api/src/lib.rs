@@ -106,6 +106,10 @@ pub struct AppState {
     pub(crate) routing_repository: Option<std::sync::Arc<dyn phoenix_storage::RoutingRepository>>,
     /// Optional owner-scoped durable goal/task repository.
     pub(crate) task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
+    /// Owner-scoped durable records for remote ordinary-MCP tasks.
+    pub(crate) mcp_task_repository: Option<std::sync::Arc<dyn phoenix_storage::McpTaskRepository>>,
+    /// True only when the durable MCP task poll/cancel worker is started.
+    pub(crate) mcp_task_worker_available: bool,
     /// Optional backend for bot profiles and operator-visible agent catalogs.
     pub(crate) bot_repository: Option<std::sync::Arc<dyn phoenix_storage::BotRepository>>,
     /// Optional owner-scoped backend for durable swarm lifecycle and membership.
@@ -444,6 +448,9 @@ impl FromRequestParts<AppState> for ScopedAppState {
         if let Some(repository) = state.task_repository.as_ref() {
             scoped.task_repository = Some(repository.scoped_to(&owner));
         }
+        if let Some(repository) = state.mcp_task_repository.as_ref() {
+            scoped.mcp_task_repository = Some(repository.scoped_to(&owner));
+        }
         if let Some(repository) = state.bot_repository.as_ref() {
             scoped.bot_repository = Some(repository.scoped_to(&owner));
         }
@@ -578,6 +585,8 @@ pub fn router_with_automations(
             bot_config_repository: None,
             managed_subagent_repository: None,
             task_repository: None,
+            mcp_task_repository: None,
+            mcp_task_worker_available: false,
             goal_repository: None,
             goal_contract_repository: None,
             tool_ledger_repository: None,
@@ -678,6 +687,10 @@ pub struct Extras {
         Option<std::sync::Arc<dyn phoenix_storage::ManagedSubagentRepository>>,
     /// Optional owner-scoped durable goal/task repository.
     pub task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
+    /// Optional owner-scoped store for external MCP task handles.
+    pub mcp_task_repository: Option<std::sync::Arc<dyn phoenix_storage::McpTaskRepository>>,
+    /// Host lifecycle reports whether the MCP task worker is running.
+    pub mcp_task_worker_available: bool,
     /// Optional owner-scoped goal loop repository shared with agent turns.
     pub goal_repository: Option<std::sync::Arc<dyn phoenix_storage::GoalRepository>>,
     /// Optional owner-scoped goal contract and evidence repository.
@@ -944,6 +957,7 @@ pub fn router_with_extras(
         )
         .merge(routes::memory::router())
         .merge(routes::models::router())
+        .merge(routes::mcp_tasks::router())
         .merge(routes::agent_memory::router())
         .merge(routes::experience::router())
         .merge(routes::world::router())
@@ -1290,6 +1304,8 @@ pub fn router_with_extras(
             run_repository: extras.run_repository,
             routing_repository: extras.routing_repository,
             task_repository: extras.task_repository,
+            mcp_task_repository: extras.mcp_task_repository,
+            mcp_task_worker_available: extras.mcp_task_worker_available,
             swarm_repository: extras.swarm_repository,
             bot_repository: extras.bot_repository,
             agent_message_repository: extras.agent_message_repository,

@@ -360,6 +360,8 @@ pub struct AgentRunner {
     letta: Option<phoenix_letta::LettaService>,
     /// The owner this runner acts as in the stateful-agent layer.
     letta_owner: String,
+    /// Authenticated owner for durable user-scoped tool capabilities.
+    actor_owner: String,
     /// The dreaming counter: how many assistant steps since the last dream.
     ///
     /// It counts *steps*, not turns. A turn that used six tools is six steps of
@@ -663,6 +665,7 @@ impl AgentRunner {
             origin: phoenix_tools::Origin::LoopRun,
             letta,
             letta_owner: "local".to_string(),
+            actor_owner: "local-user".to_string(),
             dream_counter: Arc::new(Mutex::new(phoenix_letta::DreamCounter::default())),
             cognition: None,
             cognition_context,
@@ -796,6 +799,7 @@ impl AgentRunner {
     /// enforce row ownership must receive a request-local scope before a turn runs.
     pub fn with_memory_owner(self, owner_id: &str) -> Self {
         let mut runner = self;
+        runner.actor_owner = owner_id.to_string();
         if let Some(memory) = runner.memory.as_ref() {
             let repository = memory.store().scoped_to(owner_id);
             runner = runner.with_memory_repository(repository);
@@ -1656,7 +1660,7 @@ impl AgentRunner {
         // A call that may have changed something outside the process is recorded in the
         // side-effect journal before it runs. The record is what makes an interrupted
         // call reconcilable instead of invisible.
-        let effect = self.begin_side_effect(context, call).await;
+        let effect = self.begin_side_effect(context.clone(), call).await;
         // When the call belongs to a durable run, the write-ahead ledger brackets the
         // invocation as well: the intent is committed before the body runs, so a process
         // stop between the side effect and the transcript write is detectable.
@@ -1705,6 +1709,10 @@ impl AgentRunner {
                 cancellation: cancellation.child_token(),
                 thread_id: context.thread_id,
                 run_id: context.run_id,
+                owner_id: context
+                    .owner_id
+                    .clone()
+                    .or_else(|| Some(self.actor_owner.clone())),
                 origin: self.origin,
                 mode,
             })
@@ -4056,6 +4064,7 @@ impl AgentRunner {
         let context = phoenix_tools::InvocationContext {
             thread_id: Some(thread_id),
             run_id: Some(run_id),
+            owner_id: Some(self.actor_owner.clone()),
         };
         let outcome = self
             .dispatch_tool_with(call, approval, cancellation, context, *mode)
@@ -4113,6 +4122,7 @@ impl AgentRunner {
             let context = phoenix_tools::InvocationContext {
                 thread_id: Some(thread_id),
                 run_id: Some(run_id),
+                owner_id: Some(self.actor_owner.clone()),
             };
             let answer = self
                 .review_call(call, &reason, model_id, run_id, budget, cancellation)
@@ -4153,6 +4163,7 @@ impl AgentRunner {
             let context = phoenix_tools::InvocationContext {
                 thread_id: Some(thread_id),
                 run_id: Some(run_id),
+                owner_id: Some(self.actor_owner.clone()),
             };
             let decision = reviewer.review(call, &reason).await;
             match decision {
@@ -5729,6 +5740,7 @@ impl AgentRunner {
                 phoenix_tools::InvocationContext {
                     thread_id: Some(thread_id),
                     run_id: Some(run_id),
+                    owner_id: Some(self.actor_owner.clone()),
                 },
                 mode,
             )
@@ -12271,6 +12283,7 @@ mod tests {
                         phoenix_tools::InvocationContext {
                             thread_id: None,
                             run_id: Some(run_id),
+                            owner_id: Some(runner.actor_owner.clone()),
                         },
                         phoenix_tools::SessionMode::Default,
                     )
@@ -12334,6 +12347,7 @@ mod tests {
                 phoenix_tools::InvocationContext {
                     thread_id: None,
                     run_id: Some(run_id),
+                    owner_id: Some(runner.actor_owner.clone()),
                 },
                 phoenix_tools::SessionMode::Default,
             )
@@ -12364,6 +12378,7 @@ mod tests {
                 phoenix_tools::InvocationContext {
                     thread_id: None,
                     run_id: Some(run_id),
+                    owner_id: Some(runner.actor_owner.clone()),
                 },
                 phoenix_tools::SessionMode::Default,
             )

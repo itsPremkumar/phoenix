@@ -54,6 +54,8 @@ pub struct ToolInvocation {
     pub thread_id: Option<phoenix_core::ThreadId>,
     /// The run the invocation belongs to.
     pub run_id: Option<phoenix_core::RunId>,
+    /// Trusted authenticated owner stamped by the API/runtime, never tool arguments.
+    pub owner_id: Option<String>,
     /// Where the call came from. It decides how the capability is gated.
     pub origin: Origin,
     /// The permission mode the session runs under.
@@ -68,12 +70,14 @@ pub struct ToolInvocation {
 ///
 /// The context is recorded with the artifacts a tool produces, so a file can be traced back
 /// to the thread and the run that wrote it.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct InvocationContext {
     /// The thread the invocation belongs to.
     pub thread_id: Option<phoenix_core::ThreadId>,
     /// The run the invocation belongs to.
     pub run_id: Option<phoenix_core::RunId>,
+    /// Trusted authenticated owner for owner-scoped durable capabilities.
+    pub owner_id: Option<String>,
 }
 
 impl ToolInvocation {
@@ -87,6 +91,7 @@ impl ToolInvocation {
             cancellation: CancellationToken::new(),
             thread_id: None,
             run_id: None,
+            owner_id: None,
             // An interactive call is the common case, and it is the least restricted
             // origin. A caller that is not one must say so.
             origin: Origin::LoopRun,
@@ -110,6 +115,12 @@ impl ToolInvocation {
     ) -> Self {
         self.thread_id = thread_id;
         self.run_id = run_id;
+        self
+    }
+
+    /// Attach a trusted owner supplied by the authenticated runtime.
+    pub fn with_owner_id(mut self, owner_id: Option<String>) -> Self {
+        self.owner_id = owner_id;
         self
     }
 

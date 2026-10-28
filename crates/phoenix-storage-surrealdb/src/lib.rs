@@ -90,6 +90,7 @@ pub mod group_graph_repository;
 pub mod identity;
 pub mod learning_repository;
 pub mod managed_subagent_repository;
+pub mod mcp_task_repository;
 pub mod memory;
 pub mod migrate;
 pub mod mod_repository;
@@ -163,6 +164,7 @@ pub use group_graph_repository::SurrealGroupGraphRepository;
 pub use identity::SurrealIdentityRepository;
 pub use learning_repository::SurrealLearningRepository;
 pub use managed_subagent_repository::SurrealManagedSubagentRepository;
+pub use mcp_task_repository::SurrealMcpTaskRepository;
 pub use memory::{
     MemoryEdge, MemoryHit, MemoryRecord, RecallQuery, RecallResult, RecallTrace, SurrealMemoryStore,
 };

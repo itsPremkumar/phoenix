@@ -1369,6 +1369,10 @@ impl EngineRepos {
         extras.routing_repository = Some(self.routing());
         extras.bot_repository = Some(self.bots());
         extras.task_repository = Some(self.tasks());
+        extras.mcp_task_repository = Some(match self {
+            Self::Sqlite(store) => store.clone(),
+            Self::Surreal(repos) => repos.mcp_tasks.clone(),
+        });
         extras.swarm_repository = Some(match self {
             Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.swarms.clone(),

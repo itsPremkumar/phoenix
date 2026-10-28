@@ -52,6 +52,7 @@ pub mod letta;
 pub mod lifecycle;
 pub mod memory;
 pub mod models;
+pub mod mcp_tasks;
 pub mod mods;
 pub mod operations;
 pub mod operator;

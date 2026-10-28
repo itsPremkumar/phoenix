@@ -2520,10 +2520,15 @@ impl ToolRegistry {
             cancellation,
             thread_id,
             run_id,
+            owner_id,
             origin,
             mode,
         } = invocation;
-        let context = InvocationContext { thread_id, run_id };
+        let context = InvocationContext {
+            thread_id,
+            run_id,
+            owner_id,
+        };
         let Some(spec) = self.find_spec(&tool) else {
             let reason = "tool is not registered".to_string();
             return ToolOutcome {

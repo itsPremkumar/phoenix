@@ -58,6 +58,7 @@ pub mod managed_subagent_repository;
 pub mod memory_records;
 pub mod memory_repository;
 pub mod memory_search;
+pub mod mcp_task_repository;
 pub mod mod_repository;
 pub mod mods;
 pub mod nested;
@@ -228,6 +229,7 @@ pub use store::{
     ThreadRow, UsageRecord, UsageTotals,
 };
 pub use task_repository::{TaskGoalBudgetState, TaskRepository};
+pub use mcp_task_repository::{McpTaskRepository, McpTaskRow};
 pub use threads::{
     ThreadAgentMessageRow, ThreadAgentRosterRow, ThreadArtifactRow, ThreadBranchRow,
     ThreadFeedbackRow, ThreadHistoryRow, ThreadScheduledTaskRow, ThreadStateRow,

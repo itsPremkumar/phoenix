@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 phoenix-core.workspace = true
+phoenix-storage.workspace = true
 async-trait.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
@@ -17,3 +18,4 @@ tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 anyhow.workspace = true
+uuid.workspace = true

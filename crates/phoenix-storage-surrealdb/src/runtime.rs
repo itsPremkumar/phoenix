@@ -19,7 +19,7 @@ use phoenix_storage::{
     ConversationRepository, CronRepository, CrossSessionRepository, EstopRepository,
     EvolutionRepository, ExpertRepository, FileIntentRepository, GoalContractRepository,
     GoalRepository, GroupGraphRepository, IdentityRepository, LearningRepository,
-    ManagedSubagentRepository, MemoryRepository, ModRepository, NotificationRepository,
+    ManagedSubagentRepository, McpTaskRepository, MemoryRepository, ModRepository, NotificationRepository,
     OperationsRepository, OvernightRunRepository, OwnershipRepository, PeerRepository,
     PlanEvolutionRepository, ProactiveCandidateRepository, ProjectRepository,
     ProviderDiagnosticsRepository, RepairRepository, RoutingRepository, RunRecoveryRepository,
@@ -46,7 +46,7 @@ use crate::{
     SurrealRoutingRepository, SurrealRunRecoveryRepository, SurrealRunRepository,
     SurrealScheduledJobRepository, SurrealScopeRepository, SurrealScorecardRepository,
     SurrealSessionSearchRepository, SurrealSessionSnapshotRepository, SurrealSkillRepository,
-    SurrealSwarmRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
+    SurrealMcpTaskRepository, SurrealSwarmRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
     SurrealUsageRepository, SurrealWorkflowRepository, SurrealWorktreeRepository,
 };
 
@@ -87,6 +87,8 @@ pub struct SurrealRepositories {
     pub managed_subagents: Arc<dyn ManagedSubagentRepository>,
     /// Owner-bound task persistence.
     pub tasks: Arc<dyn TaskRepository>,
+    /// Owner-bound durable handles for remote ordinary-MCP tasks.
+    pub mcp_tasks: Arc<dyn McpTaskRepository>,
     /// Owner-bound routing decision persistence.
     pub routing: Arc<dyn RoutingRepository>,
     /// Owner-bound goal loop persistence.
@@ -226,6 +228,7 @@ impl SurrealRepositories {
                 owner_id.clone(),
             )),
             tasks: Arc::new(SurrealTaskRepository::new(core.clone(), owner_id.clone())),
+            mcp_tasks: Arc::new(SurrealMcpTaskRepository::new(engine.clone(), owner_id.clone())),
             routing: Arc::new(SurrealRoutingRepository::new(
                 core.clone(),
                 owner_id.clone(),

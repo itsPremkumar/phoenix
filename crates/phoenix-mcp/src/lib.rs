@@ -222,6 +222,10 @@ pub type ProgressSink = tokio::sync::mpsc::UnboundedSender<ProgressEvent>;
 pub struct CallToolResult {
     pub content: Vec<ToolContent>,
     pub is_error: bool,
+    /// The MCP structured result, when the server returned one.
+    #[serde(rename = "structuredContent")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structured_content: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -834,7 +838,7 @@ mod tests {
                 spend_limit: None,
                 cost_unit: None,
                 events: None,
-            trust: None,
+                trust: None,
                 trust: None,
             })
             .await;

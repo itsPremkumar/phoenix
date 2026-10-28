@@ -1,0 +1,176 @@
+//! Authenticated inspection and cancellation requests for remote MCP tasks.
+//!
+//! Polling and the initial submit-tool bridge are deliberately separate lifecycle
+//! services; these routes only expose records after a configured MCP task driver has
+//! persisted them.
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{AppState, Principal, RequireAuth, memory_owner_for_principal};
+use phoenix_storage::{McpTaskRepository, McpTaskRow};
+
+#[derive(Debug, Deserialize)]
+struct ListQuery {
+    limit: Option<usize>,
+}
+
+fn repository(
+    state: &AppState,
+    principal: &Principal,
+) -> Option<std::sync::Arc<dyn McpTaskRepository>> {
+    state
+        .mcp_task_repository
+        .as_ref()
+        .map(|repo| repo.scoped_to(&memory_owner_for_principal(principal)))
+}
+
+fn parse_json(raw: Option<String>) -> Value {
+    raw.map(|raw| serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({"raw": raw})))
+        .unwrap_or(Value::Null)
+}
+
+fn list_item(row: &McpTaskRow) -> Value {
+    json!({
+        "task_id": row.id,
+        "task_name": row.task_name,
+        "status": row.status,
+        "error": row.error.map(|error| error.chars().take(500).collect::<String>()),
+        "tracking_degraded": row.consecutive_poll_error_count >= 3,
+        "cancel_requested": row.cancel_requested,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    })
+}
+
+fn public_task(row: McpTaskRow) -> Value {
+    let mut item = list_item(&row);
+    if let Some(fields) = item.as_object_mut() {
+        fields.insert("last_polled_at".into(), json!(row.last_polled_at));
+        fields.insert("last_poll_error".into(), json!(row.last_poll_error.map(|e| e.chars().take(500).collect::<String>())));
+        fields.insert("last_cancel_error".into(), json!(row.last_cancel_error.map(|e| e.chars().take(500).collect::<String>())));
+        fields.insert("cancel_attempt_count".into(), json!(row.cancel_attempt_count));
+        fields.insert("notification_status".into(), json!(row.notification_status));
+        fields.insert("notification_error".into(), json!(row.notification_error.map(|e| e.chars().take(500).collect::<String>())));
+        fields.insert("notification_attempt_count".into(), json!(row.notification_attempt_count));
+        fields.insert("result".into(), parse_json(row.result_json));
+        fields.insert("result_preview".into(), json!(row.result_preview));
+        fields.insert("result_truncated".into(), json!(row.result_truncated));
+        fields.insert("result_artifact".into(), parse_json(row.result_artifact_json));
+        fields.insert("input_required".into(), parse_json(row.input_required_json));
+    }
+    item
+}
+
+fn internal_error(error: impl std::fmt::Display) -> Response {
+    tracing::error!(error = %error, "MCP task repository operation failed");
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({"error": "MCP task storage is unavailable"})),
+    )
+        .into_response()
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/threads/{thread_id}/mcp-tasks", get(list_tasks))
+        .route(
+            "/api/threads/{thread_id}/mcp-tasks/{task_id}",
+            get(get_task),
+        )
+        .route(
+            "/api/threads/{thread_id}/mcp-tasks/{task_id}/cancel",
+            post(cancel_task),
+        )
+}
+
+async fn list_tasks(
+    State(state): State<AppState>,
+    principal: Principal,
+    _auth: RequireAuth,
+    Path(thread_id): Path<String>,
+    Query(query): Query<ListQuery>,
+) -> Response {
+    let Some(repository) = repository(&state, &principal) else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": "MCP task persistence is not configured"})),
+        )
+            .into_response();
+    };
+    match repository
+        .list(&thread_id, query.limit.unwrap_or(50).clamp(1, 100))
+        .await
+    {
+        Ok(rows) => Json(Value::Array(rows.iter().map(list_item).collect())).into_response(),
+        Err(error) => internal_error(error),
+    }
+}
+
+async fn get_task(
+    State(state): State<AppState>,
+    principal: Principal,
+    _auth: RequireAuth,
+    Path((thread_id, task_id)): Path<(String, String)>,
+) -> Response {
+    let Some(repository) = repository(&state, &principal) else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": "MCP task persistence is not configured"})),
+        )
+            .into_response();
+    };
+    match repository.get(&thread_id, &task_id).await {
+        Ok(Some(row)) => Json(public_task(row)).into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "MCP task not found"})),
+        )
+            .into_response(),
+        Err(error) => internal_error(error),
+    }
+}
+
+async fn cancel_task(
+    State(state): State<AppState>,
+    principal: Principal,
+    _auth: RequireAuth,
+    Path((thread_id, task_id)): Path<(String, String)>,
+) -> Response {
+    let Some(repository) = repository(&state, &principal) else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": "MCP task persistence is not configured"})),
+        )
+            .into_response();
+    };
+    if !state.mcp_task_worker_available {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": "MCP task cancellation worker is not running"})),
+        )
+            .into_response();
+    }
+    match repository.request_cancel(&thread_id, &task_id).await {
+        Ok(true) => match repository.get(&thread_id, &task_id).await {
+            Ok(Some(row)) => Json(public_task(row)).into_response(),
+            Ok(None) => (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "MCP task not found"})),
+            )
+                .into_response(),
+            Err(error) => internal_error(error),
+        },
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "active MCP task not found"})),
+        )
+            .into_response(),
+        Err(error) => internal_error(error),
+    }
+}

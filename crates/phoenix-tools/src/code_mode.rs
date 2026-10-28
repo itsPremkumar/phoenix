@@ -207,6 +207,7 @@ async fn run_program(
         let callable = callable.clone();
         let dispatch = call_dispatch.clone();
         let counter = counter.clone();
+        let invocation_context = context.clone();
         Box::pin(async move {
             if !callable.contains(&name) {
                 return Err(unknown_tool(&name));
@@ -227,7 +228,8 @@ async fn run_program(
                     ToolInvocation::new(call_id, name.clone(), arguments)
                         .with_approval(inner_approval)
                         .with_cancellation(dispatch.child_token())
-                        .with_context(context.thread_id, context.run_id)
+                        .with_context(invocation_context.thread_id, invocation_context.run_id)
+                        .with_owner_id(invocation_context.owner_id)
                         .with_origin(origin),
                 ),
             )
