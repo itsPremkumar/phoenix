@@ -55,12 +55,10 @@ async fn project_crud_is_owner_scoped_and_preserves_archive_semantics() {
         "project-b"
     );
 
-    assert!(
-        owner_a
-            .update_project("project-a", Some("Renamed"), None, None, None, None)
-            .await
-            .unwrap()
-    );
+    assert!(owner_a
+        .update_project("project-a", Some("Renamed"), None, None, None, None)
+        .await
+        .unwrap());
     assert_eq!(
         owner_a
             .get_project("project-a")
@@ -70,27 +68,21 @@ async fn project_crud_is_owner_scoped_and_preserves_archive_semantics() {
             .name,
         "Renamed"
     );
-    assert!(
-        !owner_b
-            .update_project("project-a", Some("stolen"), None, None, None, None)
-            .await
-            .unwrap()
-    );
-    assert!(
-        owner_a
-            .set_project_archived("project-a", true)
-            .await
-            .unwrap()
-    );
+    assert!(!owner_b
+        .update_project("project-a", Some("stolen"), None, None, None, None)
+        .await
+        .unwrap());
+    assert!(owner_a
+        .set_project_archived("project-a", true)
+        .await
+        .unwrap());
     let archived = owner_a.get_project("project-a").await.unwrap().unwrap();
     assert_eq!(archived.state, "archived");
     assert!(archived.archived_at.is_some());
-    assert!(
-        owner_a
-            .set_project_archived("project-a", false)
-            .await
-            .unwrap()
-    );
+    assert!(owner_a
+        .set_project_archived("project-a", false)
+        .await
+        .unwrap());
     let restored = owner_a.get_project("project-a").await.unwrap().unwrap();
     assert_eq!(restored.state, "active");
     assert!(restored.archived_at.is_none());
@@ -135,11 +127,9 @@ async fn project_event_journal_allocates_ordered_owner_scoped_sequences() {
     assert_eq!(events[1]["seq"], 2);
 
     let owner_b = projects.scoped_to("owner-b");
-    assert!(
-        owner_b
-            .list_domain_rows("events", "project-events")
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(owner_b
+        .list_domain_rows("events", "project-events")
+        .await
+        .unwrap()
+        .is_empty());
 }

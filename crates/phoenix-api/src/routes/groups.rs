@@ -11,6 +11,8 @@ use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use phoenix_storage::{
     GroupActivityRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow, GroupMessageRow,
@@ -56,10 +58,7 @@ pub fn router() -> Router<AppState> {
             "/api/groups/{name}/coordination",
             post(claim_resource).delete(release_claim),
         )
-        .route(
-            "/api/groups/{name}/reconcile",
-            post(initiate_reconcile),
-        )
+        .route("/api/groups/{name}/reconcile", post(initiate_reconcile))
         // Messages.
         .route(
             "/api/groups/{name}/messages",
@@ -95,6 +94,12 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/groups/{name}/pinned", get(pinned_messages))
         .route("/api/groups/{name}/unread", get(unread_count))
+        // Typing is intentionally ephemeral; it expires automatically and is never
+        // written to SurrealDB, matching the source API's volatile contract.
+        .route(
+            "/api/groups/{name}/typing",
+            get(get_typing).post(set_typing),
+        )
         // Presence and activity.
         .route("/api/groups/{name}/presence", get(list_presence))
         .route("/api/groups/{name}/activity", get(list_activity))
@@ -114,6 +119,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/groups/{name}/claims/{claim_id}",
             delete(release_claim),
+        )
+        .route(
+            "/api/groups/{name}/claims/{claim_id}/reclaim",
+            post(reclaim_claim_resource),
         )
         .route(
             "/api/groups/{name}/coordination/claims",
@@ -249,6 +258,18 @@ pub struct Claim {
     #[serde(default)]
     pub detail: Option<String>,
 }
+
+/// Body of `POST /api/groups/{name}/typing`.
+#[derive(Debug, Deserialize)]
+pub struct TypingRequest {
+    pub bot_name: String,
+    #[serde(default = "default_true")]
+    pub is_typing: bool,
+}
+
+static GROUP_TYPING: OnceLock<Mutex<HashMap<(String, String), chrono::DateTime<chrono::Utc>>>> =
+    OnceLock::new();
+const TYPING_TTL_SECONDS: i64 = 60;
 
 /// Body of `POST /api/groups/{name}/rules`.
 #[derive(Debug, Deserialize)]
@@ -626,7 +647,7 @@ async fn exclude_member(
     }
 }
 
-async fn claim_resource(
+async fn reclaim_claim_resource(
     State(state): State<AppState>,
     Path((name, claim_id)): Path<(String, String)>,
     Json(body): Json<ClaimResource>,
@@ -640,7 +661,7 @@ async fn claim_resource(
         .claim_resource(&group.id, &claim_id, &body.resource)
         .await
     {
-        Ok(()) => Json(json!({"claimed": body.resource})).into_response(),
+        Ok(true) => Json(json!({"claimed": body.resource})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "claim not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -1253,7 +1274,7 @@ async fn release_claim(
     };
     match state
         .groups()
-        .release_group_claim(&group.id, &claim.resource)
+        .claim_resource(&group.id, &claim.id, &claim.resource)
         .await
     {
         Ok(true) => Json(json!({"released": true})).into_response(),

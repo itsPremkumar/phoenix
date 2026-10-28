@@ -82,11 +82,7 @@ pub trait SessionSnapshotRepository: Send + Sync {
     ) -> Result<ImportRecord>;
 
     /// Accept or reject a pending import.
-    async fn resolve_import(
-        &self,
-        import_id: &str,
-        decision: &str,
-    ) -> Result<ImportRecord>;
+    async fn resolve_import(&self, import_id: &str, decision: &str) -> Result<ImportRecord>;
 }
 
 /// Compute an integrity checksum over snapshot state.

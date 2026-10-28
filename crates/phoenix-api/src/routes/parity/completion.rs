@@ -24,8 +24,8 @@ use std::collections::BTreeMap;
 use phoenix_identity::Principal;
 
 use super::{
-    bad, conflict, created, journal, ledger_for, limit_from, load, mutate, mutate_with_state, new_id,
-    not_found, ok, record_json, required_str, transition, unprocessable,
+    bad, conflict, created, journal, ledger_for, limit_from, load, mutate, mutate_with_state,
+    new_id, not_found, ok, record_json, required_str, transition, unprocessable,
 };
 use crate::AppState;
 
@@ -36,10 +36,16 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/completion/health", get(health))
         .route("/api/completion/checks", get(checks))
-        .route("/api/completion/scopes", get(list_scopes).post(create_scope))
+        .route(
+            "/api/completion/scopes",
+            get(list_scopes).post(create_scope),
+        )
         .route("/api/completion/scopes/{scope_id}", get(get_scope))
         .route("/api/completion/scopes/{scope_id}/start", post(start_scope))
-        .route("/api/completion/scopes/{scope_id}/cancel", post(cancel_scope))
+        .route(
+            "/api/completion/scopes/{scope_id}/cancel",
+            post(cancel_scope),
+        )
         .route(
             "/api/completion/scopes/{scope_id}/contract",
             get(get_contract).post(set_contract),
@@ -76,10 +82,7 @@ pub fn router() -> Router<AppState> {
             "/api/completion/scopes/{scope_id}/tasks/{task_id}/verify",
             post(verify_task),
         )
-        .route(
-            "/api/completion/scopes/{scope_id}/gates",
-            get(list_gates),
-        )
+        .route("/api/completion/scopes/{scope_id}/gates", get(list_gates))
         .route(
             "/api/completion/scopes/{scope_id}/gates/{gate}/run",
             post(run_gate),
@@ -199,9 +202,24 @@ fn block_reasons(body: &Value) -> Vec<String> {
 
 fn summary(record: &phoenix_storage::capability_ledger::LedgerRecord) -> Value {
     let mut value = record_json(record);
-    value["task_count"] = json!(record.body.get("tasks").and_then(Value::as_array).map(Vec::len).unwrap_or(0));
-    value["gate_count"] = json!(record.body.get("gates").and_then(Value::as_array).map(Vec::len).unwrap_or(0));
-    value["dispatch_count"] = json!(record.body.get("dispatches").and_then(Value::as_array).map(Vec::len).unwrap_or(0));
+    value["task_count"] = json!(record
+        .body
+        .get("tasks")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0));
+    value["gate_count"] = json!(record
+        .body
+        .get("gates")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0));
+    value["dispatch_count"] = json!(record
+        .body
+        .get("dispatches")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0));
     value["blocked_by"] = json!(block_reasons(&record.body));
     value
 }
@@ -306,7 +324,10 @@ async fn create_scope(
         .map(|tasks| {
             tasks
                 .iter()
-                .filter_map(|task| task.as_str().or_else(|| task.get("title").and_then(Value::as_str)))
+                .filter_map(|task| {
+                    task.as_str()
+                        .or_else(|| task.get("title").and_then(Value::as_str))
+                })
                 .map(|title| {
                     json!({"id": new_id("task"), "title": title, "state": "pending",
                            "evidence": null, "blocked_reason": null})
@@ -320,7 +341,10 @@ async fn create_scope(
         .map(|gates| {
             gates
                 .iter()
-                .filter_map(|gate| gate.as_str().or_else(|| gate.get("name").and_then(Value::as_str)))
+                .filter_map(|gate| {
+                    gate.as_str()
+                        .or_else(|| gate.get("name").and_then(Value::as_str))
+                })
                 .map(|name| {
                     json!({"id": name, "name": name, "state": "pending", "reviewer": null,
                            "verdict": null, "note": null, "approval": null})
@@ -341,7 +365,14 @@ async fn create_scope(
     });
     match ledger.put(COLLECTION, &id, "draft", scope, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, COLLECTION, &id, "scope_created", json!({"title": record.body["title"]})).await;
+            let _ = journal(
+                &ledger,
+                COLLECTION,
+                &id,
+                "scope_created",
+                json!({"title": record.body["title"]}),
+            )
+            .await;
             created(summary(&record))
         }
         Err(error) => super::map_error(error),
@@ -379,7 +410,17 @@ async fn start_scope(
     if !contract_present(&record.body) {
         return unprocessable("set the acceptance contract before starting the scope");
     }
-    match transition(&ledger, COLLECTION, &scope_id, &["draft", "scheduled"], "active", "scope_started", |_| Ok(())).await {
+    match transition(
+        &ledger,
+        COLLECTION,
+        &scope_id,
+        &["draft", "scheduled"],
+        "active",
+        "scope_started",
+        |_| Ok(()),
+    )
+    .await
+    {
         Ok(result) => ok(super::record_with_events_json(&result)),
         Err(response) => response,
     }
@@ -469,7 +510,14 @@ async fn set_contract(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, COLLECTION, &scope_id, "contract_set", json!({"revision": 1})).await;
+            let _ = journal(
+                &ledger,
+                COLLECTION,
+                &scope_id,
+                "contract_set",
+                json!({"revision": 1}),
+            )
+            .await;
             ok(summary(&record))
         }
         Err(response) => response,
@@ -518,8 +566,14 @@ async fn revise_contract(
     .await;
     match result {
         Ok(record) => {
-            let _ = journal(&ledger, COLLECTION, &scope_id, "contract_revised",
-                json!({"revision": revision, "note": note})).await;
+            let _ = journal(
+                &ledger,
+                COLLECTION,
+                &scope_id,
+                "contract_revised",
+                json!({"revision": revision, "note": note}),
+            )
+            .await;
             ok(summary(&record))
         }
         Err(response) => response,
@@ -561,8 +615,14 @@ async fn create_dispatch(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, COLLECTION, &scope_id, "dispatch_queued",
-                json!({"dispatch_id": dispatch_id, "target": target})).await;
+            let _ = journal(
+                &ledger,
+                COLLECTION,
+                &scope_id,
+                "dispatch_queued",
+                json!({"dispatch_id": dispatch_id, "target": target}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(response) => response,
@@ -596,8 +656,14 @@ async fn set_dispatch_state(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, COLLECTION, &scope_id, "dispatch_updated",
-                json!({"dispatch_id": dispatch_id, "state": next, "detail": detail})).await;
+            let _ = journal(
+                &ledger,
+                COLLECTION,
+                &scope_id,
+                "dispatch_updated",
+                json!({"dispatch_id": dispatch_id, "state": next, "detail": detail}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
@@ -618,7 +684,10 @@ async fn return_dispatch(
     Path((scope_id, dispatch_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    let detail = body.get("detail").and_then(Value::as_str).map(str::to_owned);
+    let detail = body
+        .get("detail")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     set_dispatch_state(state, principal, scope_id, dispatch_id, "returned", detail).await
 }
 
@@ -628,8 +697,19 @@ async fn failed_dispatch(
     Path((scope_id, dispatch_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    let detail = body.get("detail").and_then(Value::as_str).map(str::to_owned);
-    set_dispatch_state(state, principal, scope_id, dispatch_id, "launch_failed", detail).await
+    let detail = body
+        .get("detail")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    set_dispatch_state(
+        state,
+        principal,
+        scope_id,
+        dispatch_id,
+        "launch_failed",
+        detail,
+    )
+    .await
 }
 
 async fn list_tasks(
@@ -643,7 +723,11 @@ async fn list_tasks(
     };
     match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => {
-            let tasks = record.body.get("tasks").cloned().unwrap_or_else(|| json!([]));
+            let tasks = record
+                .body
+                .get("tasks")
+                .cloned()
+                .unwrap_or_else(|| json!([]));
             ok(json!({"scope_id": scope_id, "tasks": tasks}))
         }
         Err(response) => response,
@@ -683,7 +767,14 @@ async fn add_task(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, COLLECTION, &scope_id, "task_added", json!({"task_id": task_id, "title": title})).await;
+            let _ = journal(
+                &ledger,
+                COLLECTION,
+                &scope_id,
+                "task_added",
+                json!({"task_id": task_id, "title": title}),
+            )
+            .await;
             created(summary(&record))
         }
         Err(response) => response,
@@ -716,8 +807,14 @@ async fn block_task(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, COLLECTION, &scope_id, "task_blocked",
-                json!({"task_id": task_id, "reason": reason})).await;
+            let _ = journal(
+                &ledger,
+                COLLECTION,
+                &scope_id,
+                "task_blocked",
+                json!({"task_id": task_id, "reason": reason}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
@@ -752,8 +849,14 @@ async fn verify_task(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, COLLECTION, &scope_id, "task_verified",
-                json!({"task_id": task_id, "evidence": evidence})).await;
+            let _ = journal(
+                &ledger,
+                COLLECTION,
+                &scope_id,
+                "task_verified",
+                json!({"task_id": task_id, "evidence": evidence}),
+            )
+            .await;
             ok(summary(&record))
         }
         Err(response) => response,
@@ -771,7 +874,11 @@ async fn list_gates(
     };
     match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => {
-            let gates = record.body.get("gates").cloned().unwrap_or_else(|| json!([]));
+            let gates = record
+                .body
+                .get("gates")
+                .cloned()
+                .unwrap_or_else(|| json!([]));
             ok(json!({"scope_id": scope_id, "gates": gates}))
         }
         Err(response) => response,
@@ -805,7 +912,14 @@ async fn run_gate(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, COLLECTION, &scope_id, "gate_running", json!({"gate": gate})).await;
+            let _ = journal(
+                &ledger,
+                COLLECTION,
+                &scope_id,
+                "gate_running",
+                json!({"gate": gate}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
@@ -839,7 +953,11 @@ async fn review_gate(
     }
     match mutate(&ledger, COLLECTION, &scope_id, |current| {
         let entry = find_child_mut(current, "gates", &gate)?;
-        entry["state"] = json!(if verdict == "pass" { "reviewed" } else { "failed" });
+        entry["state"] = json!(if verdict == "pass" {
+            "reviewed"
+        } else {
+            "failed"
+        });
         entry["reviewer"] = json!(reviewer);
         entry["verdict"] = json!(verdict);
         entry["note"] = json!(note);
@@ -849,8 +967,14 @@ async fn review_gate(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, COLLECTION, &scope_id, "gate_reviewed",
-                json!({"gate": gate, "reviewer": reviewer, "verdict": verdict})).await;
+            let _ = journal(
+                &ledger,
+                COLLECTION,
+                &scope_id,
+                "gate_reviewed",
+                json!({"gate": gate, "reviewer": reviewer, "verdict": verdict}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
@@ -876,7 +1000,9 @@ async fn approve_gate(
         Err(response) => return response,
     };
     let entry = child(&record.body, "gates", &gate);
-    let verdict = entry.and_then(|entry| entry.get("verdict")).and_then(Value::as_str);
+    let verdict = entry
+        .and_then(|entry| entry.get("verdict"))
+        .and_then(Value::as_str);
     if verdict != Some("pass") {
         return unprocessable("a gate can only be approved after a `pass` review");
     }
@@ -894,8 +1020,14 @@ async fn approve_gate(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, COLLECTION, &scope_id, "gate_approved",
-                json!({"gate": gate, "approver": approver, "approval_id": approval_id})).await;
+            let _ = journal(
+                &ledger,
+                COLLECTION,
+                &scope_id,
+                "gate_approved",
+                json!({"gate": gate, "approver": approver, "approval_id": approval_id}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
@@ -929,8 +1061,14 @@ async fn revoke_gate(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, COLLECTION, &scope_id, "gate_revoked",
-                json!({"gate": gate, "reason": reason})).await;
+            let _ = journal(
+                &ledger,
+                COLLECTION,
+                &scope_id,
+                "gate_revoked",
+                json!({"gate": gate, "reason": reason}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
@@ -974,7 +1112,11 @@ async fn schedule_scope(
         Ok(at) => at,
         Err(response) => return response,
     };
-    let mode = body.get("mode").and_then(Value::as_str).unwrap_or("manual").to_owned();
+    let mode = body
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("manual")
+        .to_owned();
     match transition(
         &ledger,
         COLLECTION,
@@ -983,7 +1125,8 @@ async fn schedule_scope(
         "scheduled",
         "scope_scheduled",
         |current| {
-            current["schedule"] = json!({"at": at, "mode": mode, "scheduled_at": crate::routes::iso_now()});
+            current["schedule"] =
+                json!({"at": at, "mode": mode, "scheduled_at": crate::routes::iso_now()});
             Ok(())
         },
     )
@@ -1035,8 +1178,14 @@ async fn recover_scope(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, COLLECTION, &scope_id, "scope_recovered",
-                json!({"gates": recovered_gates, "dispatches": recovered_tasks})).await;
+            let _ = journal(
+                &ledger,
+                COLLECTION,
+                &scope_id,
+                "scope_recovered",
+                json!({"gates": recovered_gates, "dispatches": recovered_tasks}),
+            )
+            .await;
             let mut value = summary(&record);
             value["recovered_gates"] = json!(recovered_gates);
             value["recovered_dispatches"] = json!(recovered_tasks);

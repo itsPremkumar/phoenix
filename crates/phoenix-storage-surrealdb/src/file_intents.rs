@@ -6,7 +6,7 @@ use phoenix_storage::{FileIntentRepository, FileWriteIntentRow};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
-use crate::engine::{SurrealEngine, value};
+use crate::engine::{value, SurrealEngine};
 
 #[derive(Debug, Clone, SurrealValue)]
 struct FileIntentRecord {

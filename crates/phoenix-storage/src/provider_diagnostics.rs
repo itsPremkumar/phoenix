@@ -50,7 +50,10 @@ impl FailureClass {
     }
     /// Whether this class should be retried by the routing layer.
     pub fn retryable(&self) -> bool {
-        matches!(self, Self::Transient | Self::RateLimited | Self::Unavailable | Self::Unknown)
+        matches!(
+            self,
+            Self::Transient | Self::RateLimited | Self::Unavailable | Self::Unknown
+        )
     }
 }
 
@@ -135,11 +138,7 @@ pub trait ProviderDiagnosticsRepository: Send + Sync {
     ) -> Result<Option<String>>;
 
     /// Recent diagnostics for a provider, newest first.
-    async fn recent(
-        &self,
-        provider: &str,
-        limit: usize,
-    ) -> Result<Vec<ProviderDiagnostic>>;
+    async fn recent(&self, provider: &str, limit: usize) -> Result<Vec<ProviderDiagnostic>>;
 }
 
 /// Default retry ceiling when a route does not specify one.

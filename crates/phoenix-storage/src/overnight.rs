@@ -160,20 +160,13 @@ pub trait OvernightRunRepository: Send + Sync {
 
     /// Enforce budgets; returns `None` if within budget, otherwise the state the
     /// run should move to.
-    async fn enforce_budget(
-        &self,
-        background_run_id: &str,
-    ) -> Result<Option<RunControlState>>;
+    async fn enforce_budget(&self, background_run_id: &str) -> Result<Option<RunControlState>>;
 
     /// Fetch a background run.
     async fn get(&self, background_run_id: &str) -> Result<Option<BackgroundRun>>;
 
     /// List recent progress reports for a background run.
-    async fn progress(
-        &self,
-        background_run_id: &str,
-        limit: usize,
-    ) -> Result<Vec<ProgressReport>>;
+    async fn progress(&self, background_run_id: &str, limit: usize) -> Result<Vec<ProgressReport>>;
 }
 
 /// Validate a budget object.
@@ -189,7 +182,13 @@ pub fn validate_budget(budget: &RunBudget) -> Result<()> {
 }
 
 /// Evaluate whether any ceiling is breached.
-pub fn budget_breached(budget: &RunBudget, steps: i64, tokens: i64, cost_micros: i64, elapsed_s: i64) -> bool {
+pub fn budget_breached(
+    budget: &RunBudget,
+    steps: i64,
+    tokens: i64,
+    cost_micros: i64,
+    elapsed_s: i64,
+) -> bool {
     if budget.max_steps > 0 && steps > budget.max_steps {
         return true;
     }

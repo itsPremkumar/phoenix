@@ -1002,7 +1002,7 @@ pub trait CompanyOsRepository: Send + Sync {
     /// roster reads exactly like "this owner has no companies" and would be
     /// indistinguishable from data loss.
     async fn get_company_doc(&self, owner_id: &str, company_id: &str)
-    -> Result<Option<CompanyDoc>>;
+        -> Result<Option<CompanyDoc>>;
 
     /// Every company id this owner has, oldest first.
     async fn list_company_ids(&self, owner_id: &str) -> Result<Vec<String>>;

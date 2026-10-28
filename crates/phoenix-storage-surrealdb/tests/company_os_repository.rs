@@ -1,7 +1,7 @@
 use phoenix_storage::companies::CompanyFigureRow;
 use phoenix_storage::{CompanyDoc, CompanyOsRepository, CompanyTickRecord};
 use phoenix_storage_surrealdb::{
-    SurrealCompanyOsRepository, SurrealEngine, runtime::SurrealRepositories,
+    runtime::SurrealRepositories, SurrealCompanyOsRepository, SurrealEngine,
 };
 
 #[tokio::test]
@@ -24,13 +24,11 @@ async fn company_documents_and_append_only_ticks_use_owner_scoped_surreal_record
         .expect("company document reads")
         .expect("company exists");
     assert_eq!(loaded, company);
-    assert!(
-        repository
-            .get_company_doc("owner-b", &company.company_id)
-            .await
-            .expect("owner isolation check")
-            .is_none()
-    );
+    assert!(repository
+        .get_company_doc("owner-b", &company.company_id)
+        .await
+        .expect("owner isolation check")
+        .is_none());
     assert_eq!(
         repository
             .list_company_ids("owner-a")
@@ -57,13 +55,11 @@ async fn company_documents_and_append_only_ticks_use_owner_scoped_surreal_record
         .await
         .expect("tick ledger reads");
     assert_eq!(ticks, vec![tick]);
-    assert!(
-        repository
-            .list_company_ticks("owner-b", &company.company_id, 20)
-            .await
-            .expect("tick owner isolation")
-            .is_empty()
-    );
+    assert!(repository
+        .list_company_ticks("owner-b", &company.company_id, 20)
+        .await
+        .expect("tick owner isolation")
+        .is_empty());
 }
 
 #[tokio::test]
@@ -145,18 +141,14 @@ async fn company_figures_are_append_only_and_owner_scoped_in_surrealdb() {
             .as_slice(),
         &[figure.clone()]
     );
-    assert!(
-        repository
-            .list_company_figures("other-owner", &company.company_id, None, 10)
-            .await
-            .expect("owner scope is applied")
-            .is_empty()
-    );
-    assert!(
-        repository
-            .list_company_figures("figure-owner", &company.company_id, Some("budgeted"), 10)
-            .await
-            .expect("basis filter is applied")
-            .is_empty()
-    );
+    assert!(repository
+        .list_company_figures("other-owner", &company.company_id, None, 10)
+        .await
+        .expect("owner scope is applied")
+        .is_empty());
+    assert!(repository
+        .list_company_figures("figure-owner", &company.company_id, Some("budgeted"), 10)
+        .await
+        .expect("basis filter is applied")
+        .is_empty());
 }

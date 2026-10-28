@@ -117,7 +117,11 @@ pub trait AssessmentRepository: Send + Sync {
     async fn mark_converged(&self, goal_id: &str, reason: Option<&str>) -> Result<Assessment>;
 
     /// List iterations for a goal in step order.
-    async fn list_iterations(&self, goal_id: &str, limit: usize) -> Result<Vec<AssessmentIteration>>;
+    async fn list_iterations(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> Result<Vec<AssessmentIteration>>;
 
     /// Recover the last known good state for a goal after an interruption.
     async fn recover_state(&self, goal_id: &str) -> Result<Option<Assessment>>;
@@ -203,9 +207,16 @@ pub fn is_valid_direction(direction: &str) -> bool {
 }
 
 /// Guard used by callers to avoid persisting a nonsensical assessment.
-pub fn validate_assessment(metric: &str, direction: &str, baseline: f64, target: f64) -> Result<()> {
+pub fn validate_assessment(
+    metric: &str,
+    direction: &str,
+    baseline: f64,
+    target: f64,
+) -> Result<()> {
     if metric.trim().is_empty() {
-        return Err(PhoenixError::Invalid("assessment metric is required".into()));
+        return Err(PhoenixError::Invalid(
+            "assessment metric is required".into(),
+        ));
     }
     if !is_valid_direction(direction) {
         return Err(PhoenixError::Invalid(format!(
@@ -213,7 +224,9 @@ pub fn validate_assessment(metric: &str, direction: &str, baseline: f64, target:
         )));
     }
     if !baseline.is_finite() || !target.is_finite() {
-        return Err(PhoenixError::Invalid("baseline and target must be finite".into()));
+        return Err(PhoenixError::Invalid(
+            "baseline and target must be finite".into(),
+        ));
     }
     Ok(())
 }

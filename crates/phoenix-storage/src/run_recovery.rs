@@ -89,11 +89,7 @@ pub trait RunRecoveryRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn RunRecoveryRepository>;
 
     /// Begin recovery for a run from a checkpoint.
-    async fn begin(
-        &self,
-        run_id: &str,
-        checkpoint_id: Option<&str>,
-    ) -> Result<RunRecovery>;
+    async fn begin(&self, run_id: &str, checkpoint_id: Option<&str>) -> Result<RunRecovery>;
 
     /// Advance recovery status.
     async fn set_status(

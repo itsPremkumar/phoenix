@@ -13,39 +13,41 @@
 use std::sync::Arc;
 
 use phoenix_storage::{
-    AgentMessageRepository, ApprovalRepository, ArtifactRepository, AssistantRepository,
-    AuditReadRepository, AutomationRepository, BotConfigRepository, BotRepository,
-    CapabilityRepository, CompanyOsRepository, ContextWindowRepository, ConversationRepository, CronRepository,
-    CrossSessionRepository, EstopRepository, EvolutionRepository, ExpertRepository, FileIntentRepository,
-    GoalContractRepository, GoalRepository, GroupGraphRepository, IdentityRepository,
-    LearningRepository, ManagedSubagentRepository, MemoryRepository, ModRepository,
-    NotificationRepository, OperationsRepository, OwnershipRepository, PeerRepository,
-    ProjectRepository, ProactiveCandidateRepository, RepairRepository, RoutingRepository, RunRepository, ScheduledJobRepository,
-    ScorecardRepository, SessionSearchRepository, SkillRepository, StorageHealthRepository,
+    AgentMessageRepository, ApprovalRepository, ArtifactRepository, AssessmentRepository,
+    AssistantRepository, AuditReadRepository, AutomationRepository, BotConfigRepository,
+    BotRepository, CapabilityRepository, CompanyOsRepository, ContextWindowRepository,
+    ConversationRepository, CronRepository, CrossSessionRepository, EstopRepository,
+    EvolutionRepository, ExpertRepository, FileIntentRepository, GoalContractRepository,
+    GoalRepository, GroupGraphRepository, IdentityRepository, LearningRepository,
+    ManagedSubagentRepository, MemoryRepository, ModRepository, NotificationRepository,
+    OperationsRepository, OvernightRunRepository, OwnershipRepository, PeerRepository,
+    PlanEvolutionRepository, ProactiveCandidateRepository, ProjectRepository,
+    ProviderDiagnosticsRepository, RepairRepository, RoutingRepository, RunRecoveryRepository,
+    RunRepository, ScheduledJobRepository, ScopeRepository, ScorecardRepository,
+    SessionSearchRepository, SessionSnapshotRepository, SkillRepository, StorageHealthRepository,
     SwarmRepository, TaskRepository, ToolLedgerRepository, UsageRepository, WorkflowRepository,
-    PlanEvolutionRepository, AssessmentRepository, ScopeRepository, WorktreeRepository,
-    SessionSnapshotRepository, ProviderDiagnosticsRepository, RunRecoveryRepository,
-    OvernightRunRepository,
+    WorktreeRepository,
 };
 
 use crate::{
     SurrealAgentMessageRepository, SurrealApprovalRepository, SurrealArtifactRepository,
-    SurrealAssistantRepository, SurrealAuditRepository, SurrealAutomationRepository,
-    SurrealBotConfigRepository, SurrealBotRepository, SurrealCapabilityRepository, SurrealCompanyOsRepository, SurrealConfig,
+    SurrealAssessmentRepository, SurrealAssistantRepository, SurrealAuditRepository,
+    SurrealAutomationRepository, SurrealBotConfigRepository, SurrealBotRepository,
+    SurrealCapabilityRepository, SurrealCompanyOsRepository, SurrealConfig,
     SurrealContextWindowRepository, SurrealConversationRepository, SurrealCoreStore,
-    SurrealCronRepository, SurrealCrossSessionRepository, SurrealEngine, SurrealEstopRepository, SurrealExpertRepository,
-    SurrealEvolutionRepository, SurrealFileIntentRepository, SurrealGoalContractRepository,
-    SurrealGoalRepository, SurrealGroupGraphRepository, SurrealIdentityRepository,
-    SurrealLearningRepository, SurrealManagedSubagentRepository, SurrealMemoryStore,
-    SurrealModRepository, SurrealNotificationRepository, SurrealOperationsRepository,
-    SurrealPeerRepository, SurrealProjectRepository, SurrealProactiveCandidateRepository, SurrealRepairRepository, SurrealResult,
-    SurrealRoutingRepository, SurrealRunRepository, SurrealScheduledJobRepository,
-    SurrealScorecardRepository, SurrealSessionSearchRepository, SurrealSkillRepository,
+    SurrealCronRepository, SurrealCrossSessionRepository, SurrealEngine, SurrealEstopRepository,
+    SurrealEvolutionRepository, SurrealExpertRepository, SurrealFileIntentRepository,
+    SurrealGoalContractRepository, SurrealGoalRepository, SurrealGroupGraphRepository,
+    SurrealIdentityRepository, SurrealLearningRepository, SurrealManagedSubagentRepository,
+    SurrealMemoryStore, SurrealModRepository, SurrealNotificationRepository,
+    SurrealOperationsRepository, SurrealOvernightRunRepository, SurrealPeerRepository,
+    SurrealPlanEvolutionRepository, SurrealProactiveCandidateRepository, SurrealProjectRepository,
+    SurrealProviderDiagnosticsRepository, SurrealRepairRepository, SurrealResult,
+    SurrealRoutingRepository, SurrealRunRecoveryRepository, SurrealRunRepository,
+    SurrealScheduledJobRepository, SurrealScopeRepository, SurrealScorecardRepository,
+    SurrealSessionSearchRepository, SurrealSessionSnapshotRepository, SurrealSkillRepository,
     SurrealSwarmRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
-    SurrealUsageRepository, SurrealWorkflowRepository, SurrealPlanEvolutionRepository,
-    SurrealAssessmentRepository, SurrealScopeRepository, SurrealWorktreeRepository,
-    SurrealSessionSnapshotRepository, SurrealProviderDiagnosticsRepository,
-    SurrealRunRecoveryRepository, SurrealOvernightRunRepository,
+    SurrealUsageRepository, SurrealWorkflowRepository, SurrealWorktreeRepository,
 };
 
 /// Repository adapters that share one opened SurrealDB engine.
@@ -278,7 +280,9 @@ impl SurrealRepositories {
                 engine.clone(),
                 owner_id.clone(),
             )),
-            proactive_candidates: Arc::new(SurrealProactiveCandidateRepository::new(engine.clone())),
+            proactive_candidates: Arc::new(SurrealProactiveCandidateRepository::new(
+                engine.clone(),
+            )),
             mods: Arc::new(SurrealModRepository::new(engine.clone())),
             skills: Arc::new(SurrealSkillRepository::new(engine.clone())),
             evolution: SurrealEvolutionRepository::new(engine.clone()).scoped_to(&owner_id),
@@ -449,7 +453,9 @@ impl SurrealRepositories {
                 self.engine.clone(),
                 owner_id.clone(),
             )),
-            proactive_candidates: Arc::new(SurrealProactiveCandidateRepository::new(self.engine.clone())),
+            proactive_candidates: Arc::new(SurrealProactiveCandidateRepository::new(
+                self.engine.clone(),
+            )),
             mods: self.mods.clone(),
             skills: self.skills.clone(),
             evolution: self.evolution.scoped_to(&owner_id),
@@ -504,8 +510,8 @@ impl SurrealRepositories {
 mod tests {
     use super::*;
     use phoenix_storage::{
-        ExpertCatalogRow, ExpertRepository, MemoryRecordFilter, MemoryRow,
-        NotificationRepository, OperationsRepository,
+        ExpertCatalogRow, ExpertRepository, MemoryRecordFilter, MemoryRow, NotificationRepository,
+        OperationsRepository,
     };
 
     #[tokio::test]
@@ -523,9 +529,21 @@ mod tests {
             ordinal: 3,
         };
         repositories.experts.upsert_expert(&expert).await.unwrap();
-        assert_eq!(repositories.experts.list_experts().await.unwrap(), vec![expert]);
-        assert!(repositories.experts.remove_expert("security").await.unwrap());
-        assert!(repositories.experts.list_experts().await.unwrap().is_empty());
+        assert_eq!(
+            repositories.experts.list_experts().await.unwrap(),
+            vec![expert]
+        );
+        assert!(repositories
+            .experts
+            .remove_expert("security")
+            .await
+            .unwrap());
+        assert!(repositories
+            .experts
+            .list_experts()
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     #[tokio::test]
@@ -542,11 +560,31 @@ mod tests {
             enabled: true,
             ordinal: 0,
         };
-        repositories.experts.initialize_experts(&[default.clone()]).await.unwrap();
-        assert_eq!(repositories.experts.list_experts().await.unwrap(), vec![default]);
-        repositories.experts.remove_expert("compiler").await.unwrap();
-        repositories.experts.initialize_experts(&[default]).await.unwrap();
-        assert!(repositories.experts.list_experts().await.unwrap().is_empty());
+        repositories
+            .experts
+            .initialize_experts(&[default.clone()])
+            .await
+            .unwrap();
+        assert_eq!(
+            repositories.experts.list_experts().await.unwrap(),
+            vec![default]
+        );
+        repositories
+            .experts
+            .remove_expert("compiler")
+            .await
+            .unwrap();
+        repositories
+            .experts
+            .initialize_experts(&[default])
+            .await
+            .unwrap();
+        assert!(repositories
+            .experts
+            .list_experts()
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     #[tokio::test]
@@ -728,7 +766,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            repositories.runs.subtree_tool_call_count(root).await.unwrap(),
+            repositories
+                .runs
+                .subtree_tool_call_count(root)
+                .await
+                .unwrap(),
             3
         );
     }

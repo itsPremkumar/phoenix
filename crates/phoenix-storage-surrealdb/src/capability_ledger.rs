@@ -82,7 +82,9 @@ impl SurrealCapabilityLedger {
     fn conflict(expected: u64, actual: Option<u64>) -> PhoenixError {
         PhoenixError::Invalid(format!(
             "version_conflict: expected version {expected}, found {}",
-            actual.map(|v| v.to_string()).unwrap_or_else(|| "none".into())
+            actual
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "none".into())
         ))
     }
 
@@ -254,10 +256,10 @@ impl CapabilityLedger for SurrealCapabilityLedger {
         validate_collection(collection)?;
         let limit = clamp_limit(Some(limit)) as i64;
         let rows: Vec<CapabilityRecordRow> = match state {
-            Some(state) => {
-                self.engine
-                    .query_with(
-                        r#"
+            Some(state) => self
+                .engine
+                .query_with(
+                    r#"
                         SELECT * FROM capability_record
                         WHERE owner_id = $owner
                           AND collection = $collection
@@ -265,35 +267,33 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                         ORDER BY updated_at DESC
                         LIMIT $limit;
                         "#,
-                        vec![
-                            ("owner", value(self.owner_id.clone())),
-                            ("collection", value(collection.to_owned())),
-                            ("state", value(state.to_owned())),
-                            ("limit", value(limit)),
-                        ],
-                    )
-                    .await
-                    .map_err(Self::storage)?
-            }
-            None => {
-                self.engine
-                    .query_with(
-                        r#"
+                    vec![
+                        ("owner", value(self.owner_id.clone())),
+                        ("collection", value(collection.to_owned())),
+                        ("state", value(state.to_owned())),
+                        ("limit", value(limit)),
+                    ],
+                )
+                .await
+                .map_err(Self::storage)?,
+            None => self
+                .engine
+                .query_with(
+                    r#"
                         SELECT * FROM capability_record
                         WHERE owner_id = $owner
                           AND collection = $collection
                         ORDER BY updated_at DESC
                         LIMIT $limit;
                         "#,
-                        vec![
-                            ("owner", value(self.owner_id.clone())),
-                            ("collection", value(collection.to_owned())),
-                            ("limit", value(limit)),
-                        ],
-                    )
-                    .await
-                    .map_err(Self::storage)?
-            }
+                    vec![
+                        ("owner", value(self.owner_id.clone())),
+                        ("collection", value(collection.to_owned())),
+                        ("limit", value(limit)),
+                    ],
+                )
+                .await
+                .map_err(Self::storage)?,
         };
         rows.into_iter().map(Self::record).collect()
     }
@@ -381,14 +381,8 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                     } RETURN AFTER;
                     "#,
                     vec![
-                        (
-                            "rid",
-                            value(phoenix_core::EventId::new().to_string()),
-                        ),
-                        (
-                            "event_id",
-                            value(phoenix_core::EventId::new().to_string()),
-                        ),
+                        ("rid", value(phoenix_core::EventId::new().to_string())),
+                        ("event_id", value(phoenix_core::EventId::new().to_string())),
                         ("collection", value(collection.to_owned())),
                         ("record_id", value(record_id.to_owned())),
                         ("owner", value(self.owner_id.clone())),
@@ -412,8 +406,9 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                 Err(error) => last_error = Some(Self::storage(error)),
             }
         }
-        Err(last_error
-            .unwrap_or_else(|| PhoenixError::Storage("capability event could not be written".into())))
+        Err(last_error.unwrap_or_else(|| {
+            PhoenixError::Storage("capability event could not be written".into())
+        }))
     }
 
     async fn events(

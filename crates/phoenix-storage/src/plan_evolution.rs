@@ -146,7 +146,11 @@ pub trait PlanEvolutionRepository: Send + Sync {
     async fn apply_revision(&self, revision_id: &str) -> Result<PlanRevision>;
 
     /// Reject a proposed revision during review.
-    async fn reject_revision(&self, revision_id: &str, reason: Option<&str>) -> Result<PlanRevision>;
+    async fn reject_revision(
+        &self,
+        revision_id: &str,
+        reason: Option<&str>,
+    ) -> Result<PlanRevision>;
 
     /// Fetch a single revision.
     async fn get_revision(&self, revision_id: &str) -> Result<Option<PlanRevision>>;

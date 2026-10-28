@@ -43,8 +43,14 @@ pub trait GoalContractRepository: Send + Sync {
         ))
     }
 
-    async fn goal_assessment_belongs_to(&self, _goal_id: GoalId, _assessment_id: &str) -> Result<bool> {
-        Err(PhoenixError::Storage("goal assessments require the SurrealDB repository".into()))
+    async fn goal_assessment_belongs_to(
+        &self,
+        _goal_id: GoalId,
+        _assessment_id: &str,
+    ) -> Result<bool> {
+        Err(PhoenixError::Storage(
+            "goal assessments require the SurrealDB repository".into(),
+        ))
     }
 
     async fn record_goal_assessment_iteration(

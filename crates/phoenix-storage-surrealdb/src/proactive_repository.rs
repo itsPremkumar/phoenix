@@ -7,9 +7,8 @@ use phoenix_storage::{
     proactive_priority, validate_candidate_input, ProactiveCandidate, ProactiveCandidateDecision,
     ProactiveCandidateEvent, ProactiveCandidateInput, ProactiveCandidateRepository,
     ProactiveCandidateUpsert, ProactiveNotificationPreferences, ProactiveNotificationReceipt,
-    ProactiveOutcome, ProactiveOutcomeInput,
-    ProactivePlanApproval, ProactiveReconciliationReport, ProactiveSignalEvent,
-    ProactiveSignalReceipt,
+    ProactiveOutcome, ProactiveOutcomeInput, ProactivePlanApproval, ProactiveReconciliationReport,
+    ProactiveSignalEvent, ProactiveSignalReceipt,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -356,14 +355,18 @@ impl SurrealProactiveCandidateRepository {
         input: &ProactiveCandidateInput,
     ) -> Result<bool> {
         let Some(evidence) = input.evidence.as_array().and_then(|items| items.first()) else {
-            return if input.source == "phoenix_task_stalled" || input.source == "phoenix_memory_due" {
+            return if input.source == "phoenix_task_stalled" || input.source == "phoenix_memory_due"
+            {
                 Ok(false)
             } else {
                 Ok(true)
             };
         };
         if input.source == "phoenix_memory_due" {
-            let Some(memory_id) = evidence.get("memory_id").and_then(serde_json::Value::as_str) else {
+            let Some(memory_id) = evidence
+                .get("memory_id")
+                .and_then(serde_json::Value::as_str)
+            else {
                 return Ok(false);
             };
             let Some(due_at) = evidence.get("due_at").and_then(serde_json::Value::as_str) else {
@@ -378,7 +381,10 @@ impl SurrealProactiveCandidateRepository {
             ).await.map_err(Self::storage)?;
             return Ok(rows.first().is_some_and(|memory| {
                 memory.state == "pending"
-                    && memory.due_at.as_ref().is_some_and(|current| current.to_string() == due_at)
+                    && memory
+                        .due_at
+                        .as_ref()
+                        .is_some_and(|current| current.to_string() == due_at)
             }));
         }
         if input.source != "phoenix_task_stalled" {
@@ -390,7 +396,10 @@ impl SurrealProactiveCandidateRepository {
         let Some(state) = evidence.get("state").and_then(serde_json::Value::as_str) else {
             return Ok(false);
         };
-        let Some(updated_at) = evidence.get("updated_at").and_then(serde_json::Value::as_str) else {
+        let Some(updated_at) = evidence
+            .get("updated_at")
+            .and_then(serde_json::Value::as_str)
+        else {
             return Ok(false);
         };
         let rows = self.engine.query_with::<TaskFreshnessContext>(
@@ -400,9 +409,9 @@ impl SurrealProactiveCandidateRepository {
                 ("task", value(task_id.to_owned())),
             ],
         ).await.map_err(Self::storage)?;
-        Ok(rows.first().is_some_and(|task| {
-            task.state == state && task.updated_at.to_string() == updated_at
-        }))
+        Ok(rows
+            .first()
+            .is_some_and(|task| task.state == state && task.updated_at.to_string() == updated_at))
     }
 
     fn preference_row(
@@ -746,7 +755,9 @@ impl SurrealProactiveCandidateRepository {
             Ok(delivered)
             })).await;
             match result {
-                Err(error) if attempt < 3 && error.to_string().to_lowercase().contains("conflict") => {
+                Err(error)
+                    if attempt < 3 && error.to_string().to_lowercase().contains("conflict") =>
+                {
                     tokio::time::sleep(std::time::Duration::from_millis(10_u64 << attempt)).await;
                 }
                 result => return result,
@@ -1094,10 +1105,12 @@ impl SurrealProactiveCandidateRepository {
     async fn collect_stalled_task_signals(&self, limit: usize) -> SurrealResult<usize> {
         let now = Datetime::now();
         let fifteen_minutes_ago = (Utc::now() - Duration::minutes(15))
-            .to_rfc3339().parse::<Datetime>()
+            .to_rfc3339()
+            .parse::<Datetime>()
             .map_err(|error| SurrealError::Record(error.to_string()))?;
         let thirty_minutes_ago = (Utc::now() - Duration::minutes(30))
-            .to_rfc3339().parse::<Datetime>()
+            .to_rfc3339()
+            .parse::<Datetime>()
             .map_err(|error| SurrealError::Record(error.to_string()))?;
         self.engine.transaction(move |transaction| Box::pin(async move {
             let mut response = transaction.query("SELECT record_id, owner_id, goal_id, title, state, error, updated_at, lease_expires FROM task WHERE owner_id != '__legacy__' AND state IN ['blocked','waiting_dependency','ready','running','verifying'] AND ((state IN ['blocked','waiting_dependency'] AND updated_at <= $fifteen) OR (state IN ['ready','verifying'] AND updated_at <= $thirty) OR (state = 'running' AND (lease_expires <= $now OR updated_at <= $thirty))) ORDER BY updated_at ASC LIMIT $limit;")
@@ -3250,7 +3263,11 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         }
         for row in signals {
             match row.status.as_str() {
-                "queued" | "leased" => metrics.signals_queued = metrics.signals_queued.saturating_add(row.total.max(0) as u64),
+                "queued" | "leased" => {
+                    metrics.signals_queued = metrics
+                        .signals_queued
+                        .saturating_add(row.total.max(0) as u64)
+                }
                 "dead" => metrics.signals_dead = row.total.max(0) as u64,
                 _ => {}
             }
@@ -3258,7 +3275,11 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         for row in notifications {
             match row.state.as_str() {
                 "delivered" => metrics.notifications_delivered = row.total.max(0) as u64,
-                "suppressed" | "failed" => metrics.notifications_suppressed = metrics.notifications_suppressed.saturating_add(row.total.max(0) as u64),
+                "suppressed" | "failed" => {
+                    metrics.notifications_suppressed = metrics
+                        .notifications_suppressed
+                        .saturating_add(row.total.max(0) as u64)
+                }
                 _ => {}
             }
         }
@@ -3277,7 +3298,8 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 metrics.verified_successes = row.total.max(0) as u64;
             }
         }
-        metrics.candidate_decisions = metrics.candidates_accepted
+        metrics.candidate_decisions = metrics
+            .candidates_accepted
             .saturating_add(metrics.candidates_dismissed)
             .saturating_add(metrics.candidates_completed);
         if metrics.candidate_decisions > 0 {
@@ -3295,8 +3317,12 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
         candidate_id: &str,
         input: &ProactiveOutcomeInput,
     ) -> Result<Option<ProactiveOutcome>> {
-        if !matches!(input.kind.as_str(), "useful" | "not_useful" | "false_positive")
-            || input.rating.is_some_and(|rating| !(-2..=2).contains(&rating))
+        if !matches!(
+            input.kind.as_str(),
+            "useful" | "not_useful" | "false_positive"
+        ) || input
+            .rating
+            .is_some_and(|rating| !(-2..=2).contains(&rating))
             || serde_json::to_vec(&input.detail).map_or(true, |detail| detail.len() > 4_000)
         {
             return Err(PhoenixError::Invalid("invalid proactive outcome".into()));
@@ -3349,25 +3375,39 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
     async fn process_pending_signals(&self, limit: usize) -> Result<usize> {
         self.collect_due_prospective_memory_signals(limit.clamp(1, 200))
             .await
-            .map_err(|error| PhoenixError::Storage(format!("collect due prospective-memory signals: {error}")))?;
+            .map_err(|error| {
+                PhoenixError::Storage(format!("collect due prospective-memory signals: {error}"))
+            })?;
         self.collect_goal_completion_signals(limit.clamp(1, 200))
             .await
-            .map_err(|error| PhoenixError::Storage(format!("collect goal-completion signals: {error}")))?;
+            .map_err(|error| {
+                PhoenixError::Storage(format!("collect goal-completion signals: {error}"))
+            })?;
         self.collect_scheduled_failure_signals(limit.clamp(1, 200))
             .await
-            .map_err(|error| PhoenixError::Storage(format!("collect scheduled-failure signals: {error}")))?;
+            .map_err(|error| {
+                PhoenixError::Storage(format!("collect scheduled-failure signals: {error}"))
+            })?;
         self.collect_run_failure_signals(limit.clamp(1, 200))
             .await
-            .map_err(|error| PhoenixError::Storage(format!("collect run-failure signals: {error}")))?;
+            .map_err(|error| {
+                PhoenixError::Storage(format!("collect run-failure signals: {error}"))
+            })?;
         self.collect_stalled_task_signals(limit.clamp(1, 200))
             .await
-            .map_err(|error| PhoenixError::Storage(format!("collect stalled-task signals: {error}")))?;
+            .map_err(|error| {
+                PhoenixError::Storage(format!("collect stalled-task signals: {error}"))
+            })?;
         self.collect_task_ready_signals(limit.clamp(1, 200))
             .await
-            .map_err(|error| PhoenixError::Storage(format!("collect task-ready signals: {error}")))?;
+            .map_err(|error| {
+                PhoenixError::Storage(format!("collect task-ready signals: {error}"))
+            })?;
         self.collect_task_failure_signals(limit.clamp(1, 200))
             .await
-            .map_err(|error| PhoenixError::Storage(format!("collect task-failure signals: {error}")))?;
+            .map_err(|error| {
+                PhoenixError::Storage(format!("collect task-failure signals: {error}"))
+            })?;
         let now = Datetime::now();
         let lease_until = (Utc::now() + Duration::seconds(60))
             .to_rfc3339()
@@ -3443,9 +3483,13 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 Ok(input) => {
                     let verified_success = claim.origin.as_deref() == Some("internal")
                         && input.source == "phoenix_goal_completion"
-                        && input.evidence.as_array().and_then(|items| items.first())
+                        && input
+                            .evidence
+                            .as_array()
+                            .and_then(|items| items.first())
                             .and_then(|item| item.get("verified_success"))
-                            .and_then(serde_json::Value::as_bool) == Some(true);
+                            .and_then(serde_json::Value::as_bool)
+                            == Some(true);
                     match self.source_signal_is_current(&input.owner_id, &input).await {
                         Err(error) => Err(error),
                         // A task may have moved on between the periodic sweep and
@@ -3453,35 +3497,50 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                         // creating an agenda item for work that is no longer stuck.
                         Ok(false) => Ok(()),
                         Ok(true) => match self.upsert(&input).await {
-                        Ok(upsert) => {
-                            if verified_success {
-                                if let Some(candidate) = upsert.candidate {
-                                    let goal_id = input.evidence.as_array()
-                                        .and_then(|items| items.first())
-                                        .and_then(|item| item.get("goal_id"))
-                                        .and_then(serde_json::Value::as_str)
-                                        .unwrap_or_default();
-                                    let record_id = format!("pout_{}", Self::digest(&[
-                                        &input.owner_id, &candidate.id, &claim.source_event_id, "verified_success",
-                                    ]));
-                                    let detail = serde_json::json!({
+                            Ok(upsert) => {
+                                if verified_success {
+                                    if let Some(candidate) = upsert.candidate {
+                                        let goal_id = input
+                                            .evidence
+                                            .as_array()
+                                            .and_then(|items| items.first())
+                                            .and_then(|item| item.get("goal_id"))
+                                            .and_then(serde_json::Value::as_str)
+                                            .unwrap_or_default();
+                                        let record_id = format!(
+                                            "pout_{}",
+                                            Self::digest(&[
+                                                &input.owner_id,
+                                                &candidate.id,
+                                                &claim.source_event_id,
+                                                "verified_success",
+                                            ])
+                                        );
+                                        let detail = serde_json::json!({
                                         "source": claim.source,
                                         "source_event_id": claim.source_event_id,
                                         "goal_id": goal_id,
                                         "verification_basis": "all goal tasks reached completed state through the persisted task completion gate",
                                     }).to_string();
-                                    verified_goal_outcome = Some(ProactiveOutcomeRecord {
-                                        id: Self::id("proactive_outcome", &record_id), record_id,
-                                        owner_id: input.owner_id.clone(),
-                                        candidate_id: Self::id("proactive_candidate", &candidate.id),
-                                        kind: "verified_success".into(), source: "system".into(),
-                                        rating: Some(2), detail, created_at: Datetime::now(),
-                                    });
+                                        verified_goal_outcome = Some(ProactiveOutcomeRecord {
+                                            id: Self::id("proactive_outcome", &record_id),
+                                            record_id,
+                                            owner_id: input.owner_id.clone(),
+                                            candidate_id: Self::id(
+                                                "proactive_candidate",
+                                                &candidate.id,
+                                            ),
+                                            kind: "verified_success".into(),
+                                            source: "system".into(),
+                                            rating: Some(2),
+                                            detail,
+                                            created_at: Datetime::now(),
+                                        });
+                                    }
                                 }
+                                Ok(())
                             }
-                            Ok(())
-                        }
-                        Err(error) => Err(error),
+                            Err(error) => Err(error),
                         },
                     }
                 }

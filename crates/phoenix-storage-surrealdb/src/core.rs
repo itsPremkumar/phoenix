@@ -1496,7 +1496,9 @@ impl SurrealCoreStore {
             })
             }).await;
             match result {
-                Err(error) if attempt < 3 && error.to_string().to_lowercase().contains("conflict") => {
+                Err(error)
+                    if attempt < 3 && error.to_string().to_lowercase().contains("conflict") =>
+                {
                     tokio::time::sleep(std::time::Duration::from_millis(10_u64 << attempt)).await;
                 }
                 result => return result,
@@ -4539,8 +4541,13 @@ impl SurrealCoreStore {
         call_id: &str,
         status: &str,
     ) -> SurrealResult<()> {
-        if !matches!(status, "completed" | "failed" | "denied" | "aborted" | "indeterminate") {
-            return Err(SurrealError::Record("tool invocation terminal status is invalid".into()));
+        if !matches!(
+            status,
+            "completed" | "failed" | "denied" | "aborted" | "indeterminate"
+        ) {
+            return Err(SurrealError::Record(
+                "tool invocation terminal status is invalid".into(),
+            ));
         }
         let id = Self::id("tool_invocation", &format!("ti_{run_record_id}_{call_id}"));
         self.engine

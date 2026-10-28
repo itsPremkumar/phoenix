@@ -132,9 +132,10 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
             )
             .await
             .map_err(Self::storage)?;
-        let current = current.into_iter().next().ok_or_else(|| {
-            PhoenixError::Invalid(format!("no plan revision {revision_id}"))
-        })?;
+        let current = current
+            .into_iter()
+            .next()
+            .ok_or_else(|| PhoenixError::Invalid(format!("no plan revision {revision_id}")))?;
 
         // Reconstruct the full DAG by replaying applied revisions plus this delta.
         let applied: Vec<PlanRevisionRecord> = self
@@ -152,8 +153,8 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
         let mut nodes: Vec<String> = Vec::new();
         let mut edges: Vec<PlanEdge> = Vec::new();
         let replay = |record: &PlanRevisionRecord,
-                       nodes: &mut Vec<String>,
-                       edges: &mut Vec<PlanEdge>|
+                      nodes: &mut Vec<String>,
+                      edges: &mut Vec<PlanEdge>|
          -> Result<()> {
             let rev = Self::row(record.clone());
             let cs = rev.change_set()?;
@@ -220,7 +221,11 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
             .ok_or_else(|| PhoenixError::Storage("apply returned no record".into()))
     }
 
-    async fn reject_revision(&self, revision_id: &str, _reason: Option<&str>) -> Result<PlanRevision> {
+    async fn reject_revision(
+        &self,
+        revision_id: &str,
+        _reason: Option<&str>,
+    ) -> Result<PlanRevision> {
         let updated: Vec<PlanRevisionRecord> = self
             .engine
             .query_with(
@@ -285,4 +290,3 @@ impl PlanEvolutionRepository for SurrealPlanEvolutionRepository {
         Ok(rows.into_iter().map(Self::row).collect())
     }
 }
-

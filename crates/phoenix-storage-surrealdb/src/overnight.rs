@@ -3,8 +3,8 @@
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::overnight::{
-    budget_breached, validate_budget, BackgroundRun, ProgressReport, RunBudget,
-    RunControlState, OvernightRunRepository,
+    budget_breached, validate_budget, BackgroundRun, OvernightRunRepository, ProgressReport,
+    RunBudget, RunControlState,
 };
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
@@ -145,7 +145,11 @@ impl OvernightRunRepository for SurrealOvernightRunRepository {
         background_run_id: &str,
         state: RunControlState,
     ) -> Result<BackgroundRun> {
-        let started_at = if state == RunControlState::Running { now_ms() } else { 0 };
+        let started_at = if state == RunControlState::Running {
+            now_ms()
+        } else {
+            0
+        };
         let updated: Vec<BackgroundRunRecord> = self
             .engine
             .query_with(
@@ -221,10 +225,7 @@ impl OvernightRunRepository for SurrealOvernightRunRepository {
             .ok_or_else(|| PhoenixError::Storage("report_progress returned no record".into()))
     }
 
-    async fn enforce_budget(
-        &self,
-        background_run_id: &str,
-    ) -> Result<Option<RunControlState>> {
+    async fn enforce_budget(&self, background_run_id: &str) -> Result<Option<RunControlState>> {
         let current: Vec<BackgroundRunRecord> = self
             .engine
             .query_with(
@@ -239,15 +240,20 @@ impl OvernightRunRepository for SurrealOvernightRunRepository {
         let record = current.into_iter().next().ok_or_else(|| {
             PhoenixError::Invalid(format!("no background run {background_run_id}"))
         })?;
-        let budget: RunBudget = serde_json::from_str(&record.budget).map_err(|error| {
-            PhoenixError::Storage(format!("corrupt budget: {error}"))
-        })?;
+        let budget: RunBudget = serde_json::from_str(&record.budget)
+            .map_err(|error| PhoenixError::Storage(format!("corrupt budget: {error}")))?;
         let elapsed = if record.started_at > 0 {
             ((now_ms() - record.started_at) / 1000).max(0)
         } else {
             0
         };
-        if budget_breached(&budget, record.steps, record.tokens, record.cost_micros, elapsed) {
+        if budget_breached(
+            &budget,
+            record.steps,
+            record.tokens,
+            record.cost_micros,
+            elapsed,
+        ) {
             return Ok(Some(RunControlState::BudgetExceeded));
         }
         Ok(None)
@@ -268,11 +274,7 @@ impl OvernightRunRepository for SurrealOvernightRunRepository {
         Ok(rows.into_iter().next().map(Self::row))
     }
 
-    async fn progress(
-        &self,
-        background_run_id: &str,
-        limit: usize,
-    ) -> Result<Vec<ProgressReport>> {
+    async fn progress(&self, background_run_id: &str, limit: usize) -> Result<Vec<ProgressReport>> {
         let limit = limit.clamp(1, 1000) as i64;
         let rows: Vec<ProgressReportRecord> = self
             .engine

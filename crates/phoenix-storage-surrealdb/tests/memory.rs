@@ -637,10 +637,11 @@ async fn phoenix_memory_service_uses_owner_scoped_surreal_native_recall() {
         .expect("list through SurrealDB with a per-type policy")
         .is_empty());
 
-    let capture_disabled = MemoryService::with_repository(repository.clone()).with_type_access_policies(
-        std::collections::BTreeMap::from([("episodic".into(), false)]),
-        std::collections::BTreeMap::new(),
-    );
+    let capture_disabled = MemoryService::with_repository(repository.clone())
+        .with_type_access_policies(
+            std::collections::BTreeMap::from([("episodic".into(), false)]),
+            std::collections::BTreeMap::new(),
+        );
     assert!(capture_disabled
         .write(MemoryWrite::new(
             phoenix_memory::MemoryType::Episodic,

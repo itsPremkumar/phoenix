@@ -379,10 +379,20 @@ impl GoalContractRepository for SurrealGoalContractRepository {
         Ok(records.into_iter().map(Self::assessment_row).collect())
     }
 
-    async fn goal_assessment_belongs_to(&self, goal_id: GoalId, assessment_id: &str) -> Result<bool> {
-        let goal = self.core.get_goal_for_owner(&goal_id.to_string(), &self.owner_id)
-            .await.map_err(Self::storage)?
-            .ok_or_else(|| PhoenixError::NotFound { entity: "goal", id: goal_id.to_string() })?;
+    async fn goal_assessment_belongs_to(
+        &self,
+        goal_id: GoalId,
+        assessment_id: &str,
+    ) -> Result<bool> {
+        let goal = self
+            .core
+            .get_goal_for_owner(&goal_id.to_string(), &self.owner_id)
+            .await
+            .map_err(Self::storage)?
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "goal",
+                id: goal_id.to_string(),
+            })?;
         let records: Vec<GoalAssessmentRecord> = self.core.engine().query_with(
             "SELECT * FROM goal_assessment WHERE record_id = $id AND goal_id = $goal AND owner_id = $owner LIMIT 1;",
             vec![
@@ -414,9 +424,18 @@ impl GoalContractRepository for SurrealGoalContractRepository {
             .execute_with(
                 query,
                 vec![
-                    ("assessment_id", surrealdb::types::Value::from_t(assessment_id)),
-                    ("owner", surrealdb::types::Value::from_t(self.owner_id.clone())),
-                    ("iteration_id", surrealdb::types::Value::from_t(iteration_id.clone())),
+                    (
+                        "assessment_id",
+                        surrealdb::types::Value::from_t(assessment_id),
+                    ),
+                    (
+                        "owner",
+                        surrealdb::types::Value::from_t(self.owner_id.clone()),
+                    ),
+                    (
+                        "iteration_id",
+                        surrealdb::types::Value::from_t(iteration_id.clone()),
+                    ),
                     ("value", surrealdb::types::Value::from_t(value)),
                     ("evidence", surrealdb::types::Value::from_t(evidence_json)),
                 ],

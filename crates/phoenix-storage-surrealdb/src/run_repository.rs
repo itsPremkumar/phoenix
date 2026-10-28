@@ -431,7 +431,11 @@ impl RunRepository for SurrealRunRepository {
                 ("limit", surrealdb::types::Value::from_t(limit.clamp(1, 128) as i64)),
             ],
         ).await.map_err(Self::storage_error)?;
-        children.sort_by(|left, right| left.created_at.cmp(&right.created_at).then_with(|| left.record_id.cmp(&right.record_id)));
+        children.sort_by(|left, right| {
+            left.created_at
+                .cmp(&right.created_at)
+                .then_with(|| left.record_id.cmp(&right.record_id))
+        });
         let mut activities = Vec::with_capacity(children.len());
         for child in children {
             let run = Self::run_row(child);

@@ -56,8 +56,7 @@ pub struct AppState {
     pub(crate) a2a_cards: routes::a2a::CardRegistry,
     pub(crate) council_cases: routes::council::CouncilRegistry,
     /// Durable SurrealDB-backed ledger for every Alpha-parity capability.
-    pub(crate) capability_ledger:
-        Option<std::sync::Arc<dyn phoenix_storage::CapabilityLedger>>,
+    pub(crate) capability_ledger: Option<std::sync::Arc<dyn phoenix_storage::CapabilityLedger>>,
     /// Whether the memory service is backed by an injected repository.
     pub(crate) memory_repository_injected: bool,
     /// Owner-scoped artifact lineage backend from the selected persistence engine.

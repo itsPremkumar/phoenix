@@ -61,6 +61,7 @@
 pub mod agent_message_repository;
 pub mod approval_repository;
 pub mod artifacts;
+pub mod assessment;
 pub mod assistant_repository;
 pub mod audit_repository;
 pub mod automation;
@@ -79,8 +80,8 @@ pub mod cross_session;
 pub mod engine;
 pub mod error;
 pub mod estop_repository;
-pub mod expert_repository;
 pub mod evolution_repository;
+pub mod expert_repository;
 pub mod file_intents;
 pub mod goal_contract_repository;
 pub mod goal_repository;
@@ -94,35 +95,35 @@ pub mod migrate;
 pub mod mod_repository;
 pub mod notification_repository;
 pub mod operations_repository;
+pub mod overnight;
 pub mod peer_repository;
-pub mod project_repository;
+pub mod plan_evolution;
 pub mod proactive_repository;
+pub mod project_repository;
+pub mod provider_diagnostics;
 pub mod repair_repository;
 pub mod routing_repository;
+pub mod run_recovery;
 pub mod run_repository;
 pub mod runtime;
 pub mod scheduled_repository;
 pub mod schema;
+pub mod scope;
 pub mod scorecard_repository;
 pub mod session_search;
+pub mod session_snapshot;
 pub mod skill_repository;
 pub mod swarm_repository;
 pub mod task_repository;
 pub mod tool_ledger;
-pub mod plan_evolution;
-pub mod assessment;
-pub mod scope;
-pub mod worktree;
-pub mod session_snapshot;
-pub mod provider_diagnostics;
-pub mod run_recovery;
-pub mod overnight;
 pub mod usage_repository;
 pub mod workflow_repository;
+pub mod worktree;
 
 pub use agent_message_repository::SurrealAgentMessageRepository;
 pub use approval_repository::SurrealApprovalRepository;
 pub use artifacts::SurrealArtifactRepository;
+pub use assessment::SurrealAssessmentRepository;
 pub use assistant_repository::SurrealAssistantRepository;
 pub use audit_repository::SurrealAuditRepository;
 pub use automation::SurrealAutomationRepository;
@@ -140,16 +141,16 @@ pub use core::{
     ProjectHandoffRecord, ProjectJournalRecord, ProjectLockRecord, ProjectLockRequestRecord,
     ProjectPresenceRecord, ProjectRecord, ProjectTrajectoryRecord, RoutingDecisionRecord,
     RunEventRecord, RunRecord, SurrealCoreStore, SwarmRecord, TaskDependencyEdgeRecord,
-    TaskEventRecord, TaskRecord, TaskRouteRecord, ThreadRecord, ToolEffectReconciliationRecord, ToolInvocationRecord,
-    UsageRecordRow, UsageTotalsRecord,
+    TaskEventRecord, TaskRecord, TaskRouteRecord, ThreadRecord, ToolEffectReconciliationRecord,
+    ToolInvocationRecord, UsageRecordRow, UsageTotalsRecord,
 };
 pub use cron_repository::SurrealCronRepository;
 pub use cross_session::SurrealCrossSessionRepository;
 pub use engine::SurrealEngine;
 pub use error::{SurrealError, SurrealResult};
 pub use estop_repository::SurrealEstopRepository;
-pub use expert_repository::SurrealExpertRepository;
 pub use evolution_repository::SurrealEvolutionRepository;
+pub use expert_repository::SurrealExpertRepository;
 pub use file_intents::SurrealFileIntentRepository;
 pub use goal_contract_repository::SurrealGoalContractRepository;
 pub use goal_repository::SurrealGoalRepository;
@@ -169,30 +170,29 @@ pub use migrate::{migrate_sqlite, MigrationReport};
 pub use mod_repository::SurrealModRepository;
 pub use notification_repository::SurrealNotificationRepository;
 pub use operations_repository::SurrealOperationsRepository;
+pub use overnight::SurrealOvernightRunRepository;
 pub use peer_repository::SurrealPeerRepository;
-pub use project_repository::SurrealProjectRepository;
+pub use plan_evolution::SurrealPlanEvolutionRepository;
 pub use proactive_repository::SurrealProactiveCandidateRepository;
+pub use project_repository::SurrealProjectRepository;
+pub use provider_diagnostics::SurrealProviderDiagnosticsRepository;
 pub use repair_repository::SurrealRepairRepository;
 pub use routing_repository::SurrealRoutingRepository;
+pub use run_recovery::SurrealRunRecoveryRepository;
 pub use run_repository::SurrealRunRepository;
 pub use runtime::SurrealRepositories;
 pub use scheduled_repository::SurrealScheduledJobRepository;
+pub use scope::SurrealScopeRepository;
 pub use scorecard_repository::SurrealScorecardRepository;
 pub use session_search::SurrealSessionSearchRepository;
+pub use session_snapshot::SurrealSessionSnapshotRepository;
 pub use skill_repository::SurrealSkillRepository;
 pub use swarm_repository::SurrealSwarmRepository;
 pub use task_repository::SurrealTaskRepository;
 pub use tool_ledger::SurrealToolLedgerRepository;
-pub use plan_evolution::SurrealPlanEvolutionRepository;
-pub use assessment::SurrealAssessmentRepository;
-pub use scope::SurrealScopeRepository;
-pub use worktree::SurrealWorktreeRepository;
-pub use session_snapshot::SurrealSessionSnapshotRepository;
-pub use provider_diagnostics::SurrealProviderDiagnosticsRepository;
-pub use run_recovery::SurrealRunRecoveryRepository;
-pub use overnight::SurrealOvernightRunRepository;
 pub use usage_repository::SurrealUsageRepository;
 pub use workflow_repository::SurrealWorkflowRepository;
+pub use worktree::SurrealWorktreeRepository;
 
 /// The version of the engine this crate is written against.
 pub const ENGINE_VERSION: &str = "3.3.4";

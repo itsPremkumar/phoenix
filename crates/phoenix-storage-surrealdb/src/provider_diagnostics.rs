@@ -124,7 +124,10 @@ impl ProviderDiagnosticsRepository for SurrealProviderDiagnosticsRepository {
                     ("owner", value(self.owner_id.clone())),
                     ("provider", value(provider.to_owned())),
                     ("model", value(model.to_owned())),
-                    ("failure", optional(failure_class.map(|c| c.as_str().to_string()))),
+                    (
+                        "failure",
+                        optional(failure_class.map(|c| c.as_str().to_string())),
+                    ),
                     ("status", optional(status)),
                     ("latency", value(latency_ms)),
                     ("attempt", value(attempt)),

@@ -180,7 +180,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{notification}");
-    let notification_id = notification["id"].as_str().unwrap();
+    let notification_id = notification["notification_id"].as_str().unwrap();
     assert_eq!(sqlite.list_notifications(None, 10).await.unwrap().len(), 0);
 
     let (status, unread) = request(

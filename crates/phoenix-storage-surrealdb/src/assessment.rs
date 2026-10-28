@@ -3,8 +3,7 @@
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::assessment::{
-    evaluate_stop_rule, validate_assessment, Assessment, AssessmentIteration,
-    AssessmentRepository,
+    evaluate_stop_rule, validate_assessment, Assessment, AssessmentIteration, AssessmentRepository,
 };
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
@@ -188,9 +187,10 @@ impl AssessmentRepository for SurrealAssessmentRepository {
             )
             .await
             .map_err(Self::storage)?;
-        let assessment = existing.into_iter().next().ok_or_else(|| {
-            PhoenixError::Invalid(format!("no assessment for goal {goal_id}"))
-        })?;
+        let assessment = existing
+            .into_iter()
+            .next()
+            .ok_or_else(|| PhoenixError::Invalid(format!("no assessment for goal {goal_id}")))?;
         let step = assessment.iterations + 1;
         let delta = measured - baseline;
         let stopped = evaluate_stop_rule(

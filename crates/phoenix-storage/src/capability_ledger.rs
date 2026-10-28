@@ -202,11 +202,16 @@ pub trait CapabilityLedger: Send + Sync {
         body: Value,
     ) -> Result<RecordWithEvents> {
         self.append_event(collection, record_id, kind, body).await?;
-        let record = self.get(collection, record_id).await?.ok_or(PhoenixError::NotFound {
-            entity: "capability record",
-            id: format!("{collection}/{record_id}"),
-        })?;
-        let events = self.events(collection, record_id, 0, MAX_LIST_LIMIT).await?;
+        let record = self
+            .get(collection, record_id)
+            .await?
+            .ok_or(PhoenixError::NotFound {
+                entity: "capability record",
+                id: format!("{collection}/{record_id}"),
+            })?;
+        let events = self
+            .events(collection, record_id, 0, MAX_LIST_LIMIT)
+            .await?;
         Ok(RecordWithEvents { record, events })
     }
 }

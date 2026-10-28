@@ -9,7 +9,7 @@
 //! storage rule.
 
 use chrono::Utc;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use phoenix_core::{PhoenixError, Result};
@@ -195,7 +195,9 @@ impl Store {
             pool.with_conn(move |connection| {
                 connection
                     .query_row(
-                        &format!("SELECT {AUTOPLOT_COLUMNS} FROM autopilot_goals WHERE goal_id = ?1"),
+                        &format!(
+                            "SELECT {AUTOPLOT_COLUMNS} FROM autopilot_goals WHERE goal_id = ?1"
+                        ),
                         params![goal_id],
                         autopilot_from_row,
                     )
@@ -277,11 +279,7 @@ impl Store {
     }
 
     /// Store the recon brief for a goal.
-    pub async fn autopilot_set_brief(
-        &self,
-        goal_id: &str,
-        brief: Option<&str>,
-    ) -> Result<()> {
+    pub async fn autopilot_set_brief(&self, goal_id: &str, brief: Option<&str>) -> Result<()> {
         let goal_id = goal_id.to_string();
         let brief = bounded_note(brief, "recon brief", MAX_BRIEF_BYTES)?;
         let now = Utc::now().to_rfc3339();
@@ -363,7 +361,10 @@ mod tests {
             .await
             .expect("enroll");
         assert_eq!(row.stage, "enrolled");
-        assert!(store.autopilot_enroll("goal-1", "local", "autonomous").await.is_err());
+        assert!(store
+            .autopilot_enroll("goal-1", "local", "autonomous")
+            .await
+            .is_err());
 
         store
             .autopilot_set_stage("goal-1", "recon", Some("recon started"), None)
@@ -384,7 +385,10 @@ mod tests {
         assert_eq!(active[0].stage, "recon");
         assert_eq!(active[0].attempts, 1);
 
-        store.autopilot_set_stage("goal-1", "done", None, None).await.expect("done");
+        store
+            .autopilot_set_stage("goal-1", "done", None, None)
+            .await
+            .expect("done");
         assert!(store.autopilot_active(10).await.expect("active").is_empty());
         assert!(store.autopilot_get("goal-1").await.expect("get").is_some());
         store.autopilot_unenroll("goal-1").await.expect("unenroll");
@@ -398,7 +402,13 @@ mod tests {
             .autopilot_enroll("goal-2", "local", "supervised")
             .await
             .expect("enroll");
-        assert!(store.autopilot_set_stage("goal-2", "flying", None, None).await.is_err());
-        assert!(store.autopilot_enroll("goal-3", "local", "reckless").await.is_err());
+        assert!(store
+            .autopilot_set_stage("goal-2", "flying", None, None)
+            .await
+            .is_err());
+        assert!(store
+            .autopilot_enroll("goal-3", "local", "reckless")
+            .await
+            .is_err());
     }
 }

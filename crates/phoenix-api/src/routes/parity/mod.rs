@@ -83,11 +83,7 @@ pub(crate) fn not_found(what: impl std::fmt::Display) -> Response {
 
 /// 409 for a state or version conflict.
 pub(crate) fn conflict(message: impl Into<String>) -> Response {
-    (
-        StatusCode::CONFLICT,
-        Json(json!({"error": message.into()})),
-    )
-        .into_response()
+    (StatusCode::CONFLICT, Json(json!({"error": message.into()}))).into_response()
 }
 
 /// 422 for a request that is well-formed but not acceptable in the current state.
@@ -285,13 +281,14 @@ pub(crate) fn limit_from(raw: Option<&str>) -> usize {
 pub(crate) fn required_str(body: &Value, field: &str) -> Result<String, Response> {
     match body.get(field).and_then(Value::as_str) {
         Some(value) if !value.trim().is_empty() => Ok(value.trim().to_owned()),
-        _ => Err(bad(format!("`{field}` is required and must be a non-empty string"))),
+        _ => Err(bad(format!(
+            "`{field}` is required and must be a non-empty string"
+        ))),
     }
 }
 pub mod completion;
 
 use axum::Router;
-
 
 // (AppState is imported once at the top of this file; the aggregate router uses it.)
 

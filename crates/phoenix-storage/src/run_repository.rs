@@ -285,25 +285,32 @@ where
             let children = repository
                 .list_child_run_activity_page(
                     run_id,
-                    cursor.as_ref().map(|(created_at, id)| (created_at.as_str(), id.as_str())),
+                    cursor
+                        .as_ref()
+                        .map(|(created_at, id)| (created_at.as_str(), id.as_str())),
                     CHILD_PAGE_LIMIT,
                 )
                 .await?;
             if children.is_empty() {
                 break;
             }
-            let next = children.last().map(|child| {
-                (child.run.created_at.clone(), child.run.id.clone())
-            });
+            let next = children
+                .last()
+                .map(|child| (child.run.created_at.clone(), child.run.id.clone()));
             if next.as_ref() == cursor.as_ref() {
                 return Err(PhoenixError::Storage(
                     "child run pagination did not advance its cursor".into(),
                 ));
             }
             for child in children.into_iter().rev() {
-                let child_id = child.run.id.parse().map_err(|error: phoenix_core::ids::IdParseError| {
-                    PhoenixError::Storage(format!("child run has an invalid id: {error}"))
-                })?;
+                let child_id =
+                    child
+                        .run
+                        .id
+                        .parse()
+                        .map_err(|error: phoenix_core::ids::IdParseError| {
+                            PhoenixError::Storage(format!("child run has an invalid id: {error}"))
+                        })?;
                 pending.push(child_id);
             }
             cursor = next;

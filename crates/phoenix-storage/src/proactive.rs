@@ -492,7 +492,8 @@ pub struct KindDecisionCounts {
     pub snoozed: u32,
 }
 
-const ITEM_COLUMNS: &str = "id, owner_id, kind, severity, tier, signature, title, body, rationale, \
+const ITEM_COLUMNS: &str =
+    "id, owner_id, kind, severity, tier, signature, title, body, rationale, \
     judged_by, proposals_json, status, created_at, decided_at, decided_by, decision_note, \
     snooze_until, expires_at";
 

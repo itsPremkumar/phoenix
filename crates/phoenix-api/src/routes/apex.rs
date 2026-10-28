@@ -62,9 +62,12 @@ pub fn router() -> Router<AppState> {
         .route("/api/apex/locks/{name}", delete(drop_lock))
         .route("/api/apex/strategy", post(resolve_strategy))
         .route("/api/apex/agents/spawn", post(spawn_agent))
-        .route("/api/apex/sessions", get(list_sessions).post(create_session))
+        .route(
+            "/api/apex/sessions",
+            get(list_sessions).post(create_session),
+        )
         .route("/api/apex/invariants", get(run_apex_invariants))
-        .route("/api/apex/mode", get(get_apex_mode))
+        .route("/api/apex/mode{}", get(get_apex_mode))
         .route("/api/enterprise/hierarchy", get(the_hierarchy))
         .route("/api/enterprise/dag/validate", post(validate_dag))
         .route("/api/enterprise/rfc/verdict", post(rfc_verdict))

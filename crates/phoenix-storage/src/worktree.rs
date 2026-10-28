@@ -187,7 +187,12 @@ pub fn is_valid_change(change: &str) -> bool {
 }
 
 /// Guard used before persisting worktree metadata.
-pub fn validate_worktree(scope_id: &str, base_branch: &str, branch: &str, path: &str) -> Result<()> {
+pub fn validate_worktree(
+    scope_id: &str,
+    base_branch: &str,
+    branch: &str,
+    path: &str,
+) -> Result<()> {
     if scope_id.trim().is_empty()
         || base_branch.trim().is_empty()
         || branch.trim().is_empty()

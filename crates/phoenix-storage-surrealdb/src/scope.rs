@@ -154,9 +154,10 @@ impl ScopeRepository for SurrealScopeRepository {
         path: &str,
         access: &str,
     ) -> std::result::Result<ScopeGrant, ScopeViolation> {
-        let grants = self.list_grants(scope_id).await.map_err(|_| {
-            ScopeViolation::path_denied(path, access)
-        })?;
+        let grants = self
+            .list_grants(scope_id)
+            .await
+            .map_err(|_| ScopeViolation::path_denied(path, access))?;
         for grant in &grants {
             if grant.kind != "path" {
                 continue;
@@ -174,9 +175,10 @@ impl ScopeRepository for SurrealScopeRepository {
         target: &str,
         access: &str,
     ) -> std::result::Result<ScopeGrant, ScopeViolation> {
-        let grants = self.list_grants(scope_id).await.map_err(|_| {
-            ScopeViolation::external_denied(target, access)
-        })?;
+        let grants = self
+            .list_grants(scope_id)
+            .await
+            .map_err(|_| ScopeViolation::external_denied(target, access))?;
         for grant in &grants {
             if grant.kind != "external" {
                 continue;

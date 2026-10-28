@@ -158,11 +158,7 @@ impl SessionSnapshotRepository for SurrealSessionSnapshotRepository {
         Ok(rows.into_iter().next().map(Self::row))
     }
 
-    async fn list_snapshots(
-        &self,
-        session_id: &str,
-        limit: usize,
-    ) -> Result<Vec<SessionSnapshot>> {
+    async fn list_snapshots(&self, session_id: &str, limit: usize) -> Result<Vec<SessionSnapshot>> {
         let limit = limit.clamp(1, 500) as i64;
         let rows: Vec<SessionSnapshotRecord> = self
             .engine

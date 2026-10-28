@@ -28,7 +28,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
-use crate::engine::{SurrealEngine, optional, value};
+use crate::engine::{optional, value, SurrealEngine};
 use crate::error::{SurrealError, SurrealResult};
 use crate::schema::{
     GRAPH_CHUNK_TABLE, GRAPH_CHUNK_VECTOR_TABLE, GRAPH_CLAIM_TABLE, GRAPH_COMMUNITY_TABLE,
@@ -224,13 +224,15 @@ impl SurrealGraphRepository {
     /// Create or update a document record.
     pub async fn upsert_document(&self, row: GraphDocumentRow) -> SurrealResult<()> {
         let id = row.id.clone();
-        let _: Option<GraphDocumentRow> = self
-            .engine
-            .db()
-            .upsert(id)
-            .content(row)
-            .await
-            .map_err(|error| SurrealError::Query(format!("cannot upsert graph document: {error}")))?;
+        let _: Option<GraphDocumentRow> =
+            self.engine
+                .db()
+                .upsert(id)
+                .content(row)
+                .await
+                .map_err(|error| {
+                    SurrealError::Query(format!("cannot upsert graph document: {error}"))
+                })?;
         Ok(())
     }
 
@@ -314,8 +316,11 @@ impl SurrealGraphRepository {
         embedding_model: Option<&str>,
     ) -> SurrealResult<()> {
         let id = row.id.clone();
-        let (chunk_id, owner, workspace) =
-            (row.chunk_id.clone(), row.owner_id.clone(), row.workspace.clone());
+        let (chunk_id, owner, workspace) = (
+            row.chunk_id.clone(),
+            row.owner_id.clone(),
+            row.workspace.clone(),
+        );
         let _: Option<GraphChunkRow> = self
             .engine
             .db()
@@ -390,17 +395,18 @@ impl SurrealGraphRepository {
         embedding_model: Option<&str>,
     ) -> SurrealResult<()> {
         let id = row.id.clone();
-        let (entity_id, owner, workspace) =
-            (row.entity_id.clone(), row.owner_id.clone(), row.workspace.clone());
+        let (entity_id, owner, workspace) = (
+            row.entity_id.clone(),
+            row.owner_id.clone(),
+            row.workspace.clone(),
+        );
         let _: Option<GraphEntityRow> = self
             .engine
             .db()
             .upsert(id)
             .content(row)
             .await
-            .map_err(|error| {
-                SurrealError::Query(format!("cannot upsert graph entity: {error}"))
-            })?;
+            .map_err(|error| SurrealError::Query(format!("cannot upsert graph entity: {error}")))?;
         if let Some(vector) = embedding {
             self.put_vector(
                 GRAPH_ENTITY_VECTOR_TABLE,
@@ -605,9 +611,11 @@ impl SurrealGraphRepository {
     }
 
     /// The active (non-expired) relations of a scope, for whole-graph analysis.
-    pub async fn active_relations(&self, scope: &GraphScope) -> SurrealResult<Vec<GraphRelationRow>> {
-        self.relations_where(scope, "expired_at = NONE", &[])
-            .await
+    pub async fn active_relations(
+        &self,
+        scope: &GraphScope,
+    ) -> SurrealResult<Vec<GraphRelationRow>> {
+        self.relations_where(scope, "expired_at = NONE", &[]).await
     }
 
     /// The relations touching any of the given entities, including their full
@@ -642,8 +650,12 @@ impl SurrealGraphRepository {
         entity_id: &str,
     ) -> SurrealResult<Vec<GraphRelationRow>> {
         let record = RecordId::new(GRAPH_ENTITY_TABLE, entity_id.to_string());
-        self.relations_where(scope, "in = $record OR out = $record", &[("record", value(record))])
-            .await
+        self.relations_where(
+            scope,
+            "in = $record OR out = $record",
+            &[("record", value(record))],
+        )
+        .await
     }
 
     /// Expire a relation. History stays readable; the edge stops matching.
@@ -712,8 +724,12 @@ impl SurrealGraphRepository {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        self.relations_where(scope, "relation_id IN $rids", &[("rids", value(ids.to_vec()))])
-            .await
+        self.relations_where(
+            scope,
+            "relation_id IN $rids",
+            &[("rids", value(ids.to_vec()))],
+        )
+        .await
     }
 
     // -------------------------------------------------------------- claims
@@ -1051,15 +1067,15 @@ impl SurrealGraphRepository {
             updated_at: Datetime::now(),
         };
         let id = row.id.clone();
-        let _: Option<GraphVectorRow> = self
-            .engine
-            .db()
-            .upsert(id)
-            .content(row)
-            .await
-            .map_err(|error| {
-                SurrealError::Query(format!("cannot upsert graph vector row: {error}"))
-            })?;
+        let _: Option<GraphVectorRow> =
+            self.engine
+                .db()
+                .upsert(id)
+                .content(row)
+                .await
+                .map_err(|error| {
+                    SurrealError::Query(format!("cannot upsert graph vector row: {error}"))
+                })?;
         Ok(())
     }
 

@@ -3,8 +3,8 @@
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::run_recovery::{
-    is_valid_resolution, validate_ambiguous, validate_checkpoint, AmbiguousOutcome,
-    RecoveryStatus, RunRecovery, RunRecoveryRepository,
+    is_valid_resolution, validate_ambiguous, validate_checkpoint, AmbiguousOutcome, RecoveryStatus,
+    RunRecovery, RunRecoveryRepository,
 };
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
@@ -88,11 +88,7 @@ impl RunRecoveryRepository for SurrealRunRecoveryRepository {
         Arc::new(Self::new(self.engine.clone(), owner_id.to_owned()))
     }
 
-    async fn begin(
-        &self,
-        run_id: &str,
-        checkpoint_id: Option<&str>,
-    ) -> Result<RunRecovery> {
+    async fn begin(&self, run_id: &str, checkpoint_id: Option<&str>) -> Result<RunRecovery> {
         validate_checkpoint(checkpoint_id)?;
         let id = phoenix_core::EventId::new().to_string();
         let records: Vec<RunRecoveryRecord> = self

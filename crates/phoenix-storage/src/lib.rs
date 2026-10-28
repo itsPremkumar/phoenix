@@ -4,13 +4,6 @@ pub mod approval_repository;
 pub mod artifact_repository;
 pub mod artifacts;
 pub mod assessment;
-pub mod overnight;
-pub mod plan_evolution;
-pub mod provider_diagnostics;
-pub mod run_recovery;
-pub mod scope;
-pub mod session_snapshot;
-pub mod worktree;
 pub mod assistant_repository;
 pub mod assistants;
 pub mod audit;
@@ -46,9 +39,9 @@ pub mod engines;
 pub mod epistemic;
 pub mod estop;
 pub mod estop_repository;
-pub mod expert_repository;
 pub mod evolution;
 pub mod evolution_repository;
+pub mod expert_repository;
 pub mod export;
 pub mod feedback;
 pub mod file_intent_repository;
@@ -71,13 +64,16 @@ pub mod nested;
 pub mod notification_repository;
 pub mod operations;
 pub mod operations_repository;
+pub mod overnight;
 pub mod ownership;
 pub mod peer_repository;
 pub mod peers;
+pub mod plan_evolution;
 pub mod proactive;
 pub mod project_instructions;
 pub mod project_repository;
 pub mod projects;
+pub mod provider_diagnostics;
 pub mod queue;
 pub mod recipes;
 pub mod repair;
@@ -86,11 +82,14 @@ pub mod restore;
 pub mod routing;
 pub mod routing_repository;
 pub mod rsi;
+pub mod run_recovery;
 pub mod run_repository;
 pub mod scheduled;
+pub mod scope;
 pub mod scorecard_repository;
 pub mod search;
 pub mod search_repository;
+pub mod session_snapshot;
 pub mod skill_repository;
 pub mod skills;
 pub mod store;
@@ -105,6 +104,7 @@ pub mod workflow;
 pub mod workflow_repository;
 pub mod workforce;
 pub mod workforce_surface;
+pub mod worktree;
 
 pub use agent_message_repository::AgentMessageRepository;
 pub use approval_repository::ApprovalRepository;
@@ -129,13 +129,12 @@ pub use capability_ledger::{
 
 pub use capability_repository::CapabilityRepository;
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
+pub use company_os::{CompanyDoc, CompanyOsRepository, TickRecord as CompanyTickRecord};
 pub use context_windows::{
     ContextWindowHit, ContextWindowMessageRow, ContextWindowRepository, ContextWindowRow,
     WindowReason,
 };
-pub use contracts::{
-    GoalAssessment, GoalAssessmentIteration, GoalContract, GoalIntegrity,
-};
+pub use contracts::{GoalAssessment, GoalAssessmentIteration, GoalContract, GoalIntegrity};
 pub use conversation_repository::ConversationRepository;
 pub use cron::{CronJobRow, CronJobRunRow, CronJobUpdate, NewCronJob};
 pub use cron_repository::{CronRepository, StoreCronRepository};
@@ -146,10 +145,9 @@ pub use delegation_repository::{
     DelegationRecord, DelegationRepository, DelegationStatus, NoDelegationRepository,
 };
 pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
-pub use company_os::{CompanyDoc, CompanyOsRepository, TickRecord as CompanyTickRecord};
 pub use estop_repository::EstopRepository;
-pub use expert_repository::{ExpertCatalogRow, ExpertRepository};
 pub use evolution_repository::EvolutionRepository;
+pub use expert_repository::{ExpertCatalogRow, ExpertRepository};
 pub use export::{
     build_export, build_export_from_repositories, export_thread, export_thread_from_repositories,
     import_thread, import_thread_from_repository, parse_export, render_html, render_markdown,
@@ -247,9 +245,9 @@ pub use workflow::{
 pub use workflow_repository::WorkflowRepository;
 pub use workforce::{
     AgentMessageRow, BotPatch, BotProfileProposalRow, BotProfileRevisionRow, BotRow,
-    BotUsageTotals, KillSwitchRow, SwarmBudget, SwarmBudgetState, SwarmMemberRow, MAX_SWARM_MEMBERS,
+    BotUsageTotals, KillSwitchRow, SwarmBudget, SwarmBudgetState, SwarmMemberRow,
     SwarmPlanRevisionRow, SwarmRow, SwarmStrategy, SwarmTaskHandoffRow, SwarmTaskRow,
-    WorkforceEventRow,
+    WorkforceEventRow, MAX_SWARM_MEMBERS,
 };
 pub use workforce_surface::{
     BotModelConfigRow, BotRoutineRow, ManagedSubagentRow, SwarmIncidentRow,
