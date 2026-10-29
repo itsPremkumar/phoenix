@@ -193,6 +193,21 @@ pub trait CapabilityLedger: Send + Sync {
         limit: usize,
     ) -> Result<Vec<LedgerRecord>>;
 
+    /// Privileged, paginated scan used only by internal lifecycle recovery workers.
+    /// This bypasses owner scoping and must never be exposed as a caller-facing API.
+    /// Adapters that do not support this operation fail closed by default.
+    async fn list_all_owners_for_recovery(
+        &self,
+        _collection: &str,
+        _state: &str,
+        _offset: usize,
+        _limit: usize,
+    ) -> Result<Vec<LedgerRecord>> {
+        Err(PhoenixError::Unavailable(
+            "cross-owner capability recovery scans are unavailable".into(),
+        ))
+    }
+
     /// List records for one thread without scanning or truncating records from
     /// other threads. Adapters should query this field at storage level when
     /// possible. The fallback preserves compatibility with simpler adapters.

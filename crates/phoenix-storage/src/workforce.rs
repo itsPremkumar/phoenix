@@ -1899,6 +1899,82 @@ impl Store {
         .map_err(|e| PhoenixError::Storage(e.to_string()))?
     }
 
+    /// Wake a sleeping bot without allowing a concurrent lifecycle change to be overwritten.
+    /// The state update and its event are committed in the same SQLite transaction.
+    pub async fn wake_bot(&self, id: &str, actor: &str) -> Result<BotRow> {
+        let id = id.to_string();
+        let actor = actor.to_string();
+        let now = Utc::now().to_rfc3339();
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let tx = connection
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let current = tx
+                    .query_row(
+                        &format!("SELECT {BOT_COLUMNS} FROM bots WHERE id = ?1"),
+                        params![id],
+                        bot_from_row,
+                    )
+                    .optional()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?
+                    .ok_or_else(|| PhoenixError::NotFound {
+                        entity: "bot",
+                        id: id.clone(),
+                    })?;
+                let state = BotState::parse(&current.state).ok_or_else(|| {
+                    PhoenixError::Storage(format!("invalid persisted bot state: {}", current.state))
+                })?;
+                if state == BotState::Active {
+                    tx.commit()
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    return Ok(current);
+                }
+                if state != BotState::Sleeping {
+                    return Err(PhoenixError::Invalid(format!(
+                        "cannot wake bot from state `{}`",
+                        state.as_str()
+                    )));
+                }
+                if current.paused_at.is_some() {
+                    return Err(PhoenixError::Invalid(
+                        "cannot wake a paused bot for task dispatch".into(),
+                    ));
+                }
+                tx.execute(
+                    "UPDATE bots SET state = 'active', updated_at = ?1 WHERE id = ?2 AND state = 'sleeping' AND paused_at IS NULL",
+                    params![now, id],
+                )
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                append_workforce_event_in_conn(
+                    &tx,
+                    "bot",
+                    &id,
+                    "bot.state_changed",
+                    Some(BotState::Sleeping.as_str()),
+                    Some(BotState::Active.as_str()),
+                    Some(&actor),
+                    Some("woken for an accepted task handoff"),
+                    &serde_json::json!({}),
+                    &now,
+                )?;
+                let row = tx
+                    .query_row(
+                        &format!("SELECT {BOT_COLUMNS} FROM bots WHERE id = ?1"),
+                        params![id],
+                        bot_from_row,
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                tx.commit()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(row)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Storage(error.to_string()))?
+    }
+
     /// Pause dispatch for one bot without changing its lifecycle state. Idempotent.
     pub async fn pause_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow> {
         let id = id.to_string();
@@ -4141,6 +4217,47 @@ mod tests {
         let archived_list = store.list_bots(Some("archived"), None, 50).await.unwrap();
         assert_eq!(archived_list.len(), 1);
         assert!(store.get_bot_by_name("coder-one").await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn waking_a_bot_is_scoped_to_sleeping_unpaused_state_and_is_idempotent() {
+        let store = memory_store().await;
+        let bot = create_bot(&store, "wakeable", "general").await;
+        store
+            .transition_bot_state(&bot.id, BotState::Sleeping, "operator", None)
+            .await
+            .unwrap();
+
+        let awake = store.wake_bot(&bot.id, "handoff").await.unwrap();
+        assert_eq!(awake.state, BotState::Active.as_str());
+        assert_eq!(store.wake_bot(&bot.id, "handoff").await.unwrap().state, BotState::Active.as_str());
+        let events = store.bot_events(&bot.id, 10).await.unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| {
+                    event.kind == "bot.state_changed"
+                        && event.from_state.as_deref() == Some(BotState::Sleeping.as_str())
+                        && event.to_state.as_deref() == Some(BotState::Active.as_str())
+                })
+                .count(),
+            1
+        );
+
+        let paused = create_bot(&store, "paused-sleeper", "general").await;
+        store
+            .transition_bot_state(&paused.id, BotState::Sleeping, "operator", None)
+            .await
+            .unwrap();
+        store
+            .pause_bot(&paused.id, "maintenance", "operator")
+            .await
+            .unwrap();
+        assert!(store.wake_bot(&paused.id, "handoff").await.is_err());
+        assert_eq!(
+            store.get_bot(&paused.id).await.unwrap().unwrap().state,
+            BotState::Sleeping.as_str()
+        );
     }
 
     #[tokio::test]

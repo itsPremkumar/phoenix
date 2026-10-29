@@ -109,14 +109,48 @@ Examples of confirmed contract gaps or non-equivalent APIs:
   its agent tool runtime, while Phoenix currently adds an HTTP creation route that
   starts ordinary child runs. The capability ledger persists record updates and
   journal events transactionally with optimistic version checks, so those storage
-  guarantees are present. Remaining gaps include the hard-coded per-batch concurrency
-  policy, Alpha's native named-subagent executor and tool-origin idempotency, automatic
-  retry/lease recovery, and a continuously supervised scheduler: Phoenix currently
+  guarantees are present. Batch concurrency now inherits the validated
+  `delegation.max_concurrent_children` ceiling, accepts a lower per-batch limit,
+  and persists that choice; cancelling runs continue to occupy a slot until terminal.
+  The API also accepts an optional owner/thread-scoped idempotency key, rejects key reuse with a
+  different request fingerprint, and returns the original batch after a duplicate or insert race.
+  Batch submissions now also preserve optional stable item keys and acceptance criteria,
+  accept Alpha's `max_running_items` alias, and admit unfinished work through a configurable
+  `max_live_items` scheduling window. Alpha-style items may omit `label`; Phoenix uses their
+  stable key as the display label. Existing clients remain compatible because these fields
+  are optional; omitted item keys
+  resolve to Phoenix-generated stable item IDs. Acceptance criteria are validation-checked
+  and stored separately from execution status, with an aggregate 256 KiB batch bound.
+  Batch list/detail responses retain Alpha-compatible `total_items` and per-status counts
+  while omitting every item prompt/result; the paginated item route omits result bodies
+  by default and accepts `include_result=true`.
+  Completed output is stored up to `delegation.batch_max_result_chars` (default 100,000
+  characters), with a `result_preview` bounded by `delegation.batch_result_preview_chars`
+  (default 2,000) and explicit `result_truncated` metadata. The bounded result is also
+  available in the JSONL export.
+  Phoenix currently returns `unverified`
+  after a successful run because it has no batch evidence evaluator; it never reports
+  acceptance success without evaluation.
+  `PhoenixToolContext` now exposes authenticated owner/thread/run/call identity to context-aware
+  plugins, but there is not yet a first-party `batch_task` plugin that submits through this API.
+  A supplied `subagent_type` now resolves against the caller's owner-scoped SurrealDB bot
+  roster, rejects missing or unavailable profiles, wakes sleeping profiles through the
+  lifecycle repository, and specializes each child run with the profile's identity, model,
+  prompt focus, toolset restrictions, preset step ceiling, and restrictive budget. Host
+  tools and permissions remain authoritative. The selected profile name is persisted on
+  the batch for subsequent worker dispatch. Alpha's richer hierarchical executor and
+  first-party tool-origin submission are still not ported.
+  Phoenix currently
   starts one process-local worker when a batch is created or observed. Transient
   HTTP/storage failures retry with capped backoff while that process remains alive;
   permanent missing/authorization errors terminate the worker. There is no startup
   scan to rediscover active batches until an owner lists or reads them. Operator retry
-  resets the attempt counter while retaining Phoenix's prior-attempt audit details.
+  resets the attempt counter while retaining prior result, acceptance, timing, and
+  execution identifiers in the item attempt history. Cancelling a pending item now
+  marks its acceptance state `not_evaluated` instead of leaving a stale `pending` verdict.
+  Remaining batch gaps include Alpha's native named-subagent executor, first-party tool
+  integration, file/test evidence evaluation, automatic retry/lease recovery, and a
+  continuously supervised startup-recovering scheduler.
   List and item routes reject limits outside Alpha's 1–100 and 1–500 ranges, and JSONL
   exports use a batch-specific filename after validating header-safe ID characters.
   Thread lists query an owner-scoped SurrealDB `thread_id` projection before applying

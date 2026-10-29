@@ -89,6 +89,31 @@ pub trait PhoenixTool: Send + Sync {
     fn plugin_id(&self) -> &str;
     fn spec(&self) -> phoenix_core::ToolSpec;
     async fn execute(&self, arguments: &Value) -> phoenix_core::ToolOutput;
+
+    /// Execute with authenticated invocation metadata supplied by Phoenix's tool runtime.
+    /// Existing plugins remain source-compatible; context-aware plugins can override this
+    /// method to bind durable work to its trusted owner, thread, run, and provider call.
+    async fn execute_with_context(
+        &self,
+        arguments: &Value,
+        _context: &PhoenixToolContext,
+    ) -> phoenix_core::ToolOutput {
+        self.execute(arguments).await
+    }
+}
+
+/// Trusted runtime context for a plugin tool call. These values come from the agent runtime,
+/// not from model-controlled JSON arguments.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PhoenixToolContext {
+    /// Authenticated owner chosen by the API/runtime.
+    pub owner_id: Option<String>,
+    /// Parent conversation, when the call belongs to a thread.
+    pub thread_id: Option<phoenix_core::ThreadId>,
+    /// Parent run, when the call belongs to an agent execution.
+    pub run_id: Option<phoenix_core::RunId>,
+    /// Provider call identifier used for correlation and idempotency.
+    pub call_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

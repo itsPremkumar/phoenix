@@ -208,14 +208,29 @@ async fn bot_handoff(
         Ok(None) => return not_found(format!("recipient bot `{to}`")),
         Err(error) => return crate::phoenix_error(error),
     };
+    let recipient_state = phoenix_core::workforce::BotState::parse(&recipient.state);
     if !matches!(
-        phoenix_core::workforce::BotState::parse(&recipient.state),
+        recipient_state,
         Some(phoenix_core::workforce::BotState::Active | phoenix_core::workforce::BotState::Sleeping)
     ) {
         return crate::api_error(
             axum::http::StatusCode::UNPROCESSABLE_ENTITY,
             format!("recipient bot `{}` is not dispatchable", recipient.name),
         );
+    }
+    if recipient.paused_at.is_some() {
+        return crate::api_error(
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            format!("recipient bot `{}` is paused and cannot accept a handoff", recipient.name),
+        );
+    }
+    if recipient_state == Some(phoenix_core::workforce::BotState::Sleeping) {
+        if let Err(error) = bots
+            .wake_bot(&recipient.id, &principal.id.to_string())
+            .await
+        {
+            return crate::phoenix_error(error);
+        }
     }
     let id = new_id("handoff");
     let task_id = field("task_id", "task")

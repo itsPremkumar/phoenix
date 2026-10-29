@@ -2165,6 +2165,21 @@ impl Config {
                 message: "must be between 1 and 128".into(),
             });
         }
+        if !(1_000..=1_000_000).contains(&self.delegation.batch_max_result_chars) {
+            errs.push(ValidationError {
+                path: "delegation.batch_max_result_chars".into(),
+                message: "must be between 1000 and 1000000 characters".into(),
+            });
+        }
+        if !(64..=100_000).contains(&self.delegation.batch_result_preview_chars)
+            || self.delegation.batch_result_preview_chars
+                > self.delegation.batch_max_result_chars
+        {
+            errs.push(ValidationError {
+                path: "delegation.batch_result_preview_chars".into(),
+                message: "must be between 64 and 100000 characters and no greater than batch_max_result_chars".into(),
+            });
+        }
         if self.delegation.max_spawn_depth > 4 {
             errs.push(ValidationError {
                 path: "delegation.max_spawn_depth".into(),
@@ -6106,6 +6121,12 @@ pub struct DelegationConfig {
     /// How many delegated children may run at once (Hermes default 10).
     #[serde(default = "default_delegation_max_children")]
     pub max_concurrent_children: usize,
+    /// Maximum characters retained for one durable batch item result.
+    #[serde(default = "default_batch_max_result_chars")]
+    pub batch_max_result_chars: usize,
+    /// Characters returned in batch-item list responses as the result preview.
+    #[serde(default = "default_batch_result_preview_chars")]
+    pub batch_result_preview_chars: usize,
     /// How deep a delegation chain a child may start (Hermes default 1).
     #[serde(default = "default_delegation_max_spawn_depth")]
     pub max_spawn_depth: u8,
@@ -6131,6 +6152,8 @@ impl Default for DelegationConfig {
             max_summary_chars: default_delegation_max_summary_chars(),
             child_timeout_seconds: 0,
             max_concurrent_children: default_delegation_max_children(),
+            batch_max_result_chars: default_batch_max_result_chars(),
+            batch_result_preview_chars: default_batch_result_preview_chars(),
             max_spawn_depth: default_delegation_max_spawn_depth(),
             oneshot_max_children: default_delegation_oneshot_children(),
         }
@@ -6177,6 +6200,14 @@ fn default_delegation_max_summary_chars() -> usize {
 }
 fn default_delegation_max_children() -> usize {
     10
+}
+
+fn default_batch_max_result_chars() -> usize {
+    100_000
+}
+
+fn default_batch_result_preview_chars() -> usize {
+    2_000
 }
 fn default_delegation_max_spawn_depth() -> u8 {
     1
@@ -6502,6 +6533,24 @@ pub struct ValidationError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_result_storage_limits_have_safe_defaults_and_validation() {
+        let mut config = Config::default();
+        assert_eq!(config.delegation.batch_max_result_chars, 100_000);
+        assert_eq!(config.delegation.batch_result_preview_chars, 2_000);
+        assert!(config.validate().is_empty());
+
+        config.delegation.batch_max_result_chars = 500;
+        config.delegation.batch_result_preview_chars = 2_000;
+        let errors = config.validate();
+        assert!(errors
+            .iter()
+            .any(|error| error.path == "delegation.batch_max_result_chars"));
+        assert!(errors
+            .iter()
+            .any(|error| error.path == "delegation.batch_result_preview_chars"));
+    }
 
     #[test]
     fn per_type_memory_retention_rejects_unknown_names_and_excessive_lifetimes() {

@@ -1,7 +1,7 @@
 # Phoenix plugin system: research and implementation plan
 
-**Research date:** 2026-10-18  
-**References:** Alpha's local `backend/packages/harness/alpha/extensions/` and `backend/packages/extension-api/`; DeepSeek Harness's public architecture; Extism and Wasmtime documentation. Phoenix remains local-only and SQLite-only.
+**Research started:** 2026-10-18
+**References:** Alpha's local `backend/packages/harness/alpha/extensions/` and `backend/packages/extension-api/`; DeepSeek Harness's public architecture; Extism and Wasmtime documentation. Phoenix's Rust API remains the host boundary; SurrealDB is the primary durable database and SQLite is retained for compatibility/import paths.
 
 ## Source findings
 
@@ -19,18 +19,18 @@ In-process native plugins have the host process's authority. Phoenix therefore t
 
 ## Phoenix design decisions
 
-- Keep the core runtime and the only database in Rust and SQLite respectively. Plugins do not add a database server.
+- Keep the core runtime and durable data path in Rust and SurrealDB. Plugins reuse host repositories instead of adding parallel databases.
 - Use explicit plugin IDs, versions, host API versions, dependencies, capabilities, permission requests, operator grants and private settings.
 - Validate the full plugin graph and grants before invoking plugin code; mount in deterministic dependency/order sequence.
 - Attribute service registrations to their source plugin. Activation failure rolls back registrations and unmounts previously activated plugins in reverse order.
 - Give consumers typed services by name and explicit per-plugin service access grants. Duplicate registrations, dependency cycles and API-version mismatch fail closed.
 - Keep side effects behind existing Phoenix policy-owned interfaces. A plugin's declared capability is descriptive; it never grants filesystem, network, shell, secret, or database authority by itself.
-- Keep durable run and task facts in SQLite. In-memory plugin services, hooks and stream events are process-local and must be reconstructable or reported unavailable after restart.
+- Keep durable run and task facts in the selected primary repository, SurrealDB in the production server path. In-memory plugin services, hooks and stream events are process-local and must be reconstructable or reported unavailable after restart.
 - Prefer the existing stable Rust extension traits for provider and tool contributions. Do not use `libloading`/native dylibs as a general-purpose plugin boundary.
 
 ## Implemented in this slice
 
-`crates/phoenix-plugins/` now provides a reusable in-process plugin contract, manifest/API version validation, dependency ordering, permission grant validation, typed named services, explicit per-plugin service visibility, lifecycle status, and rollback/shutdown. The CLI loads its statically linked filesystem plugin through this host using TOML activation settings, and exposes the startup status snapshot at `GET /api/plugins`. The filesystem plugin contributes `PhoenixTool` implementations through `tools.register`; `phoenix-tools` applies the same policy, timeout and total text/structured-output bounds used by built-ins, and attributes each tool to its plugin. Unknown configured plugin IDs fail startup. Tests cover dependency order, reverse teardown, service cleanup, rejected grants, activation failure, dependency cycles, configuration parsing/rejection, filesystem plugin mounting and the status endpoint.
+`crates/phoenix-plugins/` provides a reusable in-process plugin contract, manifest/API version validation, dependency ordering, permission grant validation, typed named services, explicit per-plugin service visibility, lifecycle status, and rollback/shutdown. The CLI loads its statically linked filesystem plugin through this host using TOML activation settings, and exposes the startup status snapshot at `GET /api/plugins`. The filesystem plugin contributes `PhoenixTool` implementations through `tools.register`; `phoenix-tools` applies the same policy, timeout and total text/structured-output bounds used by built-ins, and attributes each tool to its plugin. Context-aware tools can receive trusted owner, thread, run and call identity through `PhoenixToolContext`, separately from model arguments; existing tools keep the legacy `execute` contract through the default adapter. Unknown configured plugin IDs fail startup. Source tests cover dependency order, reverse teardown, service cleanup, rejected grants, activation failure, dependency cycles, configuration parsing/rejection, filesystem plugin mounting, the status endpoint and contextual tool dispatch; the latest contextual tests have not been compiled or run.
 
 The host is an extension foundation. Phoenix's existing provider, tool, storage and API implementations have not all been converted to independently selectable plugins yet. There is no external plugin directory loader, signature/allowlist manager, hot reload, UI manager, WASM runtime, cross-process plugin protocol, or plugin data migration lifecycle yet; none is claimed complete.
 

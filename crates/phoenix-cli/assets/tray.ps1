@@ -71,7 +71,7 @@ function New-PhoenixIcon {
 
 function Test-PhoenixHealth {
     try {
-        $response = Invoke-WebRequest -Uri ("http://127.0.0.1:{0}/api/health" -f $Port) -UseBasicParsing -TimeoutSec 5
+        $response = Invoke-WebRequest -Uri ("http://127.0.0.1:{0}/api/health" -f $Port) -UseBasicParsing -TimeoutSec 8
         if ($response.StatusCode -eq 200) {
             $payload = $response.Content | ConvertFrom-Json
             return [pscustomobject]@{ Up = $true; Detail = ("running ({0})" -f $payload.version) }
@@ -201,7 +201,7 @@ if (-not $script:healthy) {
 }
 
 $timer = New-Object System.Windows.Forms.Timer
-$timer.Interval = 5000
+$timer.Interval = 10000
 $timer.add_Tick($refresh)
 $timer.Start()
 

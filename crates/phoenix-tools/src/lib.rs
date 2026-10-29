@@ -49,7 +49,9 @@ use std::{
 
 use phoenix_apply_patch::{AppliedChange, AppliedPatch, PatchFs};
 use phoenix_core::{ProcessSandboxMode, RiskLevel, ToolDecision, ToolOutput, ToolSpec};
-use phoenix_plugins::{PhoenixPlugin, PhoenixTool, PluginContext, PluginManifest};
+use phoenix_plugins::{
+    PhoenixPlugin, PhoenixTool, PhoenixToolContext, PluginContext, PluginManifest,
+};
 use phoenix_security::{CopyLimits, PathJail, PermissionPolicy, PolicyAction, Rule};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -2671,7 +2673,15 @@ impl ToolRegistry {
         let raced = {
             let body = async {
                 if let Some(plugin) = plugin {
-                    plugin.execute(&arguments).await
+                    let plugin_context = PhoenixToolContext {
+                        owner_id: context.owner_id.clone(),
+                        thread_id: context.thread_id,
+                        run_id: context.run_id,
+                        call_id: context.call_id.clone(),
+                    };
+                    plugin
+                        .execute_with_context(&arguments, &plugin_context)
+                        .await
                 } else {
                     self.execute_inner(
                         &tool,
@@ -7500,6 +7510,41 @@ mod tests {
         }
     }
 
+    struct ContextAwarePlugin;
+
+    #[async_trait]
+    impl PhoenixTool for ContextAwarePlugin {
+        fn plugin_id(&self) -> &str {
+            "test.context-aware"
+        }
+
+        fn spec(&self) -> ToolSpec {
+            ToolSpec::new(
+                "context_aware_tool",
+                "Reports trusted invocation context for integration tests.",
+                json!({"type":"object","properties":{},"additionalProperties":false}),
+                RiskLevel::ReadOnly,
+            )
+        }
+
+        async fn execute(&self, _arguments: &Value) -> ToolOutput {
+            ToolOutput::error("the registry did not provide trusted plugin context")
+        }
+
+        async fn execute_with_context(
+            &self,
+            _arguments: &Value,
+            context: &PhoenixToolContext,
+        ) -> ToolOutput {
+            ToolOutput::ok("context received").with_structured(json!({
+                "owner_id": context.owner_id,
+                "thread_id": context.thread_id,
+                "run_id": context.run_id,
+                "call_id": context.call_id,
+            }))
+        }
+    }
+
     struct PrivilegedPlugin {
         calls: Arc<std::sync::atomic::AtomicUsize>,
     }
@@ -7613,6 +7658,31 @@ mod tests {
         assert!(!output.is_error);
         assert_eq!(output.content, "typed");
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn plugin_tools_receive_authenticated_owner_and_run_context_separately_from_arguments() {
+        let mut registry = ToolRegistry::plugin_host(&ToolPolicyConfig::default()).unwrap();
+        registry
+            .register_plugin_tool(Arc::new(ContextAwarePlugin))
+            .unwrap();
+        let thread_id = phoenix_core::ThreadId::new();
+        let run_id = phoenix_core::RunId::new();
+        let outcome = registry
+            .invoke(
+                ToolInvocation::new("provider-call-7", "context_aware_tool", json!({}))
+                    .with_context(Some(thread_id), Some(run_id))
+                    .with_owner_id(Some("owner-17".into())),
+            )
+            .await;
+        let ToolCallResult::Output { output, .. } = outcome.result else {
+            panic!("expected plugin output");
+        };
+        let context = output.structured.expect("structured plugin context");
+        assert_eq!(context["owner_id"], "owner-17");
+        assert_eq!(context["thread_id"], thread_id.to_string());
+        assert_eq!(context["run_id"], run_id.to_string());
+        assert_eq!(context["call_id"], "provider-call-7");
     }
 
     #[tokio::test]

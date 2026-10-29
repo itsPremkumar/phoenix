@@ -42,6 +42,8 @@ pub trait BotRepository: Send + Sync {
     async fn patch_bot(&self, id: &str, patch: BotPatch, actor: &str) -> Result<BotRow>;
     async fn pause_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow>;
     async fn resume_bot(&self, id: &str, actor: &str) -> Result<BotRow>;
+    /// Wake a sleeping bot and record the lifecycle transition atomically.
+    async fn wake_bot(&self, id: &str, actor: &str) -> Result<BotRow>;
     async fn archive_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow>;
     async fn list_bot_profile_revisions(
         &self,
@@ -131,6 +133,10 @@ impl BotRepository for Store {
 
     async fn resume_bot(&self, id: &str, actor: &str) -> Result<BotRow> {
         Store::resume_bot(self, id, actor).await
+    }
+
+    async fn wake_bot(&self, id: &str, actor: &str) -> Result<BotRow> {
+        Store::wake_bot(self, id, actor).await
     }
 
     async fn archive_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow> {
@@ -321,6 +327,11 @@ impl BotRepository for ScopedSqliteBotRepository {
     async fn resume_bot(&self, id: &str, actor: &str) -> Result<BotRow> {
         self.ensure_owned(id).await?;
         self.store.resume_bot(id, actor).await
+    }
+
+    async fn wake_bot(&self, id: &str, actor: &str) -> Result<BotRow> {
+        self.ensure_owned(id).await?;
+        self.store.wake_bot(id, actor).await
     }
 
     async fn archive_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow> {

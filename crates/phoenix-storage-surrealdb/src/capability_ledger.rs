@@ -465,6 +465,43 @@ impl CapabilityLedger for SurrealCapabilityLedger {
         rows.into_iter().map(Self::record).collect()
     }
 
+    async fn list_all_owners_for_recovery(
+        &self,
+        collection: &str,
+        state: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<LedgerRecord>> {
+        validate_collection(collection)?;
+        if state.is_empty() || state.len() > 64 {
+            return Err(PhoenixError::Invalid(
+                "recovery state must be between 1 and 64 bytes".into(),
+            ));
+        }
+        let offset = i64::try_from(offset).unwrap_or(i64::MAX);
+        let limit = clamp_limit(Some(limit)) as i64;
+        let rows: Vec<CapabilityRecordRow> = self
+            .engine
+            .query_with(
+                r#"
+                    SELECT * FROM capability_doc
+                    WHERE collection = $collection
+                      AND state = $state
+                    ORDER BY updated_at ASC, id ASC
+                    LIMIT $limit START $offset;
+                    "#,
+                vec![
+                    ("collection", value(collection.to_owned())),
+                    ("state", value(state.to_owned())),
+                    ("limit", value(limit)),
+                    ("offset", value(offset)),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        rows.into_iter().map(Self::record).collect()
+    }
+
     async fn list_by_thread_id(
         &self,
         collection: &str,

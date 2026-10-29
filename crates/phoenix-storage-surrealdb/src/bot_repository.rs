@@ -662,6 +662,51 @@ impl BotRepository for SurrealBotRepository {
             })
     }
 
+    async fn wake_bot(&self, id: &str, actor: &str) -> Result<BotRow> {
+        Self::validate_text(Some(actor), "actor", 128)?;
+        if actor.trim().is_empty() {
+            return Err(PhoenixError::Invalid("actor must be non-empty".into()));
+        }
+        let current = self
+            .get_record(id)
+            .await?
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "bot",
+                id: id.to_string(),
+            })?;
+        if current.state == "active" {
+            return Ok(Self::row(current));
+        }
+        if current.state != "sleeping" {
+            return Err(PhoenixError::Invalid(format!(
+                "cannot wake bot from state `{}`",
+                current.state
+            )));
+        }
+        if current.paused_at.is_some() {
+            return Err(PhoenixError::Invalid(
+                "cannot wake a paused bot for task dispatch".into(),
+            ));
+        }
+        self.core.engine().execute_with(
+            "BEGIN TRANSACTION; LET $updated = UPDATE $id SET state = 'active', updated_at = time::now(), event_seq = (event_seq ?? 0) + 1 WHERE owner_id = $owner AND state = 'sleeping' AND paused_at = NONE RETURN AFTER; IF array::len($updated) > 0 { CREATE type::record('workforce_event', $event_id) CONTENT { record_id: $event_id, owner_id: $owner, entity_kind: 'bot', entity_id: $bot_id, seq: $updated[0].event_seq, kind: 'bot.state_changed', from_state: 'sleeping', to_state: 'active', actor: $actor, message: 'woken for an accepted task handoff', payload: '{}', created_at: time::now() }; }; COMMIT TRANSACTION;",
+            vec![("id", value(Self::id(id))), ("owner", value(self.owner_id.clone())), ("event_id", value(uuid::Uuid::new_v4().to_string())), ("bot_id", value(id.to_string())), ("actor", value(actor.to_string()))]
+        ).await.map_err(Self::storage_error)?;
+        let updated = self
+            .get_record(id)
+            .await?
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "bot",
+                id: id.to_string(),
+            })?;
+        if updated.state != "active" {
+            return Err(PhoenixError::Invalid(format!(
+                "bot `{id}` changed state while it was being woken"
+            )));
+        }
+        Ok(Self::row(updated))
+    }
+
     async fn archive_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow> {
         Self::validate_text(Some(reason), "reason", 8 * 1024)?;
         Self::validate_text(Some(actor), "actor", 128)?;
@@ -878,6 +923,29 @@ mod tests {
         assert!(other.get_bot(&bot.id).await.unwrap().is_none());
         assert!(other.get_bot_by_name("coder-one").await.unwrap().is_none());
         assert!(other.list_bots(None, None, 50).await.unwrap().is_empty());
+
+        owner
+            .core
+            .engine()
+            .execute_with(
+                "UPDATE $id SET state = 'sleeping' WHERE owner_id = $owner;",
+                vec![
+                    ("id", value(SurrealBotRepository::id(&bot.id))),
+                    ("owner", value("bot-owner-a".to_string())),
+                ],
+            )
+            .await
+            .unwrap();
+        assert!(other.wake_bot(&bot.id, "operator").await.is_err());
+        let awake = owner.wake_bot(&bot.id, "operator").await.unwrap();
+        assert_eq!(awake.state, "active");
+        assert_eq!(owner.wake_bot(&bot.id, "operator").await.unwrap().state, "active");
+        let wake_events = owner.bot_events(&bot.id, 20).await.unwrap();
+        assert!(wake_events.iter().any(|event| {
+            event.kind == "bot.state_changed"
+                && event.from_state.as_deref() == Some("sleeping")
+                && event.to_state.as_deref() == Some("active")
+        }));
 
         let patched = owner
             .patch_bot(

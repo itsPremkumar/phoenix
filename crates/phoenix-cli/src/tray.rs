@@ -251,12 +251,12 @@ fn health_summary(port: u16) -> String {
 
     let Ok(mut stream) = std::net::TcpStream::connect_timeout(
         &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
-        std::time::Duration::from_millis(5000),
+        std::time::Duration::from_millis(10_000),
     ) else {
         return "not reachable".to_string();
     };
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(5000)));
-    let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(5000)));
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(10_000)));
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(10_000)));
     let request = format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     if stream.write_all(request.as_bytes()).is_err() {
         return "not reachable".to_string();

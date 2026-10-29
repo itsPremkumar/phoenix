@@ -1182,6 +1182,45 @@ impl AgentRunner {
         runner
     }
 
+    /// Build a runner for a persisted bot profile while retaining host-level tools,
+    /// permissions, approval policy, and the most restrictive applicable budget.
+    /// This is used by durable batch execution as well as interactive delegation so
+    /// a named profile cannot silently fall back to the default agent.
+    pub fn specialize_for_bot(&self, bot: &BotRow) -> Result<Self> {
+        if !BotState::parse(&bot.state).is_some_and(|state| state.is_dispatchable())
+            || bot.paused_reason.is_some()
+            || bot.archived_at.is_some()
+        {
+            return Err(PhoenixError::PermissionDenied(
+                "bot profile is not active for execution".into(),
+            ));
+        }
+        let agent_id = bot
+            .id
+            .parse::<AgentId>()
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        let budget = configured_delegation_budget(bot.budget.as_deref())?;
+        let mut runner = self.specialize(
+            Some(TaskIdentity {
+                agent_id,
+                name: bot.name.clone(),
+                display_name: bot.display_name.clone(),
+                soul: self.bot_profile_soul(bot)?,
+                toolsets: bot_toolsets(bot),
+            }),
+            bot.model.clone(),
+            Some(budget),
+        );
+        if let Some(preset) = runner.bot_subagent_preset(bot)? {
+            runner.config.agent.max_steps = runner
+                .config
+                .agent
+                .max_steps
+                .min(preset.max_steps.clamp(1, 100));
+        }
+        Ok(runner)
+    }
+
     /// The bot identity this runner is currently specialized to, if any.
     pub fn identity(&self) -> Option<&TaskIdentity> {
         self.identity.as_ref()
@@ -9950,6 +9989,18 @@ mod tests {
         let soul = agent.bot_profile_soul(&bot).unwrap().unwrap();
         assert!(soul.contains("research specialist"), "{soul}");
         assert!(soul.contains("Every claim is followed by the source"), "{soul}");
+        let specialized = agent.specialize_for_bot(&bot).unwrap();
+        let identity = specialized.identity().expect("the selected bot identity is attached");
+        assert_eq!(identity.agent_id.to_string(), bot.id);
+        assert_eq!(identity.name, bot.name);
+        assert!(identity
+            .soul
+            .as_deref()
+            .is_some_and(|prompt| prompt.contains("research specialist")));
+
+        let mut suspended = bot.clone();
+        suspended.state = "suspended".into();
+        assert!(agent.specialize_for_bot(&suspended).is_err());
 
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
