@@ -650,3 +650,178 @@ async fn outbound_pair_completes_alpha_handshake_between_surreal_installations()
     assert_eq!(inbound.len(), 2);
     server.abort();
 }
+
+#[tokio::test]
+async fn connection_invites_match_frontend_contract_and_persist_monotonic_epochs() {
+    let directory = tempdir().unwrap();
+    let mut config = Config::default();
+    config.database.engine = phoenix_config::DatabaseEngine::Surreal;
+    config.peer_network.enabled = true;
+    config.server.public_url = Some("http://127.0.0.1:8188".into());
+    let models = ModelRouter::new(
+        Vec::new(),
+        ModelRegistry::build(&config.models, &config.providers),
+        None,
+        None,
+    );
+    let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+    let repositories = SurrealRepositories::open_in_memory("bootstrap")
+        .await
+        .unwrap();
+    let peer_repository = Arc::new(SurrealPeerRepository::new(
+        repositories.core.clone(),
+        phoenix_storage::peers::NETWORK_OWNER,
+    ));
+    let ledger = repositories.capability_ledger.scoped_to(phoenix_storage::peers::NETWORK_OWNER);
+    let app = phoenix_api::router_with_extras(
+        Store::new(&directory.path().join("legacy.db")).unwrap(),
+        config,
+        models,
+        tools,
+        Vec::new(),
+        phoenix_api::Extras {
+            peer_repository: Some(peer_repository),
+            capability_ledger: Some(repositories.capability_ledger.clone()),
+            ..Default::default()
+        },
+    );
+
+    let full = app.clone().oneshot(
+        Request::get("/api/peer-network/invite?include_secret=true&ttl_seconds=300")
+            .body(Body::empty()).unwrap(),
+    ).await.unwrap();
+    assert_eq!(full.status(), StatusCode::OK);
+    let full: Value = serde_json::from_slice(&to_bytes(full.into_body(), 16 * 1024).await.unwrap()).unwrap();
+    let uri = full["invite"].as_str().unwrap();
+    assert!(uri.starts_with("alpha://connect?v=1&"));
+    assert!(uri.contains("&ep=1&k="));
+    assert_eq!(full["includes_pairing_code"], true);
+    assert_eq!(full["single_use"], true);
+    assert_eq!(full["summary"]["has_pairing_code"], true);
+    assert!(full.get("pairing_code").is_none());
+
+    let public = app.clone().oneshot(
+        Request::get("/api/peer-network/invite?include_secret=false&ttl_seconds=300")
+            .body(Body::empty()).unwrap(),
+    ).await.unwrap();
+    assert_eq!(public.status(), StatusCode::OK);
+    let public: Value = serde_json::from_slice(&to_bytes(public.into_body(), 16 * 1024).await.unwrap()).unwrap();
+    let public_uri = public["invite"].as_str().unwrap();
+    assert!(!public_uri.contains("&ep="));
+    assert!(!public_uri.contains("&k="));
+    assert_eq!(public["epoch"], Value::Null);
+    assert_eq!(public["summary"]["has_pairing_code"], false);
+
+    let next = app.oneshot(
+        Request::get("/api/peer-network/invite?ttl_seconds=0")
+            .body(Body::empty()).unwrap(),
+    ).await.unwrap();
+    assert_eq!(next.status(), StatusCode::BAD_REQUEST);
+    let state = ledger.get("peer_invite_state", "issuer").await.unwrap().unwrap();
+    assert_eq!(state.body["minted_epoch"], 1);
+    assert_eq!(state.body["consumed_epoch"], 0);
+}
+
+#[tokio::test]
+async fn alpha_invite_redeem_pairs_two_surreal_installations_and_refuses_replay() {
+    ensure_peer_credential_key();
+    let directory_a = tempdir().unwrap();
+    let directory_b = tempdir().unwrap();
+    let mut config_a = Config::default();
+    config_a.database.engine = phoenix_config::DatabaseEngine::Surreal;
+    config_a.peer_network.enabled = true;
+    config_a.server.public_url = Some("http://127.0.0.1:8189".into());
+    let models_a = ModelRouter::new(
+        Vec::new(),
+        ModelRegistry::build(&config_a.models, &config_a.providers),
+        None,
+        None,
+    );
+    let tools_a = ToolRegistry::new(&[], true, &[]).unwrap();
+    let repositories_a = SurrealRepositories::open_in_memory("bootstrap").await.unwrap();
+    let peers_a = Arc::new(SurrealPeerRepository::new(
+        repositories_a.core.clone(),
+        phoenix_storage::peers::NETWORK_OWNER,
+    ));
+    let app_a = phoenix_api::router_with_extras(
+        Store::new(&directory_a.path().join("legacy-a.db")).unwrap(),
+        config_a,
+        models_a,
+        tools_a,
+        Vec::new(),
+        phoenix_api::Extras {
+            peer_repository: Some(peers_a),
+            capability_ledger: Some(repositories_a.capability_ledger.clone()),
+            ..Default::default()
+        },
+    );
+
+    let mut config_b = Config::default();
+    config_b.database.engine = phoenix_config::DatabaseEngine::Surreal;
+    config_b.peer_network.enabled = true;
+    let models_b = ModelRouter::new(
+        Vec::new(),
+        ModelRegistry::build(&config_b.models, &config_b.providers),
+        None,
+        None,
+    );
+    let tools_b = ToolRegistry::new(&[], true, &[]).unwrap();
+    let repositories_b = SurrealRepositories::open_in_memory("bootstrap").await.unwrap();
+    let peers_b = Arc::new(SurrealPeerRepository::new(
+        repositories_b.core.clone(),
+        phoenix_storage::peers::NETWORK_OWNER,
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    config_b.server.public_url = Some(format!("http://{address}"));
+    let app_b = phoenix_api::router_with_extras(
+        Store::new(&directory_b.path().join("legacy-b.db")).unwrap(),
+        config_b,
+        models_b,
+        tools_b,
+        Vec::new(),
+        phoenix_api::Extras {
+            peer_repository: Some(peers_b),
+            capability_ledger: Some(repositories_b.capability_ledger.clone()),
+            ..Default::default()
+        },
+    );
+    let invite_response = app_b.clone().oneshot(
+        Request::get("/api/peer-network/invite?include_secret=true&ttl_seconds=300")
+            .body(Body::empty()).unwrap(),
+    ).await.unwrap();
+    assert_eq!(invite_response.status(), StatusCode::OK);
+    let invite_response: Value = serde_json::from_slice(
+        &to_bytes(invite_response.into_body(), 16 * 1024).await.unwrap(),
+    ).unwrap();
+    let invite = invite_response["invite"].as_str().unwrap().to_owned();
+    let server = tokio::spawn(async move { axum::serve(listener, app_b).await.unwrap() });
+
+    let redeemed = app_a.clone().oneshot(
+        Request::post("/api/peer-network/invite/redeem")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"invite": invite}).to_string())).unwrap(),
+    ).await.unwrap();
+    assert_eq!(redeemed.status(), StatusCode::OK);
+    let redeemed: Value = serde_json::from_slice(
+        &to_bytes(redeemed.into_body(), 64 * 1024).await.unwrap(),
+    ).unwrap();
+    assert_eq!(redeemed["epoch"], 1);
+    assert_eq!(redeemed["peer"]["protocol"], "alpha-a2a");
+
+    let replay = app_a.oneshot(
+        Request::post("/api/peer-network/invite/redeem")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"invite": invite}).to_string())).unwrap(),
+    ).await.unwrap();
+    assert_eq!(replay.status(), StatusCode::CONFLICT);
+    let replay: Value = serde_json::from_slice(
+        &to_bytes(replay.into_body(), 16 * 1024).await.unwrap(),
+    ).unwrap();
+    assert!(replay["error"].as_str().unwrap().contains("already used"));
+    let epoch_state = repositories_b.capability_ledger
+        .scoped_to(phoenix_storage::peers::NETWORK_OWNER)
+        .get("peer_invite_state", "issuer").await.unwrap().unwrap();
+    assert_eq!(epoch_state.body["consumed_epoch"], 1);
+    server.abort();
+}

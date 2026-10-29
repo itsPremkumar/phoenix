@@ -276,9 +276,12 @@ impl crate::Store {
         created_by: Option<&str>,
         ttl_secs: i64,
     ) -> Result<PeerInviteRow> {
+        if !(1..=86_400).contains(&ttl_secs) {
+            return Err(PhoenixError::Invalid("peer invite TTL must be between 1 and 86400 seconds".into()));
+        }
         let id = uuid::Uuid::new_v4().to_string();
         let code = format!("phx-peer-1:{}", uuid::Uuid::new_v4().simple());
-        let expires = chrono::Utc::now() + chrono::Duration::seconds(ttl_secs.clamp(60, 86_400));
+        let expires = chrono::Utc::now() + chrono::Duration::seconds(ttl_secs);
         let row = PeerInviteRow {
             id: id.clone(),
             code: code.clone(),

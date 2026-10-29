@@ -198,6 +198,11 @@ pub struct PeerNetworkConfig {
     /// Enables background LAN/GitHub discovery. Disabled by default, matching Alpha's safe opt-in.
     #[serde(default)]
     pub enabled: bool,
+    /// Enables DNS-SD discovery and publication in addition to UDP beacons.
+    /// Kept independent from `enabled` so existing installations retain the
+    /// previous network behavior until an operator opts in explicitly.
+    #[serde(default)]
+    pub mdns_enabled: bool,
     #[serde(default)]
     pub github: PeerGitHubConfig,
     #[serde(default)]
@@ -211,6 +216,7 @@ impl Default for PeerNetworkConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            mdns_enabled: false,
             github: PeerGitHubConfig::default(),
             pairing_throttle: PeerPairingThrottleConfig::default(),
             max_agent_turns_in_flight: default_peer_agent_turn_limit(),
@@ -7044,6 +7050,7 @@ mod tests {
     fn peer_github_config_is_opt_in_and_rejects_unsafe_targets() {
         let mut config = Config::default();
         assert!(!config.peer_network.enabled);
+        assert!(!config.peer_network.mdns_enabled);
         assert!(config.peer_network.github.repo.is_none());
         assert!(config.validate().is_empty());
 
@@ -7069,6 +7076,17 @@ mod tests {
             .validate()
             .iter()
             .any(|error| error.path == "peer_network.github.branch"));
+    }
+
+    #[test]
+    fn peer_network_mdns_field_is_backward_compatible_and_opt_in() {
+        let mut config = Config::default();
+        config.peer_network.enabled = true;
+        config.peer_network.mdns_enabled = true;
+        assert!(config.validate().is_empty());
+        let decoded: PeerNetworkConfig = toml::from_str("enabled = true").unwrap();
+        assert!(decoded.enabled);
+        assert!(!decoded.mdns_enabled);
     }
 
     #[test]

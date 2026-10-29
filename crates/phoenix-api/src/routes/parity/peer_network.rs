@@ -32,8 +32,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use futures_util::StreamExt;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 
 use phoenix_identity::Principal;
 use phoenix_storage::capability_ledger::{CapabilityLedger, LedgerRecord};
@@ -58,6 +60,18 @@ const MAX_PEER_PAYLOAD_BYTES: usize = 256 * 1024;
 const MAX_PEER_RECIPIENTS: usize = 50;
 const MAX_PEER_ID_BYTES: usize = 128;
 const MAX_PEER_CARD_BYTES: usize = 512 * 1024;
+const DEFAULT_INVITE_TTL_SECONDS: u64 = 900;
+const MAX_INVITE_TTL_SECONDS: u64 = 86_400;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InviteQuery {
+    #[serde(default = "default_true")]
+    include_secret: bool,
+    ttl_seconds: Option<u64>,
+}
+
+fn default_true() -> bool { true }
 const PEER_MESSAGE_KINDS: &[&str] = &[
     "chat",
     "hello",
@@ -684,7 +698,7 @@ async fn status(State(state): State<AppState>, principal: Principal) -> Response
         "identity": identity,
         "discovery": {
             "udp": udp_status,
-            "mdns": {"available": false, "running": false, "last_error": "mDNS discovery is not implemented in Phoenix"},
+            "mdns": state.peer_discovery_runtime.mdns_snapshot(),
             "github": {
                 "enabled": state.config.peer_network.enabled
                     && super::peer_github::configured(&state.config.peer_network.github),
@@ -878,6 +892,7 @@ async fn discover(
                     && super::peer_github::configured(&state.config.peer_network.github),
                 "received": github_received,
             },
+            "mdns": state.peer_discovery_runtime.mdns_snapshot(),
         },
         "found": persisted,
         "protected_paired": protected_paired,
@@ -1269,19 +1284,114 @@ async fn rotate_pair(
     }
 }
 
-async fn invite(State(state): State<AppState>, principal: Principal) -> Response {
+async fn invite(
+    State(state): State<AppState>,
+    principal: Principal,
+    Query(query): Query<InviteQuery>,
+) -> Response {
+    if !state.config.peer_network.enabled {
+        return unavailable("peer network is disabled; enable peer_network.enabled before creating an invite");
+    }
+    if state.config.database.engine != phoenix_config::DatabaseEngine::Surreal {
+        return unavailable("connection invites require SurrealDB for durable invite epochs");
+    }
+    if query.include_secret && state.config.auth.enabled
+        && !principal.has_role(phoenix_identity::Role::Owner)
+        && !principal.has_role(phoenix_identity::Role::Admin)
+    {
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            Json(json!({"error": "an owner or administrator role is required to create a credential-bearing invite"})),
+        ).into_response();
+    }
+    let ttl_seconds = query.ttl_seconds.unwrap_or(DEFAULT_INVITE_TTL_SECONDS);
+    if !(1..=MAX_INVITE_TTL_SECONDS).contains(&ttl_seconds) {
+        return bad(format!("`ttl_seconds` must be between 1 and {MAX_INVITE_TTL_SECONDS}"));
+    }
+    let local_card = match card_json(&state).await {
+        Ok(card) => card,
+        Err(response) => return response,
+    };
     let repository = match repository(&state) {
         Ok(repository) => repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER),
         Err(response) => return response,
     };
+    let ledger = match installation_ledger(&state) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
     let owner_id = crate::memory_owner_for_principal(&principal);
-    match repository
-        .create_peer_invite("peer", Some(&owner_id), 3_600)
-        .await
-    {
-        Ok(invite) => created(json!({"invite": invite})),
-        Err(error) => map_error(error),
-    }
+    let now = chrono::Utc::now().timestamp();
+    let requested_expiry = now.saturating_add(ttl_seconds.min(i64::MAX as u64) as i64);
+    let active_invite = if query.include_secret {
+        match repository.latest_open_peer_invite().await {
+            Ok(Some(invite)) if invite.code.len() >= 16 && invite.code.len() <= 256
+                && chrono::DateTime::parse_from_rfc3339(&invite.expires_at)
+                    .ok().is_some_and(|expiry| expiry.timestamp() > now) => Some(invite),
+            Ok(_) => None,
+            Err(error) => return map_error(error),
+        }
+    } else {
+        None
+    };
+    let active_code_expiry = active_invite.as_ref().and_then(|invite| {
+        chrono::DateTime::parse_from_rfc3339(&invite.expires_at).ok().map(|expiry| expiry.timestamp())
+    });
+    let pairing_code = if query.include_secret {
+        match active_invite {
+            Some(invite) => Some(invite.code),
+            None => match repository.create_peer_invite("peer", Some(&owner_id), ttl_seconds as i64).await {
+                Ok(invite) => Some(invite.code),
+                Err(error) => return map_error(error),
+            },
+        }
+    } else {
+        None
+    };
+    let epoch = if query.include_secret {
+        match super::peer_invite::next_epoch(&ledger).await {
+            Ok(epoch) => Some(epoch),
+            Err(error) => return map_error(error),
+        }
+    } else {
+        None
+    };
+    let expires_at = Some(active_code_expiry.map_or(requested_expiry, |expiry| expiry.min(requested_expiry)));
+    let claims = super::peer_invite::InviteClaims {
+        agent_id: local_card.get("agent_id").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        url: local_card.get("url").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        websocket_url: local_card.get("websocket_url").and_then(Value::as_str).map(str::to_owned),
+        name: local_card.get("name").and_then(Value::as_str).map(str::to_owned),
+        expires_at,
+        epoch,
+        pairing_code: pairing_code.clone(),
+    };
+    let invite = match super::peer_invite::build(&claims, query.include_secret) {
+        Ok(invite) => invite,
+        Err(error) => return map_error(error),
+    };
+    let summary = json!({
+        "agent_id": claims.agent_id,
+        "name": claims.name,
+        "url": claims.url,
+        "websocket_url": claims.websocket_url,
+        "expires_at": claims.expires_at,
+        "epoch": claims.epoch,
+        "has_pairing_code": query.include_secret,
+    });
+    ok(json!({
+        "invite": invite,
+        "includes_pairing_code": query.include_secret,
+        "single_use": query.include_secret,
+        "epoch": claims.epoch,
+        "expires_at": claims.expires_at,
+        "summary": summary,
+        "note": if query.include_secret {
+            "This connection string contains your pairing code. Anyone who has it can connect, and it works only once."
+        } else {
+            "This address contains no pairing code and is safe to share publicly. The other person still needs your pairing code to connect."
+        },
+    }))
 }
 
 async fn redeem_invite(
@@ -1289,36 +1399,78 @@ async fn redeem_invite(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let _ = principal;
-    let repository = match repository(&state) {
-        Ok(repository) => repository,
-        Err(response) => return response,
-    };
-    let code = match required_str(&body, "code") {
-        Ok(code) => code,
-        Err(response) => return response,
-    };
-    let peer_id = match required_str(&body, "peer_id") {
-        Ok(peer_id) => peer_id,
-        Err(response) => return response,
-    };
-    let peer_name = body
-        .get("peer_name")
-        .and_then(Value::as_str)
-        .unwrap_or("peer")
-        .to_owned();
-    match repository.accept_peer_invite(&code, &peer_id, &peer_name).await {
-        Ok((invite, pairing)) => {
-            if let Err(error) = repository.bind_peer_inbound_token(&peer_id, &code).await {
-                let _ = repository.revoke_peer_pairing(&peer_id).await;
-                return unavailable(&format!(
-                    "the invite was consumed, but its bearer could not be stored; the pairing was revoked: {error}"
-                ));
-            }
-            ok(json!({"invite": invite, "pairing": pairing}))
-        }
-        Err(error) => map_error(error),
+    if !state.config.peer_network.enabled {
+        return unavailable("peer network is disabled; enable peer_network.enabled before redeeming an invite");
     }
+    if state.config.database.engine != phoenix_config::DatabaseEngine::Surreal {
+        return unavailable("connection invite redemption requires SurrealDB for durable replay protection");
+    }
+    let raw_invite = match required_str(&body, "invite") {
+        Ok(invite) => invite,
+        Err(response) => return response,
+    };
+    let claims = match super::peer_invite::parse(&raw_invite) {
+        Ok(claims) => claims,
+        Err(error) => return bad(error.public_message()),
+    };
+    if let Some(expiry) = claims.expires_at {
+        if chrono::Utc::now().timestamp() > expiry.saturating_add(300) {
+            return bad("This connection string has expired. Ask for a fresh one.");
+        }
+    }
+    let Some(pairing_code) = claims.pairing_code.as_deref() else {
+        return bad("This is an address-only invite and carries no pairing code. Ask for a full invite or enter a pairing code manually.");
+    };
+    let endpoint = match validate_peer_endpoint(&claims.url, &["http", "https"]) {
+        Ok(endpoint) => endpoint,
+        Err(response) => return response,
+    };
+    if let Some(websocket_url) = claims.websocket_url.as_deref() {
+        if let Err(response) = validate_peer_endpoint(websocket_url, &["ws", "wss"]) {
+            return response;
+        }
+    }
+    if body.get("expected_agent_id").and_then(Value::as_str)
+        .is_some_and(|expected| expected.trim() != claims.agent_id)
+    {
+        return bad("the connection string agent id does not match `expected_agent_id`");
+    }
+    let mut pair_body = json!({
+        "endpoint": endpoint,
+        "pairing_code": pairing_code,
+        "expected_agent_id": claims.agent_id,
+    });
+    if let Some(epoch) = claims.epoch {
+        pair_body["invite_epoch"] = json!(epoch);
+    }
+    let response = pair(State(state), principal, Json(pair_body)).await;
+    if !response.status().is_success() {
+        return response;
+    }
+    let response_body = match to_bytes(response.into_body(), MAX_PEER_CARD_BYTES).await {
+        Ok(body) => body,
+        Err(error) => return unavailable(format!("could not read the completed peer pairing response: {error}")),
+    };
+    let paired: Value = match serde_json::from_slice(&response_body) {
+        Ok(value) => value,
+        Err(error) => return unavailable(format!("peer pairing returned an invalid response: {error}")),
+    };
+    if paired.get("accepted").and_then(Value::as_bool) != Some(true) {
+        return conflict(paired.get("message").and_then(Value::as_str)
+            .unwrap_or("the remote peer did not accept pairing"));
+    }
+    ok(json!({
+        "peer": paired.get("peer"),
+        "agent_id": claims.agent_id,
+        "name": claims.name,
+        "url": claims.url,
+        "epoch": claims.epoch,
+        "note": if claims.epoch.is_some() {
+            "Connected. That connection string has been submitted to the issuer's single-use replay guard."
+        } else {
+            "Connected. The peer accepted the pairing code."
+        },
+    }))
 }
 
 async fn peer_detail(
@@ -2843,17 +2995,81 @@ async fn remote_pair(
         Some(code) => code,
         None => return record_pairing_failure(&throttle_ledger, peer_id, throttle_config, bad("`pairing_code` must contain between 16 and 256 bytes")).await,
     };
+    let invite_epoch = match body.get("invite_epoch") {
+        None => None,
+        Some(value) => match value.as_u64().filter(|epoch| *epoch > 0) {
+            Some(epoch) => Some(epoch),
+            None => return bad("`invite_epoch` must be a positive integer when provided"),
+        },
+    };
     let repository = match repository(&state) {
         Ok(repository) => repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER),
         Err(response) => return response,
     };
-    let repository = repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER);
     let local_card = match card_json(&state).await {
         Ok(card) => card,
         Err(response) => return response,
     };
     if local_card.get("agent_id").and_then(Value::as_str) == Some(peer_id) {
         return record_pairing_failure(&throttle_ledger, peer_id, throttle_config, bad("a peer cannot claim this installation's agent id")).await;
+    }
+    if let Some(epoch) = invite_epoch {
+        let active_invite = match repository.peer_invite_by_code(pairing_code).await {
+            Ok(invite) => invite,
+            Err(error) => return map_error(error),
+        };
+        let valid_code = active_invite.as_ref().is_some_and(|invite| {
+            let stored: [u8; 32] = Sha256::digest(invite.code.as_bytes()).into();
+            let supplied: [u8; 32] = Sha256::digest(pairing_code.as_bytes()).into();
+            bool::from(stored.ct_eq(&supplied))
+        });
+        // Never let a caller without a current valid code advance the durable
+        // watermark: otherwise a forged high epoch could invalidate future
+        // connection strings. Invalid codes continue through the normal invite
+        // validator below and retain the existing bounded throttle response.
+        if valid_code {
+            let already_consumed = match super::peer_invite::epoch_was_consumed(&throttle_ledger, epoch).await {
+                Ok(consumed) => consumed,
+                Err(error) => {
+                    tracing::error!(%error, "could not read durable peer invite replay state");
+                    return unavailable("the durable peer invite replay guard is unavailable; pairing was refused");
+                }
+            };
+            let invite_is_current = active_invite.as_ref().is_some_and(|invite| {
+                invite.state == "open"
+                    && chrono::DateTime::parse_from_rfc3339(&invite.expires_at)
+                        .is_ok_and(|expiry| expiry > chrono::Utc::now())
+            });
+            let replayed = if already_consumed {
+                true
+            } else if invite_is_current {
+                match super::peer_invite::consume_epoch(&throttle_ledger, epoch).await {
+                    Ok(consumed) => !consumed,
+                    Err(error) => {
+                        tracing::error!(%error, "durable peer invite replay guard failed");
+                        return unavailable("the durable peer invite replay guard is unavailable; pairing was refused");
+                    }
+                }
+            } else {
+                false
+            };
+            if replayed {
+                tracing::info!(peer_id = %peer_id, epoch, "refused a replayed peer connection string");
+                if let Err(error) = throttle_ledger.append_event(
+                    "peer_invite_state",
+                    "issuer",
+                    "peer_invite_epoch_replayed",
+                    json!({ "epoch": epoch, "agent_id": peer_id }),
+                ).await {
+                    tracing::warn!(%error, peer_id = %peer_id, epoch, "could not journal peer invite replay refusal");
+                }
+                return ok(json!({
+                    "accepted": false,
+                    "peer": null,
+                    "message": "This connection string was already used. Ask your friend for a fresh one.",
+                }));
+            }
+        }
     }
     let (_invite, pairing) = match repository
         .accept_peer_invite_with_identity(

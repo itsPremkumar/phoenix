@@ -1109,6 +1109,9 @@ always_on_max = 24000
 # Enable explicitly before exposing pairing/message ingress or LAN/GitHub discovery.
 # [peer_network]
 # enabled = true
+# Enable DNS-SD publication and browsing independently from the UDP/GitHub adapters.
+# Requires peer_network.enabled = true and a reachable local API URL.
+# mdns_enabled = true
 # Store the token in .env and reference it here; never paste the token into TOML.
 # [peer_network.github]
 # repo = "your-owner/peer-cards"

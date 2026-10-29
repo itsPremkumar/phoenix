@@ -6,6 +6,40 @@ use phoenix_security::Redactor;
 use std::time::Duration;
 
 impl AgentRunner {
+    /// Resolve and apply an explicitly requested model to a runner clone.
+    ///
+    /// The override is per-run: shared server configuration and sibling turns keep
+    /// their configured default. Unknown models and disabled providers are refused
+    /// before execution instead of silently falling back to another model.
+    pub fn with_model_override(&self, requested: &str) -> Result<Self> {
+        let requested = requested.trim();
+        if requested.is_empty() || requested.len() > 256 {
+            return Err(PhoenixError::Invalid(
+                "model override must contain between 1 and 256 bytes".into(),
+            ));
+        }
+        let model_id = self.config.resolve_model_id(requested).ok_or_else(|| {
+            PhoenixError::Invalid(format!("unknown configured model `{requested}`"))
+        })?;
+        let descriptor = self.models.registry().get(&model_id).ok_or_else(|| {
+            PhoenixError::Invalid(format!("unknown configured model `{model_id}`"))
+        })?;
+        if !self
+            .config
+            .providers
+            .iter()
+            .any(|provider| provider.id == descriptor.provider && provider.enabled)
+        {
+            return Err(PhoenixError::Unavailable(format!(
+                "provider `{}` is not enabled",
+                descriptor.provider
+            )));
+        }
+        let mut runner = self.clone();
+        runner.config.default_model = Some(model_id);
+        Ok(runner)
+    }
+
     /// Admit a thread run through the configured conversation and run repositories,
     /// then execute it independently of the HTTP connection. Unlike the browser
     /// transport adapter below, this path remains on the selected primary database.

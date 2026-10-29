@@ -149,9 +149,13 @@ GitHub rendezvous, and durable pairing throttling. A source-only automatic peer-
 path now checks active pairing, separate blocked-peer state, and explicit auto-reply
 consent before an actionable message can create a bounded run. New SurrealDB peer
 bearers use AES-256-GCM bound to owner and peer identity; legacy plaintext rows upgrade
-conditionally on read when `PHOENIX_CREDENTIAL_KEY` is configured. Durable
-claim/recovery, runtime verification, mDNS, invite replay epochs, and complete legacy
-bearer conversion remain open. New two-server coverage is authored but uncompiled and
+conditionally on read when `PHOENIX_CREDENTIAL_KEY` is configured. Optional mDNS
+publishing and browsing now share the UDP/GitHub card sanitization and SurrealDB
+discovery persistence path; it is disabled unless both `peer_network.enabled` and
+`peer_network.mdns_enabled` are true. Durable claim/recovery, runtime verification,
+Alpha interoperability, race/recovery behavior, and complete legacy bearer conversion
+remain open. Invite URI creation/redemption and the SurrealDB monotonic replay
+watermark are now implemented in source but unverified. New two-server coverage is authored but uncompiled and
 unrun. The detailed current-state matrix is in
 [`PENDING_ENDPOINTS.md`](PENDING_ENDPOINTS.md). These are behavioral gaps and do
 not change the route-shape metric above.
@@ -312,8 +316,13 @@ backend used the configured embedded SurrealDB datastore.
   `POST /api/threads/{thread_id}/runs`. It admits a durable run through the
   configured owner-scoped run and conversation repositories, executes in the
   background, and returns the run/event identifiers. `POST .../runs/wait` runs
-  one turn synchronously and returns its terminal run record. Per-run assistant
-  selection and per-run model overrides remain explicitly unsupported.
+  one turn synchronously and returns its terminal run record. Both paths accept
+  a per-run configured model selection; the synchronous route reads `model` or
+  the supported `context.model_name`, validates that the model and provider are
+  configured and enabled, and applies the choice to a runner clone so concurrent
+  turns keep the server default. Other synchronous context overrides and per-run
+  assistant selection remain unsupported. A regression test is authored but
+  this change is not compiled or run.
 - Thread suggestions: **implemented, not yet verified** as
   `POST /api/threads/{thread_id}/suggestions`, using a bounded auxiliary model
   completion that does not create a conversation turn. The existing GET route
@@ -411,10 +420,11 @@ backend used the configured embedded SurrealDB datastore.
   anomaly changes and recovery requests are journalled. Phoenix does not ship an out-of-band worker process, restart
   runner, checkpoint replacement mechanism, or parent-child worker registry; recovery and
   adoption routes therefore report requests/no-op outcomes honestly. Source-only, unverified.
-- Route syntax inventory (2026-10-29): `node scripts/alpha_frontend_gap.mjs --json`
-  finds 962 Alpha method/path rows and 1,448 Phoenix registrations, including
-  the voice and live-browser WebSocket upgrades; 36 Alpha routes remain pending.
-  The frontend has help text but no dedicated browser-stream WebSocket client. These are syntax counts only. The ledger uses `registered`
+- Historical route syntax inventory: an earlier source snapshot found 962 Alpha
+  method/path rows, 1,448 Phoenix registrations and 36 pending routes. The current
+  2026-10-29 scan reports 1,452 Phoenix registrations and zero pending Alpha routes;
+  see the current baseline above. The frontend has help text but no dedicated
+  browser-stream WebSocket client. These are syntax counts only. The ledger uses `registered`
   to distinguish route presence from verified behavior, auth, response
   contract, SurrealDB persistence, and lifecycle integration.
 - Historical verification from an earlier source snapshot (not the current worktree):
@@ -491,12 +501,13 @@ Two measurements are tracked separately:
 | Measurement | Result | Evidence |
 |---|---|---|
 | Frontend-required path shapes (any method) | **312**, all resolve (304 direct, 8 aliased, **0 missing**) | [`ALPHA_FRONTEND_PARITY_MATRIX.md`](ALPHA_FRONTEND_PARITY_MATRIX.md) |
-| Alpha backend (method, path) pairs | **927 / 958 covered (96.8%)** — the remaining 31 are `/api/gateway` double-mount aliases, answered by a router nest (7) and a wildcard 307 redirect (24) | [`ALPHA_FULL_SURFACE_MATRIX.md`](ALPHA_FULL_SURFACE_MATRIX.md) |
+| Alpha backend (method, path) pairs | Historical generated matrix: **927 / 958 direct matches**, plus 31 gateway aliases; the current source scanner reports 962 / 962 route shapes covered | [`ALPHA_FULL_SURFACE_MATRIX.md`](ALPHA_FULL_SURFACE_MATRIX.md), [`PENDING_ENDPOINTS.md`](PENDING_ENDPOINTS.md) |
 
-Every path Alpha mounts now has an answer in Phoenix: **927 direct + 31 aliases = 958 /
-958**. Direct coverage is measured; the 31 aliases are served by nesting the real command
-router (7) and a wildcard 307 redirect to the canonical enterprise routes (24), which the
-diff tool cannot see. See [`PENDING_ENDPOINTS.md`](PENDING_ENDPOINTS.md) and
+The older full-surface matrix records **927 direct + 31 aliases = 958 / 958**. The current
+route scanner's input inventory has 962 method/path pairs; do not combine the two snapshots
+as if they were generated from the same inputs. The 31 aliases in the older matrix are
+served by nesting the real command router (7) and a wildcard 307 redirect to canonical
+enterprise routes (24). See [`PENDING_ENDPOINTS.md`](PENDING_ENDPOINTS.md) and
 [`ALPHA_FULL_SURFACE_MATRIX.md`](ALPHA_FULL_SURFACE_MATRIX.md). Alpha's 31
 `/api/gateway/*` double-mounts are aliases of existing handlers, not extra capability. The per-path evidence is
 generated from code in [`ALPHA_FRONTEND_PARITY_MATRIX.md`](ALPHA_FRONTEND_PARITY_MATRIX.md);
@@ -521,7 +532,7 @@ migrations, recovery procedure and the Windows build/run/debug recipe are in
 | Company board/attendance/KPIs, arena | `routes/parity/office.rs` | board moves journalled; arena snapshots profiles at run start |
 | Operator surfaces: jobs, missions, MCP config, mods, group runs, provider config, peers, scenarios, anomalies, run artifact archive | `routes/parity/surfaces.rs` | secrets are refused at the boundary; only `credential_ref` is accepted |
 | Group claim reclaim | `routes/groups.rs` | repaired: release + re-claim instead of release-only |
-| Peer network: pairing, trust, conversations, messages, transcripts, agent card | `routes/parity/peer_network.rs`, `routes/parity/peer_delivery.rs`, `routes/parity/peer_discovery.rs`, `routes/parity/peer_pairing_throttle.rs`, `routes/parity/peer_github.rs` | SurrealDB peer identities and pairing credentials; authenticated HTTP/WebSocket ingress; bounded HTTP delivery with WebSocket fallback; on-demand Alpha-compatible UDP and a lifecycle-managed UDP responder plus bounded GitHub card discovery, card validation, paired-endpoint protection, and durable roster/cache writes; live responder counters/status; durable two-tier pairing throttle; GitHub card publishing; and a drafted opt-in auto-reply path that checks the active pairing separately from operator trust, checks the explicit auto-reply policy, and uses a stable peer thread/run ID plus durable dispatch claim. Source-only, uncompiled and unverified; mDNS, invite epoch replay semantics, claim-expiry/recovery, card signing, bearer encryption, and end-to-end agent-turn behavior remain incomplete. |
+| Peer network: pairing, trust, conversations, messages, transcripts, agent card | `routes/parity/peer_network.rs`, `routes/parity/peer_delivery.rs`, `routes/parity/peer_discovery.rs`, `routes/parity/peer_invite.rs`, `routes/parity/peer_pairing_throttle.rs`, `routes/parity/peer_github.rs` | SurrealDB peer identities and pairing credentials; authenticated HTTP/WebSocket ingress; bounded HTTP delivery with WebSocket fallback; on-demand Alpha-compatible UDP and a lifecycle-managed UDP responder; optional opt-in DNS-SD publication/browsing; Alpha connection-string invite mint/redeem and durable SurrealDB replay watermark; bounded GitHub card discovery; card validation, paired-endpoint protection, and durable roster/cache writes; live adapter counters/status; durable two-tier pairing throttle; GitHub card publishing; and a drafted opt-in auto-reply path that checks active pairing and operator policy before dispatch. Source-only, uncompiled and unverified; mDNS interoperability, replay race/recovery behavior, claim-expiry/recovery, card signing, complete legacy-bearer conversion, and end-to-end agent-turn behavior remain incomplete. |
 | Intelligence cockpit: state, mode, capabilities, inventory, experts, journal, replay, regressions, snapshots, investigations, paging, health, difficulty | `routes/parity/intelligence.rs` | projections over ledger state and the existing expert catalog |
 | Autonomy sentinel: derived signals, reports, escalations | `routes/parity/autonomy.rs` | each run derives signals from overdue jobs, failed/blocked records and undrained queues |
 | Mission lifecycle: detail, guarded transitions, threads, artifacts, observations, acceptance of record | `routes/parity/missions_ext.rs` | completion requires every acceptance criterion to be met |

@@ -156,6 +156,97 @@ mod peer_bearer_crypto_tests {
     }
 }
 
+#[cfg(test)]
+mod peer_bearer_surreal_tests {
+    use super::{Pairing, SurrealPeerRepository, ENCRYPTED_PEER_BEARER_PREFIX};
+    use crate::{engine::value, SurrealRepositories};
+    use phoenix_storage::{peers::NETWORK_OWNER, PeerRepository};
+    use std::sync::Once;
+
+    fn ensure_test_key() {
+        static SET_KEY: Once = Once::new();
+        SET_KEY.call_once(|| {
+            // Test-only key material for this in-memory SurrealDB test.
+            std::env::set_var(
+                "PHOENIX_CREDENTIAL_KEY",
+                "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            );
+        });
+    }
+
+    #[tokio::test]
+    async fn new_bearers_are_encrypted_and_legacy_rows_upgrade_on_read() {
+        ensure_test_key();
+        let repositories = SurrealRepositories::open_in_memory("peer-bearer-tests")
+            .await
+            .expect("in-memory SurrealDB should open");
+        let peers = SurrealPeerRepository::new(repositories.core.clone(), NETWORK_OWNER);
+        peers
+            .upsert_peer_identity("peer-a", "Peer A", &[])
+            .await
+            .expect("peer identity should persist");
+        peers
+            .pair_with_peer("peer-a", "transcript", false)
+            .await
+            .expect("peer should pair");
+        peers
+            .bind_peer_inbound_token("peer-a", "test-bearer-token-123456")
+            .await
+            .expect("bearer should persist");
+
+        let read_stored = || async {
+            repositories
+                .core
+                .engine()
+                .query_with::<Pairing>(
+                    "SELECT * FROM phoenix_peer_pairing WHERE owner_id=$owner AND record_id=$peer LIMIT 1;",
+                    vec![
+                        ("owner", value(NETWORK_OWNER.to_owned())),
+                        ("peer", value("peer-a".to_owned())),
+                    ],
+                )
+                .await
+                .expect("pairing row should be queryable")
+                .into_iter()
+                .next()
+                .expect("pairing row should exist")
+        };
+
+        let stored = read_stored().await;
+        assert!(stored
+            .outbound_token
+            .as_deref()
+            .is_some_and(|token| token.starts_with(ENCRYPTED_PEER_BEARER_PREFIX)));
+        assert_eq!(
+            peers.peer_outbound_token("peer-a").await.unwrap(),
+            Some("test-bearer-token-123456".into())
+        );
+
+        repositories
+            .core
+            .engine()
+            .query_with::<Pairing>(
+                "UPDATE phoenix_peer_pairing SET outbound_token=$legacy WHERE owner_id=$owner AND record_id=$peer RETURN AFTER;",
+                vec![
+                    ("legacy", value("legacy-peer-bearer-123456".to_owned())),
+                    ("owner", value(NETWORK_OWNER.to_owned())),
+                    ("peer", value("peer-a".to_owned())),
+                ],
+            )
+            .await
+            .expect("legacy bearer should be staged");
+        assert_eq!(
+            peers.peer_outbound_token("peer-a").await.unwrap(),
+            Some("legacy-peer-bearer-123456".into())
+        );
+        assert!(read_stored()
+            .await
+            .outbound_token
+            .as_deref()
+            .is_some_and(|token| token.starts_with(ENCRYPTED_PEER_BEARER_PREFIX)));
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct Identity {
     id: RecordId,
@@ -372,6 +463,9 @@ impl PeerRepository for SurrealPeerRepository {
         created_by: Option<&str>,
         ttl_secs: i64,
     ) -> Result<PeerInviteRow> {
+        if !(1..=86_400).contains(&ttl_secs) {
+            return Err(PhoenixError::Invalid("peer invite TTL must be between 1 and 86400 seconds".into()));
+        }
         let id = uuid::Uuid::new_v4().to_string();
         let code = format!("phx-peer-1:{}", uuid::Uuid::new_v4().simple());
         let now = chrono::Utc::now();
@@ -385,7 +479,7 @@ impl PeerRepository for SurrealPeerRepository {
             code,
             suggested_name: suggested_name.trim().into(),
             state: "open".into(),
-            expires_at: (now + chrono::Duration::seconds(ttl_secs.clamp(60, 86_400))).to_rfc3339(),
+            expires_at: (now + chrono::Duration::seconds(ttl_secs)).to_rfc3339(),
             created_by: created_by.map(str::to_owned),
             created_at: now.to_rfc3339(),
             accepted_by: None,
@@ -413,12 +507,23 @@ impl PeerRepository for SurrealPeerRepository {
             .map_err(|error| PhoenixError::Storage(format!("peer invite expiry is invalid: {error}")))?;
         Ok((expires > chrono::Utc::now()).then(|| Self::invite(invite)))
     }
+    async fn peer_invite_by_code(&self, code: &str) -> Result<Option<PeerInviteRow>> {
+        let rows: Vec<Invite> = self.core.engine().query_with(
+            "SELECT * FROM phoenix_peer_invite WHERE owner_id=$owner AND code=$code LIMIT 1;",
+            vec![("owner", value(self.owner_id.clone())), ("code", value(code.trim().to_owned()))],
+        ).await.map_err(Self::err)?;
+        let Some(invite) = rows.into_iter().next() else { return Ok(None); };
+        Ok(Some(Self::invite(invite)))
+    }
     async fn rotate_peer_invite(
         &self,
         suggested_name: &str,
         created_by: Option<&str>,
         ttl_secs: i64,
     ) -> Result<PeerInviteRow> {
+        if !(1..=86_400).contains(&ttl_secs) {
+            return Err(PhoenixError::Invalid("peer invite TTL must be between 1 and 86400 seconds".into()));
+        }
         let id = uuid::Uuid::new_v4().to_string();
         let now = chrono::Utc::now();
         let row = Invite {
@@ -431,7 +536,7 @@ impl PeerRepository for SurrealPeerRepository {
             code: format!("phx-peer-1:{}", uuid::Uuid::new_v4().simple()),
             suggested_name: suggested_name.trim().to_owned(),
             state: "open".into(),
-            expires_at: (now + chrono::Duration::seconds(ttl_secs.clamp(60, 86_400)))
+            expires_at: (now + chrono::Duration::seconds(ttl_secs))
                 .to_rfc3339(),
             created_by: created_by.map(str::to_owned),
             created_at: now.to_rfc3339(),
@@ -787,7 +892,7 @@ impl PeerRepository for SurrealPeerRepository {
                     }
 
                     transaction
-                        .query("UPSERT type::record('phoenix_peer_identity',$key) SET record_id=$peer, owner_id=$owner, name=$name, addresses=$addresses, transport_state=$transport, created_at=created_at ?? $now, updated_at=$now;")
+                        .query("UPSERT type::record('phoenix_peer_identity',$key) SET record_id=$peer, agent_id=agent_id ?? NONE, owner_id=$owner, name=$name, addresses=$addresses, transport_state=$transport, created_at=created_at ?? $now, updated_at=$now;")
                         .bind(("key", value(identity_key)))
                         .bind(("peer", value(peer_id.clone())))
                         .bind(("owner", value(owner.clone())))

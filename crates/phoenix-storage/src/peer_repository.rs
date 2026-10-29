@@ -40,6 +40,11 @@ pub trait PeerRepository: Send + Sync {
             "active peer invite lookup is not supported by this repository".into(),
         ))
     }
+    /// Look up an invite by its secret code. Adapters may override this to
+    /// search historical as well as current invites for replay reporting.
+    async fn peer_invite_by_code(&self, code: &str) -> Result<Option<PeerInviteRow>> {
+        Ok(self.latest_open_peer_invite().await?.filter(|invite| invite.code == code))
+    }
     /// Replace all open local peer codes and mint a new single-use code. The
     /// plaintext is returned once for the operator to share; ingress stores a
     /// digest on acceptance.

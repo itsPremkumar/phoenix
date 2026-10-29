@@ -19,6 +19,7 @@ const RESPONDER_BROADCAST_INTERVAL: Duration = Duration::from_secs(8);
 const RESPONDER_PEER_REFRESH: Duration = Duration::from_secs(30);
 const MAX_RESPONDER_TRACKED_PEERS: usize = 512;
 const MAX_PERSISTED_PEERS: usize = 500;
+const MDNS_SERVICE_TYPE: &str = "_alpha._tcp.local.";
 
 /// Process-local health for the lifecycle-managed LAN responder.
 #[derive(Default)]
@@ -28,6 +29,10 @@ pub struct PeerDiscoveryRuntime {
     packets_received: AtomicU64,
     cards_persisted: AtomicU64,
     last_error: RwLock<Option<String>>,
+    mdns_enabled: AtomicBool,
+    mdns_running: AtomicBool,
+    mdns_cards_persisted: AtomicU64,
+    mdns_last_error: RwLock<Option<String>>,
 }
 
 impl PeerDiscoveryRuntime {
@@ -48,6 +53,298 @@ impl PeerDiscoveryRuntime {
             *last_error = error;
         }
     }
+
+    pub(crate) fn mdns_snapshot(&self) -> Value {
+        let enabled = self.mdns_enabled.load(Ordering::Relaxed);
+        json!({
+            "available": true,
+            "enabled": enabled,
+            "running": self.mdns_running.load(Ordering::Relaxed),
+            "cards_persisted": self.mdns_cards_persisted.load(Ordering::Relaxed),
+            "service_type": MDNS_SERVICE_TYPE,
+            "last_error": self.mdns_last_error.read().ok().and_then(|error| error.as_ref().cloned()),
+        })
+    }
+
+    fn set_mdns_error(&self, error: Option<String>) {
+        if let Ok(mut last_error) = self.mdns_last_error.write() {
+            *last_error = error;
+        }
+    }
+}
+
+/// Starts the opt-in DNS-SD publisher/browser. mDNS is a local-network
+/// rendezvous mechanism only: discovered peers still require normal pairing.
+pub(crate) fn start_mdns(state: crate::AppState) {
+    let runtime = state.peer_discovery_runtime.clone();
+    let enabled = state.config.peer_network.enabled
+        && state.config.peer_network.mdns_enabled
+        && state.config.database.engine == phoenix_config::DatabaseEngine::Surreal
+        && state.peer_repository.is_some()
+        && state.capability_ledger.is_some();
+    runtime.mdns_enabled.store(enabled, Ordering::Relaxed);
+    if !enabled {
+        let reason = if !state.config.peer_network.enabled {
+            "peer_network.enabled is false"
+        } else if !state.config.peer_network.mdns_enabled {
+            "peer_network.mdns_enabled is false"
+        } else {
+            "mDNS peer discovery requires SurrealDB peer and capability repositories"
+        };
+        runtime.set_mdns_error(Some(reason.into()));
+        return;
+    }
+    if tokio::runtime::Handle::try_current().is_err() {
+        runtime.set_mdns_error(Some("the API runtime is unavailable for mDNS discovery".into()));
+        return;
+    }
+    let weak_runtime = Arc::downgrade(&runtime);
+    let peer_repository = state.peer_repository.clone().expect("checked above");
+    let capability_ledger = state.capability_ledger.clone().expect("checked above");
+    drop(runtime);
+    tokio::spawn(async move {
+        let local_card = match super::peer_network::card_json(&state).await {
+            Ok(card) => card,
+            Err(response) => {
+                if let Some(runtime) = weak_runtime.upgrade() {
+                    runtime.set_mdns_error(Some(format!(
+                        "could not build the local Agent Card: HTTP {}",
+                        response.status()
+                    )));
+                }
+                return;
+            }
+        };
+        drop(state);
+        mdns_loop(local_card, peer_repository, capability_ledger, weak_runtime).await;
+    });
+}
+
+async fn mdns_loop(
+    local_card: Value,
+    peer_repository: Arc<dyn phoenix_storage::PeerRepository>,
+    capability_ledger: Arc<dyn phoenix_storage::CapabilityLedger>,
+    weak_runtime: std::sync::Weak<PeerDiscoveryRuntime>,
+) {
+    let mut backoff = Duration::from_secs(2);
+    loop {
+        if weak_runtime.upgrade().is_none() {
+            return;
+        }
+        let session_started = Instant::now();
+        mdns_session(
+            local_card.clone(),
+            peer_repository.clone(),
+            capability_ledger.clone(),
+            weak_runtime.clone(),
+        ).await;
+        let Some(runtime) = weak_runtime.upgrade() else { return; };
+        runtime.mdns_running.store(false, Ordering::Relaxed);
+        if session_started.elapsed() >= Duration::from_secs(30) {
+            backoff = Duration::from_secs(2);
+        }
+        tracing::warn!(retry_seconds = backoff.as_secs(), "Phoenix mDNS adapter stopped; retrying");
+        drop(runtime);
+        tokio::time::sleep(backoff).await;
+        backoff = (backoff * 2).min(Duration::from_secs(60));
+    }
+}
+
+async fn mdns_session(
+    local_card: Value,
+    peer_repository: Arc<dyn phoenix_storage::PeerRepository>,
+    capability_ledger: Arc<dyn phoenix_storage::CapabilityLedger>,
+    weak_runtime: std::sync::Weak<PeerDiscoveryRuntime>,
+) {
+    let daemon = match mdns_sd::ServiceDaemon::new() {
+        Ok(daemon) => daemon,
+        Err(error) => {
+            if let Some(runtime) = weak_runtime.upgrade() {
+                runtime.set_mdns_error(Some(format!("could not initialize the mDNS daemon: {error}")));
+            }
+            return;
+        }
+    };
+    let receiver = match daemon.browse(MDNS_SERVICE_TYPE) {
+        Ok(receiver) => receiver,
+        Err(error) => {
+            if let Some(runtime) = weak_runtime.upgrade() {
+                runtime.set_mdns_error(Some(format!("could not browse {MDNS_SERVICE_TYPE}: {error}")));
+            }
+            let _ = daemon.shutdown();
+            return;
+        }
+    };
+    let monitor = match daemon.monitor() {
+        Ok(monitor) => monitor,
+        Err(error) => {
+            if let Some(runtime) = weak_runtime.upgrade() {
+                runtime.set_mdns_error(Some(format!("could not monitor the mDNS daemon: {error}")));
+            }
+            let _ = daemon.stop_browse(MDNS_SERVICE_TYPE);
+            let _ = daemon.shutdown();
+            return;
+        }
+    };
+    let service = match local_mdns_service(&local_card) {
+        Ok(service) => service,
+        Err(error) => {
+            if let Some(runtime) = weak_runtime.upgrade() {
+                runtime.set_mdns_error(Some(error));
+            }
+            let _ = daemon.stop_browse(MDNS_SERVICE_TYPE);
+            let _ = daemon.shutdown();
+            return;
+        }
+    };
+    let fullname = service.get_fullname().to_owned();
+    if let Err(error) = daemon.register(service) {
+        if let Some(runtime) = weak_runtime.upgrade() {
+            runtime.set_mdns_error(Some(format!("could not publish the Phoenix mDNS service: {error}")));
+        }
+        let _ = daemon.stop_browse(MDNS_SERVICE_TYPE);
+        let _ = daemon.shutdown();
+        return;
+    }
+
+    let local_id = local_card.get("agent_id").and_then(Value::as_str).map(str::to_owned);
+    let mut persisted_at = HashMap::<String, Instant>::new();
+    let mut health = tokio::time::interval(Duration::from_secs(10));
+    health.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    if let Some(runtime) = weak_runtime.upgrade() {
+        runtime.mdns_running.store(true, Ordering::Relaxed);
+        runtime.set_mdns_error(None);
+    }
+    loop {
+        tokio::select! {
+            event = monitor.recv_async() => {
+                let Some(runtime) = weak_runtime.upgrade() else { break; };
+                match event {
+                    Ok(mdns_sd::DaemonEvent::Error(error)) => {
+                        runtime.set_mdns_error(Some(format!("mDNS daemon error: {error}")));
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        runtime.set_mdns_error(Some(format!("mDNS daemon monitor closed: {error}")));
+                        break;
+                    }
+                }
+            }
+            event = receiver.recv_async() => {
+                let Some(runtime) = weak_runtime.upgrade() else { break; };
+                let Ok(event) = event else {
+                    runtime.mdns_running.store(false, Ordering::Relaxed);
+                    runtime.set_mdns_error(Some("the mDNS browser event channel closed".into()));
+                    break;
+                };
+                if let mdns_sd::ServiceEvent::ServiceResolved(service) = event {
+                    let Some(card) = card_from_mdns_service(&service, local_id.as_deref()) else { continue; };
+                    let peer_id = card["agent_id"].as_str().unwrap_or_default().to_owned();
+                    let now = Instant::now();
+                    if persisted_at.get(&peer_id).is_some_and(|last| now.duration_since(*last) < RESPONDER_PEER_REFRESH) {
+                        continue;
+                    }
+                    match persist_discovered_card_with(&peer_repository, &capability_ledger, &card).await {
+                        Ok(true) => {
+                            if persisted_at.len() >= MAX_RESPONDER_TRACKED_PEERS {
+                                if let Some(oldest) = persisted_at.iter().min_by_key(|(_, at)| **at).map(|(id, _)| id.clone()) {
+                                    persisted_at.remove(&oldest);
+                                }
+                            }
+                            persisted_at.insert(peer_id, now);
+                            runtime.mdns_cards_persisted.fetch_add(1, Ordering::Relaxed);
+                            runtime.set_mdns_error(None);
+                        }
+                        Ok(false) => { persisted_at.insert(peer_id, now); }
+                        Err(error) => runtime.set_mdns_error(Some(error)),
+                    }
+                }
+            }
+            _ = health.tick() => {
+                if weak_runtime.upgrade().is_none() { break; }
+            }
+        }
+    }
+    if let Some(runtime) = weak_runtime.upgrade() {
+        runtime.mdns_running.store(false, Ordering::Relaxed);
+    }
+    let _ = daemon.unregister(&fullname);
+    let _ = daemon.stop_browse(MDNS_SERVICE_TYPE);
+    let _ = daemon.shutdown();
+}
+
+fn local_mdns_service(card: &Value) -> Result<mdns_sd::ServiceInfo, String> {
+    let agent_id = card.get("agent_id").and_then(Value::as_str)
+        .ok_or_else(|| "local Agent Card has no installation identity for mDNS".to_owned())?;
+    let url = card.get("url").and_then(Value::as_str)
+        .and_then(|value| url::Url::parse(value).ok())
+        .ok_or_else(|| "local Agent Card has no valid HTTP URL for mDNS".to_owned())?;
+    let port = url.port_or_known_default().filter(|port| *port > 0)
+        .ok_or_else(|| "local Agent Card HTTP URL has no valid TCP port for mDNS".to_owned())?;
+    let suffix = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(agent_id.as_bytes()))[..12].to_owned();
+    let websocket_scheme = card.get("websocket_url")
+        .and_then(Value::as_str)
+        .and_then(|value| url::Url::parse(value).ok())
+        .map(|url| url.scheme().to_owned())
+        .filter(|scheme| matches!(scheme.as_str(), "ws" | "wss"))
+        .unwrap_or_else(|| "ws".to_owned());
+    let version = card.get("version").and_then(Value::as_str)
+        .filter(|value| value.len() <= 180 && !value.chars().any(char::is_control))
+        .unwrap_or("unknown");
+    let name = card.get("name").and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty() && value.len() <= 120 && !value.chars().any(char::is_control))
+        .unwrap_or("Phoenix");
+    let properties = [
+        ("agent_id", agent_id),
+        ("name", name),
+        ("protocol", "alpha-a2a"),
+        ("version", version),
+        ("scheme", url.scheme()),
+        ("websocket_scheme", websocket_scheme.as_str()),
+    ];
+    mdns_sd::ServiceInfo::new(
+        MDNS_SERVICE_TYPE,
+        &format!("Phoenix-{suffix}"),
+        &format!("phoenix-{suffix}.local."),
+        "",
+        port,
+        &properties[..],
+    ).map(mdns_sd::ServiceInfo::enable_addr_auto)
+        .map_err(|error| format!("could not construct the Phoenix mDNS service: {error}"))
+}
+
+fn card_from_mdns_service(service: &mdns_sd::ResolvedService, local_id: Option<&str>) -> Option<Value> {
+    if !service.is_valid() || service.ty_domain != MDNS_SERVICE_TYPE || service.port == 0 {
+        return None;
+    }
+    let agent_id = service.get_property_val_str("agent_id")?;
+    if service.get_property_val_str("protocol")? != "alpha-a2a" {
+        return None;
+    }
+    // Alpha's card contract and Phoenix URL policy are IPv4-compatible. Ignore
+    // link-local IPv6 scope identifiers rather than constructing ambiguous URLs.
+    let address = service.get_addresses_v4().into_iter().next()?;
+    let scheme = service.get_property_val_str("scheme")
+        .filter(|scheme| matches!(*scheme, "http" | "https"))
+        .unwrap_or("http");
+    let websocket_scheme = service.get_property_val_str("websocket_scheme")
+        .filter(|scheme| matches!(*scheme, "ws" | "wss"))
+        .unwrap_or(if scheme == "https" { "wss" } else { "ws" });
+    let raw = json!({
+        "protocol": "alpha-a2a",
+        "protocol_version": "1.0",
+        "agent_id": agent_id,
+        "name": service.get_property_val_str("name").unwrap_or_else(|| service.fullname.split('.').next().unwrap_or(agent_id)),
+        "description": "Discovered through local DNS-SD",
+        "version": service.get_property_val_str("version").unwrap_or("unknown"),
+        "url": format!("{scheme}://{address}:{}", service.port),
+        "websocket_url": format!("{websocket_scheme}://{address}:{}/api/peer-network/ws", service.port),
+        "preferred_transport": "HTTP",
+        "capabilities": [],
+        "supports": ["http", "websocket", "mdns-discovery"],
+        "pairing_required": true,
+    });
+    sanitize_card(&raw, local_id, "mdns")
 }
 
 /// Start an Alpha-compatible UDP responder for the lifetime of the API runtime.
@@ -558,5 +855,30 @@ mod tests {
         let mut wrong_type = remote.clone();
         wrong_type["type"] = json!("unrelated-packet");
         assert!(validate_beacon(&serde_json::to_vec(&wrong_type).unwrap(), Some("phoenix-local")).is_none());
+    }
+
+    #[test]
+    fn mdns_cards_use_the_shared_alpha_card_validator() {
+        let valid = json!({
+            "protocol": "alpha-a2a",
+            "protocol_version": "1.0",
+            "agent_id": "alpha-mdns-peer",
+            "name": "Alpha mDNS Peer",
+            "url": "http://192.168.1.42:8080",
+            "websocket_url": "ws://192.168.1.42:8080/api/peer-network/ws",
+            "version": "1.0.0",
+            "capabilities": [],
+            "supports": ["http", "websocket", "mdns-discovery"],
+            "pairing_required": true,
+            "credential": "must-not-survive-sanitization"
+        });
+        let card = sanitize_card(&valid, Some("phoenix-local"), "mdns").unwrap();
+        assert_eq!(card["source"], "mdns");
+        assert!(card.get("credential").is_none());
+        assert!(sanitize_card(&valid, Some("alpha-mdns-peer"), "mdns").is_none());
+
+        let mut wrong_protocol = valid;
+        wrong_protocol["protocol"] = json!("unrelated");
+        assert!(sanitize_card(&wrong_protocol, Some("phoenix-local"), "mdns").is_none());
     }
 }

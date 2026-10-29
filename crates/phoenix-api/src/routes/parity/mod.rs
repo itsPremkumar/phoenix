@@ -397,6 +397,7 @@ pub mod ops_tail;
 pub mod peer_delivery;
 pub mod peer_discovery;
 pub mod peer_github;
+pub mod peer_invite;
 pub mod peer_network;
 pub mod peer_pairing_throttle;
 pub mod projects;
