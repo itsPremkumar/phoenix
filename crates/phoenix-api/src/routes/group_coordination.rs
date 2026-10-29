@@ -36,6 +36,24 @@
 //! from silence. A member with no presence row and no claims reads `unknown` with the
 //! evidence source `absent`, never `offline`, because "we did not look" and "it is gone"
 //! are different facts.
+//!
+//! Alpha-faithful details kept deliberately: subjects are normalised before they are
+//! stored (path kinds collapse `./a.py`, `src\a.py` and trailing separators into one
+//! spelling, so two agents claiming one file meet in the conflict board instead of
+//! slipping past each other); a room holds at most 400 live claims and one holder at
+//! most 25, answered with Alpha's own wording; and a release accepts the holder,
+//! `supervisor`, or `operator`, because the shared frontend's release call defaults to
+//! `supervisor` and a stricter gate would turn every default release into a conflict.
+//! Reclaiming is allowed to hand a claim back to its own holder: Alpha's store permits
+//! it, and a crashed agent that restarted legitimately picks its own work back up.
+//!
+//! Two recorded differences from Alpha remain. Holder names keep Phoenix's
+//! case-preserving bot identity rather than Alpha's lower-casing, so a claim always
+//! groups with the roster name it was filed under. And activity evidence sourced from
+//! the claim store reports `evidence.source = "claim"`, which is outside Alpha's
+//! five-source vocabulary (`run_store`, `heartbeat`, `registry`, `health`, `absent`)
+//! because Phoenix has no run-store read wired into this board yet; the frontend
+//! renders the word verbatim, so nothing breaks, but the word is Phoenix's own.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -70,6 +88,14 @@ const DEFAULT_TTL_SECONDS: f64 = 120.0;
 
 /// Longest accepted claim lifetime, in seconds.
 const MAX_TTL_SECONDS: f64 = 3600.0;
+
+/// Most live claims one room may hold at once. Alpha's flood ceiling; a claim
+/// an agent never released must not be allowed to drown the board.
+const MAX_CLAIMS_PER_ROOM: usize = 400;
+
+/// Most live claims one holder may keep in one room. Alpha's ceiling, so one
+/// agent cannot take every slot and lock its peers out of claiming anything.
+const MAX_CLAIMS_PER_BOT: usize = 25;
 
 /// The coordination routes.
 pub fn router() -> Router<AppState> {
@@ -302,12 +328,19 @@ async fn create_claim(
             CLAIM_INTENTS.join(", ")
         ));
     }
-    let subject = body.subject.trim().to_owned();
-    if subject.is_empty() || subject.len() > 2_000 || subject.chars().any(char::is_control) {
+    let raw_subject = body.subject.trim().to_owned();
+    if raw_subject.is_empty() || raw_subject.len() > 2_000 || raw_subject.chars().any(char::is_control) {
         return unprocessable(
             "subject must be 1-2000 bytes and contain no control characters",
         );
     }
+    // Alpha normalises path subjects before storing them, so `./a.py`, `a.py`
+    // and a Windows-spelled path are one claim rather than three; the conflict
+    // board can only see an overlap when the store agrees on the spelling.
+    let subject = match normalise_subject(&raw_subject, &kind) {
+        Some(subject) if !subject.is_empty() => subject,
+        _ => return unprocessable("a claim needs a non-empty subject"),
+    };
     let detail = body.detail.clone().unwrap_or_default();
     if detail.len() > 500 {
         return unprocessable("detail must be at most 500 bytes");
@@ -340,18 +373,25 @@ async fn create_claim(
     };
 
     let now = now_seconds();
-    // A claim is identified by (room, holder, subject): the same holder asking again
-    // renews its claim instead of stacking a second row on the same work.
-    let existing = match room_claims(&ledger, &group.id).await {
-        Ok((records, _)) => records.into_iter().find(|record| {
-            record.body.get("holder").and_then(Value::as_str) == Some(holder.as_str())
-                && record.body.get("subject").and_then(Value::as_str) == Some(subject.as_str())
-                && effective_state(&record.body, now) != "released"
-        }),
+    // A claim is identified by (room, holder, kind, subject): the same holder
+    // asking again for the same work renews its claim instead of stacking a
+    // second row on it. Only a *live* claim is a renewal target — an expired or
+    // orphaned one is not, so re-claiming that work creates a fresh claim and
+    // the old row's state keeps telling its own story. That is Alpha's rule,
+    // and it is what keeps an orphaned claim from being silently reactivated
+    // around the reclaim gate.
+    let records = match room_claims(&ledger, &group.id).await {
+        Ok((records, _)) => records,
         Err(response) => return response,
     };
+    let existing = records.iter().find(|record| {
+        record.body.get("holder").and_then(Value::as_str) == Some(holder.as_str())
+            && record.body.get("subject").and_then(Value::as_str) == Some(subject.as_str())
+            && record.body.get("kind").and_then(Value::as_str) == Some(kind.as_str())
+            && effective_state(&record.body, now) == "active"
+    });
 
-    let (claim_id, expected_version, created_at, event_kind) = match &existing {
+    let (claim_id, expected_version, created_at, event_kind) = match existing {
         Some(record) => (
             record.record_id.clone(),
             Some(record.version),
@@ -362,7 +402,32 @@ async fn create_claim(
                 .unwrap_or(now),
             "claim_renewed",
         ),
-        None => (new_id("gclm"), Some(0), now, "claim_taken"),
+        None => {
+            // Alpha's flood ceilings, checked only on the create path: a
+            // renewal never consumes a slot, but a new claim cannot take the
+            // room's last one. Counting runs over the visible newest-500
+            // records, so a page that has truncated cannot see every live
+            // claim; the board discloses that bound and this gate is
+            // best-effort against it.
+            let is_live = |record: &LedgerRecord| effective_state(&record.body, now) == "active";
+            let live_in_room = records.iter().filter(|record| is_live(record)).count();
+            if live_in_room >= MAX_CLAIMS_PER_ROOM {
+                return unprocessable(format!("A room holds at most {MAX_CLAIMS_PER_ROOM} live claims."));
+            }
+            let live_for_holder = records
+                .iter()
+                .filter(|record| {
+                    is_live(record)
+                        && record.body.get("holder").and_then(Value::as_str) == Some(holder.as_str())
+                })
+                .count();
+            if live_for_holder >= MAX_CLAIMS_PER_BOT {
+                return unprocessable(format!(
+                    "An agent holds at most {MAX_CLAIMS_PER_BOT} live claims; release one first."
+                ));
+            }
+            (new_id("gclm"), Some(0), now, "claim_taken")
+        }
     };
     let mut claim = json!({
         "claim_id": claim_id,
@@ -384,17 +449,22 @@ async fn create_claim(
         "orphaned_at": Value::Null,
         "orphan_evidence": Value::Null,
     });
-    if let Some(record) = &existing {
-        // Keep the history a renewal must not erase: a claim that was orphaned and
-        // then renewed by its own holder still owes the board that fact.
-        claim["orphaned_at"] = record.body.get("orphaned_at").cloned().unwrap_or(Value::Null);
-        claim["orphan_evidence"] = record
-            .body
-            .get("orphan_evidence")
-            .cloned()
-            .unwrap_or(Value::Null);
+    if let Some(record) = existing {
+        // Keep the hand-off history a renewal must not erase: a claim that has
+        // been reclaimed before still owes the board that lineage.
         if let Some(history) = record.body.get("reclaims") {
             claim["reclaims"] = history.clone();
+        }
+        // A renewal that does not say more keeps what it said before: Alpha
+        // overwrites detail and run_id only when the renewal supplies them, so
+        // a pulse renewing a claim cannot blank the context it recorded.
+        if detail.is_empty() {
+            if let Some(previous) = record.body.get("detail").and_then(Value::as_str) {
+                claim["detail"] = json!(previous);
+            }
+        }
+        if body.run_id.as_deref().map(str::trim).filter(|value| !value.is_empty()).is_none() {
+            claim["run_id"] = record.body.get("run_id").cloned().unwrap_or(Value::Null);
         }
     }
     match ledger
@@ -437,13 +507,6 @@ async fn release_claim(
         Err(response) => return response,
     };
     let now = now_seconds();
-    let state_name = effective_state(&record.body, now);
-    if state_name != "active" {
-        // Releasing a claim nobody holds would report a hand-off that never happened.
-        return crate::routes::parity::conflict(format!(
-            "claim is '{state_name}', so there is nothing to release"
-        ));
-    }
     let owner_was = record
         .body
         .get("holder")
@@ -454,18 +517,24 @@ async fn release_claim(
     if requested.len() > 64 || requested.chars().any(char::is_control) {
         return unprocessable("holder must be at most 64 bytes and contain no control characters");
     }
+    // Alpha's store lets the holder, `supervisor`, or the operator release, and
+    // the shared frontend's release call defaults `holder` to `supervisor` — so
+    // a stricter gate here would turn every default release into a conflict.
+    // A forced release is the operator's, and it is reported as such rather than
+    // passed off as the holder's own decision.
     let by = if body.force {
-        // A forced release is the operator's, and it is reported as such rather than
-        // passed off as the holder's own decision.
         "operator".to_owned()
+    } else if requested == owner_was || requested == "supervisor" || requested == "operator" {
+        requested.clone()
     } else {
-        if requested != owner_was {
-            return crate::routes::parity::conflict(format!(
-                "not the holder: `{requested}` does not own this claim"
-            ));
-        }
-        owner_was.clone()
+        return crate::routes::parity::conflict(format!(
+            "not the holder: `{requested}` does not own this claim"
+        ));
     };
+    // Any recorded state may be released, matching Alpha's store: an operator
+    // declining an orphaned claim, or re-releasing a released one, is a real
+    // hand-off decision, not a state error. The claim's prior state travels in
+    // the journal event either way.
     let mut claim = record.body.clone();
     claim["state"] = json!("released");
     claim["released_at"] = json!(now);
@@ -478,7 +547,12 @@ async fn release_claim(
             claim,
             Some(record.version),
             "claim_released",
-            json!({"by": by, "owner_was": owner_was, "force": body.force}),
+            json!({
+                "by": by,
+                "owner_was": owner_was,
+                "force": body.force,
+                "was": record.body.get("state").cloned().unwrap_or(Value::Null),
+            }),
         )
         .await
     {
@@ -553,15 +627,10 @@ async fn reclaim_claim(
             "holder '{from}' is {holder_state}, not crashed; its claim may still be live work"
         ));
     }
-    if holder == from {
-        return unprocessable("holder already owns this claim; reclaim moves it to a different bot");
-    }
-    let ttl = record
-        .body
-        .get("ttl_seconds")
-        .and_then(Value::as_f64)
-        .filter(|ttl| ttl.is_finite() && *ttl > 0.0 && *ttl <= MAX_TTL_SECONDS)
-        .unwrap_or(DEFAULT_TTL_SECONDS);
+    // Alpha's store lets the holder reclaim its own claim: a crashed agent that
+    // restarted legitimately picks its own work back up, and refusing that would
+    // force a phantom second holder onto work that was never handed away.
+    let ttl = DEFAULT_TTL_SECONDS;
     let mut claim = record.body.clone();
     // The hand-off history travels with the claim, so a board that shows the new
     // holder can also explain where the work came from.
@@ -573,12 +642,23 @@ async fn reclaim_claim(
     history.push(json!({"from": from, "to": holder, "at": now, "actor": "operator"}));
     claim["reclaims"] = json!(history);
     claim["holder"] = json!(holder);
-    claim["run_id"] = body
+    // A supplied run id re-points the claim at the new holder's run; without one
+    // the recorded run id is kept, because clearing it would erase the only
+    // pointer to the work being handed over.
+    if let Some(run_id) = body
         .run_id
-        .clone()
+        .as_deref()
+        .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map_or(Value::Null, Value::String);
+    {
+        claim["run_id"] = json!(run_id);
+    }
     claim["state"] = json!("active");
+    // Alpha clears the orphan bookkeeping on reclaim: the hand-off is recorded in
+    // the reclaims history and the journal, and a claim that is active again must
+    // not still read as orphaned on the board.
+    claim["orphaned_at"] = Value::Null;
+    claim["orphan_evidence"] = Value::Null;
     claim["renewed_at"] = json!(now);
     claim["expires_at"] = json!(now + ttl);
     let event = json!({"from": from, "to": holder, "run_id": body.run_id});
@@ -661,7 +741,11 @@ async fn reconcile_room(
         let mut claim = record.body.clone();
         claim["state"] = json!("orphaned");
         claim["orphaned_at"] = json!(now);
+        // `reason` is the machine word a client can assert on, in the shape
+        // Alpha's orphan evidence uses; the remaining keys are Phoenix's own
+        // account of where that verdict came from.
         claim["orphan_evidence"] = json!({
+            "reason": "presence_crashed",
             "source": "presence",
             "status": "crashed",
             "observed_at": now,
@@ -722,7 +806,10 @@ async fn reconcile_room(
         .map(|error| error.to_string());
 
     // Announcing is a write to the room transcript. A failed announcement is reported
-    // as `announced: 0` with the reason, never rounded up to "done".
+    // as `announced: 0` with the reason, never rounded up to "done". Alpha counts one
+    // announcement per orphaned claim; Phoenix posts a single transcript message for
+    // the batch, so when that message lands every orphan was announced and the count
+    // is the orphan count — and when it fails, nothing was.
     let (announced, announce_warning) = if orphaned.is_empty() {
         (0usize, None)
     } else {
@@ -751,7 +838,7 @@ async fn reconcile_room(
             })
             .await;
         match written {
-            Ok(()) => (1usize, None),
+            Ok(()) => (orphaned.len(), None),
             Err(error) => (0usize, Some(error.to_string())),
         }
     };
@@ -760,6 +847,10 @@ async fn reconcile_room(
         "ok": true,
         "room": group.name,
         "crashed": crashed,
+        // Phoenix has no process-liveness evidence: nothing here can prove a pid
+        // is gone, so the list Alpha fills from process exits is always empty and
+        // the field travels only to keep the receipt's shape.
+        "process_gone": [],
         "orphaned": orphaned,
         "announced": announced,
         "event_warning": event_warning,
@@ -1044,75 +1135,181 @@ fn agent_json(
     })
 }
 
-/// Soft conflicts: more than one live claim on one subject.
+/// Soft conflicts: overlapping live claims held by different agents, computed
+/// pairwise like Alpha's `detect_soft_conflicts`.
 ///
-/// A conflict never blocks a write; it is reported so the board can show it. It is
-/// `reclaimable` only when one of the holders recorded a crash.
+/// Three exclusions, each of which would otherwise train agents to ignore the
+/// signal: one agent holding two overlapping claims is reasoning about work it
+/// already owns, so that is never a conflict; two claims of one subject by the
+/// same holder are that agent's own bookkeeping; and a claim pair only meets
+/// when their subjects overlap, where a `dir` claim covers the subjects beneath
+/// it in both directions. A conflict never blocks a write; it is reported so
+/// the board can show it. It is `reclaimable` only when one of the two holders
+/// recorded a crash — `unresponsive` may be a slow tool call, and taking that
+/// work would hand live work away.
 fn conflicts_json(live: &[Value], activity_by_bot: &BTreeMap<String, String>) -> Vec<Value> {
-    let mut by_subject: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
-    for claim in live {
-        let subject = claim
-            .get("subject")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        by_subject.entry(subject).or_default().push(claim);
-    }
     let mut conflicts = Vec::new();
-    for (subject, claims) in by_subject {
-        let holders: BTreeSet<&str> = claims
-            .iter()
-            .filter_map(|claim| claim.get("holder").and_then(Value::as_str))
-            .collect();
-        // Two claims from the same holder are a renewal artefact, not a conflict.
-        if holders.len() < 2 {
-            continue;
-        }
-        let mut states = Map::new();
-        let mut dead_holder = None;
-        for holder in &holders {
-            let state = activity_by_bot
-                .get(*holder)
-                .cloned()
-                .unwrap_or_else(|| "unknown".to_owned());
-            if state == "crashed" && dead_holder.is_none() {
-                dead_holder = Some((*holder).to_owned());
+    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+    for (index, first) in live.iter().enumerate() {
+        for second in live.iter().skip(index + 1) {
+            let first_holder = first.get("holder").and_then(Value::as_str).unwrap_or_default();
+            let second_holder = second.get("holder").and_then(Value::as_str).unwrap_or_default();
+            if first_holder == second_holder {
+                continue;
             }
-            states.insert((*holder).to_owned(), json!(state));
+            let first_kind = first.get("kind").and_then(Value::as_str).unwrap_or("file");
+            let second_kind = second.get("kind").and_then(Value::as_str).unwrap_or("file");
+            let first_subject = first.get("subject").and_then(Value::as_str).unwrap_or_default();
+            let second_subject = second.get("subject").and_then(Value::as_str).unwrap_or_default();
+            if !subjects_overlap(first_kind, first_subject, second_kind, second_subject) {
+                continue;
+            }
+            let mut key = [first_subject.to_owned(), second_subject.to_owned()];
+            key.sort();
+            if !seen.insert((key[0].clone(), key[1].clone())) {
+                continue;
+            }
+            let mut holders = vec![first_holder.to_owned(), second_holder.to_owned()];
+            holders.sort();
+            holders.dedup();
+            let mut states = Map::new();
+            let mut dead: Vec<&str> = Vec::new();
+            for holder in &holders {
+                let state = activity_by_bot
+                    .get(holder.as_str())
+                    .cloned()
+                    .unwrap_or_else(|| "unknown".to_owned());
+                if state == "crashed" {
+                    dead.push(holder.as_str());
+                }
+                states.insert(holder.clone(), json!(state));
+            }
+            let reclaimable = !dead.is_empty();
+            // One subject of overlap renders once; two different subjects render
+            // as the pair Alpha's board shows, so `src/a + src/b` reads as one
+            // overlap rather than two unrelated rows.
+            let subject = if first_subject == second_subject {
+                first_subject.to_owned()
+            } else {
+                format!("{first_subject} + {second_subject}")
+            };
+            let kind = if first_kind == second_kind {
+                first_kind.to_owned()
+            } else {
+                "mixed".to_owned()
+            };
+            let reason = |claim: &Value| {
+                claim
+                    .get("detail")
+                    .and_then(Value::as_str)
+                    .filter(|detail| !detail.is_empty())
+                    .or_else(|| claim.get("intent").and_then(Value::as_str))
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            let detail = if reclaimable {
+                format!("{first_subject} and {second_subject} overlap; {} is crashed so it is available to take", dead[0])
+            } else {
+                format!("{} and {} both claim {subject}", holders[0], holders[1])
+            };
+            conflicts.push(json!({
+                "subject": subject,
+                "kind": kind,
+                "holders": holders,
+                "claim_ids": [
+                    first.get("claim_id").cloned().unwrap_or(Value::Null),
+                    second.get("claim_id").cloned().unwrap_or(Value::Null),
+                ],
+                "reasons": [reason(first), reason(second)],
+                "states": states,
+                "reclaimable": reclaimable,
+                "dead_holder": dead.first().map(|holder| (*holder).to_owned()),
+                "detail": detail,
+            }));
         }
-        let reclaimable = dead_holder.is_some();
-        let mut reasons = vec!["multiple_live_claims".to_owned()];
-        if reclaimable {
-            reasons.push("holder_crashed".to_owned());
-        }
-        let detail = match &dead_holder {
-            Some(dead) => format!(
-                "{count} live claims on `{subject}`; {dead} is crashed, so the subject is free to take",
-                count = holders.len()
-            ),
-            None => format!(
-                "{count} live claims on `{subject}` and no holder has crashed",
-                count = holders.len()
-            ),
-        };
-        conflicts.push(json!({
-            "subject": subject,
-            "kind": claims
-                .first()
-                .and_then(|claim| claim.get("kind").and_then(Value::as_str))
-                .unwrap_or("file"),
-            "holders": holders.iter().copied().collect::<Vec<_>>(),
-            "claim_ids": claims
-                .iter()
-                .filter_map(|claim| claim.get("claim_id").and_then(Value::as_str))
-                .collect::<Vec<_>>(),
-            "reasons": reasons,
-            "states": states,
-            "reclaimable": reclaimable,
-            "dead_holder": dead_holder,
-            "detail": detail,
-        }));
     }
     conflicts
+}
+
+/// Whether a directory claim covers a subject beneath it.
+///
+/// A path that equals the container *is* the container, so exact matches are
+/// handled before this is consulted; the trailing separators are folded so
+/// `src/api/` and `src/api` cover the same children.
+fn covers(container: &str, child: &str) -> bool {
+    if container.is_empty() || child.is_empty() {
+        return false;
+    }
+    let mut prefix = container.trim_end_matches('/').to_owned();
+    prefix.push('/');
+    child.starts_with(&prefix)
+}
+
+/// Whether two claim subjects overlap: exact for every kind, plus a `dir`
+/// claim covering nested subjects in both directions, matching Alpha's rule
+/// so a claim and a lock-style reader can never disagree about coverage.
+fn subjects_overlap(a_kind: &str, a_subject: &str, b_kind: &str, b_subject: &str) -> bool {
+    if a_subject.is_empty() || b_subject.is_empty() {
+        return false;
+    }
+    if a_subject == b_subject {
+        return true;
+    }
+    if a_kind == "dir" && covers(a_subject, b_subject) {
+        return true;
+    }
+    if b_kind == "dir" && covers(b_subject, a_subject) {
+        return true;
+    }
+    false
+}
+
+/// Collapse a path subject to one canonical spelling, mirroring Alpha's
+/// `normalise_subject`.
+///
+/// `./a.py`, `src\a.py`-style Windows separators and trailing slashes are the
+/// same file as their plain spelling; a store that treats them as three
+/// silently lets two agents claim one file. Non-path kinds (`symbol`, `task`,
+/// `requirement`) are identifiers rather than paths and are only stripped.
+/// `None` means the subject carried no work after normalisation (`"."`,
+/// `"a/.."`), which Alpha refuses with a 422.
+fn normalise_subject(subject: &str, kind: &str) -> Option<String> {
+    let raw = subject.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if !matches!(kind, "file" | "dir" | "artifact") {
+        return Some(raw.to_owned());
+    }
+    let unified = raw.replace('\\', "/");
+    let absolute = unified.starts_with('/');
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in unified.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                // `..` cannot climb past the root of an absolute path; on a
+                // relative one it stays literal at the top, which is what
+                // posixpath.normpath does too.
+                if let Some(last) = segments.last() {
+                    if *last != ".." {
+                        segments.pop();
+                    } else if !absolute {
+                        segments.push("..");
+                    }
+                } else if !absolute {
+                    segments.push("..");
+                }
+            }
+            other => segments.push(other),
+        }
+    }
+    let collapsed = segments.join("/");
+    let result = if absolute { format!("/{collapsed}") } else { collapsed };
+    if result.is_empty() || result == "." {
+        return None;
+    }
+    Some(result)
 }
 
 #[cfg(test)]
@@ -1151,5 +1348,67 @@ mod tests {
         assert_eq!(conflicts.len(), 1);
         assert_eq!(conflicts[0]["reclaimable"], json!(true));
         assert_eq!(conflicts[0]["dead_holder"], json!("bot-b"));
+    }
+
+    #[test]
+    fn a_directory_claim_covers_the_subjects_beneath_it() {
+        let claim = |holder: &str, kind: &str, subject: &str| {
+            json!({"claim_id": format!("c_{holder}"), "holder": holder, "kind": kind, "subject": subject})
+        };
+        // A file under a claimed directory overlaps it.
+        let live = vec![
+            claim("bot-a", "dir", "src/api"),
+            claim("bot-b", "file", "src/api/routes.py"),
+        ];
+        assert_eq!(conflicts_json(&live, &BTreeMap::new()).len(), 1);
+        // Coverage runs in both directions.
+        let live = vec![
+            claim("bot-a", "file", "src/api/routes.py"),
+            claim("bot-b", "dir", "src/api/"),
+        ];
+        assert_eq!(conflicts_json(&live, &BTreeMap::new()).len(), 1);
+        // A sibling path is not covered.
+        let live = vec![
+            claim("bot-a", "dir", "src/api"),
+            claim("bot-b", "file", "src/web/routes.py"),
+        ];
+        assert!(conflicts_json(&live, &BTreeMap::new()).is_empty());
+        // Different kinds of the same subject render as `mixed`.
+        let live = vec![
+            claim("bot-a", "dir", "src/api"),
+            claim("bot-b", "symbol", "src/api"),
+        ];
+        let conflicts = conflicts_json(&live, &BTreeMap::new());
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0]["kind"], json!("mixed"));
+    }
+
+    #[test]
+    fn a_path_subject_collapses_to_one_spelling() {
+        assert_eq!(
+            normalise_subject("./src/a.py", "file").as_deref(),
+            Some("src/a.py")
+        );
+        assert_eq!(
+            normalise_subject("src\\api\\a.py", "file").as_deref(),
+            Some("src/api/a.py")
+        );
+        assert_eq!(
+            normalise_subject("src/api/", "dir").as_deref(),
+            Some("src/api")
+        );
+        assert_eq!(
+            normalise_subject("src/a/../b.py", "file").as_deref(),
+            Some("src/b.py")
+        );
+        // Non-path kinds are identifiers and keep their spelling.
+        assert_eq!(
+            normalise_subject("  AuthFlow.review  ", "symbol").as_deref(),
+            Some("AuthFlow.review")
+        );
+        // A subject that normalises to nothing carries no work.
+        assert_eq!(normalise_subject(".", "file"), None);
+        assert_eq!(normalise_subject("a/..", "file"), None);
+        assert_eq!(normalise_subject("   ", "task"), None);
     }
 }

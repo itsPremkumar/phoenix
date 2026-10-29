@@ -365,12 +365,41 @@ backend used the configured embedded SurrealDB datastore.
   no crash detector and no per-bot heartbeat threshold, so a silent bot reads
   `unknown` with evidence source `absent`, never `offline`. `reconcile` moves a
   crashed holder's live claims to `orphaned`, journals the decision in both the
-  claim ledger and the room event journal, and posts one system announcement,
-  reporting `announced: 0` plus a reason when that write fails. `reclaim` requires
-  *both* an orphaned claim and a holder whose presence still reads `crashed`, and
-  answers 409 otherwise; a forced release is reported as the operator's rather
-  than the holder's. Claim TTLs (1-3600 s, default 120) are projected as `expired`
-  on read and reconciled on the next write.
+  claim ledger and the room event journal, and posts one system announcement;
+  the receipt carries Alpha's `process_gone` key (always empty — Phoenix has no
+  process-liveness evidence) and reports `announced` as the orphan count when the
+  announcement lands, `0` plus a reason when it fails. `reclaim` requires *both*
+  an orphaned claim and a holder whose presence still reads `crashed`, and
+  answers 409 otherwise; it allows handing a claim back to its own holder (Alpha's
+  store permits a restarted agent to reclaim its own work), clears the orphan
+  bookkeeping it reactivates (the hand-off stays in the claim's `reclaims`
+  history and the journal), keeps the recorded run id when the request does not
+  supply a new one, and resets the lease to the 120 s default as Alpha does.
+  Release accepts the holder, `supervisor`, or `operator` — the shared frontend
+  defaults `holder` to `supervisor` — works from any recorded state (an operator
+  may decline an orphaned claim), and a forced release is reported as the
+  operator's rather than the holder's. Claim subjects are normalised before they
+  are stored: path kinds (`file`, `dir`, `artifact`) collapse `./a.py`, Windows
+  separators and trailing slashes into one spelling, so two agents claiming one
+  file meet in the conflict board instead of slipping past each other; a subject
+  that normalises to nothing is refused. Alpha's flood ceilings are enforced on
+  the create path (400 live claims per room, 25 per holder, Alpha's wording),
+  counted over the newest 500 ledger records, so a truncated page makes that gate
+  best-effort. A renewal targets only a *live* claim with the same holder, kind
+  and subject — never an expired or orphaned one, which is what keeps an orphaned
+  claim from being reactivated around the reclaim gate — and keeps the recorded
+  detail and run id the renewal does not resupply. Conflicts are computed
+  pairwise like Alpha's `detect_soft_conflicts`: two live claims from different
+  holders whose subjects overlap, where a `dir` claim covers the subjects beneath
+  it in both directions, different kinds render as `mixed`, and a conflict is
+  `reclaimable` only when a holder recorded a crash. Claim TTLs (1-3600 s,
+  default 120) are projected as `expired` on read and reconciled on the next
+  write.
+  Two recorded differences from Alpha remain in this family: holder names keep
+  Phoenix's case-preserving bot identity rather than Alpha's lower-casing, and
+  claim-sourced activity evidence reports `evidence.source = "claim"`, which is
+  outside Alpha's five-source vocabulary because Phoenix has no run-store read
+  wired into this board (the frontend renders the word verbatim).
   Remaining gaps: inherited and rule-matched effective membership is not resolved,
   so `direct_count` equals `effective_count` unless a claim holder is no longer a
   member; the room read pages the newest 500 ledger records for the owner before
@@ -382,6 +411,10 @@ backend used the configured embedded SurrealDB datastore.
   The legacy `/claims` routes are unchanged and still use the group repository;
   `DELETE /claims/{claim_id}` now performs a real release, having previously
   called the repository's opposite transition while answering `released: true`.
+  The extraction also removed the duplicate route registrations the interim state
+  carried: the old `groups.rs` handlers answered the same five paths with the
+  legacy claim rows, which would have failed at Axum router build once the new
+  module was mounted.
 - Run-message inspection: **implemented, not yet verified** at
   `GET /api/threads/{thread_id}/runs/{run_id}/messages`, with run/thread and
   owner checks and sequence fields.
@@ -572,7 +605,7 @@ migrations, recovery procedure and the Windows build/run/debug recipe are in
 | Company board/attendance/KPIs, arena | `routes/parity/office.rs` | board moves journalled; arena snapshots profiles at run start |
 | Operator surfaces: jobs, missions, MCP config, mods, group runs, provider config, peers, scenarios, anomalies, run artifact archive | `routes/parity/surfaces.rs` | Provider configure accepts the existing frontend's `api_key`, encrypts it in the owner-scoped SurrealDB credential vault, and stores only the reference; explicit `api_key: null` clears the saved reference and mask while leaving the encrypted vault record available for audit/history. It also accepts an owner-validated `credential_ref`, a validated `api_key_env` name (its value stays in the process environment), and extra endpoint headers encrypted in the same vault (only normalized, sorted header names are exposed). Request fields are validated before secret writes, model metadata is bounded, and Phoenix's egress policy screens HTTPS remote endpoints including DNS answers or permits explicit loopback `kind=local`. Dynamic provider calls repeat endpoint validation, pin current DNS answers, and reject redirects. Model removal preserves the provider; provider removal writes an inactive tombstone. Provider settings do not globally hot-reload `ModelRouter`; request-scoped model construction uses the saved owner credential without mutating shared runtime configuration. Retained encrypted vault records are not purged by provider removal. Credential submission's pending-request transition is best-effort after vault storage. Source-only; tests authored, not run. |
 | Group claim reclaim | `routes/groups.rs` | repaired: release + re-claim instead of release-only |
-| Peer network: pairing, trust, conversations, messages, transcripts, agent card | `routes/parity/peer_network.rs`, `routes/parity/peer_delivery.rs`, `routes/parity/peer_discovery.rs`, `routes/parity/peer_invite.rs`, `routes/parity/peer_pairing_throttle.rs`, `routes/parity/peer_github.rs` | SurrealDB peer identities and pairing credentials; authenticated HTTP/WebSocket ingress; bounded HTTP delivery with WebSocket fallback; on-demand Alpha-compatible UDP and a lifecycle-managed UDP responder; optional opt-in DNS-SD publication/browsing; Alpha connection-string invite mint/redeem and durable SurrealDB replay watermark; bounded GitHub card discovery; card validation, paired-endpoint protection, and durable roster/cache writes; live adapter counters/status; durable two-tier pairing throttle; GitHub card publishing; and a drafted opt-in auto-reply path that checks active pairing and operator policy before dispatch. Source-only, uncompiled and unverified; mDNS interoperability, replay race/recovery behavior, claim-expiry/recovery, card signing, complete legacy-bearer conversion, and end-to-end agent-turn behavior remain incomplete. |
+| Peer network: pairing, trust, conversations, messages, transcripts, agent card | `routes/parity/peer_network.rs`, `routes/parity/peer_delivery.rs`, `routes/parity/peer_discovery.rs`, `routes/parity/peer_invite.rs`, `routes/parity/peer_pairing_throttle.rs`, `routes/parity/peer_github.rs` | SurrealDB peer identities and pairing credentials; authenticated HTTP/WebSocket ingress; bounded HTTP delivery with WebSocket fallback; on-demand Alpha-compatible UDP and a lifecycle-managed UDP responder; optional opt-in DNS-SD publication/browsing; Alpha connection-string invite mint/redeem and durable SurrealDB replay watermark; bounded GitHub card discovery; card validation, paired-endpoint protection, and durable roster/cache writes; live adapter counters/status; durable two-tier pairing throttle; GitHub card publishing; and a drafted opt-in auto-reply path that checks active pairing and operator policy before dispatch. Outbound delivery honours `peer_network.enabled` like the ingress routes already do: with the switch off, a send writes a `not_attempted` delivery outcome and a conversation journal entry saying nothing was transmitted, and the persisted message stays in the local transcript — no peer receipt is fabricated. Source-only, uncompiled and unverified; mDNS interoperability, replay race/recovery behavior, claim-expiry/recovery, card signing, complete legacy-bearer conversion, and end-to-end agent-turn behavior remain incomplete. |
 | Intelligence cockpit: state, mode, capabilities, inventory, experts, journal, replay, regressions, snapshots, investigations, paging, health, difficulty | `routes/parity/intelligence.rs` | projections over ledger state and the existing expert catalog |
 | Autonomy sentinel: derived signals, reports, escalations | `routes/parity/autonomy.rs` | each run derives signals from overdue jobs, failed/blocked records and undrained queues |
 | Mission lifecycle: detail, guarded transitions, threads, artifacts, observations, acceptance of record | `routes/parity/missions_ext.rs` | completion requires every acceptance criterion to be met |

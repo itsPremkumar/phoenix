@@ -453,22 +453,6 @@ pub trait GroupGraphRepository: Send + Sync {
         Ok(true)
     }
 
-    /// Record a requested group reconciliation as an append-only group event.
-    /// This is an audit record; it does not silently mutate claims or membership.
-    async fn initiate_reconcile(&self, group_id: &str, resolution: &str) -> Result<()> {
-        let event = GroupEventRow {
-            id: phoenix_core::EventId::new().to_string(),
-            group_id: group_id.to_owned(),
-            seq: 0,
-            kind: "reconciliation.requested".to_owned(),
-            actor: Some("operator".to_owned()),
-            message: Some(resolution.to_owned()),
-            payload: serde_json::json!({"resolution": resolution}).to_string(),
-            created_at: chrono::Utc::now().to_rfc3339(),
-        };
-        self.append_group_event(&event).await?;
-        Ok(())
-    }
     async fn insert_group_rule(&self, rule: &GroupRuleRow) -> Result<()> {
         self.sqlite_store()
             .ok_or_else(|| {

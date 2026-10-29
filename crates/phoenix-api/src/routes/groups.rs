@@ -53,12 +53,9 @@ pub fn router() -> Router<AppState> {
             "/api/groups/{name}/members/{bot_name}/exclude",
             post(exclude_member),
         )
-        // Coordination.
-        .route(
-            "/api/groups/{name}/coordination",
-            get(get_coordination).post(claim_resource).delete(release_claim),
-        )
-        .route("/api/groups/{name}/reconcile", post(initiate_reconcile))
+        // Coordination (activity, claims, conflicts) is registered by
+        // `routes::group_coordination`, which owns the Alpha contract for
+        // `/coordination`, `/coordination/claims/*` and `/reconcile`.
         // Messages.
         .route(
             "/api/groups/{name}/messages",
@@ -124,18 +121,6 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/groups/{name}/claims/{claim_id}/reclaim",
             post(reclaim_claim_resource),
-        )
-        .route(
-            "/api/groups/{name}/coordination/claims",
-            post(coordination_claim),
-        )
-        .route(
-            "/api/groups/{name}/coordination/claims/{claim_id}/release",
-            post(coordination_release),
-        )
-        .route(
-            "/api/groups/{name}/coordination/claims/{claim_id}/reclaim",
-            post(coordination_reclaim),
         )
         // Rules.
         .route(
@@ -206,7 +191,7 @@ pub struct AddMember {
     pub role: Option<String>,
 }
 
-/// Body of `POST /api/groups/{name}/coordination/claim`.
+/// Body of `POST /api/groups/{name}/claims/{claim_id}/reclaim`.
 #[derive(Debug, Deserialize)]
 pub struct ClaimResource {
     /// The resource to claim (e.g. a tool, a capability, a task).
@@ -214,16 +199,6 @@ pub struct ClaimResource {
     /// The purpose of the claim.
     #[serde(default)]
     pub purpose: Option<String>,
-}
-
-/// Body of `POST /api/groups/{name}/reconcile`.
-#[derive(Debug, Deserialize)]
-pub struct ReconcileRequest {
-    /// The resolution mode: "accept" or "reject".
-    pub resolution: String,
-    /// Optional reason for the resolution.
-    #[serde(default)]
-    pub reason: Option<String>,
 }
 
 /// Body of `POST /api/groups/{name}/messages`.
@@ -677,25 +652,6 @@ async fn reclaim_claim_resource(
     {
         Ok(true) => Json(json!({"claimed": body.resource})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "claim not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-    }
-}
-
-async fn initiate_reconcile(
-    State(state): State<AppState>,
-    Path(name): Path<String>,
-    Json(body): Json<ReconcileRequest>,
-) -> Response {
-    let group = match resolve(&state, &name).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    match state
-        .groups()
-        .initiate_reconcile(&group.id, &body.resolution)
-        .await
-    {
-        Ok(()) => Json(json!({"reconciled": true})).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
@@ -1369,24 +1325,6 @@ async fn list_claims(State(state): State<AppState>, Path(name): Path<String>) ->
     }
 }
 
-/// Read the active coordination state using the canonical group claim records.
-async fn get_coordination(State(state): State<AppState>, Path(name): Path<String>) -> Response {
-    let group = match resolve(&state, &name).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    match state.groups().list_group_claims(&group.id).await {
-        Ok(claims) => Json(json!({
-            "group_id": group.id,
-            "group_name": group.name,
-            "active_claims": claims.len(),
-            "claims": claims.iter().map(claim_json).collect::<Vec<_>>(),
-        }))
-        .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-    }
-}
-
 async fn claim_resource(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -1437,79 +1375,18 @@ async fn release_claim(
     let Some(claim) = claims.into_iter().find(|claim| claim.id == claim_id) else {
         return api_error(StatusCode::NOT_FOUND, "claim not found");
     };
+    // `DELETE /claims/{claim_id}` releases a held claim. The repository's
+    // `claim_resource` is the opposite transition (it reopens a released claim), so
+    // using it here would have answered "released" while leaving the claim held.
     match state
         .groups()
-        .claim_resource(&group.id, &claim.id, &claim.resource)
+        .release_group_claim(&group.id, &claim.resource)
         .await
     {
         Ok(true) => Json(json!({"released": true})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "claim not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
-}
-
-async fn coordination_claim(
-    State(state): State<AppState>,
-    Path(name): Path<String>,
-    Json(body): Json<Claim>,
-) -> Response {
-    claim_resource(State(state), Path(name), Json(body)).await
-}
-
-async fn coordination_release(
-    State(state): State<AppState>,
-    Path((name, claim_id)): Path<(String, String)>,
-) -> Response {
-    release_claim(State(state), Path((name, claim_id))).await
-}
-
-async fn coordination_reclaim(
-    State(state): State<AppState>,
-    Path((name, claim_id)): Path<(String, String)>,
-) -> Response {
-    let group = match resolve(&state, &name).await {
-        Ok(group) => group,
-        Err(response) => return response,
-    };
-    let claims = state
-        .groups()
-        .list_group_claims(&group.id)
-        .await
-        .unwrap_or_default();
-    let Some(claim) = claims.into_iter().find(|claim| claim.id == claim_id) else {
-        return api_error(StatusCode::NOT_FOUND, "claim not found");
-    };
-    // Reclaim = release the stale claim, then claim the same resource again for the
-    // same bot under a fresh claim id. Releasing alone would leave the resource
-    // unclaimed, which is not what "reclaim" means to the caller.
-    match state
-        .groups()
-        .release_group_claim(&group.id, &claim.resource)
-        .await
-    {
-        Ok(true) => {}
-        Ok(false) => return api_error(StatusCode::NOT_FOUND, "claim not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-    }
-    let id = format!("gclm_{}", uuid::Uuid::now_v7().simple());
-    if let Err(error) = state
-        .groups()
-        .claim_group_resource(
-            &id,
-            &group.id,
-            &claim.bot_name,
-            &claim.resource,
-            claim.detail.as_deref(),
-        )
-        .await
-    {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-    }
-    (
-        StatusCode::CREATED,
-        Json(json!({"reclaimed": true, "id": id, "resource": claim.resource})),
-    )
-        .into_response()
 }
 
 async fn list_rules(State(state): State<AppState>, Path(name): Path<String>) -> Response {
