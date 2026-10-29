@@ -150,6 +150,28 @@ pub enum Command {
     /// Run and manage the always-on service that keeps Phoenix alive.
     #[command(visible_alias = "svc")]
     Service(ServiceArgs),
+    /// Show the Phoenix notification-area icon; register it to start with Windows.
+    Tray(TrayArgs),
+}
+
+/// Arguments for `phoenix tray`.
+#[derive(Debug, Args)]
+pub struct TrayArgs {
+    /// Register the tray to start automatically when you sign in.
+    #[arg(long)]
+    pub install: bool,
+    /// Remove the automatic startup registration.
+    #[arg(long)]
+    pub uninstall: bool,
+    /// Print the registration, the icon state and the server health, then exit.
+    #[arg(long)]
+    pub status: bool,
+    /// Open the web UI instead of starting the tray.
+    #[arg(long)]
+    pub open: bool,
+    /// Do not print the launch banner.
+    #[arg(long)]
+    pub quiet: bool,
 }
 
 /// Arguments for `phoenix service`.

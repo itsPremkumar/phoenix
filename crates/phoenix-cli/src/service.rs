@@ -353,6 +353,21 @@ fn activate(registration: &Registration, start: bool) -> Result<()> {
         }
         ServiceManager::WindowsTaskScheduler => {
             let command = registration.command.clone().unwrap_or_default();
+            // Task Scheduler runs an action with a system working directory and no
+            // inherited environment. Phoenix resolves `.phoenix` (config, datastore,
+            // logs) and its workspace root relative to the working directory, so an
+            // action registered without one starts, fails to find its state and exits
+            // before it can log anything. Wrapping the command in `cmd` pins both the
+            // directory and the config path the operator installed with.
+            let working_dir = std::env::current_dir().unwrap_or_default();
+            let config_hint = phoenix_config::Config::discover_path()
+                .ok()
+                .map(|path| format!("set \"PHOENIX_CONFIG={}\" && ", path.display()))
+                .unwrap_or_default();
+            let wrapped = format!(
+                "cmd /c {config_hint}cd /d \"{}\" && {command}",
+                working_dir.display()
+            );
             run_tool(
                 "schtasks",
                 &[
@@ -360,7 +375,7 @@ fn activate(registration: &Registration, start: bool) -> Result<()> {
                     "/TN",
                     "com.phoenix.agent",
                     "/TR",
-                    &command,
+                    &wrapped,
                     "/SC",
                     "ONLOGON",
                     "/RL",

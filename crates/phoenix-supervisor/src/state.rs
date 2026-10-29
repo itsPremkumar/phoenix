@@ -202,9 +202,21 @@ impl InstanceLock {
                 })
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                let holder = std::fs::read_to_string(path)
+                let holder_pid = std::fs::read_to_string(path)
                     .ok()
-                    .and_then(|contents| contents.trim().parse::<u32>().ok())
+                    .and_then(|contents| contents.trim().parse::<u32>().ok());
+                // A crash, a power loss or a forced kill leaves the file behind, and the
+                // recorded pid may already be gone. Treating the file's existence as proof
+                // of a running supervisor would then lock Phoenix out forever, so the
+                // recorded pid decides: a dead one means the lock is stale and may be
+                // reclaimed once.
+                if let Some(pid) = holder_pid {
+                    if !process_is_alive(pid) {
+                        let _ = std::fs::remove_file(path);
+                        return Self::acquire(path);
+                    }
+                }
+                let holder = holder_pid
                     .map(|pid| format!("the supervisor {pid} is already running"))
                     .unwrap_or_else(|| "another supervisor is already running".to_string());
                 Err(std::io::Error::new(

@@ -54,6 +54,7 @@ mod setup;
 mod skills;
 mod threads;
 mod trace;
+mod tray;
 mod tui;
 mod usage;
 mod watch;
@@ -846,6 +847,20 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Service(args)) => match service::run(args).await {
+            Ok(0) => Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Tray(args)) => match tray::run(tray::Options {
+            install: args.install,
+            uninstall: args.uninstall,
+            status: args.status,
+            open: args.open,
+            quiet: args.quiet,
+        }) {
             Ok(0) => Ok(()),
             Ok(code) => std::process::exit(code),
             Err(error) => {

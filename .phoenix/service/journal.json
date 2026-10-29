@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "supervisor_started_at": "2026-10-29T02:43:00.064544400Z",
+  "updated_at": "2026-10-29T02:43:00.613335500Z",
+  "total_starts": 6,
+  "restarts": [
+    {
+      "at": "2026-10-29T01:13:40.058593500Z",
+      "attempt": 1,
+      "reason": "the supervisor stopped the server",
+      "exit_code": 0,
+      "signal": null,
+      "ran_seconds": 174
+    },
+    {
+      "at": "2026-10-29T01:42:36.318928900Z",
+      "attempt": 1,
+      "reason": "the supervisor stopped the server",
+      "exit_code": 0,
+      "signal": null,
+      "ran_seconds": 181
+    },
+    {
+      "at": "2026-10-29T01:44:47.431447Z",
+      "attempt": 1,
+      "reason": "the supervisor stopped the server",
+      "exit_code": 0,
+      "signal": null,
+      "ran_seconds": 58
+    },
+    {
+      "at": "2026-10-29T02:31:38.971312400Z",
+      "attempt": 1,
+      "reason": "the supervisor stopped the server",
+      "exit_code": 0,
+      "signal": null,
+      "ran_seconds": 2721
+    },
+    {
+      "at": "2026-10-29T02:42:59.149920500Z",
+      "attempt": 1,
+      "reason": "the server ended with exit code 1",
+      "exit_code": 1,
+      "signal": null,
+      "ran_seconds": 0
+    },
+    {
+      "at": "2026-10-29T02:43:00.613335500Z",
+      "attempt": 2,
+      "reason": "the server ended with exit code 1",
+      "exit_code": 1,
+      "signal": null,
+      "ran_seconds": 0
+    }
+  ],
+  "last_exit": {
+    "at": "2026-10-29T02:43:00.613335500Z",
+    "attempt": 2,
+    "reason": "the server ended with exit code 1",
+    "exit_code": 1,
+    "signal": null,
+    "ran_seconds": 0
+  },
+  "crash_loop": null
+}
