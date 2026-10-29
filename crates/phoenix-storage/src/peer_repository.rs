@@ -15,6 +15,17 @@ pub trait PeerRepository: Send + Sync {
         addresses: &[String],
     ) -> Result<PeerIdentityRow>;
     async fn peer_identity(&self, fingerprint: &str) -> Result<Option<PeerIdentityRow>>;
+    /// Ensure that the local installation identity exists exactly once and
+    /// refresh its advertised addresses without overwriting a configured name.
+    async fn ensure_local_peer_identity(
+        &self,
+        _name: &str,
+        _addresses: &[String],
+    ) -> Result<PeerIdentityRow> {
+        Err(PhoenixError::Unavailable(
+            "local peer identity is not supported by this repository".into(),
+        ))
+    }
     async fn list_peer_identities(&self, limit: usize) -> Result<Vec<PeerIdentityRow>>;
     async fn create_peer_invite(
         &self,
@@ -22,6 +33,19 @@ pub trait PeerRepository: Send + Sync {
         created_by: Option<&str>,
         ttl_secs: i64,
     ) -> Result<PeerInviteRow>;
+    /// Replace all open local peer codes and mint a new single-use code. The
+    /// plaintext is returned once for the operator to share; ingress stores a
+    /// digest on acceptance.
+    async fn rotate_peer_invite(
+        &self,
+        _suggested_name: &str,
+        _created_by: Option<&str>,
+        _ttl_secs: i64,
+    ) -> Result<PeerInviteRow> {
+        Err(PhoenixError::Unavailable(
+            "peer code rotation is not supported by this repository".into(),
+        ))
+    }
     async fn accept_peer_invite(
         &self,
         code: &str,
@@ -98,6 +122,13 @@ impl PeerRepository for crate::Store {
     }
     async fn peer_identity(&self, fingerprint: &str) -> Result<Option<PeerIdentityRow>> {
         crate::Store::peer_identity(self, fingerprint).await
+    }
+    async fn ensure_local_peer_identity(
+        &self,
+        name: &str,
+        addresses: &[String],
+    ) -> Result<PeerIdentityRow> {
+        crate::Store::ensure_local_peer_identity(self, name, addresses).await
     }
     async fn list_peer_identities(&self, limit: usize) -> Result<Vec<PeerIdentityRow>> {
         crate::Store::list_peer_identities(self, limit).await

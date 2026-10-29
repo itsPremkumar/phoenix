@@ -247,6 +247,7 @@ pub const SCHEMA: &[&str] = &[
     r#"
     DEFINE TABLE IF NOT EXISTS phoenix_peer_identity SCHEMAFULL CHANGEFEED 30d;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_peer_identity TYPE string;
+    DEFINE FIELD IF NOT EXISTS agent_id ON TABLE phoenix_peer_identity TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_peer_identity TYPE string;
     DEFINE FIELD IF NOT EXISTS name ON TABLE phoenix_peer_identity TYPE string;
     DEFINE FIELD IF NOT EXISTS addresses ON TABLE phoenix_peer_identity TYPE string;

@@ -164,3 +164,56 @@ async fn inbound_bearers_are_hashed_owner_scoped_rotatable_and_revoked() {
         .await
         .is_err());
 }
+
+#[tokio::test]
+async fn rotating_peer_invite_atomically_expires_prior_open_codes() {
+    let installation = SurrealRepositories::open_in_memory("bootstrap")
+        .await
+        .unwrap();
+    let repository = SurrealPeerRepository::new(installation.core.clone(), "network-owner");
+    let previous = repository
+        .create_peer_invite("Previous", Some("owner-a"), 3600)
+        .await
+        .unwrap();
+
+    let rotated = repository
+        .rotate_peer_invite("Phoenix", Some("owner-a"), 86_400)
+        .await
+        .unwrap();
+    assert_ne!(rotated.code, previous.code);
+    assert_eq!(rotated.state, "open");
+    assert!(repository
+        .accept_peer_invite(&previous.code, "remote-old", "Old")
+        .await
+        .is_err());
+    let (accepted, pairing) = repository
+        .accept_peer_invite(&rotated.code, "remote-new", "New")
+        .await
+        .unwrap();
+    assert_eq!(accepted.state, "accepted");
+    assert_eq!(pairing.peer_id, "remote-new");
+}
+
+#[tokio::test]
+async fn local_installation_identity_is_stable_and_refreshes_addresses() {
+    let installation = SurrealRepositories::open_in_memory("bootstrap")
+        .await
+        .unwrap();
+    let repository = SurrealPeerRepository::new(
+        installation.core.clone(),
+        phoenix_storage::peers::NETWORK_OWNER,
+    );
+    let first = repository
+        .ensure_local_peer_identity("Phoenix One", &["https://phoenix.example/".into()])
+        .await
+        .unwrap();
+    let second = repository
+        .ensure_local_peer_identity("Renamed Phoenix", &["https://phoenix.example/v2".into()])
+        .await
+        .unwrap();
+    assert_eq!(first.id, "__phoenix_local_installation__");
+    assert_eq!(second.id, first.id);
+    assert_eq!(second.name, "Phoenix One");
+    assert_ne!(second.addresses, first.addresses);
+    assert_eq!(second.created_at, first.created_at);
+}

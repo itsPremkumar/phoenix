@@ -43,6 +43,10 @@ const RECEIPT_COLUMNS: &str = "id, message_id, to_peer_id, state, detail, create
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PeerIdentityRow {
     pub id: String,
+    /// Stable protocol identity for this installation's local card. Remote
+    /// peer rows leave it unset; it is distinct from the storage record ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     pub name: String,
     pub addresses: String,
     pub transport_state: String,
@@ -90,6 +94,7 @@ pub struct PeerReceiptRow {
 fn identity_row(row: &Row<'_>) -> rusqlite::Result<PeerIdentityRow> {
     Ok(PeerIdentityRow {
         id: row.get(0)?,
+        agent_id: None,
         name: row.get(1)?,
         addresses: row.get(2)?,
         transport_state: row.get(3)?,
@@ -141,6 +146,32 @@ pub fn scope_valid(value: &str) -> bool {
 }
 
 impl crate::Store {
+    /// Persist the installation's fixed local peer identifier while allowing
+    /// the operator to update only its advertised addresses.
+    pub async fn ensure_local_peer_identity(
+        &self,
+        name: &str,
+        addresses: &[String],
+    ) -> Result<PeerIdentityRow> {
+        const LOCAL_ID: &str = "__phoenix_local_installation__";
+        if name.trim().is_empty() || name.trim().len() > 120 {
+            return Err(PhoenixError::Invalid(
+                "the local peer name must contain between 1 and 120 bytes".into(),
+            ));
+        }
+        match self.peer_identity(LOCAL_ID).await? {
+            Some(identity) => {
+                self.upsert_identity_row(LOCAL_ID, &identity.name, addresses).await?;
+            }
+            None => {
+                self.upsert_identity_row(LOCAL_ID, name.trim(), addresses).await?;
+            }
+        }
+        self.peer_identity(LOCAL_ID)
+            .await?
+            .ok_or_else(|| PhoenixError::Internal("local peer identity disappeared after upsert".into()))
+    }
+
     /// Record this installation's identity.
     ///
     /// The identifier is the caller's fingerprint; the store records it durably and

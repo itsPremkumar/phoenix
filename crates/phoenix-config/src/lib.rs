@@ -2055,6 +2055,28 @@ impl Config {
                 message: "must not be empty when configured".into(),
             });
         }
+        if let Some(public_url) = self.server.public_url.as_deref() {
+            let parsed = url::Url::parse(public_url.trim());
+            if public_url.trim().is_empty()
+                || parsed.as_ref().map_or(true, |url| {
+                    !matches!(url.scheme(), "http" | "https")
+                        || url.host_str().is_none()
+                        || !url.username().is_empty()
+                        || url.password().is_some()
+                })
+            {
+                errs.push(ValidationError {
+                    path: "server.public_url".into(),
+                    message: "must be an absolute HTTP(S) URL without credentials".into(),
+                });
+            }
+        }
+        if self.server.peer_name.trim().is_empty() || self.server.peer_name.trim().len() > 120 {
+            errs.push(ValidationError {
+                path: "server.peer_name".into(),
+                message: "must contain between 1 and 120 bytes".into(),
+            });
+        }
         if !(1..=4_096).contains(&self.server.max_in_flight_runs) {
             errs.push(ValidationError {
                 path: "server.max_in_flight_runs".into(),
@@ -2462,6 +2484,17 @@ pub struct ServerConfig {
     pub api_token: Option<Secret>,
     #[serde(default)]
     pub cors_origins: Vec<String>,
+    /// Public URL advertised to other Phoenix/Alpha installations. When unset,
+    /// the local bind/port are used only if bind is a non-wildcard address.
+    #[serde(default)]
+    pub public_url: Option<String>,
+    /// Stable operator-facing installation name used in the A2A peer card.
+    #[serde(default = "default_peer_name")]
+    pub peer_name: String,
+}
+
+fn default_peer_name() -> String {
+    "Phoenix".to_owned()
 }
 
 /// The recognized top-level configuration keys, derived from the struct definitions so the
@@ -4261,6 +4294,8 @@ impl Default for ServerConfig {
             max_in_flight_runs: default_max_in_flight_runs(),
             api_token: None,
             cors_origins: Vec::new(),
+            public_url: None,
+            peer_name: default_peer_name(),
         }
     }
 }
@@ -7097,6 +7132,24 @@ mod tests {
             .validate()
             .iter()
             .any(|error| error.path == "server.max_in_flight_runs"));
+    }
+
+    #[test]
+    fn peer_advertisement_settings_validate_and_default() {
+        let mut config = Config::default();
+        assert_eq!(config.server.peer_name, "Phoenix");
+        assert_eq!(config.server.public_url, None);
+        config.server.public_url = Some("file:///tmp/phoenix".into());
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "server.public_url"));
+        config.server.public_url = Some("https://phoenix.example.test".into());
+        config.server.peer_name.clear();
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "server.peer_name"));
     }
 
     #[test]

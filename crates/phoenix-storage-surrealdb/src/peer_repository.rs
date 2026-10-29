@@ -16,6 +16,8 @@ use surrealdb::types::{RecordId, SurrealValue};
 struct Identity {
     id: RecordId,
     record_id: String,
+    #[serde(default)]
+    agent_id: Option<String>,
     owner_id: String,
     name: String,
     addresses: String,
@@ -95,6 +97,7 @@ impl SurrealPeerRepository {
     fn identity(row: Identity) -> PeerIdentityRow {
         PeerIdentityRow {
             id: row.record_id,
+            agent_id: row.agent_id,
             name: row.name,
             addresses: row.addresses,
             transport_state: row.transport_state,
@@ -157,17 +160,31 @@ impl PeerRepository for SurrealPeerRepository {
         }
         let fingerprint = fingerprint.trim().to_string();
         let key = Self::key(&[&self.owner_id, &fingerprint]);
+        let existing: Vec<Identity> = self.core.engine().query_with(
+            "SELECT * FROM phoenix_peer_identity WHERE owner_id=$owner AND record_id=$record_id LIMIT 1;",
+            vec![("owner", value(self.owner_id.clone())), ("record_id", value(fingerprint.clone()))],
+        ).await.map_err(Self::err)?;
+        let created_at = existing.first().map(|row| row.created_at.clone())
+            .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+        let agent_id = existing
+            .first()
+            .and_then(|row| row.agent_id.clone())
+            .or_else(|| {
+                (fingerprint == "__phoenix_local_installation__")
+                    .then(|| format!("phoenix-{}", uuid::Uuid::new_v4()))
+            });
         let record = Identity {
             id: RecordId::new("phoenix_peer_identity", key.as_str()),
             record_id: fingerprint,
+            agent_id,
             owner_id: self.owner_id.clone(),
             name: name.trim().into(),
             addresses: serde_json::to_string(addresses).unwrap_or_else(|_| "[]".into()),
             transport_state: TRANSPORT_STATE.into(),
-            created_at: chrono::Utc::now().to_rfc3339(),
+            created_at,
             updated_at: Some(chrono::Utc::now().to_rfc3339()),
         };
-        let rows: Vec<Identity> = self.core.engine().query_with("UPSERT type::thing('phoenix_peer_identity', $key) SET record_id=$record_id, owner_id=$owner, name=$name, addresses=$addresses, transport_state=$transport, created_at=created_at ?? $now, updated_at=$now RETURN AFTER;", vec![("key", value(key)), ("record_id", value(record.record_id)), ("owner", value(record.owner_id)), ("name", value(record.name)), ("addresses", value(record.addresses)), ("transport", value(record.transport_state)), ("now", value(record.created_at))]).await.map_err(Self::err)?;
+        let rows: Vec<Identity> = self.core.engine().query_with("UPSERT type::thing('phoenix_peer_identity', $key) SET record_id=$record_id, agent_id=$agent_id, owner_id=$owner, name=$name, addresses=$addresses, transport_state=$transport, created_at=created_at ?? $now, updated_at=$now RETURN AFTER;", vec![("key", value(key)), ("record_id", value(record.record_id)), ("agent_id", crate::engine::optional(record.agent_id)), ("owner", value(record.owner_id)), ("name", value(record.name)), ("addresses", value(record.addresses)), ("transport", value(record.transport_state)), ("now", value(record.created_at))]).await.map_err(Self::err)?;
         rows.into_iter().next().map(Self::identity).ok_or_else(|| {
             PhoenixError::Internal("the identity was written and cannot be read".into())
         })
@@ -176,6 +193,25 @@ impl PeerRepository for SurrealPeerRepository {
     async fn peer_identity(&self, fingerprint: &str) -> Result<Option<PeerIdentityRow>> {
         let rows: Vec<Identity> = self.core.engine().query_with("SELECT * FROM phoenix_peer_identity WHERE owner_id=$owner AND record_id=$record_id LIMIT 1;", vec![("owner", value(self.owner_id.clone())), ("record_id", value(fingerprint.trim().to_string()))]).await.map_err(Self::err)?;
         Ok(rows.into_iter().next().map(Self::identity))
+    }
+    async fn ensure_local_peer_identity(
+        &self,
+        name: &str,
+        addresses: &[String],
+    ) -> Result<PeerIdentityRow> {
+        const LOCAL_ID: &str = "__phoenix_local_installation__";
+        if name.trim().is_empty() || name.trim().len() > 120 {
+            return Err(PhoenixError::Invalid(
+                "the local peer name must contain between 1 and 120 bytes".into(),
+            ));
+        }
+        let existing = self.peer_identity(LOCAL_ID).await?;
+        let name = existing
+            .as_ref()
+            .map(|identity| identity.name.as_str())
+            .unwrap_or(name.trim())
+            .to_owned();
+        self.upsert_peer_identity(LOCAL_ID, &name, addresses).await
     }
     async fn list_peer_identities(&self, limit: usize) -> Result<Vec<PeerIdentityRow>> {
         let rows: Vec<Identity> = self.core.engine().query_with("SELECT * FROM phoenix_peer_identity WHERE owner_id=$owner AND record_id != '' ORDER BY created_at DESC LIMIT $limit;", vec![("owner", value(self.owner_id.clone())), ("limit", value(limit.max(1) as i64))]).await.map_err(Self::err)?;
@@ -215,6 +251,66 @@ impl PeerRepository for SurrealPeerRepository {
             .await
             .map_err(Self::err)?;
         Ok(Self::invite(row))
+    }
+    async fn rotate_peer_invite(
+        &self,
+        suggested_name: &str,
+        created_by: Option<&str>,
+        ttl_secs: i64,
+    ) -> Result<PeerInviteRow> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = chrono::Utc::now();
+        let row = Invite {
+            id: RecordId::new(
+                "phoenix_peer_invite",
+                Self::key(&[&self.owner_id, &id]).as_str(),
+            ),
+            record_id: id,
+            owner_id: self.owner_id.clone(),
+            code: format!("phx-peer-1:{}", uuid::Uuid::new_v4().simple()),
+            suggested_name: suggested_name.trim().to_owned(),
+            state: "open".into(),
+            expires_at: (now + chrono::Duration::seconds(ttl_secs.clamp(60, 86_400)))
+                .to_rfc3339(),
+            created_by: created_by.map(str::to_owned),
+            created_at: now.to_rfc3339(),
+            accepted_by: None,
+            accepted_at: None,
+        };
+        let owner = self.owner_id.clone();
+        let engine = self.core.engine().clone();
+        let persisted = engine
+            .transaction(move |transaction| {
+                let invite = row.clone();
+                Box::pin(async move {
+                    transaction
+                        .query("UPDATE phoenix_peer_invite SET state='expired' WHERE owner_id=$owner AND state='open';")
+                        .bind(("owner", value(owner)))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let mut response = transaction
+                        .query("CREATE $id CONTENT $row RETURN AFTER;")
+                        .bind(("id", value(invite.id.clone())))
+                        .bind(("row", value(invite)))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let mut rows: Vec<Invite> = response
+                        .take(0)
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    rows.pop().ok_or_else(|| {
+                        crate::SurrealError::Record(
+                            "rotated peer code was created but could not be read".into(),
+                        )
+                    })
+                })
+            })
+            .await
+            .map_err(Self::err)?;
+        Ok(Self::invite(persisted))
     }
     async fn accept_peer_invite(
         &self,
@@ -327,6 +423,7 @@ impl PeerRepository for SurrealPeerRepository {
                         let identity = Identity {
                             id: RecordId::new("phoenix_peer_identity", identity_key.as_str()),
                             record_id: peer_id.clone(),
+                            agent_id: None,
                             owner_id: owner.clone(),
                             name: peer_name,
                             addresses: "[]".into(),

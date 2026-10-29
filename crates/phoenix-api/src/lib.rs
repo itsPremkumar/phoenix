@@ -1659,6 +1659,7 @@ fn is_public_auth_route(path: &str) -> bool {
             | "/.well-known/agent-card.json"
             | "/.well-known/agent.json"
             | "/api/peer-network/card"
+            | "/api/peer-network/remote/pair"
             | "/api/peer-network/inbound/messages"
             | "/api/peer-network/ws"
     )

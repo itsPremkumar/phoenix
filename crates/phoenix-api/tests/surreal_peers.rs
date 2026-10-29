@@ -107,7 +107,7 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
         .unwrap();
     let peer_repository = Arc::new(SurrealPeerRepository::new(
         repositories.core.clone(),
-        "network-owner",
+        phoenix_storage::peers::NETWORK_OWNER,
     ));
     peer_repository
         .upsert_peer_identity("remote-a", "Remote A", &[])
@@ -128,7 +128,11 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
 
     let app = phoenix_api::router_with_extras(
         sqlite,
-        config,
+        {
+            let mut config = config;
+            config.server.public_url = Some("https://phoenix.example.test".into());
+            config
+        },
         models,
         tools,
         Vec::new(),
@@ -138,6 +142,77 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
             ..Default::default()
         },
     );
+    let card_response = app
+        .clone()
+        .oneshot(
+            Request::get("/.well-known/agent-card.json")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(card_response.status(), StatusCode::OK);
+    let card: Value = serde_json::from_slice(
+        &to_bytes(card_response.into_body(), 1024 * 1024).await.unwrap(),
+    )
+    .unwrap();
+    assert_eq!(card["protocol"], "alpha-a2a");
+    assert_eq!(card["protocol_version"], "1.0");
+    assert_eq!(card["agent_id"], "__phoenix_local_installation__");
+    assert_eq!(card["url"], "https://phoenix.example.test");
+    assert_eq!(
+        card["websocket_url"],
+        "wss://phoenix.example.test/api/peer-network/ws"
+    );
+
+    let remote_invite = peer_repository
+        .create_peer_invite("Remote B", Some("test-owner"), 3600)
+        .await
+        .unwrap();
+    let remote_pair = app
+        .clone()
+        .oneshot(
+            Request::post("/api/peer-network/remote/pair")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "card": {
+                            "protocol": "alpha-a2a",
+                            "protocol_version": "1.0",
+                            "agent_id": "remote-b",
+                            "name": "Remote B",
+                            "url": "https://peer.example.test/",
+                        },
+                        "pairing_code": remote_invite.code,
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(remote_pair.status(), StatusCode::OK);
+    let pair_body: Value =
+        serde_json::from_slice(&to_bytes(remote_pair.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
+    assert_eq!(pair_body["accepted"], true);
+    assert_eq!(
+        peer_repository
+            .peer_for_inbound_token(&remote_invite.code)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("remote-b")
+    );
+    assert_eq!(
+        peer_repository
+            .peer_conversation_owner("remote-b")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("test-owner")
+    );
+
     let envelope = json!({
         "id": "alpha-peer-message-1",
         "protocol": "alpha-a2a",
@@ -188,6 +263,7 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
 
     peer_repository.revoke_peer_pairing("remote-a").await.unwrap();
     let revoked = app
+        .clone()
         .oneshot(
             Request::post("/api/peer-network/inbound/messages")
                 .header("content-type", "application/json")
@@ -198,4 +274,19 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
         .await
         .unwrap();
     assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED);
+
+    let rotated = app
+        .oneshot(
+            Request::post("/api/peer-network/pair/rotate")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rotated.status(), StatusCode::OK);
+    let result: Value =
+        serde_json::from_slice(&to_bytes(rotated.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
+    assert_eq!(result["status"], "rotated");
+    assert!(result["pairing_code"].as_str().unwrap().len() >= 16);
 }
