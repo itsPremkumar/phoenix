@@ -1,0 +1,12 @@
+[package]
+name = "phoenix-sanitization"
+version.workspace = true
+edition = "2024"
+publish = false
+description = "Pure output and secret redaction helpers staged for Phoenix"
+
+[dependencies]
+icu_properties = { version = "2.2", default-features = false, features = ["compiled_data"] }
+regex = "1.11"
+serde_json = { version = "1", features = ["preserve_order"] }
+url = "2.5"

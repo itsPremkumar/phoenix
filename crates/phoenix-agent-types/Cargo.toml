@@ -1,0 +1,16 @@
+[package]
+name = "phoenix-agent-types"
+version.workspace = true
+edition = "2024"
+publish = false
+description = "Agent domain and wire types staged for Phoenix"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+tokio = { version = "1", features = ["full"] }
+libc = "0.2"
+socket2 = "0.6"
+regex = "1"

@@ -1,0 +1,9 @@
+[package]
+name = "phoenix-terminal-tool-display"
+version.workspace = true
+edition = "2024"
+publish = false
+
+[dependencies]
+serde_json = "1"
+unicode-width = "0.2"

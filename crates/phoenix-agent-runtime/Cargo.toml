@@ -1,0 +1,13 @@
+[package]
+name = "phoenix-agent-runtime"
+version.workspace = true
+edition = "2024"
+publish = false
+description = "Provider-agnostic agent loop primitives staged for Phoenix"
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }

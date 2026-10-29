@@ -65,6 +65,28 @@ members = [
     "crates/phoenix-supervisor",
     "crates/phoenix-swarm",
     "crates/phoenix-subagents",
+    "crates/phoenix-agent-runtime",
+    "crates/phoenix-agent-types",
+    "crates/phoenix-ansi-escape",
+    "crates/phoenix-async-utils",
+    "crates/phoenix-bwrap",
+    "crates/phoenix-collaboration-mode-templates",
+    "crates/phoenix-command-analysis",
+    "crates/phoenix-diagnostics",
+    "crates/phoenix-experimental-api-macros",
+    "crates/phoenix-file-search",
+    "crates/phoenix-file-watcher",
+    "crates/phoenix-keyring-store",
+    "crates/phoenix-mcp-guidance",
+    "crates/phoenix-otel-trace-websocket",
+    "crates/phoenix-process-hardening",
+    "crates/phoenix-sanitization",
+    "crates/phoenix-tcp-tunnel",
+    "crates/phoenix-terminal-detection",
+    "crates/phoenix-terminal-tool-display",
+    "crates/phoenix-terminal-workspace",
+    "crates/phoenix-update-core",
+    "crates/phoenix-usage-types",
 ]
 
 [workspace.package]
@@ -147,6 +169,28 @@ phoenix-durable-agent = { path = "crates/phoenix-durable-agent" }
 phoenix-durable-ext = { path = "crates/phoenix-durable-ext" }
 phoenix-durable-plugin = { path = "crates/phoenix-durable-plugin" }
 phoenix-durable-api = { path = "crates/phoenix-durable-api" }
+phoenix-agent-runtime = { path = "crates/phoenix-agent-runtime" }
+phoenix-agent-types = { path = "crates/phoenix-agent-types" }
+phoenix-ansi-escape = { path = "crates/phoenix-ansi-escape" }
+phoenix-async-utils = { path = "crates/phoenix-async-utils" }
+phoenix-bwrap = { path = "crates/phoenix-bwrap" }
+phoenix-collaboration-mode-templates = { path = "crates/phoenix-collaboration-mode-templates" }
+phoenix-command-analysis = { path = "crates/phoenix-command-analysis" }
+phoenix-diagnostics = { path = "crates/phoenix-diagnostics" }
+phoenix-experimental-api-macros = { path = "crates/phoenix-experimental-api-macros" }
+phoenix-file-search = { path = "crates/phoenix-file-search" }
+phoenix-file-watcher = { path = "crates/phoenix-file-watcher" }
+phoenix-keyring-store = { path = "crates/phoenix-keyring-store" }
+phoenix-mcp-guidance = { path = "crates/phoenix-mcp-guidance" }
+phoenix-otel-trace-websocket = { path = "crates/phoenix-otel-trace-websocket" }
+phoenix-process-hardening = { path = "crates/phoenix-process-hardening" }
+phoenix-sanitization = { path = "crates/phoenix-sanitization" }
+phoenix-tcp-tunnel = { path = "crates/phoenix-tcp-tunnel" }
+phoenix-terminal-detection = { path = "crates/phoenix-terminal-detection" }
+phoenix-terminal-tool-display = { path = "crates/phoenix-terminal-tool-display" }
+phoenix-terminal-workspace = { path = "crates/phoenix-terminal-workspace" }
+phoenix-update-core = { path = "crates/phoenix-update-core" }
+phoenix-usage-types = { path = "crates/phoenix-usage-types" }
 aes-gcm = "0.10"
 anyhow = "1"
 async-trait = "0.1"

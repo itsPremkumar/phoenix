@@ -1,0 +1,11 @@
+[package]
+name = "phoenix-file-watcher"
+version.workspace = true
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+notify = "8.2.0"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tracing = { version = "0.1.44", features = ["log"] }

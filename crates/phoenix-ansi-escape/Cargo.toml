@@ -1,0 +1,11 @@
+[package]
+name = "phoenix-ansi-escape"
+version.workspace = true
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+ansi-to-tui = "8.0.1"
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache", "underline-color"] }
+tracing = { version = "0.1.44", features = ["log"] }

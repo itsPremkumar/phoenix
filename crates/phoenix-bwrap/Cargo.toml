@@ -1,0 +1,17 @@
+[package]
+name = "phoenix-bwrap"
+version.workspace = true
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[[bin]]
+name = "bwrap"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2.182"
+
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"

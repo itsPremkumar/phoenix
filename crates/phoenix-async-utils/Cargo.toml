@@ -1,0 +1,11 @@
+[package]
+name = "phoenix-async-utils"
+version.workspace = true
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+rand = "0.9"
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "time"] }
+tokio-util = "0.7.18"

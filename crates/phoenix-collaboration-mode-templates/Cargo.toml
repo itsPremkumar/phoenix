@@ -1,0 +1,6 @@
+[package]
+name = "phoenix-collaboration-mode-templates"
+version.workspace = true
+edition = "2024"
+license = "Apache-2.0"
+publish = false
