@@ -169,10 +169,7 @@ export const RULES: RouteRule[] = [
   {
     alpha: "/threads/{id}/runs/stream",
     methods: ["POST"],
-    request: (body) => {
-      const source = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
-      return { content: extractPrompt(source) };
-    },
+    request: threadRunRequest,
     stream: "chat",
   },
   {
@@ -296,6 +293,28 @@ export function extractPrompt(body: Record<string, unknown>): string {
     }
   }
   return typeof direct === "string" ? direct : "";
+}
+
+/** Carry the chat controls Phoenix actually supports across the relay. */
+export function threadRunRequest(body: unknown): Record<string, unknown> {
+  const source = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const payload: Record<string, unknown> = { content: extractPrompt(source) };
+  if ("assistant_id" in source) {
+    payload.assistant_id = typeof source.assistant_id === "string"
+      ? source.assistant_id.trim()
+      : source.assistant_id;
+  }
+  const config = source.config && typeof source.config === "object"
+    ? source.config as Record<string, unknown>
+    : {};
+  const configurable = config.configurable && typeof config.configurable === "object"
+    ? config.configurable as Record<string, unknown>
+    : {};
+  const selectedModel = "model" in source ? source.model : configurable.model_name;
+  if (selectedModel !== undefined) {
+    payload.model = typeof selectedModel === "string" ? selectedModel.trim() : selectedModel;
+  }
+  return payload;
 }
 
 /**

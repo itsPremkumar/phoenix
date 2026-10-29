@@ -313,16 +313,21 @@ backend used the configured embedded SurrealDB datastore.
 ## Current implementation status
 
 - Thread run admission: **implemented, not yet verified** at
-  `POST /api/threads/{thread_id}/runs`. It admits a durable run through the
-  configured owner-scoped run and conversation repositories, executes in the
-  background, and returns the run/event identifiers. `POST .../runs/wait` runs
-  one turn synchronously and returns its terminal run record. Both paths accept
-  a per-run configured model selection; the synchronous route reads `model` or
-  the supported `context.model_name`, validates that the model and provider are
-  configured and enabled, and applies the choice to a runner clone so concurrent
-  turns keep the server default. Other synchronous context overrides and per-run
-  assistant selection remain unsupported. A regression test is authored but
-  this change is not compiled or run.
+  `POST /api/threads/{thread_id}/runs`, `/runs/wait`, and `/runs/stream`. The
+  stream relay preserves the selected `assistant_id` and
+  `config.configurable.model_name`; Rust resolves named bot profiles from the
+  caller's owner-scoped roster and uses the normal `specialize_for_bot` path.
+  `lead_agent` and `default` select the base agent. A per-run model must resolve
+  to a configured model with an enabled provider and is applied to a runner clone,
+  so concurrent turns retain the server default. The synchronous and streaming
+  handlers accept `model` or `context.model_name`; unsupported context keys and
+  unknown or blank assistant names fail explicitly. All run paths share the same
+  bounded input normalization. The frontend relay preserves explicitly supplied
+  assistant/model values for backend validation rather than silently dropping
+  malformed or blank selections. Per-run settings beyond model and
+  assistant, including Alpha's replay checkpoints, reasoning and autonomy
+  controls, remain incomplete. Focused source tests are authored but not compiled
+  or run.
 - Thread suggestions: **implemented, not yet verified** as
   `POST /api/threads/{thread_id}/suggestions`, using a bounded auxiliary model
   completion that does not create a conversation turn. The existing GET route

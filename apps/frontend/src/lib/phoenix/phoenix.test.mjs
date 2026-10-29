@@ -36,7 +36,7 @@ function moduleUrl(name) {
   return url;
 }
 
-const { RULES, matchRule, phoenixPath, extractPrompt } = await import(moduleUrl("rules"));
+const { RULES, matchRule, phoenixPath, extractPrompt, threadRunRequest } = await import(moduleUrl("rules"));
 const transform = await import(moduleUrl("transform"));
 const { translateRunStream } = await import(moduleUrl("sse"));
 const { relay } = await import(moduleUrl("proxy"));
@@ -281,6 +281,37 @@ test("the prompt is taken out of the graph input", () => {
 test("a body with no text produces an empty prompt, not an invented one", () => {
   assert.equal(extractPrompt({}), "");
   assert.equal(extractPrompt({ input: { messages: [] } }), "");
+});
+
+test("chat admission preserves the selected assistant and configured model", () => {
+  assert.deepEqual(threadRunRequest({
+    assistant_id: "  research-bot  ",
+    input: { messages: [{ role: "user", content: "Find evidence" }] },
+    config: { configurable: { model_name: "provider/model-x" } },
+  }), {
+    content: "Find evidence",
+    assistant_id: "research-bot",
+    model: "provider/model-x",
+  });
+});
+
+test("chat admission omits absent assistant and model overrides", () => {
+  assert.deepEqual(threadRunRequest({ input: { messages: [{ role: "user", content: "Hello" }] } }), {
+    content: "Hello",
+  });
+});
+
+test("chat admission preserves explicit invalid controls for backend validation", () => {
+  assert.deepEqual(threadRunRequest({
+    assistant_id: "   ",
+    model: "",
+    config: { configurable: { model_name: "must-not-be-used-as-a-fallback" } },
+    content: "Hello",
+  }), {
+    content: "Hello",
+    assistant_id: "",
+    model: "",
+  });
 });
 
 /* ── The stream bridge ──────────────────────────────────────────────────── */

@@ -5392,6 +5392,98 @@ struct NewThreadRun {
     context: Option<Value>,
 }
 
+/// Normalize Alpha-compatible thread input forms and apply the same limits to every run path.
+fn thread_run_content(input: &NewThreadRun) -> Result<String, Response> {
+    let content = input
+        .content
+        .as_deref()
+        .map(str::to_owned)
+        .or_else(|| extract_latest_user_input(input.input.as_ref()));
+    let Some(content) = content else {
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "input must include a non-empty user message",
+        ));
+    };
+    if content.trim().is_empty() || content.len() > 64 * 1024 {
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "content must be non-empty and at most 64 KiB",
+        ));
+    }
+    Ok(content)
+}
+
+/// Resolve the one model-selection field currently supported by thread runs.
+/// Unsupported context keys are refused explicitly rather than accepted and ignored.
+fn requested_run_model(input: &NewThreadRun) -> Result<Option<String>, Response> {
+    let context_model = match input.context.as_ref() {
+        None => None,
+        Some(Value::Object(context)) => {
+            if context.keys().any(|key| key != "model_name") {
+                return Err(api_error(
+                    StatusCode::NOT_IMPLEMENTED,
+                    "thread runs currently support only `context.model_name` overrides",
+                ));
+            }
+            match context.get("model_name") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(model)) => Some(model.clone()),
+                Some(_) => {
+                    return Err(api_error(
+                        StatusCode::BAD_REQUEST,
+                        "`context.model_name` must be a string",
+                    ));
+                }
+            }
+        }
+        Some(_) => return Err(api_error(StatusCode::BAD_REQUEST, "`context` must be an object")),
+    };
+    Ok(input.model.clone().or(context_model))
+}
+
+/// Build a run-local agent configured for the caller, assistant and optional model.
+///
+/// A bot selection is resolved from the caller's owner-scoped roster and passed through
+/// the same specialization path as delegation; it cannot widen host tools or permissions.
+async fn agent_for_run(
+    state: &AppState,
+    principal: &Principal,
+    assistant_id: Option<&str>,
+    model: Option<&str>,
+) -> Result<AgentRunner, Response> {
+    let owner = memory_owner_for_principal(principal);
+    let mut agent = state.agent.clone().with_memory_owner(&owner);
+    let assistant_id = match assistant_id {
+        Some(value) if value.trim().is_empty() => {
+            return Err(api_error(StatusCode::BAD_REQUEST, "assistant_id must not be empty"));
+        }
+        Some(value) => Some(value.trim()),
+        None => None,
+    };
+    if let Some(reference) = assistant_id.filter(|reference| {
+        !matches!(reference.to_ascii_lowercase().as_str(), "lead_agent" | "default")
+    }) {
+        let bots = state.bots().scoped_to(&owner);
+        let bot = match bots.get_bot(reference).await {
+            Ok(Some(bot)) => Some(bot),
+            Ok(None) => match bots.get_bot_by_name(reference).await {
+                Ok(bot) => bot,
+                Err(error) => return Err(phoenix_error(error)),
+            },
+            Err(error) => return Err(phoenix_error(error)),
+        };
+        let Some(bot) = bot else {
+            return Err(api_error(StatusCode::NOT_FOUND, format!("unknown assistant `{reference}`")));
+        };
+        agent = agent.specialize_for_bot(&bot).map_err(phoenix_error)?;
+    }
+    if let Some(model) = model {
+        agent = agent.with_model_override(model).map_err(phoenix_error)?;
+    }
+    Ok(agent)
+}
+
 /// Start a durable background run from the thread-scoped Alpha API surface.
 /// The response is returned after the run is admitted; clients observe it through
 /// the existing durable run event stream without tying execution to the request.
@@ -5410,30 +5502,18 @@ async fn start_thread_run(
     ) {
         return api_error(StatusCode::FORBIDDEN, "thread execution permission is required");
     }
-    if input.assistant_id.is_some() {
-        return api_error(
-            StatusCode::NOT_IMPLEMENTED,
-            "per-run assistant selection is not supported; select the agent on the thread before starting a run",
-        );
-    }
+    let model = match requested_run_model(&input) {
+        Ok(model) => model,
+        Err(response) => return response,
+    };
     let thread_id = match ThreadId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    let content = input
-        .content
-        .as_deref()
-        .map(str::to_owned)
-        .or_else(|| extract_latest_user_input(input.input.as_ref()));
-    let Some(content) = content else {
-        return api_error(
-            StatusCode::BAD_REQUEST,
-            "input must include a non-empty user message",
-        );
+    let content = match thread_run_content(&input) {
+        Ok(content) => content,
+        Err(response) => return response,
     };
-    if content.trim().is_empty() || content.len() > 64 * 1024 {
-        return api_error(StatusCode::BAD_REQUEST, "content must be non-empty and at most 64 KiB");
-    }
     let conversations = state
         .conversation_repository
         .clone()
@@ -5445,22 +5525,19 @@ async fn start_thread_run(
         Err(error) => return phoenix_error(error),
     }
     let run_id = RunId::new();
-    let agent = state
-        .agent
-        .clone()
-        .with_memory_owner(&memory_owner_for_principal(&principal));
-    let model = input
-        .model
-        .or_else(|| {
-            input
-                .context
-                .as_ref()
-                .and_then(|context| context.get("model_name"))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        });
+    let agent = match agent_for_run(
+        &state,
+        &principal,
+        input.assistant_id.as_deref(),
+        model.as_deref(),
+    )
+    .await
+    {
+        Ok(agent) => agent,
+        Err(response) => return response,
+    };
     match agent
-        .start_api_run(run_id, thread_id, content, model)
+        .start_api_run(run_id, thread_id, content, None)
         .await
     {
         Ok(created) => {
@@ -5478,7 +5555,7 @@ async fn start_thread_run(
                     Json(json!({
                         "run_id": run.id,
                         "thread_id": run.thread_id,
-                        "assistant_id": Value::Null,
+                        "assistant_id": input.assistant_id,
                         "status": run.state,
                         "metadata": {},
                         "kwargs": {},
@@ -5520,45 +5597,18 @@ async fn wait_thread_run(
     ) {
         return api_error(StatusCode::FORBIDDEN, "thread execution permission is required");
     }
-    if input.assistant_id.is_some() {
-        return api_error(
-            StatusCode::NOT_IMPLEMENTED,
-            "per-run assistant selection is not supported; select the agent on the thread before starting a run",
-        );
-    }
-    let context_model = match input.context.as_ref() {
-        None => None,
-        Some(Value::Object(context)) => {
-            if context.keys().any(|key| key != "model_name") {
-                return api_error(
-                    StatusCode::NOT_IMPLEMENTED,
-                    "synchronous execution currently supports only `context.model_name` overrides",
-                );
-            }
-            match context.get("model_name") {
-                None | Some(Value::Null) => None,
-                Some(Value::String(model)) => Some(model.clone()),
-                Some(_) => return api_error(StatusCode::BAD_REQUEST, "`context.model_name` must be a string"),
-            }
-        }
-        Some(_) => return api_error(StatusCode::BAD_REQUEST, "`context` must be an object"),
+    let model = match requested_run_model(&input) {
+        Ok(model) => model,
+        Err(response) => return response,
     };
-    let model = input.model.or(context_model);
     let thread_id = match ThreadId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    let content = input
-        .content
-        .as_deref()
-        .map(str::to_owned)
-        .or_else(|| extract_latest_user_input(input.input.as_ref()));
-    let Some(content) = content else {
-        return api_error(StatusCode::BAD_REQUEST, "input must include a non-empty user message");
+    let content = match thread_run_content(&input) {
+        Ok(content) => content,
+        Err(response) => return response,
     };
-    if content.trim().is_empty() || content.len() > 64 * 1024 {
-        return api_error(StatusCode::BAD_REQUEST, "content must be non-empty and at most 64 KiB");
-    }
     let conversations = state
         .conversation_repository
         .clone()
@@ -5569,16 +5619,16 @@ async fn wait_thread_run(
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "thread not found"),
         Err(error) => return phoenix_error(error),
     }
-    let agent = state
-        .agent
-        .clone()
-        .with_memory_owner(&memory_owner_for_principal(&principal));
-    let agent = match model.as_deref() {
-        Some(model) => match agent.with_model_override(model) {
-            Ok(agent) => agent,
-            Err(error) => return phoenix_error(error),
-        },
-        None => agent,
+    let agent = match agent_for_run(
+        &state,
+        &principal,
+        input.assistant_id.as_deref(),
+        model.as_deref(),
+    )
+    .await
+    {
+        Ok(agent) => agent,
+        Err(response) => return response,
     };
     let message = match agent.execute_turn(thread_id, &content).await {
         Ok(message) => message,
@@ -5600,7 +5650,7 @@ async fn wait_thread_run(
         Ok(Some(run)) if run.thread_id == thread_id.to_string() => Json(json!({
             "run_id": run.id,
             "thread_id": run.thread_id,
-            "assistant_id": Value::Null,
+            "assistant_id": input.assistant_id,
             "status": run.state,
             "metadata": {},
             "kwargs": {},
@@ -5696,7 +5746,7 @@ async fn stream_message(
     State(state): State<AppState>,
     principal: Principal,
     Path(raw_id): Path<String>,
-    Json(input): Json<NewMessage>,
+    Json(input): Json<NewThreadRun>,
 ) -> Response {
     if !state.auth.allows(
         &principal,
@@ -5714,12 +5764,10 @@ async fn stream_message(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    if input.content.trim().is_empty() || input.content.len() > 64 * 1024 {
-        return api_error(
-            StatusCode::BAD_REQUEST,
-            "content must be non-empty and at most 64 KiB",
-        );
-    }
+    let content = match thread_run_content(&input) {
+        Ok(content) => content,
+        Err(response) => return response,
+    };
     if let Some(repository) = state.conversation_repository.as_ref() {
         let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
         match repository.get_thread(id).await {
@@ -5738,11 +5786,22 @@ async fn stream_message(
             }
         }
     }
-    let agent = state
-        .agent
-        .clone()
-        .with_memory_owner(&memory_owner_for_principal(&principal));
-    let events = agent.execute_turn_stream(id, input.content);
+    let model = match requested_run_model(&input) {
+        Ok(model) => model,
+        Err(response) => return response,
+    };
+    let agent = match agent_for_run(
+        &state,
+        &principal,
+        input.assistant_id.as_deref(),
+        model.as_deref(),
+    )
+    .await
+    {
+        Ok(agent) => agent,
+        Err(response) => return response,
+    };
+    let events = agent.execute_turn_stream(id, content);
     let body = tokio_stream::wrappers::ReceiverStream::new(events).map(|event| {
         Ok::<_, std::convert::Infallible>(Event::default().json_data(event).unwrap_or_else(|_| {
             Event::default()
@@ -5846,6 +5905,45 @@ mod tests {
     use std::path::PathBuf;
     use tempfile::tempdir;
     use tower::ServiceExt;
+
+    #[test]
+    fn thread_run_content_normalizes_supported_shapes_and_limits() {
+        let direct = NewThreadRun {
+            assistant_id: None,
+            content: Some("direct text".into()),
+            input: None,
+            model: None,
+            context: None,
+        };
+        assert_eq!(thread_run_content(&direct).unwrap(), "direct text");
+
+        let alpha_shape = NewThreadRun {
+            assistant_id: None,
+            content: None,
+            input: Some(json!({"messages":[{"role":"user","content":"latest text"}]})),
+            model: None,
+            context: None,
+        };
+        assert_eq!(thread_run_content(&alpha_shape).unwrap(), "latest text");
+
+        let empty = NewThreadRun {
+            assistant_id: None,
+            content: None,
+            input: Some(json!({"messages":[]})),
+            model: None,
+            context: None,
+        };
+        assert!(thread_run_content(&empty).is_err());
+
+        let too_large = NewThreadRun {
+            assistant_id: None,
+            content: Some("x".repeat(64 * 1024 + 1)),
+            input: None,
+            model: None,
+            context: None,
+        };
+        assert!(thread_run_content(&too_large).is_err());
+    }
 
     #[tokio::test]
     async fn the_router_is_built_without_a_route_collision() {
@@ -6356,19 +6454,6 @@ mod tests {
         );
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
         let app = router(store.clone(), config, models, tools);
-        let invalid_model = app
-            .clone()
-            .oneshot(
-                Request::post(format!("/api/threads/{thread_id}/runs/wait"))
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        r#"{"content":"must not fall back","model":"not-configured"}"#,
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(invalid_model.status(), StatusCode::BAD_REQUEST);
         let response = app
             .oneshot(
                 Request::post(format!("/api/goals/{goal_id}/plan/generate"))
@@ -6451,18 +6536,20 @@ mod tests {
         let thread_id = ThreadId::new();
         store.create_thread(thread_id, None, None).await.unwrap();
         let mut config = Config::default();
-        config.default_model = Some("api-stream-model".into());
+        config.default_model = Some("api-default-model".into());
         config.providers.push(phoenix_config::ProviderConfig {
             id: "api-stream".into(),
             kind: ProviderKind::OpenAiCompatible,
             ..Default::default()
         });
-        config.models.push(phoenix_config::ModelConfig {
-            id: "api-stream-model".into(),
-            provider: "api-stream".into(),
-            model: "test-model".into(),
-            ..Default::default()
-        });
+        for model_id in ["api-default-model", "api-stream-model"] {
+            config.models.push(phoenix_config::ModelConfig {
+                id: model_id.into(),
+                provider: "api-stream".into(),
+                model: model_id.into(),
+                ..Default::default()
+            });
+        }
         let registry = ModelRegistry::build(&config.models, &config.providers);
         let models = ModelRouter::new(
             vec![std::sync::Arc::new(ApiStreamingProvider)],
@@ -6473,11 +6560,27 @@ mod tests {
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
         let app = router(store.clone(), config, models, tools);
 
+        let unknown_assistant = app
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/threads/{thread_id}/runs/stream"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"content":"do not use the base agent","assistant_id":"missing-bot"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unknown_assistant.status(), StatusCode::NOT_FOUND);
+
         let response = app
             .oneshot(
                 Request::post(format!("/api/threads/{thread_id}/runs/stream"))
                     .header("content-type", "application/json")
-                    .body(Body::from(r#"{"content":"hello"}"#))
+                    .body(Body::from(
+                        r#"{"content":"hello","assistant_id":"lead_agent","model":"api-stream-model"}"#,
+                    ))
                     .unwrap(),
             )
             .await
@@ -6501,6 +6604,9 @@ mod tests {
         let messages = store.list_messages(thread_id, 10).await.unwrap();
         assert_eq!(messages.last().unwrap().role, "assistant");
         assert!(messages.last().unwrap().parts.contains("SSE works"));
+        let runs = store.list_runs_for_thread(thread_id, 10).await.unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].model.as_deref(), Some("api-stream-model"));
     }
 
     #[tokio::test]
@@ -6533,7 +6639,21 @@ mod tests {
         );
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
         let app = router(store.clone(), config, models, tools);
+        let invalid_model = app
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/threads/{thread_id}/runs/wait"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"content":"must not fall back","model":"not-configured"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(invalid_model.status(), StatusCode::BAD_REQUEST);
         let response = app
+            .clone()
             .oneshot(
                 Request::post(format!("/api/threads/{thread_id}/runs/wait"))
                     .header("content-type", "application/json")
@@ -6550,6 +6670,22 @@ mod tests {
         assert_eq!(body["status"], "completed");
         assert_eq!(body["model"], "api-stream-model");
         assert!(!body["message"]["parts"].as_array().unwrap().is_empty());
+
+        let context_override = app
+            .oneshot(
+                Request::post(format!("/api/threads/{thread_id}/runs/wait"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"content":"use the context model","context":{"model_name":"api-stream-model"}}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(context_override.status(), StatusCode::OK);
+        let body = to_bytes(context_override.into_body(), 256 * 1024).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["model"], "api-stream-model");
     }
 
     #[tokio::test]
