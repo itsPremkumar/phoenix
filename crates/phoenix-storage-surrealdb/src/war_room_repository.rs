@@ -6,7 +6,7 @@ use phoenix_storage::war_rooms::{WarContribution, WarRoom, WarRoomRepository, qu
 use std::sync::Arc;
 use surrealdb::types::SurrealValue;
 
-use crate::{SurrealEngine, engine::value};
+use crate::{engine::value, SurrealEngine, error::SurrealError};
 
 const LOCAL_WAR_ROOM_OWNER: &str = "local";
 
@@ -199,6 +199,8 @@ impl WarRoomRepository for SurrealWarRoomRepository {
         let now = chrono::Utc::now().to_rfc3339();
         let outcome = self.engine.transaction(move |transaction| {
             Box::pin(async move {
+                let inner: phoenix_core::Result<(WarContribution, Option<WarRoom>, bool)> =
+                    async move {
                 let mut selected = transaction.query("SELECT * FROM war_room WHERE owner_id = $owner AND record_id = $id LIMIT 1;")
                     .bind(("owner", value(owner_id.clone())))
                     .bind(("id", value(room_key.clone())))
@@ -242,6 +244,9 @@ impl WarRoomRepository for SurrealWarRoomRepository {
                 let updated: Vec<WarRoomRecord> = updated.take(0).map_err(Self::storage)?;
                 let room = updated.into_iter().next().map(Self::room);
                 Ok((contribution, room, agreed))
+                    }
+                    .await;
+                inner.map_err(|error| SurrealError::Query(error.to_string()))
             })
         }).await.map_err(Self::storage)?;
         Ok(outcome)

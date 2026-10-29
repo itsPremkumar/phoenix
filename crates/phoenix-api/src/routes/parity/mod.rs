@@ -286,7 +286,7 @@ pub(crate) async fn mutate_and_journal<F, E>(
 ) -> Result<LedgerRecord, Response>
 where
     F: FnMut(&mut Value) -> Result<(), Response>,
-    E: FnMut() -> Value,
+    E: FnMut(&Value) -> Value,
 {
     for attempt in 0..2 {
         let record = load(ledger, collection, id).await?;
@@ -302,6 +302,9 @@ where
         let mut body = record.body.clone();
         apply(&mut body)?;
         let state = next_state.unwrap_or(&record.state);
+        // The journal payload is derived from the body that will be persisted, and it must
+        // be computed before `body` is moved into the write.
+        let event_payload = event_body(&body);
         match ledger
             .put_and_append_event(
                 collection,
@@ -310,9 +313,20 @@ where
                 body,
                 Some(record.version),
                 event_kind,
-                event_body(),
+                event_payload,
             )
             .await
+
+
+
+
+
+
+
+
+
+
+
         {
             Ok((updated, _event)) => return Ok(updated),
             Err(PhoenixError::Invalid(message))

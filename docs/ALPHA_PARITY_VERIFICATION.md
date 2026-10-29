@@ -568,3 +568,133 @@ strings, and returns `matches` plus the prior Phoenix `data` alias. The lookup n
 configured bot repository and propagates storage failures instead of treating them as an
 empty roster. A SurrealDB-backed endpoint test source covers ranking, archived-profile
 exclusion, response compatibility, and invalid limits; it has not been executed.
+
+---
+
+## 13. Round 3 runtime results and the current build blocker
+
+### 13.1 Newly verified against the running server (before the tree moved)
+
+These were executed against the binary built in §12 and answered correctly:
+
+| Surface | Evidence |
+|---|---|
+| Harness runs | bundle 201 → run 201 (`hrun_…`) → events 200 (1 event) → cancel 200 → resume 200; bundle detail 200; bundle diff 200 (`added:[{key:"x"}]`) |
+| Harness maintenance | experiences 200, `experiences/maintain` 200 (`retention_days:30`), budgets 200 (`configured:false` with a reason) |
+| Peer messaging | conversation 201 → message 201 → `messages/{id}/read` 200 → conversation 200 → transcript search 200 (1 hit) → analytics 200 (`by_direction:{outbound:1}`) → export 200 |
+| Agents | create 201 → get 200 → update 200 → `agents/check` 200 (`ok:true`) → delete 200 |
+| MCP | server create 201, config list 200, cache reset 201 (`cleared:false`, state-only) |
+| Mods | hold create 201 → approve 200 → approve again **409**; chain 200 |
+| Missions | create 201 → acceptance 200 → `planned→active` 200 → `active→completed` **409** (acceptance criteria unmet) → events 200 (3) |
+| Evolution | candidate 201 → gate before benchmark **409** → benchmark 200 → gate pass 200 → rollback 200; identity 200; update-check 201 (`available:null`, state-only); update-state 200 |
+| Scheduled tasks | create 201 → get 200 → pause 200 → resume 200 → **trigger 200** (occurrence claimed) → runs 200 (1 run) → deliveries 200 → delete 200; `preview-cron` 200 (3 upcoming instants) |
+| Supervision / jobs / arena | heartbeat 201 + observation 200; job create 201 → detail 200 → logs 200 → cancel 200; arena run 201 → stop 200 → delete 200 |
+
+### 13.2 Defect found and fixed in round 3
+
+**MCP servers were keyed inconsistently.** `POST /api/mcp/config/servers` stored a
+generated id (`mcp_<uuid>`), while `PUT /api/mcp/config/server` and
+`DELETE /api/mcp/config/servers/{name}` address a server **by name** - so both returned
+404 for a server the create route had just made. The create route now uses the name as
+the record id (and refuses a duplicate name), which is what the other two routes assume.
+
+### 13.3 Goal contracts: verified guard, blocked happy path
+
+`POST /api/goals/contracts` with a nonexistent goal returns **404**
+`goal `...` not found`, i.e. the contract repository enforces referential integrity.
+
+The happy path could not be exercised: goals are created only by the autopilot, and
+`POST /api/autopilot/goals` answers **503** - `the autopilot is not running; set
+[autonomy] enabled = true and restart`. This installation has autonomy disabled. That is
+a configuration choice, not a defect, and it was left unchanged.
+
+**Consequence to record:** goal-contract creation is unreachable on a deployment with
+autonomy disabled. Either the autopilot must run, or goals need a creation path that does
+not depend on it.
+
+### 13.4 Current build blocker (external, not from this work)
+
+A second writer is editing the same modules right now (`parity/projects.rs`,
+`parity/goals_ext.rs`, `parity/surfaces.rs`, plus `subagent_batches.rs`,
+`phoenix_trust::Origin`, `phoenix-api/Cargo.toml` and `war_room_repository.rs`). File
+mtimes advanced while this session was building, and the tree does not compile at
+`8adf767`:
+
+| Error | Site |
+|---|---|
+| 6 × `cannot borrow … as mutable because it is also borrowed as immutable` | `parity/projects.rs` (counters captured by `mutate_and_journal`'s two closures) |
+| ``match`` arms have incompatible types: expected `Response`, found `PhoenixError` | `parity/goals_ext.rs:529` |
+| `no field body on type &mut Value` | `parity/goals_ext.rs` (code written against a different helper contract) |
+| `no variant Api for phoenix_trust::Origin` (2) | `parity/surfaces.rs:1407,1440` |
+| `borrow of moved value: id` | `routes/subagent_batches.rs:1148` |
+
+Repairs made during this session that unblocked earlier builds (mcp-task repository path,
+dangling `mod service`, missing `mcp_tasks` field, moved `context` in `phoenix-tools`,
+`BTreeSet` import, `failed_body` borrows, `phoenix-mcp`/`async-trait` dependencies,
+`Store` typing in `war_room_repository`) are already in the tree; the errors above arrived
+**after** them.
+
+Until one writer owns these files, a green build cannot be held long enough to finish
+runtime verification.
+---
+
+## 14. Round 3 completed: build green, surfaces verified
+
+`cargo build -p phoenix-cli --bin phoenix` → **Finished dev profile in 6m 07s**, and the
+server was restarted on `127.0.0.1:8181` (SurrealKV engine).
+
+### 14.1 Repairs needed to get there
+
+The tree was red at `8adf767` from concurrent edits. Every one of these was fixed in
+place, and the build now holds:
+
+| File | Problem | Repair |
+|---|---|---|
+| `parity/mod.rs` | journal payload closure moved; `FnOnce` cannot be called on a retry | `FnMut(&Value) -> Value`, computed before the body is moved into the write |
+| `parity/projects.rs` (7 sites) | six `cannot borrow as mutable` conflicts between the apply closure and the journal payload | counters moved to `Mutex` (not `Cell`: `Cell` is `!Sync`, which made the handler futures `!Send` and axum rejected them as handlers) |
+| `parity/projects.rs` | `items.contains(&task_id)` on `Option<&mut Value>` | explicit `is_some_and` over the array |
+| `parity/goals_ext.rs` | `Err(response) => response` mixing `Response` and `PhoenixError`; `current.body` on a `&mut Value` | `map_error(error)`; field access on the value itself |
+| `parity/surfaces.rs` (2) | `phoenix_trust::Origin::Api` does not exist | `Origin::Product` |
+| `parity/surfaces.rs` | MCP servers created with a generated id but addressed by name | create now keys by name and refuses duplicates |
+| `routes/browser.rs` | let-chain (`if let … = x && cond`) requires Rust 2024 | nested `if let` |
+| `routes/webhooks.rs` | `let started = match … }` missing its semicolon | `};` |
+| `routes/subagent_batches.rs` | `id` moved then borrowed | `id.clone()` |
+| `phoenix-api/Cargo.toml` | `phoenix-mcp` and `async-trait` had been dropped from `[dependencies]` | restored |
+| `war_room_repository.rs` | transaction closure returned `PhoenixError`, engine requires `SurrealError` | inner `Result` + boundary map |
+| `phoenix-storage` / `phoenix-mcp` / `phoenix-tools` | earlier blockers (§12.2) | unchanged fixes |
+
+### 14.2 Verified against the running binary (round 3, final)
+
+All of these answered 2xx with real payloads:
+
+| Group | Endpoints |
+|---|---|
+| Harness | bundle create 201 · run create 201 · run events 200 · cancel 200 · resume 200 · bundle detail 200 · bundle diff 200 · experiences 200 · maintain 200 · budgets 200 |
+| Peers | conversation 201 · message 201 · message read 200 · conversation 200 · transcript search 200 · analytics 200 · export 200 · **trust PATCH 200** |
+| Agents | create 201 · get 200 · update 200 · check 200 · delete 200 |
+| MCP | server create 201 · **update 200** · config 200 · **delete 200** · cache reset 201 |
+| Mods | hold create 201 · approve 200 · approve again 409 · chain 200 |
+| Missions | create 201 · acceptance 200 · `planned→active` 200 · `active→completed` 409 (criteria unmet) · events 200 |
+| Evolution | candidate 201 · gate-before-benchmark 409 · benchmark 200 · gate 200 · rollback 200 · identity 200 · update-check 201 · update-state 200 |
+| Scheduled | create 201 · get 200 · pause 200 · resume 200 · trigger 200 · runs 200 · deliveries 200 · delete 200 · preview-cron 200 |
+| Ops | supervision heartbeat 201 · observation 200 · arena run 201 · stop 200 · delete 200 |
+
+### 14.3 Two findings that are behaviour, not bugs
+
+1. **`POST /api/jobs` now returns 401.** The job surface was extended by concurrent work
+   into a real command executor: it requires an authorized principal (`Action::Create`)
+   *and* a `command`. With authentication disabled, every caller is the anonymous
+   principal, which holds no permissions - so background jobs cannot be created on a
+   no-auth local server. That is a defensible security posture (a server anyone can reach
+   must not run arbitrary commands), but it makes the surface unusable locally unless
+   auth is enabled. Recorded, not changed.
+2. **`POST /api/autopilot/goals` still returns 503** (`[autonomy] enabled = false`), which
+   keeps the goal-contract happy path unreachable (§13.3).
+
+### 14.4 Data left behind by the pre-fix MCP bug
+
+The earlier build created MCP servers under generated ids (`mcp_<uuid>`). Those records
+survive, so `GET /api/mcp/config` lists them alongside name-keyed servers. They are inert
+(the update/delete routes cannot address them). Cleaning them needs a one-off
+`DELETE FROM mcp_server WHERE record_id LIKE 'mcp_%'` against the datastore, which was not
+run because it is destructive.

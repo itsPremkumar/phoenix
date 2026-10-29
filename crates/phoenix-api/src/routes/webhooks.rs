@@ -263,7 +263,7 @@ async fn github_webhook(
                 .into_response();
         }
         Err(error) => return crate::phoenix_error(error),
-    }
+    };
     Json(json!({
         "accepted": true,
         "event": event,

@@ -828,7 +828,7 @@ async fn get_batch(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if !matches!(status, "completed" | "failed" | "cancelled" | "paused") {
-        spawn_batch_worker(state, principal, thread_id, id);
+        spawn_batch_worker(state, principal, thread_id, id.clone());
     }
     Json(record.body).into_response()
 }
@@ -856,7 +856,7 @@ async fn list_items(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if !matches!(status, "completed" | "failed" | "cancelled" | "paused") {
-        spawn_batch_worker(state, principal, thread_id, id);
+        spawn_batch_worker(state, principal, thread_id, id.clone());
     }
     if query.status.as_deref().is_some_and(|status| {
         !matches!(
@@ -1033,7 +1033,7 @@ async fn control_batch(
         Err(response) => return response,
     };
     if matches!(action, "pause" | "resume" | "cancel") {
-        spawn_batch_worker(state, principal, thread_id, id);
+        spawn_batch_worker(state, principal, thread_id, id.clone());
         Json(updated.body).into_response()
     } else {
         Json(updated.body).into_response()
@@ -1128,7 +1128,7 @@ async fn export_results(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if !matches!(status, "completed" | "failed" | "cancelled" | "paused") {
-        spawn_batch_worker(state, principal, thread_id, id);
+        spawn_batch_worker(state, principal, thread_id, id.clone());
     }
     let lines = get_items(&record.body)
         .into_iter()

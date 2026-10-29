@@ -97,11 +97,12 @@ pub(crate) fn diagnostic_error(state: &AppState, error: PhoenixError) -> Respons
         provider,
         retry_after_ms,
     } = error
-        && provider == "gateway_run_capacity_exhausted"
     {
-        let retry_after_seconds = retry_after_ms.saturating_add(999) / 1_000;
-        if let Ok(value) = axum::http::HeaderValue::from_str(&retry_after_seconds.to_string()) {
-            response.headers_mut().insert(header::RETRY_AFTER, value);
+        if provider == "gateway_run_capacity_exhausted" {
+            let retry_after_seconds = retry_after_ms.saturating_add(999) / 1_000;
+            if let Ok(value) = axum::http::HeaderValue::from_str(&retry_after_seconds.to_string()) {
+                response.headers_mut().insert(header::RETRY_AFTER, value);
+            }
         }
     }
     response

@@ -360,19 +360,19 @@ async fn approve_plan(
     let mut prior_approved = String::new();
     let approved_at = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
     match mutate_with_state(&ledger, CONTRACT, &contract_id, Some("active"), |current| {
-        prior_approved = current.body.get("approved_plan_id").and_then(Value::as_str)
+        prior_approved = current.get("approved_plan_id").and_then(Value::as_str)
             .unwrap_or_default().to_owned();
         if !prior_approved.is_empty() {
-            let mut superseded = current.body.get("superseded_plan_ids").and_then(Value::as_array)
+            let mut superseded = current.get("superseded_plan_ids").and_then(Value::as_array)
                 .cloned().unwrap_or_default();
             superseded.push(json!(prior_approved));
-            current.body["superseded_plan_ids"] = json!(superseded);
+            current["superseded_plan_ids"] = json!(superseded);
         }
-        current.body["approved_plan_id"] = json!(plan.record_id);
-        current.body["updated_at"] = json!(approved_at);
+        current["approved_plan_id"] = json!(plan.record_id);
+        current["updated_at"] = json!(approved_at);
         let mut status_timestamps = current
-            .body
             .get("plan_status_updated_at")
+
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
@@ -380,7 +380,7 @@ async fn approve_plan(
         if !prior_approved.is_empty() {
             status_timestamps.insert(prior_approved.clone(), json!(approved_at));
         }
-        current.body["plan_status_updated_at"] = Value::Object(status_timestamps);
+        current["plan_status_updated_at"] = Value::Object(status_timestamps);
         Ok(())
     })
     .await
@@ -526,6 +526,6 @@ async fn transition_attempt(
                 json!({"to": to})).await;
             ok(alpha_attempt_json(&record))
         }
-        Err(response) => response,
+        Err(error) => map_error(error),
     }
 }

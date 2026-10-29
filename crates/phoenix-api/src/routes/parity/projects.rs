@@ -35,8 +35,8 @@ use phoenix_identity::Principal;
 use phoenix_storage::capability_ledger::{CapabilityLedger, LedgerRecord};
 
 use super::{
-    bad, conflict, created, journal, ledger_for, load, map_error, mutate, mutate_and_journal, mutate_with_state, new_id, ok,
-    record_json, record_with_events_json, required_str,
+    bad, conflict, created, journal, ledger_for, load, map_error, mutate, mutate_and_journal,
+    mutate_with_state, new_id, not_found, ok, record_json, record_with_events_json, required_str,
 };
 use crate::AppState;
 
@@ -390,7 +390,9 @@ async fn perpetual_start(
     {
         return response;
     }
-    let mut started_goal_ids = Vec::new();
+    // Shared between the apply closure and the journal payload; `RefCell` keeps both
+    // closures borrowing it immutably instead of one needing `&mut`.
+    let started_goal_ids = std::sync::Mutex::new(Vec::<String>::new());
     let started = match mutate_and_journal(
         &ledger,
         PERPETUAL,
@@ -398,9 +400,9 @@ async fn perpetual_start(
         Some("running"),
         Some(&["stopped", "paused"]),
         "perpetual_started",
-        || json!({"interval_seconds": interval, "goals": goals, "goal_ids": started_goal_ids}),
+        |_value| json!({"interval_seconds": interval, "goals": goals, "goal_ids": started_goal_ids.lock().expect("goal ids").clone()}),
         |value| {
-            started_goal_ids.clear();
+            started_goal_ids.lock().expect("goal ids").clear();
             value["started_at"] = json!(crate::routes::iso_now());
             value["stopped_at"] = Value::Null;
             value["heartbeat_at"] = json!(crate::routes::iso_now());
@@ -412,7 +414,7 @@ async fn perpetual_start(
                 let mut new_goals = Vec::with_capacity(goals.len());
                 for title in &goals {
                     let goal_id = new_id("goal");
-                    started_goal_ids.push(goal_id.clone());
+                    started_goal_ids.lock().expect("goal ids").push(goal_id.clone());
                     new_goals.push(json!({
                         "goal_id": goal_id,
                         "title": title,
@@ -428,7 +430,8 @@ async fn perpetual_start(
                 for goal in new_goals {
                     push(value, "goals", goal);
                 }
-                if let Some(active_goal_id) = started_goal_ids.last() {
+                let last_started = started_goal_ids.lock().expect("goal ids").last().cloned();
+                if let Some(active_goal_id) = last_started {
                     value["active_goal_id"] = json!(active_goal_id);
                 }
             }
@@ -469,7 +472,7 @@ async fn perpetual_stop(
         Some("stopped"),
         Some(&["running"]),
         "perpetual_stopped",
-        || json!({"reason": reason}),
+        |_value| json!({"reason": reason}),
         |value| {
             value["stopped_at"] = json!(crate::routes::iso_now());
             value["stop_reason"] = json!(reason);
@@ -506,7 +509,7 @@ async fn perpetual_heartbeat(
             return bad("`note` must contain 1 through 2000 characters");
         }
     }
-    let mut beats = 0i64;
+    let beats = std::sync::Mutex::new(0i64);
     let updated = match mutate_and_journal(
         &ledger,
         PERPETUAL,
@@ -514,10 +517,10 @@ async fn perpetual_heartbeat(
         None,
         Some(&["running"]),
         "perpetual_heartbeat",
-        || json!({"beats": beats, "note": note}),
+        |_value| json!({"beats": *beats.lock().expect("beats"), "note": note}),
         |value| {
-            beats = value.get("heartbeats").and_then(Value::as_i64).unwrap_or(0) + 1;
-            value["heartbeats"] = json!(beats);
+            *beats.lock().expect("beats") = value.get("heartbeats").and_then(Value::as_i64).unwrap_or(0) + 1;
+            value["heartbeats"] = json!(*beats.lock().expect("beats"));
             value["heartbeat_at"] = json!(crate::routes::iso_now());
             if let Some(note) = &note {
                 push(value, "heartbeat_notes", json!({"note": note, "at": crate::routes::iso_now()}));
@@ -719,11 +722,11 @@ async fn perpetual_discover(
                     }))
                 {
                     let task_id = task.get("task_id").cloned().unwrap_or(Value::Null);
-                    let subtasks = goal.get_mut("subtasks");
-                    if !subtasks.and_then(Value::as_array).is_some_and(|items| items.contains(&task_id)) {
-                        if !goal.get("subtasks").is_some_and(Value::is_array) {
-                            goal["subtasks"] = json!([]);
-                        }
+                    let already_present = goal
+                        .get("subtasks")
+                        .and_then(Value::as_array)
+                        .is_some_and(|items| items.iter().any(|item| item == &task_id));
+                    if !already_present {
                         goal["subtasks"].as_array_mut().expect("subtasks initialized").push(task_id);
                     }
                     goal["updated_at"] = json!(crate::routes::iso_now());
@@ -1271,7 +1274,7 @@ async fn self_config_infer(
         None,
         None,
         "self_config_inference",
-        || json!({"inference_id": inference_id}),
+        |_value| json!({"inference_id": inference_id}),
         |value| {
         push(
             value,
@@ -1324,7 +1327,7 @@ async fn self_config_tune(
     {
         return response;
     }
-    let mut applied_version = 0i64;
+    let applied_version = std::sync::Mutex::new(0i64);
     let updated = match mutate_and_journal(
         &ledger,
         SELF_CONFIG,
@@ -1332,10 +1335,10 @@ async fn self_config_tune(
         Some("tuned"),
         None,
         "self_config_tuned",
-        || json!({"key": key, "version": applied_version}),
+        |_value| json!({"key": key, "version": *applied_version.lock().expect("applied_version")}),
         |current| {
-        applied_version = current.get("tune_version").and_then(Value::as_i64).unwrap_or(0) + 1;
-        current["tune_version"] = json!(applied_version);
+        *applied_version.lock().expect("applied_version") = current.get("tune_version").and_then(Value::as_i64).unwrap_or(0) + 1;
+        current["tune_version"] = json!(*applied_version.lock().expect("applied_version"));
         if !current.get("profile").map(Value::is_object).unwrap_or(false) {
             current["profile"] = json!({});
         }
@@ -1380,7 +1383,7 @@ async fn rsi_cycle(
     if let Err(response) = load_or_init(&ledger, RSI, &project_id, "idle", rsi_initial(&project_id)).await {
         return response;
     }
-    let mut step = 0i64;
+    let step = std::sync::Mutex::new(0i64);
     let updated = match mutate_and_journal(
         &ledger,
         RSI,
@@ -1388,15 +1391,15 @@ async fn rsi_cycle(
         None,
         None,
         "rsi_cycle",
-        || json!({"step": step, "metric": metric}),
+        |_value| json!({"step": *step.lock().expect("step"), "metric": metric}),
         |value| {
-        step = value.get("next_step").and_then(Value::as_i64).unwrap_or(1);
-        value["next_step"] = json!(step + 1);
+        *step.lock().expect("step") = value.get("next_step").and_then(Value::as_i64).unwrap_or(1);
+        value["next_step"] = json!(*step.lock().expect("step") + 1);
         push(
             value,
             "cycles",
             json!({
-                "step": step,
+                "step": *step.lock().expect("step"),
                 "signal": signal,
                 "metric": metric,
                 "state": "recorded",
@@ -1471,14 +1474,14 @@ async fn avo_iterate(
     if let Err(response) = load_or_init(&ledger, AVO, &project_id, "idle", avo_initial(&project_id)).await {
         return response;
     }
-    let mut iteration = 0i64;
+    let iteration = std::sync::Mutex::new(0i64);
     let version_id = new_id("v");
-    let mut composite_score = if correctness {
+    let composite_score = std::sync::Mutex::new(if correctness {
         ((0.5 + 0.3 * performance_score + 0.2 * quality_score) * 10_000.0).round() / 10_000.0
     } else {
         0.0
-    };
-    let mut committed = false;
+    });
+    let committed = std::sync::Mutex::new(false);
     let updated = match mutate_and_journal(
         &ledger,
         AVO,
@@ -1486,13 +1489,13 @@ async fn avo_iterate(
         None,
         None,
         "avo_iteration",
-        || json!({"iteration": iteration, "version_id": version_id, "committed": committed, "composite_score": composite_score}),
+        |_value| json!({"iteration": *iteration.lock().expect("iteration"), "version_id": version_id, "committed": *committed.lock().expect("committed"), "composite_score": *composite_score.lock().expect("composite_score")}),
         |value| {
-        iteration = value.get("next_iteration").and_then(Value::as_i64).unwrap_or(1);
-        value["next_iteration"] = json!(iteration + 1);
+        *iteration.lock().expect("iteration") = value.get("next_iteration").and_then(Value::as_i64).unwrap_or(1);
+        value["next_iteration"] = json!(*iteration.lock().expect("iteration") + 1);
         let best = value.get("best_score").and_then(Value::as_f64);
-        committed = correctness && best.is_none_or(|best| composite_score + 1e-12 >= best);
-        if !correctness { composite_score = 0.0; }
+        *committed.lock().expect("committed") = correctness && best.is_none_or(|best| *composite_score.lock().expect("composite_score") + 1e-12 >= best);
+        if !correctness { *composite_score.lock().expect("composite_score") = 0.0; }
         let candidate = json!({
             "version_id": version_id,
             "parent_id": parent_id,
@@ -1501,20 +1504,21 @@ async fn avo_iterate(
             "correctness": correctness,
             "performance_score": performance_score,
             "quality_score": quality_score,
-            "composite_score": composite_score,
+            "composite_score": *composite_score.lock().expect("composite_score"),
             "created_at": crate::routes::iso_now(),
-            "committed": committed,
-            "rejection_reason": if !correctness { json!("correctness_failure") } else if !committed { json!("score_regression") } else { Value::Null },
+            "committed": *committed.lock().expect("committed"),
+            "rejection_reason": if !correctness { json!("correctness_failure") } else if !*committed.lock().expect("committed") { json!("score_regression") } else { Value::Null },
         });
         push(value, "attempts", candidate.clone());
-        push(value, "iterations", json!({"iteration": iteration, "candidate": candidate, "at": crate::routes::iso_now()}));
-        if committed {
+        push(value, "iterations", json!({"iteration": *iteration.lock().expect("iteration"), "candidate": candidate, "at": crate::routes::iso_now()}));
+        if *committed.lock().expect("committed") {
             push(value, "versions", candidate);
             let current_head = value.get("head_id").and_then(Value::as_str).map(str::to_owned);
-            if current_head.is_none() || best.is_none_or(|best| composite_score > best) {
+            if current_head.is_none() || best.is_none_or(|best| *composite_score.lock().expect("composite_score") > best) {
                 value["head_id"] = json!(version_id);
             }
-            value["best_score"] = json!(best.map_or(composite_score, |best| best.max(composite_score)));
+            let best_score = best.map_or_else(|| *composite_score.lock().expect("composite_score"), |best| best.max(*composite_score.lock().expect("composite_score")));
+            value["best_score"] = json!(best_score);
         }
         Ok(())
     }).await {

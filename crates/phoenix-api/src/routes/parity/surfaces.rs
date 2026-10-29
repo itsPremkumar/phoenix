@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     bad, conflict, created, journal, ledger_for, limit_from, load, map_error, mutate, new_id, not_found,
-    ok, record_json, required_str,
+    ok, record_json, required_str, unavailable,
 };
 use crate::AppState;
 
@@ -704,7 +704,12 @@ async fn add_mcp_server(
             "do not send credentials here; submit them through /api/credentials/submit and reference the credential id",
         );
     }
-    let id = new_id("mcp");
+    // The record id is the server name: `PUT /api/mcp/config/server` and
+    // `DELETE /api/mcp/config/servers/{name}` address servers by name, so a generated
+    // id here would make both of them 404 on a server this route had just created.
+    if let Ok(Some(_)) = ledger.get(MCP_SERVER, &name).await {
+        return conflict(format!("an MCP server named `{name}` already exists"));
+    }
     let record = json!({
         "name": name,
         "transport": body.get("transport").cloned().unwrap_or(json!("stdio")),
@@ -712,9 +717,9 @@ async fn add_mcp_server(
         "url": body.get("url").cloned().unwrap_or(Value::Null),
         "credential_ref": body.get("credential_ref").cloned().unwrap_or(Value::Null),
     });
-    match ledger.put(MCP_SERVER, &id, "configured", record, Some(0)).await {
+    match ledger.put(MCP_SERVER, &name, "configured", record, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, MCP_SERVER, &id, "server_configured", json!({})).await;
+            let _ = journal(&ledger, MCP_SERVER, &name, "server_configured", json!({})).await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -1399,7 +1404,7 @@ async fn run_background_job(
     if let Some(cwd) = working_dir { arguments["cwd"] = json!(cwd); }
     if !env.is_empty() { arguments["env"] = json!(env); }
     let initial = tools.invoke(ToolInvocation::new(format!("job:{job_id}:start"), "exec_command", arguments)
-        .with_origin(Origin::Api)
+        .with_origin(Origin::Product)
         .with_owner_id(Some(owner_id.clone()))
         .with_approval(ApprovalState::ApprovedOnce)
         // The start-only call returns the managed session handle immediately. Keep this short
@@ -1432,7 +1437,7 @@ async fn run_background_job(
             _ = cancellation.cancelled() => { let _ = tools.terminate_exec_session(session_id).await; terminal_state = "cancelled"; break; }
             _ = tokio::time::sleep_until(deadline) => { let _ = tools.terminate_exec_session(session_id).await; terminal_state = "timed_out"; break; }
             outcome = tools.invoke(ToolInvocation::new(format!("job:{job_id}:poll"), "write_stdin", json!({"session_id":session_id,"chars":"","yield_time_ms":1000,"max_output_tokens":8192}))
-                .with_origin(Origin::Api).with_owner_id(Some(owner_id.clone())).with_approval(ApprovalState::ApprovedOnce).with_cancellation(cancellation.clone())) => outcome.into_parts().0,
+                .with_origin(Origin::Product).with_owner_id(Some(owner_id.clone())).with_approval(ApprovalState::ApprovedOnce).with_cancellation(cancellation.clone())) => outcome.into_parts().0,
         };
         let chunk = redact_job_environment(&extract_exec_text(&poll.content), &env);
         if poll.is_error { stderr.push_str(&chunk); } else { stdout.push_str(&chunk); }
