@@ -69,6 +69,30 @@ for (const file of walk(join(ROOT, 'crates/phoenix-api/src'))) {
   }
 }
 
+// Alpha has two deliberate double-mount families. Resolve them to Phoenix's canonical
+// route only when the real composition code proves that the alias is mounted/redirected;
+// do not count an arbitrary similarly named handler as coverage.
+const apiComposition = readFileSync(join(ROOT, 'crates/phoenix-api/src/lib.rs'), 'utf8');
+const gatewayAliasSource = readFileSync(join(ROOT, 'crates/phoenix-api/src/routes/parity/gateway_aliases.rs'), 'utf8');
+const hasGatewayCommandMount = apiComposition.includes('.nest("/api/gateway", routes::commands::router())');
+const hasGatewayEnterpriseRedirect =
+  gatewayAliasSource.includes('"/api/gateway/enterprise/{*rest}"') &&
+  gatewayAliasSource.includes('Redirect::temporary(&format!("/api/enterprise/{rest}")');
+
+function routeIsRegistered(route) {
+  const direct = `${route.method} ${normalise(route.path)}`;
+  if (phoenix.has(direct)) return true;
+  if (route.path.startsWith('/api/gateway/api/commands/') || route.path === '/api/gateway/api/commands') {
+    const canonical = route.path.slice('/api/gateway'.length);
+    return hasGatewayCommandMount && phoenix.has(`${route.method} ${normalise(canonical)}`);
+  }
+  if (route.path.startsWith('/api/gateway/enterprise/')) {
+    const canonical = `/api${route.path.slice('/api/gateway'.length)}`;
+    return hasGatewayEnterpriseRedirect && phoenix.has(`${route.method} ${normalise(canonical)}`);
+  }
+  return false;
+}
+
 // --- Frontend call sites ----------------------------------------------------
 const references = new Map();
 for (const file of walk(join(ROOT, 'apps/frontend/src'))) {
@@ -83,7 +107,7 @@ for (const file of walk(join(ROOT, 'apps/frontend/src'))) {
 
 const pending = alpha.filter((route) => {
   if (route.status !== 'pending') return false;
-  return !phoenix.has(`${route.method} ${normalise(route.path)}`);
+  return !routeIsRegistered(route);
 });
 
 // Resolve each frontend literal against Alpha's route table: an exact match, or a family
@@ -133,7 +157,7 @@ if (process.argv.includes('--write-ledger')) {
   ];
   const totals = { A: [0, 0], B: [0, 0], retired: [0, 0] };
   for (const route of [...alpha].sort((left, right) => left.path.localeCompare(right.path) || left.method.localeCompare(right.method))) {
-    const registered = phoenix.has(`${route.method} ${normalise(route.path)}`);
+    const registered = routeIsRegistered(route);
     const tier = totals[route.tier] ?? (totals[route.tier] = [0, 0]);
     tier[0] += 1;
     if (registered) tier[1] += 1;

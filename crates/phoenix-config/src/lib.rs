@@ -1964,6 +1964,58 @@ impl Config {
             }
         }
         for model in &self.models {
+            for (setting_name, setting) in [
+                ("when_thinking_enabled", model.when_thinking_enabled.as_ref()),
+                ("when_thinking_disabled", model.when_thinking_disabled.as_ref()),
+            ] {
+                let Some(setting) = setting else { continue };
+                let path = format!("models.{}.{setting_name}", model.id);
+                let Some(setting) = setting.as_object() else {
+                    errs.push(ValidationError {
+                        path,
+                        message: "must be an object containing an `extra_body` object".into(),
+                    });
+                    continue;
+                };
+                if setting.keys().any(|key| key != "extra_body") {
+                    errs.push(ValidationError {
+                        path: path.clone(),
+                        message: "only the `extra_body` field is supported".into(),
+                    });
+                }
+                if !setting.contains_key("extra_body") {
+                    errs.push(ValidationError {
+                        path: path.clone(),
+                        message: "must include an `extra_body` object".into(),
+                    });
+                }
+                if let Some(extra_body) = setting.get("extra_body") {
+                    if !extra_body.is_object() {
+                        errs.push(ValidationError {
+                            path: format!("{path}.extra_body"),
+                            message: "must be an object".into(),
+                        });
+                    } else if let Some(fields) = extra_body.as_object() {
+                        const RESERVED: &[&str] = &[
+                            "model", "messages", "tools", "tool_choice", "max_tokens",
+                            "temperature", "top_p", "stop", "stream", "response_format",
+                            "reasoning_effort",
+                        ];
+                        if let Some(key) = fields.keys().find(|key| RESERVED.contains(&key.as_str())) {
+                            errs.push(ValidationError {
+                                path: format!("{path}.extra_body.{key}"),
+                                message: "cannot override a normalized Phoenix request field".into(),
+                            });
+                        }
+                    }
+                }
+            }
+            if model.when_thinking_enabled.is_some() && !model.supports_thinking {
+                errs.push(ValidationError {
+                    path: format!("models.{}.supports_thinking", model.id),
+                    message: "must be true when `when_thinking_enabled` is configured".into(),
+                });
+            }
             let mode = model
                 .fallback_mode
                 .unwrap_or(if model.fallbacks.is_empty() {
@@ -4431,6 +4483,17 @@ pub struct ModelConfig {
     pub max_output_tokens: Option<u32>,
     #[serde(default)]
     pub capabilities: Option<Capabilities>,
+    /// Declares that this model accepts the configured provider-specific thinking mode.
+    /// Phoenix never guesses these wire parameters from a provider or model name.
+    #[serde(default)]
+    pub supports_thinking: bool,
+    /// Provider request fields used when a profile explicitly enables thinking.
+    /// Only the nested `extra_body` object is forwarded to the provider adapter.
+    #[serde(default)]
+    pub when_thinking_enabled: Option<serde_json::Value>,
+    /// Optional provider request fields used when a profile explicitly disables thinking.
+    #[serde(default)]
+    pub when_thinking_disabled: Option<serde_json::Value>,
     #[serde(default)]
     pub pricing: Pricing,
     #[serde(default)]

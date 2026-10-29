@@ -2,7 +2,7 @@
 
 use crate::peers::{PeerIdentityRow, PeerInviteRow, PeerPairingRow, PeerReceiptRow};
 use async_trait::async_trait;
-use phoenix_core::Result;
+use phoenix_core::{PhoenixError, Result};
 use std::sync::Arc;
 
 #[async_trait]
@@ -37,6 +37,38 @@ pub trait PeerRepository: Send + Sync {
     async fn peer_pairing(&self, peer_id: &str) -> Result<Option<PeerPairingRow>>;
     async fn list_peer_pairings(&self) -> Result<Vec<PeerPairingRow>>;
     async fn revoke_peer_pairing(&self, peer_id: &str) -> Result<bool>;
+    /// Bind a paired installation's inbound bearer to a peer without persisting
+    /// or returning the bearer itself. Implementations must require an active pairing.
+    async fn bind_peer_inbound_token(&self, _peer_id: &str, _token: &str) -> Result<()> {
+        Err(PhoenixError::Unavailable(
+            "peer bearer credentials are not supported by this repository".into(),
+        ))
+    }
+    /// Resolve an active peer from its inbound bearer. This is an authentication
+    /// lookup and must return no result for unpaired or revoked peers.
+    async fn peer_for_inbound_token(&self, _token: &str) -> Result<Option<String>> {
+        Err(PhoenixError::Unavailable(
+            "peer bearer credentials are not supported by this repository".into(),
+        ))
+    }
+    /// Resolve the local conversation owner assigned when this peer was paired.
+    /// Installation-scoped repositories must not infer a user owner from the
+    /// untrusted inbound envelope.
+    async fn peer_conversation_owner(&self, _peer_id: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+    /// Bind an already paired peer to the authenticated account that initiated
+    /// the pairing. Implementations must not change the peer identity's global
+    /// installation scope.
+    async fn bind_peer_conversation_owner(
+        &self,
+        _peer_id: &str,
+        _owner_id: &str,
+    ) -> Result<()> {
+        Err(PhoenixError::Unavailable(
+            "peer conversation ownership is not supported by this repository".into(),
+        ))
+    }
     async fn record_peer_receipt(
         &self,
         message_id: &str,

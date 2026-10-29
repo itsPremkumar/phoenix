@@ -9,6 +9,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use phoenix_identity::Principal;
 use phoenix_storage::peers::TRANSPORT_STATE;
 use serde::Deserialize;
 use serde_json::json;
@@ -126,18 +127,20 @@ pub struct InviteRequest {
 /// The route reports that plainly, because the invite is single-use and it expires.
 async fn create_invite(
     axum::extract::State(state): axum::extract::State<AppState>,
+    principal: Principal,
     Json(body): Json<InviteRequest>,
 ) -> Response {
+    let owner_id = crate::memory_owner_for_principal(&principal);
     let result = match state.peer_repository.as_ref() {
         Some(repository) => {
             repository
-                .create_peer_invite(&body.suggested_name, None, body.ttl_secs.unwrap_or(3_600))
+                .create_peer_invite(&body.suggested_name, Some(&owner_id), body.ttl_secs.unwrap_or(3_600))
                 .await
         }
         None => {
             state
                 .store
-                .create_peer_invite(&body.suggested_name, None, body.ttl_secs.unwrap_or(3_600))
+                .create_peer_invite(&body.suggested_name, Some(&owner_id), body.ttl_secs.unwrap_or(3_600))
                 .await
         }
     };
@@ -191,6 +194,22 @@ async fn accept_invite(
     };
     match result {
         Ok((invite, pairing)) => {
+            if let Some(repository) = state.peer_repository.as_ref() {
+                if let Err(error) = repository
+                    .bind_peer_inbound_token(&body.peer_id, &body.code)
+                    .await
+                {
+                    // Acceptance consumes the invite and creates the pairing in
+                    // one storage transaction. If the credential cannot be
+                    // attached, immediately revoke it so the API never reports
+                    // a usable pairing whose transport cannot authenticate.
+                    let _ = repository.revoke_peer_pairing(&body.peer_id).await;
+                    return crate::api_error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        format!("the peer pairing was revoked because its bearer could not be stored: {error}"),
+                    );
+                }
+            }
             Json(json!({ "data": { "invite": invite, "pairing": pairing } })).into_response()
         }
         Err(error) => {
@@ -241,8 +260,10 @@ fn default_scope() -> String {
 async fn pair(
     axum::extract::State(state): axum::extract::State<AppState>,
     Path(peer_id): Path<String>,
+    principal: Principal,
     Json(body): Json<PairRequest>,
 ) -> Response {
+    let owner_id = crate::memory_owner_for_principal(&principal);
     let result = match state.peer_repository.as_ref() {
         Some(repository) => {
             repository
@@ -257,7 +278,17 @@ async fn pair(
         }
     };
     match result {
-        Ok(pairing) => (StatusCode::CREATED, Json(json!({ "data": pairing }))).into_response(),
+        Ok(pairing) => {
+            if let Some(repository) = state.peer_repository.as_ref() {
+                if let Err(error) = repository
+                    .bind_peer_conversation_owner(&peer_id, &owner_id)
+                    .await
+                {
+                    return crate::api_error(StatusCode::SERVICE_UNAVAILABLE, error.to_string());
+                }
+            }
+            (StatusCode::CREATED, Json(json!({ "data": pairing }))).into_response()
+        }
         Err(error) if error.to_string().contains("must be deleted before") => {
             crate::api_error(StatusCode::CONFLICT, error.to_string())
         }

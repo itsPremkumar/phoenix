@@ -47,6 +47,14 @@ struct Pairing {
     hide_from_ui: bool,
     paired_at: String,
     revoked_at: Option<String>,
+    /// Local authenticated user that owns peer conversations, if the pairing
+    /// was created by a signed-in user. Legacy pairings remain installation-local.
+    #[serde(default)]
+    conversation_owner_id: Option<String>,
+    /// SHA-256 digest of the shared inbound peer bearer. The bearer itself is
+    /// never stored in SurrealDB or exposed through `PeerPairingRow`.
+    #[serde(default)]
+    inbound_token_hash: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct Receipt {
@@ -350,6 +358,8 @@ impl PeerRepository for SurrealPeerRepository {
                             .map(|pairing| pairing.paired_at.clone())
                             .unwrap_or(accepted_at),
                         revoked_at: None,
+                        conversation_owner_id: candidate.created_by.clone(),
+                        inbound_token_hash: None,
                     };
                     transaction
                         .query("UPSERT $id CONTENT $row;")
@@ -418,8 +428,81 @@ impl PeerRepository for SurrealPeerRepository {
         Ok(rows.into_iter().map(Self::pairing).collect())
     }
     async fn revoke_peer_pairing(&self, peer_id: &str) -> Result<bool> {
-        let rows: Vec<Pairing> = self.core.engine().query_with("UPDATE phoenix_peer_pairing SET state='revoked', revoked_at=$now WHERE owner_id=$owner AND record_id=$peer AND state='paired' RETURN AFTER;", vec![("now", value(chrono::Utc::now().to_rfc3339())), ("owner", value(self.owner_id.clone())), ("peer", value(peer_id.trim().to_string()))]).await.map_err(Self::err)?;
+        let rows: Vec<Pairing> = self.core.engine().query_with("UPDATE phoenix_peer_pairing SET state='revoked', revoked_at=$now, inbound_token_hash=NONE WHERE owner_id=$owner AND record_id=$peer AND state='paired' RETURN AFTER;", vec![("now", value(chrono::Utc::now().to_rfc3339())), ("owner", value(self.owner_id.clone())), ("peer", value(peer_id.trim().to_string()))]).await.map_err(Self::err)?;
         Ok(!rows.is_empty())
+    }
+    async fn bind_peer_inbound_token(&self, peer_id: &str, token: &str) -> Result<()> {
+        let peer_id = peer_id.trim();
+        let token = token.trim();
+        if peer_id.is_empty() || token.len() < 16 || token.len() > 256 {
+            return Err(PhoenixError::Invalid(
+                "peer bearer must be 16 to 256 bytes and have a peer id".into(),
+            ));
+        }
+        let digest = format!("{:x}", Sha256::digest(token.as_bytes()));
+        let rows: Vec<Pairing> = self.core.engine().query_with(
+            "UPDATE phoenix_peer_pairing SET inbound_token_hash=$digest WHERE owner_id=$owner AND record_id=$peer AND state='paired' RETURN AFTER;",
+            vec![
+                ("digest", value(digest)),
+                ("owner", value(self.owner_id.clone())),
+                ("peer", value(peer_id.to_string())),
+            ],
+        ).await.map_err(Self::err)?;
+        if rows.is_empty() {
+            return Err(PhoenixError::NotFound {
+                entity: "active peer pairing",
+                id: peer_id.to_string(),
+            });
+        }
+        Ok(())
+    }
+    async fn peer_for_inbound_token(&self, token: &str) -> Result<Option<String>> {
+        let token = token.trim();
+        if token.len() < 16 || token.len() > 256 {
+            return Ok(None);
+        }
+        let digest = format!("{:x}", Sha256::digest(token.as_bytes()));
+        let rows: Vec<Pairing> = self.core.engine().query_with(
+            "SELECT * FROM phoenix_peer_pairing WHERE owner_id=$owner AND inbound_token_hash=$digest AND state='paired' LIMIT 2;",
+            vec![("owner", value(self.owner_id.clone())), ("digest", value(digest))],
+        ).await.map_err(Self::err)?;
+        if rows.len() > 1 {
+            return Err(PhoenixError::Storage(
+                "peer bearer digest is ambiguous within this installation".into(),
+            ));
+        }
+        Ok(rows.into_iter().next().map(|row| row.record_id))
+    }
+    async fn peer_conversation_owner(&self, peer_id: &str) -> Result<Option<String>> {
+        let rows: Vec<Pairing> = self.core.engine().query_with(
+            "SELECT * FROM phoenix_peer_pairing WHERE owner_id=$owner AND record_id=$peer AND state='paired' LIMIT 1;",
+            vec![("owner", value(self.owner_id.clone())), ("peer", value(peer_id.trim().to_string()))],
+        ).await.map_err(Self::err)?;
+        Ok(rows.into_iter().next().and_then(|row| row.conversation_owner_id))
+    }
+    async fn bind_peer_conversation_owner(&self, peer_id: &str, owner_id: &str) -> Result<()> {
+        let peer_id = peer_id.trim();
+        let owner_id = owner_id.trim();
+        if peer_id.is_empty() || owner_id.is_empty() || owner_id.len() > 256 {
+            return Err(PhoenixError::Invalid(
+                "peer conversation ownership needs a bounded peer and owner id".into(),
+            ));
+        }
+        let rows: Vec<Pairing> = self.core.engine().query_with(
+            "UPDATE phoenix_peer_pairing SET conversation_owner_id=$conversation_owner WHERE owner_id=$owner AND record_id=$peer AND state='paired' RETURN AFTER;",
+            vec![
+                ("conversation_owner", value(owner_id.to_string())),
+                ("owner", value(self.owner_id.clone())),
+                ("peer", value(peer_id.to_string())),
+            ],
+        ).await.map_err(Self::err)?;
+        if rows.is_empty() {
+            return Err(PhoenixError::NotFound {
+                entity: "active peer pairing",
+                id: peer_id.to_string(),
+            });
+        }
+        Ok(())
     }
     async fn record_peer_receipt(
         &self,

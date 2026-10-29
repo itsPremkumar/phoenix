@@ -98,3 +98,69 @@ async fn peer_records_are_owner_scoped_and_preserve_invite_pairing_receipt_lifec
         "revoked"
     );
 }
+
+#[tokio::test]
+async fn inbound_bearers_are_hashed_owner_scoped_rotatable_and_revoked() {
+    let installation = SurrealRepositories::open_in_memory("bootstrap")
+        .await
+        .unwrap();
+    let owner_a = SurrealPeerRepository::new(installation.core.clone(), "owner-a");
+    let owner_b = SurrealPeerRepository::new(installation.core.clone(), "owner-b");
+    owner_a
+        .upsert_peer_identity("remote-peer", "Remote", &[])
+        .await
+        .unwrap();
+    let invite = owner_a
+        .create_peer_invite("Remote", Some("user-123"), 3600)
+        .await
+        .unwrap();
+    owner_a
+        .accept_peer_invite(&invite.code, "remote-peer", "Remote")
+        .await
+        .unwrap();
+    assert_eq!(
+        owner_a
+            .peer_conversation_owner("remote-peer")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("user-123")
+    );
+
+    let first = "first-high-entropy-peer-token";
+    owner_a
+        .bind_peer_inbound_token("remote-peer", first)
+        .await
+        .unwrap();
+    assert_eq!(
+        owner_a.peer_for_inbound_token(first).await.unwrap().as_deref(),
+        Some("remote-peer")
+    );
+    let pairing = owner_a
+        .peer_pairing("remote-peer")
+        .await
+        .unwrap()
+        .unwrap();
+    let pairing_json = serde_json::to_value(pairing).unwrap();
+    assert!(pairing_json.get("inbound_token_hash").is_none());
+    assert!(pairing_json.get("token").is_none());
+    assert_eq!(owner_b.peer_for_inbound_token(first).await.unwrap(), None);
+
+    let rotated = "rotated-high-entropy-peer-token";
+    owner_a
+        .bind_peer_inbound_token("remote-peer", rotated)
+        .await
+        .unwrap();
+    assert_eq!(owner_a.peer_for_inbound_token(first).await.unwrap(), None);
+    assert_eq!(
+        owner_a.peer_for_inbound_token(rotated).await.unwrap().as_deref(),
+        Some("remote-peer")
+    );
+
+    assert!(owner_a.revoke_peer_pairing("remote-peer").await.unwrap());
+    assert_eq!(owner_a.peer_for_inbound_token(rotated).await.unwrap(), None);
+    assert!(owner_a
+        .bind_peer_inbound_token("remote-peer", first)
+        .await
+        .is_err());
+}

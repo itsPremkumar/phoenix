@@ -24,6 +24,7 @@ use crate::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/channels", get(list_channels))
+        .route("/api/channels/", get(list_channels))
         .route("/api/channels/bindings", get(list_bindings))
         .route("/api/channels/messages", get(list_messages))
         .route("/api/channels/{channel_id}/health", get(channel_health))

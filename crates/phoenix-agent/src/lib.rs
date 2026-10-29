@@ -79,6 +79,18 @@ pub struct TaskIdentity {
     /// Optional profile-level narrowing of available tools by exact name or declared category.
     /// An empty list inherits the host's already-filtered tool registry.
     pub toolsets: Vec<String>,
+    /// Optional profile-level allowlist for named delegation targets. `None` inherits the
+    /// host's full active bot catalog; an empty list denies delegation to every bot.
+    pub allowed_subagents: Option<Vec<String>>,
+    /// Optional profile-level allowlist for skills. `None` inherits every enabled skill;
+    /// `Some([])` disables skill loading and lookup.
+    pub allowed_skills: Option<Vec<String>>,
+    /// Per-profile sampling overrides from a durable bot profile.
+    pub temperature: Option<f32>,
+    pub max_output_tokens: Option<u32>,
+    pub reasoning_effort: Option<String>,
+    /// Whether this profile explicitly requests model-specific thinking mode.
+    pub thinking_enabled: Option<bool>,
 }
 
 fn toolset_allows(toolsets: &[String], tool: &str, categories: &[String]) -> bool {
@@ -90,6 +102,205 @@ fn toolset_allows(toolsets: &[String], tool: &str, categories: &[String]) -> boo
 
 fn bot_toolsets(bot: &BotRow) -> Vec<String> {
     serde_json::from_str(&bot.toolsets).unwrap_or_else(|_| vec!["<invalid-toolsets>".into()])
+}
+
+fn bot_allowed_subagents(bot: &BotRow) -> Result<Option<Vec<String>>> {
+    let Some(metadata) = bot.metadata.as_deref() else {
+        return Ok(None);
+    };
+    let metadata: serde_json::Value = serde_json::from_str(metadata).map_err(|error| {
+        PhoenixError::Invalid(format!("bot `{}` metadata is invalid JSON: {error}", bot.id))
+    })?;
+    let Some(value) = metadata
+        .get("phoenix_custom_agent")
+        .and_then(|profile| profile.get("allowed_subagents"))
+    else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let values = value.as_array().ok_or_else(|| {
+        PhoenixError::Invalid(format!(
+            "bot `{}` metadata.phoenix_custom_agent.allowed_subagents must be an array or null",
+            bot.id
+        ))
+    })?;
+    let mut allowed = Vec::with_capacity(values.len());
+    for value in values {
+        let Some(name) = value.as_str() else {
+            return Err(PhoenixError::Invalid(format!(
+                "bot `{}` metadata.phoenix_custom_agent.allowed_subagents entries must be strings",
+                bot.id
+            )));
+        };
+        allowed.push(name.to_ascii_lowercase());
+    }
+    allowed.sort();
+    allowed.dedup();
+    Ok(Some(allowed))
+}
+
+fn bot_allowed_skills(bot: &BotRow) -> Result<Option<Vec<String>>> {
+    let Some(metadata) = bot.metadata.as_deref() else {
+        return Ok(None);
+    };
+    let metadata: serde_json::Value = serde_json::from_str(metadata).map_err(|error| {
+        PhoenixError::Invalid(format!("bot `{}` metadata is invalid JSON: {error}", bot.id))
+    })?;
+    let Some(profile) = metadata.get("phoenix_custom_agent") else {
+        return Ok(None);
+    };
+    if profile
+        .get("skills_unrestricted")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        return Ok(None);
+    }
+    let mut skills: Vec<String> = serde_json::from_str(&bot.skills).map_err(|error| {
+        PhoenixError::Invalid(format!("bot `{}` skills are invalid JSON: {error}", bot.id))
+    })?;
+    for skill in &mut skills {
+        *skill = skill.to_ascii_lowercase();
+    }
+    skills.sort();
+    skills.dedup();
+    Ok(Some(skills))
+}
+
+fn bot_model_overrides(bot: &BotRow) -> Result<(Option<f32>, Option<u32>, Option<String>)> {
+    let Some(metadata) = bot.metadata.as_deref() else {
+        return Ok((None, None, None));
+    };
+    let metadata: serde_json::Value = serde_json::from_str(metadata).map_err(|error| {
+        PhoenixError::Invalid(format!("bot `{}` metadata is invalid JSON: {error}", bot.id))
+    })?;
+    let Some(profile) = metadata.get("phoenix_custom_agent") else {
+        return Ok((None, None, None));
+    };
+    let settings = profile.get("model_settings").filter(|value| !value.is_null());
+    let temperature = match settings.and_then(|value| value.get("temperature")) {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => {
+            let Some(value) = value.as_f64().map(|value| value as f32) else {
+                return Err(PhoenixError::Invalid(format!(
+                    "bot `{}` model_settings.temperature must be numeric",
+                    bot.id
+                )));
+            };
+            if !value.is_finite() || !(0.0..=2.0).contains(&value) {
+                return Err(PhoenixError::Invalid(format!(
+                    "bot `{}` model_settings.temperature must be between 0 and 2",
+                    bot.id
+                )));
+            }
+            Some(value)
+        }
+    };
+    let max_output_tokens = match settings.and_then(|value| value.get("max_tokens")) {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => {
+            let Some(value) = value.as_u64().and_then(|value| u32::try_from(value).ok()) else {
+                return Err(PhoenixError::Invalid(format!(
+                    "bot `{}` model_settings.max_tokens must be a positive 32-bit integer",
+                    bot.id
+                )));
+            };
+            if value == 0 || value > 200_000 {
+                return Err(PhoenixError::Invalid(format!(
+                    "bot `{}` model_settings.max_tokens must be 1..200000",
+                    bot.id
+                )));
+            }
+            Some(value)
+        }
+    };
+    let reasoning_effort = match profile.get("reasoning_effort") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => match value.as_str() {
+            Some(effort @ ("low" | "medium" | "high")) => Some(effort.to_string()),
+            _ => {
+                return Err(PhoenixError::Invalid(format!(
+                    "bot `{}` reasoning_effort must be low, medium, high, or null",
+                    bot.id
+                )));
+            }
+        },
+    };
+    Ok((temperature, max_output_tokens, reasoning_effort))
+}
+
+fn bot_thinking_enabled(bot: &BotRow) -> Result<Option<bool>> {
+    let Some(metadata) = bot.metadata.as_deref() else {
+        return Ok(None);
+    };
+    let metadata: serde_json::Value = serde_json::from_str(metadata).map_err(|error| {
+        PhoenixError::Invalid(format!("bot `{}` metadata is invalid JSON: {error}", bot.id))
+    })?;
+    match metadata
+        .get("phoenix_custom_agent")
+        .and_then(|profile| profile.get("thinking_enabled"))
+    {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(value) => value.as_bool().map(Some).ok_or_else(|| {
+            PhoenixError::Invalid(format!(
+                "bot `{}` thinking_enabled must be a boolean or null",
+                bot.id
+            ))
+        }),
+    }
+}
+
+fn apply_thinking_mode(
+    request: &mut ChatRequest,
+    models: &[phoenix_config::ModelConfig],
+    model_id: &str,
+    enabled: bool,
+) -> Result<()> {
+    let model = models
+        .iter()
+        .find(|model| model.id == model_id || model.aliases.iter().any(|alias| alias == model_id))
+        .ok_or_else(|| PhoenixError::Invalid(format!("thinking mode cannot resolve model `{model_id}`")))?;
+    if enabled && !model.supports_thinking {
+        return Err(PhoenixError::Invalid(format!(
+            "agent profile requested thinking mode, but model `{}` does not declare supports_thinking",
+            model.id
+        )));
+    }
+    let configured = if enabled {
+        model.when_thinking_enabled.as_ref()
+    } else {
+        model.when_thinking_disabled.as_ref()
+    };
+    let Some(configured) = configured else {
+        if enabled && request.reasoning_effort.is_none() {
+            return Err(PhoenixError::Invalid(format!(
+                "model `{}` declares supports_thinking but has no when_thinking_enabled.extra_body configuration or reasoning_effort",
+                model.id
+            )));
+        }
+        return Ok(());
+    };
+    let extra_body = configured
+        .get("extra_body")
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| {
+            PhoenixError::Invalid(format!(
+                "model `{}` thinking-mode configuration must contain an extra_body object",
+                model.id
+            ))
+        })?;
+    for (key, value) in extra_body {
+        request.extra.insert(key.clone(), value.clone());
+    }
+    Ok(())
+}
+
+fn subagent_allowed(identity: Option<&TaskIdentity>, name: &str) -> bool {
+    identity
+        .and_then(|identity| identity.allowed_subagents.as_ref())
+        .is_none_or(|allowed| allowed.iter().any(|candidate| candidate.eq_ignore_ascii_case(name)))
 }
 
 fn routing_tokens(text: &str) -> std::collections::HashSet<String> {
@@ -1200,6 +1411,7 @@ impl AgentRunner {
             .parse::<AgentId>()
             .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         let budget = configured_delegation_budget(bot.budget.as_deref())?;
+        let (temperature, max_output_tokens, reasoning_effort) = bot_model_overrides(bot)?;
         let mut runner = self.specialize(
             Some(TaskIdentity {
                 agent_id,
@@ -1207,10 +1419,19 @@ impl AgentRunner {
                 display_name: bot.display_name.clone(),
                 soul: self.bot_profile_soul(bot)?,
                 toolsets: bot_toolsets(bot),
+                allowed_subagents: bot_allowed_subagents(bot)?,
+                allowed_skills: bot_allowed_skills(bot)?,
+                temperature,
+                max_output_tokens,
+                reasoning_effort: reasoning_effort.clone(),
+                thinking_enabled: bot_thinking_enabled(bot)?,
             }),
             bot.model.clone(),
             Some(budget),
         );
+        if let Some(effort) = reasoning_effort {
+            runner.config.agent.reasoning_effort = Some(effort);
+        }
         if let Some(preset) = runner.bot_subagent_preset(bot)? {
             runner.config.agent.max_steps = runner
                 .config
@@ -2225,6 +2446,8 @@ impl AgentRunner {
             Ok(model) => model,
             Err(error) => return Err(error),
         };
+        let (temperature, max_output_tokens, reasoning_effort) =
+            bot_model_overrides(bot).map_err(|error| error.to_string())?;
         let child = self.specialize(
             Some(TaskIdentity {
                 agent_id: target_id,
@@ -2234,11 +2457,23 @@ impl AgentRunner {
                     .bot_profile_soul(bot)
                     .map_err(|error| error.to_string())?,
                 toolsets: bot_toolsets(bot),
+                allowed_subagents: bot_allowed_subagents(bot)
+                    .map_err(|error| error.to_string())?,
+                allowed_skills: bot_allowed_skills(bot)
+                    .map_err(|error| error.to_string())?,
+                temperature,
+                max_output_tokens,
+                reasoning_effort: reasoning_effort.clone(),
+                thinking_enabled: bot_thinking_enabled(bot)
+                    .map_err(|error| error.to_string())?,
             }),
             model,
             Some(budget),
         );
         let mut child = child;
+        if let Some(effort) = reasoning_effort {
+            child.config.agent.reasoning_effort = Some(effort);
+        }
         if let Some(preset) = self
             .bot_subagent_preset(bot)
             .map_err(|error| error.to_string())?
@@ -2821,6 +3056,7 @@ impl AgentRunner {
         let mut candidates = bots
             .into_iter()
             .filter(|bot| current_bot.as_deref() != Some(bot.id.as_str()))
+            .filter(|bot| subagent_allowed(self.identity.as_ref(), &bot.name))
             .filter_map(|bot| {
                 let capabilities: Vec<String> =
                     serde_json::from_str(&bot.capabilities).unwrap_or_default();
@@ -3977,6 +4213,36 @@ impl AgentRunner {
                 self.resolve_collect_subagent(call, run_id, cancellation)
                     .await,
             ));
+        }
+        if call.name == "skill"
+            && let Some(allowed) = self
+                .identity
+                .as_ref()
+                .and_then(|identity| identity.allowed_skills.as_ref())
+        {
+            let requested = call
+                .arguments
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty());
+            let permitted = requested.is_some_and(|name| {
+                allowed.iter().any(|candidate| candidate.eq_ignore_ascii_case(name))
+            });
+            if !permitted {
+                let reason = if requested.is_none() {
+                    "this bot profile requires selecting a named skill from its allowlist"
+                } else {
+                    "the requested skill is not in this bot profile's allowlist"
+                };
+                return Ok(CallResolution::Outcome(ToolOutcome {
+                    call_id: call.id.clone(),
+                    tool: call.name.clone(),
+                    decision: ToolDecision::Deny { reason: reason.into() },
+                    approval: ApprovalState::NotRequired,
+                    result: ToolCallResult::Denied { reason: reason.into() },
+                }));
+            }
         }
         if call.name == DELEGATE_TASK_TOOL {
             let outcome = Box::pin(self.resolve_unified_delegation(
@@ -5296,6 +5562,7 @@ impl AgentRunner {
                     .parse::<AgentId>()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let profile_budget = configured_delegation_budget(bot.budget.as_deref())?;
+                let (temperature, max_output_tokens, reasoning_effort) = bot_model_overrides(&bot)?;
                 runner = self.specialize(
                     Some(TaskIdentity {
                         agent_id,
@@ -5303,10 +5570,19 @@ impl AgentRunner {
                         display_name: bot.display_name.clone(),
                         soul: self.bot_profile_soul(&bot)?,
                         toolsets: bot_toolsets(&bot),
+                        allowed_subagents: bot_allowed_subagents(&bot)?,
+                        allowed_skills: bot_allowed_skills(&bot)?,
+                        temperature,
+                        max_output_tokens,
+                        reasoning_effort: reasoning_effort.clone(),
+                        thinking_enabled: bot_thinking_enabled(&bot)?,
                     }),
                     bot.model.clone(),
                     Some(profile_budget),
                 );
+                if let Some(effort) = reasoning_effort {
+                    runner.config.agent.reasoning_effort = Some(effort);
+                }
                 if let Some(preset) = self.bot_subagent_preset(&bot)? {
                     runner.config.agent.max_steps = runner
                         .config
@@ -6997,6 +7273,7 @@ impl AgentRunner {
                     .identity
                     .as_ref()
                     .is_some_and(|identity| identity.agent_id.to_string() == bot.id)
+                    || !subagent_allowed(self.identity.as_ref(), &bot.name)
                 {
                     continue;
                 }
@@ -7310,7 +7587,18 @@ impl AgentRunner {
                     .first()
                     .map(|p| p.as_path()),
             );
-            let skills = phoenix_skills::discover_all(&skill_dirs);
+            let mut skills = phoenix_skills::discover_all(&skill_dirs);
+            if let Some(allowed) = self
+                .identity
+                .as_ref()
+                .and_then(|identity| identity.allowed_skills.as_ref())
+            {
+                skills.retain(|skill| {
+                    allowed
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case(&skill.name))
+                });
+            }
             let skill_index = phoenix_skills::render_index(&skills, 4 * 1024);
             if !skill_index.is_empty() {
                 system_text.push_str("\n\n");
@@ -7357,15 +7645,29 @@ impl AgentRunner {
             }
             let mut request =
                 ChatRequest::new(model_id.clone(), request_messages).with_tools(tool_specs.clone());
-            if let Some(max_tokens) = self
+            let model_max_tokens = self
                 .config
                 .models
                 .iter()
                 .find(|model| model.id == model_id)
-                .and_then(|model| model.max_output_tokens)
-            {
+                .and_then(|model| model.max_output_tokens);
+            let profile_max_tokens = self
+                .identity
+                .as_ref()
+                .and_then(|identity| identity.max_output_tokens);
+            let max_tokens = match (model_max_tokens, profile_max_tokens) {
+                (Some(model_limit), Some(profile_limit)) => Some(model_limit.min(profile_limit)),
+                (Some(model_limit), None) => Some(model_limit),
+                (None, profile_limit) => profile_limit,
+            };
+            if let Some(max_tokens) = max_tokens {
                 request = request.with_max_tokens(max_tokens);
             }
+            request.temperature = self
+                .identity
+                .as_ref()
+                .and_then(|identity| identity.temperature)
+                .or(self.config.agent.temperature);
             // The reasoning effort follows the run's setting; an override changes it for
             // every later request of the run, exactly like a mid-thread configuration
             // update in Codex.
@@ -7377,6 +7679,18 @@ impl AgentRunner {
                 .and_then(phoenix_models::ReasoningEffort::parse)
             {
                 request.reasoning_effort = Some(effort);
+            }
+            if let Some(thinking_enabled) = self
+                .identity
+                .as_ref()
+                .and_then(|identity| identity.thinking_enabled)
+            {
+                apply_thinking_mode(
+                    &mut request,
+                    &self.config.models,
+                    &model_id,
+                    thinking_enabled,
+                )?;
             }
             let middleware_context = MiddlewareContext {
                 thread_id: thread_id.to_string(),
@@ -10203,6 +10517,12 @@ mod tests {
             display_name: None,
             soul: None,
             toolsets: Vec::new(),
+            allowed_subagents: None,
+            allowed_skills: None,
+            temperature: None,
+            max_output_tokens: None,
+            reasoning_effort: None,
+            thinking_enabled: None,
         });
 
         let sent = runner
@@ -11102,6 +11422,12 @@ mod tests {
             display_name: None,
             soul: None,
             toolsets: bot_toolsets(&bot),
+            allowed_subagents: None,
+            allowed_skills: None,
+            temperature: None,
+            max_output_tokens: None,
+            reasoning_effort: None,
+            thinking_enabled: None,
         });
 
         let answer = runner.execute_turn(thread, "Do the task").await.unwrap();
@@ -12523,6 +12849,12 @@ mod tests {
             display_name: bot.display_name.clone(),
             soul: bot.soul.clone(),
             toolsets: bot_toolsets(&bot),
+            allowed_subagents: bot_allowed_subagents(&bot).unwrap(),
+            allowed_skills: bot_allowed_skills(&bot).unwrap(),
+            temperature: None,
+            max_output_tokens: None,
+            reasoning_effort: None,
+            thinking_enabled: None,
         };
         let runner = base_runner.specialize(Some(identity), None, None);
         runner

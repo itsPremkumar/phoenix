@@ -77,9 +77,63 @@ side effects, persistence, and response meaning are preserved.
 | Multimodal speech, OCR and image generation | `phoenix-tools::audio`, `phoenix-tools::vision`, `phoenix-models::ImageRequest`, `/api/multimodal/*` | Configured OpenAI-compatible TTS/STT use bounded audio clients; OCR accepts bounded frontend multipart images and calls Phoenix's configured vision model; image generation calls the configured Phoenix image model and returns Alpha's URL/base64 response shape. Owner-scoped execution state and journal events use the SurrealDB capability ledger; history list/detail/event routes are available. Only metadata, text/prompt lengths and result sizes are persisted, not uploaded media or generated payloads. The realtime socket now provides authenticated PCM push-to-talk plus configurable energy endpointing through the configured STT client; wake-word recognition and Alpha's local fallback chains remain unported. Source-only and unverified |
 | Channels, notifications and peer connectivity | `phoenix-channels`, `phoenix-a2a`, Phoenix peer routes | Partial; each external provider needs capability and secret handling verified |
 | Durable MCP tasks | `phoenix-mcp::tasks` defines normalized states, request validation, ordinary submit/status/cancel tool drivers, a leased retrying worker, and service settings. `phoenix-tools` intercepts only explicitly configured submit tools after normal tool authorization, stamps authenticated owner/thread/run/call identity, and routes remote calls through MCP trust and spend controls. Phoenix startup composes the worker only with SurrealDB and enabled server task contracts; authenticated owner-scoped list/detail/cancel-request routes use the same SurrealDB repository. Terminal task changes and already-terminal submissions write a stable owner-scoped inbox notice atomically; an Agent adapter dispatches and observes a deterministic thread-bound notification run with retry/dead-letter handling. `[server].max_in_flight_runs` now bounds accepted run starts; capacity refusals are recognized and deferred without consuming the delivery retry budget. | Partial and unverified. Source implementation now includes the Alpha-style Agent notification lifecycle, bounded retry, durable exponential capacity backoff, and stable run identity across observation cycles. SurrealDB integration coverage was added but neither compiled nor run; deployment behavior and restart recovery remain unverified. The SQLite compatibility repository fails closed; enabling the worker with SQLite is rejected at startup. |
-| Arena, capability mesh and enterprise panels | `phoenix-harness`, `phoenix-evals`, `phoenix-orchestrator`, Phoenix APEX/enterprise routes | Related evaluators exist; Alpha routes with different lifecycle or persistence remain gaps |
+| Arena, capability mesh and enterprise panels | `phoenix-harness`, `phoenix-evals`, `phoenix-orchestrator`, `phoenix-api::routes::arena`, `capability_mesh`, and parity arena routes | Capability-mesh composition, routing, and team paths are registered against Phoenix's capability repository; repository failures now return API errors instead of fabricated empty results. Arena has durable run/config/profile paths but remains only a partial behavioral port. |
+
+### Custom-agent profiles
+
+The Alpha `/api/agents` management surface now uses the owner-scoped workforce
+`BotRepository` for new custom profiles, so these agents can be selected by the
+existing AgentRunner and persist through the selected primary repository (SurrealDB
+in Surreal mode). The existing built-in role list remains in the `data` response;
+the custom profile list is exposed additively as `agents` for the shared Alpha UI.
+Create accepts Alpha's `soul` field and Phoenix's existing `prompt` alias. Model
+selection is checked against configured IDs/aliases. Tool groups/tools, skills,
+named subagent allowlists, temperature, max output tokens and reasoning effort are
+stored in the durable profile and the supported restrictions/settings are applied
+by AgentRunner. Empty tool/skill/subagent allowlists are preserved as deny-all.
+Per-model thinking behavior is explicit: configure `supports_thinking = true` and
+`when_thinking_enabled = { extra_body = { ... } }` on the selected model; optional
+`when_thinking_disabled` uses the same shape. The runner fails visibly if a profile
+requests enabled thinking on a model that does not declare support or lacks a
+configured behavior (unless a reasoning-effort request already supplies that mode).
+Delete archives the profile, retaining its history and stable name reservation.
+
+```toml
+[[models]]
+id = "deepseek-reasoning"
+provider = "openai-compatible"
+model = "deepseek/deepseek-v3.2"
+supports_thinking = true
+when_thinking_enabled = { extra_body = { thinking = { type = "enabled" } } }
+```
+
+Legacy `agent_definition` capability-ledger records are still readable and editable
+through their compatibility path; they are intentionally not silently migrated or
+made runtime-active. Profile and model configuration changes are source-only and
+unverified because the active instruction is to write code without compiling or
+running tests. These routes must remain marked partial until the old-profile
+migration story and API/runtime tests are complete.
 
 ## Frontend route audit baseline
+
+The source-only route inventory was refreshed on 2026-10-29 with
+`node scripts/alpha_frontend_gap.mjs --write-ledger`: 962 Alpha method/path pairs,
+1,452 Phoenix route registrations, 961 direct or explicitly mapped route matches,
+and one missing Alpha route, `WS /api/peer-network/ws`. The current worktree now
+registers that socket, checks a peer bearer before upgrade, and acknowledges only
+after the shared persistence handler succeeds. This change has not been compiled or
+exercised; regenerate the inventory after verification. Route registration coverage
+is not behavioral parity; the transport gaps and their limits are in
+[`PENDING_ENDPOINTS.md`](PENDING_ENDPOINTS.md).
+
+Follow-up source review confirmed additional peer-network behavior gaps even on
+paths counted as registered: Phoenix's `pair`, `pair/rotate`, `status`, `discover`,
+`github/publish`, and `remote/pair` handlers do not implement Alpha's frontend
+contracts or side effects. The current worktree adds a SurrealDB digest-only token
+boundary for inbound HTTP and WebSocket, but pairing handshake and outbound delivery
+remain incomplete. The detailed current-state matrix is in
+[`PENDING_ENDPOINTS.md`](PENDING_ENDPOINTS.md). These are behavioral gaps and do
+not change the route-shape metric above.
 
 On 2026-10-28, `node scripts/phoenix-coverage.mjs --json` found 336 distinct
 client path patterns: 176 classified as wired, 13 as translated, and 147 as

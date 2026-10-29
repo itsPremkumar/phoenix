@@ -15,23 +15,26 @@
 //!
 //! Security posture:
 //!
-//! * inbound remote messages require an existing pairing for the claimed peer; an
-//!   unknown peer is refused (403) instead of silently stored.
+//! * inbound HTTP and WebSocket messages require an active pairing bearer whose
+//!   digest is stored in SurrealDB; the claimed sender must match the bearer.
 //! * every route is owner-scoped through `Principal`; a peer id is not a capability.
-//! * the well-known agent card is registered like any other route, so it inherits the
-//!   API's authentication middleware. Serving it anonymously would need a public
-//!   mount, which is deliberately not introduced here.
+//! * the agent card and peer transport ingress are public mounts, as remote
+//!   installations cannot hold a Phoenix browser session. Mutating ingress still
+//!   requires its independent pairing credential.
 
 use std::collections::BTreeMap;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{ws::{Message, WebSocketUpgrade}, Path, Query, State};
+use axum::body::to_bytes;
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use phoenix_identity::Principal;
-use phoenix_storage::capability_ledger::CapabilityLedger;
+use phoenix_storage::capability_ledger::{CapabilityLedger, LedgerRecord};
 use phoenix_storage::PeerRepository;
 
 use super::{
@@ -47,6 +50,37 @@ const MESSAGE: &str = "peer_message";
 const DISCOVERY: &str = "peer_discovery_run";
 const PUBLISH: &str = "peer_github_publish";
 const REMOTE_PAIR: &str = "peer_remote_pairing";
+const MAX_PEER_TEXT_BYTES: usize = 20_000;
+const MAX_PEER_PAYLOAD_BYTES: usize = 256 * 1024;
+const MAX_PEER_RECIPIENTS: usize = 50;
+const MAX_PEER_ID_BYTES: usize = 128;
+const PEER_MESSAGE_KINDS: &[&str] = &[
+    "chat",
+    "hello",
+    "capabilities",
+    "ping",
+    "pong",
+    "task_request",
+    "task_accept",
+    "task_reject",
+    "task_progress",
+    "task_result",
+    "status",
+    "question",
+    "answer",
+    "review_request",
+    "review_result",
+    "file_offer",
+    "file_request",
+    "capability_summary",
+    "typing",
+    "presence",
+    "reaction",
+    "message_edit",
+    "message_delete",
+    "receipt",
+    "goodbye",
+];
 
 /// The peer-network routes.
 pub fn router() -> Router<AppState> {
@@ -106,6 +140,7 @@ pub fn router() -> Router<AppState> {
         .route("/.well-known/agent-card.json", get(agent_card_alias))
         .route("/api/peer-network/remote/pair", post(remote_pair))
         .route("/api/peer-network/inbound/messages", post(inbound_message))
+        .route("/api/peer-network/ws", get(peer_websocket))
 }
 
 /// The durable peer repository, or the 503 the caller must report.
@@ -121,6 +156,146 @@ fn ledger(
     principal: &Principal,
 ) -> Result<std::sync::Arc<dyn CapabilityLedger>, Response> {
     ledger_for(state, principal)
+}
+
+fn record_view(record: &LedgerRecord) -> Value {
+    let mut value = match record.body.as_object() {
+        Some(_) => record.body.clone(),
+        None => json!({}),
+    };
+    value["id"] = json!(record.record_id.as_str());
+    value["collection"] = json!(record.collection.as_str());
+    value["state"] = json!(record.state.as_str());
+    value["version"] = json!(record.version);
+    let created_at = value
+        .get("created_at")
+        .cloned()
+        .unwrap_or_else(|| json!(record.created_at.as_str()));
+    value["created_at"] = created_at;
+    value["updated_at"] = json!(record.updated_at.as_str());
+    // Keep the original ledger envelope for clients already using Phoenix's
+    // generic capability-record shape while exposing domain fields at top level
+    // for the typed peer-network frontend client.
+    value["body"] = record.body.clone();
+    value
+}
+
+fn conversation_view(record: &LedgerRecord) -> Value {
+    let mut value = record_view(record);
+    if value.get("status").is_none() {
+        value["status"] = json!(record.state.as_str());
+    }
+    value
+}
+
+fn message_view(record: &LedgerRecord) -> Value {
+    let mut value = record_view(record);
+    value["status"] = json!(record.state.as_str());
+    if value.get("message_id").is_none() {
+        value["message_id"] = json!(record.record_id.as_str());
+    }
+    if value.get("recipients").is_none() {
+        value["recipients"] = json!([]);
+    }
+    if value.get("payload").is_none() {
+        value["payload"] = json!({});
+    }
+    if value.get("deliveries").is_none() {
+        value["deliveries"] = json!([]);
+    }
+    value
+}
+
+fn valid_peer_id(peer_id: &str) -> bool {
+    !peer_id.is_empty()
+        && peer_id.len() <= MAX_PEER_ID_BYTES
+        && peer_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte))
+}
+
+fn conversation_id_for(mode: &str, participants: &[String]) -> String {
+    let mut participants = participants.to_vec();
+    participants.sort();
+    let key = format!("{mode}|{}", participants.join(","));
+    let digest = Sha256::digest(key.as_bytes());
+    format!("conv_{mode}_{}", &hex::encode(digest)[..24])
+}
+
+fn parse_peer_ids(value: Option<&Value>, field: &str, allow_empty: bool) -> Result<Vec<String>, Response> {
+    let Some(Value::Array(values)) = value else {
+        return match value {
+            None if allow_empty => Ok(Vec::new()),
+            None => Err(bad(format!("`{field}` is required"))),
+            Some(_) => Err(bad(format!("`{field}` must be an array of peer identifiers"))),
+        };
+    };
+    if values.len() > MAX_PEER_RECIPIENTS || (!allow_empty && values.is_empty()) {
+        let range = if allow_empty {
+            format!("between 0 and {MAX_PEER_RECIPIENTS}")
+        } else {
+            format!("between 1 and {MAX_PEER_RECIPIENTS}")
+        };
+        return Err(bad(format!(
+            "`{field}` must contain {range} entries"
+        )));
+    }
+    let mut unique: Vec<String> = Vec::with_capacity(values.len());
+    for value in values {
+        let Some(peer_id) = value.as_str() else {
+            return Err(bad(format!("each `{field}` entry must be a string")));
+        };
+        let peer_id = peer_id.trim();
+        if !valid_peer_id(peer_id) {
+            return Err(bad(format!("each `{field}` entry must be a valid peer identifier")));
+        }
+        if !unique.iter().any(|existing| existing.as_str() == peer_id) {
+            unique.push(peer_id.to_owned());
+        }
+    }
+    if !allow_empty && unique.is_empty() {
+        return Err(bad(format!("`{field}` must contain at least one peer identifier")));
+    }
+    Ok(unique)
+}
+
+fn outbound_message_body(
+    body: &Value,
+    local_sender: &str,
+    peer_id: &str,
+    conversation: &Value,
+) -> Result<Value, Response> {
+    if !body.is_object() {
+        return Err(bad("the peer message request must be a JSON object"));
+    }
+    let participants = match conversation.get("participants") {
+        Some(value) => parse_peer_ids(Some(value), "participants", false)?,
+        None => vec![peer_id.to_owned()],
+    };
+    let requested = parse_peer_ids(body.get("recipients"), "recipients", true)?;
+    let recipients = if requested.is_empty() {
+        participants
+    } else {
+        if requested
+            .iter()
+            .any(|recipient| !participants.iter().any(|participant| participant == recipient))
+        {
+            return Err(bad("all message recipients must be participants in the conversation"));
+        }
+        requested
+    };
+    let recipients: Vec<String> = recipients
+        .into_iter()
+        .filter(|recipient| recipient.as_str() != local_sender)
+        .collect();
+    if recipients.is_empty() {
+        return Err(bad("a message must have at least one recipient other than its sender"));
+    }
+    let mut message = body.clone();
+    message["sender_id"] = json!(local_sender);
+    message["direction"] = json!("outbound");
+    message["recipients"] = json!(recipients);
+    Ok(message)
 }
 
 async fn status(State(state): State<AppState>, principal: Principal) -> Response {
@@ -255,7 +430,16 @@ async fn pair(
     }
     let hide = body.get("hide_from_ui").and_then(Value::as_bool).unwrap_or(false);
     match repository.pair_with_peer(&peer_id, &scope, hide).await {
-        Ok(pairing) => created(json!({"pairing": pairing})),
+        Ok(pairing) => {
+            let owner_id = crate::memory_owner_for_principal(&principal);
+            if let Err(error) = repository
+                .bind_peer_conversation_owner(&peer_id, &owner_id)
+                .await
+            {
+                return map_error(error);
+            }
+            created(json!({"pairing": pairing}))
+        }
         Err(error) => map_error(error),
     }
 }
@@ -292,12 +476,15 @@ async fn rotate_pair(
 }
 
 async fn invite(State(state): State<AppState>, principal: Principal) -> Response {
-    let _ = principal;
     let repository = match repository(&state) {
         Ok(repository) => repository,
         Err(response) => return response,
     };
-    match repository.create_peer_invite("peer", None, 3_600).await {
+    let owner_id = crate::memory_owner_for_principal(&principal);
+    match repository
+        .create_peer_invite("peer", Some(&owner_id), 3_600)
+        .await
+    {
         Ok(invite) => created(json!({"invite": invite})),
         Err(error) => map_error(error),
     }
@@ -327,7 +514,15 @@ async fn redeem_invite(
         .unwrap_or("peer")
         .to_owned();
     match repository.accept_peer_invite(&code, &peer_id, &peer_name).await {
-        Ok((invite, pairing)) => ok(json!({"invite": invite, "pairing": pairing})),
+        Ok((invite, pairing)) => {
+            if let Err(error) = repository.bind_peer_inbound_token(&peer_id, &code).await {
+                let _ = repository.revoke_peer_pairing(&peer_id).await;
+                return unavailable(&format!(
+                    "the invite was consumed, but its bearer could not be stored; the pairing was revoked: {error}"
+                ));
+            }
+            ok(json!({"invite": invite, "pairing": pairing}))
+        }
         Err(error) => map_error(error),
     }
 }
@@ -449,29 +644,121 @@ async fn create_conversation(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let peer_id = match required_str(&body, "peer_id") {
-        Ok(peer_id) => peer_id,
-        Err(response) => return response,
+    let mut participants = match body.get("participants") {
+        Some(value) => match parse_peer_ids(Some(value), "participants", false) {
+            Ok(participants) => participants,
+            Err(response) => return response,
+        },
+        None => match body.get("peer_id").and_then(Value::as_str) {
+            Some(peer_id) if valid_peer_id(peer_id.trim()) => vec![peer_id.trim().to_owned()],
+            Some(_) => return bad("`peer_id` must be a valid peer identifier"),
+            None => return bad("`participants` is required"),
+        },
+    };
+    let local_id = crate::memory_owner_for_principal(&principal);
+    if !participants.iter().any(|participant| participant == &local_id) {
+        participants.push(local_id.clone());
+    }
+    if participants.len() > MAX_PEER_RECIPIENTS {
+        return bad(format!(
+            "a conversation supports at most {MAX_PEER_RECIPIENTS} participants including the local agent"
+        ));
+    }
+    if !participants.iter().any(|participant| participant != &local_id) {
+        return bad("a peer conversation requires at least one remote peer");
+    }
+    let mode = body
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("direct")
+        .trim()
+        .to_ascii_lowercase();
+    if !matches!(
+        mode.as_str(),
+        "direct" | "one_to_many" | "many_to_one" | "many_to_many" | "broadcast" | "inbox"
+    ) {
+        return bad("`mode` is not a supported peer conversation mode");
+    }
+    if (mode == "direct" && participants.len() != 2)
+        || (mode != "inbox" && participants.len() < 2)
+    {
+        return bad("the selected mode does not support this number of participants");
+    }
+    let title = body
+        .get("title")
+        .or_else(|| body.get("topic"))
+        .and_then(Value::as_str)
+        .unwrap_or("Peer conversation")
+        .trim();
+    if title.is_empty() || title.len() > 200 {
+        return bad("`title` must contain between 1 and 200 UTF-8 bytes");
+    }
+    let metadata = match body.get("metadata") {
+        None => json!({}),
+        Some(Value::Object(_)) => body["metadata"].clone(),
+        Some(_) => return bad("`metadata` must be a JSON object"),
     };
     let id = body
         .get("conversation_id")
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .unwrap_or_else(|| new_id("conv"));
+        .unwrap_or_else(|| conversation_id_for(&mode, &participants));
+    if id.trim().is_empty() || id.len() > MAX_PEER_ID_BYTES {
+        return bad(format!(
+            "`conversation_id` must contain between 1 and {MAX_PEER_ID_BYTES} bytes"
+        ));
+    }
+    let primary_peer = participants
+        .iter()
+        .find(|participant| *participant != &local_id)
+        .cloned()
+        .unwrap_or_default();
     let record = json!({
         "conversation_id": id,
-        "peer_id": peer_id,
-        "topic": body.get("topic").cloned().unwrap_or(Value::Null),
-        "participants": body.get("participants").cloned().unwrap_or_else(|| json!([])),
+        "peer_id": primary_peer,
+        "mode": mode,
+        "title": title,
+        "status": "open",
+        "participants": participants.clone(),
+        "metadata": metadata,
         "created_at": crate::routes::iso_now(),
+        "updated_at": crate::routes::iso_now(),
     });
     match ledger.put(CONVERSATION, &id, "open", record, Some(0)).await {
         Ok(record) => {
             let _ = journal(&ledger, CONVERSATION, &id, "conversation_opened",
-                json!({"peer_id": peer_id})).await;
-            created(record_json(&record))
+                json!({"participants": participants, "mode": mode})).await;
+            created(conversation_view(&record))
         }
-        Err(error) => map_error(error),
+        Err(error) => match ledger.get(CONVERSATION, &id).await {
+            Ok(Some(existing)) => {
+                let existing_participants = existing
+                    .body
+                    .get("participants")
+                    .and_then(Value::as_array)
+                    .map(|values| {
+                        values
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let mut requested_members = participants.clone();
+                let mut stored_members = existing_participants;
+                requested_members.sort();
+                stored_members.sort();
+                if requested_members == stored_members
+                    && existing.body.get("mode").and_then(Value::as_str) == Some(mode.as_str())
+                {
+                    created(conversation_view(&existing))
+                } else {
+                    conflict("the deterministic conversation id is already in use")
+                }
+            }
+            Ok(None) => map_error(error),
+            Err(read_error) => map_error(read_error),
+        },
     }
 }
 
@@ -487,7 +774,7 @@ async fn list_conversations(
     let limit = limit_from(params.get("limit").map(String::as_str));
     match ledger.list(CONVERSATION, params.get("state").map(String::as_str), limit).await {
         Ok(rows) => {
-            let conversations: Vec<Value> = rows.iter().map(record_json).collect();
+            let conversations: Vec<Value> = rows.iter().map(conversation_view).collect();
             ok(json!({"conversations": conversations, "count": conversations.len()}))
         }
         Err(error) => map_error(error),
@@ -510,7 +797,7 @@ async fn get_conversation(
     let messages = messages_for(&ledger, &conversation_id).await;
     match messages {
         Ok(messages) => {
-            let mut value = record_json(&record);
+            let mut value = conversation_view(&record);
             value["message_count"] = json!(messages.len());
             value["last_message"] = messages.last().cloned().unwrap_or(Value::Null);
             ok(value)
@@ -531,7 +818,7 @@ async fn messages_for(
             record.body.get("conversation_id").and_then(Value::as_str) == Some(conversation_id)
         })
         .map(|record| {
-            let mut value = record_json(&record);
+            let mut value = message_view(&record);
             value["read"] = json!(record.state == "read");
             value
         })
@@ -576,6 +863,9 @@ async fn list_messages(
 }
 
 fn message_record(conversation_id: &str, peer_id: &str, body: &Value) -> Result<(String, Value), Response> {
+    if !body.is_object() {
+        return Err(bad("the peer message request must be a JSON object"));
+    }
     let text = body
         .get("text")
         .and_then(Value::as_str)
@@ -583,22 +873,112 @@ fn message_record(conversation_id: &str, peer_id: &str, body: &Value) -> Result<
         .or_else(|| body.get("content").and_then(Value::as_str))
         .unwrap_or_default()
         .to_owned();
-    if text.trim().is_empty() {
-        return Err(bad("`text` is required and must not be empty"));
+    if text.len() > MAX_PEER_TEXT_BYTES {
+        return Err(bad(format!(
+            "`text` must not exceed {MAX_PEER_TEXT_BYTES} UTF-8 bytes"
+        )));
     }
-    let id = body
-        .get("message_id")
+    let kind = body
+        .get("kind")
         .and_then(Value::as_str)
-        .map(str::to_owned)
-        .unwrap_or_else(|| new_id("msg"));
+        .unwrap_or("chat")
+        .trim()
+        .to_ascii_lowercase();
+    if !PEER_MESSAGE_KINDS.contains(&kind.as_str()) {
+        return Err(bad("`kind` is not a supported peer message kind"));
+    }
+    let payload = match body.get("payload") {
+        None => json!({}),
+        Some(Value::Object(_)) => body["payload"].clone(),
+        Some(_) => return Err(bad("`payload` must be a JSON object")),
+    };
+    let payload_bytes = match serde_json::to_vec(&payload) {
+        Ok(bytes) => bytes,
+        Err(_) => return Err(bad("`payload` must be valid JSON")),
+    };
+    if payload_bytes.len() > MAX_PEER_PAYLOAD_BYTES {
+        return Err(bad(format!(
+            "`payload` must not exceed {MAX_PEER_PAYLOAD_BYTES} serialized bytes"
+        )));
+    }
+    let recipients = match parse_peer_ids(body.get("recipients"), "recipients", true) {
+        Ok(recipients) => recipients,
+        Err(response) => return Err(response),
+    };
+    let direction = body
+        .get("direction")
+        .and_then(Value::as_str)
+        .unwrap_or("outbound");
+    if !matches!(direction, "inbound" | "outbound") {
+        return Err(bad("`direction` must be `inbound` or `outbound`"));
+    }
+    let idempotency_key = match body.get("idempotency_key") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) if !value.trim().is_empty() && value.len() <= 256 => {
+            Some(value.as_str())
+        }
+        Some(_) => return Err(bad("`idempotency_key` must be a non-empty string of at most 256 bytes")),
+    };
+    let supplied_id = body
+        .get("message_id")
+        .or_else(|| body.get("id"))
+        .and_then(Value::as_str);
+    let id = match (supplied_id, direction, idempotency_key) {
+        (Some(id), _, _) => id.to_owned(),
+        (None, "outbound", Some(key)) => {
+            let seed = format!("peer-message-idempotency:{key}");
+            format!("msg_idem_{}", hex::encode(Sha256::digest(seed.as_bytes())))
+        }
+        _ => new_id("msg"),
+    };
+    if id.trim().is_empty() || id.len() > 128 {
+        return Err(bad("`message_id` must contain between 1 and 128 bytes"));
+    }
+    let sender_id = body
+        .get("sender_id")
+        .and_then(Value::as_str)
+        .unwrap_or(peer_id)
+        .trim();
+    if sender_id.is_empty()
+        || sender_id.len() > MAX_PEER_ID_BYTES
+        || !sender_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte))
+    {
+        return Err(bad("`sender_id` must be a valid peer identifier"));
+    }
+    if !valid_peer_id(peer_id.trim()) {
+        return Err(bad("`peer_id` must be a valid peer identifier"));
+    }
+    if conversation_id.trim().is_empty() || conversation_id.len() > MAX_PEER_ID_BYTES {
+        return Err(bad(format!(
+            "`conversation_id` must contain between 1 and {MAX_PEER_ID_BYTES} bytes"
+        )));
+    }
+    let reply_to = match body.get("reply_to") {
+        None | Some(Value::Null) => Value::Null,
+        Some(Value::String(value)) if !value.trim().is_empty() && value.len() <= MAX_PEER_ID_BYTES => {
+            json!(value)
+        }
+        Some(_) => return Err(bad(format!(
+            "`reply_to` must be a non-empty string of at most {MAX_PEER_ID_BYTES} bytes"
+        ))),
+    };
+    let idempotency_key = idempotency_key.map_or(Value::Null, |key| json!(key));
     let record = json!({
         "message_id": id,
         "conversation_id": conversation_id,
         "peer_id": peer_id,
-        "direction": body.get("direction").and_then(Value::as_str).unwrap_or("outbound"),
+        "sender_id": sender_id,
+        "recipients": recipients,
+        "kind": kind,
+        "payload": payload,
+        "direction": direction,
         "role": body.get("role").and_then(Value::as_str).unwrap_or("operator"),
         "text": text,
         "run_id": body.get("run_id").cloned().unwrap_or(Value::Null),
+        "reply_to": reply_to,
+        "idempotency_key": idempotency_key,
         "created_at": crate::routes::iso_now(),
     });
     Ok((id, record))
@@ -624,15 +1004,40 @@ async fn post_message(
         .and_then(Value::as_str)
         .unwrap_or("unknown")
         .to_owned();
-    let (id, record) = match message_record(&conversation_id, &peer_id, &body) {
+    let local_sender = crate::memory_owner_for_principal(&principal);
+    let message_body = match outbound_message_body(&body, &local_sender, &peer_id, &conversation.body) {
+        Ok(message) => message,
+        Err(response) => return response,
+    };
+    let (id, record) = match message_record(&conversation_id, &peer_id, &message_body) {
         Ok(pair) => pair,
         Err(response) => return response,
     };
+    match ledger.get(MESSAGE, &id).await {
+        Ok(Some(existing))
+            if message_body
+                .get("idempotency_key")
+                .and_then(Value::as_str)
+                .is_some_and(|key| {
+                    existing.body.get("idempotency_key").and_then(Value::as_str) == Some(key)
+                }) =>
+        {
+            let mut response = message_view(&existing);
+            response["message"] = record_view(&existing);
+            response["conversation_id"] = json!(conversation_id);
+            return ok(response);
+        }
+        Ok(Some(_)) => return conflict("a peer message already uses this message identifier"),
+        Ok(None) => {}
+        Err(error) => return map_error(error),
+    }
     match ledger.put(MESSAGE, &id, "unread", record, Some(0)).await {
         Ok(record) => {
             let _ = journal(&ledger, CONVERSATION, &conversation_id, "message_appended",
                 json!({"message_id": id})).await;
-            created(record_json(&record))
+            let mut response = message_view(&record);
+            response["message"] = record_view(&record);
+            created(response)
         }
         Err(error) => map_error(error),
     }
@@ -647,6 +1052,7 @@ async fn send_message(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    let local_sender = crate::memory_owner_for_principal(&principal);
     let conversation_id = body
         .get("conversation_id")
         .and_then(Value::as_str)
@@ -655,49 +1061,151 @@ async fn send_message(
         .get("peer_id")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let (conversation_id, peer_id) = match (conversation_id, peer_id) {
+    let (conversation_id, peer_id, conversation_body, new_conversation) = match (conversation_id, peer_id) {
         (Some(conversation_id), peer) => {
             let conversation = match load(&ledger, CONVERSATION, &conversation_id).await {
                 Ok(conversation) => conversation,
                 Err(response) => return response,
             };
-            let peer_id = peer.unwrap_or_else(|| {
+            let peer_id = match peer.or_else(|| {
                 conversation
                     .body
                     .get("peer_id")
                     .and_then(Value::as_str)
-                    .unwrap_or("unknown")
-                    .to_owned()
-            });
-            (conversation_id, peer_id)
+                    .map(str::to_owned)
+            }) {
+                Some(peer_id) if valid_peer_id(peer_id.trim()) => peer_id,
+                _ => return bad("the conversation has no valid paired peer identifier"),
+            };
+            (conversation_id, peer_id, conversation.body, None)
         }
         (None, Some(peer_id)) => {
-            let id = new_id("conv");
+            if !valid_peer_id(peer_id.trim()) {
+                return bad("`peer_id` must be a valid peer identifier");
+            }
+            let participants = vec![local_sender.clone(), peer_id.clone()];
+            let id = conversation_id_for("direct", &participants);
             let record = json!({
                 "conversation_id": id,
                 "peer_id": peer_id,
-                "participants": [],
+                "mode": "direct",
+                "title": "Peer conversation",
+                "status": "open",
+                "participants": participants,
+                "metadata": {},
                 "created_at": crate::routes::iso_now(),
+                "updated_at": crate::routes::iso_now(),
                 "auto_created": true,
             });
-            if let Err(error) = ledger.put(CONVERSATION, &id, "open", record, Some(0)).await {
-                return map_error(error);
+            match ledger.get(CONVERSATION, &id).await {
+                Ok(Some(existing)) => (id, peer_id, existing.body, None),
+                Ok(None) => (id, peer_id, record.clone(), Some(record)),
+                Err(error) => return map_error(error),
             }
-            (id, peer_id)
         }
         (None, None) => {
-            return bad("either `conversation_id` or `peer_id` is required");
+            let recipients = match parse_peer_ids(body.get("recipients"), "recipients", false) {
+                Ok(recipients) => recipients,
+                Err(response) => return response,
+            };
+            if recipients.len() + 1 > MAX_PEER_RECIPIENTS {
+                return bad(format!(
+                    "a conversation supports at most {MAX_PEER_RECIPIENTS} participants including the local agent"
+                ));
+            }
+            let mut participants = Vec::with_capacity(recipients.len() + 1);
+            participants.push(local_sender.clone());
+            participants.extend(recipients.iter().cloned());
+            let mode = body
+                .get("mode")
+                .and_then(Value::as_str)
+                .unwrap_or(if participants.len() == 2 { "direct" } else { "many_to_many" })
+                .trim()
+                .to_ascii_lowercase();
+            if !matches!(
+                mode.as_str(),
+                "direct" | "one_to_many" | "many_to_one" | "many_to_many" | "broadcast" | "inbox"
+            ) {
+                return bad("`mode` is not a supported peer conversation mode");
+            }
+            if (mode == "direct" && participants.len() != 2)
+                || (mode != "inbox" && participants.len() < 2)
+            {
+                return bad("the selected mode does not support this number of participants");
+            }
+            let title = body
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("Peer conversation")
+                .trim();
+            if title.is_empty() || title.len() > 200 {
+                return bad("`title` must contain between 1 and 200 UTF-8 bytes");
+            }
+            let id = conversation_id_for(&mode, &participants);
+            let peer_id = recipients[0].clone();
+            let record = json!({
+                "conversation_id": id,
+                "peer_id": peer_id,
+                "mode": mode,
+                "title": title,
+                "status": "open",
+                "participants": participants,
+                "metadata": {},
+                "created_at": crate::routes::iso_now(),
+                "updated_at": crate::routes::iso_now(),
+                "auto_created": true,
+            });
+            match ledger.get(CONVERSATION, &id).await {
+                Ok(Some(existing)) => (id, peer_id, existing.body, None),
+                Ok(None) => (id, peer_id, record.clone(), Some(record)),
+                Err(error) => return map_error(error),
+            }
         }
     };
-    let (id, record) = match message_record(&conversation_id, &peer_id, &body) {
+
+    let message_body = match outbound_message_body(&body, &local_sender, &peer_id, &conversation_body) {
+        Ok(message) => message,
+        Err(response) => return response,
+    };
+    let (id, record) = match message_record(&conversation_id, &peer_id, &message_body) {
         Ok(pair) => pair,
         Err(response) => return response,
     };
+    match ledger.get(MESSAGE, &id).await {
+        Ok(Some(existing)) => {
+            if message_body
+                .get("idempotency_key")
+                .and_then(Value::as_str)
+                .is_some_and(|key| {
+                    existing.body.get("idempotency_key").and_then(Value::as_str) == Some(key)
+                })
+            {
+                let mut response = message_view(&existing);
+                response["message"] = record_view(&existing);
+                response["conversation_id"] = json!(conversation_id);
+                return ok(response);
+            }
+            return conflict("a peer message already uses this message identifier");
+        }
+        Ok(None) => {}
+        Err(error) => return map_error(error),
+    }
+    if let Some(conversation) = new_conversation {
+        if let Err(error) = ledger
+            .put(CONVERSATION, &conversation_id, "open", conversation, Some(0))
+            .await
+        {
+            return map_error(error);
+        }
+    }
     match ledger.put(MESSAGE, &id, "unread", record, Some(0)).await {
         Ok(record) => {
             let _ = journal(&ledger, CONVERSATION, &conversation_id, "message_appended",
                 json!({"message_id": id})).await;
-            created(json!({"message": record_json(&record), "conversation_id": conversation_id}))
+            let mut response = message_view(&record);
+            response["message"] = record_view(&record);
+            response["conversation_id"] = json!(conversation_id);
+            created(response)
         }
         Err(error) => map_error(error),
     }
@@ -717,7 +1225,16 @@ async fn mark_read(
         Err(response) => return response,
     };
     if message.state == "read" {
-        return ok(json!({"message_id": message_id, "read": true, "changed": false}));
+        let mut value = json!({
+            "message_id": message_id,
+            "read": true,
+            "changed": false,
+            "record": record_view(&message),
+        });
+        let mut message_value = message_view(&message);
+        message_value["read"] = json!(true);
+        value["message"] = message_value;
+        return ok(value);
     }
     // One write, guarded by the version that was read: marking a message read must not
     // race a concurrent append into an inconsistent state.
@@ -729,7 +1246,15 @@ async fn mark_read(
     {
         Ok(record) => {
             let _ = journal(&ledger, MESSAGE, &message_id, "message_read", json!({})).await;
-            ok(json!({"message_id": message_id, "read": true, "record": record_json(&record)}))
+            let mut message = message_view(&record);
+            message["read"] = json!(true);
+            let mut response = json!({
+                "message_id": message_id,
+                "read": true,
+                "record": record_view(&record),
+            });
+            response["message"] = message;
+            ok(response)
         }
         Err(error) => map_error(error),
     }
@@ -1043,71 +1568,324 @@ async fn remote_pair(
 
 async fn inbound_message(
     State(state): State<AppState>,
-    principal: Principal,
+    _principal: Principal,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
+    if !body.is_object() {
+        return bad("the inbound peer envelope must be a JSON object");
+    }
+    // The sender field is message data, not an authentication mechanism. Alpha's
+    // peer transport authenticates every HTTP delivery with this shared pairing
+    // bearer; resolve it before trusting the claimed sender or writing anything.
+    let token = match headers
+        .get("x-alpha-peer-token")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(token) => token,
+        None => {
+            return (
+                axum::http::StatusCode::UNAUTHORIZED,
+                Json(json!({"error": "X-Alpha-Peer-Token is required"})),
+            )
+                .into_response()
+        }
     };
     let repository = match repository(&state) {
         Ok(repository) => repository,
         Err(response) => return response,
     };
-    let peer_id = match required_str(&body, "peer_id") {
-        Ok(peer_id) => peer_id,
-        Err(response) => return response,
+    let peer_id = body
+        .get("peer_id")
+        .or_else(|| body.get("sender_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|peer_id| valid_peer_id(peer_id));
+    let Some(peer_id) = peer_id else {
+        return bad("`sender_id` or `peer_id` must identify the paired peer");
     };
-    // A peer id is not a capability: only a paired peer may deliver a message.
-    match repository.peer_pairing(&peer_id).await {
-        Ok(Some(_)) => {}
+    let authenticated_peer = match repository.peer_for_inbound_token(token).await {
+        Ok(Some(peer_id)) => peer_id,
         Ok(None) => {
             return (
-                axum::http::StatusCode::FORBIDDEN,
-                Json(json!({"error": format!("peer `{peer_id}` is not paired with this installation")})),
+                axum::http::StatusCode::UNAUTHORIZED,
+                Json(json!({"error": "the peer bearer is invalid, expired or revoked"})),
             )
                 .into_response()
         }
         Err(error) => return map_error(error),
+    };
+    if authenticated_peer != peer_id {
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            Json(json!({"error": "the envelope sender does not match the authenticated peer"})),
+        )
+            .into_response();
     }
+    if let Some(sender_id) = body.get("sender_id").and_then(Value::as_str) {
+        if sender_id.trim() != peer_id {
+            return (
+                axum::http::StatusCode::FORBIDDEN,
+                Json(json!({"error": "the envelope sender does not match the paired peer"})),
+            )
+                .into_response();
+        }
+    }
+    if let Some(protocol) = body.get("protocol").and_then(Value::as_str) {
+        if protocol != "alpha-a2a" {
+            return bad("unsupported peer message protocol");
+        }
+    }
+    if let Some(version) = body.get("protocol_version").and_then(Value::as_str) {
+        if version != "1.0" {
+            return bad("unsupported peer message protocol version");
+        }
+    }
+    let owner_id = match repository.peer_conversation_owner(peer_id).await {
+        Ok(Some(owner_id)) => owner_id,
+        Ok(None) => "local-user".to_owned(),
+        Err(error) => return map_error(error),
+    };
+    let ledger = match state.capability_ledger.as_ref() {
+        Some(ledger) => ledger.scoped_to(&owner_id),
+        None => {
+            return unavailable(
+                "the durable capability ledger is not configured; select SurrealDB as the primary engine",
+            )
+        }
+    };
+    // Token resolution is constrained to active pairings by the durable
+    // repository. A separate claimed-id pairing check would not authenticate it.
+    let mut inbound = body.clone();
+    inbound["direction"] = json!("inbound");
+    let local_id = owner_id;
     let conversation_id = body
         .get("conversation_id")
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .unwrap_or_else(|| new_id("conv"));
+        .unwrap_or_else(|| conversation_id_for("inbox", std::slice::from_ref(&local_id)));
+    let (id, message) = match message_record(&conversation_id, peer_id, &inbound) {
+        Ok(pair) => pair,
+        Err(response) => return response,
+    };
+    match ledger.get(MESSAGE, &id).await {
+        Ok(Some(existing))
+            if existing.body.get("sender_id").and_then(Value::as_str) == Some(peer_id) =>
+        {
+            let mut response = message_view(&existing);
+            response["message"] = record_view(&existing);
+            response["conversation_id"] = json!(conversation_id);
+            response["duplicate"] = json!(true);
+            return ok(response);
+        }
+        Ok(Some(_)) => return conflict("the inbound message identifier is already in use"),
+        Ok(None) => {}
+        Err(error) => return map_error(error),
+    }
     let conversation = ledger.get(CONVERSATION, &conversation_id).await;
     match conversation {
         Ok(None) => {
             let record = json!({
                 "conversation_id": conversation_id,
                 "peer_id": peer_id,
-                "participants": [],
+                "mode": "inbox",
+                "title": "Peer inbox",
+                "status": "open",
+                "participants": [local_id, peer_id],
+                "metadata": {"origin": "inbound"},
                 "created_at": crate::routes::iso_now(),
-                "origin": "inbound",
+                "updated_at": crate::routes::iso_now(),
             });
             if let Err(error) = ledger.put(CONVERSATION, &conversation_id, "open", record, Some(0)).await {
                 return map_error(error);
             }
         }
         Ok(Some(existing)) => {
-            if existing.body.get("peer_id").and_then(Value::as_str) != Some(peer_id.as_str()) {
-                return conflict("this conversation belongs to a different peer");
+            let existing_peer = existing.body.get("peer_id").and_then(Value::as_str);
+            let is_inbox = existing.body.get("mode").and_then(Value::as_str) == Some("inbox")
+                || (existing.body.get("mode").is_none()
+                    && existing.body.get("origin").and_then(Value::as_str) == Some("inbound"));
+            let mut participants = existing
+                .body
+                .get("participants")
+                .and_then(Value::as_array)
+                .map(|values| {
+                    values
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let legacy_single_peer = existing_peer == Some(peer_id);
+            if !is_inbox
+                && !participants.iter().any(|participant| participant.as_str() == peer_id)
+                && !legacy_single_peer
+            {
+                return conflict("this conversation does not include the sending peer");
+            }
+            let mut changed = false;
+            if is_inbox || legacy_single_peer {
+                for participant in [&local_id, peer_id] {
+                    if !participants.iter().any(|existing| existing.as_str() == participant) {
+                        if participants.len() >= MAX_PEER_RECIPIENTS {
+                            return conflict("the peer inbox has reached its participant limit");
+                        }
+                        participants.push(participant.to_owned());
+                        changed = true;
+                    }
+                }
+            }
+            if changed || (legacy_single_peer && existing.body.get("mode").is_none()) {
+                let mut updated = existing.body.clone();
+                let title = updated
+                    .get("title")
+                    .cloned()
+                    .unwrap_or_else(|| json!("Peer inbox"));
+                updated["mode"] = json!("inbox");
+                updated["title"] = title;
+                updated["status"] = json!(existing.state.as_str());
+                updated["participants"] = json!(participants);
+                updated["updated_at"] = json!(crate::routes::iso_now());
+                if let Err(error) = ledger
+                    .put(CONVERSATION, &conversation_id, &existing.state, updated, Some(existing.version))
+                    .await
+                {
+                    return map_error(error);
+                }
             }
         }
         Err(error) => return map_error(error),
     }
-    let mut inbound = body.clone();
-    inbound["direction"] = json!("inbound");
-    let (id, record) = match message_record(&conversation_id, &peer_id, &inbound) {
-        Ok(pair) => pair,
-        Err(response) => return response,
-    };
-    match ledger.put(MESSAGE, &id, "unread", record, Some(0)).await {
+    match ledger.put(MESSAGE, &id, "unread", message, Some(0)).await {
         Ok(record) => {
             let _ = journal(&ledger, CONVERSATION, &conversation_id, "message_received",
                 json!({"message_id": id, "peer_id": peer_id})).await;
-            created(json!({"message": record_json(&record), "conversation_id": conversation_id}))
+            let mut response = message_view(&record);
+            response["message"] = record_view(&record);
+            response["conversation_id"] = json!(conversation_id);
+            created(response)
         }
         Err(error) => map_error(error),
     }
+}
+
+/// Alpha-compatible authenticated WebSocket ingress. The token is checked before
+/// the upgrade is accepted; every envelope then follows the same bounded,
+/// deduplicated persistence path as HTTP and receives an acknowledgement only
+/// after the durable write succeeds.
+async fn peer_websocket(
+    State(state): State<AppState>,
+    principal: Principal,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    let token = match headers
+        .get("x-alpha-peer-token")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(token) => token.to_owned(),
+        None => {
+            return (
+                axum::http::StatusCode::UNAUTHORIZED,
+                Json(json!({"error": "X-Alpha-Peer-Token is required"})),
+            )
+                .into_response()
+        }
+    };
+    let repository = match repository(&state) {
+        Ok(repository) => repository,
+        Err(response) => return response,
+    };
+    let peer_id = match repository.peer_for_inbound_token(&token).await {
+        Ok(Some(peer_id)) => peer_id,
+        Ok(None) => {
+            return (
+                axum::http::StatusCode::UNAUTHORIZED,
+                Json(json!({"error": "the peer bearer is invalid, expired or revoked"})),
+            )
+                .into_response()
+        }
+        Err(error) => return map_error(error),
+    };
+
+    upgrade.on_upgrade(move |mut socket| async move {
+        let connected = json!({"type": "connected", "peer_id": peer_id}).to_string();
+        if socket.send(Message::Text(connected.into())).await.is_err() {
+            return;
+        }
+        while let Some(frame) = socket.recv().await {
+            let text = match frame {
+                Ok(Message::Text(text)) => text.to_string(),
+                Ok(Message::Ping(payload)) => {
+                    if socket.send(Message::Pong(payload)).await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                Ok(Message::Close(_)) | Err(_) => return,
+                Ok(Message::Binary(_)) => {
+                    let error = json!({"type": "error", "detail": "peer messages must be JSON text frames"}).to_string();
+                    if socket.send(Message::Text(error.into())).await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                Ok(Message::Pong(_)) => continue,
+            };
+            if text.len() > MAX_PEER_PAYLOAD_BYTES + MAX_PEER_TEXT_BYTES + 16 * 1024 {
+                let error = json!({"type": "error", "detail": "peer envelope exceeds the configured size limit"}).to_string();
+                if socket.send(Message::Text(error.into())).await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            let envelope: Value = match serde_json::from_str(&text) {
+                Ok(envelope) if envelope.is_object() => envelope,
+                _ => {
+                    let error = json!({"type": "error", "detail": "peer envelope must be a JSON object"}).to_string();
+                    if socket.send(Message::Text(error.into())).await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
+            };
+            let mut peer_headers = HeaderMap::new();
+            if let Ok(value) = token.parse() {
+                peer_headers.insert("x-alpha-peer-token", value);
+            }
+            let response = inbound_message(
+                State(state.clone()),
+                principal.clone(),
+                peer_headers,
+                Json(envelope),
+            )
+            .await;
+            let status = response.status();
+            let body = match to_bytes(response.into_body(), MAX_PEER_PAYLOAD_BYTES + MAX_PEER_TEXT_BYTES + 16 * 1024).await {
+                Ok(body) => body,
+                Err(error) => {
+                    let message = json!({"type": "error", "detail": format!("could not read persisted message response: {error}")}).to_string();
+                    if socket.send(Message::Text(message.into())).await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
+            };
+            let result: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+            let message = if status.is_success() {
+                json!({"type": "ack", "message_id": result.get("message_id").cloned().unwrap_or(Value::Null)})
+            } else {
+                json!({"type": "error", "detail": result.get("error").or_else(|| result.get("detail")).cloned().unwrap_or_else(|| json!(status.to_string()))})
+            }
+            .to_string();
+            if socket.send(Message::Text(message.into())).await.is_err() {
+                return;
+            }
+        }
+    })
 }

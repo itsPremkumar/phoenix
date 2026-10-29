@@ -10,16 +10,16 @@
 #
 # Each row: - method | alpha path | tier | status | phase
 
-- GET | /.well-known/agent-card.json | B | pending
-- GET | /.well-known/agent.json | B | pending
+- GET | /.well-known/agent-card.json | B | registered
+- GET | /.well-known/agent.json | B | registered
 - GET | /api/action-ledger/intents | B | registered
 - GET | /api/action-ledger/receipts | B | registered
 - GET | /api/agents | A | registered
-- POST | /api/agents | A | pending | 1
-- DELETE | /api/agents/{name} | A | pending | 1
-- GET | /api/agents/{name} | A | pending | 1
-- PUT | /api/agents/{name} | A | pending | 1
-- GET | /api/agents/check | A | pending | 1
+- POST | /api/agents | A | registered
+- DELETE | /api/agents/{name} | A | registered
+- GET | /api/agents/{name} | A | registered
+- PUT | /api/agents/{name} | A | registered
+- GET | /api/agents/check | A | registered
 - GET | /api/apex/approvals | B | registered
 - POST | /api/apex/approvals/{approval_id}/approve | B | registered
 - POST | /api/apex/approvals/{approval_id}/reject | B | registered
@@ -46,43 +46,43 @@
 - POST | /api/apex/resume | B | registered
 - GET | /api/apex/sessions | B | registered
 - POST | /api/apex/sessions | B | registered
-- DELETE | /api/apex/sessions/{session_id} | B | pending
+- DELETE | /api/apex/sessions/{session_id} | B | registered
 - GET | /api/apex/sessions/{session_id} | B | registered
 - POST | /api/apex/sessions/{session_id}/acceptance | B | registered
 - POST | /api/apex/sessions/{session_id}/cycle | B | registered
 - POST | /api/apex/sessions/{session_id}/dispatch | B | registered
-- GET | /api/apex/sessions/{session_id}/events | B | pending
+- GET | /api/apex/sessions/{session_id}/events | B | registered
 - POST | /api/apex/sessions/{session_id}/replan | B | registered
-- POST | /api/apex/sessions/{session_id}/state | B | pending
+- POST | /api/apex/sessions/{session_id}/state | B | registered
 - POST | /api/apex/sessions/{session_id}/steer | B | registered
 - GET | /api/apex/status | B | registered
 - POST | /api/apex/stop | B | registered
-- GET | /api/arena/config | B | pending
-- POST | /api/arena/estimate | B | pending
-- GET | /api/arena/profiles | B | pending
-- GET | /api/arena/runs | B | pending
-- POST | /api/arena/runs | B | pending
-- DELETE | /api/arena/runs/{run_id} | B | pending
-- GET | /api/arena/runs/{run_id} | B | pending
-- POST | /api/arena/runs/{run_id}/card | B | pending
-- GET | /api/arena/runs/{run_id}/pairings | B | pending
-- POST | /api/arena/runs/{run_id}/resume | B | pending
-- POST | /api/arena/runs/{run_id}/start | B | pending
-- POST | /api/arena/runs/{run_id}/stop | B | pending
-- GET | /api/arena/runs/{run_id}/winner | B | pending
-- GET | /api/assistants/{assistant_id} | B | pending
-- GET | /api/assistants/{assistant_id}/graph | B | pending
-- GET | /api/assistants/{assistant_id}/schemas | B | pending
-- POST | /api/assistants/search | B | pending
-- GET | /api/autonomy/sentinel/analytics | B | pending
-- GET | /api/autonomy/sentinel/escalations | B | pending
-- POST | /api/autonomy/sentinel/escalations/{escalation_id}/acknowledge | B | pending
-- POST | /api/autonomy/sentinel/escalations/{escalation_id}/resolve | B | pending
-- GET | /api/autonomy/sentinel/kinds | B | pending
-- GET | /api/autonomy/sentinel/reports | B | pending
-- POST | /api/autonomy/sentinel/run | B | pending
-- GET | /api/autonomy/sentinel/signals | B | pending
-- GET | /api/autonomy/status | B | pending
+- GET | /api/arena/config | B | registered
+- POST | /api/arena/estimate | B | registered
+- GET | /api/arena/profiles | B | registered
+- GET | /api/arena/runs | B | registered
+- POST | /api/arena/runs | B | registered
+- DELETE | /api/arena/runs/{run_id} | B | registered
+- GET | /api/arena/runs/{run_id} | B | registered
+- POST | /api/arena/runs/{run_id}/card | B | registered
+- GET | /api/arena/runs/{run_id}/pairings | B | registered
+- POST | /api/arena/runs/{run_id}/resume | B | registered
+- POST | /api/arena/runs/{run_id}/start | B | registered
+- POST | /api/arena/runs/{run_id}/stop | B | registered
+- GET | /api/arena/runs/{run_id}/winner | B | registered
+- GET | /api/assistants/{assistant_id} | B | registered
+- GET | /api/assistants/{assistant_id}/graph | B | registered
+- GET | /api/assistants/{assistant_id}/schemas | B | registered
+- POST | /api/assistants/search | B | registered
+- GET | /api/autonomy/sentinel/analytics | B | registered
+- GET | /api/autonomy/sentinel/escalations | B | registered
+- POST | /api/autonomy/sentinel/escalations/{escalation_id}/acknowledge | B | registered
+- POST | /api/autonomy/sentinel/escalations/{escalation_id}/resolve | B | registered
+- GET | /api/autonomy/sentinel/kinds | B | registered
+- GET | /api/autonomy/sentinel/reports | B | registered
+- POST | /api/autonomy/sentinel/run | B | registered
+- GET | /api/autonomy/sentinel/signals | B | registered
+- GET | /api/autonomy/status | B | registered
 - GET | /api/benchmarks/results | B | registered
 - GET | /api/benchmarks/suites | B | registered
 - POST | /api/benchmarks/suites/{name}/run | B | registered
@@ -93,7 +93,7 @@
 - GET | /api/bots/{name}/capabilities | A | registered
 - PUT | /api/bots/{name}/capabilities | A | registered
 - GET | /api/bots/{name}/chat | A | registered
-- POST | /api/bots/{name}/claim | A | pending | 1
+- POST | /api/bots/{name}/claim | A | registered
 - POST | /api/bots/{name}/clone | A | registered
 - POST | /api/bots/{name}/clone-engine | A | registered
 - GET | /api/bots/{name}/companies | A | registered
@@ -126,48 +126,48 @@
 - GET | /api/bots/departments | A | registered
 - GET | /api/bots/events | A | registered
 - POST | /api/bots/generate-org | A | registered
-- POST | /api/bots/handoff | A | pending | 1
+- POST | /api/bots/handoff | A | registered
 - GET | /api/bots/health/overview | A | registered
 - GET | /api/bots/kill-switch | A | registered
 - POST | /api/bots/kill-switch | A | registered
 - GET | /api/bots/organization-chart | A | registered
 - POST | /api/bots/quality-gate/verify | A | registered
-- POST | /api/bots/route-task | A | pending | 1
+- POST | /api/bots/route-task | A | registered
 - POST | /api/bots/select | A | registered
 - GET | /api/bots/templates | A | registered
 - POST | /api/bots/work-discovery/match | A | registered
-- GET | /api/bots/working | A | pending | 1
+- GET | /api/bots/working | A | registered
 - GET | /api/capability-mesh/calibration | B | registered
 - GET | /api/capability-mesh/capability | B | registered
-- POST | /api/capability-mesh/compose | B | pending
+- POST | /api/capability-mesh/compose | B | registered
 - GET | /api/capability-mesh/drift | B | registered
 - GET | /api/capability-mesh/independence | B | registered
 - GET | /api/capability-mesh/memory | B | registered
 - GET | /api/capability-mesh/policy | B | registered
 - GET | /api/capability-mesh/profiles | B | registered
 - POST | /api/capability-mesh/records | B | registered
-- POST | /api/capability-mesh/route | B | pending
+- POST | /api/capability-mesh/route | B | registered
 - GET | /api/capability-mesh/shadow | B | registered
-- POST | /api/capability-mesh/team | B | pending
+- POST | /api/capability-mesh/team | B | registered
 - GET | /api/channels | B | registered
-- GET | /api/channels/ | B | pending
-- POST | /api/channels/{name}/restart | B | pending
-- POST | /api/channels/{provider}/connect | B | pending
-- DELETE | /api/channels/{provider}/runtime-config | B | pending
-- POST | /api/channels/{provider}/runtime-config | B | pending
-- GET | /api/channels/connections | B | pending
-- DELETE | /api/channels/connections/{connection_id} | B | pending
-- GET | /api/channels/providers | B | pending
+- GET | /api/channels/ | B | registered
+- POST | /api/channels/{name}/restart | B | registered
+- POST | /api/channels/{provider}/connect | B | registered
+- DELETE | /api/channels/{provider}/runtime-config | B | registered
+- POST | /api/channels/{provider}/runtime-config | B | registered
+- GET | /api/channels/connections | B | registered
+- DELETE | /api/channels/connections/{connection_id} | B | registered
+- GET | /api/channels/providers | B | registered
 - GET | /api/checkpoints | B | registered
 - POST | /api/checkpoints | B | registered
 - GET | /api/checkpoints/{checkpoint_id}/diff | B | registered
-- POST | /api/checkpoints/{checkpoint_id}/rollback | B | pending
+- POST | /api/checkpoints/{checkpoint_id}/rollback | B | registered
 - GET | /api/commands | A | registered
-- POST | /api/commands/auto-trigger | A | pending | 1
+- POST | /api/commands/auto-trigger | A | registered
 - GET | /api/commands/categories | A | registered
 - POST | /api/commands/execute | A | registered
-- GET | /api/commands/lifecycle-rules | A | pending | 1
-- POST | /api/commands/phase-transition | A | pending | 1
+- GET | /api/commands/lifecycle-rules | A | registered
+- POST | /api/commands/phase-transition | A | registered
 - GET | /api/commands/search | A | registered
 - GET | /api/companies | A | registered
 - POST | /api/companies | A | registered
@@ -205,36 +205,36 @@
 - POST | /api/companies/{company_id}/work/{task_id}/move | A | registered
 - GET | /api/companies/archetypes | A | registered
 - POST | /api/companies/preview | A | registered
-- POST | /api/company/{org_id}/pause | B | pending
-- POST | /api/company/{org_id}/resume | B | pending
-- GET | /api/company/archetypes | B | pending
-- POST | /api/company/attendance/check-and-heal | A | pending | 1
-- POST | /api/company/attendance/pulse | A | pending | 1
-- GET | /api/company/attendance/roll-call | A | pending | 1
-- GET | /api/company/attendance/status | A | pending | 1
-- POST | /api/company/bootstrap | B | pending
-- POST | /api/company/discover-work | B | pending
-- GET | /api/company/evolution-journal | B | pending
-- GET | /api/company/executive-digest | B | pending
-- GET | /api/company/groups | B | pending
-- GET | /api/company/groups/{channel_id}/messages | B | pending
-- POST | /api/company/groups/create | B | pending
-- POST | /api/company/groups/message | B | pending
-- POST | /api/company/kanban/agent-check-in | A | pending | 1
-- GET | /api/company/kanban/events | A | pending | 1
-- POST | /api/company/kanban/events/log | A | pending | 1
-- POST | /api/company/kanban/sync | A | pending | 1
-- GET | /api/company/kanban/tasks | A | pending | 1
-- POST | /api/company/kanban/tasks/{task_id}/update | A | pending | 1
-- GET | /api/company/kpis | A | pending | 1
-- POST | /api/company/production-line/advance | A | pending | 1
-- POST | /api/company/production-line/submit | A | pending | 1
-- POST | /api/company/responsibilities/transfer | B | pending
-- POST | /api/company/retrospective | B | pending
-- GET | /api/company/status | A | pending | 1
-- POST | /api/company/strategy/replan | B | pending
-- GET | /api/company/swarm/bots | B | pending
-- POST | /api/compat/openai/chat/completions | B | pending
+- POST | /api/company/{org_id}/pause | B | registered
+- POST | /api/company/{org_id}/resume | B | registered
+- GET | /api/company/archetypes | B | registered
+- POST | /api/company/attendance/check-and-heal | A | registered
+- POST | /api/company/attendance/pulse | A | registered
+- GET | /api/company/attendance/roll-call | A | registered
+- GET | /api/company/attendance/status | A | registered
+- POST | /api/company/bootstrap | B | registered
+- POST | /api/company/discover-work | B | registered
+- GET | /api/company/evolution-journal | B | registered
+- GET | /api/company/executive-digest | B | registered
+- GET | /api/company/groups | B | registered
+- GET | /api/company/groups/{channel_id}/messages | B | registered
+- POST | /api/company/groups/create | B | registered
+- POST | /api/company/groups/message | B | registered
+- POST | /api/company/kanban/agent-check-in | A | registered
+- GET | /api/company/kanban/events | A | registered
+- POST | /api/company/kanban/events/log | A | registered
+- POST | /api/company/kanban/sync | A | registered
+- GET | /api/company/kanban/tasks | A | registered
+- POST | /api/company/kanban/tasks/{task_id}/update | A | registered
+- GET | /api/company/kpis | A | registered
+- POST | /api/company/production-line/advance | A | registered
+- POST | /api/company/production-line/submit | A | registered
+- POST | /api/company/responsibilities/transfer | B | registered
+- POST | /api/company/retrospective | B | registered
+- GET | /api/company/status | A | registered
+- POST | /api/company/strategy/replan | B | registered
+- GET | /api/company/swarm/bots | B | registered
+- POST | /api/compat/openai/chat/completions | B | registered
 - GET | /api/completion/checks | B | registered
 - GET | /api/completion/health | B | registered
 - GET | /api/completion/scopes | B | registered
@@ -273,16 +273,16 @@
 - DELETE | /api/credentials/clear | A | registered
 - GET | /api/credentials/pending | A | registered
 - POST | /api/credentials/submit | A | registered
-- POST | /api/deliberation/evaluate | B | pending
-- POST | /api/deliberation/run | B | pending
+- POST | /api/deliberation/evaluate | B | registered
+- POST | /api/deliberation/run | B | registered
 - GET | /api/enterprise/council/releases | B | registered
 - POST | /api/enterprise/council/releases/{release_id}/benchmark | B | registered
 - POST | /api/enterprise/council/releases/{release_id}/promote | B | registered
 - POST | /api/enterprise/council/releases/{release_id}/sign | B | registered
 - POST | /api/enterprise/council/stage | B | registered
-- GET | /api/enterprise/csuite | B | pending
-- POST | /api/enterprise/departments | B | pending
-- GET | /api/enterprise/discovery | B | pending
+- GET | /api/enterprise/csuite | B | registered
+- POST | /api/enterprise/departments | B | registered
+- GET | /api/enterprise/discovery | B | registered
 - POST | /api/enterprise/heartbeat | B | registered
 - GET | /api/enterprise/hierarchy | B | registered
 - POST | /api/enterprise/missions/decompose | B | registered
@@ -301,57 +301,57 @@
 - POST | /api/enterprise/treasury/reset-breaker | B | registered
 - GET | /api/evidence/candidates | B | registered
 - GET | /api/evidence/records | B | registered
-- POST | /api/evolution/candidates | B | pending
-- POST | /api/evolution/candidates/{candidate_id}/benchmark | B | pending
-- POST | /api/evolution/candidates/{candidate_id}/gate | B | pending
-- POST | /api/evolution/candidates/{candidate_id}/rollback | B | pending
-- GET | /api/evolution/identity | B | pending
-- GET | /api/evolution/ledger | B | pending
-- POST | /api/evolution/update-apply | B | pending
-- POST | /api/evolution/update-check | B | pending
-- POST | /api/evolution/update-recover | B | pending
-- POST | /api/evolution/update-skip | B | pending
-- GET | /api/evolution/update-state | B | pending
+- POST | /api/evolution/candidates | B | registered
+- POST | /api/evolution/candidates/{candidate_id}/benchmark | B | registered
+- POST | /api/evolution/candidates/{candidate_id}/gate | B | registered
+- POST | /api/evolution/candidates/{candidate_id}/rollback | B | registered
+- GET | /api/evolution/identity | B | registered
+- GET | /api/evolution/ledger | B | registered
+- POST | /api/evolution/update-apply | B | registered
+- POST | /api/evolution/update-check | B | registered
+- POST | /api/evolution/update-recover | B | registered
+- POST | /api/evolution/update-skip | B | registered
+- GET | /api/evolution/update-state | B | registered
 - GET | /api/features | A | registered
-- GET | /api/gateway/api/commands | retired | pending
-- POST | /api/gateway/api/commands/auto-trigger | retired | pending
-- GET | /api/gateway/api/commands/categories | retired | pending
-- POST | /api/gateway/api/commands/execute | retired | pending
-- GET | /api/gateway/api/commands/lifecycle-rules | retired | pending
-- POST | /api/gateway/api/commands/phase-transition | retired | pending
-- GET | /api/gateway/api/commands/search | retired | pending
-- GET | /api/gateway/enterprise/council/releases | retired | pending
-- POST | /api/gateway/enterprise/council/releases/{release_id}/benchmark | retired | pending
-- POST | /api/gateway/enterprise/council/releases/{release_id}/promote | retired | pending
-- POST | /api/gateway/enterprise/council/releases/{release_id}/sign | retired | pending
-- POST | /api/gateway/enterprise/council/stage | retired | pending
-- GET | /api/gateway/enterprise/csuite | retired | pending
-- POST | /api/gateway/enterprise/departments | retired | pending
-- GET | /api/gateway/enterprise/discovery | retired | pending
-- POST | /api/gateway/enterprise/heartbeat | retired | pending
-- GET | /api/gateway/enterprise/hierarchy | retired | pending
-- POST | /api/gateway/enterprise/missions/decompose | retired | pending
-- GET | /api/gateway/enterprise/missions/pipeline | retired | pending
-- GET | /api/gateway/enterprise/rfcs | retired | pending
-- POST | /api/gateway/enterprise/rfcs | retired | pending
-- GET | /api/gateway/enterprise/rfcs/{rfc_id} | retired | pending
-- POST | /api/gateway/enterprise/rfcs/{rfc_id}/debate | retired | pending
-- POST | /api/gateway/enterprise/rfcs/{rfc_id}/gate | retired | pending
-- POST | /api/gateway/enterprise/rfcs/{rfc_id}/review | retired | pending
-- POST | /api/gateway/enterprise/sprints/{sprint_id}/step | retired | pending
-- POST | /api/gateway/enterprise/sprints/compile | retired | pending
-- GET | /api/gateway/enterprise/telemetry | retired | pending
-- GET | /api/gateway/enterprise/treasury | retired | pending
-- POST | /api/gateway/enterprise/treasury/allocate | retired | pending
-- POST | /api/gateway/enterprise/treasury/reset-breaker | retired | pending
+- GET | /api/gateway/api/commands | retired | registered
+- POST | /api/gateway/api/commands/auto-trigger | retired | registered
+- GET | /api/gateway/api/commands/categories | retired | registered
+- POST | /api/gateway/api/commands/execute | retired | registered
+- GET | /api/gateway/api/commands/lifecycle-rules | retired | registered
+- POST | /api/gateway/api/commands/phase-transition | retired | registered
+- GET | /api/gateway/api/commands/search | retired | registered
+- GET | /api/gateway/enterprise/council/releases | retired | registered
+- POST | /api/gateway/enterprise/council/releases/{release_id}/benchmark | retired | registered
+- POST | /api/gateway/enterprise/council/releases/{release_id}/promote | retired | registered
+- POST | /api/gateway/enterprise/council/releases/{release_id}/sign | retired | registered
+- POST | /api/gateway/enterprise/council/stage | retired | registered
+- GET | /api/gateway/enterprise/csuite | retired | registered
+- POST | /api/gateway/enterprise/departments | retired | registered
+- GET | /api/gateway/enterprise/discovery | retired | registered
+- POST | /api/gateway/enterprise/heartbeat | retired | registered
+- GET | /api/gateway/enterprise/hierarchy | retired | registered
+- POST | /api/gateway/enterprise/missions/decompose | retired | registered
+- GET | /api/gateway/enterprise/missions/pipeline | retired | registered
+- GET | /api/gateway/enterprise/rfcs | retired | registered
+- POST | /api/gateway/enterprise/rfcs | retired | registered
+- GET | /api/gateway/enterprise/rfcs/{rfc_id} | retired | registered
+- POST | /api/gateway/enterprise/rfcs/{rfc_id}/debate | retired | registered
+- POST | /api/gateway/enterprise/rfcs/{rfc_id}/gate | retired | registered
+- POST | /api/gateway/enterprise/rfcs/{rfc_id}/review | retired | registered
+- POST | /api/gateway/enterprise/sprints/{sprint_id}/step | retired | registered
+- POST | /api/gateway/enterprise/sprints/compile | retired | registered
+- GET | /api/gateway/enterprise/telemetry | retired | registered
+- GET | /api/gateway/enterprise/treasury | retired | registered
+- POST | /api/gateway/enterprise/treasury/allocate | retired | registered
+- POST | /api/gateway/enterprise/treasury/reset-breaker | retired | registered
 - POST | /api/goal-integrity/audit | B | registered
-- GET | /api/goals/contracts | A | pending | 1
-- POST | /api/goals/contracts | A | pending | 1
-- GET | /api/goals/contracts/{contract_id} | A | pending | 1
-- POST | /api/goals/contracts/{contract_id}/attempts | A | pending | 1
-- POST | /api/goals/contracts/{contract_id}/attempts/{attempt_id}/transition | A | pending | 1
-- POST | /api/goals/contracts/{contract_id}/plans | A | pending | 1
-- POST | /api/goals/contracts/{contract_id}/plans/{version}/approve | A | pending | 1
+- GET | /api/goals/contracts | A | registered
+- POST | /api/goals/contracts | A | registered
+- GET | /api/goals/contracts/{contract_id} | A | registered
+- POST | /api/goals/contracts/{contract_id}/attempts | A | registered
+- POST | /api/goals/contracts/{contract_id}/attempts/{attempt_id}/transition | A | registered
+- POST | /api/goals/contracts/{contract_id}/plans | A | registered
+- POST | /api/goals/contracts/{contract_id}/plans/{version}/approve | A | registered
 - GET | /api/groups | A | registered
 - POST | /api/groups | A | registered
 - DELETE | /api/groups/{name} | A | registered
@@ -386,7 +386,7 @@
 - POST | /api/groups/{name}/members | A | registered
 - DELETE | /api/groups/{name}/members/{bot_name} | A | registered
 - POST | /api/groups/{name}/members/{bot_name}/exclude | A | registered
-- POST | /api/groups/{name}/merge | A | pending | 1
+- POST | /api/groups/{name}/merge | A | registered
 - POST | /api/groups/{name}/messages | A | registered
 - DELETE | /api/groups/{name}/messages/{message_id} | A | registered
 - PATCH | /api/groups/{name}/messages/{message_id} | A | registered
@@ -413,10 +413,10 @@
 - POST | /api/groups/{name}/rules | A | registered
 - DELETE | /api/groups/{name}/rules/{rule_id} | A | registered
 - GET | /api/groups/{name}/rules/preview | A | registered
-- GET | /api/groups/{name}/runs | A | pending | 1
-- POST | /api/groups/{name}/runs | A | pending | 1
-- GET | /api/groups/{name}/runs/{run_id} | A | pending | 1
-- POST | /api/groups/{name}/runs/{run_id}/cancel | A | pending | 1
+- GET | /api/groups/{name}/runs | A | registered
+- POST | /api/groups/{name}/runs | A | registered
+- GET | /api/groups/{name}/runs/{run_id} | A | registered
+- POST | /api/groups/{name}/runs/{run_id}/cancel | A | registered
 - GET | /api/groups/{name}/search | A | registered
 - POST | /api/groups/{name}/subgroups | A | registered
 - GET | /api/groups/{name}/threads | A | registered
@@ -424,69 +424,69 @@
 - POST | /api/groups/{name}/typing | A | registered
 - GET | /api/groups/{name}/unread | A | registered
 - GET | /api/groups/by-project/{project_id} | A | registered
-- POST | /api/groups/by-project/{project_id} | A | pending | 1
+- POST | /api/groups/by-project/{project_id} | A | registered
 - POST | /api/groups/mentions/preview | A | registered
 - GET | /api/groups/tree | A | registered
-- POST | /api/harness/active/{bundle_id}/activate | B | pending
-- POST | /api/harness/active/{bundle_id}/rollback | B | pending
-- GET | /api/harness/budgets | B | pending
-- GET | /api/harness/bundles | B | pending
-- GET | /api/harness/bundles/{bundle_id} | B | pending
-- GET | /api/harness/bundles/{bundle_id}/diff | B | pending
-- POST | /api/harness/candidates/{bundle_id}/approve | B | pending
-- POST | /api/harness/candidates/{bundle_id}/reject | B | pending
-- GET | /api/harness/experiences | B | pending
-- GET | /api/harness/experiences/{experience_id} | B | pending
-- POST | /api/harness/experiences/maintain | B | pending
-- GET | /api/harness/promotions | B | pending
+- POST | /api/harness/active/{bundle_id}/activate | B | registered
+- POST | /api/harness/active/{bundle_id}/rollback | B | registered
+- GET | /api/harness/budgets | B | registered
+- GET | /api/harness/bundles | B | registered
+- GET | /api/harness/bundles/{bundle_id} | B | registered
+- GET | /api/harness/bundles/{bundle_id}/diff | B | registered
+- POST | /api/harness/candidates/{bundle_id}/approve | B | registered
+- POST | /api/harness/candidates/{bundle_id}/reject | B | registered
+- GET | /api/harness/experiences | B | registered
+- GET | /api/harness/experiences/{experience_id} | B | registered
+- POST | /api/harness/experiences/maintain | B | registered
+- GET | /api/harness/promotions | B | registered
 - GET | /api/harness/runs | B | registered
-- POST | /api/harness/runs | B | pending
+- POST | /api/harness/runs | B | registered
 - GET | /api/harness/runs/{run_id} | B | registered
-- POST | /api/harness/runs/{run_id}/cancel | B | pending
-- GET | /api/harness/runs/{run_id}/events | B | pending
-- POST | /api/harness/runs/{run_id}/resume | B | pending
-- GET | /api/harness/status | B | pending
+- POST | /api/harness/runs/{run_id}/cancel | B | registered
+- GET | /api/harness/runs/{run_id}/events | B | registered
+- POST | /api/harness/runs/{run_id}/resume | B | registered
+- GET | /api/harness/status | B | registered
 - POST | /api/input-polish | A | registered
-- POST | /api/integrations/lark/auth/complete | B | pending
-- POST | /api/integrations/lark/auth/start | B | pending
-- POST | /api/integrations/lark/config/complete | B | pending
-- POST | /api/integrations/lark/config/credentials | B | pending
-- POST | /api/integrations/lark/config/start | B | pending
-- POST | /api/integrations/lark/install | B | pending
-- GET | /api/integrations/lark/status | B | pending
-- GET | /api/intelligence/capabilities | B | pending
-- GET | /api/intelligence/control-plane | B | pending
-- GET | /api/intelligence/difficulty | B | pending
-- GET | /api/intelligence/experts | B | pending
-- GET | /api/intelligence/experts/{expert_id} | B | pending
-- GET | /api/intelligence/experts/{expert_id}/lineage | B | pending
-- GET | /api/intelligence/experts/{expert_id}/prune-eligibility | B | pending
-- GET | /api/intelligence/experts/graph | B | pending
-- GET | /api/intelligence/experts/weak | B | pending
-- GET | /api/intelligence/health | B | pending
+- POST | /api/integrations/lark/auth/complete | B | registered
+- POST | /api/integrations/lark/auth/start | B | registered
+- POST | /api/integrations/lark/config/complete | B | registered
+- POST | /api/integrations/lark/config/credentials | B | registered
+- POST | /api/integrations/lark/config/start | B | registered
+- POST | /api/integrations/lark/install | B | registered
+- GET | /api/integrations/lark/status | B | registered
+- GET | /api/intelligence/capabilities | B | registered
+- GET | /api/intelligence/control-plane | B | registered
+- GET | /api/intelligence/difficulty | B | registered
+- GET | /api/intelligence/experts | B | registered
+- GET | /api/intelligence/experts/{expert_id} | B | registered
+- GET | /api/intelligence/experts/{expert_id}/lineage | B | registered
+- GET | /api/intelligence/experts/{expert_id}/prune-eligibility | B | registered
+- GET | /api/intelligence/experts/graph | B | registered
+- GET | /api/intelligence/experts/weak | B | registered
+- GET | /api/intelligence/health | B | registered
 - GET | /api/intelligence/inventory | B | registered
-- GET | /api/intelligence/inventory/status | B | pending
-- GET | /api/intelligence/investigations | B | pending
-- GET | /api/intelligence/journal | B | pending
-- GET | /api/intelligence/learning | B | pending
-- GET | /api/intelligence/mode | B | pending
-- GET | /api/intelligence/paging | B | pending
-- GET | /api/intelligence/regressions | B | pending
-- GET | /api/intelligence/replay | B | pending
-- GET | /api/intelligence/snapshots | B | pending
-- GET | /api/intelligence/state | B | pending
-- GET | /api/jobs | B | pending
-- POST | /api/jobs | B | pending
-- GET | /api/jobs/{job_id} | B | pending
-- POST | /api/jobs/{job_id}/cancel | B | pending
-- GET | /api/jobs/{job_id}/logs | B | pending
-- POST | /api/mcp/cache/reset | B | pending
-- GET | /api/mcp/config | B | pending
-- PATCH | /api/mcp/config | B | pending
-- PUT | /api/mcp/config | B | pending
-- PUT | /api/mcp/config/server | B | pending
-- POST | /api/mcp/config/servers | B | pending
-- DELETE | /api/mcp/config/servers/{server_name:path} | B | pending
+- GET | /api/intelligence/inventory/status | B | registered
+- GET | /api/intelligence/investigations | B | registered
+- GET | /api/intelligence/journal | B | registered
+- GET | /api/intelligence/learning | B | registered
+- GET | /api/intelligence/mode | B | registered
+- GET | /api/intelligence/paging | B | registered
+- GET | /api/intelligence/regressions | B | registered
+- GET | /api/intelligence/replay | B | registered
+- GET | /api/intelligence/snapshots | B | registered
+- GET | /api/intelligence/state | B | registered
+- GET | /api/jobs | B | registered
+- POST | /api/jobs | B | registered
+- GET | /api/jobs/{job_id} | B | registered
+- POST | /api/jobs/{job_id}/cancel | B | registered
+- GET | /api/jobs/{job_id}/logs | B | registered
+- POST | /api/mcp/cache/reset | B | registered
+- GET | /api/mcp/config | B | registered
+- PATCH | /api/mcp/config | B | registered
+- PUT | /api/mcp/config | B | registered
+- PUT | /api/mcp/config/server | B | registered
+- POST | /api/mcp/config/servers | B | registered
+- DELETE | /api/mcp/config/servers/{server_name:path} | B | registered
 - DELETE | /api/memory | A | registered
 - GET | /api/memory | A | registered
 - POST | /api/memory/cognitive/consolidate | A | registered
@@ -516,47 +516,47 @@
 - POST | /api/memory/prospective/{item_id}/complete | A | registered
 - POST | /api/memory/reload | A | registered
 - GET | /api/memory/status | A | registered
-- GET | /api/missions | B | pending
-- POST | /api/missions | B | pending
-- GET | /api/missions/{mission_id} | B | pending
-- GET | /api/missions/{mission_id}/acceptance | B | pending
-- POST | /api/missions/{mission_id}/acceptance | B | pending
-- POST | /api/missions/{mission_id}/artifacts | B | pending
-- GET | /api/missions/{mission_id}/events | B | pending
-- GET | /api/missions/{mission_id}/events/history | B | pending
-- POST | /api/missions/{mission_id}/observations | B | pending
-- POST | /api/missions/{mission_id}/threads | B | pending
-- POST | /api/missions/{mission_id}/transition | B | pending
+- GET | /api/missions | B | registered
+- POST | /api/missions | B | registered
+- GET | /api/missions/{mission_id} | B | registered
+- GET | /api/missions/{mission_id}/acceptance | B | registered
+- POST | /api/missions/{mission_id}/acceptance | B | registered
+- POST | /api/missions/{mission_id}/artifacts | B | registered
+- GET | /api/missions/{mission_id}/events | B | registered
+- GET | /api/missions/{mission_id}/events/history | B | registered
+- POST | /api/missions/{mission_id}/observations | B | registered
+- POST | /api/missions/{mission_id}/threads | B | registered
+- POST | /api/missions/{mission_id}/transition | B | registered
 - GET | /api/models | A | registered
 - GET | /api/models/{model_name} | A | registered
 - GET | /api/models/discovery | A | registered
 - POST | /api/models/discovery/refresh | A | registered
-- GET | /api/models/free/catalog | A | pending | 1
-- POST | /api/models/free/probe | A | pending | 1
-- GET | /api/models/local/health | A | pending | 1
+- GET | /api/models/free/catalog | A | registered
+- POST | /api/models/free/probe | A | registered
+- GET | /api/models/local/health | A | registered
 - GET | /api/models/moa | A | registered
 - POST | /api/models/moa/run | A | registered
-- GET | /api/models/providers | A | pending | 1
-- POST | /api/models/providers/configure | A | pending | 1
-- GET | /api/models/providers/credentials-storage | A | pending | 1
+- GET | /api/models/providers | A | registered
+- POST | /api/models/providers/configure | A | registered
+- GET | /api/models/providers/credentials-storage | A | registered
 - GET | /api/mods | B | registered
-- GET | /api/mods/{mod_name} | B | pending
+- GET | /api/mods/{mod_name} | B | registered
 - GET | /api/mods/audit | B | registered
-- GET | /api/mods/audit/export | B | pending
-- GET | /api/mods/chain | B | pending
-- GET | /api/mods/commands | B | pending
-- POST | /api/mods/commands/{command_name} | B | pending
+- GET | /api/mods/audit/export | B | registered
+- GET | /api/mods/chain | B | registered
+- GET | /api/mods/commands | B | registered
+- POST | /api/mods/commands/{command_name} | B | registered
 - GET | /api/mods/holds | B | registered
-- POST | /api/mods/holds/{hold_id}/approve | B | pending
-- POST | /api/mods/holds/{hold_id}/reject | B | pending
+- POST | /api/mods/holds/{hold_id}/approve | B | registered
+- POST | /api/mods/holds/{hold_id}/reject | B | registered
 - POST | /api/mods/preview | B | registered
-- GET | /api/mods/state | B | pending
-- GET | /api/mods/ui-cards | B | pending
-- GET | /api/multimodal/capabilities | B | pending
-- POST | /api/multimodal/image-gen | B | pending
-- POST | /api/multimodal/ocr | B | pending
-- POST | /api/multimodal/stt | B | pending
-- POST | /api/multimodal/tts | B | pending
+- GET | /api/mods/state | B | registered
+- GET | /api/mods/ui-cards | B | registered
+- GET | /api/multimodal/capabilities | B | registered
+- POST | /api/multimodal/image-gen | B | registered
+- POST | /api/multimodal/ocr | B | registered
+- POST | /api/multimodal/stt | B | registered
+- POST | /api/multimodal/tts | B | registered
 - WS | /api/multimodal/voice | B | registered
 - GET | /api/notifications | A | registered
 - POST | /api/notifications/{notification_id}/read | A | registered
@@ -578,35 +578,35 @@
 - GET | /api/ops/runtime | A | registered
 - GET | /api/ops/status | A | registered
 - GET | /api/ops/version | A | registered
-- GET | /api/peer-network/card | B | pending
-- GET | /api/peer-network/conversations | B | pending
-- POST | /api/peer-network/conversations | B | pending
-- GET | /api/peer-network/conversations/{conversation_id} | B | pending
-- GET | /api/peer-network/conversations/{conversation_id}/messages | B | pending
-- POST | /api/peer-network/conversations/{conversation_id}/messages | B | pending
-- POST | /api/peer-network/discover | B | pending
-- GET | /api/peer-network/events | B | pending
-- POST | /api/peer-network/github/publish | B | pending
-- POST | /api/peer-network/inbound/messages | B | pending
-- GET | /api/peer-network/invite | B | pending
-- POST | /api/peer-network/invite/redeem | B | pending
-- POST | /api/peer-network/messages | B | pending
-- POST | /api/peer-network/messages/{message_id}/read | B | pending
-- POST | /api/peer-network/pair | B | pending
-- POST | /api/peer-network/pair/rotate | B | pending
-- GET | /api/peer-network/peers | B | pending
-- GET | /api/peer-network/peers/{agent_id} | B | pending
-- PATCH | /api/peer-network/peers/{agent_id}/auto-reply | B | pending
-- PATCH | /api/peer-network/peers/{agent_id}/trust | B | pending
-- POST | /api/peer-network/remote/pair | B | pending
-- GET | /api/peer-network/status | B | pending
-- GET | /api/peer-network/transcripts | B | pending
-- GET | /api/peer-network/transcripts/{conversation_id} | B | pending
-- GET | /api/peer-network/transcripts/{conversation_id}/export | B | pending
-- GET | /api/peer-network/transcripts/{conversation_id}/turns/{run_id} | B | pending
-- GET | /api/peer-network/transcripts/{conversation_id}/turns/{run_id}/trace | B | pending
-- GET | /api/peer-network/transcripts/analytics | B | pending
-- GET | /api/peer-network/transcripts/search | B | pending
+- GET | /api/peer-network/card | B | registered
+- GET | /api/peer-network/conversations | B | registered
+- POST | /api/peer-network/conversations | B | registered
+- GET | /api/peer-network/conversations/{conversation_id} | B | registered
+- GET | /api/peer-network/conversations/{conversation_id}/messages | B | registered
+- POST | /api/peer-network/conversations/{conversation_id}/messages | B | registered
+- POST | /api/peer-network/discover | B | registered
+- GET | /api/peer-network/events | B | registered
+- POST | /api/peer-network/github/publish | B | registered
+- POST | /api/peer-network/inbound/messages | B | registered
+- GET | /api/peer-network/invite | B | registered
+- POST | /api/peer-network/invite/redeem | B | registered
+- POST | /api/peer-network/messages | B | registered
+- POST | /api/peer-network/messages/{message_id}/read | B | registered
+- POST | /api/peer-network/pair | B | registered
+- POST | /api/peer-network/pair/rotate | B | registered
+- GET | /api/peer-network/peers | B | registered
+- GET | /api/peer-network/peers/{agent_id} | B | registered
+- PATCH | /api/peer-network/peers/{agent_id}/auto-reply | B | registered
+- PATCH | /api/peer-network/peers/{agent_id}/trust | B | registered
+- POST | /api/peer-network/remote/pair | B | registered
+- GET | /api/peer-network/status | B | registered
+- GET | /api/peer-network/transcripts | B | registered
+- GET | /api/peer-network/transcripts/{conversation_id} | B | registered
+- GET | /api/peer-network/transcripts/{conversation_id}/export | B | registered
+- GET | /api/peer-network/transcripts/{conversation_id}/turns/{run_id} | B | registered
+- GET | /api/peer-network/transcripts/{conversation_id}/turns/{run_id}/trace | B | registered
+- GET | /api/peer-network/transcripts/analytics | B | registered
+- GET | /api/peer-network/transcripts/search | B | registered
 - WS | /api/peer-network/ws | B | pending
 - POST | /api/plan-mode/dispatch | B | registered
 - POST | /api/plan-mode/evaluate | B | registered
@@ -631,8 +631,8 @@
 - GET | /api/projects/{project_id}/approvals | A | registered
 - POST | /api/projects/{project_id}/approvals/{request_id}/resolve | A | registered
 - POST | /api/projects/{project_id}/archive | A | registered
-- POST | /api/projects/{project_id}/avo/iterate | A | pending | 1
-- GET | /api/projects/{project_id}/avo/lineage | A | pending | 1
+- POST | /api/projects/{project_id}/avo/iterate | A | registered
+- GET | /api/projects/{project_id}/avo/lineage | A | registered
 - GET | /api/projects/{project_id}/benchmarks/leaderboard | A | registered
 - POST | /api/projects/{project_id}/canary/probe | A | registered
 - GET | /api/projects/{project_id}/checkpoints | A | registered
@@ -670,26 +670,26 @@
 - DELETE | /api/projects/{project_id}/locks/{lock_id} | A | registered
 - GET | /api/projects/{project_id}/memory | A | registered
 - POST | /api/projects/{project_id}/memory/compact | A | registered
-- POST | /api/projects/{project_id}/meta-compiler/benchmark | A | pending | 1
-- POST | /api/projects/{project_id}/meta-compiler/compile | A | pending | 1
-- POST | /api/projects/{project_id}/meta-compiler/hotswap | A | pending | 1
-- GET | /api/projects/{project_id}/meta-compiler/lineage | A | pending | 1
-- POST | /api/projects/{project_id}/meta-compiler/rollback | A | pending | 1
-- POST | /api/projects/{project_id}/perpetual/consolidate | A | pending | 1
-- POST | /api/projects/{project_id}/perpetual/discover | A | pending | 1
-- POST | /api/projects/{project_id}/perpetual/goals | A | pending | 1
-- POST | /api/projects/{project_id}/perpetual/heartbeat | A | pending | 1
-- POST | /api/projects/{project_id}/perpetual/start | A | pending | 1
-- GET | /api/projects/{project_id}/perpetual/status | A | pending | 1
-- POST | /api/projects/{project_id}/perpetual/stop | A | pending | 1
+- POST | /api/projects/{project_id}/meta-compiler/benchmark | A | registered
+- POST | /api/projects/{project_id}/meta-compiler/compile | A | registered
+- POST | /api/projects/{project_id}/meta-compiler/hotswap | A | registered
+- GET | /api/projects/{project_id}/meta-compiler/lineage | A | registered
+- POST | /api/projects/{project_id}/meta-compiler/rollback | A | registered
+- POST | /api/projects/{project_id}/perpetual/consolidate | A | registered
+- POST | /api/projects/{project_id}/perpetual/discover | A | registered
+- POST | /api/projects/{project_id}/perpetual/goals | A | registered
+- POST | /api/projects/{project_id}/perpetual/heartbeat | A | registered
+- POST | /api/projects/{project_id}/perpetual/start | A | registered
+- GET | /api/projects/{project_id}/perpetual/status | A | registered
+- POST | /api/projects/{project_id}/perpetual/stop | A | registered
 - POST | /api/projects/{project_id}/phase | A | registered
 - GET | /api/projects/{project_id}/presence | A | registered
 - POST | /api/projects/{project_id}/restore | A | registered
-- POST | /api/projects/{project_id}/rsi/cycle | A | pending | 1
-- GET | /api/projects/{project_id}/rsi/status | A | pending | 1
-- POST | /api/projects/{project_id}/self-config/infer | A | pending | 1
-- GET | /api/projects/{project_id}/self-config/status | A | pending | 1
-- POST | /api/projects/{project_id}/self-config/tune | A | pending | 1
+- POST | /api/projects/{project_id}/rsi/cycle | A | registered
+- GET | /api/projects/{project_id}/rsi/status | A | registered
+- POST | /api/projects/{project_id}/self-config/infer | A | registered
+- GET | /api/projects/{project_id}/self-config/status | A | registered
+- POST | /api/projects/{project_id}/self-config/tune | A | registered
 - GET | /api/projects/{project_id}/state | A | registered
 - GET | /api/projects/{project_id}/threads | A | registered
 - GET | /api/projects/{project_id}/trajectories | A | registered
@@ -702,33 +702,33 @@
 - GET | /api/protocols/a2a/cards/{agent_id} | B | registered
 - POST | /api/protocols/a2a/delegate | B | registered
 - POST | /api/protocols/a2a/tasks | B | registered
-- GET | /api/rsi/predictive/calibration | B | pending
-- GET | /api/rsi/predictive/status | B | pending
+- GET | /api/rsi/predictive/calibration | B | registered
+- GET | /api/rsi/predictive/status | B | registered
 - GET | /api/runs/{run_id}/feedback | A | registered
 - GET | /api/runs/{run_id}/messages | A | registered
-- POST | /api/runs/stream | A | pending | 1
-- POST | /api/runs/wait | A | pending | 1
-- GET | /api/scheduled-tasks | B | pending
-- POST | /api/scheduled-tasks | B | pending
-- DELETE | /api/scheduled-tasks/{task_id} | B | pending
-- GET | /api/scheduled-tasks/{task_id} | B | pending
-- PATCH | /api/scheduled-tasks/{task_id} | B | pending
-- GET | /api/scheduled-tasks/{task_id}/deliveries | B | pending
-- POST | /api/scheduled-tasks/{task_id}/deliveries/{occurrence_id}/mark | B | pending
-- POST | /api/scheduled-tasks/{task_id}/deliveries/claim | B | pending
-- GET | /api/scheduled-tasks/{task_id}/incidents | B | pending
-- POST | /api/scheduled-tasks/{task_id}/pause | B | pending
-- POST | /api/scheduled-tasks/{task_id}/resume | B | pending
-- GET | /api/scheduled-tasks/{task_id}/runs | B | pending
-- POST | /api/scheduled-tasks/{task_id}/trigger | B | pending
-- GET | /api/scheduled-tasks/blueprints | B | pending
-- POST | /api/scheduled-tasks/blueprints/{blueprint_id}/launch | B | pending
-- POST | /api/scheduled-tasks/incidents/{incident_id}/resolve | B | pending
-- POST | /api/scheduled-tasks/preview-cron | B | pending
-- GET | /api/scheduled-tasks/queue-health | B | pending
+- POST | /api/runs/stream | A | registered
+- POST | /api/runs/wait | A | registered
+- GET | /api/scheduled-tasks | B | registered
+- POST | /api/scheduled-tasks | B | registered
+- DELETE | /api/scheduled-tasks/{task_id} | B | registered
+- GET | /api/scheduled-tasks/{task_id} | B | registered
+- PATCH | /api/scheduled-tasks/{task_id} | B | registered
+- GET | /api/scheduled-tasks/{task_id}/deliveries | B | registered
+- POST | /api/scheduled-tasks/{task_id}/deliveries/{occurrence_id}/mark | B | registered
+- POST | /api/scheduled-tasks/{task_id}/deliveries/claim | B | registered
+- GET | /api/scheduled-tasks/{task_id}/incidents | B | registered
+- POST | /api/scheduled-tasks/{task_id}/pause | B | registered
+- POST | /api/scheduled-tasks/{task_id}/resume | B | registered
+- GET | /api/scheduled-tasks/{task_id}/runs | B | registered
+- POST | /api/scheduled-tasks/{task_id}/trigger | B | registered
+- GET | /api/scheduled-tasks/blueprints | B | registered
+- POST | /api/scheduled-tasks/blueprints/{blueprint_id}/launch | B | registered
+- POST | /api/scheduled-tasks/incidents/{incident_id}/resolve | B | registered
+- POST | /api/scheduled-tasks/preview-cron | B | registered
+- GET | /api/scheduled-tasks/queue-health | B | registered
 - POST | /api/security/audit | A | registered
 - GET | /api/side-effects | B | registered
-- GET | /api/side-effects/{tool_call_id} | B | pending
+- GET | /api/side-effects/{tool_call_id} | B | registered
 - POST | /api/side-effects/{tool_call_id}/reconcile | B | registered
 - GET | /api/side-effects/summary | B | registered
 - GET | /api/skills | A | registered
@@ -758,9 +758,9 @@
 - GET | /api/skills/tiers | A | registered
 - POST | /api/skills/tiers/{skill_name}/graduate | A | registered
 - GET | /api/skills/tiers/{skill_name}/loadable | A | registered
-- POST | /api/skills/tiers/quarantine | A | pending | 1
+- POST | /api/skills/tiers/quarantine | A | registered
 - GET | /api/skills/usage | A | registered
-- POST | /api/skills/workshop/distill | A | pending | 1
+- POST | /api/skills/workshop/distill | A | registered
 - GET | /api/skills/workshop/evolution | A | registered
 - POST | /api/skills/workshop/evolution | A | registered
 - GET | /api/skills/workshop/evolution/{proposal_id} | A | registered
@@ -783,14 +783,14 @@
 - POST | /api/subagents/control/promote | B | registered
 - POST | /api/subagents/control/spawn | B | registered
 - POST | /api/subagents/plan | B | registered
-- GET | /api/subagents/scenarios | B | pending
+- GET | /api/subagents/scenarios | B | registered
 - GET | /api/suggestions/config | A | registered
-- POST | /api/supervision/adopt | B | pending
-- GET | /api/supervision/anomalies | B | pending
+- POST | /api/supervision/adopt | B | registered
+- GET | /api/supervision/anomalies | B | registered
 - GET | /api/supervision/fleet | B | registered
-- POST | /api/supervision/heartbeat | B | pending
-- GET | /api/supervision/observation | B | pending
-- POST | /api/supervision/recover | B | pending
+- POST | /api/supervision/heartbeat | B | registered
+- GET | /api/supervision/observation | B | registered
+- POST | /api/supervision/recover | B | registered
 - GET | /api/swarms | A | registered
 - POST | /api/swarms | A | registered
 - GET | /api/swarms/{swarm_id} | A | registered
@@ -807,9 +807,9 @@
 - POST | /api/swarms/{swarm_id}/pause | A | registered
 - POST | /api/swarms/{swarm_id}/replan | A | registered
 - POST | /api/swarms/{swarm_id}/resume | A | registered
-- POST | /api/swarms/{swarm_id}/run-async | A | pending | 1
+- POST | /api/swarms/{swarm_id}/run-async | A | registered
 - POST | /api/swarms/{swarm_id}/step | A | registered
-- GET | /api/swarms/{swarm_id}/tasks/{task_id} | A | pending | 1
+- GET | /api/swarms/{swarm_id}/tasks/{task_id} | A | registered
 - POST | /api/swarms/{swarm_id}/tasks/{task_id}/claim | A | registered
 - POST | /api/swarms/{swarm_id}/tasks/{task_id}/complete | A | registered
 - POST | /api/swarms/evaluate | A | registered
@@ -844,9 +844,9 @@
 - GET | /api/threads/{thread_id}/goal | A | registered
 - PUT | /api/threads/{thread_id}/goal | A | registered
 - POST | /api/threads/{thread_id}/history | A | registered
-- GET | /api/threads/{thread_id}/mcp-tasks | A | pending | 1
-- GET | /api/threads/{thread_id}/mcp-tasks/{task_id} | A | pending | 1
-- POST | /api/threads/{thread_id}/mcp-tasks/{task_id}/cancel | A | pending | 1
+- GET | /api/threads/{thread_id}/mcp-tasks | A | registered
+- GET | /api/threads/{thread_id}/mcp-tasks/{task_id} | A | registered
+- POST | /api/threads/{thread_id}/mcp-tasks/{task_id}/cancel | A | registered
 - GET | /api/threads/{thread_id}/messages | A | registered
 - GET | /api/threads/{thread_id}/messages/page | A | registered
 - POST | /api/threads/{thread_id}/move | A | registered
@@ -854,8 +854,8 @@
 - GET | /api/threads/{thread_id}/runs | A | registered
 - POST | /api/threads/{thread_id}/runs | A | registered
 - GET | /api/threads/{thread_id}/runs/{run_id} | A | registered
-- GET | /api/threads/{thread_id}/runs/{run_id}/artifacts/archive | A | pending | 1
-- POST | /api/threads/{thread_id}/runs/{run_id}/artifacts/archive | A | pending | 1
+- GET | /api/threads/{thread_id}/runs/{run_id}/artifacts/archive | A | registered
+- POST | /api/threads/{thread_id}/runs/{run_id}/artifacts/archive | A | registered
 - POST | /api/threads/{thread_id}/runs/{run_id}/cancel | A | registered
 - GET | /api/threads/{thread_id}/runs/{run_id}/events | A | registered
 - GET | /api/threads/{thread_id}/runs/{run_id}/events/summary | A | registered
@@ -874,9 +874,9 @@
 - GET | /api/threads/{thread_id}/runs/{run_id}/verification | A | registered
 - POST | /api/threads/{thread_id}/runs/{run_id}/verification/recheck | A | registered
 - GET | /api/threads/{thread_id}/runs/{run_id}/workspace-changes | A | registered
-- POST | /api/threads/{thread_id}/runs/edit-regenerate/prepare | A | pending | 1
+- POST | /api/threads/{thread_id}/runs/edit-regenerate/prepare | A | registered
 - GET | /api/threads/{thread_id}/runs/page | A | registered
-- POST | /api/threads/{thread_id}/runs/regenerate/prepare | A | pending | 1
+- POST | /api/threads/{thread_id}/runs/regenerate/prepare | A | registered
 - POST | /api/threads/{thread_id}/runs/stream | A | registered
 - POST | /api/threads/{thread_id}/runs/wait | A | registered
 - GET | /api/threads/{thread_id}/scheduled-tasks | A | registered
@@ -901,13 +901,13 @@
 - POST | /api/threads/search/content | A | registered
 - GET | /api/user-profile | A | registered
 - PUT | /api/user-profile | A | registered
-- GET | /api/v1/auth/callback/{provider} | A | pending | 1
+- GET | /api/v1/auth/callback/{provider} | A | registered
 - POST | /api/v1/auth/change-password | A | registered
 - POST | /api/v1/auth/initialize | A | registered
 - POST | /api/v1/auth/login/local | A | registered
 - POST | /api/v1/auth/logout | A | registered
 - GET | /api/v1/auth/me | A | registered
-- GET | /api/v1/auth/oauth/{provider} | A | pending | 1
+- GET | /api/v1/auth/oauth/{provider} | A | registered
 - GET | /api/v1/auth/pats | A | registered
 - POST | /api/v1/auth/pats | A | registered
 - DELETE | /api/v1/auth/pats/{pat_id} | A | registered
@@ -926,7 +926,7 @@
 - GET | /api/workflows/{workflow_id}/plans | A | registered
 - POST | /api/workflows/{workflow_id}/plans | A | registered
 - GET | /api/workflows/{workflow_id}/plans/{version}/diff | A | registered
-- POST | /api/workflows/{workflow_id}/runs | A | pending | 1
+- POST | /api/workflows/{workflow_id}/runs | A | registered
 - POST | /api/workflows/dynamic/execute | A | registered
 - POST | /api/workflows/dynamic/perceive | A | registered
 - POST | /api/workflows/hydrate | A | registered
@@ -947,7 +947,7 @@
 - POST | /api/workflows/runs/{run_id}/patch | A | registered
 - POST | /api/workflows/runs/{run_id}/project | A | registered
 - POST | /api/workflows/runs/{run_id}/recover | A | registered
-- POST | /api/workflows/runs/{run_id}/replan | A | pending | 1
+- POST | /api/workflows/runs/{run_id}/replan | A | registered
 - POST | /api/workflows/runs/{run_id}/replay | A | registered
 - GET | /api/workflows/runs/{run_id}/report | A | registered
 - POST | /api/workflows/runs/{run_id}/resume | A | registered
@@ -970,10 +970,10 @@
 - POST | /api/workflows/triggers/{trigger_id}/fire | A | registered
 - GET | /api/workflows/triggers/due | A | registered
 - POST | /api/workflows/turns | A | registered
-- GET | /health | B | pending
-- GET | /health/ready | B | pending
+- GET | /health | B | registered
+- GET | /health/ready | B | registered
 
 # Totals
-# tier A: 550 routes, 467 registered
-# tier B: 381 routes, 165 registered
-# tier retired: 31 routes, 0 registered
+# tier A: 550 routes, 550 registered
+# tier B: 381 routes, 380 registered
+# tier retired: 31 routes, 31 registered

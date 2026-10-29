@@ -1652,6 +1652,15 @@ fn is_public_auth_route(path: &str) -> bool {
             | "/api/v1/auth/providers"
             | "/api/v1/auth/roles"
             | "/api/v1/auth/logout"
+            // Cross-installation peer transport has its own pairing bearer.
+            // These routes must be reachable before a remote peer can possess
+            // a Phoenix account or browser session; each mutating route performs
+            // its own peer-token validation before accepting data.
+            | "/.well-known/agent-card.json"
+            | "/.well-known/agent.json"
+            | "/api/peer-network/card"
+            | "/api/peer-network/inbound/messages"
+            | "/api/peer-network/ws"
     )
 }
 
@@ -2232,7 +2241,7 @@ async fn list_plugins(State(state): State<AppState>) -> Json<Value> {
     }))
 }
 
-async fn list_agents(State(state): State<AppState>) -> Json<Value> {
+async fn list_agents(State(state): State<AppState>, principal: Principal) -> Response {
     let roles = [
         phoenix_core::SpecialistRole::General,
         phoenix_core::SpecialistRole::Researcher,
@@ -2242,6 +2251,10 @@ async fn list_agents(State(state): State<AppState>) -> Json<Value> {
         phoenix_core::SpecialistRole::Reviewer,
         phoenix_core::SpecialistRole::Tester,
     ];
+    let custom_agents = match routes::parity::agents_ext::custom_agent_catalog(&state, &principal).await {
+        Ok(agents) => agents,
+        Err(error) => return phoenix_error(error),
+    };
     Json(json!({
         "data": roles.into_iter().map(|role| json!({
             "id": role.as_str(),
@@ -2250,8 +2263,12 @@ async fn list_agents(State(state): State<AppState>) -> Json<Value> {
             "execution_enabled": state.config.orchestrator.enable_subagents,
             "tool_permissions": "inherited from the host tool policy; the role grants none",
         })).collect::<Vec<_>>(),
+        // Keep Phoenix's built-in role catalogue intact and add Alpha's custom-agent
+        // collection as an additive field for the shared frontend contract.
+        "agents": custom_agents,
         "max_concurrency": state.config.orchestrator.max_concurrency,
     }))
+    .into_response()
 }
 
 #[derive(Debug, Deserialize)]

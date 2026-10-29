@@ -274,7 +274,10 @@ pub const SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS hide_from_ui ON TABLE phoenix_peer_pairing TYPE bool;
     DEFINE FIELD IF NOT EXISTS paired_at ON TABLE phoenix_peer_pairing TYPE string;
     DEFINE FIELD IF NOT EXISTS revoked_at ON TABLE phoenix_peer_pairing TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS conversation_owner_id ON TABLE phoenix_peer_pairing TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS inbound_token_hash ON TABLE phoenix_peer_pairing TYPE option<string>;
     DEFINE INDEX IF NOT EXISTS phoenix_peer_pairing_owner_peer ON TABLE phoenix_peer_pairing COLUMNS owner_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_peer_pairing_owner_token ON TABLE phoenix_peer_pairing COLUMNS owner_id, inbound_token_hash;
     DEFINE TABLE IF NOT EXISTS phoenix_peer_receipt SCHEMAFULL CHANGEFEED 30d;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_peer_receipt TYPE string;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_peer_receipt TYPE string;
