@@ -17,6 +17,7 @@ pub mod acceptance;
 pub mod apex;
 pub mod arena;
 pub mod collaboration;
+pub mod consensus;
 pub mod control_plane;
 pub mod contrast;
 pub mod decisions;
@@ -36,6 +37,7 @@ pub mod rsi;
 pub mod rubric;
 pub mod supervision;
 pub mod swarm_benefit;
+pub mod topology;
 pub mod transfer;
 
 pub use collaboration::{CollaborationError, CollaborationMode};

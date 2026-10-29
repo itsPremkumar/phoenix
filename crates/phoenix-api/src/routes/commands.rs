@@ -68,11 +68,23 @@ fn command_path(state: &AppState) -> std::path::PathBuf {
 }
 
 /// The merged catalog.
+///
+/// Alpha's system commands sit between the built-ins and the operator's file:
+/// a user definition with the same name still wins, because the operator's
+/// definition is the one they meant.
 fn catalog(state: &AppState) -> (CommandCatalog, Option<String>) {
     let path = command_path(state);
     match CommandCatalog::load(&path) {
-        Ok(user) => (CommandCatalog::builtin().merge(user), None),
-        Err(error) => (CommandCatalog::builtin(), Some(error.to_string())),
+        Ok(user) => (
+            CommandCatalog::builtin()
+                .merge(super::command_handlers::alpha_system_catalog())
+                .merge(user),
+            None,
+        ),
+        Err(error) => (
+            CommandCatalog::builtin().merge(super::command_handlers::alpha_system_catalog()),
+            Some(error.to_string()),
+        ),
     }
 }
 
@@ -189,7 +201,10 @@ fn command_category(built_in: bool) -> &'static str {
 
 /// Whether Phoenix has a dispatch implementation for this catalog action.
 fn command_has_handler(command: &Command) -> bool {
-    command.action == CommandAction::Prompt
+    match command.action {
+        CommandAction::Prompt => true,
+        CommandAction::System => super::command_handlers::has_handler(command),
+    }
 }
 
 /// Whether the current API call can execute the command without additional approval.
@@ -261,18 +276,23 @@ async fn execute_command(
     let command_line = command_line.trim();
     let mut words = command_line.splitn(2, char::is_whitespace);
     let name = words.next().unwrap_or_default().to_lowercase();
-    let arguments = words.next().unwrap_or_default().trim();
+    let raw_arguments = words.next().unwrap_or_default().trim();
     if name.is_empty() {
         return crate::api_error(StatusCode::BAD_REQUEST, "command name is required");
     }
+    // Alpha spells family commands with two tokens (`/skill create`); the
+    // catalog's canonical names are the colon forms, so the pair is rejoined
+    // before lookup and the verb is consumed out of the arguments.
+    let lookup = crate::routes::command_handlers::canonical_name(&name, raw_arguments);
+    let arguments = crate::routes::command_handlers::remapped_arguments(&name, raw_arguments);
 
     let (catalog, catalog_error) = catalog(&state);
     let Some(command) = catalog.commands.iter().find(|candidate| {
-        candidate.name.eq_ignore_ascii_case(&name)
+        candidate.name.eq_ignore_ascii_case(&lookup)
             || candidate
                 .aliases
                 .iter()
-                .any(|alias| alias.eq_ignore_ascii_case(&name))
+                .any(|alias| alias.eq_ignore_ascii_case(&lookup))
     }) else {
         let message = catalog_error
             .map(|error| {
@@ -286,11 +306,23 @@ async fn execute_command(
     if command.review_gate {
         return Json(review_gate_result(command)).into_response();
     }
-    if command.action != phoenix_brain::CommandAction::Prompt {
-        return crate::api_error(
-            StatusCode::NOT_IMPLEMENTED,
-            "this system command has no registered Phoenix API handler",
-        );
+    if command.action == CommandAction::System {
+        if !super::command_handlers::has_handler(command) {
+            // An operator-defined system command has no native implementation;
+            // running it as a prompt would invent behavior it does not have.
+            return crate::api_error(
+                StatusCode::NOT_IMPLEMENTED,
+                "this system command has no registered Phoenix API handler",
+            );
+        }
+        return crate::routes::command_handlers::execute(
+            &state,
+            &principal,
+            command,
+            &arguments,
+            request.context.as_ref(),
+        )
+        .await;
     }
 
     let thread_id = request

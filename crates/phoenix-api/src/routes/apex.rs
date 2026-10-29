@@ -5,6 +5,15 @@
 //! in a request. The enterprise endpoints are evaluators: they take the DAG, the RFC,
 //! the blackboard, the treasury or the attestation as given and answer the question
 //! about it. They change nothing.
+//!
+//! The executive cycle is the durable port of Alpha's `apex/executive.py`: a
+//! model-free pass that reads the session's frozen contract and durable state,
+//! decides the next action with attributable reason codes, parks blocked
+//! sessions behind real approval records, and applies only the transitions it
+//! owns. It decides, it does not execute — except that a profile granting
+//! autonomy may perform the exact durable dispatch claim the operator route
+//! performs. `POST /api/apex/executive/sweep` runs one bounded pass over every
+//! active session; no internal background loop drives it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{LazyLock, Mutex};
@@ -72,6 +81,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/apex/{session_id}", get(get_session))
         .route("/api/apex/sessions/{session_id}/dispatch", post(dispatch_session))
         .route("/api/apex/sessions/{session_id}/cycle", post(cycle_session))
+        .route("/api/apex/executive/sweep", post(executive_sweep))
         .route("/api/apex/sessions/{session_id}/steer", post(steer_session))
         .route("/api/apex/sessions/{session_id}/replan", post(replan_session))
         .route("/api/apex/sessions/{session_id}/acceptance", post(submit_session_acceptance))
@@ -189,7 +199,8 @@ async fn status(
     });
     let mut result = json!({
         "schema": "phoenix.apex.status.v1",
-        "contract": {"available": false, "reason": "profile authority and budgets are recorded but not enforced by the Phoenix run adapter"},
+        "contract": {"available": true,
+            "reason": "each session freezes its profile and budgets into a contract snapshot at creation; the executive cycle enforces the digest, the autonomy profile, and the max_tool_calls/max_replans budgets per session. Fleet-wide run admission is still not gated by a global contract."},
         "fleet": fleet,
         "sessions": {
             "available": true,
@@ -239,9 +250,15 @@ async fn apex_policy(Query(query): Query<ApexPolicyQuery>) -> Response {
             "max_retries_per_failure_class": Value::Null, "max_runtime_minutes": Value::Null,
             "max_tool_calls": Value::Null, "max_total_tokens": Value::Null},
         "emergency_stop": PLANE.lock().unwrap().status().emergency_stopped,
-        "authority_granted": [], "protected_actions": {}, "policy_sites": {},
-        "policy_sites_live": [], "policy_sites_missing": ["phoenix_api::routes::apex::dispatch_session"],
-        "note": "This endpoint identifies the requested profile only. Profile authority, budget enforcement, and policy-site checks are not connected to Phoenix run admission.",
+        "authority_granted": [], "protected_actions": {},
+        "policy_sites": {
+            "executive_cycle": "wired: the session cycle enforces the frozen contract digest, profile autonomy, and max_tool_calls/max_replans budgets",
+            "dispatch_admission": "wired: autonomous profiles dispatch through the same durable claim as the operator route; assist and off profiles record the decision for an operator",
+            "acceptance_gate": "wired: only the acceptance gate can complete a session"
+        },
+        "policy_sites_live": ["executive_cycle", "dispatch_admission", "acceptance_gate"],
+        "policy_sites_missing": ["runtime_wide_policy_enforcement", "fleet_generation_admission"],
+        "note": "This endpoint identifies the requested profile only; budgets are per-session, frozen into each session's contract snapshot and enforced by the executive cycle and the acceptance gate. Profile authority is not yet connected to every Phoenix run-admission surface."
     })).into_response()
 }
 
@@ -2138,85 +2155,865 @@ async fn dispatch_session(
     }
 }
 
-/// Run one bounded, session-specific executive review. This records a decision
-/// projection and never marks a mission complete; only the acceptance gate may
-/// make that transition.
+// ---- the executive cycle -----------------------------------------------------
+//
+// A durable port of Alpha's `apex/executive.py`: the model-free pass that reads
+// the frozen contract and the session's durable state, chooses the next action,
+// records the decision, and applies only the transitions it owns. It decides,
+// it does not execute — the one exception being dispatch admission for profiles
+// that grant autonomy, where the executive performs exactly the durable claim
+// the operator's dispatch route performs, gated by that profile.
+
+/// One budget number from the session's frozen contract snapshot.
+fn apex_contract_budget(body: &Value, key: &str) -> Option<u64> {
+    body.get("contract_snapshot")
+        .and_then(|contract| contract.get("budget"))
+        .and_then(|budget| budget.get(key))
+        .and_then(Value::as_u64)
+}
+
+/// One usage counter from the session's durable usage block.
+fn apex_usage_u64(body: &Value, key: &str) -> u64 {
+    body.get("usage")
+        .and_then(|usage| usage.get(key))
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+}
+
+/// Does the session's stored acceptance report cover its declared criteria
+/// exactly once, and did every criterion hold? Outcomes: `passed`, `failed`,
+/// `pending` (no report yet — healthy waiting), or `refused` (a report that
+/// does not cover the declared criteria exactly once — Alpha parks that one).
+fn apex_acceptance_verdict(body: &Value) -> (&'static str, String) {
+    let declared: Vec<&str> = body
+        .get("acceptance_criteria")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if declared.is_empty() {
+        return ("none", String::new());
+    }
+    let Some(report) = body.get("acceptance").filter(|report| report.is_object()) else {
+        return ("pending", "no acceptance report has been recorded yet".to_string());
+    };
+    let reported: Vec<&str> = report
+        .get("criteria")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|criterion| criterion.get("criterion").and_then(Value::as_str))
+        .collect();
+    // Alpha's coverage rule: every declared criterion reported exactly once.
+    let mut declared_counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for criterion in &declared {
+        *declared_counts.entry(criterion).or_default() += 1;
+    }
+    let mut reported_counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for criterion in &reported {
+        *reported_counts.entry(criterion).or_default() += 1;
+    }
+    let missing: Vec<&str> = declared_counts
+        .iter()
+        .filter(|(criterion, count)| reported_counts.get(*criterion).unwrap_or(&0) < *count)
+        .map(|(criterion, _)| *criterion)
+        .collect();
+    let unexpected: Vec<&str> = reported_counts
+        .keys()
+        .copied()
+        .filter(|criterion| !declared_counts.contains_key(criterion))
+        .collect();
+    let duplicated: Vec<&str> = reported_counts
+        .iter()
+        .filter(|(_, count)| **count > 1)
+        .map(|(criterion, _)| *criterion)
+        .collect();
+    if !missing.is_empty() || !unexpected.is_empty() || !duplicated.is_empty() {
+        let mut refusal =
+            "acceptance report must cover every declared criterion exactly once".to_string();
+        if !missing.is_empty() {
+            refusal.push_str(&format!("; missing: {}", missing.join(", ")));
+        }
+        if !unexpected.is_empty() {
+            refusal.push_str(&format!("; undeclared: {}", unexpected.join(", ")));
+        }
+        if !duplicated.is_empty() {
+            refusal.push_str(&format!("; duplicated: {}", duplicated.join(", ")));
+        }
+        return ("refused", refusal);
+    }
+    let all_hold = report
+        .get("criteria")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .all(|criterion| criterion.get("holds").and_then(Value::as_bool) == Some(true));
+    if all_hold {
+        ("passed", "every declared acceptance criterion held".to_string())
+    } else {
+        (
+            "failed",
+            "one or more acceptance criteria did not hold".to_string(),
+        )
+    }
+}
+
+/// One executive cycle for one session: load, policy, decide, apply, checkpoint.
+///
+/// The response keeps Alpha's `ExecutiveResult` shape — decision with
+/// action/reason/confidence/detail/blocked, the evaluated steps, state before
+/// and after, and whether anything changed.
+async fn apex_executive_cycle(
+    state: &AppState,
+    ledger: &std::sync::Arc<dyn CapabilityLedger>,
+    owner: &str,
+    session_id: &str,
+) -> Result<Value, Response> {
+    let mut steps: Vec<Value> = Vec::new();
+    let started = std::time::Instant::now();
+    let mut step = |name: &str, outcome: &str, detail: String| {
+        steps.push(json!({
+            "name": name,
+            "outcome": outcome,
+            "detail": detail,
+        }));
+    };
+
+    // Step: load_session — the reconciliation inside is also the recovery half
+    // of the loop: stale dispatches fence, and linked-run state lands on the
+    // session before the executive reads it.
+    let record = match ledger.get(APEX_SESSIONS, session_id).await {
+        Ok(Some(record)) => record,
+        Ok(None) => {
+            step("load_session", "absent", format!("session `{session_id}` was not found for this owner"));
+            return Ok(json!({
+                "session_id": session_id,
+                "decision": {"action": "none", "reason": "no_session", "confidence": 1.0, "blocked": true,
+                    "detail": {"note": "no session row was resolved; the cycle will not decide without one"}},
+                "steps": steps,
+                "state_before": "", "state_after": "", "changed": false,
+            }));
+        }
+        Err(error) => return Err(crate::routes::parity::map_error(error)),
+    };
+    let record = match reconcile_apex_run(state, ledger, record).await {
+        Ok(record) => record,
+        Err(response) => return Err(response),
+    };
+    step(
+        "load_session",
+        "loaded",
+        record
+            .body
+            .get("objective")
+            .and_then(Value::as_str)
+            .map(|objective| objective.chars().take(80).collect())
+            .unwrap_or_default(),
+    );
+
+    let body = record.body.clone();
+    let state_before = record.state.clone();
+
+    // Step: check_policy — the frozen contract is the session's authority
+    // boundary. Phoenix freezes the contract at session creation, so drift
+    // here is an integrity gate: the stored snapshot must still hash to the
+    // digest the session was created with, or the cycle refuses to decide.
+    let stored_digest = body
+        .get("contract_digest")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let recomputed_digest = {
+        use sha2::Digest;
+        let bytes = body
+            .get("contract_snapshot")
+            .map(|snapshot| serde_json::to_vec(snapshot).unwrap_or_default())
+            .unwrap_or_default();
+        hex::encode(sha2::Sha256::digest(bytes))
+    };
+    let snapshot_is_object = body.get("contract_snapshot").is_some_and(Value::is_object);
+    let policy_drift =
+        !stored_digest.is_empty() && (!snapshot_is_object || stored_digest != recomputed_digest);
+    if policy_drift {
+        step(
+            "check_policy",
+            "drift",
+            format!("stored session contract {stored_digest} no longer matches its recorded snapshot"),
+        );
+        return Ok(json!({
+            "session_id": session_id,
+            "decision": {"action": "none", "reason": "policy_drift", "confidence": 1.0, "blocked": true,
+                "detail": {"refusal": "the session's frozen contract no longer hashes to its recorded digest; policy drift must be visible, not silently adopted"}},
+            "steps": steps,
+            "state_before": state_before, "state_after": state_before, "changed": false,
+        }));
+    }
+    let profile = body
+        .get("profile")
+        .and_then(Value::as_str)
+        .unwrap_or("off")
+        .to_string();
+    step("check_policy", "ok", format!("profile {profile}; digest {}", if stored_digest.is_empty() { "(unsigned)" } else { &stored_digest }));
+
+    // Step: select_decision — the deterministic derivation, in Alpha's order.
+    let make_decision = |action: &str,
+                         reason: &str,
+                         confidence: f64,
+                         blocked: bool,
+                         detail: Value|
+     -> Value {
+        json!({
+            "action": action,
+            "reason": reason,
+            "confidence": confidence,
+            "detail": detail,
+            "blocked": blocked,
+        })
+    };
+    let dispatch_state = body
+        .get("dispatch_state")
+        .and_then(Value::as_str)
+        .unwrap_or("idle")
+        .to_string();
+    let is_terminal =
+        matches!(record.state.as_str(), "completed" | "failed" | "cancelled");
+    let decision = if profile == "off" {
+        make_decision("none", "profile_off", 1.0, false, json!({}))
+    } else if is_terminal {
+        make_decision(
+            "none",
+            if record.state == "completed" { "acceptance_passed" } else { "blocked" },
+            1.0,
+            false,
+            json!({"state": record.state}),
+        )
+    } else if record.state == "paused" {
+        // Pause is the operator's act; a cycle that decided through a pause
+        // would make the pause advisory. Alpha leaves paused rows untouched.
+        make_decision(
+            "none",
+            "session_paused",
+            1.0,
+            true,
+            json!({"note": "paused by operator; POST /api/apex/resume clears it"}),
+        )
+    } else if record.state == "blocked" {
+        make_decision(
+            "none",
+            "awaiting_operator_approval",
+            1.0,
+            true,
+            json!({"note": "parked; POST /api/apex/approvals/{id}/approve, /replan or /stop moves it"}),
+        )
+    } else if PLANE.lock().unwrap().status().emergency_stopped {
+        make_decision(
+            "none",
+            "fleet_stopped",
+            1.0,
+            true,
+            json!({"source": "estop_sentinel"}),
+        )
+    } else {
+        let max_tool_calls = apex_contract_budget(&body, "max_tool_calls");
+        let tool_calls = apex_usage_u64(&body, "tool_calls");
+        if max_tool_calls.is_some_and(|limit| tool_calls >= limit) {
+            make_decision(
+                "none",
+                "budget_exhausted",
+                1.0,
+                true,
+                json!({"tool_calls": tool_calls, "max_tool_calls": max_tool_calls}),
+            )
+        } else {
+            Value::Null
+        }
+    };
+    // The budget gate returns Value::Null when it did not decide; the
+    // acceptance and lifecycle branches follow. Keeping them as one chain makes
+    // Alpha's precedence explicit: budget outranks acceptance, which outranks
+    // mission presence, which outranks dispatch.
+    let decision = if !decision.is_null() {
+        decision
+    } else if !body
+        .get("acceptance_criteria")
+        .and_then(Value::as_array)
+        .is_none_or(std::vec::Vec::is_empty)
+    {
+        let (verdict, refusal) = apex_acceptance_verdict(&body);
+        match verdict {
+            // A stored report that does not cover the declared criteria exactly
+            // once is a refusal Alpha parks. Phoenix gives it its own reason
+            // word (`acceptance_refusal`) so the apply step can park it while
+            // healthy evidence-waiting stays unparked: the acceptance route
+            // requires an active session, and parking a healthy wait would
+            // dead-end the very gate it waits on.
+            "refused" => make_decision(
+                "await_verification",
+                "acceptance_refusal",
+                1.0,
+                true,
+                json!({"refusal": refusal}),
+            ),
+            "pending" => make_decision(
+                "await_verification",
+                "acceptance_pending",
+                1.0,
+                false,
+                json!({"refusal": refusal}),
+            ),
+            "failed" => {
+                let max_replans = apex_contract_budget(&body, "max_replans");
+                let replans_used = apex_usage_u64(&body, "replans");
+                if max_replans.is_some_and(|limit| replans_used >= limit) {
+                    make_decision(
+                        "replan",
+                        "replan_limit_exhausted",
+                        1.0,
+                        true,
+                        json!({"replans_used": replans_used, "max_replans": max_replans, "failure": refusal}),
+                    )
+                } else {
+                    make_decision(
+                        "recover",
+                        "acceptance_failed",
+                        1.0,
+                        false,
+                        json!({"refusal": refusal}),
+                    )
+                }
+            }
+            _ => make_decision("report", "acceptance_passed", 1.0, false, json!({})),
+        }
+    } else if body
+        .get("mission_id")
+        .and_then(Value::as_str)
+        .is_none_or(str::is_empty)
+    {
+        make_decision("create_mission", "no_mission", 1.0, false, json!({}))
+    } else {
+        match dispatch_state.as_str() {
+            // A linked run owns execution until its durable state changes.
+            "starting" | "running" => make_decision(
+                "none",
+                "work_in_progress",
+                0.8,
+                false,
+                json!({"run_id": body.get("run_id")}),
+            ),
+            "awaiting_verification" => make_decision(
+                "await_verification",
+                "acceptance_pending",
+                1.0,
+                false,
+                json!({"run_id": body.get("run_id"), "note": "the linked run completed; acceptance evidence is required before anything else runs"}),
+            ),
+            "failed" => {
+                let max_replans = apex_contract_budget(&body, "max_replans");
+                let replans_used = apex_usage_u64(&body, "replans");
+                if max_replans.is_some_and(|limit| replans_used >= limit) {
+                    make_decision(
+                        "replan",
+                        "replan_limit_exhausted",
+                        1.0,
+                        true,
+                        json!({"replans_used": replans_used, "max_replans": max_replans,
+                            "failure": body.get("blocked_reason").cloned().unwrap_or(Value::Null)}),
+                    )
+                } else {
+                    make_decision(
+                        "recover",
+                        "run_failed",
+                        0.9,
+                        false,
+                        json!({"refusal": body.get("blocked_reason").cloned().unwrap_or(Value::Null)}),
+                    )
+                }
+            }
+            "idle" if record.state == "active" => make_decision(
+                "dispatch",
+                "work_in_progress",
+                0.8,
+                false,
+                json!({"mission_id": body.get("mission_id")}),
+            ),
+            _ => make_decision("plan", "awaiting_plan", 0.6, false, json!({"state": record.state})),
+        }
+    };
+    step(
+        "select_decision",
+        "selected",
+        format!(
+            "{} ({})",
+            decision.get("action").and_then(Value::as_str).unwrap_or_default(),
+            decision.get("reason").and_then(Value::as_str).unwrap_or_default()
+        ),
+    );
+
+    let action = decision
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("none")
+        .to_string();
+    let reason = decision
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let blocked = decision
+        .get("blocked")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let now = chrono::Utc::now().timestamp();
+
+    // Step: apply_decision. Blocked decisions park the session and ask an
+    // operator; autonomy cannot un-park itself. Paused sessions, and sessions
+    // that are already parked for the same reason, are left untouched so a
+    // repeated tick neither churns the row nor mints duplicate approvals.
+    let mut changed = false;
+    let mut state_after = state_before.clone();
+    let mut applied = "noop";
+    if (record.state == "paused" && reason == "session_paused")
+        || (record.state == "blocked" && reason == "awaiting_operator_approval")
+    {
+        applied = "noop";
+    } else if blocked {
+        // Every blocked decision parks: healthy evidence-waiting selects
+        // `blocked: false` by construction, so a block here is always an
+        // operator ask.
+        let mut parked = body.clone();
+        parked["state"] = json!("blocked");
+        parked["blocked_reason"] = json!(reason);
+        parked["updated_at"] = json!(now);
+        match ledger
+            .put_and_append_event(
+                APEX_SESSIONS,
+                session_id,
+                "blocked",
+                parked,
+                Some(record.version),
+                "cycle.blocked",
+                decision.clone(),
+            )
+            .await
+        {
+            Ok((updated, _)) => {
+                // Alpha requests an operator approval for every parked cycle
+                // except the replan limit and policy drift, which are the two
+                // refusals that already name their operator exit.
+                if !matches!(reason, "replan_limit_exhausted" | "policy_drift") {
+                    let approval_id = crate::routes::parity::new_id("apexap");
+                    let approval_body = json!({
+                        "approval_id": approval_id,
+                        "session_id": session_id,
+                        "status": "pending",
+                        "note": reason,
+                        "requester": "apex.executive",
+                        "operator": "",
+                        "action": {"kind": "executive_park", "detail": decision.get("detail").cloned().unwrap_or(Value::Null)},
+                        "requested_at": now,
+                        "decided_at": Value::Null,
+                    });
+                    let _ = ledger
+                        .put(APEX_APPROVALS, &approval_id, "pending", approval_body, Some(0))
+                        .await;
+                    let _ = ledger
+                        .append_event(APEX_APPROVALS, &approval_id, "apex_approval_opened", json!({
+                            "session_id": session_id, "requested_by": "apex.executive",
+                        }))
+                        .await;
+                }
+                state_after = updated.state.clone();
+                changed = updated.state != state_before;
+                applied = "blocked";
+            }
+            Err(error) => return Err(crate::routes::parity::map_error(error)),
+        }
+    } else if action == "report" && reason == "acceptance_passed" {
+        let mut completed = body.clone();
+        completed["state"] = json!("completed");
+        completed["dispatch_state"] = json!("completed");
+        completed["blocked_reason"] = json!("");
+        completed["updated_at"] = json!(now);
+        match ledger
+            .put_and_append_event(
+                APEX_SESSIONS,
+                session_id,
+                "completed",
+                completed,
+                Some(record.version),
+                "cycle.completed",
+                decision.clone(),
+            )
+            .await
+        {
+            Ok((updated, _)) => {
+                state_after = updated.state.clone();
+                changed = true;
+                applied = "completed";
+            }
+            Err(error) => return Err(crate::routes::parity::map_error(error)),
+        }
+    } else if action == "recover" {
+        // Two recoveries, both bounded by the same durable replan budget: an
+        // acceptance failure re-opens the session for another bounded dispatch,
+        // and a failed run clears the dead linkage so the next tick can
+        // dispatch a fresh run. `usage.replans` is the counter the limit reads;
+        // with no configured limit the recovery is unbounded, which is what an
+        // unsigned contract means.
+        let max_replans = apex_contract_budget(&body, "max_replans");
+        let replans_used = apex_usage_u64(&body, "replans");
+        if max_replans.is_some_and(|limit| replans_used >= limit) {
+            // The limit moved between selection and application; park instead
+            // of silently exceeding it.
+            let mut parked = body.clone();
+            parked["state"] = json!("blocked");
+            parked["blocked_reason"] = json!("replan_limit_exhausted");
+            parked["updated_at"] = json!(now);
+            match ledger
+                .put_and_append_event(
+                    APEX_SESSIONS,
+                    session_id,
+                    "blocked",
+                    parked,
+                    Some(record.version),
+                    "cycle.blocked",
+                    decision.clone(),
+                )
+                .await
+            {
+                Ok((updated, _)) => {
+                    state_after = updated.state.clone();
+                    changed = true;
+                    applied = "blocked";
+                }
+                Err(error) => return Err(crate::routes::parity::map_error(error)),
+            }
+        } else {
+            let mut recovered = body.clone();
+            recovered["state"] = json!("active");
+            recovered["dispatch_state"] = json!("idle");
+            recovered["run_id"] = json!("");
+            recovered["run_status"] = Value::Null;
+            recovered["blocked_reason"] = json!("");
+            let mut usage = recovered
+                .get("usage")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            usage.insert(
+                "replans".to_string(),
+                json!(apex_usage_u64(&body, "replans").saturating_add(1)),
+            );
+            recovered["usage"] = Value::Object(usage);
+            recovered["updated_at"] = json!(now);
+            match ledger
+                .put_and_append_event(
+                    APEX_SESSIONS,
+                    session_id,
+                    "active",
+                    recovered,
+                    Some(record.version),
+                    "cycle.recovery_queued",
+                    decision.clone(),
+                )
+                .await
+            {
+                Ok((updated, _)) => {
+                    state_after = updated.state.clone();
+                    changed = updated.state != state_before;
+                    applied = "recovery_queued";
+                }
+                Err(error) => return Err(crate::routes::parity::map_error(error)),
+            }
+        }
+    } else if action == "dispatch" && matches!(profile.as_str(), "autonomous" | "apex_max") {
+        // The one execution the executive performs: dispatch admission for a
+        // profile that grants autonomy. It is the same durable claim the
+        // operator's dispatch route performs — optimistic claim, run start,
+        // then running or failed — never a duplicate path with looser rules.
+        if !matches!(record.state.as_str(), "idle" | "active") {
+            step("apply_decision", "refused", format!("session state `{}` cannot be dispatched", record.state));
+        } else if let Some(objective) = body
+            .get("objective")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            let Some(repository) = state.conversation_repository.as_ref() else {
+                return Err(crate::api_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "the configured conversation repository is unavailable; the executive dispatch was not started",
+                ));
+            };
+            let conversations = repository.scoped_to(owner);
+            let thread_id = match body
+                .get("thread_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .parse::<ThreadId>()
+            {
+                Ok(id) => id,
+                Err(_) => {
+                    return Err(crate::api_error(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "session thread_id is not a Phoenix thread identifier; create a new session with a valid thread_id",
+                    ))
+                }
+            };
+            match conversations.get_thread(thread_id).await {
+                Ok(Some(_)) => {}
+                Ok(None) => match conversations.create_thread(thread_id, Some("APEX mission"), None).await {
+                    Ok(()) => {}
+                    Err(error) => {
+                        return Err(crate::api_error(
+                            StatusCode::CONFLICT,
+                            format!("could not create the session thread: {}", error.public_message()),
+                        ))
+                    }
+                },
+                Err(error) => {
+                    return Err(crate::api_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        error.public_message(),
+                    ))
+                }
+            }
+            let run_id = RunId::new();
+            // The executive's dispatch input matches the operator route's
+            // exactly: the objective plus the session's steered mission
+            // constraints, so an autonomous dispatch never carries less
+            // instruction than an operator-approved one.
+            let constraints: Vec<&str> = body
+                .get("mission_constraints")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item.get("instruction").and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|instruction| !instruction.is_empty())
+                .collect();
+            let run_input = if constraints.is_empty() {
+                objective.to_owned()
+            } else {
+                format!(
+                    "{objective}\n\nAdditional mission constraints recorded by the session owner/operator:\n{}",
+                    constraints.iter().map(|value| format!("- {value}")).collect::<Vec<_>>().join("\n")
+                )
+            };
+            if run_input.len() > 64 * 1024 {
+                return Err(crate::api_error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "objective and mission constraints exceed Phoenix's 64 KiB run input limit",
+                ));
+            }
+            let mut claimed = body.clone();
+            claimed["state"] = json!("active");
+            claimed["dispatch_state"] = json!("starting");
+            claimed["run_id"] = json!(run_id.to_string());
+            claimed["run_status"] = Value::Null;
+            claimed["blocked_reason"] = json!("");
+            claimed["updated_at"] = json!(now);
+            let claimed = match ledger
+                .put(APEX_SESSIONS, session_id, "active", claimed, Some(record.version))
+                .await
+            {
+                Ok(claimed) => claimed,
+                Err(error) => return Err(crate::routes::parity::map_error(error)),
+            };
+            let agent = state.agent.clone().with_memory_owner(owner);
+            match agent.start_api_run(run_id, thread_id, run_input, None).await {
+                Ok(_) => {
+                    let mut running = claimed.body.clone();
+                    running["dispatch_state"] = json!("running");
+                    running["run_status"] = json!("running");
+                    running["updated_at"] = json!(now);
+                    match ledger
+                        .put(APEX_SESSIONS, session_id, "active", running, Some(claimed.version))
+                        .await
+                    {
+                        Ok(updated) => {
+                            let _ = ledger
+                                .append_event(APEX_SESSIONS, session_id, "run_dispatched", json!({
+                                    "run_id": run_id, "thread_id": thread_id, "requested_by": "apex.executive",
+                                }))
+                                .await;
+                            state_after = updated.state.clone();
+                            changed = true;
+                            applied = "dispatched";
+                        }
+                        Err(error) => return Err(crate::routes::parity::map_error(error)),
+                    }
+                }
+                Err(error) => {
+                    let mut failed = claimed.body.clone();
+                    failed["dispatch_state"] = json!("failed");
+                    failed["run_status"] = json!("failed");
+                    failed["blocked_reason"] = json!(error.public_message());
+                    failed["updated_at"] = json!(now);
+                    let _ = ledger
+                        .put(APEX_SESSIONS, session_id, "active", failed, Some(claimed.version))
+                        .await;
+                    let _ = ledger
+                        .append_event(APEX_SESSIONS, session_id, "dispatch_failed", json!({
+                            "run_id": run_id, "reason": error.public_message(),
+                        }))
+                        .await;
+                    applied = "dispatch_failed";
+                }
+            }
+        } else {
+            step("apply_decision", "refused", "session has no dispatchable objective".to_string());
+        }
+    } else if action == "await_verification" {
+        // Alpha emits the dedicated awaiting event: the session is healthy and
+        // waiting for acceptance evidence, which is a different fact from a
+        // recorded dispatch decision.
+        let _ = ledger
+            .append_event(APEX_SESSIONS, session_id, "cycle.awaiting_verification", decision.clone())
+            .await;
+        applied = "awaiting";
+    } else if !action.is_empty() && action != "none" {
+        // Every other decision is recorded, not executed: create_mission,
+        // plan, delegate, and dispatch for profiles that do not grant
+        // autonomy all name their host-adapter exit.
+        let _ = ledger
+            .append_event(APEX_SESSIONS, session_id, "cycle.decision_recorded", decision.clone())
+            .await;
+        applied = "recorded";
+    }
+    step(
+        "apply_decision",
+        applied,
+        format!("{action} ({reason})"),
+    );
+
+    // Step: checkpoint. Only cycles that decided something bump the count; a
+    // cycle that decided to do nothing writes nothing, so a parked session's
+    // repeated ticks stay byte-identical (Alpha's measured-cycle rule).
+    if action != "none" && applied != "refused" {
+        let current = match ledger.get(APEX_SESSIONS, session_id).await {
+            Ok(Some(current)) => current,
+            _ => {
+                step("checkpoint", "absent", "session row is gone".to_string());
+                let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
+                return Ok(json!({
+                    "session_id": session_id,
+                    "decision": decision,
+                    "steps": steps,
+                    "state_before": state_before,
+                    "state_after": state_after,
+                    "changed": changed,
+                    "duration_ms": (duration_ms * 100.0).round() / 100.0,
+                }));
+            }
+        };
+        let old_count = current
+            .body
+            .get("cycle_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let mut counted = current.body.clone();
+        counted["cycle_count"] = json!(old_count.saturating_add(1));
+        counted["last_cycle_at"] = json!(now);
+        counted["updated_at"] = json!(now);
+        match ledger
+            .put(APEX_SESSIONS, session_id, &current.state, counted, Some(current.version))
+            .await
+        {
+            Ok(_) => step("checkpoint", "recorded", format!("cycle {}", old_count.saturating_add(1))),
+            Err(error) => return Err(crate::routes::parity::map_error(error)),
+        }
+    } else {
+        step("checkpoint", "skipped", "no decision to record".to_string());
+    }
+
+    let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
+    Ok(json!({
+        "session_id": session_id,
+        "decision": decision,
+        "steps": steps,
+        "state_before": state_before,
+        "state_after": state_after,
+        "changed": changed,
+        "duration_ms": (duration_ms * 100.0).round() / 100.0,
+    }))
+}
+
+/// `POST /api/apex/sessions/{session_id}/cycle` — run one bounded executive
+/// cycle for a session. This decides and applies state transitions; it never
+/// invents a completion, and the acceptance gate remains the only path to
+/// `completed`.
 async fn cycle_session(
     State(state): State<AppState>,
     principal: Principal,
     Path(session_id): Path<String>,
-    Json(body): Json<Value>,
+    Json(_body): Json<Value>,
 ) -> Response {
     if let Err(response) = require_apex_admin(&state, &principal) {
         return response;
-    }
-    if body.get("all_sessions").and_then(Value::as_bool) == Some(true) {
-        return crate::api_error(StatusCode::BAD_REQUEST, "name one session; this route only cycles the requested session");
     }
     let ledger = match crate::routes::parity::ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let record = match ledger.get(APEX_SESSIONS, &session_id).await {
-        Ok(Some(record)) => record,
-        Ok(None) => return crate::routes::parity::not_found(format!("APEX session `{session_id}`")),
-        Err(error) => return crate::routes::parity::map_error(error),
-    };
-    let record = match reconcile_apex_run(&state, &ledger, record).await {
-        Ok(record) => record,
+    let owner = crate::memory_owner_for_principal(&principal);
+    match apex_executive_cycle(&state, &ledger, &owner, &session_id).await {
+        Ok(result) => Json(result).into_response(),
+        Err(response) => response,
+    }
+}
+
+/// `POST /api/apex/executive/sweep` — one bounded executive pass over every
+/// non-terminal, non-paused session. There is no internal background loop:
+/// scheduling this endpoint is how an installation makes the executive
+/// continuous, and the response says so.
+async fn executive_sweep(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> Response {
+    if let Err(response) = require_apex_admin(&state, &principal) {
+        return response;
+    }
+    let ledger = match crate::routes::parity::ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let dispatch = record.body.get("dispatch_state").and_then(Value::as_str).unwrap_or("idle");
-    let action = match (record.state.as_str(), dispatch) {
-        ("completed" | "failed" | "cancelled", _) => "terminal",
-        ("paused", _) => "wait",
-        ("blocked", _) => "approval_required",
-        (_, "starting" | "running") => "wait_for_run",
-        (_, "awaiting_verification") => "review_required",
-        (_, "failed") => "operator_replan_required",
-        ("idle", _) => "dispatch_required",
-        _ => "continue",
+    let owner = crate::memory_owner_for_principal(&principal);
+    let records = match ledger.list(APEX_SESSIONS, None, 200).await {
+        Ok(records) => records,
+        Err(error) => return crate::routes::parity::map_error(error),
     };
-    let reason = match action {
-        "terminal" => "terminal session state is immutable through an executive cycle",
-        "wait" => "operator paused this session",
-        "approval_required" => "a Phoenix tool call is parked behind an operator approval",
-        "wait_for_run" => "the linked Phoenix run owns execution until its durable state changes",
-        "review_required" => "the linked run completed and requires acceptance evidence",
-        "operator_replan_required" => "a failed run requires explicit operator review before another dispatch",
-        "dispatch_required" => "the mission is ready for an explicit dispatch request",
-        _ => "the session remains active and no terminal outcome was inferred",
-    };
-    if action == "terminal" {
-        return Json(json!({
-            "session_id": session_id,
-            "decision": {"action": action, "reason": reason, "confidence": 1.0, "blocked": true},
-            "steps": [{"name": "durable_run_and_session_review", "outcome": action, "detail": reason}],
-            "state_before": record.state, "state_after": record.state,
-            "changed": false,
-        })).into_response();
-    }
-    let now = chrono::Utc::now().timestamp();
-    let old_count = record.body.get("cycle_count").and_then(Value::as_u64).unwrap_or(0);
-    let mut updated_body = record.body.clone();
-    updated_body["cycle_count"] = json!(old_count.saturating_add(1));
-    updated_body["last_cycle_at"] = json!(now);
-    updated_body["updated_at"] = json!(now);
-    match ledger.put(APEX_SESSIONS, &session_id, &record.state, updated_body, Some(record.version)).await {
-        Ok(updated) => {
-            let journal_warning = ledger.append_event(APEX_SESSIONS, &session_id, "executive_cycle_reviewed", json!({
-                "decision": action, "dispatch_state": dispatch,
-            })).await.err().map(|error| error.to_string());
-            Json(json!({
-                "session_id": session_id,
-                "decision": {"action": action, "reason": reason, "confidence": 1.0, "blocked": matches!(action, "terminal" | "wait" | "approval_required" | "wait_for_run" | "review_required" | "operator_replan_required")},
-                "steps": [{"name": "durable_run_and_session_review", "outcome": action, "detail": reason}],
-                "state_before": record.state, "state_after": updated.state,
-                "changed": false, "session": apex_session_json(&updated), "journal_warning": journal_warning,
-            })).into_response()
+    let mut results = Vec::new();
+    let mut swept = 0usize;
+    for record in &records {
+        if matches!(
+            record.state.as_str(),
+            "completed" | "failed" | "cancelled" | "paused"
+        ) {
+            continue;
         }
-        Err(error) => crate::routes::parity::map_error(error),
+        if swept >= 50 {
+            break;
+        }
+        swept += 1;
+        let outcome = apex_executive_cycle(&state, &ledger, &owner, &record.record_id).await;
+        results.push(match outcome {
+            Ok(result) => result,
+            Err(response) => json!({
+                "session_id": record.record_id,
+                "status": "error",
+                "detail": format!("executive cycle failed with HTTP {}", response.status().as_u16()),
+            }),
+        });
     }
+    Json(json!({
+        "swept": swept,
+        "sessions_seen": records.len(),
+        "results": results,
+        "note": "no internal background loop runs the executive; schedule this endpoint through a durable scheduled job to make it continuous",
+    }))
+    .into_response()
 }
 
 #[derive(Debug, Deserialize)]

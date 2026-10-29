@@ -45,8 +45,8 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Work discovery matching | PARTIAL | `POST /api/bots/work-discovery/match` now ranks active and sleeping profiles using Alpha's department, keyword, required-skill, and reputation weighting and emits match reasons plus Alpha response fields. Phoenix's prior `capability` input and `data` response alias remain supported. Profiles lack a typed reputation/responsibility schema, so those values are read only when present in metadata; the path is source-only and unverified. |
 | Per-bot model configuration | IMPLEMENTED | `bots.model_config`; the assigned bot selects the execution-time model. |
 | Multi-agent group chat & swarms | PARTIAL | Swarms, groups and the board exist; a single chat room where bots challenge assumptions and produce one deliverable is not ported. |
-| Swarm v2 DAG runtime | PARTIAL | Persisted task DAG, leases, checkpoints and restart recovery exist. Alpha-shaped creation now persists explicit `items` as a Phoenix task graph and map-reduce adds a dependent synthesis task; empty-item requests remain a single goal task. Ordered JSONL audit events, idempotent creation, retry backoff and atomic goal/plan/swarm creation are not fully ported. |
-| Automatic topology selection | PARTIAL | `POST /api/swarms/evaluate` ports Alpha's deterministic pre-plan estimate for batch items, coding, research and numeric batch goals. Alpha-shaped creation supports the Phoenix worker's `auto`, `parallel` and `map_reduce` paths, but does not yet run Alpha's post-decomposition graph router or planner-based task decomposition; unsupported topologies fail explicitly. Its cost projection is a labelled static heuristic and does not estimate tokens or tool calls. |
+| Swarm v2 DAG runtime | PARTIAL | Persisted task DAG, leases, checkpoints and restart recovery exist. Alpha-shaped creation now persists explicit `items` as a Phoenix task graph; `map_reduce` adds a dependent synthesis task and `scatter_gather` a gather node, while `hierarchical` builds Alpha's leader-sequenced pipeline structurally (leader task, items, integration) for the existing task worker. Alpha's supervisor tick is ported: `POST /api/swarms/{id}/step` runs lease recovery, the `max_consecutive_failures` budget gate with live-task cancellation, the advisory straggler report (2.5× the larger of the measured mean and the declared 15 s default, with speculative-backup racing disclosed as unavailable), deterministic auto-replan through durable `Repair: …` task rows with dependent redirects and a checkpoint-stream audit, blocked-dependency detection, terminal aggregation into completed/failed/partial_success, and the ready queue. `POST /api/swarms/supervise` sweeps all running swarms once; there is no internal background loop, so continuity requires scheduling that endpoint. `/expand` and `/replan` perform Alpha's validated mid-flight expansion with whole-candidate in-memory validation, a task-count revision fence, max_tasks enforcement, cycle rejection, aggregator coupling, and incremental installs. `auto_replan` and its `max_replans`/`max_consecutive_failures` limits persist in the goal's plan document. Ordered JSONL audit events, idempotent creation, retry backoff, atomic goal/plan/swarm creation and Alpha's speculative-backup racing remain unported. |
+| Automatic topology selection | PARTIAL | `POST /api/swarms/evaluate` ports Alpha's deterministic pre-plan estimate for batch items, coding, research and numeric batch goals. Alpha's structural topology router is ported deterministically into `phoenix-orchestrator::topology` (Kahn width/depth, coupling, weak components, chain ratio, the same ordered rules, and refusals for sub-minimal and cyclic graphs); `auto` creation with supplied items runs it over the candidate graph and discloses the route in the plan and response, and `scatter_gather`/`hierarchical` are accepted with explicit graph shapes. Planner-based task decomposition, the semantic overrides (debate, ensemble, worktree), `read_fanout` and `critical_path_split` remain unported and fail explicitly. Its cost projection is a labelled static heuristic and does not estimate tokens or tool calls. |
 | Deliberation & failure telemetry | PARTIAL | Telemetry is recorded per attempt; the early-stopping deliberation test is not. |
 | Bounded execution | IMPLEMENTED | Token, cost, step, tool-call and wall-clock budgets, plus pause/resume/cancel. |
 | Pre-run swarm projection | IMPLEMENTED | `GET /api/goals/{id}/projection` measures the plan before it runs: the depth, the width, the critical path, the steps and the speedup, with no model call. |
@@ -59,7 +59,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Opt-in model decomposition | PARTIAL | `POST /api/goals/{id}/plan/generate` asks the model for a plan; the decomposition mode switch is not. |
 | Specialist report citation audit | IMPLEMENTED | POST /api/quality/citations cross-checks the receipts a report cites against the calls that were recorded and names the receipts that were never recorded. |
 | Deterministic claim grounding | IMPLEMENTED | `POST /api/quality/grounding` re-checks the claims of a worker's result against the workspace: a claim that names a file is checked, a claim that names only a number is reported as uncheckable, and nothing is called grounded that was not checked. |
-| Swarm operations surface | PARTIAL | Claims, leases, events, messages, progress and kill switch are exposed; revisions and replans are not. |
+| Swarm operations surface | PARTIAL | Claims, leases, events, messages, progress and kill switch are exposed; the supervisor tick (`step`), the bounded sweep (`supervise`) and validated mid-flight expansions (`expand`/`replan`) are now real against the durable goal/task graph. Plan revisions remain a planning-state review flow; mid-flight plan-document rewrites are not available (Phoenix's atomic plan application refuses once tasks exist), so expansions persist through task rows and the checkpoint stream. |
 | Multi-agent run controls | PARTIAL | Delegation depth and concurrency are configurable; the per-run chat opt-in is not. |
 | Live subagent progress cards | PARTIAL | Child runs and their progress are persisted and readable; the live card rendering is not. |
 | Live collaborative Kanban | IMPLEMENTED | The board (`crates/phoenix-storage/src/board.rs`, `phoenix board`) is the shared card surface. |
@@ -270,6 +270,23 @@ commands are not advertised as executable. Review-gated calls return an Alpha-sh
 no trusted approve-and-resume path yet. Disabled command catalogs reject execution;
 unsupported system commands are rejected, and auto-trigger responses normalize those
 rejections to a machine-readable no-handler verdict.
+
+Alpha's concrete backend handlers (`backend_handlers.py` and
+`module_a_handlers.py`) now have native Phoenix counterparts in
+`routes/command_handlers.rs`: the skill create/list/test family through
+`phoenix_skills`, the retired `/loop` mutators refusing by name with the real
+loop surfaces named, `/loop:status`/`/goal:status` over the durable goal-loop
+repository, `/goal create` recording a real dispatched goal loop,
+`/goal:decompose` and `/boost` through the plan-mode planner,
+`/subagent:spawn`/`/subagent:list` through the capability ledger plus the
+managed-subagent surface, `/doctor`, `/security-review` and `/security audit`
+as real fail-closed probes, `/mode` on the plan-mode mode store, `/learn`,
+`/moa`, `/usage`, `/schedule`, `/grill-me`, `/teamwork-preview`,
+`/self-heal` and a `/compact` that performs the thread route's durable
+compaction when a thread scope is supplied. These are source-written and
+unverified; Alpha's SkillScan-specific probes, its retired-loop record store,
+and the autonomous-engine intent layer behind natural-language triggers remain
+unported.
 
 | Alpha category | Phoenix status | Evidence and remaining work |
 |---|---|---|

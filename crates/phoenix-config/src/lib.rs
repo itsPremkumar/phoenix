@@ -5130,6 +5130,24 @@ pub struct RealtimeVoiceConfig {
     /// Upper bound for an individual JSON WebSocket message.
     #[serde(default = "default_voice_max_message_bytes")]
     pub max_message_bytes: usize,
+    /// An HTTP wake-word scorer accepting `{"audio": <base64 PCM16>,
+    /// "sample_rate": N}` and returning `{"score": <0.0..=1.0>}`. This is the
+    /// host for a real wake-word engine (openWakeWord, Porcupine behind a
+    /// small service); without it wake-word recognition honestly reports
+    /// `not_configured` instead of pretending to listen.
+    #[serde(default)]
+    pub wake_word_endpoint: Option<String>,
+    /// The score at or above which a frame counts as the wake phrase.
+    #[serde(default = "default_voice_wake_threshold")]
+    pub wake_word_threshold: f64,
+    /// How many recent frames the wake session retains for the STT handoff.
+    #[serde(default = "default_voice_wake_window_frames")]
+    pub wake_word_window_frames: u32,
+    /// A locally hosted OpenAI-compatible transcription endpoint used as the
+    /// third tier of the speech fallback chain when the configured endpoint
+    /// fails (LocalAI, faster-whisper-server).
+    #[serde(default)]
+    pub stt_local_endpoint: Option<String>,
 }
 
 impl Default for RealtimeVoiceConfig {
@@ -5145,6 +5163,10 @@ impl Default for RealtimeVoiceConfig {
             pre_roll_ms: default_voice_pre_roll_ms(),
             idle_reset_ms: default_voice_idle_reset_ms(),
             max_message_bytes: default_voice_max_message_bytes(),
+            wake_word_endpoint: None,
+            wake_word_threshold: default_voice_wake_threshold(),
+            wake_word_window_frames: default_voice_wake_window_frames(),
+            stt_local_endpoint: None,
         }
     }
 }
@@ -5154,6 +5176,28 @@ impl RealtimeVoiceConfig {
     pub fn validate(&self) -> Result<(), String> {
         if !(1..=256).contains(&self.max_sessions) {
             return Err("max_sessions must be between 1 and 256".into());
+        }
+        if !(0.0..=1.0).contains(&self.wake_word_threshold) {
+            return Err("wake_word_threshold must be between 0.0 and 1.0".into());
+        }
+        if !(1..=500).contains(&self.wake_word_window_frames) {
+            return Err("wake_word_window_frames must be between 1 and 500".into());
+        }
+        if let Some(endpoint) = &self.wake_word_endpoint {
+            let ok = url::Url::parse(endpoint)
+                .ok()
+                .is_some_and(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some());
+            if !ok {
+                return Err("wake_word_endpoint must be an http(s) URL when set".into());
+            }
+        }
+        if let Some(endpoint) = &self.stt_local_endpoint {
+            let ok = url::Url::parse(endpoint)
+                .ok()
+                .is_some_and(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some());
+            if !ok {
+                return Err("stt_local_endpoint must be an http(s) URL when set".into());
+            }
         }
         if ![8_000, 16_000, 32_000, 48_000].contains(&self.sample_rate) {
             return Err("sample_rate must be one of 8000, 16000, 32000, or 48000".into());
@@ -5223,6 +5267,12 @@ const fn default_voice_idle_reset_ms() -> u32 {
 }
 const fn default_voice_max_message_bytes() -> usize {
     4 * 1024 * 1024
+}
+const fn default_voice_wake_threshold() -> f64 {
+    0.5
+}
+const fn default_voice_wake_window_frames() -> u32 {
+    50
 }
 /// The webhook automations.
 #[derive(Debug, Clone, Serialize, Deserialize)]

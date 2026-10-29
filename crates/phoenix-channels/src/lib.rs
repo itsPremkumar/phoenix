@@ -27,6 +27,7 @@ pub mod adapters;
 pub mod discord_slack;
 pub mod governor;
 pub mod manager;
+pub mod relay;
 pub mod telegram;
 
 pub use governor::{RateGovernor, RateLimit};

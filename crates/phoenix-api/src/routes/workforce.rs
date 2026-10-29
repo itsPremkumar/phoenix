@@ -10,12 +10,15 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use phoenix_core::{GoalId, GoalState, SwarmState, TaskId, TaskState};
+use phoenix_storage::TaskRepository;
+use phoenix_storage::{BotModelConfigRow, BotRoutineRow, GoalRow, ManagedSubagentRow, SwarmIncidentRow, TaskRow};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::str::FromStr;
+use std::sync::Arc;
 
-use phoenix_storage::{BotModelConfigRow, BotRoutineRow, ManagedSubagentRow, SwarmIncidentRow};
-
-use crate::AppState;
+use crate::{api_error, memory_owner_for_principal, phoenix_error, AppState};
 
 /// The workforce routes.
 pub fn router() -> Router<AppState> {
@@ -87,6 +90,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/swarms/{swarm_id}/expand", post(swarm_expand))
         .route("/api/swarms/{swarm_id}/replan", post(swarm_replan))
         .route("/api/swarms/{swarm_id}/step", post(swarm_step))
+        .route("/api/swarms/{swarm_id}/consensus", post(swarm_consensus))
+        .route("/api/swarms/recovery", get(swarm_recovery_inventory))
+        .route("/api/swarms/recovery/{goal_id}", post(swarm_recover))
+        .route("/api/swarms/supervise", post(swarm_supervise))
         .route("/api/swarms/{swarm_id}/incidents", get(swarm_incidents))
         .route("/api/swarms/{swarm_id}/leader", get(swarm_leader))
         .route("/api/swarms/{swarm_id}/memory", get(swarm_memory))
@@ -1375,57 +1382,1307 @@ fn work_discovery_tokens(text: &str) -> std::collections::HashSet<String> {
     tokens
 }
 
-// ---- swarm execution ------------------------------------------------------
+// ---- swarm execution -------------------------------------------------------
+//
+// Alpha's `SwarmCoordinator.step` is the supervisor tick: budget gate, watchdog
+// reconciliation, deterministic auto-replan, stranded-task detection,
+// aggregation, and the ready queue. Phoenix implements the same tick against
+// its durable goal/task graph and swarm repository; the work itself stays with
+// the agent task worker, which claims ready tasks through lease-fenced
+// scheduler operations this tick never bypasses.
+
+/// Alpha's disclosed planning default for one node's duration, the straggler
+/// threshold basis before the plan has produced any measured sample.
+const SWARM_DEFAULT_DECLARED_SECONDS: f64 = 15.0;
+
+/// A running node that has outlived this multiple of the duration basis is
+/// reported as straggling. Advisory only: Phoenix has no speculative-backup
+/// execution to race a slow node with, and the response says so.
+const SWARM_STRAGGLER_FACTOR: f64 = 2.5;
+
+/// The plan document of a swarm's goal, or the default shape when none was
+/// persisted.
+fn swarm_plan_doc(goal: &GoalRow) -> Value {
+    goal.plan
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .filter(|plan| plan.is_object())
+        .unwrap_or_else(|| json!({"version": 1, "revision": 1}))
+}
+
+fn swarm_plan_bool(plan: &Value, key: &str) -> bool {
+    plan.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn swarm_plan_u64(plan: &Value, key: &str, default: u64) -> u64 {
+    plan.get(key)
+        .and_then(Value::as_u64)
+        .unwrap_or(default)
+}
+
+/// Seconds between two RFC-3339 stamps, when both parse.
+fn swarm_duration_seconds(started_at: Option<&str>, ended_at: Option<&str>) -> Option<f64> {
+    let start = chrono::DateTime::parse_from_rfc3339(started_at?).ok()?;
+    let end = chrono::DateTime::parse_from_rfc3339(ended_at?).ok()?;
+    let seconds = (end.timestamp_millis() - start.timestamp_millis()) as f64 / 1000.0;
+    (seconds > 0.0).then_some(seconds)
+}
+
+/// The task repository, or the 503 every durable goal-graph surface answers.
+fn swarm_task_repo(
+    state: &AppState,
+    owner: &str,
+) -> Result<Arc<dyn TaskRepository>, Response> {
+    let repository = state.task_repository.clone().ok_or_else(|| {
+        api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the durable task repository is not configured; select SurrealDB as the primary engine",
+        )
+    })?;
+    Ok(repository.scoped_to(owner))
+}
+
+/// One swarm's tasks plus their dependency edges, resolved together.
+async fn swarm_task_graph(
+    tasks: &Arc<dyn TaskRepository>,
+    goal_id: GoalId,
+) -> Result<(Vec<TaskRow>, std::collections::BTreeMap<String, Vec<String>>), Response> {
+    let rows = tasks.list_tasks_by_goal(goal_id).await.map_err(phoenix_error)?;
+    let mut deps = std::collections::BTreeMap::new();
+    for row in &rows {
+        let Ok(task_id) = TaskId::from_str(&row.id) else {
+            continue;
+        };
+        let parents = tasks
+            .list_task_dependencies(task_id)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|id| id.to_string())
+            .collect();
+        deps.insert(row.id.clone(), parents);
+    }
+    Ok((rows, deps))
+}
+
+fn swarm_task_terminal(state_word: &str) -> bool {
+    matches!(
+        state_word,
+        "completed" | "failed" | "cancelled" | "skipped"
+    )
+}
+
+/// The supervisor tick for one swarm.
+///
+/// This is the Phoenix port of Alpha's `coordinator.step`: the durable
+/// lease-expiry reconciliation, budget gate, watchdog straggler report,
+/// deterministic auto-replan, blocked-dependency detection, aggregation, and
+/// the ready queue — in that order, matching Alpha's precedence.
+async fn swarm_supervisor_tick(
+    state: &AppState,
+    owner: &str,
+    swarm_id: &str,
+) -> Result<Value, Response> {
+    let swarms = state.swarms().scoped_to(owner);
+    let swarm = match swarms.get_swarm(swarm_id).await.map_err(phoenix_error)? {
+        Some(swarm) => swarm,
+        None => {
+            return Ok(json!({
+                "status": "not_found",
+                "swarm_id": swarm_id,
+                "dispatched": [],
+            }))
+        }
+    };
+    if swarm.state != SwarmState::Running.as_str() {
+        // Alpha answers a non-running swarm with its status and no dispatch.
+        return Ok(json!({
+            "status": swarm.state,
+            "swarm_id": swarm.id,
+            "dispatched": [],
+        }));
+    }
+    let Ok(goal_id) = GoalId::from_str(&swarm.goal_id) else {
+        return Err(api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("swarm {} references an unparsable goal id {}", swarm.id, swarm.goal_id),
+        ));
+    };
+    let tasks = swarm_task_repo(state, owner)?;
+    let goal = match tasks.get_goal(goal_id).await.map_err(phoenix_error)? {
+        Some(goal) => goal,
+        None => {
+            return Err(api_error(
+                StatusCode::NOT_FOUND,
+                format!("swarm {} is bound to goal {}, which no longer exists", swarm.id, swarm.goal_id),
+            ))
+        }
+    };
+    let plan = swarm_plan_doc(&goal);
+    // Alpha's consensus gate: a swarm that required consensus stays held out
+    // of dispatch until the recorded consensus result is `approved`. The
+    // result lives in the newest `swarm_consensus` ledger record, because the
+    // goal's plan document cannot be rewritten mid-flight.
+    if swarm_plan_bool(&plan, "requires_consensus") {
+        let consensus = newest_swarm_consensus(state, owner, &swarm.id).await;
+        let approved = consensus
+            .as_ref()
+            .and_then(|body| body.get("result"))
+            .and_then(|result| result.get("approved"))
+            .and_then(Value::as_bool);
+        if approved != Some(true) {
+            let reason = consensus
+                .as_ref()
+                .and_then(|body| body.get("result"))
+                .and_then(|result| result.get("reason"))
+                .and_then(Value::as_str)
+                .unwrap_or("no consensus has been evaluated yet")
+                .to_string();
+            return Ok(json!({
+                "status": "consensus_pending",
+                "swarm_id": swarm.id,
+                "dispatched": [],
+                "consensus_status": consensus
+                    .as_ref()
+                    .and_then(|body| body.get("result"))
+                    .and_then(|result| result.get("status"))
+                    .cloned()
+                    .unwrap_or(Value::Null),
+                "reason": reason,
+                "detail": "requires_consensus is set; POST /api/swarms/{id}/consensus with votes to evaluate it",
+            }));
+        }
+    }
+    let (mut rows, mut deps) = swarm_task_graph(&tasks, goal_id).await?;
+
+    // 1. Lease reconciliation. Phoenix's task claims carry real leases; the
+    //    storage layer's recovery requeues exactly the expired ones, which is
+    //    the honest counterpart of Alpha's lease-expiry watchdog branch.
+    let lease_recovered = tasks.recover_expired_task_leases().await.unwrap_or(0);
+    if lease_recovered > 0 {
+        rows = tasks.list_tasks_by_goal(goal_id).await.map_err(phoenix_error)?;
+    }
+
+    // 2. Budget gate. Alpha cancels every live task when the budget is gone.
+    let max_failures = swarm_plan_u64(&plan, "max_consecutive_failures", 0);
+    let failed_count = rows
+        .iter()
+        .filter(|row| row.state == TaskState::Failed.as_str())
+        .count();
+    if max_failures > 0 && failed_count as u64 >= max_failures {
+        let mut cancelled = Vec::new();
+        for row in &rows {
+            if matches!(
+                row.state.as_str(),
+                "pending" | "ready" | "waiting_dependency" | "retrying"
+            ) {
+                if let Ok(task_id) = TaskId::from_str(&row.id) {
+                    if tasks
+                        .update_task_state(task_id, TaskState::Cancelled)
+                        .await
+                        .is_ok()
+                    {
+                        cancelled.push(row.id.clone());
+                    }
+                }
+            }
+        }
+        swarms
+            .transition_swarm_state(
+                &swarm.id,
+                SwarmState::BudgetExhausted,
+                "supervisor",
+                Some(&format!(
+                    "{failed_count} failed task(s) reached max_consecutive_failures ({max_failures})"
+                )),
+            )
+            .await
+            .map_err(phoenix_error)?;
+        tasks
+            .update_goal_state(goal_id, GoalState::Failed)
+            .await
+            .map_err(phoenix_error)?;
+        return Ok(json!({
+            "status": "budget_exhausted",
+            "swarm_id": swarm.id,
+            "dispatched": [],
+            "cancelled": cancelled,
+            "failed_tasks": failed_count,
+            "max_consecutive_failures": max_failures,
+        }));
+    }
+
+    // 3. Watchdog straggler report. The threshold basis is the larger of what
+    //    completed tasks actually measured and Alpha's declared 15s default,
+    //    so one fast completion cannot redefine the whole plan as fast.
+    let measured: Vec<f64> = rows
+        .iter()
+        .filter(|row| row.state == TaskState::Completed.as_str())
+        .filter_map(|row| swarm_duration_seconds(row.started_at.as_deref(), row.ended_at.as_deref()))
+        .collect();
+    let measured_avg = if measured.is_empty() {
+        0.0
+    } else {
+        measured.iter().sum::<f64>() / measured.len() as f64
+    };
+    let basis = measured_avg.max(SWARM_DEFAULT_DECLARED_SECONDS);
+    let threshold = basis * SWARM_STRAGGLER_FACTOR;
+    let now = chrono::Utc::now();
+    let mut stragglers = Vec::new();
+    for row in &rows {
+        if row.state != TaskState::Running.as_str() {
+            continue;
+        }
+        let Some(started_at) = row.started_at.as_deref() else {
+            continue;
+        };
+        let Ok(started) = chrono::DateTime::parse_from_rfc3339(started_at) else {
+            continue;
+        };
+        let elapsed = (now.timestamp_millis() - started.timestamp_millis()) as f64 / 1000.0;
+        if elapsed > threshold {
+            stragglers.push(json!({
+                "task_id": row.id,
+                "title": row.title,
+                "elapsed_seconds": (elapsed * 1000.0).round() / 1000.0,
+                "attempts": row.attempts,
+            }));
+        }
+    }
+
+    // 4. Deterministic auto-replan. Alpha's rule: a failed task stays failed as
+    //    an audit record; a fresh repair task carries the objective with the
+    //    failure attached, and dependents are redirected to the repair. The
+    //    durable repair rows are themselves the replan budget: each one is
+    //    titled `Repair: …`, so the count of live repairs is read back from the
+    //    task table instead of a counter nothing could persist mid-flight.
+    let mut replanned: Vec<String> = Vec::new();
+    let mut repaired_failed: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let auto_replan = swarm_plan_bool(&plan, "auto_replan");
+    let max_replans = swarm_plan_u64(&plan, "max_replans", 3);
+    let mut replans_used = rows
+        .iter()
+        .filter(|row| row.title.starts_with("Repair: "))
+        .count() as u64;
+    if auto_replan {
+        let failed: Vec<TaskRow> = rows
+            .iter()
+            .filter(|row| {
+                row.state == TaskState::Failed.as_str()
+                    && (row.attempts as u64) < (row.max_attempts as u64)
+            })
+            .cloned()
+            .collect();
+        for failed_task in failed {
+            if replans_used >= max_replans {
+                break;
+            }
+            let repair_id = TaskId::new();
+            let original_error = failed_task.error.clone().unwrap_or_default();
+            let repair_note = format!(
+                "Auto-replan repair for failed task {}. Original error: {}",
+                failed_task.id,
+                if original_error.is_empty() {
+                    "unrecorded"
+                } else {
+                    original_error.as_str()
+                }
+            );
+            let repair = TaskRow {
+                id: repair_id.to_string(),
+                goal_id: goal_id.to_string(),
+                parent_id: None,
+                title: format!("Repair: {}", failed_task.title),
+                description: Some(repair_note.chars().take(2_000).collect::<String>()),
+                role: failed_task.role.clone(),
+                state: TaskState::Pending.as_str().into(),
+                priority: failed_task.priority,
+                acceptance: failed_task.acceptance.clone(),
+                result: None,
+                error: None,
+                attempts: 0,
+                max_attempts: failed_task.max_attempts,
+                model: failed_task.model.clone(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                started_at: None,
+                ended_at: None,
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_micros: 0,
+                owner_agent: None,
+            };
+            if let Err(error) = tasks.insert_task(&repair).await {
+                tracing::warn!(swarm_id = %swarm.id, %error, "auto-replan repair task could not be inserted");
+                break;
+            }
+            // Redirect dependents: every task waiting on the dead attempt now
+            // waits on the repair instead.
+            for (child_id, child_deps) in &deps {
+                if !child_deps.iter().any(|dep| dep == &failed_task.id) {
+                    continue;
+                }
+                let Ok(child) = TaskId::from_str(child_id) else {
+                    continue;
+                };
+                let redirected: Vec<TaskId> = child_deps
+                    .iter()
+                    .filter(|dep| *dep != &failed_task.id)
+                    .filter_map(|dep| TaskId::from_str(dep).ok())
+                    .chain(std::iter::once(repair_id))
+                    .collect();
+                if let Err(error) = tasks.replace_task_dependencies(child, redirected).await {
+                    tracing::warn!(swarm_id = %swarm.id, child = %child_id, %error, "auto-replan dependency redirect failed");
+                }
+            }
+            let _ = swarms
+                .record_swarm_task_checkpoint(
+                    &swarm.id,
+                    &repair_id.to_string(),
+                    "supervisor",
+                    &format!(
+                        "auto-replan: repair task replaces failed task {} (replan {}/{}); dependents redirected",
+                        failed_task.id,
+                        replans_used + 1,
+                        max_replans
+                    ),
+                    &json!({
+                        "failed_task": failed_task.id,
+                        "repair_task": repair_id.to_string(),
+                        "replans_used": replans_used + 1,
+                        "max_replans": max_replans,
+                    }),
+                )
+                .await;
+            replanned.push(repair_id.to_string());
+            repaired_failed.insert(failed_task.id.clone());
+            replans_used += 1;
+        }
+        if !replanned.is_empty() {
+            // Repairs changed the graph; reload it so the later stages of this
+            // tick read the post-repair truth.
+            let (refreshed_rows, refreshed_deps) = swarm_task_graph(&tasks, goal_id).await?;
+            rows = refreshed_rows;
+            // `deps` is rebuilt below for the blocked scan.
+            deps = refreshed_deps;
+        }
+    }
+
+    // 5. Blocked-dependency detection. A pending task whose dependency failed
+    //    (and was not repaired) can never run; Alpha fails unrunnable tasks,
+    //    Phoenix marks them blocked, which is the state its worker vocabulary
+    //    actually has, and the tick reports the list either way.
+    let repaired: std::collections::BTreeSet<&str> =
+        repaired_failed.iter().map(String::as_str).collect();
+    let mut blocked = Vec::new();
+    for (task_id, task_deps) in &deps {
+        let Some(row) = rows.iter().find(|row| &row.id == task_id) else {
+            continue;
+        };
+        if !matches!(row.state.as_str(), "pending" | "ready" | "waiting_dependency" | "retrying") {
+            continue;
+        }
+        let dead = task_deps.iter().any(|dep| {
+            rows.iter().any(|parent| {
+                &parent.id == dep
+                    && matches!(
+                        parent.state.as_str(),
+                        "failed" | "cancelled"
+                    )
+                    && !repaired.contains(dep.as_str())
+            })
+        });
+        if !dead {
+            continue;
+        }
+        if let Ok(task_id) = TaskId::from_str(task_id) {
+            if tasks
+                .update_task_state(task_id, TaskState::Blocked)
+                .await
+                .is_ok()
+            {
+                blocked.push(task_id.clone());
+            }
+        }
+    }
+
+    // 6. Aggregation. Every task terminal means the swarm is finished: the
+    //    goal and the swarm move to their terminal state and the per-task
+    //    results become the swarm result, bounded like Alpha's aggregator.
+    let live = rows
+        .iter()
+        .filter(|row| !swarm_task_terminal(&row.state))
+        .count();
+    if live == 0 && !rows.is_empty() {
+        let completed: Vec<&TaskRow> = rows
+            .iter()
+            .filter(|row| row.state == TaskState::Completed.as_str())
+            .collect();
+        let mut sections = Vec::new();
+        for row in &completed {
+            let result = row.result.clone().unwrap_or_default();
+            let bound: String = result.chars().take(4_000).collect();
+            sections.push(format!("## {}\n{}", row.title, bound));
+        }
+        let mut aggregate = sections.join("\n\n");
+        if aggregate.len() > 64 * 1024 {
+            aggregate = aggregate.chars().take(64 * 1024).collect();
+        }
+        let outcome = if completed.len() == rows.len() {
+            SwarmState::Completed
+        } else if completed.is_empty() {
+            SwarmState::Failed
+        } else {
+            SwarmState::PartialSuccess
+        };
+        let _ = state
+            .swarms()
+            .record_swarm_task_checkpoint(
+                &swarm.id,
+                swarm.id.as_str(),
+                "supervisor",
+                &format!(
+                    "swarm finished: {} completed, {} failed/cancelled of {} task(s)",
+                    completed.len(),
+                    rows.len() - completed.len(),
+                    rows.len()
+                ),
+                &json!({"completed": completed.len(), "total": rows.len()}),
+            )
+            .await;
+        let goal_state = if outcome == SwarmState::Failed {
+            GoalState::Failed
+        } else {
+            GoalState::Completed
+        };
+        let _ = tasks.update_goal_state(goal_id, goal_state).await;
+        let settled = swarms
+            .transition_swarm_state(
+                &swarm.id,
+                outcome,
+                "supervisor",
+                Some(&format!(
+                    "{} of {} task(s) completed",
+                    completed.len(),
+                    rows.len()
+                )),
+            )
+            .await
+            .map_err(phoenix_error)?;
+        return Ok(json!({
+            "status": outcome.as_str(),
+            "swarm_id": swarm.id,
+            "aggregated": true,
+            "result": aggregate,
+            "task_total": rows.len(),
+            "task_completed": completed.len(),
+            "swarm": swarm_json_route(&settled),
+        }));
+    }
+
+    // 7. Ready queue. Phoenix's dispatcher is the agent task worker; the tick
+    //    reports what is claimable instead of pretending it dispatched model
+    //    work.
+    let mut ready = Vec::new();
+    for row in &rows {
+        if !matches!(row.state.as_str(), "pending" | "waiting_dependency") {
+            continue;
+        }
+        let Some(task_deps) = deps.get(&row.id) else {
+            continue;
+        };
+        let satisfied = task_deps.iter().all(|dep| {
+            rows.iter()
+                .any(|parent| &parent.id == dep && parent.state == TaskState::Completed.as_str())
+        });
+        if satisfied {
+            ready.push(row.id.clone());
+        }
+    }
+    Ok(json!({
+        "status": swarm.state,
+        "swarm_id": swarm.id,
+        "dispatched": [],
+        "dispatch_note": "the agent task worker claims ready tasks through lease-fenced operations; the tick reconciles supervision state only",
+        "ready_tasks": ready,
+        "lease_recovered": lease_recovered,
+        "stragglers": stragglers,
+        "straggler_threshold_seconds": (threshold * 1000.0).round() / 1000.0,
+        "measured_completed_duration_seconds": (measured_avg * 1000.0).round() / 1000.0,
+        "declared_duration_seconds": SWARM_DEFAULT_DECLARED_SECONDS,
+        "replanned": replanned,
+        "replans_used": replans_used,
+        "max_replans": max_replans,
+        "auto_replan": auto_replan,
+        "blocked": blocked,
+        "live_tasks": live,
+    }))
+}
+
+/// The swarm projection used inside tick results (the full `swarm_json` helper
+/// lives in the crate's workforce module; this is the bounded view the tick
+/// needs).
+fn swarm_json_route(row: &phoenix_storage::SwarmRow) -> Value {
+    json!({
+        "id": row.id,
+        "state": row.state,
+        "result": row.result,
+        "terminal_reason": row.terminal_reason,
+        "ended_at": row.ended_at,
+    })
+}
+
+/// `POST /api/swarms/{swarm_id}/step` — advance one supervisor tick.
+async fn swarm_step(
+    State(state): State<AppState>,
+    principal: crate::Principal,
+    Path(swarm_id): Path<String>,
+) -> Response {
+    let owner = crate::memory_owner_for_principal(&principal);
+    match swarm_supervisor_tick(&state, &owner, &swarm_id).await {
+        Ok(body) => Json(body).into_response(),
+        Err(response) => response,
+    }
+}
+
+/// `POST /api/swarms/supervise` — one bounded supervisor sweep over every
+/// running swarm. There is no internal background loop: wiring this endpoint to
+/// a scheduled job is how an installation makes supervision continuous, and the
+/// response discloses that.
+/// The body of `POST /api/swarms/{id}/consensus` — Alpha's explicit vote
+/// evaluation against the swarm's persisted plan.
+#[derive(Debug, Deserialize)]
+struct SwarmConsensusBody {
+    votes: Vec<phoenix_orchestrator::consensus::ConsensusVote>,
+    #[serde(default)]
+    policy: Option<phoenix_orchestrator::consensus::ConsensusPolicy>,
+}
+
+/// `POST /api/swarms/{swarm_id}/consensus` — evaluate explicit votes with
+/// quorum, threshold, and evidence disclosure, and persist the result on the
+/// swarm's plan. A swarm created with `requires_consensus` stays held out of
+/// dispatch until this record says `approved`.
+async fn swarm_consensus(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(swarm_id): Path<String>,
+    Json(body): Json<SwarmConsensusBody>,
+) -> Response {
+    let owner = memory_owner_for_principal(&principal);
+    let swarms = state.swarms().scoped_to(&owner);
+    let swarm = match swarms.get_swarm(&swarm_id).await.map_err(phoenix_error)? {
+        Some(swarm) => swarm,
+        None => return not_found(format!("swarm `{swarm_id}`")),
+    };
+    let Ok(goal_id) = GoalId::from_str(&swarm.goal_id) else {
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("swarm {} references an unparsable goal id {}", swarm.id, swarm.goal_id),
+        );
+    };
+    let policy = body.policy.unwrap_or_default();
+    if let Err(error) = policy.validate() {
+        return api_error(StatusCode::UNPROCESSABLE_ENTITY, error);
+    }
+    if body.votes.len() > 100 {
+        return api_error(StatusCode::UNPROCESSABLE_ENTITY, "at most 100 votes are accepted per evaluation");
+    }
+    let tasks = swarm_task_repo(&state, &owner)?;
+    let goal = match tasks.get_goal(goal_id).await.map_err(phoenix_error)? {
+        Some(goal) => goal,
+        None => {
+            return not_found(format!(
+                "the goal `{}` bound to swarm {}",
+                swarm.goal_id, swarm.id
+            ))
+        }
+    };
+    let mut plan = swarm_plan_doc(&goal);
+    if !swarm_plan_bool(&plan, "requires_consensus") {
+        return conflict(format!(
+            "swarm {} did not require consensus at creation; an evaluation would be recorded but would gate nothing",
+            swarm.id
+        ));
+    }
+    let result = phoenix_orchestrator::consensus::evaluate_consensus(&body.votes, &policy);
+    plan["consensus"] = serde_json::to_value(&result).unwrap_or(Value::Null);
+    plan["consensus_evaluated_at"] = json!(crate::routes::iso_now());
+    // The consensus result travels in the plan document, which is what the
+    // supervisor tick and run-async read. The goal row's plan cannot be
+    // rewritten in place mid-flight, so the result is persisted as an
+    // append-only ledger record and re-read from the newest one.
+    let ledger = state.capability_ledger.clone();
+    let mut persisted_warning: Option<String> = None;
+    if let Some(ledger) = ledger {
+        let ledger = ledger.scoped_to(&owner);
+        let record_id = format!("cons_{}", &swarm.id[swarm.id.len().saturating_sub(16)..]);
+        let existing = match ledger.get("swarm_consensus", &record_id).await {
+            Ok(existing) => existing,
+            Err(error) => return map_error(error),
+        };
+        let version = existing.as_ref().map(|record| record.version);
+        let body_value = json!({
+            "swarm_id": swarm.id,
+            "goal_id": goal_id.to_string(),
+            "result": serde_json::to_value(&result).unwrap_or(Value::Null),
+            "evaluated_at": crate::routes::iso_now(),
+        });
+        match ledger
+            .put(
+                "swarm_consensus",
+                &record_id,
+                result.status,
+                body_value,
+                version,
+            )
+            .await
+        {
+            Ok(_) => {
+                let _ = ledger
+                    .append_event(
+                        "swarm_consensus",
+                        &record_id,
+                        "swarm_consensus_evaluated",
+                        json!({
+                            "status": result.status,
+                            "approved": result.approved,
+                            "total_voters": result.total_voters,
+                            "reason": result.reason,
+                        }),
+                    )
+                    .await;
+            }
+            Err(error) => persisted_warning = Some(error.public_message()),
+        }
+    }
+    let mut response = serde_json::to_value(&result).unwrap_or(json!({}));
+    response["swarm_id"] = json!(swarm.id);
+    response["gates_dispatch"] = json!(swarm_plan_bool(&plan, "requires_consensus") && !result.approved);
+    if let Some(warning) = persisted_warning {
+        response["persist_warning"] = json!(warning);
+    }
+    ok(response)
+}
+
+/// The newest consensus record for one swarm, when one exists.
+async fn newest_swarm_consensus(
+    state: &AppState,
+    owner: &str,
+    swarm_id: &str,
+) -> Option<Value> {
+    let ledger = state.capability_ledger.clone()?;
+    let ledger = ledger.scoped_to(owner);
+    let record_id = format!("cons_{}", &swarm_id[swarm_id.len().saturating_sub(16)..]);
+    let record = ledger.get("swarm_consensus", &record_id).await.ok()??;
+    Some(record.body)
+}
+
+/// The consensus body for an arbitrary caller context (tail.rs's run-async),
+/// returning the stored record body when one exists.
+pub(crate) async fn newest_swarm_consensus_body(
+    state: &AppState,
+    owner: &str,
+    swarm_id: &str,
+) -> Option<Value> {
+    newest_swarm_consensus(state, owner, swarm_id).await
+}
+
+/// `GET /api/swarms/recovery` — the inventory of partial swarm creates: goals
+/// left in `planning` with a persisted task graph but no swarm bound to them.
+/// Alpha's recovery story is the same shape: a partial create leaves a
+/// planning goal, and the operator decides whether to finish or drop it.
+async fn swarm_recovery_inventory(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> Response {
+    let owner = memory_owner_for_principal(&principal);
+    let tasks = swarm_task_repo(&state, &owner)?;
+    let swarms = state.swarms().scoped_to(&owner);
+    let goals = match tasks.list_goals(200).await {
+        Ok(goals) => goals,
+        Err(error) => return phoenix_error(error),
+    };
+    let bound = match swarms.list_swarms(None, None, 200).await {
+        Ok(swarms) => swarms
+            .into_iter()
+            .map(|swarm| swarm.goal_id)
+            .collect::<std::collections::BTreeSet<_>>(),
+        Err(error) => return phoenix_error(error),
+    };
+    let mut orphans = Vec::new();
+    for goal in goals {
+        if goal.state != phoenix_core::GoalState::Planning.as_str() || bound.contains(&goal.id) {
+            continue;
+        }
+        let Ok(goal_id) = GoalId::from_str(&goal.id) else {
+            continue;
+        };
+        let Ok(rows) = tasks.list_tasks_by_goal(goal_id).await else {
+            continue;
+        };
+        orphans.push(json!({
+            "goal_id": goal.id,
+            "objective": goal.description,
+            "task_count": rows.len(),
+            "created_at": goal.created_at,
+            "budget": goal.budget,
+            "actions": ["register", "discard"],
+        }));
+    }
+    ok(json!({
+        "orphans": orphans,
+        "count": orphans.len(),
+        "note": "a planning goal with a task graph and no swarm is the residue of a partial create; recover registers the swarm from the persisted graph, discard removes the goal",
+    }))
+}
+
+/// The body of `POST /api/swarms/recovery/{goal_id}`.
+#[derive(Debug, Deserialize)]
+struct SwarmRecoveryBody {
+    /// `register` completes the swarm binding from the persisted task graph;
+    /// `discard` removes the planning goal.
+    action: String,
+}
+
+/// `POST /api/swarms/recovery/{goal_id}` — finish or drop one partial create.
+async fn swarm_recover(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(goal_id): Path<String>,
+    Json(body): Json<SwarmRecoveryBody>,
+) -> Response {
+    let owner = memory_owner_for_principal(&principal);
+    let Ok(goal_id) = GoalId::from_str(&goal_id) else {
+        return api_error(StatusCode::BAD_REQUEST, "invalid goal id");
+    };
+    let tasks = swarm_task_repo(&state, &owner)?;
+    let goal = match tasks.get_goal(goal_id).await.map_err(phoenix_error)? {
+        Some(goal) => goal,
+        None => return not_found(format!("goal `{goal_id}`")),
+    };
+    if goal.state != phoenix_core::GoalState::Planning.as_str() {
+        return conflict(format!(
+            "goal {goal_id} is `{}`, not planning; only a planning goal is a recovery candidate",
+            goal.state
+        ));
+    }
+    let swarms = state.swarms().scoped_to(&owner);
+    match body.action.as_str() {
+        "register" => {
+            let rows = tasks.list_tasks_by_goal(goal_id).await.map_err(phoenix_error)?;
+            if rows.is_empty() {
+                return conflict("the planning goal carries no task graph; there is nothing to register a swarm from");
+            }
+            let already = swarms
+                .list_swarms(Some(goal_id), None, 1)
+                .await
+                .map_err(phoenix_error)?;
+            if !already.is_empty() {
+                return conflict(format!(
+                    "goal {goal_id} already has swarm `{}`; nothing to recover",
+                    already[0].id
+                ));
+            }
+            let members: Vec<(String, Option<String>)> = Vec::new();
+            let swarm = match swarms
+                .create_swarm(
+                    goal_id,
+                    phoenix_storage::SwarmStrategy::GoalDag,
+                    Some("Recovered coordinator swarm"),
+                    8,
+                    None,
+                    None,
+                    &members,
+                    "recovery",
+                )
+                .await
+                .map_err(phoenix_error)
+            {
+                Ok(swarm) => swarm,
+                Err(error) => return phoenix_error(error),
+            };
+            let _ = swarms
+                .record_swarm_task_checkpoint(
+                    &swarm.id,
+                    &swarm.id,
+                    "recovery",
+                    &format!(
+                        "recovery registered this swarm for planning goal {goal_id} with {} persisted task(s)",
+                        rows.len()
+                    ),
+                    &json!({"goal_id": goal_id.to_string(), "tasks": rows.len()}),
+                )
+                .await;
+            ok(json!({
+                "goal_id": goal_id.to_string(),
+                "action": "register",
+                "swarm": swarm,
+                "note": "the swarm is bound to the persisted task graph; start it through /run-async",
+            }))
+        }
+        "discard" => {
+            // Only a planning goal with no bound swarm may be dropped: the
+            // task graph it carries was never dispatched.
+            let bound = swarms
+                .list_swarms(Some(goal_id), None, 1)
+                .await
+                .map_err(phoenix_error)?;
+            if !bound.is_empty() {
+                return conflict(format!(
+                    "goal {goal_id} has swarm `{}`; discard is refused because the graph is bound to live work",
+                    bound[0].id
+                ));
+            }
+            match tasks
+                .update_goal_state(goal_id, phoenix_core::GoalState::Cancelled)
+                .await
+            {
+                Ok(()) => {
+                    ok(json!({
+                        "goal_id": goal_id.to_string(),
+                        "action": "discard",
+                        "cancelled": true,
+                        "note": "the planning goal is cancelled and its task graph retained for audit; the rows were never dispatched",
+                    }))
+                }
+                Err(error) => return phoenix_error(error),
+            }
+        }
+        other => api_error(
+            StatusCode::BAD_REQUEST,
+            format!("unknown recovery action {other:?}; use register or discard"),
+        ),
+    }
+}
+
+async fn swarm_supervise(
+    State(state): State<AppState>,
+    principal: crate::Principal,
+) -> Response {
+    let owner = crate::memory_owner_for_principal(&principal);
+    let swarms = state.swarms().scoped_to(&owner);
+    let running = match swarms
+        .list_swarms(None, Some(SwarmState::Running.as_str()), 32)
+        .await
+    {
+        Ok(running) => running,
+        Err(error) => return phoenix_error(error),
+    };
+    let mut results = Vec::new();
+    for swarm in &running {
+        let outcome = swarm_supervisor_tick(&state, &owner, &swarm.id).await;
+        results.push(match outcome {
+            Ok(body) => body,
+            Err(response) => json!({
+                "swarm_id": swarm.id,
+                "status": "error",
+                "detail": format!("supervisor tick failed with HTTP {}", response.status().as_u16()),
+            }),
+        });
+    }
+    Json(json!({
+        "swept": running.len(),
+        "results": results,
+        "note": "no internal background loop runs supervision; schedule this endpoint through a durable scheduled job to make it continuous",
+    }))
+    .into_response()
+}
+
+/// The body of `/api/swarms/{id}/expand` and `/replan` — Alpha's
+/// `SwarmExpandRequest`, with Phoenix's task-count revision fence.
+#[derive(Debug, Deserialize)]
+struct SwarmExpandBody {
+    #[serde(default)]
+    new_tasks: Option<Vec<Value>>,
+    #[serde(default)]
+    parent_task_id: Option<String>,
+    /// Alpha fences on the plan revision; Phoenix fences on the task count the
+    /// caller read, which is the quantity a concurrent expansion changes.
+    #[serde(default)]
+    expected_revision: Option<u64>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// One validated task addition.
+struct SwarmExpansion {
+    client_key: String,
+    task_id: TaskId,
+    row: TaskRow,
+    dependencies: Vec<TaskId>,
+}
+
+/// `POST /api/swarms/{swarm_id}/expand` — inject validated tasks into the
+/// active DAG. Alpha's `/replan` is an explicit alias of the same transition.
+///
+/// The whole candidate graph is validated in memory before any write, so a
+/// malformed expansion has no partial effect; the durable plan-document
+/// rewrite Alpha performs is not available mid-flight here (Phoenix's atomic
+/// plan application refuses once tasks exist), so the executable truth is the
+/// task table and the audit trail is the swarm checkpoint stream.
+async fn swarm_expand_inner(
+    state: AppState,
+    principal: crate::Principal,
+    swarm_id: String,
+    body: SwarmExpandBody,
+) -> Response {
+    let owner = crate::memory_owner_for_principal(&principal);
+    let swarms = state.swarms().scoped_to(&owner);
+    let swarm = match swarms.get_swarm(&swarm_id).await.map_err(phoenix_error) {
+        Ok(Some(swarm)) => swarm,
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "swarm not found"),
+        Err(error) => return phoenix_error(error),
+    };
+    if matches!(
+        swarm.state.as_str(),
+        "completed" | "failed" | "partial_success" | "cancelled" | "budget_exhausted" | "stalled"
+    ) {
+        return api_error(
+            StatusCode::CONFLICT,
+            format!("Swarm '{swarm_id}' is already terminal."),
+        );
+    }
+    let Ok(goal_id) = GoalId::from_str(&swarm.goal_id) else {
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("swarm {} references an unparsable goal id {}", swarm.id, swarm.goal_id),
+        );
+    };
+    let tasks = swarm_task_repo(&state, &owner)?;
+    let (rows, deps) = swarm_task_graph(&tasks, goal_id).await?;
+
+    // Alpha raises a validation error for an empty or malformed additions list
+    // before anything else is examined.
+    let new_tasks = match body.new_tasks {
+        Some(tasks) if !tasks.is_empty() => tasks,
+        Some(_) => {
+            return api_error(
+                StatusCode::CONFLICT,
+                "new_tasks must be a non-empty JSON array",
+            )
+        }
+        None => {
+            return api_error(
+                StatusCode::CONFLICT,
+                "new_tasks must be a non-empty JSON array",
+            )
+        }
+    };
+    if new_tasks.len() > 32 {
+        return api_error(StatusCode::CONFLICT, "an expansion may add at most 32 tasks at once");
+    }
+    // Phoenix's hard task-graph ceiling; Alpha bounds the same thing through
+    // its max_tasks budget, which is checked below as well.
+    if rows.len() + new_tasks.len() > 64 {
+        return api_error(StatusCode::CONFLICT, "dynamic expansion exceeds the 64-task plan limit");
+    }
+    // The revision fence: the caller read a task count; if the count moved,
+    // somebody else changed the graph and the caller must reload.
+    if let Some(expected) = body.expected_revision {
+        if expected != rows.len() as u64 {
+            return api_error(
+                StatusCode::CONFLICT,
+                format!(
+                    "swarm revision changed; reload before expanding (expected {} task(s), found {})",
+                    expected,
+                    rows.len()
+                ),
+            );
+        }
+    }
+    // Alpha's max_tasks budget, read from the goal's persisted budget.
+    let goal = match tasks.get_goal(goal_id).await.map_err(phoenix_error)? {
+        Some(goal) => goal,
+        None => {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                format!("swarm {} is bound to goal {}, which no longer exists", swarm.id, swarm.goal_id),
+            )
+        }
+    };
+    let max_tasks: Option<u32> = goal
+        .budget
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .and_then(|budget| budget.get("max_tasks").and_then(Value::as_u64))
+        .map(|limit| limit as u32);
+    if max_tasks.is_some_and(|limit| rows.len() + new_tasks.len() > limit as usize) {
+        return api_error(StatusCode::CONFLICT, "dynamic expansion exceeds max_tasks budget");
+    }
+
+    let existing_ids: std::collections::BTreeSet<&str> =
+        rows.iter().map(|row| row.id.as_str()).collect();
+    let mut client_keys: std::collections::BTreeMap<String, TaskId> = std::collections::BTreeMap::new();
+    let mut additions: Vec<SwarmExpansion> = Vec::with_capacity(new_tasks.len());
+    for (index, raw) in new_tasks.iter().enumerate() {
+        let Some(object) = raw.as_object() else {
+            return api_error(StatusCode::CONFLICT, "each new task must be an object");
+        };
+        let client_key = object
+            .get("task_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("expansion-{}", index + 1));
+        if client_key.len() > 64 || client_key.chars().any(char::is_control) {
+            return api_error(StatusCode::CONFLICT, "task_id must be 1-64 bytes without control characters");
+        }
+        if existing_ids.contains(client_key.as_str()) || client_keys.contains_key(&client_key) {
+            return api_error(
+                StatusCode::CONFLICT,
+                format!("duplicate task id: {client_key:?}"),
+            );
+        }
+        let objective = object
+            .get("objective")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default();
+        if objective.is_empty() {
+            return api_error(
+                StatusCode::CONFLICT,
+                format!("task {client_key:?} has an empty objective"),
+            );
+        }
+        if objective.len() > 512 {
+            return api_error(
+                StatusCode::CONFLICT,
+                format!("task {client_key:?} objective must be at most 512 bytes"),
+            );
+        }
+        let mut dependency_keys: Vec<String> = object
+            .get("dependencies")
+            .and_then(Value::as_array)
+            .map(|deps| {
+                deps.iter()
+                    .filter_map(Value::as_str)
+                    .filter(|dep| !dep.trim().is_empty())
+                    .map(|dep| dep.trim().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(parent) = body.parent_task_id.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            if !dependency_keys.iter().any(|dep| dep == parent) {
+                dependency_keys.push(parent.to_owned());
+            }
+        }
+        let max_attempts = object
+            .get("max_attempts")
+            .and_then(Value::as_u64)
+            .unwrap_or(3)
+            .clamp(1, 5) as i64;
+        let task_id = TaskId::new();
+        client_keys.insert(client_key.clone(), task_id);
+        additions.push(SwarmExpansion {
+            client_key,
+            task_id,
+            row: TaskRow {
+                id: task_id.to_string(),
+                goal_id: goal_id.to_string(),
+                parent_id: body.parent_task_id.clone().filter(|value| !value.is_empty()),
+                title: objective.to_owned(),
+                description: Some(objective.to_owned()),
+                role: Some("general".into()),
+                state: TaskState::Pending.as_str().into(),
+                priority: object
+                    .get("priority")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0),
+                acceptance: None,
+                result: None,
+                error: None,
+                attempts: 0,
+                max_attempts,
+                model: object
+                    .get("model_override")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                started_at: None,
+                ended_at: None,
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_micros: 0,
+                owner_agent: None,
+            },
+            dependencies: dependency_keys,
+        });
+    }
+    // Parent validation runs after the additions are keyed: Alpha allows the
+    // parent to be a task this same request introduces.
+    if let Some(parent) = body.parent_task_id.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        if !existing_ids.contains(parent) && !client_keys.contains_key(parent) {
+            return api_error(
+                StatusCode::CONFLICT,
+                format!("unknown parent task: {parent:?}"),
+            );
+        }
+    }
+
+    // Resolve every dependency to a concrete task id now that the additions
+    // are keyed, and validate the complete candidate graph in memory before
+    // any write: a malformed expansion must have no partial effect.
+    let mut candidate = deps.clone();
+    let mut new_rows: Vec<TaskRow> = Vec::with_capacity(additions.len());
+    let mut resolved: Vec<(TaskId, Vec<TaskId>)> = Vec::with_capacity(additions.len());
+    for expansion in &additions {
+        let mut resolved_deps = Vec::with_capacity(expansion.dependencies.len());
+        for key in &expansion.dependencies {
+            let dep_id = if let Some(existing) = existing_ids.get(key.as_str()) {
+                match TaskId::from_str(existing) {
+                    Ok(id) => id,
+                    Err(_) => {
+                        return api_error(
+                            StatusCode::CONFLICT,
+                            format!("task {:?} depends on unparsable task id {key:?}", expansion.client_key),
+                        )
+                    }
+                }
+            } else if let Some(added) = client_keys.get(key) {
+                *added
+            } else {
+                return api_error(
+                    StatusCode::CONFLICT,
+                    format!(
+                        "task {:?} depends on unknown task {key:?}",
+                        expansion.client_key
+                    ),
+                );
+            };
+            resolved_deps.push(dep_id);
+        }
+        resolved.push((expansion.task_id, resolved_deps.clone()));
+        candidate.insert(
+            expansion.task_id.to_string(),
+            resolved_deps.iter().map(|id| id.to_string()).collect(),
+        );
+        new_rows.push(expansion.row.clone());
+    }
+    let features = phoenix_orchestrator::topology::compute_dag_features(&candidate);
+    if features.cyclic {
+        return api_error(
+            StatusCode::CONFLICT,
+            "the expanded dependency graph is cyclic",
+        );
+    }
+
+    // Install. The inserts are individually simple writes; the whole-candidate
+    // validation above is what keeps a malformed expansion from half-landing,
+    // and a failed write leaves the earlier rows recoverable by re-running the
+    // expansion against the surviving graph.
+    let mut added_ids = Vec::with_capacity(new_rows.len());
+    for row in &new_rows {
+        if let Err(error) = tasks.insert_task(row).await {
+            tracing::error!(swarm_id = %swarm.id, %error, "expansion task could not be inserted");
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!(
+                    "expansion could not be persisted; recover or complete goal {} before retrying ({})",
+                    goal_id,
+                    error.public_message()
+                ),
+            );
+        }
+        added_ids.push(row.id.clone());
+    }
+    for (task_id, dependencies) in &resolved {
+        if let Err(error) = tasks.replace_task_dependencies(*task_id, dependencies.clone()).await {
+            tracing::error!(swarm_id = %swarm.id, %error, "expansion dependencies could not be written");
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!(
+                    "expansion dependencies could not be persisted; recover goal {} before retrying",
+                    goal_id
+                ),
+            );
+        }
+    }
+    // Alpha's aggregator coupling: every new task becomes an input to the
+    // plan's synthesis/gather node, when the topology built one.
+    let plan = swarm_plan_doc(&goal);
+    let reduce_mode = matches!(
+        plan.get("mode").and_then(Value::as_str),
+        Some("map_reduce") | Some("scatter_gather")
+    );
+    if reduce_mode {
+        if let Some(synthesis) = rows.iter().find(|row| {
+            row.title == "Synthesize work item results" || row.title == "Gather work item results"
+        }) {
+            if let Ok(synthesis_id) = TaskId::from_str(&synthesis.id) {
+                let mut coupled = deps
+                    .get(&synthesis.id)
+                    .cloned()
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|dep| TaskId::from_str(dep).ok())
+                    .collect::<Vec<_>>();
+                for expansion in &additions {
+                    if expansion.client_key != "synthesis"
+                        && !coupled.contains(&expansion.task_id)
+                        && expansion.task_id != synthesis_id
+                    {
+                        coupled.push(expansion.task_id);
+                    }
+                }
+                let _ = tasks
+                    .replace_task_dependencies(synthesis_id, coupled)
+                    .await;
+            }
+        }
+    }
+    let _ = swarms
+        .record_swarm_task_checkpoint(
+            &swarm.id,
+            added_ids.first().map(String::as_str).unwrap_or(&swarm.id),
+            "operator",
+            &format!(
+                "expansion added {} task(s){}: {}",
+                added_ids.len(),
+                body.parent_task_id
+                    .as_deref()
+                    .map(|parent| format!(" under {parent}"))
+                    .unwrap_or_default(),
+                added_ids.join(", ")
+            ),
+            &json!({
+                "added_task_ids": added_ids,
+                "parent_task_id": body.parent_task_id,
+                "reason": body.reason,
+            }),
+        )
+        .await;
+    Json(json!({
+        "added_task_ids": added_ids,
+        "requested_ids": client_keys
+            .iter()
+            .map(|(key, id)| (key.clone(), json!(id.to_string())))
+            .collect::<std::collections::BTreeMap<_, _>>(),
+        "swarm_id": swarm.id,
+        "task_count": rows.len() + additions.len(),
+    }))
+    .into_response()
+}
 
 async fn swarm_expand(
     State(state): State<AppState>,
+    principal: crate::Principal,
     Path(swarm_id): Path<String>,
-    Json(body): Json<Value>,
+    Json(body): Json<SwarmExpandBody>,
 ) -> Response {
-    let Some(swarm) = state.store.get_swarm(&swarm_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "swarm not found");
-    };
-    let count = body
-        .get("count")
-        .and_then(Value::as_i64)
-        .unwrap_or(1)
-        .clamp(1, 32);
-    Json(json!({
-        "swarm_id": swarm.id,
-        "requested": count,
-        "members": state.store.list_swarm_members(&swarm.id).await.unwrap_or_default().len(),
-        "expanded": false,
-    }))
-    .into_response()
+    swarm_expand_inner(state, principal, swarm_id, body).await
 }
 
+/// `POST /api/swarms/{swarm_id}/replan` — Alpha's explicit alias for a
+/// validated mid-flight replan.
 async fn swarm_replan(
     State(state): State<AppState>,
+    principal: crate::Principal,
     Path(swarm_id): Path<String>,
-    Json(body): Json<Value>,
+    Json(body): Json<SwarmExpandBody>,
 ) -> Response {
-    let Some(swarm) = state.store.get_swarm(&swarm_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "swarm not found");
-    };
-    Json(json!({
-        "swarm_id": swarm.id,
-        "state": swarm.state,
-        "replanned": false,
-        "reason": body.get("reason").and_then(Value::as_str).unwrap_or(""),
-    }))
-    .into_response()
-}
-
-async fn swarm_step(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
-    let Some(swarm) = state.store.get_swarm(&swarm_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "swarm not found");
-    };
-    Json(json!({
-        "swarm_id": swarm.id,
-        "state": swarm.state,
-        "results": swarm.result,
-    }))
-    .into_response()
+    swarm_expand_inner(state, principal, swarm_id, body).await
 }
 
 async fn swarm_incidents(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {

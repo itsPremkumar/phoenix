@@ -403,6 +403,7 @@ pub mod company_ops;
 pub mod completion;
 pub mod completion_engine;
 pub mod evolution_ext;
+pub mod free_router;
 pub mod gateway_aliases;
 pub mod goals_ext;
 pub mod harness;
@@ -442,6 +443,7 @@ pub fn router() -> Router<AppState> {
         .merge(company_ops::router())
         .merge(completion::router())
         .merge(evolution_ext::router())
+        .merge(free_router::router())
         .merge(gateway_aliases::router())
         .merge(goals_ext::router())
         .merge(harness::router())

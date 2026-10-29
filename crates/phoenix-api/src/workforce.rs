@@ -1040,7 +1040,7 @@ async fn create_swarm(
         .collect();
     let budget = match input.budget {
         Some(value) => match alpha_swarm_budget(value) {
-            Ok(budget) => Some(budget),
+            Ok((budget, _)) => Some(budget),
             Err(error) => return api_error(StatusCode::BAD_REQUEST, &error),
         },
         None => None,
@@ -1093,17 +1093,14 @@ async fn create_alpha_swarm(
     principal: Principal,
     input: CreateSwarmRequest,
 ) -> Response {
-    if input.auto_replan
-        || input.requires_consensus
-        || input.idempotency_key.is_some()
-        || input.name.is_some()
+    if input.name.is_some()
         || input.plan_summary.is_some()
         || !input.members.is_empty()
         || input.strategy != SwarmStrategy::GoalDag
     {
         return api_error(
             StatusCode::NOT_IMPLEMENTED,
-            "Phoenix swarm auto_replan, consensus and idempotency-key semantics are not yet implemented",
+            "Phoenix swarm member binding, plan-summary and strategy-selection semantics are not yet implemented",
         );
     }
     let objective = match (input.goal.as_deref(), input.objective.as_deref()) {
@@ -1119,10 +1116,15 @@ async fn create_alpha_swarm(
     let mode = input.mode.as_deref().unwrap_or("auto").trim().to_ascii_lowercase();
     let mode = if mode.is_empty() { "auto".to_owned() } else { mode };
     let strategy = match mode.as_str() {
-        "auto" | "map_reduce" => SwarmStrategy::GoalDag,
+        "auto" | "map_reduce" | "scatter_gather" | "hierarchical" => SwarmStrategy::GoalDag,
         "parallel" => SwarmStrategy::ConcurrentWorkflow,
-        "scatter_gather" | "hierarchical" | "debate" | "ensemble" | "coding_worktree"
-        | "read_fanout" | "critical_path_split" => {
+        // These modes change what the workers *are*, not just how a DAG is
+        // shaped: debate needs adversarial deliberation rounds, ensemble needs
+        // redundant execution with a judge, worktree isolation needs per-task
+        // worktrees, and read_fanout / critical_path_split need decomposer
+        // policies the static planner does not implement. None has a faithful
+        // Phoenix task-worker mapping yet, so they fail visibly.
+        "debate" | "ensemble" | "coding_worktree" | "read_fanout" | "critical_path_split" => {
             return api_error(
                 StatusCode::NOT_IMPLEMENTED,
                 "this Alpha swarm topology has no equivalent Phoenix task-worker implementation yet",
@@ -1130,12 +1132,12 @@ async fn create_alpha_swarm(
         }
         _ => return api_error(StatusCode::BAD_REQUEST, "unknown swarm mode"),
     };
-    let budget = match input.budget.clone() {
+    let (budget, replan_limits) = match input.budget.clone() {
         Some(value) => match alpha_swarm_budget(value) {
-            Ok(budget) => Some(budget),
+            Ok((budget, limits)) => (Some(budget), limits),
             Err(error) => return api_error(StatusCode::BAD_REQUEST, &error),
         },
-        None => None,
+        None => (None, AlphaReplanLimits::default()),
     };
     let items_were_supplied = input.items.is_some();
     let mut items = input.items.unwrap_or_default();
@@ -1149,14 +1151,93 @@ async fn create_alpha_swarm(
         }
     }
     let map_reduce = mode == "map_reduce";
-    if (mode == "parallel" || map_reduce) && items.len() < 2 {
-        return api_error(StatusCode::BAD_REQUEST, "parallel and map_reduce modes require at least two explicit items");
+    let scatter_gather = mode == "scatter_gather";
+    let hierarchical = mode == "hierarchical";
+    if (mode == "parallel" || map_reduce || scatter_gather) && items.len() < 2 {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "parallel, map_reduce and scatter_gather modes require at least two explicit items",
+        );
     }
     let max_concurrency = input.max_concurrency.unwrap_or(8);
     if max_concurrency > 16 {
         return api_error(StatusCode::BAD_REQUEST, "Phoenix swarm concurrency is limited to 16");
     }
     let owner = crate::memory_owner_for_principal(&principal);
+    // Alpha's admission fingerprint: the canonical request a key binds to. A
+    // replayed key with the same fingerprint returns the original swarm; a
+    // different fingerprint is a conflict, because one key silently creating a
+    // second swarm would defeat the retry it exists for.
+    let idempotency_key = input
+        .idempotency_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .map(str::to_owned);
+    if let Some(key) = &idempotency_key {
+        if key.len() > 256 {
+            return api_error(StatusCode::BAD_REQUEST, "idempotency_key is too long (at most 256 bytes)");
+        }
+    }
+    let admission_fingerprint = {
+        use sha2::{Digest, Sha256};
+        let canonical = json!({
+            "goal": objective,
+            "mode": mode,
+            "items": items,
+            "max_concurrency": max_concurrency,
+            "budget": budget,
+            "auto_replan": input.auto_replan,
+            "requires_consensus": input.requires_consensus,
+        });
+        hex::encode(Sha256::digest(serde_json::to_vec(&canonical).unwrap_or_default()))
+    };
+    if let Some(key) = &idempotency_key {
+        let ledger = state.capability_ledger.clone();
+        if let Some(ledger) = ledger {
+            let ledger = ledger.scoped_to(&owner);
+            let record_id = format!("adm_{}", {
+                use sha2::{Digest, Sha256};
+                hex::encode(Sha256::digest(key.as_bytes()))[..32].to_string()
+            });
+            match ledger.get("swarm_admission", &record_id).await {
+                Ok(Some(record)) => {
+                    let stored_fingerprint = record.body.get("fingerprint").and_then(Value::as_str).unwrap_or_default();
+                    if stored_fingerprint != admission_fingerprint {
+                        return api_error(
+                            StatusCode::CONFLICT,
+                            "idempotency_key was already used with a different swarm request",
+                        );
+                    }
+                    let Some(swarm_id) = record.body.get("swarm_id").and_then(Value::as_str) else {
+                        return api_error(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "the admission record is missing its swarm binding; create without the key to recover",
+                        );
+                    };
+                    let swarms = state.swarms().scoped_to(&owner);
+                    return match swarms.get_swarm(swarm_id).await {
+                        Ok(Some(swarm)) => {
+                            let mut response = swarm_json(&swarm);
+                            response["goal"] = json!(objective);
+                            response["mode"] = json!(mode);
+                            response["status"] = json!(swarm.state);
+                            response["replayed"] = json!(true);
+                            response["idempotency_key"] = json!(key);
+                            (StatusCode::OK, Json(response)).into_response()
+                        }
+                        Ok(None) => api_error(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            &format!("the admission record binds swarm `{swarm_id}`, which no longer exists; create without the key to recover"),
+                        ),
+                        Err(error) => phoenix_error(error),
+                    };
+                }
+                Ok(None) => {}
+                Err(error) => return phoenix_error(error),
+            }
+        }
+    }
     let bots = state.bots().scoped_to(&owner);
     let dispatchable = match bots.list_bots(Some("active"), None, 64).await {
         Ok(bots) => bots.into_iter().find(|bot| {
@@ -1171,16 +1252,45 @@ async fn create_alpha_swarm(
 
     let mut task_specs = if items.is_empty() {
         vec![("goal".to_owned(), "Execute coordinator swarm goal".to_owned(), Vec::<String>::new())]
+    } else if hierarchical {
+        // Alpha's hierarchical mode is a leader-sequenced pipeline. Phoenix
+        // expresses that structurally: one leader coordination task first,
+        // every item after it, one integration task last. The existing task
+        // worker executes the DAG in sequence; there is no separate leader
+        // process, and the plan says so.
+        let mut specs = vec![(
+            "leader".to_owned(),
+            "Sequence and coordinate the swarm work".to_owned(),
+            Vec::<String>::new(),
+        )];
+        let mut item_keys = Vec::with_capacity(items.len());
+        for (index, item) in items.iter().enumerate() {
+            let key = format!("item-{}", index + 1);
+            item_keys.push(key.clone());
+            specs.push((key, item.clone(), vec!["leader".to_owned()]));
+        }
+        specs.push((
+            "integration".into(),
+            "Integrate sequenced work item results".into(),
+            item_keys,
+        ));
+        specs
     } else {
         items
-            .into_iter()
+            .iter()
             .enumerate()
-            .map(|(index, item)| (format!("item-{}", index + 1), item, Vec::new()))
+            .map(|(index, item)| (format!("item-{}", index + 1), item.clone(), Vec::new()))
             .collect::<Vec<_>>()
     };
-    if map_reduce {
+    let reduce_node = map_reduce || scatter_gather;
+    if reduce_node {
         let dependencies = task_specs.iter().map(|(key, _, _)| key.clone()).collect();
-        task_specs.push(("synthesis".into(), "Synthesize work item results".into(), dependencies));
+        let title = if map_reduce {
+            "Synthesize work item results"
+        } else {
+            "Gather work item results"
+        };
+        task_specs.push(("synthesis".into(), title.to_owned(), dependencies));
     }
     if budget
         .as_ref()
@@ -1197,7 +1307,7 @@ async fn create_alpha_swarm(
     let estimate_items = if items_were_supplied {
         task_specs
             .iter()
-            .filter(|(key, _, _)| key != "synthesis")
+            .filter(|(key, _, _)| key.starts_with("item-"))
             .map(|(_, title, _)| title.clone())
             .collect::<Vec<_>>()
     } else {
@@ -1276,8 +1386,25 @@ async fn create_alpha_swarm(
             (task_id, parents)
         })
         .collect::<Vec<_>>();
+    // For auto mode the topology router reads the candidate graph and the
+    // route travels with the plan and the response. A route with
+    // `should_swarm = false` still persists — Alpha's rule that structural
+    // routing never deletes tasks — and the graph keeps the shape measured.
+    let topology_route = if mode == "auto" && !task_specs.is_empty() {
+        let deps = task_specs
+            .iter()
+            .map(|(key, _, parents)| (key.clone(), parents.clone()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        Some(phoenix_orchestrator::topology::route_topology(
+            phoenix_orchestrator::topology::compute_dag_features(&deps),
+            items_were_supplied.then_some(items.as_slice()),
+        ))
+    } else {
+        None
+    };
     let persisted_plan = json!({
         "version": 1,
+        "revision": 1,
         "summary": objective,
         "tasks": task_specs.iter().map(|(key, title, depends_on)| json!({
             "key": key,
@@ -1286,6 +1413,16 @@ async fn create_alpha_swarm(
         })).collect::<Vec<_>>(),
         "source": "alpha_compatible_swarm_request",
         "mode": mode,
+        "auto_replan": input.auto_replan,
+        "requires_consensus": input.requires_consensus,
+        "consensus": Value::Null,
+        "idempotency_key": idempotency_key,
+        "admission_fingerprint": admission_fingerprint,
+        "max_replans": replan_limits.max_replans.unwrap_or(3),
+        "max_consecutive_failures": replan_limits.max_consecutive_failures,
+        "topology_route": topology_route
+            .as_ref()
+            .and_then(|route| serde_json::to_value(route).ok()),
     });
     let plan_json = match serde_json::to_string(&persisted_plan) {
         Ok(plan) => plan,
@@ -1300,6 +1437,40 @@ async fn create_alpha_swarm(
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("swarm plan could not be persisted; recover or remove planning goal {goal_id}"),
         );
+    }
+    // The admission record lands only after the whole goal/plan/swarm
+    // registration succeeded, so a replayed key never binds a partially
+    // created swarm. If the write below fails, the caller may retry without
+    // the key: the fingerprint is deterministic in the request.
+    if let Some(key) = &idempotency_key {
+        if let Some(ledger) = state.capability_ledger.clone() {
+            let ledger = ledger.scoped_to(&owner);
+            let record_id = format!("adm_{}", {
+                use sha2::{Digest, Sha256};
+                hex::encode(Sha256::digest(key.as_bytes()))[..32].to_string()
+            });
+            let admission = json!({
+                "key": key,
+                "fingerprint": admission_fingerprint,
+                "swarm_id": swarm.id,
+                "goal_id": goal_id.to_string(),
+                "created_at": crate::routes::iso_now(),
+            });
+            if let Err(error) = ledger
+                .put_and_append_event(
+                    "swarm_admission",
+                    &record_id,
+                    "bound",
+                    admission,
+                    Some(0),
+                    "swarm_admission_bound",
+                    json!({"swarm_id": swarm.id}),
+                )
+                .await
+            {
+                tracing::warn!(swarm_id = %swarm.id, %error, "idempotency admission record could not be persisted; the key is not bound yet");
+            }
+        }
     }
     let members = vec![(bot.id.clone(), None)];
     let swarm = match state
@@ -1356,15 +1527,45 @@ async fn create_alpha_swarm(
     response["objective"] = json!(objective);
     response["mode"] = json!(mode);
     response["status"] = json!(swarm.state);
+    response["auto_replan"] = json!(input.auto_replan);
+    response["requires_consensus"] = json!(input.requires_consensus);
+    response["replayed"] = json!(false);
+    if let Some(route) = &topology_route {
+        response["topology_route"] = serde_json::to_value(route).unwrap_or(Value::Null);
+    }
     response["cost_projection"] = cost_projection;
     response["task_plan_source"] = json!(if items_were_supplied { "user_supplied_items" } else { "single_goal_task" });
     (StatusCode::CREATED, Json(response)).into_response()
 }
 
-fn alpha_swarm_budget(mut value: Value) -> Result<SwarmBudget, String> {
+/// Alpha's replan-budget fields. They are not part of Phoenix's durable
+/// `SwarmBudget` struct; they travel in the goal's plan JSON, which is where
+/// the step supervisor reads them.
+#[derive(Debug, Clone, Copy, Default)]
+struct AlphaReplanLimits {
+    max_replans: Option<u32>,
+    max_consecutive_failures: Option<u32>,
+}
+
+fn alpha_swarm_budget(mut value: Value) -> Result<(SwarmBudget, AlphaReplanLimits), String> {
     let Some(object) = value.as_object_mut() else {
         return Err("budget must be an object".into());
     };
+    let mut limits = AlphaReplanLimits::default();
+    if let Some(raw) = object.remove("max_replans") {
+        let parsed = raw
+            .as_u64()
+            .filter(|limit| *limit <= 50)
+            .ok_or_else(|| "max_replans must be an integer between 0 and 50".to_owned())?;
+        limits.max_replans = Some(parsed as u32);
+    }
+    if let Some(raw) = object.remove("max_consecutive_failures") {
+        let parsed = raw
+            .as_u64()
+            .filter(|limit| *limit <= 200)
+            .ok_or_else(|| "max_consecutive_failures must be an integer between 0 and 200".to_owned())?;
+        limits.max_consecutive_failures = Some(parsed as u32);
+    }
     let allowed = [
         "max_tasks",
         "max_tokens",
@@ -1379,9 +1580,6 @@ fn alpha_swarm_budget(mut value: Value) -> Result<SwarmBudget, String> {
     ];
     if let Some(unknown) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
         return Err(format!("unsupported Phoenix swarm budget field `{unknown}`"));
-    }
-    if object.contains_key("max_replans") || object.contains_key("max_consecutive_failures") {
-        return Err("Phoenix does not yet persist Alpha max_replans or max_consecutive_failures limits".into());
     }
     for (alpha, phoenix) in [
         ("max_tokens", "max_total_tokens"),
@@ -1403,8 +1601,10 @@ fn alpha_swarm_budget(mut value: Value) -> Result<SwarmBudget, String> {
             .ok_or_else(|| "max_wall_seconds must be a non-negative finite number".to_owned())?;
         object.insert("max_wall_clock_secs".into(), json!(seconds.ceil() as u64));
     }
-    serde_json::from_value(value)
-        .map_err(|_| "budget contains an invalid or unsupported field".into())
+    match serde_json::from_value(value) {
+        Ok(budget) => Ok((budget, limits)),
+        Err(_) => Err("budget contains an invalid or unsupported field".into()),
+    }
 }
 
 /// The plan of a goal, in the shape the projection and the lint read it.

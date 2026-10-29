@@ -6,6 +6,7 @@ pub mod ast_grep;
 pub mod audio;
 pub mod automations;
 pub mod browser;
+pub mod wake_word;
 pub mod bot_work_journal;
 pub mod capability;
 pub mod code_exec;

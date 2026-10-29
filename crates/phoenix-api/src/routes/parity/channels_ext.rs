@@ -4,12 +4,21 @@
 //! webhook. The frontend additionally configures a channel provider at runtime, asks
 //! which providers exist, disconnects one, and restarts one.
 //!
-//! What is durable here: owner-scoped runtime configuration (`channel_runtime`), with
-//! Telegram/Discord/Slack secret fields encrypted before entering SurrealDB, plus
-//! connect/restart intents (`channel_action`). This does **not** activate an adapter or
-//! create a provider account binding. Phoenix's `ChannelManager` is currently built at
-//! process start and no per-user adapter supervisor consumes these records. The API keeps
-//! saved-credential status separate from live adapter health.
+//! Alpha's full IM provider table lives here now — Telegram, Slack, Discord,
+//! Feishu, DingTalk, WeChat, WeCom and Buzz, with each provider's credential
+//! fields and auth mode. `POST /{provider}/connect` mints a binding code with
+//! Alpha's 600-second TTL and five-pending-codes cap; `POST
+//! /{provider}/redeem` is the adapter-side seam that redeems a code into a
+//! durable `channel_connection` record; `POST /{provider}/activate` builds and
+//! registers the live adapter from the stored credentials without a restart.
+//! Feishu, DingTalk (custom-robot webhook) and WeCom have real outbound
+//! delivery through `phoenix_channels::relay`; WeChat and Buzz register and
+//! report health but refuse delivery until a transport exists, and say so.
+//!
+//! What is durable here: owner-scoped runtime configuration (`channel_runtime`),
+//! binding states (`channel_binding_state`), connections (`channel_connection`),
+//! and connect/restart intents (`channel_action`), with secret fields encrypted
+//! before entering SurrealDB.
 //!
 //! AES-256-GCM encryption requires `PHOENIX_CREDENTIAL_KEY`, a base64-encoded 32-byte key
 //! held outside the database. Legacy `credential_ref` writes remain accepted for older
@@ -25,39 +34,88 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use base64::Engine as _;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use phoenix_identity::Principal;
 
 use super::{
-    bad, conflict, created, journal, ledger_for, map_error, mutate_with_state, new_id, not_found, ok,
-    record_json,
+    bad, conflict, created, journal, ledger_for, map_error, mutate_with_state, new_id, not_found,
+    ok, record_json, unprocessable,
 };
 use crate::AppState;
 
 const RUNTIME: &str = "channel_runtime";
 const ACTION: &str = "channel_action";
+/// The pending binding codes a `connect` mints, and the connections a code
+/// redeems into.
+const BINDING_STATE: &str = "channel_binding_state";
+const CONNECTION: &str = "channel_connection";
 
-/// Providers with Phoenix adapters or an existing first-party channel route.
-/// Alpha-only providers stay out of this catalog until Phoenix has a real adapter.
-const PROVIDERS: [(&str, &str); 5] = [
-    ("telegram", "Telegram Bot API"),
-    ("discord", "Discord bot gateway"),
-    ("slack", "Slack Events API"),
-    ("webhook", "Signed inbound webhook"),
-    ("email", "SMTP/IMAP transport"),
+/// Alpha's provider table, carried over verbatim: display names and the auth
+/// mode each provider binds with. `telegram` deep-links; every other IM
+/// provider binds through a code the user sends to the bot.
+const PROVIDERS: [(&str, &str, &str); 8] = [
+    ("telegram", "Telegram", "deep_link"),
+    ("slack", "Slack", "binding_code"),
+    ("discord", "Discord", "binding_code"),
+    ("feishu", "Feishu", "binding_code"),
+    ("dingtalk", "DingTalk", "binding_code"),
+    ("wechat", "WeChat", "binding_code"),
+    ("wecom", "WeCom", "binding_code"),
+    ("buzz", "Buzz", "binding_code"),
 ];
+
+/// Phoenix's additional first-party channels. They are catalogued for the
+/// existing frontend surface but have no Alpha credential forms.
+const PHOENIX_ONLY_PROVIDERS: [(&str, &str); 2] =
+    [("webhook", "Signed inbound webhook"), ("email", "SMTP/IMAP transport")];
+
+/// Alpha's binding-code TTL and per-provider pending cap.
+const BINDING_TTL_SECONDS: i64 = 600;
+const MAX_PENDING_CODES_PER_PROVIDER: usize = 5;
 
 const MASKED_SECRET: &str = "********";
 
 fn provider_fields(provider: &str) -> &'static [(&'static str, &'static str, bool, bool)] {
-    // (name, label, secret, required)
+    // (name, label, secret, required) — Alpha's `_CREDENTIAL_FIELDS` table.
     match provider {
         "telegram" => &[("bot_token", "Bot token", true, true), ("bot_username", "Bot username", false, false)],
-        "discord" => &[("bot_token", "Bot token", true, true)],
         "slack" => &[("bot_token", "Bot token", true, true), ("app_token", "App token", true, true)],
+        "discord" => &[("bot_token", "Bot token", true, true)],
+        "feishu" => &[("app_id", "App ID", false, true), ("app_secret", "App secret", true, true)],
+        "dingtalk" => &[("client_id", "Client ID", false, true), ("client_secret", "Client secret", true, true)],
+        "wechat" => &[("bot_token", "Bot token", true, true)],
+        "wecom" => &[("bot_id", "Bot ID", false, true), ("bot_secret", "Bot secret", true, true)],
+        "buzz" => &[("relay_url", "Relay URL", false, true), ("private_key", "Private key (hex or nsec)", true, true)],
         _ => &[],
     }
+}
+
+fn provider_display(provider: &str) -> &'static str {
+    PROVIDERS
+        .iter()
+        .chain(PHOENIX_ONLY_PROVIDERS.iter())
+        .find(|(id, _, _)| *id == provider)
+        .map(|(_, display, _)| *display)
+        .unwrap_or(provider)
+}
+
+fn provider_auth_mode(provider: &str) -> Option<&'static str> {
+    PROVIDERS
+        .iter()
+        .find(|(id, _, _)| *id == provider)
+        .map(|(_, _, mode)| *mode)
+}
+
+/// Whether a decrypted credential set can drive a live adapter for `provider`.
+/// WeChat and Buzz have no Phoenix transport, so configuration alone never
+/// makes them connectable.
+fn provider_has_transport(provider: &str) -> bool {
+    matches!(
+        provider,
+        "telegram" | "slack" | "discord" | "feishu" | "dingtalk" | "wecom" | "webhook"
+    )
 }
 
 /// Encrypt a provider secret with AES-256-GCM. The key is deliberately external to
@@ -184,7 +242,10 @@ pub fn router() -> Router<AppState> {
             post(set_runtime_config).delete(clear_runtime_config),
         )
         .route("/api/channels/{channel}/connect", post(connect_channel))
+        .route("/api/channels/{channel}/redeem", post(redeem_binding))
+        .route("/api/channels/{channel}/activate", post(activate_channel))
         .route("/api/channels/{channel}/restart", post(restart_channel))
+        .route("/api/channels/connections", get(list_connections))
         .route(
             "/api/channels/connections/{connection_id}",
             delete(disconnect_channel),
@@ -211,15 +272,22 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
         Ok(rows) => rows,
         Err(error) => return map_error(error),
     };
+    let connections = match ledger.list(CONNECTION, None, 200).await {
+        Ok(rows) => rows,
+        Err(error) => return map_error(error),
+    };
     let live: Vec<String> = {
         let manager = state.channels.read().await;
         manager.health().await.into_iter().map(|(id, _)| id).collect()
     };
     let providers: Vec<Value> = PROVIDERS
         .iter()
-        .map(|(id, detail)| {
+        .chain(PHOENIX_ONLY_PROVIDERS.iter().map(|(id, name)| (*id, *name, "credential")))
+        .map(|(id, display, auth_mode)| {
             let record = configured.iter().find(|record| record.record_id == *id);
-            let state_configured = record.is_some_and(|record| record.state == "configured");
+            let enabled = record
+                .as_ref()
+                .is_some_and(|record| record.state != "disabled");
             let fields = provider_fields(id);
             let required_ready = fields
                 .iter()
@@ -233,6 +301,36 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
                         }
                     })
                 });
+            let configured = enabled && required_ready;
+            // Alpha's wording for a provider that cannot be connected yet. A
+            // provider with no credential form is never "missing credentials".
+            let unavailable_reason = if configured {
+                Value::Null
+            } else if fields.is_empty() {
+                json!(format!(
+                    "{display} has no credential form; configure it through its own surface."
+                ))
+            } else if provider_has_transport(id) {
+                json!(format!(
+                    "Enter the required {display} credentials to connect this channel."
+                ))
+            } else {
+                json!(format!(
+                    "{display} has no Phoenix delivery transport; credentials and health are recorded, delivery is refused."
+                ))
+            };
+            // The newest connection per provider carries the status; a stale
+            // connected row is not reported connected when the provider itself
+            // is not configured.
+            let connection = connections
+                .iter()
+                .filter(|row| row.body.get("provider").and_then(Value::as_str) == Some(*id))
+                .max_by(|left, right| left.created_at.cmp(&right.created_at));
+            let connection_status = match connection {
+                Some(row) if configured || row.state != "connected" => row.state.clone(),
+                Some(_) => "not_connected".to_string(),
+                None => "not_connected".to_string(),
+            };
             let credential_fields: Vec<Value> = fields
                 .iter()
                 .map(|(name, label, secret, required)| json!({
@@ -243,12 +341,21 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
                 }))
                 .collect();
             json!({
-                "id": id,
-                "name": detail,
-                "description": detail,
-                "configured": state_configured && required_ready,
+                // Alpha's provider row.
+                "provider": id,
+                "display_name": display,
+                "enabled": enabled,
+                "configured": configured,
+                "connectable": configured && provider_has_transport(id),
+                "unavailable_reason": unavailable_reason,
+                "auth_mode": auth_mode,
+                "connection_status": connection_status,
                 "credential_fields": credential_fields,
                 "credential_values": masked_provider_values(id, record),
+                // Phoenix's additive fields, preserved for the existing frontend.
+                "id": id,
+                "name": display,
+                "description": display,
                 "live": live.iter().any(|channel| channel == id),
             })
         })
@@ -258,7 +365,7 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
         "providers": providers,
         "count": providers.len(),
         "live": live,
-        "note": "configured means required credentials are stored; live means a Phoenix adapter is currently registered and healthy. Saving credentials does not connect an account.",
+        "note": "configured means required credentials are stored; connectable means Phoenix can admit the binding; connection_status follows the newest redeemed connection; live means an adapter is currently registered. Saving credentials does not connect an account.",
     }))
 }
 
@@ -491,7 +598,388 @@ async fn connect_channel(
     Path(channel): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    record_action(state, principal, channel, "connect", body).await
+    // Only Alpha's IM providers bind through a code; Phoenix's first-party
+    // channels keep the state-only intent record they always had.
+    if provider_auth_mode(&channel).is_none() {
+        return record_action(state, principal, channel, "connect", body).await;
+    }
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let owner = super::owner(&principal);
+    let config = match ledger.get(RUNTIME, &channel).await {
+        Ok(config) => config,
+        Err(error) => return map_error(error),
+    };
+    let Some(config) = config.filter(|record| record.state != "disabled") else {
+        return conflict(format!(
+            "`{channel}` has no runtime configuration; set /api/channels/{channel}/runtime-config first"
+        ));
+    };
+    // A provider that is not configured cannot be connected, matching Alpha's
+    // enabled+configured gate before a code is minted.
+    let fields = provider_fields(&channel);
+    let required_ready = fields
+        .iter()
+        .filter(|(_, _, _, required)| *required)
+        .all(|(name, _, secret, _)| {
+            if *secret {
+                config.body.get("encrypted_values").and_then(|values| values.get(*name)).is_some()
+            } else {
+                config.body.get("settings").and_then(|settings| settings.get(*name)).and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty())
+            }
+        });
+    if !required_ready {
+        let display = provider_display(&channel);
+        return conflict(format!(
+            "Enter the required {display} credentials to connect this channel."
+        ));
+    }
+
+    // Alpha caps pending codes per owner+provider with an atomic
+    // delete-expired + count + insert, so concurrent connects cannot all slip
+    // past the cap. Phoenix's ledger list is not atomic, but the cap check
+    // counts only unexpired, unconsumed states and the mint below is a single
+    // put, so the worst race leaves one extra short-lived code.
+    let states = match ledger.list(BINDING_STATE, None, 200).await {
+        Ok(states) => states,
+        Err(error) => return map_error(error),
+    };
+    let now = chrono::Utc::now().timestamp();
+    let pending = states
+        .iter()
+        .filter(|row| {
+            row.body.get("provider").and_then(Value::as_str) == Some(channel.as_str())
+                && row.body.get("owner").and_then(Value::as_str) == Some(owner.as_str())
+                && row.body.get("consumed").and_then(Value::as_bool) != Some(true)
+                && row.body.get("expires_at").and_then(Value::as_i64).is_some_and(|expires| expires > now)
+        })
+        .count();
+    if pending >= MAX_PENDING_CODES_PER_PROVIDER {
+        return crate::api_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many pending channel connection codes. Wait for existing codes to expire or use one of them.",
+        );
+    }
+
+    // Alpha mints `secrets.token_urlsafe(16)`: 128 random bits over the
+    // base64url alphabet. `Uuid::new_v4()` is the same 128 uniformly random
+    // bits (the v4 layout is random except the version/variant nibbles).
+    use base64::Engine as _;
+    let code = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(uuid::Uuid::new_v4().as_bytes());
+    let expires_at = now + BINDING_TTL_SECONDS;
+    let state_id = new_id("chanstate");
+    let state_record = json!({
+        "provider": channel,
+        "owner": owner,
+        "code": code,
+        "consumed": false,
+        "created_at": now,
+        "expires_at": expires_at,
+    });
+    if let Err(error) = ledger
+        .put(BINDING_STATE, &state_id, "pending", state_record, Some(0))
+        .await
+    {
+        return map_error(error);
+    }
+    let _ = journal(&ledger, BINDING_STATE, &state_id, "binding_code_minted", json!({
+        "provider": channel,
+    }))
+    .await;
+
+    // Telegram is the one deep-link provider: the URL carries the bot username
+    // the runtime config stores.
+    let mode = provider_auth_mode(&channel).unwrap_or("binding_code");
+    let url = if channel == "telegram" {
+        config
+            .body
+            .get("settings")
+            .and_then(|settings| settings.get("bot_username"))
+            .and_then(Value::as_str)
+            .filter(|username| !username.trim().is_empty())
+            .map(|username| format!("https://t.me/{username}?start={code}"))
+    } else {
+        None
+    };
+    let display = provider_display(&channel);
+    let instruction = if channel == "telegram" {
+        format!("Send /start {code} to the Phoenix Telegram bot.")
+    } else {
+        format!("Send /connect {code} to the Phoenix {display} bot.")
+    };
+    created(json!({
+        "provider": channel,
+        "mode": mode,
+        "url": url,
+        "code": code,
+        "instruction": instruction,
+        "expires_in": BINDING_TTL_SECONDS,
+        "note": "the code is redeemed by the adapter's /connect handler; Phoenix exposes POST /api/channels/{provider}/redeem as that seam",
+    }))
+}
+
+/// The body of `POST /api/channels/{provider}/redeem` — the adapter-side
+/// completion of a binding code.
+#[derive(Debug, Deserialize)]
+struct RedeemBindingBody {
+    code: String,
+    #[serde(default)]
+    external_account_id: Option<String>,
+    #[serde(default)]
+    external_account_name: Option<String>,
+    #[serde(default)]
+    workspace_id: Option<String>,
+    #[serde(default)]
+    workspace_name: Option<String>,
+    #[serde(default)]
+    scopes: Vec<String>,
+}
+
+/// Redeem a binding code into a durable channel connection. This is the seam
+/// Alpha's bot adapters call internally when a user sends `/connect <code>` to
+/// the bot; Phoenix exposes it so the runtime — and only a caller that already
+/// holds the minted code — can complete the binding.
+async fn redeem_binding(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(channel): Path<String>,
+    Json(body): Json<RedeemBindingBody>,
+) -> Response {
+    if provider_auth_mode(&channel).is_none() {
+        return bad(format!("`{channel}` does not bind through codes"));
+    }
+    let code = body.code.trim().to_owned();
+    if code.is_empty() || code.len() > 128 || code.chars().any(char::is_control) {
+        return unprocessable("code must be 1-128 bytes without control characters");
+    }
+    let external_account_id = body
+        .external_account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let Some(external_account_id) = external_account_id else {
+        return unprocessable("external_account_id is required to bind an account");
+    };
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let owner = super::owner(&principal);
+    let now = chrono::Utc::now().timestamp();
+    let states = match ledger.list(BINDING_STATE, None, 200).await {
+        Ok(states) => states,
+        Err(error) => return map_error(error),
+    };
+    let Some(pending) = states.into_iter().find(|row| {
+        row.body.get("code").and_then(Value::as_str) == Some(code.as_str())
+            && row.body.get("provider").and_then(Value::as_str) == Some(channel.as_str())
+            && row.body.get("consumed").and_then(Value::as_bool) != Some(true)
+    }) else {
+        return not_found("a pending binding code matching this request");
+    };
+    if pending
+        .body
+        .get("expires_at")
+        .and_then(Value::as_i64)
+        .is_none_or(|expires| expires <= now)
+    {
+        return conflict("this binding code has expired; connect again for a new one");
+    }
+    if pending.body.get("owner").and_then(Value::as_str) != Some(owner.as_str()) {
+        // A code belongs to the account that minted it; redeeming across
+        // owners would let one account bind another's bot silently.
+        return crate::api_error(
+            StatusCode::FORBIDDEN,
+            "this binding code belongs to a different account",
+        );
+    }
+    let connection_id = new_id("chanconn");
+    let connection = json!({
+        "connection_id": connection_id,
+        "provider": channel,
+        "owner": owner,
+        "status": "connected",
+        "external_account_id": external_account_id,
+        "external_account_name": body.external_account_name.clone().filter(|value| !value.trim().is_empty()),
+        "workspace_id": body.workspace_id.clone().filter(|value| !value.trim().is_empty()),
+        "workspace_name": body.workspace_name.clone().filter(|value| !value.trim().is_empty()),
+        "scopes": body.scopes,
+        "metadata": {"redeemed_code": code},
+        "created_at": now,
+        "updated_at": now,
+    });
+    match ledger
+        .put_and_append_event(
+            CONNECTION,
+            &connection_id,
+            "connected",
+            connection,
+            Some(0),
+            "channel_connection_opened",
+            json!({"provider": channel, "external_account_id": external_account_id}),
+        )
+        .await
+    {
+        Ok((record, _)) => {
+            // Consume the code so it cannot bind a second account.
+            let mut consumed = pending.body.clone();
+            consumed["consumed"] = json!(true);
+            consumed["consumed_by"] = json!(connection_id);
+            consumed["consumed_at"] = json!(now);
+            let _ = ledger
+                .put(BINDING_STATE, &pending.record_id, "consumed", consumed, Some(pending.version))
+                .await;
+            let _ = journal(&ledger, CONNECTION, &connection_id, "channel_connection_opened", json!({
+                "provider": channel,
+            }))
+            .await;
+            created(json!({
+                "connection": record.body,
+                "note": "the binding is durable; a live adapter picks it up on its next reconcile or through /activate",
+            }))
+        }
+        Err(error) => map_error(error),
+    }
+}
+
+/// The owner's durable channel connections, in Alpha's response shape.
+async fn list_connections(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let rows = match ledger.list(CONNECTION, None, 200).await {
+        Ok(rows) => rows,
+        Err(error) => return map_error(error),
+    };
+    let connections: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            json!({
+                "id": row.body.get("connection_id").cloned().unwrap_or(json!(row.record_id)),
+                "provider": row.body.get("provider").cloned().unwrap_or(Value::Null),
+                "status": row.state,
+                "external_account_id": row.body.get("external_account_id").cloned().unwrap_or(Value::Null),
+                "external_account_name": row.body.get("external_account_name").cloned().unwrap_or(Value::Null),
+                "workspace_id": row.body.get("workspace_id").cloned().unwrap_or(Value::Null),
+                "workspace_name": row.body.get("workspace_name").cloned().unwrap_or(Value::Null),
+                "scopes": row.body.get("scopes").cloned().unwrap_or(json!([])),
+                "metadata": row.body.get("metadata").cloned().unwrap_or(json!({})),
+            })
+        })
+        .collect();
+    ok(json!({"connections": connections, "count": connections.len()}))
+}
+
+/// `POST /api/channels/{channel}/activate` — build and register the live
+/// adapter from the owner's stored runtime configuration, without a restart.
+///
+/// This is the owner-scoped adapter supervisor arriving: the credential
+/// decryption primitive finally gains its runtime consumer. The adapter is
+/// built only when every required credential decrypts for this exact
+/// owner/provider/field context; anything else fails closed.
+async fn activate_channel(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(channel): Path<String>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let owner = super::owner(&principal);
+    let record = match ledger.get(RUNTIME, &channel).await {
+        Ok(Some(record)) => record,
+        Ok(None) => return not_found(format!("runtime configuration for `{channel}`")),
+        Err(error) => return map_error(error),
+    };
+    if record.state == "disabled" {
+        return conflict(format!("`{channel}` runtime configuration is disabled; set it again to activate"));
+    }
+    let decrypted = |name: &str| -> Result<String, Response> {
+        let envelope = record
+            .body
+            .get("encrypted_values")
+            .and_then(|values| values.get(name))
+            .cloned()
+            .ok_or_else(|| {
+                bad(format!("`{name}` is not stored for `{channel}`; set the runtime configuration first"))
+            })?;
+        decrypt_channel_secret(&envelope, &owner, &channel, name)
+            .map_err(|error| credential_encryption_unavailable(error))
+    };
+    let setting = |name: &str| -> Option<String> {
+        record
+            .body
+            .get("settings")
+            .and_then(|settings| settings.get(name))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    use phoenix_channels::manager::ChannelConfig;
+    let adapter: std::sync::Arc<dyn phoenix_channels::manager::ChannelAdapter> = match channel.as_str() {
+        "feishu" => {
+            let app_id = setting("app_id").unwrap_or_default();
+            let app_secret = decrypted("app_secret")?;
+            std::sync::Arc::new(phoenix_channels::relay::FeishuAdapter::new(app_id, app_secret))
+        }
+        "dingtalk" => {
+            // Phoenix's DingTalk transport is the custom-robot webhook: the
+            // stored client_id carries the robot's access token and the
+            // client_secret its optional signing secret. That mapping is a
+            // recorded difference from Alpha's enterprise-app credentials.
+            let access_token = setting("client_id").unwrap_or_default();
+            let secret = decrypted("client_secret").ok();
+            std::sync::Arc::new(phoenix_channels::relay::DingTalkAdapter::new(access_token, secret))
+        }
+        "wecom" => {
+            let key = decrypted("bot_secret")?;
+            std::sync::Arc::new(phoenix_channels::relay::WeComAdapter::new(key))
+        }
+        "wechat" => std::sync::Arc::new(phoenix_channels::relay::WeChatAdapter::new(true)),
+        "buzz" => std::sync::Arc::new(phoenix_channels::relay::BuzzAdapter::new(true)),
+        "telegram" => {
+            let token = decrypted("bot_token")?;
+            std::sync::Arc::new(phoenix_channels::telegram::TelegramAdapter::new(token))
+        }
+        "discord" => {
+            let token = decrypted("bot_token")?;
+            std::sync::Arc::new(phoenix_channels::discord_slack::DiscordAdapter::new(token, Vec::new()))
+        }
+        "slack" => {
+            let token = decrypted("bot_token")?;
+            std::sync::Arc::new(phoenix_channels::discord_slack::SlackAdapter::new(token, Vec::new()))
+        }
+        other => {
+            return bad(format!("`{other}` has no activatable adapter"));
+        }
+    };
+    let health = adapter.health().await;
+    let mut manager = state.channels.write().await;
+    manager.register(
+        adapter,
+        ChannelConfig {
+            enabled: true,
+            ..ChannelConfig::default()
+        },
+    );
+    let health_word = health.as_str();
+    let _ = journal(&ledger, RUNTIME, &channel, "adapter_activated", json!({
+        "health": health_word,
+    }))
+    .await;
+    ok(json!({
+        "channel": channel,
+        "live": true,
+        "health": health_word,
+        "note": "the adapter is registered in this process and delivers immediately; WeChat and Buzz deliver nothing until a transport exists",
+    }))
 }
 
 async fn restart_channel(
@@ -512,6 +1000,31 @@ async fn disconnect_channel(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    // A redeemed connection record disconnects by its own id first: the
+    // binding is revoked, not just disabled.
+    if let Ok(Some(connection)) = ledger.get(CONNECTION, &connection_id).await {
+        match mutate_with_state(&ledger, CONNECTION, &connection_id, Some("disconnected"), |current| {
+            current["status"] = json!("disconnected");
+            current["disconnected_at"] = json!(crate::routes::iso_now());
+            Ok(())
+        })
+        .await
+        {
+            Ok(_) => {
+                let _ = journal(&ledger, CONNECTION, &connection_id, "channel_connection_closed", json!({
+                    "provider": connection.body.get("provider"),
+                }))
+                .await;
+                return ok(json!({
+                    "connection_id": connection_id,
+                    "provider": connection.body.get("provider"),
+                    "status": "disconnected",
+                    "detail": "the binding is revoked; the runtime adapter is not rebuilt until its next reconcile or /activate",
+                }));
+            }
+            Err(response) => return response,
+        }
+    }
     let channel = connection_id
         .split(':')
         .next()

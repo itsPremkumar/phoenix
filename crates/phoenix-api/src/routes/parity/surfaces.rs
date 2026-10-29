@@ -1825,6 +1825,30 @@ pub(super) async fn free_probe(
         .await
     {
         Ok((record, _event)) => {
+            // The probe is a discovery pass, so its outcomes feed the same
+            // durable router state the free chat router and the sync worker
+            // read. A failed probe is inconclusive there: it never proves the
+            // chat path is dead.
+            let outcomes: Vec<(String, bool, Vec<String>, Option<String>)> = probes
+                .iter()
+                .map(|(name, probe)| {
+                    let models = available_models
+                        .iter()
+                        .filter(|model| model.get("provider").and_then(Value::as_str) == Some(name.as_str()))
+                        .filter_map(|model| model.get("id").and_then(Value::as_str).map(str::to_owned))
+                        .collect();
+                    (
+                        name.clone(),
+                        probe.get("ok").and_then(Value::as_bool).unwrap_or(false),
+                        models,
+                        probe.get("error").and_then(Value::as_str).map(str::to_owned),
+                    )
+                })
+                .collect();
+            let router_warning = super::free_router::absorb_discovery(&ledger, &outcomes)
+                .await
+                .err()
+                .map(|response| format!("router state update failed with HTTP {}", response.status().as_u16()));
             ok(json!({
                 "request_id": id,
                 "state": if sync_ok { "completed" } else { "partial" },
@@ -1839,6 +1863,7 @@ pub(super) async fn free_probe(
                 "refreshed_at": checked_at,
                 "updated_at": checked_at,
                 "record": record_json(&record),
+                "router_warning": router_warning,
             }))
         }
         Err(error) => map_error(error),

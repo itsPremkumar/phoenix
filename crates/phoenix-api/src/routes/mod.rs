@@ -21,6 +21,7 @@ pub mod capability_mesh;
 pub mod captures;
 pub mod channels;
 pub mod checkpoints;
+pub mod command_handlers;
 pub mod commands;
 pub mod companies;
 pub mod company;

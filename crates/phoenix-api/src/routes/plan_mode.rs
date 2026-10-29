@@ -46,28 +46,29 @@ pub fn router() -> Router<AppState> {
 ///
 /// `work.normal` and `code.normal` leave policy alone. The `*.plan` modes gate side
 /// effects: they never grant a permission the policy engine would not grant.
-const EXECUTION_MODES: &[&str] = &["work.normal", "work.plan", "code.normal", "code.plan"];
+pub(crate) const EXECUTION_MODES: &[&str] =
+    &["work.normal", "work.plan", "code.normal", "code.plan"];
 
 /// The mode an installation runs before anybody chooses one.
-const DEFAULT_MODE: &str = "work.normal";
+pub(crate) const DEFAULT_MODE: &str = "work.normal";
 
 /// The note a default record carries.
-const DEFAULT_MODE_NOTE: &str = "default: no persisted mode found";
+pub(crate) const DEFAULT_MODE_NOTE: &str = "default: no persisted mode found";
 
 /// The note written when an operator sets the mode.
-const SET_MODE_NOTE: &str = "set via set_mode";
+pub(crate) const SET_MODE_NOTE: &str = "set via set_mode";
 
 /// The stored shape of the execution-mode record.
 #[derive(Debug, Serialize, Deserialize)]
-struct ExecutionModeRecord {
-    mode: String,
-    updated_at: String,
-    actor: String,
-    note: String,
+pub(crate) struct ExecutionModeRecord {
+    pub(crate) mode: String,
+    pub(crate) updated_at: String,
+    pub(crate) actor: String,
+    pub(crate) note: String,
 }
 
 /// The key holding one account's execution mode.
-fn mode_key(owner: &str) -> String {
+pub(crate) fn mode_key(owner: &str) -> String {
     format!("plan-mode.mode.v1.{owner}")
 }
 
@@ -87,7 +88,7 @@ pub struct ExecutionModeRequest {
 }
 
 /// Read the persisted execution-mode record, if there is one.
-async fn read_mode_record(
+pub(crate) async fn read_mode_record(
     state: &AppState,
     owner: &str,
 ) -> Result<Option<ExecutionModeRecord>, String> {
@@ -143,7 +144,7 @@ async fn read_execution_mode(
 /// Alpha gate these two operations behind an administrator. Phoenix keeps the gate but
 /// states it in its own role vocabulary: the owner, an administrator or an operator may
 /// act, and the machine principal counts as the local operator's own automation.
-fn may_dispatch(principal: &crate::Principal) -> bool {
+pub(crate) fn may_dispatch(principal: &crate::Principal) -> bool {
     // Authentication is enforced before a handler runs, so an anonymous principal only
     // reaches this function when the deployment has authentication turned off. In that
     // mode the operator is the machine's own user and the gate would lock them out of

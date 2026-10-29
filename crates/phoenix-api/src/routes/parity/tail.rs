@@ -708,16 +708,61 @@ async fn free_catalog(
     for (name, (_, entry)) in latest {
         providers.insert(name, entry);
     }
+    // The free chat router's durable state carries the real health fields the
+    // probe snapshots cannot know: tri-state chat health, cooldowns, latency
+    // and the ranked eligible candidates. Where both exist the router's newer
+    // values win, because only a chat attempt (or a failed probe's
+    // inconclusive mark) can set them.
+    let projection = super::free_router::router_projection(&state, &ledger).await.ok();
+    if let Some(projection) = &projection {
+        if let Some(router_providers) = projection.get("router_providers").and_then(Value::as_array) {
+            for router_provider in router_providers {
+                let Some(name) = router_provider.get("name").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(measured_at) = router_provider.get("last_checked").and_then(Value::as_str) else {
+                    continue;
+                };
+                let entry = providers.entry(name.to_string()).or_insert_with(|| json!({"name": name}));
+                let probe_older = entry
+                    .get("last_checked")
+                    .and_then(Value::as_str)
+                    .is_none_or(|seen| seen < measured_at);
+                if probe_older {
+                    for field in [
+                        "healthy", "eligible", "discovery_ok", "discovery_error", "last_checked",
+                        "last_success", "last_error", "consecutive_failures", "cooldown_until",
+                        "latency_ms", "model_count", "models", "source_labels",
+                    ] {
+                        if let Some(value) = router_provider.get(field) {
+                            entry[field] = value.clone();
+                        }
+                    }
+                }
+            }
+        }
+    }
     let providers = providers.into_values().collect::<Vec<_>>();
+    let empty = json!([]);
+    let eligible = projection
+        .as_ref()
+        .and_then(|view| view.get("eligible_candidates"))
+        .unwrap_or(&empty);
     ok(json!({
         "source": "phoenix-configured-keyless-providers",
         "updated_at": updated_at,
         "refreshed_at": updated_at,
         "ttl_seconds": 300,
-        "selection_method": "Catalog discovery only; Phoenix does not infer chat health or route free-model calls through this catalog.",
+        "selection_method": "eligible_candidates come from the durable free chat router: ranked by targeted provider, tri-state chat health and configured order, skipping cooldowns. Discovery alone never marks a provider healthy.",
         "health_values": "true=observed chat success, false=observed chat failure, null=not measured",
         "providers": providers,
-        "eligible_candidates": [],
+        "eligible_candidates": eligible,
+        "unavailable_reason": projection.as_ref().and_then(|view| view.get("unavailable_reason").cloned()).unwrap_or(Value::Null),
+        "retry_after_ms": projection.as_ref().and_then(|view| view.get("retry_after_ms").cloned()).unwrap_or(Value::Null),
+        "last_sync_at": projection.as_ref().and_then(|view| view.get("last_sync_at").cloned()).unwrap_or(Value::Null),
+        "due_for_sync": projection.as_ref().and_then(|view| view.get("due_for_sync").cloned()).unwrap_or(json!(true)),
+        "sync_endpoint": "/api/models/free/sync",
+        "chat_endpoint": "/api/models/free/chat",
         "disclaimer": "Keyless provider discovery is not a promise of free pricing or availability. Do not send secrets to anonymous endpoints.",
     }))
 }
@@ -802,6 +847,46 @@ async fn run_swarm_async(
         Ok(id) => id,
         Err(_) => return crate::api_error(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "swarm has an invalid goal identifier"),
     };
+    // Alpha's consensus gate: a swarm created with requires_consensus stays
+    // held out of execution until the evaluated consensus says approved. The
+    // flag lives in the goal's plan document and the result in the newest
+    // swarm_consensus ledger record.
+    let tasks_before_gate = state
+        .tasks()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&owner_id);
+    if let Ok(Some(goal_for_gate)) = tasks_before_gate.get_goal(goal_id).await {
+        let plan_doc: Value = goal_for_gate
+            .plan
+            .as_deref()
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .unwrap_or(Value::Null);
+        let requires_consensus = plan_doc
+            .get("requires_consensus")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if requires_consensus {
+            let consensus =
+                crate::routes::workforce::newest_swarm_consensus_body(&state, &owner_id, &swarm_id)
+                    .await;
+            let approved = consensus
+                .as_ref()
+                .and_then(|body| body.get("result"))
+                .and_then(|result| result.get("approved"))
+                .and_then(Value::as_bool);
+            if approved != Some(true) {
+                let status = consensus
+                    .as_ref()
+                    .and_then(|body| body.get("result"))
+                    .and_then(|result| result.get("status"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("unresolved");
+                return conflict(format!(
+                    "swarm {swarm_id} requires consensus; the recorded result is {status} and execution stays gated"
+                ));
+            }
+        }
+    }
     let tasks = state
         .tasks()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))

@@ -2,8 +2,20 @@
 //!
 //! This is the transport boundary for realtime voice. It reuses Phoenix's configured STT
 //! client and keeps the existing HTTP status response at the same URL. Speech endpointing is
-//! bounded PCM energy detection; wake-word recognition is reported as unavailable unless a
-//! dedicated engine is added and configured.
+//! bounded PCM energy detection.
+//!
+//! Wake-word recognition is a durable port of Alpha's `multimodal/wakeword.py`:
+//! `arm` opens a scored-frame session against the operator's wake-word scorer
+//! endpoint (`tools.realtime_voice.wake_word_endpoint`), every audio frame is
+//! scored, a wake latches until the score drops and hands the retained window
+//! to STT exactly once, and a session without a scorer honestly reports
+//! `not_configured` — never a fake armed state.
+//!
+//! Transcription walks Alpha's local fallback chain: the configured endpoint
+//! (T1) → keyless providers (T2: none ship for speech — recorded as an honest
+//! skip row) → a locally hosted gateway (`tools.stt_local_endpoint`, T3). Every
+//! hop is an attempt row `{tier, engine, error, detail, retryable}` carried on
+//! the transcript event.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -18,6 +30,7 @@ use axum::routing::get;
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
 use phoenix_identity::{Action, Principal, Resource};
+use phoenix_tools::wake_word::{FrameEvent, WakeWordConfig, WakeWordSession};
 use serde_json::{Value, json};
 
 use crate::{AppState, routes::parity::office};
@@ -123,6 +136,11 @@ async fn serve_voice_socket(mut socket: WebSocket, state: AppState, principal: P
     }
 
     let mut conversation: Option<Conversation> = None;
+    // The wake-word session: created by `arm`, fed by every audio frame, and
+    // dropped by `disarm` or `conversation_stop`. It is independent of the
+    // push-to-talk conversation — Alpha's wake session is always listening
+    // while armed.
+    let mut wake_session: Option<WakeWordSession> = None;
     let mut state_name = "idle";
     while let Some(frame) = socket.next().await {
         let message = match frame {
@@ -191,22 +209,30 @@ async fn serve_voice_socket(mut socket: WebSocket, state: AppState, principal: P
                 if send_json(&mut socket, json!({"type":"status","state":"idle","event":"stopped"})).await.is_err() { break; }
             }
             "arm" => {
-                if send_json(&mut socket, json!({"type":"engine","capability":"wake_word","status":"not_configured","detail":"Phoenix has no wake-word recognition engine configured; push-to-talk and configured STT remain available"})).await.is_err() { break; }
+                let config = WakeWordConfig {
+                    endpoint: policy.wake_word_endpoint.clone(),
+                    threshold: policy.wake_word_threshold,
+                    window_frames: policy.wake_word_window_frames.max(1) as usize,
+                    sample_rate: policy.sample_rate,
+                };
+                let mut session = WakeWordSession::from_config(&config);
+                let status = session.arm();
+                if session.engine_ready {
+                    wake_session = Some(session);
+                }
+                if send_json(&mut socket, json!({"type":"engine","capability":"wake_word","status":status["status"].clone(),"detail":status["detail"].clone(),"threshold":status["threshold"].clone(),"armed":status["armed"].clone(),"engine":status["engine"].clone()})).await.is_err() { break; }
             }
             "disarm" => {
+                wake_session = None;
                 state_name = "idle";
                 if send_json(&mut socket, json!({"type":"status","state":"idle","event":"disarmed"})).await.is_err() { break; }
             }
             "audio" => {
-                let Some(active) = conversation.as_mut() else {
-                    if send_json(&mut socket, json!({"type":"error","message":"audio frames ignored: conversation is not active (send conversation_start first)"})).await.is_err() { break; }
-                    continue;
-                };
                 let Some(encoded) = message.get("data").and_then(Value::as_str) else {
                     if send_json(&mut socket, json!({"type":"error","message":"audio data must be base64 PCM16"})).await.is_err() { break; }
                     continue;
                 };
-                let frame_limit = active.sample_rate as usize * 2 * active.frame_ms as usize / 1000 * 4;
+                let frame_limit = policy.sample_rate as usize * 2 * policy.frame_ms as usize / 1000 * 4;
                 let decoded = match decode_pcm(encoded, frame_limit) {
                     Ok(bytes) if bytes.len() % 2 == 0 => bytes,
                     Ok(_) => {
@@ -217,6 +243,83 @@ async fn serve_voice_socket(mut socket: WebSocket, state: AppState, principal: P
                         if send_json(&mut socket, json!({"type":"error","message":error})).await.is_err() { break; }
                         continue;
                     }
+                };
+                // The wake session listens independently of the push-to-talk
+                // conversation: an armed session scores every frame, and a
+                // wake hands its retained window to STT exactly once.
+                if let Some(session) = wake_session.as_mut() {
+                    match phoenix_tools::wake_word::score_frame(
+                        &WakeWordConfig {
+                            endpoint: policy.wake_word_endpoint.clone(),
+                            threshold: policy.wake_word_threshold,
+                            window_frames: policy.wake_word_window_frames.max(1) as usize,
+                            sample_rate: policy.sample_rate,
+                        },
+                        &decoded,
+                    )
+                    .await
+                    {
+                        Ok(score) => match session.push_scored(&decoded, score) {
+                            Ok(FrameEvent::Score { .. }) => {}
+                            Ok(event @ FrameEvent::Wake { .. }) => {
+                                state_name = "processing";
+                                if send_json(&mut socket, json!({"type":"status","state":"processing","event":"wake"})).await.is_err() { break; }
+                                // One STT handoff per wake: the retained
+                                // window goes to the fallback chain, and the
+                                // event carries the transcript or the error
+                                // without killing the session.
+                                let (result, attempts) =
+                                    transcribe_with_fallback(&state, policy.sample_rate, &event.window_pcm()).await;
+                                session.clear_window();
+                                match result {
+                                    Ok((text, engine, tier)) => {
+                                        let event_json = event.to_event("remote_scorer", session.frames_pushed, Some(&text), None);
+                                        let mut transcript = json!({
+                                            "type":"transcript",
+                                            "text":text,
+                                            "language":Value::Null,
+                                            "engine":engine,
+                                            "tier":tier,
+                                            "final":true,
+                                            "reason":"wake_word",
+                                            "wake_score": event_json.get("score").cloned().unwrap_or(Value::Null),
+                                            "attempts": attempts,
+                                        });
+                                        transcript["type"] = json!("wake_transcript");
+                                        if send_json(&mut socket, transcript).await.is_err() { break; }
+                                    }
+                                    Err(error) => {
+                                        let event_json = event.to_event("remote_scorer", session.frames_pushed, None, Some(&error));
+                                        if send_json(&mut socket, json!({
+                                            "type":"wake_error",
+                                            "capability":"stt",
+                                            "status":"failed",
+                                            "detail":error,
+                                            "final":true,
+                                            "wake_score": event_json.get("score").cloned().unwrap_or(Value::Null),
+                                            "attempts": attempts,
+                                        })).await.is_err() { break; }
+                                    }
+                                }
+                                state_name = "listening";
+                            }
+                            Err(invalid) => {
+                                if send_json(&mut socket, json!({"type":"error","message":format!("wake frame rejected: {}", invalid.reason)})).await.is_err() { break; }
+                            }
+                        },
+                        Err(error) => {
+                            // A scorer failure must not kill the session; the
+                            // frame is counted as an unscored miss exactly
+                            // like Alpha logs a failed STT handoff.
+                            if send_json(&mut socket, json!({"type":"score","error":error,"engine":"remote_scorer"})).await.is_err() { break; }
+                        }
+                    }
+                }
+                let Some(active) = conversation.as_mut() else {
+                    if wake_session.is_none() {
+                        if send_json(&mut socket, json!({"type":"error","message":"audio frames ignored: conversation is not active and wake is not armed (send conversation_start or arm first)"})).await.is_err() { break; }
+                    }
+                    continue;
                 };
                 if active.pcm.len().saturating_add(decoded.len()) > max_utterance_bytes {
                     active.pcm.clear();
@@ -277,14 +380,14 @@ async fn serve_voice_socket(mut socket: WebSocket, state: AppState, principal: P
                     active.speech_started = false;
                     state_name = "processing";
                     if send_json(&mut socket, json!({"type":"status","state":"processing","event":"processing","utterance_id":utterance_id})).await.is_err() { break; }
-                    let result = transcribe_pcm(&state, sample_rate, &pcm).await;
+                    let (result, attempts) = transcribe_with_fallback(&state, sample_rate, &pcm).await;
                     match result {
-                        Ok((text, engine)) => {
-                            if send_json(&mut socket, json!({"type":"transcript","text":text,"language":Value::Null,"engine":engine,"tier":"T1","final":true,"utterance_id":utterance_id,"duration_ms":speech_ms,"reason":"silence"})).await.is_err() { break; }
+                        Ok((text, engine, tier)) => {
+                            if send_json(&mut socket, json!({"type":"transcript","text":text,"language":Value::Null,"engine":engine,"tier":tier,"final":true,"utterance_id":utterance_id,"duration_ms":speech_ms,"reason":"silence","attempts":attempts})).await.is_err() { break; }
                         }
                         Err(error) => {
-                            tracing::warn!(%error, "configured realtime STT provider failed");
-                            if send_json(&mut socket, json!({"type":"engine","capability":"stt","status":"failed","detail":"the configured transcription provider did not produce a transcript","final":true,"utterance_id":utterance_id})).await.is_err() { break; }
+                            tracing::warn!(%error, "every speech transcription tier failed");
+                            if send_json(&mut socket, json!({"type":"engine","capability":"stt","status":"failed","detail":error,"final":true,"utterance_id":utterance_id,"attempts":attempts})).await.is_err() { break; }
                         }
                     }
                     state_name = "listening";
@@ -319,13 +422,14 @@ async fn serve_voice_socket(mut socket: WebSocket, state: AppState, principal: P
                 let previous_state = state_name;
                 state_name = "processing";
                 if send_json(&mut socket, json!({"type":"status","state":"processing","event":"processing"})).await.is_err() { break; }
-                match transcribe_pcm(&state, sample_rate, &pcm).await {
-                    Ok((text, engine)) => {
-                        if send_json(&mut socket, json!({"type":"transcript","text":text,"language":Value::Null,"engine":engine,"tier":"T1","final":true})).await.is_err() { break; }
+                let (result, attempts) = transcribe_with_fallback(&state, sample_rate, &pcm).await;
+                match result {
+                    Ok((text, engine, tier)) => {
+                        if send_json(&mut socket, json!({"type":"transcript","text":text,"language":Value::Null,"engine":engine,"tier":tier,"final":true,"attempts":attempts})).await.is_err() { break; }
                     }
                     Err(error) => {
-                        tracing::warn!(%error, "configured realtime STT provider failed");
-                        if send_json(&mut socket, json!({"type":"engine","capability":"stt","status":"failed","detail":"the configured transcription provider did not produce a transcript","final":true})).await.is_err() { break; }
+                        tracing::warn!(%error, "every speech transcription tier failed");
+                        if send_json(&mut socket, json!({"type":"engine","capability":"stt","status":"failed","detail":error,"final":true,"attempts":attempts})).await.is_err() { break; }
                     }
                 }
                 state_name = previous_state;
@@ -343,10 +447,12 @@ fn capabilities_report(state: &AppState, stt: bool, tts: bool) -> Value {
     let max_utterance_bytes = policy
         .max_utterance_bytes
         .min(policy.sample_rate as usize * 2 * 60);
-    let stt_row = json!({"kind":"stt","capability":"stt","tier":"T1","engine":"phoenix_openai_compatible","status":if stt {"available"} else {"not_configured"},"requests":true,"executor":if stt {"configured_endpoint"} else {"unconfigured"}});
+    let wake_configured = endpoint_is_http(policy.wake_word_endpoint.as_deref());
+    let local_stt = endpoint_is_http(policy.stt_local_endpoint.as_deref());
+    let stt_row = json!({"kind":"stt","capability":"stt","tier":"T1","engine":"phoenix_openai_compatible","status":if stt {"available"} else {"not_configured"},"requests":true,"executor":if stt {"configured_endpoint"} else {"unconfigured"},"detail":format!("fallback chain: T1 configured endpoint → T2 keyless (none ship for speech) → T3 local gateway ({}).", if local_stt {"configured"} else {"unconfigured"})});
     let tts_row = json!({"kind":"tts","capability":"tts","tier":"T1","engine":"phoenix_openai_compatible","status":if tts {"available"} else {"not_configured"},"requests":true,"executor":if tts {"configured_endpoint"} else {"unconfigured"}});
-    let wake_row = json!({"kind":"wake_word","capability":"wake_word","tier":"T3","engine":"unconfigured","status":"not_configured","requests":false,"executor":"unconfigured","detail":"No wake-word recognition engine is configured."});
-    let voice = json!({"kind":"voice","capability":"voice","tier":"T3","engine":"phoenix_pcm_energy_endpointing","status":if stt {"available"} else {"not_configured"},"requests":true,"executor":if stt {"configured_stt_endpoint"} else {"unconfigured"},"enabled":stt || tts,"tts":{"autoplay":null,"voice":state.config.tools.tts_voice},"stt":{"model_size":state.config.tools.stt_model,"language":null},"wake_word":{"engine":"unconfigured"},"streaming":{"sample_rate":policy.sample_rate,"frame_ms":policy.frame_ms,"max_frame_bytes":policy.max_message_bytes.min(256 * 1024),"max_utterance_seconds":max_utterance_bytes / (policy.sample_rate as usize * 2)},"detail":"Voice status reflects configuration. Hands-free segmentation uses bounded PCM energy endpointing; wake-word recognition is not configured."});
+    let wake_row = json!({"kind":"wake_word","capability":"wake_word","tier":"T3","engine":if wake_configured {"remote_scorer"} else {"unconfigured"},"status":if wake_configured {"available"} else {"not_configured"},"requests":wake_configured,"executor":if wake_configured {"configured_scorer_endpoint"} else {"unconfigured"},"threshold":policy.wake_word_threshold,"window_frames":policy.wake_word_window_frames,"detail":if wake_configured {"Wake frames are scored by the configured scorer endpoint; a wake hands the retained window to the speech fallback chain exactly once."} else {"No wake-word scorer endpoint is configured. Set tools.realtime_voice.wake_word_endpoint to host one (openWakeWord, Porcupine behind a small service)."}});
+    let voice = json!({"kind":"voice","capability":"voice","tier":"T3","engine":"phoenix_pcm_energy_endpointing","status":if stt {"available"} else {"not_configured"},"requests":true,"executor":if stt {"configured_stt_endpoint"} else {"unconfigured"},"enabled":stt || tts,"tts":{"autoplay":null,"voice":state.config.tools.tts_voice},"stt":{"model_size":state.config.tools.stt_model,"language":null,"local_fallback":if local_stt {"configured"} else {"unconfigured"}},"wake_word":{"engine":if wake_configured {"remote_scorer"} else {"unconfigured"},"threshold":policy.wake_word_threshold,"window_frames":policy.wake_word_window_frames},"streaming":{"sample_rate":policy.sample_rate,"frame_ms":policy.frame_ms,"max_frame_bytes":policy.max_message_bytes.min(256 * 1024),"max_utterance_seconds":max_utterance_bytes / (policy.sample_rate as usize * 2)},"detail":format!("Voice status reflects configuration. Hands-free segmentation uses bounded PCM energy endpointing. Wake-word recognition is {}.", if wake_configured {"armed through the configured scorer endpoint; a wake latches and hands the retained window to the speech fallback chain exactly once"} else {"not configured; arm reports not_configured and never a fake armed state"})});
     json!({"rows":[stt_row,tts_row,wake_row,voice.clone()],"stt":stt_row,"tts":tts_row,"wake_word":wake_row,"voice":voice,"note":"Phoenix reports configured providers without making an outbound probe."})
 }
 
@@ -411,33 +517,133 @@ fn pcm_wav(sample_rate: u32, pcm: &[u8]) -> Result<Vec<u8>, String> {
     Ok(wav)
 }
 
-async fn transcribe_pcm(
+/// One hop of the speech fallback chain, in Alpha's `chain.py` row shape.
+fn stt_attempt_row(tier: &str, engine: &str, error: &str, detail: &str, retryable: Option<bool>) -> Value {
+    json!({
+        "tier": tier,
+        "engine": engine,
+        "error": error,
+        "detail": detail,
+        "retryable": retryable,
+    })
+}
+
+/// Transcribe one utterance by walking Alpha's local fallback chain:
+///
+/// * **T1** — the configured OpenAI-compatible STT endpoint;
+/// * **T2** — keyless network providers: none ship for speech, recorded as an
+///   honest skip row (Alpha's exact reason);
+/// * **T3** — a locally hosted gateway (`tools.stt_local_endpoint`), the
+///   Phoenix counterpart of Alpha's in-process faster-whisper tier.
+///
+/// Both retryable and deterministic failures advance, and every hop is an
+/// attempt row. When every tier is spent the error carries the attempt list,
+/// so the caller's failure event shows the whole walk.
+async fn transcribe_with_fallback(
     state: &AppState,
     sample_rate: u32,
     pcm: &[u8],
-) -> Result<(String, &'static str), String> {
-    if !state.config.tools.stt || !endpoint_is_http(state.config.tools.stt_endpoint.as_deref()) {
-        return Err(
-            "speech-to-text is not configured; set tools.stt=true and tools.stt_endpoint".into(),
-        );
+) -> (Result<(String, &'static str, &'static str), String>, Vec<Value>) {
+    let mut attempts: Vec<Value> = Vec::new();
+    let policy = &state.config.tools.realtime_voice;
+
+    // T1: the configured endpoint.
+    if state.config.tools.stt && endpoint_is_http(state.config.tools.stt_endpoint.as_deref()) {
+        match transcribe_pcm_at(
+            state.config.tools.stt_endpoint.as_deref(),
+            state.config.tools.stt_model.as_str(),
+            state
+                .config
+                .tools
+                .stt_api_key
+                .as_ref()
+                .map(|secret| secret.expose().to_owned()),
+            sample_rate,
+            pcm,
+        )
+        .await
+        {
+            Ok(text) => {
+                attempts.push(stt_attempt_row("T1", "phoenix_openai_compatible", "", "served by the configured STT endpoint", None));
+                return (Ok((text, "phoenix_openai_compatible", "T1")), attempts);
+            }
+            Err(error) => {
+                attempts.push(stt_attempt_row("T1", "phoenix_openai_compatible", "SttEndpointError", &error, Some(true)));
+            }
+        }
+    } else {
+        attempts.push(stt_attempt_row(
+            "T1",
+            "phoenix_openai_compatible",
+            "not_configured",
+            "no configured STT endpoint; set tools.stt=true and tools.stt_endpoint",
+            None,
+        ));
+    }
+
+    // T2: no keyless speech provider ships with Phoenix (Alpha's reason).
+    attempts.push(stt_attempt_row(
+        "T2",
+        "(none)",
+        "skipped_no_provider",
+        "no keyless STT provider ships with Phoenix; anonymous speech transcription has no honest provider",
+        None,
+    ));
+
+    // T3: the locally hosted gateway.
+    if endpoint_is_http(policy.stt_local_endpoint.as_deref()) {
+        match transcribe_pcm_at(
+            policy.stt_local_endpoint.as_deref(),
+            state.config.tools.stt_model.as_str(),
+            None,
+            sample_rate,
+            pcm,
+        )
+        .await
+        {
+            Ok(text) => {
+                attempts.push(stt_attempt_row("T3", "local_faster_whisper_gateway", "", "served by the local STT gateway", None));
+                return (Ok((text, "local_faster_whisper_gateway", "T3")), attempts);
+            }
+            Err(error) => {
+                attempts.push(stt_attempt_row("T3", "local_faster_whisper_gateway", "SttEndpointError", &error, Some(true)));
+            }
+        }
+    } else {
+        attempts.push(stt_attempt_row(
+            "T3",
+            "local_faster_whisper_gateway",
+            "not_configured",
+            "no local STT gateway is configured; set tools.realtime_voice.stt_local_endpoint to add the local tier",
+            None,
+        ));
+    }
+
+    (
+        Err("every speech tier failed; see the attempt list for the walk".to_string()),
+        attempts,
+    )
+}
+
+/// Transcribe PCM16 through one explicit endpoint.
+async fn transcribe_pcm_at(
+    endpoint: Option<&str>,
+    model: &str,
+    api_key: Option<String>,
+    sample_rate: u32,
+    pcm: &[u8],
+) -> Result<String, String> {
+    if !endpoint_is_http(endpoint) {
+        return Err("the STT endpoint is not configured".into());
     }
     let wav = pcm_wav(sample_rate, pcm)?;
     let config = phoenix_tools::audio::AudioConfig {
-        stt_endpoint: state.config.tools.stt_endpoint.clone(),
-        stt_model: state.config.tools.stt_model.clone(),
-        stt_api_key: state
-            .config
-            .tools
-            .stt_api_key
-            .as_ref()
-            .filter(|secret| !secret.is_empty())
-            .map(|secret| secret.expose().to_owned()),
+        stt_endpoint: endpoint.map(str::to_owned),
+        stt_model: model.to_owned(),
+        stt_api_key: api_key,
         ..phoenix_tools::audio::AudioConfig::default()
     };
-    let transcript =
-        phoenix_tools::audio::transcribe(&config, "voice.wav", "audio/wav", &wav, None, None)
-            .await?;
-    Ok((transcript, "phoenix_openai_compatible"))
+    phoenix_tools::audio::transcribe(&config, "voice.wav", "audio/wav", &wav, None, None).await
 }
 
 async fn send_json(socket: &mut WebSocket, value: Value) -> Result<(), axum::Error> {
