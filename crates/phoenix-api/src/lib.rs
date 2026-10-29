@@ -1144,6 +1144,7 @@ pub fn router_with_extras(
         .merge(routes::a2a::router())
         .merge(routes::brain::router())
         .merge(routes::browser::router())
+        .merge(routes::browser_stream::router())
         .merge(routes::channels::router())
         .merge(routes::goal_integrity::router())
         .merge(routes::groups::router())

@@ -557,7 +557,7 @@
 - POST | /api/multimodal/ocr | B | pending
 - POST | /api/multimodal/stt | B | pending
 - POST | /api/multimodal/tts | B | pending
-- WS | /api/multimodal/voice | B | pending
+- WS | /api/multimodal/voice | B | registered
 - GET | /api/notifications | A | registered
 - POST | /api/notifications/{notification_id}/read | A | registered
 - GET | /api/notifications/preferences | A | registered
@@ -837,8 +837,8 @@
 - GET | /api/threads/{thread_id}/artifacts/{path:path} | A | registered
 - PUT | /api/threads/{thread_id}/artifacts/{path:path} | A | registered
 - POST | /api/threads/{thread_id}/branches | A | registered
-- POST | /api/threads/{thread_id}/browser/navigate | A | pending | 1
-- WS | /api/threads/{thread_id}/browser/stream | A | pending | 1
+- POST | /api/threads/{thread_id}/browser/navigate | A | registered
+- WS | /api/threads/{thread_id}/browser/stream | A | registered
 - POST | /api/threads/{thread_id}/compact | A | registered
 - DELETE | /api/threads/{thread_id}/goal | A | registered
 - GET | /api/threads/{thread_id}/goal | A | registered

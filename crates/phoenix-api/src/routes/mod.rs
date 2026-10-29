@@ -16,6 +16,7 @@ pub mod autopilot;
 pub mod batches;
 pub mod brain;
 pub mod browser;
+pub mod browser_stream;
 pub mod capability_mesh;
 pub mod captures;
 pub mod channels;

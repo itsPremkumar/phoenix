@@ -4677,6 +4677,12 @@ pub struct RealtimeVoiceConfig {
     /// Minimum voiced duration before endpointing can produce a transcript.
     #[serde(default = "default_voice_min_speech_ms")]
     pub min_speech_ms: u32,
+    /// Maximum leading silence retained before speech starts.
+    #[serde(default = "default_voice_pre_roll_ms")]
+    pub pre_roll_ms: u32,
+    /// Discard an idle buffer after this much continuous silence.
+    #[serde(default = "default_voice_idle_reset_ms")]
+    pub idle_reset_ms: u32,
     /// Upper bound for an individual JSON WebSocket message.
     #[serde(default = "default_voice_max_message_bytes")]
     pub max_message_bytes: usize,
@@ -4692,6 +4698,8 @@ impl Default for RealtimeVoiceConfig {
             energy_threshold: default_voice_energy_threshold(),
             endpoint_silence_ms: default_voice_endpoint_silence_ms(),
             min_speech_ms: default_voice_min_speech_ms(),
+            pre_roll_ms: default_voice_pre_roll_ms(),
+            idle_reset_ms: default_voice_idle_reset_ms(),
             max_message_bytes: default_voice_max_message_bytes(),
         }
     }
@@ -4709,13 +4717,13 @@ impl RealtimeVoiceConfig {
         if ![10, 20, 30].contains(&self.frame_ms) {
             return Err("frame_ms must be 10, 20, or 30".into());
         }
-        if !(self.sample_rate as usize / 10 * 2..=self.sample_rate as usize * 2 * 60)
+        if !(self.sample_rate as usize / 10 * 2..=48_000 * 2 * 60)
             .contains(&self.max_utterance_bytes)
         {
-            return Err("max_utterance_bytes must bound at least one frame and at most 60 seconds".into());
+            return Err("max_utterance_bytes must bound at least one frame and not exceed 60 seconds at 48 kHz".into());
         }
-        if self.energy_threshold > 32_767 {
-            return Err("energy_threshold must be between 0 and 32767".into());
+        if !(1..=32_767).contains(&self.energy_threshold) {
+            return Err("energy_threshold must be between 1 and 32767".into());
         }
         if !(100..=5_000).contains(&self.endpoint_silence_ms) {
             return Err("endpoint_silence_ms must be between 100 and 5000".into());
@@ -4723,21 +4731,55 @@ impl RealtimeVoiceConfig {
         if !(50..=10_000).contains(&self.min_speech_ms) {
             return Err("min_speech_ms must be between 50 and 10000".into());
         }
+        if self.pre_roll_ms > 2_000 {
+            return Err("pre_roll_ms must be between 0 and 2000".into());
+        }
+        if !(500..=30_000).contains(&self.idle_reset_ms) {
+            return Err("idle_reset_ms must be between 500 and 30000".into());
+        }
         if !(64 * 1024..=8 * 1024 * 1024).contains(&self.max_message_bytes) {
             return Err("max_message_bytes must be between 65536 and 8388608".into());
+        }
+        let effective_max_bytes = self.max_utterance_bytes.min(self.sample_rate as usize * 2 * 60);
+        let max_duration_ms = effective_max_bytes.saturating_mul(1_000)
+            / (self.sample_rate as usize * 2);
+        if max_duration_ms < self.min_speech_ms as usize + self.endpoint_silence_ms as usize {
+            return Err("max_utterance_bytes must fit min_speech_ms plus endpoint_silence_ms".into());
         }
         Ok(())
     }
 }
 
-const fn default_voice_max_sessions() -> usize { 16 }
-const fn default_voice_sample_rate() -> u32 { 16_000 }
-const fn default_voice_frame_ms() -> u32 { 20 }
-const fn default_voice_max_utterance_bytes() -> usize { 16_000 * 2 * 45 }
-const fn default_voice_energy_threshold() -> u32 { 500 }
-const fn default_voice_endpoint_silence_ms() -> u32 { 600 }
-const fn default_voice_min_speech_ms() -> u32 { 250 }
-const fn default_voice_max_message_bytes() -> usize { 4 * 1024 * 1024 }
+const fn default_voice_max_sessions() -> usize {
+    16
+}
+const fn default_voice_sample_rate() -> u32 {
+    16_000
+}
+const fn default_voice_frame_ms() -> u32 {
+    20
+}
+const fn default_voice_max_utterance_bytes() -> usize {
+    16_000 * 2 * 60
+}
+const fn default_voice_energy_threshold() -> u32 {
+    500
+}
+const fn default_voice_endpoint_silence_ms() -> u32 {
+    600
+}
+const fn default_voice_min_speech_ms() -> u32 {
+    250
+}
+const fn default_voice_pre_roll_ms() -> u32 {
+    150
+}
+const fn default_voice_idle_reset_ms() -> u32 {
+    3_000
+}
+const fn default_voice_max_message_bytes() -> usize {
+    4 * 1024 * 1024
+}
 /// The webhook automations.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebhooksConfig {
@@ -6633,6 +6675,23 @@ pub struct ValidationError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn realtime_voice_policy_has_bounded_defaults_and_rejects_invalid_limits() {
+        let mut config = Config::default();
+        assert_eq!(config.tools.realtime_voice.sample_rate, 16_000);
+        assert_eq!(config.tools.realtime_voice.frame_ms, 20);
+        assert!(config.validate().is_empty());
+
+        config.tools.realtime_voice.sample_rate = 8_000;
+        assert!(config.validate().is_empty());
+
+        config.tools.realtime_voice.max_sessions = 0;
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "tools.realtime_voice"));
+    }
 
     #[test]
     fn batch_result_storage_limits_have_safe_defaults_and_validation() {

@@ -391,7 +391,7 @@ response and repeated in the limitations section.
 | 180 | `/api/multimodal/ocr` | present | post — added by `parity/office.rs` |
 | 181 | `/api/multimodal/stt` | present | post — added by `parity/office.rs` |
 | 182 | `/api/multimodal/tts` | present | post — added by `parity/office.rs` |
-| 183 | `/api/multimodal/voice` | present | get — added by `parity/office.rs` |
+| 183 | `/api/multimodal/voice` | present | get status + authenticated WebSocket — `routes/multimodal_voice.rs` |
 | 184 | `/api/notifications/{}/read` | present | post |
 | 185 | `/api/notifications/preferences` | present | get |
 | 186 | `/api/notifications/read-all` | present | post |

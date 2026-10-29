@@ -25,6 +25,17 @@ function walk(dir, out = []) {
 
 const normalise = (path) => path.replace(/\{[^}]*\}/g, '{}');
 
+function hasWebSocketUpgrade(text, handler) {
+  const declaration = new RegExp(`(?:async\\s+)?fn\\s+${handler}\\s*\\(`).exec(text);
+  if (!declaration) return false;
+  const bodyStart = text.indexOf('{', declaration.index);
+  if (bodyStart < 0) return false;
+  // The route's upgrade extractor and callback must both be present in the handler body.
+  // Bound the scan so a different handler later in the same module cannot lend WS markers.
+  const body = text.slice(bodyStart, bodyStart + 12_000);
+  return body.includes('WebSocketUpgrade') && body.includes('.on_upgrade(');
+}
+
 // --- Alpha routes -----------------------------------------------------------
 const alpha = [];
 for (const line of readFileSync(join(ROOT, 'contracts/alpha-parity.md'), 'utf8').split('\n')) {
@@ -49,6 +60,11 @@ for (const file of walk(join(ROOT, 'crates/phoenix-api/src'))) {
     const head = text.slice(start, index - 1);
     for (const verb of head.matchAll(/(?<![A-Za-z_])(get|post|put|patch|delete)\(/g)) {
       phoenix.add(`${verb[1].toUpperCase()} ${normalise(match[1])}`);
+    }
+    for (const handler of head.matchAll(/(?<![A-Za-z_])get\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)/g)) {
+      if (hasWebSocketUpgrade(text, handler[1])) {
+        phoenix.add(`WS ${normalise(match[1])}`);
+      }
     }
   }
 }

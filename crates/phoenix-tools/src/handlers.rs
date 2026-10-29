@@ -403,10 +403,11 @@ async fn browser(request: HandlerRequest<'_>) -> ToolOutput {
         registry,
         name,
         arguments,
+        invocation,
         ..
     } = request;
     match crate::browser::action_for(name) {
-        Some(action) => registry.execute_browser(action, arguments).await,
+        Some(action) => registry.execute_browser(action, arguments, invocation).await,
         None => ToolOutput::error(format!("`{name}` is not a browser tool")),
     }
 }

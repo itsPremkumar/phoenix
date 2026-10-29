@@ -4,10 +4,10 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header, request::Parts};
 use axum::response::{
-    sse::{Event, KeepAlive},
     IntoResponse, Response, Sse,
+    sse::{Event, KeepAlive},
 };
 use axum::routing::get;
 use axum::{Json, Router};
@@ -18,7 +18,7 @@ use phoenix_storage::{
     EventRow, OwnedResource, Ownership, OwnershipRepository, RunRepository, RunRow,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::AppState;
 
@@ -71,6 +71,41 @@ pub(crate) fn require_permission(
         .auth
         .require(principal, Permission::new(resource, action))
         .map_err(|error| crate::phoenix_error(error))
+}
+
+/// Shared WebSocket Origin gate for transports that can drive browser or user capabilities.
+pub(crate) fn origin_allowed(state: &AppState, parts: &Parts) -> bool {
+    let Some(origin) = parts
+        .headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+    else {
+        // Native clients commonly omit Origin. Browser handshakes always include it.
+        return true;
+    };
+    let configured = &state.config.server.cors_origins;
+    if !configured.is_empty() {
+        return configured.iter().any(|allowed| {
+            allowed
+                .trim_end_matches('/')
+                .eq_ignore_ascii_case(origin.trim_end_matches('/'))
+        });
+    }
+    let Ok(origin) = url::Url::parse(origin) else {
+        return false;
+    };
+    let Some(host) = parts
+        .headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return false;
+    };
+    let origin_host = match origin.port() {
+        Some(port) => format!("{}:{port}", origin.host_str().unwrap_or_default()),
+        None => origin.host_str().unwrap_or_default().to_owned(),
+    };
+    origin_host.eq_ignore_ascii_case(host)
 }
 
 pub(crate) fn diagnostic_error(state: &AppState, error: PhoenixError) -> Response {

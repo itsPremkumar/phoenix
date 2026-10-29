@@ -9,6 +9,7 @@
 //! belongs elsewhere. None of them returns a fabricated success.
 
 use std::collections::BTreeMap;
+use std::str::FromStr;
 
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
@@ -16,10 +17,13 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
-use phoenix_identity::Principal;
+use phoenix_core::ThreadId;
+use phoenix_identity::{Action, Principal, Resource};
+use phoenix_storage::{OwnedResource, Ownership};
+use phoenix_tools::{ApprovalState, Origin, ToolInvocation};
 
 use super::{
-    bad, conflict, created, journal, ledger_for, limit_from, load, map_error, mutate_with_state, new_id,
+    bad, conflict, created, journal, ledger_for, limit_from, load, map_error, mutate_and_journal, mutate_with_state, new_id,
     not_found, ok, record_json, required_str, unavailable,
 };
 use crate::AppState;
@@ -268,6 +272,41 @@ async fn browser_navigate(
     Path(thread_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
+    if let Err(response) = crate::routes::browser::require_permission(
+        &state,
+        &principal,
+        Resource::Runs,
+        Action::Execute,
+    ) {
+        return response;
+    }
+    let thread = match ThreadId::from_str(&thread_id) {
+        Ok(thread) => thread,
+        Err(_) => return crate::api_error(axum::http::StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    match state
+        .ownership_repository
+        .check_ownership(OwnedResource::Threads, &thread_id, &principal)
+        .await
+    {
+        Ok(Ownership::Owned) => {}
+        Ok(Ownership::Foreign) => {
+            return crate::api_error(axum::http::StatusCode::FORBIDDEN, "this thread belongs to another account");
+        }
+        Ok(Ownership::Missing) => return not_found(format!("thread `{thread_id}`")),
+        Err(error) => return crate::phoenix_error(error),
+    }
+    if !state
+        .tools
+        .specs()
+        .iter()
+        .any(|spec| spec.name == phoenix_tools::browser::NAVIGATE_TOOL)
+    {
+        return crate::api_error(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "browser navigation is disabled; enable the Phoenix browser toolset",
+        );
+    }
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -279,27 +318,122 @@ async fn browser_navigate(
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return bad("`url` must be an absolute http(s) URL");
     }
+    let persisted_url = match url::Url::parse(&url) {
+        Ok(mut parsed) => {
+            parsed.set_query(None);
+            parsed.set_fragment(None);
+            parsed.to_string()
+        }
+        Err(_) => return bad("`url` must be a valid absolute http(s) URL"),
+    };
     let id = new_id("nav");
+    let owner_id = crate::memory_owner_for_principal(&principal);
     let record = json!({
         "thread_id": thread_id,
-        "url": url,
-        "state_only": true,
-        "detail": "the navigation request is durable; the browser driver performs it",
+        "url": persisted_url,
+        "state_only": false,
+        "detail": "navigation is executed by the owner/thread-scoped Phoenix browser session",
         "requested_at": crate::routes::iso_now(),
     });
-    match ledger.put(BROWSER, &id, "requested", record, Some(0)).await {
-        Ok(record) => (
-            axum::http::StatusCode::ACCEPTED,
-            Json(json!({
-                "request_id": id,
-                "thread_id": record.body["thread_id"],
-                "url": record.body["url"],
-                "state_only": true,
-            })),
+    if let Err(error) = ledger
+        .put_and_append_event(
+            BROWSER,
+            &id,
+            "running",
+            record,
+            Some(0),
+            "browser_navigation_started",
+            json!({"thread_id": thread_id, "url": persisted_url}),
         )
-            .into_response(),
-        Err(error) => map_error(error),
+        .await
+    {
+        return map_error(error);
     }
+
+    let output = state
+        .tools
+        .invoke(
+            ToolInvocation::new(
+                format!("browser-navigation:{id}"),
+                phoenix_tools::browser::NAVIGATE_TOOL,
+                json!({"url": url}),
+            )
+            .with_context(Some(thread), None)
+            .with_owner_id(Some(owner_id))
+            .with_origin(Origin::Product)
+            .with_approval(ApprovalState::ApprovedOnce),
+        )
+        .await
+        .output();
+
+    if output.is_error {
+        if let Err(response) = mutate_and_journal(
+            &ledger,
+            BROWSER,
+            &id,
+            Some("failed"),
+            Some(&["running"]),
+            "browser_navigation_failed",
+            |_| json!({"thread_id": thread_id}),
+            |body| {
+                body["failure"] = json!("browser_tool_failed");
+                body["completed_at"] = json!(crate::routes::iso_now());
+                Ok(())
+            },
+        )
+        .await
+        {
+            return response;
+        }
+        tracing::warn!(request_id = %id, "browser navigation failed");
+        return crate::api_error(
+            axum::http::StatusCode::BAD_GATEWAY,
+            "the configured browser could not complete navigation",
+        );
+    }
+
+    let result = output.structured.unwrap_or_else(|| json!({"text": output.content}));
+    let actual_url = result
+        .get("url")
+        .and_then(Value::as_str)
+        .unwrap_or(url.as_str())
+        .to_owned();
+    let title = result.get("title").and_then(Value::as_str).unwrap_or_default().to_owned();
+    if let Err(response) = mutate_and_journal(
+        &ledger,
+        BROWSER,
+        &id,
+        Some("succeeded"),
+        Some(&["running"]),
+        "browser_navigation_succeeded",
+        |_| json!({"thread_id": thread_id, "title": title, "url": persisted_url}),
+        |body| {
+            body["result"] = json!({
+                "url": actual_url,
+                "title": title,
+                "text_characters": result.get("text").and_then(Value::as_str).map(|text| text.chars().count()).unwrap_or(0),
+            });
+            body["completed_at"] = json!(crate::routes::iso_now());
+            Ok(())
+        },
+    )
+    .await
+    {
+        return response;
+    }
+    (
+        axum::http::StatusCode::ACCEPTED,
+        Json(json!({
+            "request_id": id,
+            "thread_id": thread_id,
+            "url": actual_url,
+            "title": title,
+            "result": result,
+            "state": "succeeded",
+            "state_only": false,
+        })),
+    )
+        .into_response()
 }
 
 async fn threadless_stream(

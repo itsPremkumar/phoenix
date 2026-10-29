@@ -84,6 +84,8 @@ const DEFAULT_MAX_OUTPUT_TOKENS: usize = 10_000;
 // limit even when JSON escaping expands the serialized argument.
 const MAX_TOOL_ARGUMENT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_TOOL_SCHEMA_DEPTH: usize = 32;
+/// Bound owner/thread-scoped Chrome processes. Browser sessions are transient OS resources.
+const MAX_SCOPED_BROWSER_SESSIONS: usize = 32;
 
 /// Environment variables a child process may inherit. Everything else is cleared so provider
 /// credentials and other secrets in the service environment never reach model-requested commands.
@@ -925,6 +927,16 @@ pub struct ToolRegistry {
     /// The browser process, launched on first use. The lock makes one page session safe to
     /// share across clones of this registry.
     browser: std::sync::Arc<std::sync::Mutex<Option<browser::Browser>>>,
+    /// Owner/thread-scoped browser sessions used by API runs. They remain process-local because
+    /// a live Chrome child and DevTools socket cannot be recovered from durable database state.
+    browser_sessions: std::sync::Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<
+                (String, String),
+                std::sync::Arc<std::sync::Mutex<browser::Browser>>,
+            >,
+        >,
+    >,
     /// The launch settings for the browser toolset.
     browser_config: browser::BrowserConfig,
     /// Desktop control: the operator's opt-in policy, and the last capture
@@ -1233,6 +1245,9 @@ impl ToolRegistry {
             audio: audio_config(config),
             code_kernel: code_kernel(config),
             browser: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            browser_sessions: std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
             browser_config: browser_config(config),
             computer_policy: computer::ControlPolicy {
                 enabled: config.computer_control,
@@ -1713,6 +1728,9 @@ impl ToolRegistry {
             audio: audio_config(config),
             code_kernel: code_kernel(config),
             browser: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            browser_sessions: std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
             browser_config: browser_config(config),
             computer_policy: computer::ControlPolicy {
                 enabled: config.computer_control,
@@ -3633,7 +3651,12 @@ impl ToolRegistry {
     /// The browser is blocking, so it runs on the blocking pool. The session is launched on
     /// first use and kept alive for later calls; a failed launch clears nothing, because the
     /// next call should be free to retry after the operator fixes the program path.
-    async fn execute_browser(&self, action: browser::Action, arguments: &Value) -> ToolOutput {
+    async fn execute_browser(
+        &self,
+        action: browser::Action,
+        arguments: &Value,
+        context: InvocationContext,
+    ) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
         };
@@ -3760,24 +3783,19 @@ impl ToolRegistry {
 
         let config = self.browser_config.clone();
         let session = self.browser.clone();
+        let scoped_sessions = self.browser_sessions.clone();
+        let session_key = context.owner_id.map(|owner| {
+            (
+                owner,
+                context
+                    .thread_id
+                    .map(|thread| thread.to_string())
+                    .unwrap_or_else(|| "__owner_session__".to_owned()),
+            )
+        });
         let task = tokio::task::spawn_blocking(move || -> Result<(String, Value), String> {
-            let mut guard = session
-                .lock()
-                .map_err(|_| "the browser session lock is poisoned".to_string())?;
-            if action == browser::Action::Close {
-                *guard = None;
-                return Ok((
-                    "The browser is closed.".to_string(),
-                    json!({"closed": true}),
-                ));
-            }
-            if guard.is_none() {
-                *guard = Some(browser::Browser::launch(&config)?);
-            }
-            let browser = guard
-                .as_mut()
-                .ok_or_else(|| "the browser is not running".to_string())?;
-            match action {
+            let execute_action = |browser: &mut browser::Browser| -> Result<(String, Value), String> {
+                match action {
                 browser::Action::Navigate => {
                     let snapshot = browser.navigate(&url, wait_ms)?;
                     let text = format!("{}\n{}\n\n{}", snapshot.title, snapshot.url, snapshot.text);
@@ -3911,6 +3929,61 @@ impl ToolRegistry {
                         json!({"method": cdp_method, "result": result}),
                     ))
                 }
+                }
+            };
+            if let Some(key) = session_key {
+                if action == browser::Action::Close {
+                    let mut sessions = scoped_sessions.lock().map_err(|_| {
+                        "the owner-scoped browser session lock is poisoned".to_string()
+                    })?;
+                    let closed = sessions.remove(&key).is_some();
+                    return Ok((
+                        if closed { "The browser is closed." } else { "No browser session was open." }.to_string(),
+                        json!({"closed": closed}),
+                    ));
+                }
+                let browser_session = {
+                    let mut sessions = scoped_sessions.lock().map_err(|_| {
+                        "the owner-scoped browser session lock is poisoned".to_string()
+                    })?;
+                    if !sessions.contains_key(&key) {
+                        if sessions.len() >= MAX_SCOPED_BROWSER_SESSIONS {
+                            return Err("the owner-scoped browser session capacity is full".into());
+                        }
+                        sessions.insert(
+                            key.clone(),
+                            std::sync::Arc::new(std::sync::Mutex::new(
+                                browser::Browser::launch(&config)?,
+                            )),
+                        );
+                    }
+                    sessions
+                        .get(&key)
+                        .cloned()
+                        .ok_or_else(|| "the owner-scoped browser session is unavailable".to_string())?
+                };
+                let mut browser = browser_session
+                    .lock()
+                    .map_err(|_| "the browser session lock is poisoned".to_string())?;
+                execute_action(&mut browser)
+            } else {
+                let mut guard = session
+                    .lock()
+                    .map_err(|_| "the browser session lock is poisoned".to_string())?;
+                if action == browser::Action::Close {
+                    *guard = None;
+                    return Ok((
+                        "The browser is closed.".to_string(),
+                        json!({"closed": true}),
+                    ));
+                }
+                if guard.is_none() {
+                    *guard = Some(browser::Browser::launch(&config)?);
+                }
+                let browser = guard
+                    .as_mut()
+                    .ok_or_else(|| "the browser is not running".to_string())?;
+                execute_action(browser)
             }
         })
         .await;
@@ -3919,6 +3992,98 @@ impl ToolRegistry {
             Ok(Err(error)) => ToolOutput::error(error),
             Err(error) => ToolOutput::error(format!("the browser task failed: {error}")),
         }
+    }
+
+    /// Ensure an authenticated API caller has a browser page in their thread-scoped session.
+    /// This never falls back to the registry-global browser because that page may contain
+    /// another caller's cookies or private account state.
+    pub async fn browser_live_open(
+        &self,
+        owner_id: String,
+        thread_id: String,
+        seed_url: Option<String>,
+    ) -> Result<(), String> {
+        let sessions = self.browser_sessions.clone();
+        let config = self.browser_config.clone();
+        tokio::task::spawn_blocking(move || {
+            let key = (owner_id, thread_id);
+            let browser_session = {
+                let mut sessions = sessions
+                    .lock()
+                    .map_err(|_| "the owner-scoped browser session lock is poisoned".to_string())?;
+                if !sessions.contains_key(&key) {
+                    if sessions.len() >= MAX_SCOPED_BROWSER_SESSIONS {
+                        return Err("the owner-scoped browser session capacity is full".to_string());
+                    }
+                    sessions.insert(
+                        key.clone(),
+                        std::sync::Arc::new(std::sync::Mutex::new(
+                            browser::Browser::launch(&config)?,
+                        )),
+                    );
+                }
+                sessions
+                    .get(&key)
+                    .cloned()
+                    .ok_or_else(|| "the owner-scoped browser session is unavailable".to_string())?
+            };
+            if let Some(url) = seed_url {
+                let mut browser = browser_session
+                    .lock()
+                    .map_err(|_| "the browser session lock is poisoned".to_string())?;
+                browser.navigate(&url, 0)?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|error| format!("browser startup task failed: {error}"))?
+    }
+
+    /// Capture a frame from an existing authenticated owner/thread session.
+    pub async fn browser_live_frame(
+        &self,
+        owner_id: String,
+        thread_id: String,
+    ) -> Result<(Vec<u8>, String, String), String> {
+        let sessions = self.browser_sessions.clone();
+        tokio::task::spawn_blocking(move || {
+            let browser_session = sessions
+                .lock()
+                .map_err(|_| "the owner-scoped browser session lock is poisoned".to_string())?
+                .get(&(owner_id, thread_id))
+                .cloned()
+                .ok_or_else(|| "the owner-scoped browser session is not open".to_string())?;
+            let mut browser = browser_session
+                .lock()
+                .map_err(|_| "the browser session lock is poisoned".to_string())?;
+            browser.live_frame()
+        })
+        .await
+        .map_err(|error| format!("browser frame task failed: {error}"))?
+    }
+
+    /// Dispatch one validated live-view event to an existing owner/thread page.
+    pub async fn browser_live_input(
+        &self,
+        owner_id: String,
+        thread_id: String,
+        event: Value,
+    ) -> Result<(), String> {
+        let sessions = self.browser_sessions.clone();
+        tokio::task::spawn_blocking(move || {
+            let browser_session = sessions
+                .lock()
+                .map_err(|_| "the owner-scoped browser session lock is poisoned".to_string())?
+                .get(&(owner_id, thread_id))
+                .cloned()
+                .ok_or_else(|| "the owner-scoped browser session is not open".to_string())?;
+            let mut browser = browser_session
+                .lock()
+                .map_err(|_| "the browser session lock is poisoned".to_string())?;
+            browser.dispatch_live_input(&event)
+        })
+        .await
+        .map_err(|error| format!("browser input task failed: {error}"))?
     }
 
     async fn execute_vision_analyze(&self, arguments: &Value) -> ToolOutput {

@@ -483,6 +483,120 @@ impl Browser {
         Ok(bytes)
     }
 
+    /// Capture one bounded JPEG frame and its live page metadata for the authenticated viewer.
+    pub fn live_frame(&mut self) -> Result<(Vec<u8>, String, String), String> {
+        self.socket.call("Page.enable", json!({}))?;
+        let response = self.socket.call(
+            "Page.captureScreenshot",
+            json!({"format":"jpeg","quality":75,"captureBeyondViewport":false}),
+        )?;
+        let data = response
+            .get("data")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "the browser returned no live frame".to_string())?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|_| "the browser returned an invalid live frame".to_string())?;
+        if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+            return Err("the browser live frame is empty or exceeds 8 MiB".into());
+        }
+        let url = self.location()?;
+        let title = self
+            .socket
+            .evaluate("document.title")?
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        Ok((bytes, url, title))
+    }
+
+    /// Dispatch a bounded, allowlisted live-view input event through DevTools.
+    pub fn dispatch_live_input(&mut self, event: &Value) -> Result<(), String> {
+        let kind = event
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "input event requires a string `type`".to_string())?;
+        match kind {
+            "navigate" => {
+                let url = event
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "navigate input requires a URL".to_string())?;
+                let parsed = url::Url::parse(url)
+                    .map_err(|_| "live navigation requires a valid absolute http(s) URL".to_string())?;
+                if !matches!(parsed.scheme(), "http" | "https") {
+                    return Err("live navigation only supports http(s) URLs".into());
+                }
+                self.navigate(url, 500)?;
+            }
+            "back" => {
+                self.history("back")?;
+            }
+            "forward" => {
+                self.history("forward")?;
+            }
+            "click" | "move" | "down" | "up" | "wheel" => {
+                let x = live_coordinate(event, "x")?;
+                let y = live_coordinate(event, "y")?;
+                if kind == "wheel" {
+                    let dx = live_delta(event, "dx")?;
+                    let dy = live_delta(event, "dy")?;
+                    self.socket.call(
+                        "Input.dispatchMouseEvent",
+                        json!({"type":"mouseWheel","x":x,"y":y,"deltaX":dx,"deltaY":dy}),
+                    )?;
+                } else if kind == "move" {
+                    self.socket.call(
+                        "Input.dispatchMouseEvent",
+                        json!({"type":"mouseMoved","x":x,"y":y}),
+                    )?;
+                } else {
+                    let button = live_button(event)?;
+                    let down = kind == "down" || kind == "click";
+                    let up = kind == "up" || kind == "click";
+                    if down {
+                        self.socket.call(
+                            "Input.dispatchMouseEvent",
+                            json!({"type":"mousePressed","x":x,"y":y,"button":button,"clickCount":1}),
+                        )?;
+                    }
+                    if up {
+                        self.socket.call(
+                            "Input.dispatchMouseEvent",
+                            json!({"type":"mouseReleased","x":x,"y":y,"button":button,"clickCount":1}),
+                        )?;
+                    }
+                }
+            }
+            "key" => {
+                let key = event
+                    .get("key")
+                    .and_then(Value::as_str)
+                    .filter(|key| !key.is_empty() && key.len() <= 64)
+                    .ok_or_else(|| "key input requires a key of 1 to 64 bytes".to_string())?;
+                if !self.press(key)? {
+                    return Err("the key is not in Phoenix's safe key allowlist".into());
+                }
+            }
+            "text" => {
+                let text = event
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty() && text.len() <= 8 * 1024)
+                    .ok_or_else(|| "text input must contain 1 to 8192 bytes".to_string())?;
+                self.socket.call("Input.insertText", json!({"text":text}))?;
+            }
+            "activate_tab" => {
+                return Err(
+                    "this Phoenix browser session supports one tab; tab activation is unavailable"
+                        .into(),
+                );
+            }
+            _ => return Err(format!("unsupported browser input event `{kind}`")),
+        }
+        Ok(())
+    }
+
     /// Go back or forward in the page history and report whether the page moved.
     pub fn history(&mut self, direction: &str) -> Result<bool, String> {
         let expression = match direction {
@@ -666,6 +780,35 @@ impl Browser {
             ));
         }
         self.socket.call(method, params)
+    }
+}
+
+fn live_coordinate(event: &Value, field: &str) -> Result<f64, String> {
+    event
+        .get(field)
+        .and_then(Value::as_f64)
+        .filter(|value| value.is_finite() && (0.0..=32_768.0).contains(value))
+        .ok_or_else(|| format!("`{field}` must be a finite coordinate from 0 to 32768"))
+}
+
+fn live_delta(event: &Value, field: &str) -> Result<f64, String> {
+    event
+        .get(field)
+        .and_then(Value::as_f64)
+        .filter(|value| value.is_finite() && (-10_000.0..=10_000.0).contains(value))
+        .ok_or_else(|| format!("`{field}` must be a finite delta from -10000 to 10000"))
+}
+
+fn live_button(event: &Value) -> Result<&'static str, String> {
+    match event
+        .get("button")
+        .and_then(Value::as_str)
+        .unwrap_or("left")
+    {
+        "left" => Ok("left"),
+        "middle" => Ok("middle"),
+        "right" => Ok("right"),
+        _ => Err("mouse button must be left, middle, or right".into()),
     }
 }
 
@@ -1310,6 +1453,19 @@ mod tests {
         assert!(checked_selector("  #main  ").is_ok());
         assert!(checked_selector("").is_err());
         assert!(checked_selector(&"x".repeat(513)).is_err());
+    }
+
+    #[test]
+    fn live_browser_input_fields_are_bounded_and_allowlisted() {
+        let event = json!({"x": 1280, "y": 720, "dx": -100, "dy": 100});
+        assert_eq!(live_coordinate(&event, "x").unwrap(), 1280.0);
+        assert_eq!(live_delta(&event, "dx").unwrap(), -100.0);
+        assert!(live_coordinate(&json!({"x": -1}), "x").is_err());
+        assert!(live_coordinate(&json!({"x": 32769}), "x").is_err());
+        assert!(live_delta(&json!({"dy": 10001}), "dy").is_err());
+        assert_eq!(live_button(&json!({})).unwrap(), "left");
+        assert_eq!(live_button(&json!({"button":"right"})).unwrap(), "right");
+        assert!(live_button(&json!({"button":"launch"})).is_err());
     }
 
     #[test]
