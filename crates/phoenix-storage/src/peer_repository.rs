@@ -61,8 +61,10 @@ pub trait PeerRepository: Send + Sync {
     async fn peer_pairing(&self, peer_id: &str) -> Result<Option<PeerPairingRow>>;
     async fn list_peer_pairings(&self) -> Result<Vec<PeerPairingRow>>;
     async fn revoke_peer_pairing(&self, peer_id: &str) -> Result<bool>;
-    /// Bind a paired installation's inbound bearer to a peer without persisting
-    /// or returning the bearer itself. Implementations must require an active pairing.
+    /// Bind the shared bearer for a peer. Implementations must require an active pairing,
+    /// must persist only a one-way digest for inbound verification, and must keep the
+    /// bearer retrievable through [`PeerRepository::peer_outbound_token`] so outbound
+    /// delivery can authenticate. The bearer must never be returned by a pairing row.
     async fn bind_peer_inbound_token(&self, _peer_id: &str, _token: &str) -> Result<()> {
         Err(PhoenixError::Unavailable(
             "peer bearer credentials are not supported by this repository".into(),
@@ -73,6 +75,16 @@ pub trait PeerRepository: Send + Sync {
     async fn peer_for_inbound_token(&self, _token: &str) -> Result<Option<String>> {
         Err(PhoenixError::Unavailable(
             "peer bearer credentials are not supported by this repository".into(),
+        ))
+    }
+    /// Return the shared bearer this installation presents when delivering to the peer.
+    ///
+    /// Only the outbound transport may call this, and the value must never be copied into
+    /// a row, log line or response body. Repositories without credential support fail
+    /// closed rather than delivering unauthenticated.
+    async fn peer_outbound_token(&self, _peer_id: &str) -> Result<Option<String>> {
+        Err(PhoenixError::Unavailable(
+            "peer outbound credentials are not supported by this repository".into(),
         ))
     }
     /// Resolve the local conversation owner assigned when this peer was paired.

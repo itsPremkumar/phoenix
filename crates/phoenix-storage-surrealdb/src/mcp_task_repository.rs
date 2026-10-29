@@ -166,7 +166,7 @@ impl SurrealMcpTaskRepository {
             .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
         if existing.is_empty() {
             transaction
-                .query("CREATE type::thing('ops_notification', $record_key) CONTENT { record_id: $id, owner_id: $owner, kind: 'mcp_task', title: $title, body: $body, subject: $subject, state: 'unread', read_at: NONE, created_at: $created_at } RETURN AFTER;")
+                .query("CREATE type::record('ops_notification', $record_key) CONTENT { record_id: $id, owner_id: $owner, kind: 'mcp_task', title: $title, body: $body, subject: $subject, state: 'unread', read_at: NONE, created_at: $created_at } RETURN AFTER;")
                 .bind(("record_key", value(record_key)))
                 .bind(("id", value(id)))
                 .bind(("owner", value(owner_id.to_owned())))
@@ -260,7 +260,7 @@ impl McpTaskRepository for SurrealMcpTaskRepository {
         self.engine
             .transaction(move |transaction| Box::pin(async move {
                 transaction
-                    .query("CREATE type::thing('mcp_task', $record_id) CONTENT $record RETURN AFTER;")
+                    .query("CREATE type::record('mcp_task', $record_id) CONTENT $record RETURN AFTER;")
                     .bind(("record_id", value(record_id)))
                     .bind(("record", value(record.clone())))
                     .await

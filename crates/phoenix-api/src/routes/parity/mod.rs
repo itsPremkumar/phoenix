@@ -372,6 +372,7 @@ pub mod missions_ext;
 pub mod mods_ext;
 pub mod office;
 pub mod ops_tail;
+pub mod peer_delivery;
 pub mod peer_network;
 pub mod projects;
 pub mod scheduled;

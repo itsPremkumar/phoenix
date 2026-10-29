@@ -120,7 +120,7 @@ impl SurrealAssistantRepository {
         };
         self.engine
             .query_with::<CompatThreadRecord>(
-                "CREATE type::thing('assistant_thread', $record_id) CONTENT $record RETURN AFTER;",
+                "CREATE type::record('assistant_thread', $record_id) CONTENT $record RETURN AFTER;",
                 vec![
                     ("record_id", value(record.record_id.clone())),
                     ("record", value(record)),
@@ -197,7 +197,7 @@ impl AssistantRepository for SurrealAssistantRepository {
         };
         self.engine
             .query_with::<AssistantRecord>(
-                "CREATE type::thing('assistant_compat', $record_id) CONTENT $record RETURN AFTER;",
+                "CREATE type::record('assistant_compat', $record_id) CONTENT $record RETURN AFTER;",
                 vec![
                     ("record_id", value(record.record_id.clone())),
                     ("record", value(record)),
@@ -403,7 +403,7 @@ impl AssistantRepository for SurrealAssistantRepository {
         };
         self.engine
             .query_with::<CompatRunRecord>(
-                "CREATE type::thing('assistant_run', $record_id) CONTENT $record RETURN AFTER;",
+                "CREATE type::record('assistant_run', $record_id) CONTENT $record RETURN AFTER;",
                 vec![
                     ("record_id", value(record.record_id.clone())),
                     ("record", value(record)),

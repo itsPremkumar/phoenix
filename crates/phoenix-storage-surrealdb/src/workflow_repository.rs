@@ -110,7 +110,7 @@ impl SurrealWorkflowRepository {
         let _: Vec<Envelope> = self
             .engine
             .query_with(
-                "CREATE type::thing($table, $id) CONTENT $record RETURN AFTER;",
+                "CREATE type::record($table, $id) CONTENT $record RETURN AFTER;",
                 vec![
                     ("table", value(table.to_owned())),
                     ("id", value(id.to_owned())),
@@ -351,7 +351,7 @@ impl WorkflowRepository for SurrealWorkflowRepository {
             None,
         )?;
         let rows: Vec<SeqRecord> = self.engine.query_with_at(
-            "BEGIN TRANSACTION; LET $previous = (SELECT VALUE seq FROM phoenix_workflow_event WHERE run_id = $run ORDER BY seq DESC LIMIT 1)[0] ?? 0; LET $next = $previous + 1; CREATE type::thing('phoenix_workflow_event', $id) CONTENT { record_id: $id, payload: $payload, workflow_id: NONE, run_id: $run, created_at: $created, version: NONE, seq: $next, name: NONE, state: NONE, due_at: NONE, enabled: NONE, node: $node, path: NONE }; RETURN { seq: $next }; COMMIT TRANSACTION;",
+            "BEGIN TRANSACTION; LET $previous = (SELECT VALUE seq FROM phoenix_workflow_event WHERE run_id = $run ORDER BY seq DESC LIMIT 1)[0] ?? 0; LET $next = $previous + 1; CREATE type::record('phoenix_workflow_event', $id) CONTENT { record_id: $id, payload: $payload, workflow_id: NONE, run_id: $run, created_at: $created, version: NONE, seq: $next, name: NONE, state: NONE, due_at: NONE, enabled: NONE, node: $node, path: NONE }; RETURN { seq: $next }; COMMIT TRANSACTION;",
             vec![("id",value(e.id.clone())),("payload",value(env.payload)),("run",value(e.run_id.clone())),("created",value(e.created_at.clone())),("node",crate::engine::optional(e.node.clone()))],
             4,
         ).await.map_err(Self::storage)?;

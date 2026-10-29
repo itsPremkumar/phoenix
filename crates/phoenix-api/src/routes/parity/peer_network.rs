@@ -1285,9 +1285,20 @@ async fn post_message(
     match ledger.put(MESSAGE, &id, "unread", record, Some(0)).await {
         Ok(record) => {
             let _ = journal(&ledger, CONVERSATION, &conversation_id, "message_appended",
-                json!({"message_id": id})).await;
+                json!({"message_id": &id})).await;
             let mut response = message_view(&record);
             response["message"] = record_view(&record);
+            response["conversation_id"] = json!(conversation_id);
+            let delivery = deliver_and_record(
+                &state,
+                &ledger,
+                &conversation_id,
+                &id,
+                &peer_id,
+                &record.body,
+            )
+            .await;
+            response["delivery"] = delivery;
             created(response)
         }
         Err(error) => map_error(error),
@@ -1452,14 +1463,84 @@ async fn send_message(
     match ledger.put(MESSAGE, &id, "unread", record, Some(0)).await {
         Ok(record) => {
             let _ = journal(&ledger, CONVERSATION, &conversation_id, "message_appended",
-                json!({"message_id": id})).await;
+                json!({"message_id": &id})).await;
             let mut response = message_view(&record);
             response["message"] = record_view(&record);
             response["conversation_id"] = json!(conversation_id);
+            let delivery = deliver_and_record(
+                &state,
+                &ledger,
+                &conversation_id,
+                &id,
+                &peer_id,
+                &record.body,
+            )
+            .await;
+            response["delivery"] = delivery;
             created(response)
         }
         Err(error) => map_error(error),
     }
+}
+
+/// Deliver a persisted outbound message and record what actually happened.
+///
+/// A receipt is written only from a real HTTP result (`delivered`/`failed`); a delivery
+/// that was never attempted writes none, so no surface can mistake "not sent" for "sent".
+/// Every attempt is journalled under the conversation, which is the audit trail Alpha
+/// does not keep.
+async fn deliver_and_record(
+    state: &AppState,
+    ledger: &std::sync::Arc<dyn CapabilityLedger>,
+    conversation_id: &str,
+    message_id: &str,
+    peer_id: &str,
+    record: &Value,
+) -> Value {
+    let outcome =
+        super::peer_delivery::deliver_message(state.peer_repository.as_ref(), peer_id, record).await;
+    if let Some(receipt_state) = outcome.receipt_state() {
+        if let Some(repository) = state.peer_repository.as_ref() {
+            let repository = repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER);
+            if let Err(error) = repository
+                .record_peer_receipt(
+                    message_id,
+                    peer_id,
+                    receipt_state,
+                    Some(outcome.detail.as_str()),
+                )
+                .await
+            {
+                tracing::warn!(
+                    message_id,
+                    peer_id,
+                    detail = %error.public_message(),
+                    "the peer delivery receipt could not be recorded"
+                );
+            }
+        }
+    }
+    let _ = journal(
+        ledger,
+        CONVERSATION,
+        conversation_id,
+        "peer_delivery",
+        json!({
+            "message_id": message_id,
+            "peer_id": peer_id,
+            "state": outcome.state,
+            "attempts": outcome.attempts,
+            "latency_ms": outcome.latency_ms,
+            "detail": outcome.detail,
+        }),
+    )
+    .await;
+    json!({
+        "state": outcome.state,
+        "attempts": outcome.attempts,
+        "latency_ms": outcome.latency_ms,
+        "detail": outcome.detail,
+    })
 }
 
 async fn mark_read(

@@ -131,7 +131,7 @@ impl CrossSessionRepository for SurrealCrossSessionRepository {
         let id = peer.id.clone();
         let now = chrono::Utc::now().to_rfc3339();
         let rows = self.core.engine().query_with::<PeerRecord>(
-            "UPSERT type::thing('session_peer', $id) SET record_id = $id, session_id = $session, name = $name, working_directory = $directory, machine_id = $machine, mode = $mode, status = $status, inbox_bound = $bound, last_seen_at = $now, created_at = created_at ?? $now RETURN AFTER;",
+            "UPSERT type::record('session_peer', $id) SET record_id = $id, session_id = $session, name = $name, working_directory = $directory, machine_id = $machine, mode = $mode, status = $status, inbox_bound = $bound, last_seen_at = $now, created_at = created_at ?? $now RETURN AFTER;",
             vec![("id", value(id)), ("session", value(peer.session_id.clone())), ("name", value(peer.name.clone())), ("directory", crate::engine::optional(peer.working_directory.clone())), ("machine", value(peer.machine_id.clone())), ("mode", value(peer.mode.clone())), ("status", value(peer.status.clone())), ("bound", value(peer.inbox_bound)), ("now", value(now))],
         ).await.map_err(Self::err)?;
         if rows.is_empty() {
@@ -207,7 +207,7 @@ impl CrossSessionRepository for SurrealCrossSessionRepository {
     }
     async fn insert_session_message(&self, m: &SessionMessageRow) -> Result<()> {
         let id = m.id.clone();
-        let rows = self.core.engine().query_with::<MessageRecord>("CREATE type::thing('session_message', $id) CONTENT { record_id: $id, from_session_id: $from_session, to_session_id: $to_session, from_name: $from_name, to_name: $to_name, body: $body, status: $status, reason: $reason, sender_machine: $machine, created_at: $created, expires_at: $expires, read_at: $read } RETURN AFTER;", vec![("id", value(id)), ("from_session", value(m.from_session_id.clone())), ("to_session", value(m.to_session_id.clone())), ("from_name", value(m.from_name.clone())), ("to_name", value(m.to_name.clone())), ("body", value(m.body.clone())), ("status", value(m.status.clone())), ("reason", crate::engine::optional(m.reason.clone())), ("machine", value(m.sender_machine.clone())), ("created", value(chrono::Utc::now().to_rfc3339())), ("expires", crate::engine::optional(m.expires_at.clone())), ("read", crate::engine::optional(m.read_at.clone()))]).await.map_err(Self::err)?;
+        let rows = self.core.engine().query_with::<MessageRecord>("CREATE type::record('session_message', $id) CONTENT { record_id: $id, from_session_id: $from_session, to_session_id: $to_session, from_name: $from_name, to_name: $to_name, body: $body, status: $status, reason: $reason, sender_machine: $machine, created_at: $created, expires_at: $expires, read_at: $read } RETURN AFTER;", vec![("id", value(id)), ("from_session", value(m.from_session_id.clone())), ("to_session", value(m.to_session_id.clone())), ("from_name", value(m.from_name.clone())), ("to_name", value(m.to_name.clone())), ("body", value(m.body.clone())), ("status", value(m.status.clone())), ("reason", crate::engine::optional(m.reason.clone())), ("machine", value(m.sender_machine.clone())), ("created", value(chrono::Utc::now().to_rfc3339())), ("expires", crate::engine::optional(m.expires_at.clone())), ("read", crate::engine::optional(m.read_at.clone()))]).await.map_err(Self::err)?;
         if rows.is_empty() {
             return Err(PhoenixError::Storage(
                 "SurrealDB did not persist the session message".into(),

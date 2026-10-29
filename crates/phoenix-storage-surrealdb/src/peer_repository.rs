@@ -57,6 +57,10 @@ struct Pairing {
     /// never stored in SurrealDB or exposed through `PeerPairingRow`.
     #[serde(default)]
     inbound_token_hash: Option<String>,
+    /// The shared bearer kept for outbound presentation. Never mapped into
+    /// `PeerPairingRow`, so no route can echo it back.
+    #[serde(default)]
+    outbound_token: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct Receipt {
@@ -184,7 +188,7 @@ impl PeerRepository for SurrealPeerRepository {
             created_at,
             updated_at: Some(chrono::Utc::now().to_rfc3339()),
         };
-        let rows: Vec<Identity> = self.core.engine().query_with("UPSERT type::thing('phoenix_peer_identity', $key) SET record_id=$record_id, agent_id=$agent_id, owner_id=$owner, name=$name, addresses=$addresses, transport_state=$transport, created_at=created_at ?? $now, updated_at=$now RETURN AFTER;", vec![("key", value(key)), ("record_id", value(record.record_id)), ("agent_id", crate::engine::optional(record.agent_id)), ("owner", value(record.owner_id)), ("name", value(record.name)), ("addresses", value(record.addresses)), ("transport", value(record.transport_state)), ("now", value(record.created_at))]).await.map_err(Self::err)?;
+        let rows: Vec<Identity> = self.core.engine().query_with("UPSERT type::record('phoenix_peer_identity', $key) SET record_id=$record_id, agent_id=$agent_id, owner_id=$owner, name=$name, addresses=$addresses, transport_state=$transport, created_at=created_at ?? $now, updated_at=$now RETURN AFTER;", vec![("key", value(key)), ("record_id", value(record.record_id)), ("agent_id", crate::engine::optional(record.agent_id)), ("owner", value(record.owner_id)), ("name", value(record.name)), ("addresses", value(record.addresses)), ("transport", value(record.transport_state)), ("now", value(record.created_at))]).await.map_err(Self::err)?;
         rows.into_iter().next().map(Self::identity).ok_or_else(|| {
             PhoenixError::Internal("the identity was written and cannot be read".into())
         })
@@ -457,6 +461,9 @@ impl PeerRepository for SurrealPeerRepository {
                         revoked_at: None,
                         conversation_owner_id: candidate.created_by.clone(),
                         inbound_token_hash: None,
+                        // Accepting an invite does not yet carry the shared bearer; the
+                        // pairing handshake binds it explicitly once both sides agree.
+                        outbound_token: None,
                     };
                     transaction
                         .query("UPSERT $id CONTENT $row;")
@@ -511,7 +518,7 @@ impl PeerRepository for SurrealPeerRepository {
         }
         let now = chrono::Utc::now().to_rfc3339();
         let key = Self::key(&[&self.owner_id, peer_id]);
-        let rows: Vec<Pairing> = self.core.engine().query_with("UPSERT type::thing('phoenix_peer_pairing',$key) SET record_id=$peer, owner_id=$owner, state='paired', scope=$scope, hide_from_ui=$hide, paired_at=paired_at ?? $now, revoked_at=NONE RETURN AFTER;", vec![("key", value(key)), ("peer", value(peer_id.to_string())), ("owner", value(self.owner_id.clone())), ("scope", value(scope.to_string())), ("hide", value(hide_from_ui)), ("now", value(now))]).await.map_err(Self::err)?;
+        let rows: Vec<Pairing> = self.core.engine().query_with("UPSERT type::record('phoenix_peer_pairing',$key) SET record_id=$peer, owner_id=$owner, state='paired', scope=$scope, hide_from_ui=$hide, paired_at=paired_at ?? $now, revoked_at=NONE RETURN AFTER;", vec![("key", value(key)), ("peer", value(peer_id.to_string())), ("owner", value(self.owner_id.clone())), ("scope", value(scope.to_string())), ("hide", value(hide_from_ui)), ("now", value(now))]).await.map_err(Self::err)?;
         rows.into_iter().next().map(Self::pairing).ok_or_else(|| {
             PhoenixError::Internal("the pairing was written and cannot be read".into())
         })
@@ -537,10 +544,15 @@ impl PeerRepository for SurrealPeerRepository {
             ));
         }
         let digest = format!("{:x}", Sha256::digest(token.as_bytes()));
+        // One write binds both halves of the shared bearer: the digest that authenticates
+        // this peer's inbound traffic, and the bearer itself, which this installation must
+        // present when it delivers outbound. Splitting them would allow a peer that can be
+        // authenticated but never called.
         let rows: Vec<Pairing> = self.core.engine().query_with(
-            "UPDATE phoenix_peer_pairing SET inbound_token_hash=$digest WHERE owner_id=$owner AND record_id=$peer AND state='paired' RETURN AFTER;",
+            "UPDATE phoenix_peer_pairing SET inbound_token_hash=$digest, outbound_token=$bearer WHERE owner_id=$owner AND record_id=$peer AND state='paired' RETURN AFTER;",
             vec![
                 ("digest", value(digest)),
+                ("bearer", value(token.to_string())),
                 ("owner", value(self.owner_id.clone())),
                 ("peer", value(peer_id.to_string())),
             ],
@@ -569,6 +581,14 @@ impl PeerRepository for SurrealPeerRepository {
             ));
         }
         Ok(rows.into_iter().next().map(|row| row.record_id))
+    }
+    async fn peer_outbound_token(&self, peer_id: &str) -> Result<Option<String>> {
+        let rows: Vec<Pairing> = self.core.engine().query_with(
+            "SELECT * FROM phoenix_peer_pairing WHERE owner_id=$owner AND record_id=$peer AND state='paired' LIMIT 1;",
+            vec![("owner", value(self.owner_id.clone())), ("peer", value(peer_id.trim().to_string()))],
+        ).await.map_err(Self::err)?;
+        // A revoked pairing resolves to nothing: the credential dies with the pairing.
+        Ok(rows.into_iter().next().and_then(|row| row.outbound_token))
     }
     async fn peer_conversation_owner(&self, peer_id: &str) -> Result<Option<String>> {
         let rows: Vec<Pairing> = self.core.engine().query_with(
@@ -622,7 +642,7 @@ impl PeerRepository for SurrealPeerRepository {
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let now = chrono::Utc::now().to_rfc3339();
         let key = Self::key(&[&self.owner_id, message_id, to_peer_id]);
-        let rows: Vec<Receipt> = self.core.engine().query_with("UPSERT type::thing('phoenix_peer_receipt',$key) SET record_id=$record_id, owner_id=$owner, message_id=$message, to_peer_id=$peer, state=$state, detail=$detail, created_at=created_at ?? $now, updated_at=$now RETURN AFTER;", vec![("key",value(key)),("record_id",value(record_id)),("owner",value(self.owner_id.clone())),("message",value(message_id.to_string())),("peer",value(to_peer_id.to_string())),("state",value(state.to_string())),("detail",crate::engine::optional(detail.map(str::to_string))),("now",value(now))]).await.map_err(Self::err)?;
+        let rows: Vec<Receipt> = self.core.engine().query_with("UPSERT type::record('phoenix_peer_receipt',$key) SET record_id=$record_id, owner_id=$owner, message_id=$message, to_peer_id=$peer, state=$state, detail=$detail, created_at=created_at ?? $now, updated_at=$now RETURN AFTER;", vec![("key",value(key)),("record_id",value(record_id)),("owner",value(self.owner_id.clone())),("message",value(message_id.to_string())),("peer",value(to_peer_id.to_string())),("state",value(state.to_string())),("detail",crate::engine::optional(detail.map(str::to_string))),("now",value(now))]).await.map_err(Self::err)?;
         rows.into_iter().next().map(Self::receipt).ok_or_else(|| {
             PhoenixError::Internal("the receipt was written and cannot be read".into())
         })

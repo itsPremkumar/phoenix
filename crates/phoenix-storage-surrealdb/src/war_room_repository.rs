@@ -140,7 +140,7 @@ impl WarRoomRepository for SurrealWarRoomRepository {
         };
         let record = Self::room_record(&self.owner_id, &room);
         self.engine.query_with::<WarRoomRecord>(
-            "CREATE type::thing('war_room', $id) CONTENT $record RETURN AFTER;",
+            "CREATE type::record('war_room', $id) CONTENT $record RETURN AFTER;",
             vec![("id", value(room.id.clone())), ("record", value(record))],
         ).await.map_err(Self::storage)?;
         Ok(room)
@@ -229,13 +229,13 @@ impl WarRoomRepository for SurrealWarRoomRepository {
                     author: author.clone(), stance: stance.clone(), body: body.clone(), created_at: now.clone(),
                 };
                 let contribution_record = Self::contribution_record(&owner_id, &contribution);
-                transaction.query("CREATE type::thing('war_room_contribution', $id) CONTENT $record RETURN AFTER;")
+                transaction.query("CREATE type::record('war_room_contribution', $id) CONTENT $record RETURN AFTER;")
                     .bind(("id", value(contribution_id.clone())))
                     .bind(("record", value(contribution_record)))
                     .await.map_err(Self::storage)?.check().map_err(Self::storage)?;
                 let state = if agreed { "closed" } else { "open" };
                 let closed_at = if agreed { Some(now.clone()) } else { room_record.closed_at.clone() };
-                let mut updated = transaction.query("UPDATE type::thing('war_room', $id) SET rounds = $rounds, state = $state, closed_at = $closed_at RETURN AFTER;")
+                let mut updated = transaction.query("UPDATE type::record('war_room', $id) SET rounds = $rounds, state = $state, closed_at = $closed_at RETURN AFTER;")
                     .bind(("id", value(room_key.clone())))
                     .bind(("rounds", value(round)))
                     .bind(("state", value(state.to_owned())))
@@ -255,7 +255,7 @@ impl WarRoomRepository for SurrealWarRoomRepository {
     async fn close_war_room(&self, id: &str) -> Result<WarRoom> {
         let now = chrono::Utc::now().to_rfc3339();
         let rows: Vec<WarRoomRecord> = self.engine.query_with(
-            "UPDATE type::thing('war_room', $id) SET state = 'closed', closed_at = $closed_at WHERE owner_id = $owner AND state = 'open' RETURN AFTER;",
+            "UPDATE type::record('war_room', $id) SET state = 'closed', closed_at = $closed_at WHERE owner_id = $owner AND state = 'open' RETURN AFTER;",
             vec![("id", value(id.to_owned())), ("owner", value(self.owner_id.clone())), ("closed_at", value(now))],
         ).await.map_err(Self::storage)?;
         if let Some(row) = rows.into_iter().next() { return Ok(Self::room(row)); }
@@ -280,7 +280,7 @@ impl WarRoomRepository for SurrealWarRoomRepository {
             let Some(existing) = self.get_record(&room.id).await? else {
                 let record = Self::room_record(&self.owner_id, room);
                 self.engine.query_with::<WarRoomRecord>(
-                    "CREATE type::thing('war_room', $id) CONTENT $record RETURN AFTER;",
+                    "CREATE type::record('war_room', $id) CONTENT $record RETURN AFTER;",
                     vec![("id", value(room.id.clone())), ("record", value(record))],
                 ).await.map_err(Self::storage)?;
                 copied += 1;
@@ -311,7 +311,7 @@ impl WarRoomRepository for SurrealWarRoomRepository {
             }
             let record = Self::contribution_record(&self.owner_id, contribution);
             self.engine.query_with::<WarContributionRecord>(
-                "CREATE type::thing('war_room_contribution', $id) CONTENT $record RETURN AFTER;",
+                "CREATE type::record('war_room_contribution', $id) CONTENT $record RETURN AFTER;",
                 vec![("id", value(contribution.id.clone())), ("record", value(record))],
             ).await.map_err(Self::storage)?;
             copied += 1;
