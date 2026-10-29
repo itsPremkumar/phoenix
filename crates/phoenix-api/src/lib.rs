@@ -2006,10 +2006,10 @@ async fn models(State(state): State<AppState>, principal: Principal) -> Response
         "models": models,
         "data": models,
         "default_model": state.config.default_model,
-        "reasoning_effort_levels": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+        "reasoning_effort_levels": ["none", "minimal", "low", "medium", "high"],
         "reasoning_effort_labels": {
             "none": "None", "minimal": "Minimal", "low": "Low", "medium": "Medium",
-            "high": "High", "xhigh": "Extra High", "max": "Maximum"
+            "high": "High"
         }
     }))
     .into_response()
@@ -5623,6 +5623,21 @@ struct NewThreadRun {
     model: Option<String>,
     #[serde(default)]
     context: Option<Value>,
+    /// Alpha's run envelope: `{ configurable: { model_name, reasoning_effort, ... } }`.
+    #[serde(default)]
+    config: Option<Value>,
+    /// Alpha's flat spelling for the reasoning-effort override.
+    #[serde(default)]
+    reasoning_effort: Option<String>,
+    /// Alpha's server-owned delegation switch for this run.
+    #[serde(default)]
+    autonomous: Option<bool>,
+    /// Alpha's replay fork point. Present means a replay request.
+    #[serde(default)]
+    checkpoint: Option<Value>,
+    /// Alpha's replay metadata.
+    #[serde(default)]
+    metadata: Option<Value>,
 }
 
 /// Normalize Alpha-compatible thread input forms and apply the same limits to every run path.
@@ -5647,32 +5662,125 @@ fn thread_run_content(input: &NewThreadRun) -> Result<String, Response> {
     Ok(content)
 }
 
-/// Resolve the one model-selection field currently supported by thread runs.
-/// Unsupported context keys are refused explicitly rather than accepted and ignored.
-fn requested_run_model(input: &NewThreadRun) -> Result<Option<String>, Response> {
-    let context_model = match input.context.as_ref() {
-        None => None,
-        Some(Value::Object(context)) => {
-            if context.keys().any(|key| key != "model_name") {
+/// The per-run options a thread run accepts.
+///
+/// Alpha's envelope is `config.configurable`; Phoenix's older spellings are a
+/// top-level `model` and `context.model_name`. Both are read, and an option this
+/// build cannot honour is refused by name rather than silently ignored — the UI
+/// must not believe a setting took effect when it did not.
+#[derive(Default)]
+struct RunSettings {
+    model: Option<String>,
+    reasoning_effort: Option<String>,
+    autonomous: Option<bool>,
+}
+
+fn requested_run_settings(input: &NewThreadRun) -> Result<RunSettings, Response> {
+    let mut settings = RunSettings {
+        model: input.model.clone(),
+        ..RunSettings::default()
+    };
+    if let Some(context) = input.context.as_ref() {
+        let Value::Object(context) = context else {
+            return Err(api_error(StatusCode::BAD_REQUEST, "`context` must be an object"));
+        };
+        for key in context.keys() {
+            if key != "model_name" {
                 return Err(api_error(
                     StatusCode::NOT_IMPLEMENTED,
-                    "thread runs currently support only `context.model_name` overrides",
+                    format!(
+                        "thread runs do not support `context.{key}`; send run options in `config.configurable`"
+                    ),
                 ));
             }
-            match context.get("model_name") {
-                None | Some(Value::Null) => None,
-                Some(Value::String(model)) => Some(model.clone()),
-                Some(_) => {
-                    return Err(api_error(
-                        StatusCode::BAD_REQUEST,
-                        "`context.model_name` must be a string",
-                    ));
-                }
+        }
+        match context.get("model_name") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(model)) => settings.model = Some(model.clone()),
+            Some(_) => {
+                return Err(api_error(
+                    StatusCode::BAD_REQUEST,
+                    "`context.model_name` must be a string",
+                ))
             }
         }
-        Some(_) => return Err(api_error(StatusCode::BAD_REQUEST, "`context` must be an object")),
-    };
-    Ok(input.model.clone().or(context_model))
+    }
+    if let Some(config) = input.config.as_ref() {
+        let Value::Object(config) = config else {
+            return Err(api_error(StatusCode::BAD_REQUEST, "`config` must be an object"));
+        };
+        for key in config.keys() {
+            if key != "configurable" {
+                return Err(api_error(
+                    StatusCode::NOT_IMPLEMENTED,
+                    format!("thread runs do not support `config.{key}`"),
+                ));
+            }
+        }
+        match config.get("configurable") {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(configurable)) => {
+                for (key, value) in configurable {
+                    match key.as_str() {
+                        "model_name" => {
+                            let Some(model) = value.as_str() else {
+                                return Err(api_error(
+                                    StatusCode::BAD_REQUEST,
+                                    "`config.configurable.model_name` must be a string",
+                                ));
+                            };
+                            settings.model = Some(model.to_owned());
+                        }
+                        "reasoning_effort" => {
+                            let Some(effort) = value.as_str() else {
+                                return Err(api_error(
+                                    StatusCode::BAD_REQUEST,
+                                    "`config.configurable.reasoning_effort` must be a string",
+                                ));
+                            };
+                            settings.reasoning_effort = Some(effort.to_owned());
+                        }
+                        "is_plan_mode" => {
+                            // Alpha toggles plan mode per run. Phoenix's execution mode is a
+                            // durable operator setting, so an explicit `true` is refused
+                            // instead of quietly running in `work` mode.
+                            if value.as_bool().unwrap_or(true) {
+                                return Err(api_error(
+                                    StatusCode::NOT_IMPLEMENTED,
+                                    "per-run `is_plan_mode` is not implemented; set the durable execution mode with POST /api/plan-mode/mode",
+                                ));
+                            }
+                        }
+                        other => {
+                            return Err(api_error(
+                                StatusCode::NOT_IMPLEMENTED,
+                                format!(
+                                    "thread runs do not support `config.configurable.{other}`"
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+            Some(_) => {
+                return Err(api_error(
+                    StatusCode::BAD_REQUEST,
+                    "`config.configurable` must be an object",
+                ))
+            }
+        }
+    }
+    if let Some(effort) = input.reasoning_effort.as_ref() {
+        settings.reasoning_effort = Some(effort.clone());
+    }
+    settings.autonomous = input.autonomous;
+    if input.checkpoint.is_some() || input.metadata.is_some() {
+        return Err(api_error(
+            StatusCode::NOT_IMPLEMENTED,
+            "replay with `checkpoint`/`metadata` is not implemented; Phoenix has no checkpoint fork on the run path",
+        ));
+    }
+    Ok(settings)
 }
 
 /// Build a run-local agent configured for the caller, assistant and optional model.
@@ -5684,6 +5792,8 @@ async fn agent_for_run(
     principal: &Principal,
     assistant_id: Option<&str>,
     model: Option<&str>,
+    reasoning_effort: Option<&str>,
+    autonomous: Option<bool>,
 ) -> Result<AgentRunner, Response> {
     let owner = memory_owner_for_principal(principal);
     let mut agent = state.agent.clone().with_memory_owner(&owner);
@@ -5724,6 +5834,12 @@ async fn agent_for_run(
         }
         agent = agent.with_model_override(model).map_err(phoenix_error)?;
     }
+    // Per-run options are applied last: they are the caller's explicit request for
+    // this run, and the runner can only narrow what the operator granted.
+    agent = agent
+        .with_reasoning_effort(reasoning_effort.map(str::to_owned))
+        .map_err(phoenix_error)?;
+    agent = agent.with_autonomous(autonomous);
     Ok(agent)
 }
 
@@ -5994,8 +6110,8 @@ async fn start_thread_run(
     ) {
         return api_error(StatusCode::FORBIDDEN, "thread execution permission is required");
     }
-    let model = match requested_run_model(&input) {
-        Ok(model) => model,
+    let settings = match requested_run_settings(&input) {
+        Ok(settings) => settings,
         Err(response) => return response,
     };
     let thread_id = match ThreadId::from_str(&raw_id) {
@@ -6021,7 +6137,9 @@ async fn start_thread_run(
         &state,
         &principal,
         input.assistant_id.as_deref(),
-        model.as_deref(),
+        settings.model.as_deref(),
+        settings.reasoning_effort.as_deref(),
+        settings.autonomous,
     )
     .await
     {
@@ -6089,8 +6207,8 @@ async fn wait_thread_run(
     ) {
         return api_error(StatusCode::FORBIDDEN, "thread execution permission is required");
     }
-    let model = match requested_run_model(&input) {
-        Ok(model) => model,
+    let settings = match requested_run_settings(&input) {
+        Ok(settings) => settings,
         Err(response) => return response,
     };
     let thread_id = match ThreadId::from_str(&raw_id) {
@@ -6115,7 +6233,9 @@ async fn wait_thread_run(
         &state,
         &principal,
         input.assistant_id.as_deref(),
-        model.as_deref(),
+        settings.model.as_deref(),
+        settings.reasoning_effort.as_deref(),
+        settings.autonomous,
     )
     .await
     {
@@ -6278,15 +6398,17 @@ async fn stream_message(
             }
         }
     }
-    let model = match requested_run_model(&input) {
-        Ok(model) => model,
+    let settings = match requested_run_settings(&input) {
+        Ok(settings) => settings,
         Err(response) => return response,
     };
     let agent = match agent_for_run(
         &state,
         &principal,
         input.assistant_id.as_deref(),
-        model.as_deref(),
+        settings.model.as_deref(),
+        settings.reasoning_effort.as_deref(),
+        settings.autonomous,
     )
     .await
     {
@@ -6406,6 +6528,11 @@ mod tests {
             input: None,
             model: None,
             context: None,
+            config: None,
+            reasoning_effort: None,
+            autonomous: None,
+            checkpoint: None,
+            metadata: None,
         };
         assert_eq!(thread_run_content(&direct).unwrap(), "direct text");
 
@@ -6415,6 +6542,11 @@ mod tests {
             input: Some(json!({"messages":[{"role":"user","content":"latest text"}]})),
             model: None,
             context: None,
+            config: None,
+            reasoning_effort: None,
+            autonomous: None,
+            checkpoint: None,
+            metadata: None,
         };
         assert_eq!(thread_run_content(&alpha_shape).unwrap(), "latest text");
 
@@ -6424,6 +6556,11 @@ mod tests {
             input: Some(json!({"messages":[]})),
             model: None,
             context: None,
+            config: None,
+            reasoning_effort: None,
+            autonomous: None,
+            checkpoint: None,
+            metadata: None,
         };
         assert!(thread_run_content(&empty).is_err());
 
@@ -6433,6 +6570,11 @@ mod tests {
             input: None,
             model: None,
             context: None,
+            config: None,
+            reasoning_effort: None,
+            autonomous: None,
+            checkpoint: None,
+            metadata: None,
         };
         assert!(thread_run_content(&too_large).is_err());
     }
@@ -9133,9 +9275,17 @@ mod tests {
         let detail = wf_json(detail).await;
         assert_eq!(detail["members"].as_array().unwrap().len(), 1);
         assert_eq!(detail["members"][0]["name"], "wave");
-        assert_eq!(detail["tasks"]["total"], 2);
-        assert_eq!(detail["tasks"]["by_state"]["pending"], 2);
-        assert_eq!(detail["tasks"]["assigned_by_bot"][0]["count"], 2);
+        // Alpha's detail document is the plan itself, so `tasks` is the task map
+        // the shared UI reads. The aggregate that used to occupy that key moved
+        // to `task_summary` with its shape unchanged, and the previous
+        // projection still travels under `data`.
+        assert_eq!(detail["status"], "running");
+        assert_eq!(detail["tasks"].as_object().unwrap().len(), 2);
+        assert_eq!(detail["progress"]["total"], 2);
+        assert_eq!(detail["task_summary"]["total"], 2);
+        assert_eq!(detail["task_summary"]["by_state"]["pending"], 2);
+        assert_eq!(detail["task_summary"]["assigned_by_bot"][0]["count"], 2);
+        assert_eq!(detail["data"]["status"], "running");
 
         let tasks = app
             .clone()
@@ -9223,6 +9373,62 @@ mod tests {
         let listed = wf_json(listed).await;
         assert_eq!(listed["data"].as_array().unwrap().len(), 1);
         assert_eq!(listed["data"][0]["state"], "cancelled");
+    }
+
+    #[test]
+    fn a_run_request_accepts_alpha_per_run_options_and_refuses_unwired_ones() {
+        let accepted = requested_run_settings(&NewThreadRun {
+            assistant_id: None,
+            content: None,
+            input: None,
+            model: None,
+            context: None,
+            config: Some(json!({
+                "configurable": {
+                    "model_name": "m1",
+                    "reasoning_effort": "high",
+                }
+            })),
+            reasoning_effort: None,
+            autonomous: Some(true),
+            checkpoint: None,
+            metadata: None,
+        })
+        .expect("the supported options are accepted");
+        assert_eq!(accepted.model.as_deref(), Some("m1"));
+        assert_eq!(accepted.reasoning_effort.as_deref(), Some("high"));
+        assert_eq!(accepted.autonomous, Some(true));
+
+        // `is_plan_mode: false` is the default posture and is accepted; `true`
+        // asks for a per-run execution mode Phoenix does not have.
+        let plan_mode = requested_run_settings(&NewThreadRun {
+            assistant_id: None,
+            content: None,
+            input: None,
+            model: None,
+            context: None,
+            config: Some(json!({"configurable": {"is_plan_mode": true}})),
+            reasoning_effort: None,
+            autonomous: None,
+            checkpoint: None,
+            metadata: None,
+        });
+        assert!(plan_mode.is_err());
+
+        // A replay fork is refused instead of being silently run as a fresh turn.
+        let replay = requested_run_settings(&NewThreadRun {
+            assistant_id: None,
+            content: None,
+            input: None,
+            model: None,
+            context: None,
+            config: None,
+            reasoning_effort: None,
+            autonomous: None,
+            checkpoint: Some(json!({"id": "cp-1"})),
+            metadata: None,
+        });
+        assert!(replay.is_err());
     }
 
     #[tokio::test]

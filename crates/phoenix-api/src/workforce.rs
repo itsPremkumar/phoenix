@@ -17,7 +17,7 @@ use phoenix_core::{BotState, Budget, GoalId, GoalState, SwarmState, TaskId};
 use phoenix_identity::Principal;
 use phoenix_storage::{
     AgentMessageRow, BotPatch, BotRow, GoalRow, SwarmBudget, SwarmRepository, SwarmStrategy,
-    TaskRepository, TaskRow, WorkforceEventRow,
+    SwarmTaskRow, TaskRepository, TaskRow, WorkforceEventRow,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -185,65 +185,587 @@ fn swarm_json(row: &phoenix_storage::SwarmRow) -> Value {
     })
 }
 
-async fn alpha_swarm_projection(
+/// The tasks one swarm view shows.
+///
+/// A swarm that has dispatched anything is scoped to its own assignment
+/// relation, so a task added to the goal afterwards cannot appear in a swarm
+/// that never claimed it — and a swarm whose relation is empty reports an empty
+/// plan rather than borrowing another swarm's work. Only a swarm still in
+/// `planning` reads the goal's graph, because its plan exists there and nothing
+/// has been assigned yet.
+pub(crate) async fn swarm_view_tasks(
     state: &AppState,
     principal: &Principal,
     row: &phoenix_storage::SwarmRow,
-) -> phoenix_core::Result<Value> {
-    let owner = crate::memory_owner_for_principal(principal);
-    let tasks = state
+    goal_id: GoalId,
+) -> phoenix_core::Result<Vec<SwarmTaskRow>> {
+    let assigned = swarm_repository(state, principal)
+        .list_swarm_tasks(&row.id)
+        .await?;
+    if !assigned.is_empty() {
+        return Ok(assigned);
+    }
+    if SwarmState::parse(&row.state) != Some(SwarmState::Planning) {
+        return Ok(Vec::new());
+    }
+    let tasks = task_repository(state, principal)
+        .list_tasks_by_goal(goal_id)
+        .await?;
+    Ok(tasks
+        .into_iter()
+        .map(|task| SwarmTaskRow {
+            task,
+            assigned_bot: None,
+        })
+        .collect())
+}
+
+pub(crate) fn task_repository(
+    state: &AppState,
+    principal: &Principal,
+) -> std::sync::Arc<dyn TaskRepository> {
+    state
         .tasks()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
-        .scoped_to(&owner);
-    let mut projection = swarm_json(row);
-    projection["swarm_id"] = json!(row.id);
-    projection["status"] = json!(row.state);
+        .scoped_to(&crate::memory_owner_for_principal(principal))
+}
+
+fn swarm_progress_json(tasks: &[SwarmTaskRow]) -> Value {
+    let mut progress = serde_json::Map::new();
+    progress.insert("total".into(), json!(tasks.len()));
+    for (field, states) in [
+        ("completed", &["completed"][..]),
+        ("running", &["running", "verifying"][..]),
+        (
+            "pending",
+            &["pending", "ready", "waiting_dependency", "retrying"][..],
+        ),
+        ("failed", &["failed", "blocked"][..]),
+        ("cancelled", &["cancelled", "skipped"][..]),
+    ] {
+        let count = tasks
+            .iter()
+            .filter(|task| states.contains(&task.task.state.as_str()))
+            .count();
+        progress.insert(field.into(), json!(count));
+    }
+    Value::Object(progress)
+}
+
+fn swarm_task_summary(tasks: &[SwarmTaskRow]) -> Value {
+    let mut by_state: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    let mut assigned: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    for task in tasks {
+        *by_state.entry(task.task.state.clone()).or_insert(0) += 1;
+        if let Some(bot_id) = &task.assigned_bot {
+            *assigned.entry(bot_id.clone()).or_insert(0) += 1;
+        }
+    }
+    json!({
+        "total": tasks.len(),
+        "by_state": by_state,
+        "assigned_by_bot": assigned
+            .into_iter()
+            .map(|(bot_id, count)| json!({"bot_id": bot_id, "count": count}))
+            .collect::<Vec<_>>(),
+    })
+}
+
+fn task_timestamp_millis(raw: Option<&str>) -> Option<i64> {
+    let raw = raw?;
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .ok()
+        .map(|at| at.timestamp_millis())
+}
+
+fn round_seconds(seconds: f64) -> f64 {
+    (seconds * 1000.0).round() / 1000.0
+}
+
+fn task_duration_seconds(task: &TaskRow) -> Option<f64> {
+    let start = task_timestamp_millis(task.started_at.as_deref())?;
+    let end = task_timestamp_millis(task.ended_at.as_deref())?;
+    if end < start {
+        return None;
+    }
+    Some(round_seconds((end - start) as f64 / 1000.0))
+}
+
+/// What a task declares it must satisfy, in Alpha's list shape, plus the status
+/// Phoenix can actually justify.
+///
+/// Phoenix stores the operator's acceptance text, not a gate verdict. Text that
+/// is not a JSON criteria list is reported as one criterion rather than dropped,
+/// and no verdict is implied: `unverified` is the label Alpha's own
+/// `_acceptance_label` gives declared-but-unevaluated work.
+fn task_acceptance(task: &TaskRow) -> (Value, &'static str) {
+    let Some(raw) = task
+        .acceptance
+        .as_deref()
+        .map(str::trim)
+        .filter(|raw| !raw.is_empty())
+    else {
+        return (json!([]), "not_required");
+    };
+    match serde_json::from_str::<Value>(raw) {
+        Ok(Value::Array(criteria)) if !criteria.is_empty() => (Value::Array(criteria), "unverified"),
+        _ => (json!([{ "text": raw }]), "unverified"),
+    }
+}
+
+/// One task in Alpha's `SwarmTaskNode` wire shape.
+///
+/// Keys Phoenix has no measurement for are omitted, not defaulted: the shared UI
+/// renders a missing key as "not reported" and would read a fabricated
+/// `tool_calls: 0` or `evidence: []` as a measured zero.
+pub(crate) fn alpha_swarm_task_json(
+    task: &TaskRow,
+    assigned_bot: Option<&str>,
+    dependencies: &[String],
+) -> Value {
+    let (acceptance_criteria, acceptance_status) = task_acceptance(task);
+    let mut row = json!({
+        "task_id": task.id.clone(),
+        "objective": task.title.clone(),
+        "state": task.state.clone(),
+        "assigned_worker": assigned_bot,
+        "dependencies": dependencies,
+        "attempts": task.attempts,
+        "max_attempts": task.max_attempts,
+        "priority": task.priority,
+        "parent_task_id": task.parent_id.clone(),
+        "model_override": task.model.clone(),
+        "result_summary": task.result.clone(),
+        "error_message": task.error.clone(),
+        "started_at": task.started_at.clone(),
+        "completed_at": task.ended_at.clone(),
+        "duration_seconds": task_duration_seconds(task),
+        "token_usage": {
+            "input_tokens": task.tokens_in,
+            "output_tokens": task.tokens_out,
+            "total_tokens": task.tokens_in.saturating_add(task.tokens_out),
+        },
+        "cost_micros": task.cost_micros,
+        "acceptance_criteria": acceptance_criteria,
+        "acceptance_status": acceptance_status,
+    });
+    if let Some(description) = task.description.as_deref().filter(|value| !value.trim().is_empty()) {
+        row["description"] = json!(description);
+    }
+    if assigned_bot.is_some() {
+        // Phoenix assigns every claimed task to a durable roster bot. An
+        // unassigned task has no worker type to report, and Alpha's `ephemeral`
+        // default would tell the UI that no bot name is expected for work a bot
+        // is supposed to claim.
+        row["worker_type"] = json!("permanent_bot");
+    }
+    row
+}
+
+fn alpha_swarm_parallelism(tasks: &[SwarmTaskRow]) -> Value {
+    let mut intervals: Vec<(i64, i64)> = Vec::new();
+    for task in tasks {
+        let Some(start) = task_timestamp_millis(task.task.started_at.as_deref()) else {
+            continue;
+        };
+        let Some(end) = task_timestamp_millis(task.task.ended_at.as_deref()) else {
+            continue;
+        };
+        if end < start {
+            continue;
+        }
+        intervals.push((start, end));
+    }
+    if intervals.is_empty() {
+        return json!({
+            "max_concurrent_observed": Value::Null,
+            "tasks_with_intervals": 0,
+            "tasks_spawned": tasks.len(),
+            "flagged": false,
+            "state": "unknown",
+            "basis": "no task recorded both a start and completion timestamp",
+        });
+    }
+    let mut edges: Vec<(i64, i32)> = Vec::with_capacity(intervals.len() * 2);
+    for (start, end) in &intervals {
+        edges.push((*start, 1));
+        edges.push((*end, -1));
+    }
+    // Sorting the pair orders `-1` before `+1` at the same instant, so a task
+    // ending exactly when another starts is not counted as overlap — the same
+    // rule Alpha's sweep applies.
+    edges.sort();
+    let mut current = 0i32;
+    let mut peak = 0i32;
+    for (_, delta) in &edges {
+        current += *delta;
+        peak = peak.max(current);
+    }
+    let spawned = tasks.len();
+    let flagged = spawned > 1 && peak <= 1;
+    let state = if flagged { "collapsed" } else { "parallel" };
+    json!({
+        "max_concurrent_observed": peak,
+        "tasks_with_intervals": intervals.len(),
+        "tasks_spawned": spawned,
+        "flagged": flagged,
+        "state": state,
+        "basis": "peak overlap of recorded started_at/completed_at intervals; unknown when no task has both",
+    })
+}
+
+fn alpha_swarm_completion(tasks: &[SwarmTaskRow]) -> Value {
+    let spawned = tasks.len();
+    let completed = tasks
+        .iter()
+        .filter(|task| task.task.state == "completed")
+        .count();
+    let failed = tasks
+        .iter()
+        .filter(|task| task.task.state == "failed")
+        .count();
+    let meaningful = tasks
+        .iter()
+        .filter(|task| task.task.state == "completed")
+        .filter(|task| {
+            task.task
+                .result
+                .as_deref()
+                .is_some_and(|result| !result.trim().is_empty())
+        })
+        .count();
+    let ratio = if spawned == 0 {
+        None
+    } else {
+        Some((meaningful as f64 / spawned as f64 * 1_000_000.0).round() / 1_000_000.0)
+    };
+    let has_evidence = completed + failed > 0;
+    let flagged = spawned >= 4 && has_evidence && ratio.is_some_and(|ratio| ratio < 0.5);
+    let state = if !has_evidence {
+        "unknown"
+    } else if flagged {
+        "spurious"
+    } else {
+        "ok"
+    };
+    json!({
+        "tasks_spawned": spawned,
+        "tasks_completed": completed,
+        "tasks_failed": failed,
+        "tasks_with_results": meaningful,
+        "completion_ratio": ratio,
+        "flagged": flagged,
+        "state": state,
+        "basis": "completed tasks with a non-empty result over spawned tasks; flagged at >=4 spawned with ratio < 0.5 once any task reached a terminal state",
+    })
+}
+
+/// The measured subset of Alpha's `SwarmTelemetry.snapshot`.
+///
+/// `unported_signals` names what Phoenix cannot measure yet, so a reader does not
+/// mistake a shorter signal list for a clean run.
+pub(crate) fn alpha_swarm_telemetry(tasks: &[SwarmTaskRow]) -> Value {
+    let parallelism = alpha_swarm_parallelism(tasks);
+    let completion = alpha_swarm_completion(tasks);
+    let mut risk: Vec<&str> = Vec::new();
+    if parallelism.get("flagged").and_then(Value::as_bool) == Some(true) {
+        risk.push("serial_collapse");
+    }
+    if completion.get("flagged").and_then(Value::as_bool) == Some(true) {
+        risk.push("spurious_parallelism");
+    }
+    json!({
+        "parallelism_realised": parallelism,
+        "subtask_completion_ratio": completion,
+        "risk_signals": risk,
+        "unported_signals": [
+            "budget_pressure",
+            "loop_indicator",
+            "tool_instability",
+            "information_gain",
+            "coordination_overhead",
+            "deliberation",
+        ],
+        "basis": "measured from Phoenix task records; Alpha's budget, loop, tool and deliberation signals have no Phoenix measurement yet",
+    })
+}
+
+fn alpha_swarm_team(tasks: &[SwarmTaskRow]) -> Value {
+    let assigned = tasks
+        .iter()
+        .filter(|task| task.assigned_bot.is_some())
+        .count();
+    json!({
+        "assigned": assigned,
+        "unassigned": tasks.len().saturating_sub(assigned),
+        "total": tasks.len(),
+        "basis": "counted from the swarm's own task assignments; no specialist match score is recorded",
+    })
+}
+
+fn alpha_swarm_acceptance(tasks: &[SwarmTaskRow]) -> Value {
+    let mut declared = 0usize;
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    for task in tasks {
+        let (criteria, status) = task_acceptance(&task.task);
+        let has_criteria = criteria
+            .as_array()
+            .is_some_and(|items| !items.is_empty());
+        if !has_criteria {
+            continue;
+        }
+        declared += 1;
+        match status {
+            "passed" => passed += 1,
+            "failed" => failed += 1,
+            _ => {}
+        }
+    }
+    json!({
+        "declared": declared,
+        "passed": passed,
+        "failed": failed,
+        "unverified": declared.saturating_sub(passed + failed),
+        "basis": "Phoenix stores declared acceptance text and no gate verdict, so every declared criterion is unverified until a gate records one",
+    })
+}
+
+fn swarm_budget_value(row: &phoenix_storage::SwarmRow) -> Value {
+    row.budget
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or(Value::Null)
+}
+
+/// One swarm read, derived from a single repository pass so `progress`, `tasks`
+/// and `metrics` cannot describe different versions of the same run.
+pub(crate) struct AlphaSwarmView {
+    /// The Alpha `SwarmPlan` document the shared UI reads.
+    pub plan: Value,
+    /// Phoenix's previous `data` projection, kept for existing clients.
+    pub legacy: Value,
+    /// The task aggregate that used to occupy the top-level `tasks` key.
+    pub task_summary: Value,
+}
+
+pub(crate) async fn alpha_swarm_view(
+    state: &AppState,
+    principal: &Principal,
+    row: &phoenix_storage::SwarmRow,
+) -> phoenix_core::Result<AlphaSwarmView> {
     let goal_id = GoalId::from_str(&row.goal_id)
         .map_err(|error| phoenix_core::PhoenixError::Invalid(error.to_string()))?;
-    let goal = tasks
+    let goal = task_repository(state, principal)
         .get_goal(goal_id)
         .await?
         .ok_or_else(|| phoenix_core::PhoenixError::NotFound {
             entity: "goal",
             id: row.goal_id.clone(),
         })?;
-    let objective = goal.description.as_deref().unwrap_or(&goal.title);
-    projection["goal"] = json!(objective);
-    projection["objective"] = json!(objective);
-    let persisted_mode = goal
+    let tasks = swarm_view_tasks(state, principal, row, goal_id).await?;
+    let dependencies = task_repository(state, principal)
+        .list_goal_task_dependency_edges(goal_id)
+        .await?;
+    Ok(alpha_swarm_view_from(row, &goal, &tasks, &dependencies))
+}
+
+fn alpha_swarm_view_from(
+    row: &phoenix_storage::SwarmRow,
+    goal: &GoalRow,
+    tasks: &[SwarmTaskRow],
+    dependency_edges: &[(String, String)],
+) -> AlphaSwarmView {
+    let objective = goal
+        .description
+        .as_deref()
+        .unwrap_or(&goal.title)
+        .to_owned();
+    let plan_doc: Value = goal
         .plan
         .as_deref()
-        .and_then(|plan| serde_json::from_str::<Value>(plan).ok())
-        .and_then(|plan| plan.get("mode").and_then(Value::as_str).map(str::to_owned));
-    let mode = persisted_mode.unwrap_or_else(|| match row.strategy.as_str() {
-        "concurrent_workflow" => "parallel".into(),
-        "sequential_workflow" => "auto".into(),
-        _ => "auto".into(),
-    });
-    projection["mode"] = json!(mode);
-    let task_rows = tasks.list_tasks_by_goal(goal_id).await?;
-    let mut progress = serde_json::Map::new();
-    progress.insert("total".into(), json!(task_rows.len()));
-    for (field, states) in [
-        ("completed", &["completed"][..]),
-        ("running", &["running", "verifying"][..]),
-        ("pending", &["pending", "ready", "waiting_dependency", "retrying"][..]),
-        ("failed", &["failed", "blocked"][..]),
-        ("cancelled", &["cancelled", "skipped"][..]),
-    ] {
-        let count = task_rows
-            .iter()
-            .filter(|task| states.contains(&task.state.as_str()))
-            .count();
-        progress.insert(field.into(), json!(count));
+        .and_then(|plan| serde_json::from_str(plan).ok())
+        .unwrap_or(Value::Null);
+    let mode = plan_doc
+        .get("mode")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| match row.strategy.as_str() {
+            "concurrent_workflow" => "parallel".to_owned(),
+            "sequential_workflow" => "auto".to_owned(),
+            _ => "auto".to_owned(),
+        });
+    let progress = swarm_progress_json(tasks);
+
+    let mut dependencies: HashMap<&str, Vec<String>> = HashMap::new();
+    for (task_id, depends_on) in dependency_edges {
+        dependencies
+            .entry(task_id.as_str())
+            .or_default()
+            .push(depends_on.clone());
     }
-    projection["progress"] = Value::Object(progress);
-    projection["quality_score"] = Value::Null;
-    projection["terminal_reason"] = row
+    let mut task_map = serde_json::Map::new();
+    for swarm_task in tasks {
+        let task_dependencies = dependencies
+            .get(swarm_task.task.id.as_str())
+            .cloned()
+            .unwrap_or_default();
+        task_map.insert(
+            swarm_task.task.id.clone(),
+            alpha_swarm_task_json(
+                &swarm_task.task,
+                swarm_task.assigned_bot.as_deref(),
+                &task_dependencies,
+            ),
+        );
+    }
+
+    let team = alpha_swarm_team(tasks);
+    let acceptance = alpha_swarm_acceptance(tasks);
+    let telemetry = alpha_swarm_telemetry(tasks);
+    let budget = swarm_budget_value(row);
+    let terminal_reason = row
         .terminal_reason
         .as_ref()
         .map_or(Value::Null, |reason| json!(reason));
-    Ok(projection)
+    let objective_value = json!(objective);
+
+    let mut legacy = swarm_json(row);
+    legacy["swarm_id"] = json!(row.id.clone());
+    legacy["status"] = json!(row.state.clone());
+    legacy["goal"] = objective_value.clone();
+    legacy["objective"] = objective_value.clone();
+    legacy["mode"] = json!(mode.clone());
+    legacy["progress"] = progress.clone();
+    legacy["quality_score"] = Value::Null;
+    legacy["terminal_reason"] = terminal_reason.clone();
+
+    let mut plan = serde_json::Map::new();
+    plan.insert("swarm_id".into(), json!(row.id.clone()));
+    plan.insert("status".into(), json!(row.state.clone()));
+    plan.insert("state".into(), json!(row.state.clone()));
+    plan.insert("goal".into(), objective_value.clone());
+    plan.insert("objective".into(), objective_value);
+    plan.insert("mode".into(), json!(mode));
+    plan.insert("tasks".into(), Value::Object(task_map));
+    plan.insert("progress".into(), progress);
+    plan.insert("metrics".into(), json!({
+        "team": team,
+        "acceptance": acceptance,
+        "telemetry": telemetry,
+    }));
+    plan.insert("max_concurrency".into(), json!(row.max_concurrency));
+    plan.insert("budget".into(), budget);
+    plan.insert("created_at".into(), json!(row.created_at.clone()));
+    plan.insert("completed_at".into(), json!(row.ended_at.clone()));
+    plan.insert("final_result".into(), json!(row.result.clone()));
+    plan.insert("plan_summary".into(), json!(row.plan_summary.clone()));
+    plan.insert("terminal_reason".into(), terminal_reason);
+    plan.insert("quality_score".into(), Value::Null);
+    for flag in ["auto_replan", "requires_consensus"] {
+        if let Some(value) = plan_doc.get(flag).and_then(Value::as_bool) {
+            plan.insert(flag.into(), json!(value));
+        }
+    }
+
+    AlphaSwarmView {
+        plan: Value::Object(plan),
+        legacy,
+        task_summary: swarm_task_summary(tasks),
+    }
+}
+
+/// One durable swarm event in Alpha's audit shape.
+///
+/// `event_type`/`sequence`/`timestamp` are Alpha's names and `kind`/`seq`/
+/// `created_at` are Phoenix's; both are emitted so the shared UI and Phoenix's
+/// own callers read the same row.
+pub(crate) fn alpha_swarm_event_json(event: &WorkforceEventRow) -> Value {
+    let payload: Value = serde_json::from_str(&event.payload).unwrap_or(Value::Null);
+    let task_id = payload.get("task_id").cloned().unwrap_or(Value::Null);
+    let worker = payload
+        .get("worker")
+        .or_else(|| payload.get("bot_id"))
+        .or_else(|| payload.get("assigned_bot"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    json!({
+        "sequence": event.seq,
+        "event_type": event.kind.clone(),
+        "timestamp": event.created_at.clone(),
+        "swarm_id": event.entity_id.clone(),
+        "task_id": task_id,
+        "worker": worker,
+        "message": event.message.clone(),
+        "from_state": event.from_state.clone(),
+        "to_state": event.to_state.clone(),
+        "actor": event.actor.clone(),
+        "payload": payload,
+        "id": event.id.clone(),
+        "seq": event.seq,
+        "kind": event.kind.clone(),
+        "created_at": event.created_at.clone(),
+    })
+}
+
+/// Alpha's `GET /api/swarms/{id}/metrics` document, over measured Phoenix state.
+pub(crate) async fn alpha_swarm_metrics(
+    state: &AppState,
+    principal: &Principal,
+    row: &phoenix_storage::SwarmRow,
+) -> phoenix_core::Result<Value> {
+    let view = alpha_swarm_view(state, principal, row).await?;
+    let events = swarm_repository(state, principal)
+        .swarm_events(&row.id, 500)
+        .await?;
+    // The message plane is addressed by swarm id, and the caller has already
+    // proved it owns this swarm, so these rows cannot belong to another owner.
+    let messages = state
+        .agent_messages()
+        .list_agent_messages(Some(row.id.as_str()), None, 256)
+        .await?;
+    let mut topics: Vec<String> = messages
+        .iter()
+        .filter_map(|message| message.topic.clone())
+        .collect();
+    topics.sort();
+    topics.dedup();
+    let metrics = view.plan.get("metrics").cloned().unwrap_or(Value::Null);
+    let acceptance = metrics.get("acceptance").cloned().unwrap_or(Value::Null);
+    let telemetry = metrics.get("telemetry").cloned().unwrap_or(Value::Null);
+    let team = metrics.get("team").cloned().unwrap_or(Value::Null);
+    Ok(json!({
+        "swarm_id": row.id.clone(),
+        "status": row.state.clone(),
+        "state": row.state.clone(),
+        "progress": view.plan.get("progress").cloned().unwrap_or(Value::Null),
+        "acceptance": acceptance,
+        "telemetry": telemetry,
+        "team": team,
+        "budget": {
+            "configured": view.plan.get("budget").cloned().unwrap_or(Value::Null),
+            "usage_measured": false,
+            "basis": "Phoenix records the configured swarm budget but not per-swarm token or tool usage, so no used-versus-limit ratio is reported",
+        },
+        "messages": {
+            "total": messages.len(),
+            "topics": topics,
+            "bounded": messages.len() == 256,
+            "basis": "counted through the configured agent-message repository, which is bound to one owner when the process starts; a multi-owner installation reports only that binding's rows",
+        },
+        "events": events.len(),
+        "events_bounded": events.len() == 500,
+        "max_concurrency": row.max_concurrency,
+        "terminal_reason": row.terminal_reason.clone(),
+    }))
+}
+
+async fn alpha_swarm_projection(
+    state: &AppState,
+    principal: &Principal,
+    row: &phoenix_storage::SwarmRow,
+) -> phoenix_core::Result<Value> {
+    Ok(alpha_swarm_view(state, principal, row).await?.legacy)
 }
 
 fn message_json(row: &AgentMessageRow) -> Value {
@@ -261,23 +783,6 @@ fn message_json(row: &AgentMessageRow) -> Value {
         "status": row.status,
         "read_at": row.read_at,
         "acked_at": row.acked_at,
-        "created_at": row.created_at,
-    })
-}
-
-fn event_json(row: &WorkforceEventRow) -> Value {
-    let payload: Value = serde_json::from_str(&row.payload).unwrap_or(Value::Null);
-    json!({
-        "id": row.id,
-        "entity_kind": row.entity_kind,
-        "entity_id": row.entity_id,
-        "seq": row.seq,
-        "kind": row.kind,
-        "from_state": row.from_state,
-        "to_state": row.to_state,
-        "actor": row.actor,
-        "message": row.message,
-        "payload": payload,
         "created_at": row.created_at,
     })
 }
@@ -323,7 +828,7 @@ async fn bot_or_404(state: &AppState, bot_id: &str) -> Result<BotRow, Response> 
     }
 }
 
-async fn swarm_or_404(
+pub(crate) async fn swarm_or_404(
     state: &AppState,
     swarm_id: &str,
     principal: &Principal,
@@ -335,7 +840,7 @@ async fn swarm_or_404(
     }
 }
 
-fn swarm_repository(
+pub(crate) fn swarm_repository(
     state: &AppState,
     principal: &Principal,
 ) -> std::sync::Arc<dyn SwarmRepository> {
@@ -1951,31 +2456,27 @@ async fn get_swarm(
             "joined_at": member.joined_at,
         }));
     }
-    let tasks = match repository.list_swarm_tasks(&swarm.id).await {
-        Ok(tasks) => tasks,
+    let view = match alpha_swarm_view(&state, &principal, &swarm).await {
+        Ok(view) => view,
         Err(error) => return phoenix_error(error),
     };
-    let mut by_state: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
-    let mut assigned: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
-    for task in &tasks {
-        *by_state.entry(task.task.state.clone()).or_insert(0) += 1;
-        if let Some(bot_id) = &task.assigned_bot {
-            *assigned.entry(bot_id.clone()).or_insert(0) += 1;
+    // Alpha's detail document *is* the plan: the shared UI reads `status`,
+    // `objective`, `progress`, `mode`, `tasks` and `metrics` at the top level.
+    // Phoenix's previous projection is nested under `data` instead, and the
+    // aggregate that used to occupy `tasks` moves to `task_summary` unchanged.
+    let mut body = match view.plan {
+        Value::Object(map) => map,
+        _ => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "swarm projection is not an object",
+            )
         }
-    }
-    Json(json!({
-        "data": match alpha_swarm_projection(&state, &principal, &swarm).await {
-            Ok(projection) => projection,
-            Err(error) => return phoenix_error(error),
-        },
-        "members": member_json,
-        "tasks": {
-            "total": tasks.len(),
-            "by_state": by_state,
-            "assigned_by_bot": assigned.into_iter().map(|(bot_id, count)| json!({"bot_id": bot_id, "count": count})).collect::<Vec<_>>(),
-        }
-    }))
-    .into_response()
+    };
+    body.insert("data".into(), view.legacy);
+    body.insert("members".into(), json!(member_json));
+    body.insert("task_summary".into(), view.task_summary);
+    Json(Value::Object(body)).into_response()
 }
 
 async fn start_swarm(
@@ -2091,6 +2592,11 @@ async fn remove_swarm_member(
     }
 }
 
+/// `GET /api/swarms/{swarm_id}/events` — Alpha's ordered audit list.
+///
+/// The body is a bare array, which is the shape the shared UI deserialises, and
+/// each row carries Alpha's `sequence`/`event_type`/`timestamp` names alongside
+/// Phoenix's `seq`/`kind`/`created_at`.
 async fn swarm_events(
     State(state): State<AppState>,
     principal: Principal,
@@ -2101,12 +2607,13 @@ async fn swarm_events(
     if let Err(response) = swarm_or_404(&state, &swarm_id, &principal).await {
         return response;
     }
-    match repository
-        .swarm_events(&swarm_id, query.limit.unwrap_or(100))
-        .await
-    {
-        Ok(rows) => {
-            Json(json!({"data": rows.iter().map(event_json).collect::<Vec<_>>()})).into_response()
+    // Alpha's route clamps the window to 1..500 and defaults to 50.
+    let limit = query.limit.unwrap_or(50).clamp(1, 500);
+    match repository.swarm_events(&swarm_id, limit).await {
+        Ok(mut rows) => {
+            rows.sort_by_key(|row| row.seq);
+            let events = rows.iter().map(alpha_swarm_event_json).collect::<Vec<_>>();
+            Json(Value::Array(events)).into_response()
         }
         Err(error) => phoenix_error(error),
     }
@@ -2980,5 +3487,151 @@ mod tests {
                 .unwrap();
         assert_eq!(body["exported"], true);
         assert_eq!(body["template"]["name"], "shell-worker");
+    }
+
+    fn swarm_test_task(
+        id: &str,
+        state: &str,
+        started_at: Option<&str>,
+        ended_at: Option<&str>,
+    ) -> SwarmTaskRow {
+        SwarmTaskRow {
+            task: TaskRow {
+                id: id.to_owned(),
+                goal_id: "goal".to_owned(),
+                parent_id: None,
+                title: format!("task {id}"),
+                description: None,
+                role: None,
+                state: state.to_owned(),
+                priority: 0,
+                acceptance: None,
+                result: None,
+                error: None,
+                attempts: 0,
+                max_attempts: 1,
+                model: None,
+                created_at: "2026-10-29T00:00:00Z".to_owned(),
+                updated_at: None,
+                started_at: started_at.map(str::to_owned),
+                ended_at: ended_at.map(str::to_owned),
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_micros: 0,
+                owner_agent: None,
+            },
+            assigned_bot: None,
+        }
+    }
+
+    #[test]
+    fn swarm_telemetry_measures_serial_collapse_from_recorded_intervals() {
+        let sequential = vec![
+            swarm_test_task(
+                "a",
+                "completed",
+                Some("2026-10-29T00:00:00Z"),
+                Some("2026-10-29T00:01:00Z"),
+            ),
+            swarm_test_task(
+                "b",
+                "completed",
+                Some("2026-10-29T00:01:00Z"),
+                Some("2026-10-29T00:02:00Z"),
+            ),
+        ];
+        let telemetry = alpha_swarm_telemetry(&sequential);
+        assert_eq!(
+            telemetry["parallelism_realised"]["max_concurrent_observed"],
+            1
+        );
+        assert_eq!(telemetry["parallelism_realised"]["state"], "collapsed");
+        assert_eq!(telemetry["risk_signals"][0], "serial_collapse");
+
+        let overlapping = vec![
+            swarm_test_task(
+                "a",
+                "completed",
+                Some("2026-10-29T00:00:00Z"),
+                Some("2026-10-29T00:02:00Z"),
+            ),
+            swarm_test_task(
+                "b",
+                "completed",
+                Some("2026-10-29T00:01:00Z"),
+                Some("2026-10-29T00:03:00Z"),
+            ),
+        ];
+        let telemetry = alpha_swarm_telemetry(&overlapping);
+        assert_eq!(
+            telemetry["parallelism_realised"]["max_concurrent_observed"],
+            2
+        );
+        assert_eq!(telemetry["parallelism_realised"]["state"], "parallel");
+    }
+
+    #[test]
+    fn swarm_telemetry_flags_a_wide_fan_out_that_produced_little() {
+        let mut tasks = Vec::new();
+        for index in 0..4 {
+            let state = if index == 0 { "completed" } else { "failed" };
+            let mut task = swarm_test_task(&format!("t{index}"), state, None, None);
+            if index == 0 {
+                task.task.result = Some("kept".to_owned());
+            }
+            tasks.push(task);
+        }
+        let telemetry = alpha_swarm_telemetry(&tasks);
+        assert_eq!(telemetry["subtask_completion_ratio"]["tasks_spawned"], 4);
+        assert_eq!(telemetry["subtask_completion_ratio"]["completion_ratio"], 0.25);
+        assert_eq!(telemetry["subtask_completion_ratio"]["state"], "spurious");
+        // No task recorded both timestamps, so overlap stays unmeasured instead
+        // of being reported as a serial run.
+        assert_eq!(telemetry["parallelism_realised"]["state"], "unknown");
+        assert_eq!(telemetry["risk_signals"][0], "spurious_parallelism");
+    }
+
+    #[test]
+    fn a_swarm_task_reports_no_worker_type_until_a_bot_claims_it() {
+        let mut task = swarm_test_task("a", "pending", None, None);
+        task.task.acceptance = Some("cargo test --workspace".to_owned());
+        let row = alpha_swarm_task_json(&task.task, None, &["root".to_owned()]);
+        assert!(row.get("worker_type").is_none());
+        assert_eq!(row["assigned_worker"], Value::Null);
+        assert_eq!(row["dependencies"][0], "root");
+        assert_eq!(row["acceptance_status"], "unverified");
+        assert_eq!(row["acceptance_criteria"][0]["text"], "cargo test --workspace");
+        assert_eq!(row["token_usage"]["total_tokens"], 0);
+        // No Phoenix measurement exists for per-task tool calls, so the key is
+        // absent rather than a fabricated zero.
+        assert!(row.get("tool_calls").is_none());
+
+        let claimed = alpha_swarm_task_json(&task.task, Some("bot-1"), &[]);
+        assert_eq!(claimed["worker_type"], "permanent_bot");
+        assert_eq!(claimed["assigned_worker"], "bot-1");
+    }
+
+    #[test]
+    fn a_swarm_event_carries_alpha_and_phoenix_names() {
+        let event = WorkforceEventRow {
+            id: "evt-1".to_owned(),
+            entity_kind: "swarm".to_owned(),
+            entity_id: "swm-1".to_owned(),
+            seq: 7,
+            kind: "swarm.started".to_owned(),
+            from_state: Some("planning".to_owned()),
+            to_state: Some("running".to_owned()),
+            actor: Some("operator".to_owned()),
+            message: None,
+            payload: "{\"task_id\":\"t-1\",\"bot_id\":\"bot-1\"}".to_owned(),
+            created_at: "2026-10-29T00:00:00Z".to_owned(),
+        };
+        let row = alpha_swarm_event_json(&event);
+        assert_eq!(row["sequence"], 7);
+        assert_eq!(row["event_type"], "swarm.started");
+        assert_eq!(row["kind"], "swarm.started");
+        assert_eq!(row["task_id"], "t-1");
+        assert_eq!(row["worker"], "bot-1");
+        assert_eq!(row["timestamp"], "2026-10-29T00:00:00Z");
     }
 }

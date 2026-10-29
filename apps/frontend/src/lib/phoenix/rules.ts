@@ -314,6 +314,18 @@ export function threadRunRequest(body: unknown): Record<string, unknown> {
   if (selectedModel !== undefined) {
     payload.model = typeof selectedModel === "string" ? selectedModel.trim() : selectedModel;
   }
+  // The two per-run options Phoenix applies today. Everything else the composer
+  // puts in `configurable` is still dropped here rather than forwarded into a
+  // refusal: per-run plan mode, replay forks and the subagent ceilings are not
+  // implemented in the runtime yet, and the relay is the documented boundary for
+  // that difference (`lib/phoenix/rules.ts`).
+  const effort = configurable.reasoning_effort;
+  if (typeof effort === "string" && effort.trim()) {
+    payload.reasoning_effort = effort.trim().toLowerCase();
+  }
+  if (source.autonomous === true) {
+    payload.autonomous = true;
+  }
   return payload;
 }
 

@@ -314,6 +314,13 @@ async fn webhook_inbound(
                 )),
             )
             .await;
+        // The reply is queued, so it must also be delivered here: nothing else in
+        // the process flushes the outbox, and a queued reply that is never sent is
+        // indistinguishable from a dropped one. A failure stays in the outbox with
+        // its error for the retry path, and is logged rather than hidden.
+        if let Err(error) = manager.flush_outbox().await {
+            tracing::warn!(%error, %channel_id, "channel reply was queued but could not be delivered");
+        }
     }
     Json(json!({"thread_id": thread_id.to_string(), "reply": reply})).into_response()
 }

@@ -559,6 +559,9 @@ pub struct AgentRunner {
     /// The editor's context, injected into the system prompt as untrusted reference data.
     ide_context: String,
     delegation_depth: u8,
+    /// Alpha's per-run `autonomous` switch. `None` means "use the operator's
+    /// configuration"; `Some(false)` narrows delegation off for this run only.
+    autonomous_override: Option<bool>,
     delegation_slots: Arc<Semaphore>,
     delegated_child: bool,
     /// The turn scorecard store, when one is configured: the self-review
@@ -905,6 +908,7 @@ impl AgentRunner {
             approval_reviewer: None,
             ide_context: String::new(),
             delegation_depth: 0,
+            autonomous_override: None,
             delegation_slots: Arc::new(Semaphore::new(delegation_concurrency)),
             delegated_child: false,
             scorecard_repository: None,
@@ -926,6 +930,54 @@ impl AgentRunner {
             Some(service) => runner.with_cognition(service),
             None => runner,
         }
+    }
+
+    /// Apply Alpha's per-run `autonomous` switch.
+    ///
+    /// A run may always turn delegation off. It may turn delegation on only when
+    /// the operator already enabled `orchestrator.enable_subagents`, so a request
+    /// can never widen the host's capability — it can only use what the operator
+    /// granted. `None` leaves the configured behaviour untouched.
+    pub fn with_autonomous(mut self, autonomous: Option<bool>) -> Self {
+        self.autonomous_override = autonomous;
+        self
+    }
+
+    /// Whether this run may delegate: the per-run switch when one was supplied,
+    /// otherwise the operator's configuration.
+    ///
+    /// The operator's setting is always an AND term, so an inherited override
+    /// (a delegated child clones its parent) can never re-enable delegation
+    /// where the operator disabled it.
+    pub fn autonomous_enabled(&self) -> bool {
+        let allowed = self.config.orchestrator.enable_subagents;
+        self.autonomous_override
+            .map_or(allowed, |requested| requested && allowed)
+    }
+
+    /// Apply one reasoning-effort level to this run only.
+    ///
+    /// The levels are the ones this build's model layer can express
+    /// (`minimal`, `low`, `medium`, `high`). `none` clears any configured
+    /// effort for the run, which is the closest honest mapping: Phoenix has no
+    /// separate "reasoning disabled" request field. Anything else is refused
+    /// rather than silently downgraded to the server default.
+    pub fn with_reasoning_effort(mut self, effort: Option<String>) -> Result<Self> {
+        let Some(effort) = effort else {
+            return Ok(self);
+        };
+        let normalized = effort.trim().to_ascii_lowercase();
+        if normalized == "none" {
+            self.config.agent.reasoning_effort = None;
+            return Ok(self);
+        }
+        if phoenix_models::ReasoningEffort::parse(&normalized).is_none() {
+            return Err(PhoenixError::Invalid(format!(
+                "unknown reasoning_effort `{effort}`; use none, minimal, low, medium or high"
+            )));
+        }
+        self.config.agent.reasoning_effort = Some(normalized);
+        Ok(self)
     }
 
     /// Replace the memory backend while keeping the runner's configured policy,
@@ -7280,7 +7332,7 @@ impl AgentRunner {
             );
         }
         let mut delegation_targets = HashMap::new();
-        if self.config.orchestrator.enable_subagents
+        if self.autonomous_enabled()
             && self.delegation_depth < self.config.orchestrator.max_delegation_depth
         {
             let repository = self

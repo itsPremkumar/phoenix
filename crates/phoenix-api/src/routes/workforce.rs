@@ -7,6 +7,7 @@
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
@@ -98,7 +99,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/swarms/{swarm_id}/leader", get(swarm_leader))
         .route("/api/swarms/{swarm_id}/memory", get(swarm_memory))
         .route("/api/swarms/{swarm_id}/metrics", get(swarm_metrics))
-        .route("/api/swarms/{swarm_id}/events/stream", get(swarm_events))
+        .route(
+            "/api/swarms/{swarm_id}/events/stream",
+            get(swarm_events_stream),
+        )
         .route("/api/swarms/governor/status", get(swarm_governor_status))
         .route("/api/swarms/evaluate", post(swarm_evaluate))
         .route(
@@ -2685,10 +2689,21 @@ async fn swarm_replan(
     swarm_expand_inner(state, principal, swarm_id, body).await
 }
 
-async fn swarm_incidents(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
+async fn swarm_incidents(
+    State(state): State<AppState>,
+    principal: crate::Principal,
+    Path(swarm_id): Path<String>,
+) -> Response {
+    // Ownership is proved before the incident page is read. The incident rows
+    // themselves still live in the SQLite compatibility store; that is a storage
+    // migration item, but it must not also be a cross-owner read.
+    let swarm = match crate::workforce::swarm_or_404(&state, &swarm_id, &principal).await {
+        Ok(swarm) => swarm,
+        Err(response) => return response,
+    };
     let incidents = state
         .store
-        .list_swarm_incidents(&swarm_id)
+        .list_swarm_incidents(&swarm.id)
         .await
         .unwrap_or_default();
     Json(json!({
@@ -2697,15 +2712,22 @@ async fn swarm_incidents(State(state): State<AppState>, Path(swarm_id): Path<Str
     .into_response()
 }
 
-async fn swarm_leader(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
-    let Some(swarm) = state.store.get_swarm(&swarm_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "swarm not found");
+async fn swarm_leader(
+    State(state): State<AppState>,
+    principal: crate::Principal,
+    Path(swarm_id): Path<String>,
+) -> Response {
+    let swarm = match crate::workforce::swarm_or_404(&state, &swarm_id, &principal).await {
+        Ok(swarm) => swarm,
+        Err(response) => return response,
     };
-    let members = state
-        .store
+    let members = match crate::workforce::swarm_repository(&state, &principal)
         .list_swarm_members(&swarm.id)
         .await
-        .unwrap_or_default();
+    {
+        Ok(members) => members,
+        Err(error) => return phoenix_error(error),
+    };
     // The leader is the first active member; a swarm without members has no leader.
     let leader = members
         .iter()
@@ -2714,9 +2736,14 @@ async fn swarm_leader(State(state): State<AppState>, Path(swarm_id): Path<String
     Json(json!({"swarm_id": swarm.id, "leader": leader})).into_response()
 }
 
-async fn swarm_memory(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
-    let Some(swarm) = state.store.get_swarm(&swarm_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "swarm not found");
+async fn swarm_memory(
+    State(state): State<AppState>,
+    principal: crate::Principal,
+    Path(swarm_id): Path<String>,
+) -> Response {
+    let swarm = match crate::workforce::swarm_or_404(&state, &swarm_id, &principal).await {
+        Ok(swarm) => swarm,
+        Err(response) => return response,
     };
     let messages = state
         .store
@@ -2737,47 +2764,141 @@ async fn swarm_memory(State(state): State<AppState>, Path(swarm_id): Path<String
     .into_response()
 }
 
-async fn swarm_metrics(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
-    let Some(swarm) = state.store.get_swarm(&swarm_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "swarm not found");
+/// Observation window for the event stream.
+#[derive(Deserialize)]
+struct SwarmEventsStreamQuery {
+    timeout_seconds: Option<u64>,
+}
+
+/// How often the stream re-reads the durable journal. Alpha polls its in-process
+/// bus every 250 ms; Phoenix halves that rate because every poll is a datastore
+/// read, and the same change is visible within half a second.
+const SWARM_EVENT_STREAM_POLL_MS: u64 = 500;
+
+/// Alpha's default observation window, used when the caller asks for none.
+const SWARM_EVENT_STREAM_WINDOW_SECONDS: u64 = 60;
+
+async fn swarm_metrics(
+    State(state): State<AppState>,
+    principal: crate::Principal,
+    Path(swarm_id): Path<String>,
+) -> Response {
+    let swarm = match crate::workforce::swarm_or_404(&state, &swarm_id, &principal).await {
+        Ok(swarm) => swarm,
+        Err(response) => return response,
     };
-    let members = state
-        .store
-        .list_swarm_members(&swarm.id)
-        .await
-        .unwrap_or_default();
-    Json(json!({
-        "swarm_id": swarm.id,
-        "state": swarm.state,
-        "members": members.len(),
-        "result": swarm.result,
-        "plan_summary": swarm.plan_summary,
-    }))
-    .into_response()
+    match crate::workforce::alpha_swarm_metrics(&state, &principal, &swarm).await {
+        Ok(metrics) => Json(metrics).into_response(),
+        Err(error) => phoenix_error(error),
+    }
 }
 
-async fn swarm_events(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
-    let events = state
-        .store
-        .swarm_events(&swarm_id, 500)
-        .await
-        .unwrap_or_default();
-    Json(json!({
-        "data": events.iter().map(|event| json!({
-            "id": event.id,
-            "seq": event.seq,
-            "kind": event.kind,
-            "actor": event.actor,
-            "message": event.message,
-            "created_at": event.created_at,
-        })).collect::<Vec<_>>()
-    }))
-    .into_response()
+/// `GET /api/swarms/{swarm_id}/events/stream` — Alpha's server-sent event log.
+///
+/// Every frame is a change notification: a row in Alpha's event vocabulary
+/// (`event: <event_type>`), followed by a terminal `event: end` once the swarm
+/// reaches a verdict or the observation window closes. A clean close without
+/// `end` means the window expired, never that the swarm finished — the client
+/// re-reads the swarm before deciding otherwise.
+async fn swarm_events_stream(
+    State(state): State<AppState>,
+    principal: crate::Principal,
+    Path(swarm_id): Path<String>,
+    Query(query): Query<SwarmEventsStreamQuery>,
+) -> Response {
+    let repository = crate::workforce::swarm_repository(&state, &principal);
+    match repository.get_swarm(&swarm_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "swarm not found"),
+        Err(error) => return phoenix_error(error),
+    }
+    let window = std::time::Duration::from_secs(
+        query
+            .timeout_seconds
+            .unwrap_or(SWARM_EVENT_STREAM_WINDOW_SECONDS)
+            .clamp(1, 300),
+    );
+    let body = async_stream::stream! {
+        let poll = std::time::Duration::from_millis(SWARM_EVENT_STREAM_POLL_MS);
+        let deadline = tokio::time::Instant::now() + window;
+        let mut cursor: i64 = 0;
+        loop {
+            match repository.swarm_events(&swarm_id, 500).await {
+                Ok(mut events) => {
+                    events.sort_by_key(|event| event.seq);
+                    for event in events.iter().filter(|event| event.seq > cursor) {
+                        cursor = event.seq;
+                        yield Ok::<Event, std::convert::Infallible>(
+                            Event::default()
+                                .id(cursor.to_string())
+                                .event(event.kind.clone())
+                                .data(crate::workforce::alpha_swarm_event_json(event).to_string()),
+                        );
+                    }
+                }
+                Err(error) => {
+                    yield Ok(Event::default()
+                        .event("error")
+                        .data(json!({ "message": error.public_message() }).to_string()));
+                    return;
+                }
+            }
+            match repository.get_swarm(&swarm_id).await {
+                Ok(Some(swarm)) => {
+                    let terminal = SwarmState::parse(&swarm.state)
+                        .is_none_or(|state| state.is_terminal());
+                    if terminal {
+                        yield Ok(Event::default().event("end").data(
+                            json!({ "swarm_id": swarm_id.clone(), "status": swarm.state })
+                                .to_string(),
+                        ));
+                        return;
+                    }
+                }
+                Ok(None) => {
+                    yield Ok(Event::default().event("end").data(
+                        json!({ "swarm_id": swarm_id.clone(), "status": "not_found" })
+                            .to_string(),
+                    ));
+                    return;
+                }
+                Err(error) => {
+                    yield Ok(Event::default()
+                        .event("error")
+                        .data(json!({ "message": error.public_message() }).to_string()));
+                    return;
+                }
+            }
+            if tokio::time::Instant::now() + poll >= deadline {
+                // The window closed without a terminal verdict. Closing the
+                // stream is the honest signal; the client re-reads the swarm.
+                return;
+            }
+            tokio::time::sleep(poll).await;
+        }
+    };
+    // No keep-alive comments: every frame this stream sends is either a real
+    // event or the terminal `end`, which is the contract the shared UI reads.
+    let mut response = Sse::new(body).into_response();
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-cache"),
+    );
+    response.headers_mut().insert(
+        axum::http::HeaderName::from_static("x-accel-buffering"),
+        axum::http::HeaderValue::from_static("no"),
+    );
+    response
 }
 
-async fn swarm_governor_status(State(state): State<AppState>) -> Response {
+async fn swarm_governor_status(
+    State(state): State<AppState>,
+    principal: crate::Principal,
+) -> Response {
+    let owner = crate::memory_owner_for_principal(&principal);
     let swarms = state
-        .store
+        .swarms()
+        .scoped_to(&owner)
         .list_swarms(None, None, 1000)
         .await
         .unwrap_or_default();
