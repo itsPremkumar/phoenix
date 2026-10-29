@@ -214,19 +214,34 @@ async fn list_messages(
     }
 }
 
+/// Parse an operator decision.
+///
+/// `Some(true)` accepts, `Some(false)` refuses, `None` is not a decision. Kept as a pure
+/// function so the accepted wording is testable without a store; the handler owns only
+/// the transition.
+fn parse_decision(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "accept" | "approve" | "deliver" => Some(true),
+        "refuse" | "reject" | "deny" => Some(false),
+        _ => None,
+    }
+}
+
 /// Decide what happens to a message that is waiting for a human.
 async fn decide_message(
     State(state): State<AppState>,
     Path(message_id): Path<String>,
     Json(body): Json<MessageDecision>,
 ) -> Response {
-    let accept = match body.decision.trim().to_ascii_lowercase().as_str() {
-        "accept" | "approve" | "deliver" => true,
-        "refuse" | "reject" | "deny" => false,
-        other => {
+    let accept = match parse_decision(&body.decision) {
+        Some(accept) => accept,
+        None => {
             return api_error(
                 StatusCode::BAD_REQUEST,
-                &format!("`{other}` is not a decision; use `accept` or `refuse`"),
+                &format!(
+                    "`{}` is not a decision; use `accept` or `refuse`",
+                    body.decision.trim()
+                ),
             );
         }
     };
@@ -281,14 +296,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_unknown_decision_is_refused() {
-        // The decision is matched in the handler so the wording is testable without a
-        // store.
-        let decision = "maybe".trim().to_ascii_lowercase();
-        assert!(matches!(
-            decision.as_str(),
-            "accept" | "approve" | "deliver"
-        ));
-        assert!(matches!(decision.as_str(), "refuse" | "reject" | "deny"));
+    fn decisions_are_parsed_and_everything_else_is_refused() {
+        for accepted in ["accept", "approve", "deliver", "  ACCEPT  "] {
+            assert_eq!(parse_decision(accepted), Some(true), "{accepted} accepts");
+        }
+        for refused in ["refuse", "reject", "deny", "Deny"] {
+            assert_eq!(parse_decision(refused), Some(false), "{refused} refuses");
+        }
+        for unknown in ["maybe", "", "acceptt", "delivered"] {
+            assert_eq!(parse_decision(unknown), None, "{unknown} is not a decision");
+        }
     }
 }

@@ -21,6 +21,9 @@ pub enum ErrorClass {
     Timeout,
     Cancelled,
     Permission,
+    /// Two writers tried to change the same versioned record; the caller must re-read
+    /// and retry. Distinct from `Permission`: the caller is allowed to do this.
+    Conflict,
     ApprovalRequired,
     Tool,
     Budget,
@@ -43,6 +46,7 @@ impl ErrorClass {
             ErrorClass::Timeout => "timeout",
             ErrorClass::Cancelled => "cancelled",
             ErrorClass::Permission => "permission",
+            ErrorClass::Conflict => "conflict",
             ErrorClass::ApprovalRequired => "approval_required",
             ErrorClass::Tool => "tool",
             ErrorClass::Budget => "budget",
@@ -103,6 +107,11 @@ pub enum PhoenixError {
     #[error("permission denied: {0}")]
     PermissionDenied(String),
 
+    /// An optimistic-concurrency precondition failed (stale version). The caller is
+    /// authorized, so this is a conflict rather than a permission error.
+    #[error("conflict: {0}")]
+    Conflict(String),
+
     #[error("approval required for {tool}: {reason}")]
     ApprovalRequired {
         tool: String,
@@ -149,6 +158,7 @@ impl PhoenixError {
             PhoenixError::Timeout(_) => ErrorClass::Timeout,
             PhoenixError::Cancelled => ErrorClass::Cancelled,
             PhoenixError::PermissionDenied(_) => ErrorClass::Permission,
+            PhoenixError::Conflict(_) => ErrorClass::Conflict,
             PhoenixError::ApprovalRequired { .. } => ErrorClass::ApprovalRequired,
             PhoenixError::UnsupportedCapability { .. } => ErrorClass::Validation,
             PhoenixError::Tool { .. } => ErrorClass::Tool,
@@ -186,6 +196,7 @@ impl PhoenixError {
                 | ErrorClass::Validation
                 | ErrorClass::NotFound
                 | ErrorClass::Permission
+                | ErrorClass::Conflict
                 | ErrorClass::ApprovalRequired
                 | ErrorClass::Budget
         )

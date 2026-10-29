@@ -199,6 +199,27 @@ impl Principal {
         }
     }
 
+    /// The operator of a local, authentication-disabled deployment.
+    ///
+    /// When no credential system is configured there is no identity to resolve, but the
+    /// caller is still the person who started the process: the documented local-first
+    /// mode. It is a machine-trust principal (`Service` kind), so `can_own_resources()`
+    /// stays false and the workspace owner remains `local-user` - the same owner every
+    /// existing local record already uses.
+    pub fn local_operator() -> Self {
+        let mut roles = BTreeSet::new();
+        roles.insert(Role::Owner);
+        Self {
+            id: UserId::from_uuid(Uuid::nil()),
+            kind: PrincipalKind::Service,
+            email: None,
+            display_name: Some("local operator".into()),
+            roles,
+            scopes: BTreeSet::new(),
+            token_id: None,
+        }
+    }
+
     /// A user principal with the given roles.
     pub fn user(id: UserId, email: impl Into<String>, roles: BTreeSet<Role>) -> Self {
         Self {

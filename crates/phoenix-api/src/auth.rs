@@ -264,6 +264,14 @@ impl AuthService {
         if let Some(token) = cookies.get(&self.cookie_name) {
             return self.resolve_session(token).await;
         }
+        // Authentication disabled and no static token configured: the caller is the
+        // operator who started this process, which is what "local-first" promises. Any
+        // other combination must stay anonymous - a configured service token means the
+        // operator asked for protection, and the middleware rejects the request before
+        // it reaches a handler.
+        if !self.enabled && self.api_token.is_none() {
+            return Ok(Principal::local_operator());
+        }
         Ok(Principal::anonymous())
     }
 

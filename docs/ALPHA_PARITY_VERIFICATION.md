@@ -760,3 +760,251 @@ the screen) and behaviour across a real sign-out/sign-in.
 The server's first request after a cold start measured **7.9 s**; steady state is about
 **1 s** for `/api/health`. That is slow for a health probe and is recorded here as a
 performance finding, not something this change altered.
+---
+
+## 16. Latency corrected, multimodal promoted, and six more concurrent-edit fixes
+
+### 16.1 The latency finding was my measurement error, not the server
+
+§15.4 recorded "first request 7.9 s, steady state ~1 s". Re-measured with `curl`
+(which has no runtime startup cost):
+
+| Endpoint | Samples | Latency |
+|---|---|---|
+| `/api/health` | 5 sequential | 22, 11, 10, 11, 13 ms |
+| `/health` | 1 | 15 ms |
+| `/api/ready` | 1 | 11 ms |
+| `/api/completion/health` | 1 | 11 ms |
+| `/api/intelligence/health` | 1 | 10 ms |
+
+The 1 s and 7.9 s numbers came from `Invoke-WebRequest`, whose first call in a fresh
+PowerShell pays .NET/JIT startup, plus a genuinely cold server. **Withdrawn**: the server
+is not slow, and no performance work is needed on this evidence.
+
+### 16.2 Multimodal is no longer "queued only"
+
+The capability surface now reports a real matrix instead of a static statement:
+
+* `GET /api/multimodal/capabilities` returns, per modality, `status`,
+  `engine` (`phoenix_vision_model`, `phoenix_openai_compatible`), `executor`, `tier` and
+  the exact configuration that would enable it - for example
+  *"enable tools.vision and configure tools.vision_model to enable image text extraction"* -
+  with the note that it reports configuration without an outbound probe.
+* The endpoints take **multipart/form-data**: `POST /api/multimodal/ocr` with a missing
+  field answers `422 {"detail":"multipart field 'image' is required"}`.
+* With a real PNG and no vision model configured:
+  `503 {"detail":{"capability":"ocr","error":"multimodal_unavailable","message":"enable tools.vision and configure tools.vision_model ...","attempts":[]}}`.
+  Nothing is fabricated, and no queue record is created for a request that never ran.
+* History exists: `GET /api/multimodal/requests` → `{"count":0,"requests":[]}` (and
+  `/{id}`, `/{id}/events`).
+
+### 16.3 Six compile breakages cleared to reach this state
+
+All from concurrent edits; each fixed in place:
+
+| Site | Problem | Repair |
+|---|---|---|
+| `phoenix-agent/src/lib.rs` | `if call.name == "skill" && let Some(..)` - let-chains need Rust 2024, workspace is 2021 | cloned allowlist + `if let` |
+| `phoenix-orchestrator/src/lib.rs` | `TaskIdentity` initializer missing 6 new fields | added with `None` ("inherit") |
+| `parity/mod.rs` | `unavailable(&str)` called with `String` | `impl AsRef<str>` |
+| `parity/agents_ext.rs`, `browser_stream.rs`, `peer_network.rs` | `serde_json::from_str` with an uninferable type | `from_str::<Value>` |
+| `parity/agents_ext.rs` | `and_then` returned a reference into a temporary `Value` | `.as_ref()` before the chain |
+| `routes/subagent_batches.rs` | `state` moved into a worker then borrowed in a later closure | `state.clone()` |
+
+Related earlier fixes in this area: `PhoenixError::Conflict` did not exist
+(`bot_repository.rs`), and `war_room_repository.rs` returned `PhoenixError` from a
+transaction that requires `SurrealError`.
+
+### 16.4 Tray and autostart still green after the rebuild
+
+```
+startup:  registered
+icon:     running
+server:   healthy (200)
+```
+---
+
+## 17. Two "recorded but not applied" surfaces are now applied
+
+### 17.1 Skill quarantine moves the tier
+
+`POST /api/skills/tiers/quarantine` used to write a decision record with
+`tier_change: "not_applied"`. It now calls
+`SkillRepository::set_skill_tier(.., SkillTier::Quarantined, ..)` - the same transition
+`POST /api/skills/tiers/{name}/graduate` uses - and only then records the decision.
+
+Verified round trip against the running server:
+
+```
+POST /api/skills/tiers/quarantine {"skill":"coding","reason":"..."}
+→ 201 {"tier_change":"applied", "state":"quarantined", "id":"coding"}
+
+GET /api/skills/tiers/quarantine
+→ {"data":[{"skill_name":"coding","tier":"quarantined","reason":"...","promoted_at":"...Z"}]}
+
+POST /api/skills/tiers/coding/graduate
+→ 200 {"skill_name":"coding","tier":"graduated"}
+
+GET /api/skills/tiers/quarantine
+→ {"data":[]}
+```
+
+The listing is served from the skill repository, so it proves the tier moved rather than
+that a note was written.
+
+### 17.2 Group merge migrates membership
+
+`POST /api/groups/{name}/merge {"into": "..."}` used to record an intent with
+`state_only: true`. It now resolves both groups in the group repository, copies every
+**active** source member the target does not already hold (preserving the member's role),
+and records the result. The source group is deliberately left in place: deleting a group
+and its transcript is a destructive act a merge must not perform implicitly.
+
+Verified:
+
+```
+POST /api/groups/merge-src/members {"bot_name":"bot-alpha","role":"reviewer"} → 201
+POST /api/groups/merge-src/merge {"into":"merge-dst"}
+→ 201 {"moved":["bot-alpha"], "already_present":[], "source_group":"unchanged", "state":"applied"}
+GET  /api/groups/merge-dst/members
+→ {"data":[{"bot_name":"bot-alpha","role":"reviewer","state":"active"}]}
+```
+
+Role preservation is the part that matters: a merge that dropped roles would silently
+demote every reviewer it moved.
+
+Note: the two verification groups (`merge-src`, `merge-dst`) are left in the local
+datastore; deleting them was not performed because it is destructive.
+
+### 17.3 Remaining state-only surfaces after this
+
+OAuth token exchange, the update-apply pipeline, and browser navigation. Each needs an
+external client (an OAuth app, an artifact source, a browser driver) that this build does
+not have; they record the request and say so.
+---
+
+## 18. A real schema-rollout defect, found by a test that failed for the right reason
+
+`capability_ledger` grew from 6 tests to 11 (thread-scoped listing, monotonic journal,
+owner isolation, migration reversibility, ...). Ten passed and one failed:
+
+```
+---- reversible_migration_drops_and_restores_the_schema ----
+create after up: Storage("... Found field 'thread_id', but no such field exists
+for table 'capability_doc' ...")
+```
+
+This was **not** a flaky test and **not** a stale assertion to relax. The write path
+persists `thread_id` on every record, but the test re-applied only
+`0072_capability_ledger.up.surql` after the down migration, and `thread_id` is defined by
+`0076_capability_thread_query.up.surql`. A datastore built that way is broken for writes.
+
+The shipped migrations were already correct and layered:
+
+| Migration | Contribution |
+|---|---|
+| `0072_capability_ledger` | tables `capability_doc`, `capability_doc_event`, owner/state indexes |
+| `0076_capability_thread_query` | `thread_id` field, backfill from `body_json`, thread index |
+| `0077_capability_recovery_index` | cross-owner recovery scan index |
+
+The defect was in the **test's rollout path**, so the repair was to replay the upgrade
+sequence a fresh install actually performs - `0072` then `0076` then `0077` - instead of a
+single first step. Nothing was weakened; the assertion that `Some(0)` refuses an existing
+record still runs, and the unique index is still proven to guard duplicates.
+
+```
+cargo test -p phoenix-storage-surrealdb --test capability_ledger
+test result: ok. 11 passed; 0 failed; 0 ignored
+```
+
+The lesson worth keeping: an "idempotent, reversible migration" claim is only true of the
+whole sequence. Verifying step one in isolation proves nothing about a fresh install.
+---
+
+## 19. Five failing tests were five real defects, not flakes
+
+`cargo test -p phoenix-api --lib` at the start of this round: **99 passed, 5 failed**.
+Every one of the five was a genuine bug. Final state: **104 passed, 0 failed**.
+
+### 19.1 A route that panicked on a missing key (`subagent_batches`)
+
+```rust
+object["result_truncated"] = json!(...);   // Map's IndexMut panics when absent
+```
+
+`serde_json::Map`'s `IndexMut` is strict, so any batch item that had a `result` but no
+`result_truncated` panicked with `no entry found for key` - a 500 on a public route, not
+just a test failure. Replaced with `insert`, which creates the key.
+
+### 19.2 A test that could not be satisfied (`sessions`)
+
+```rust
+let decision = "maybe".trim().to_ascii_lowercase();
+assert!(matches!(decision.as_str(), "accept" | "approve" | "deliver"));
+assert!(matches!(decision.as_str(), "refuse" | "reject" | "deny"));
+```
+
+Both assertions on the same value are contradictory: `"maybe"` cannot be in both lists.
+The comment claimed the wording was "testable without a store", but the matching was
+inline in an async handler. The decision table is now a pure `parse_decision()` with a
+real test covering accept words, refuse words, case/whitespace, and near-misses
+(`acceptt`, `delivered`).
+
+### 19.3 Stale version reported as 403, not 409 (`bots`)
+
+`create_bot_profile_proposal` returned `PhoenixError::PermissionDenied` when
+`base_version` did not match. A client that lost a race was told it lacked permission,
+which is both wrong and unactionable. Added a first-class `PhoenixError::Conflict`
+(plus `ErrorClass::Conflict`, client-error classification, and an HTTP **409** mapping)
+and used it at the version check. The classifier maps it to `InvalidInput` rather than a
+security class, so run diagnostics do not cry "denied" over a lost race.
+
+The test also hardcoded `base_version: 2` while the test itself performs three writes
+that each bump the version. It now reads the live version, asserts the stale variant is
+**409**, and asserts the current variant is **201** - a stronger test than before.
+
+### 19.4-19.5 The bigger one: local mode denied everything (`streaming`, `sse`)
+
+Both streaming tests returned **403**. The cause was not the tests:
+
+* `stream_message` and `wait_thread_run` require `Threads:Execute`.
+* `RbacPolicy::allows` returns `false` for **any** unauthenticated principal.
+* `AuthState::resolve` returned `Principal::anonymous()` whenever no credential was
+  presented.
+
+So on a default local server - no bearer token, `auth.enabled = false` - **every
+permission-gated route was dead**, including sending a message and streaming the answer.
+`memory_owner_for_principal` already documents the intended behaviour
+("the static service token and local unauthenticated mode operate on the single local
+workspace"), but the principal carrying it had no roles.
+
+Repair: `Principal::local_operator()` - a `Service`-kind principal holding `Owner` - is
+returned when authentication is disabled **and** no `server.api_token` is configured.
+It is a machine-trust principal, so `can_own_resources()` stays false and the workspace
+owner remains `local-user`, which is the owner every existing local record already uses
+(no data is orphaned by this change). When a token *is* configured the middleware still
+answers 401, and `resolve` stays anonymous, so the protection test still passes.
+
+### 19.6 `phoenix-identity` tests had never compiled
+
+Separate finding: `cargo test -p phoenix-identity` failed to build at all -
+`"runs:cancel".parse::<Permission>()` had no `FromStr`. Implemented
+`FromStr for Permission` (`resource:action`, wildcards rejected because one `Permission`
+cannot mean "all actions", and silently widening a grant is the wrong default for an
+authorization type). **26/26 pass** now.
+
+### 19.7 Verified end to end on the running server
+
+```
+POST /api/threads                                  → 201
+POST /api/threads/{id}/runs/stream {"content":"..."} → 200 text/event-stream
+  data: {"type":"started","run_id":"run_..."}
+  data: {"type":"context_fragments","fragments":[system 2954B, memory 59B, skills 2157B, history 28B]}
+  data: {"type":"text_delta","text":"Hello! I"}
+  ...
+  data: {"type":"completed","message_id":"msg_...","run_id":"run_..."}
+GET /api/threads/{id}/messages                     → 200, both the user and assistant turns persisted
+```
+
+That is SSE streaming, context assembly and turn persistence proven together - a
+capability that was returning 403 twenty minutes earlier.

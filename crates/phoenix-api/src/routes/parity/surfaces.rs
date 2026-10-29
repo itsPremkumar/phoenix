@@ -1261,29 +1261,74 @@ async fn merge_group(
     if into == name {
         return bad("a group cannot be merged into itself");
     }
+    // A merge is a membership move, so it goes through the group repository rather than
+    // producing a note. Both groups must exist; active members of the source that the
+    // target does not already hold are added to the target with their role. The source
+    // group is deliberately left in place: deleting a group (and its transcript) is a
+    // destructive act that a merge should not perform implicitly.
+    let repository = state.groups();
+    let source = match repository.get_group_by_name(&name).await {
+        Ok(Some(group)) => group,
+        Ok(None) => return not_found(format!("group `{name}`")),
+        Err(error) => return map_error(error),
+    };
+    let target = match repository.get_group_by_name(&into).await {
+        Ok(Some(group)) => group,
+        Ok(None) => return not_found(format!("group `{into}`")),
+        Err(error) => return map_error(error),
+    };
+    let source_members = match repository.list_group_members(&source.id).await {
+        Ok(members) => members,
+        Err(error) => return map_error(error),
+    };
+    let target_members = match repository.list_group_members(&target.id).await {
+        Ok(members) => members,
+        Err(error) => return map_error(error),
+    };
+    let present: std::collections::BTreeSet<String> =
+        target_members.into_iter().map(|member| member.bot_name).collect();
+    let mut moved: Vec<String> = Vec::new();
+    let mut already_present: Vec<String> = Vec::new();
+    for member in source_members {
+        if member.state != "active" {
+            continue;
+        }
+        if present.contains(&member.bot_name) {
+            already_present.push(member.bot_name);
+            continue;
+        }
+        match repository
+            .add_group_member(&target.id, &member.bot_name, member.role.as_deref())
+            .await
+        {
+            Ok(()) => moved.push(member.bot_name),
+            Err(error) => return map_error(error),
+        }
+    }
+
     let id = new_id("merge");
     let record = json!({
         "source": name,
         "target": into,
-        "requested_at": crate::routes::iso_now(),
-        "state_only": true,
-        "detail": "the merge is recorded; moving members and messages between groups is owned by the group repository",
+        "moved": moved,
+        "already_present": already_present,
+        "source_group": "unchanged",
+        "detail": "membership was copied into the target; the source group and its transcript are untouched",
+        "merged_at": crate::routes::iso_now(),
     });
-    match ledger.put(MERGE, &id, "requested", record, Some(0)).await {
+    match ledger.put(MERGE, &id, "applied", record, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, MERGE, &id, "group_merge_requested",
-                json!({"source": name, "target": into})).await;
-            (
-                axum::http::StatusCode::ACCEPTED,
-                Json(json!({
-                    "merge_id": id,
-                    "source": name,
-                    "target": into,
-                    "state_only": true,
-                    "record": record_json(&record),
-                })),
-            )
-                .into_response()
+            let _ = journal(&ledger, MERGE, &id, "group_merged",
+                json!({"source": name, "target": into, "moved": moved.len()})).await;
+            created(json!({
+                "merge_id": id,
+                "source": name,
+                "target": into,
+                "moved": moved,
+                "already_present": already_present,
+                "source_group": "unchanged",
+                "record": record_json(&record),
+            }))
         }
         Err(error) => map_error(error),
     }

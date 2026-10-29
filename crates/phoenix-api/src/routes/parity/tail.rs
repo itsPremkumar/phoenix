@@ -177,11 +177,25 @@ async fn quarantine_skill(
         Err(response) => return response,
     };
     let reason = body.get("reason").and_then(Value::as_str).unwrap_or("operator quarantine").to_owned();
+    // Apply the transition the route promises. `set_skill_tier` is the call
+    // `POST /api/skills/tiers/{name}/graduate` uses, so the quarantine is a real tier
+    // state and the listing at `/api/skills/tiers/quarantine` reflects it.
+    if let Err(error) = state
+        .skills()
+        .set_skill_tier(
+            &skill,
+            phoenix_storage::SkillTier::Quarantined,
+            Some(&reason),
+        )
+        .await
+    {
+        return map_error(error);
+    }
     let record = json!({
         "skill": skill,
         "reason": reason,
-        "tier_change": "not_applied",
-        "detail": "the quarantine decision is recorded; moving the skill's tier is the skill repository's transition",
+        "tier_change": "applied",
+        "detail": "the skill's tier is quarantined in the skill repository",
         "at": crate::routes::iso_now(),
     });
     let existing = match ledger.get(QUARANTINE, &skill).await {

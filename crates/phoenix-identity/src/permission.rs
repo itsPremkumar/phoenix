@@ -207,6 +207,23 @@ impl fmt::Display for Permission {
     }
 }
 
+impl std::str::FromStr for Permission {
+    type Err = AuthzError;
+
+    /// Parse `resource:action` into exactly one permission.
+    ///
+    /// Wildcards are rejected: a single `Permission` cannot represent "every action",
+    /// and silently expanding one here would widen an operator's grant. Scoped tokens
+    /// that need wildcard matching go through `parse_permission`, which returns a set.
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let (resource, action) = value.split_once(':').ok_or_else(|| UnknownName {
+            kind: "permission",
+            value: value.to_string(),
+        })?;
+        Ok(Self::new(resource.trim().parse()?, action.trim().parse()?))
+    }
+}
+
 /// A named role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -1182,7 +1182,7 @@ impl Store {
                     id: bot_id.clone(),
                 })?;
                 if bot_version != base_version {
-                    return Err(PhoenixError::PermissionDenied(
+                    return Err(PhoenixError::Conflict(
                         "bot profile changed before this proposal was submitted".into(),
                     ));
                 }

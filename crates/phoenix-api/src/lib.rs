@@ -5739,6 +5739,10 @@ pub(crate) fn phoenix_error(error: PhoenixError) -> Response {
         PhoenixError::PermissionDenied(_) | PhoenixError::ApprovalRequired { .. } => {
             StatusCode::FORBIDDEN
         }
+        // The caller may perform this write, but the record moved underneath it. 409 is
+        // the status a client can act on: re-read, then retry. Reporting 403 here would
+        // make a concurrent edit look like a missing permission.
+        PhoenixError::Conflict(_) => StatusCode::CONFLICT,
         PhoenixError::BudgetExhausted(_) => StatusCode::TOO_MANY_REQUESTS,
         PhoenixError::Config(_) | PhoenixError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
         PhoenixError::Provider { .. } | PhoenixError::Timeout(_) => StatusCode::BAD_GATEWAY,
@@ -7926,8 +7930,33 @@ mod tests {
             wf_json(revisions).await["data"].as_array().unwrap().len(),
             1
         );
+        // The metadata patch and the two preset writes above each bump the bot version,
+        // so a hardcoded base_version would assert against a precondition the test
+        // itself has already invalidated. Read the current version: that is the contract
+        // a real client follows, and it is what makes the 409 path meaningful below.
+        let current = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/bots/{bot_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(current.status(), StatusCode::OK);
+        let current_version = wf_json(current).await["data"]["version"]
+            .as_i64()
+            .expect("bot version is exposed");
+        assert!(current_version > 2, "the writes above must have advanced the version");
+
+        // A stale version must be refused as a conflict, not as a permission error.
+        let stale = app.clone().oneshot(wf_request("POST", format!("/api/bots/{bot_id}/profile/proposals"), json!({
+            "base_version": current_version - 1, "proposed_soul": "A useful prompt", "rationale": "Stale precondition"
+        }))).await.unwrap();
+        assert_eq!(stale.status(), StatusCode::CONFLICT);
+
         let proposed = app.clone().oneshot(wf_request("POST", format!("/api/bots/{bot_id}/profile/proposals"), json!({
-            "base_version": 2, "proposed_soul": "A useful prompt", "rationale": "Adds clear output format"
+            "base_version": current_version, "proposed_soul": "A useful prompt", "rationale": "Adds clear output format"
         }))).await.unwrap();
         assert_eq!(proposed.status(), StatusCode::CREATED);
         let proposed = wf_json(proposed).await;

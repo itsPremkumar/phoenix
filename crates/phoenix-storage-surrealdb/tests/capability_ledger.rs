@@ -256,10 +256,20 @@ async fn reversible_migration_drops_and_restores_the_schema() {
         panic!("record survived the down migration: {record:?}");
     }
 
-    engine
-        .query::<serde_json::Value>(UP)
-        .await
-        .expect("up migration re-applies");
+    // A fresh datastore replays every capability-ledger migration in order, so the test
+    // must too: 0072 creates the tables, 0076 adds the `thread_id` projection the write
+    // path populates, and 0077 adds the recovery index. Re-applying only 0072 would test
+    // a schema that no fresh install ever has.
+    for (label, statement) in [
+        ("0072", UP),
+        ("0076 thread query", THREAD_QUERY_UP),
+        ("0077 recovery index", RECOVERY_INDEX_UP),
+    ] {
+        engine
+            .query::<serde_json::Value>(statement)
+            .await
+            .unwrap_or_else(|error| panic!("up migration {label} re-applies: {error}"));
+    }
 
     // The schema is usable again, and the unique index still guards duplicate inserts.
     ledger

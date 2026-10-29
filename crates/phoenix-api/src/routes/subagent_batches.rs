@@ -314,10 +314,9 @@ fn public_batch_item(
                 .get("result_truncated")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            object["result_truncated"] =
-                json!(was_already_truncated || result_was_truncated);
+            object.insert("result_truncated".to_string(), json!(was_already_truncated || result_was_truncated));
             if include_result {
-                object["result"] = json!(bounded_result);
+                object.insert("result".to_string(), json!(bounded_result));
             }
         }
         if !include_result {

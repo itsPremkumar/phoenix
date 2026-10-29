@@ -226,6 +226,11 @@ pub fn classify(error: &PhoenixError) -> NodeFailureClass {
                 NodeFailureClass::ToolDenied
             }
         }
+        // A stale optimistic-concurrency version is a bad precondition in the request,
+        // not a refused permission and not a lost worker: the caller is allowed to act,
+        // it just acted on an outdated read. Classified as invalid input so run
+        // diagnostics do not suggest a security or infrastructure fault.
+        PhoenixError::Conflict(_) => NodeFailureClass::InvalidInput,
         PhoenixError::ApprovalRequired { .. } => NodeFailureClass::ApprovalRequired,
         PhoenixError::UnsupportedCapability { .. } => NodeFailureClass::InvalidInput,
         PhoenixError::Tool { .. } => NodeFailureClass::ToolFailed,
