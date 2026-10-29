@@ -87,6 +87,16 @@ members = [
     "crates/phoenix-terminal-workspace",
     "crates/phoenix-update-core",
     "crates/phoenix-usage-types",
+    "crates/phoenix-provider-types",
+    "crates/phoenix-providers",
+    "crates/phoenix-context-management",
+    "crates/phoenix-agent-engine",
+    "crates/phoenix-agent-sdk",
+    "crates/phoenix-sdk-types",
+    "crates/phoenix-mcp-servers",
+    "crates/phoenix-download-manager",
+    "crates/phoenix-acp-macros",
+    "crates/phoenix-roaming",
 ]
 
 [workspace.package]
@@ -191,6 +201,16 @@ phoenix-terminal-tool-display = { path = "crates/phoenix-terminal-tool-display" 
 phoenix-terminal-workspace = { path = "crates/phoenix-terminal-workspace" }
 phoenix-update-core = { path = "crates/phoenix-update-core" }
 phoenix-usage-types = { path = "crates/phoenix-usage-types" }
+phoenix-provider-types = { path = "crates/phoenix-provider-types" }
+phoenix-providers = { path = "crates/phoenix-providers" }
+phoenix-context-management = { path = "crates/phoenix-context-management" }
+phoenix-agent-engine = { path = "crates/phoenix-agent-engine" }
+phoenix-agent-sdk = { path = "crates/phoenix-agent-sdk" }
+phoenix-sdk-types = { path = "crates/phoenix-sdk-types" }
+phoenix-mcp-servers = { path = "crates/phoenix-mcp-servers" }
+phoenix-download-manager = { path = "crates/phoenix-download-manager" }
+phoenix-acp-macros = { path = "crates/phoenix-acp-macros" }
+phoenix-roaming = { path = "crates/phoenix-roaming" }
 aes-gcm = "0.10"
 anyhow = "1"
 async-trait = "0.1"

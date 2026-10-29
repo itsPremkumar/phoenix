@@ -1,0 +1,40 @@
+[package]
+name = "phoenix-mcp-servers"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+default = ["bundled-mcp"]
+rustls-tls = []
+native-tls = []
+autovisualiser = []
+computer-controller = ["dep:lopdf", "dep:docx-rs", "dep:image", "dep:umya-spreadsheet"]
+document-tools = ["computer-controller"]
+memory-server = []
+tutorial-server = ["dep:include_dir"]
+bundled-mcp = ["autovisualiser", "computer-controller", "document-tools", "memory-server", "tutorial-server"]
+
+[dependencies]
+rmcp = { version = "3", features = ["server", "client", "transport-io", "macros"] }
+anyhow = "1"
+tokio = { version = "1", features = ["process", "io-util", "rt", "sync", "time", "macros", "fs"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = { version = "1", features = ["derive"] }
+indoc = "2"
+chrono = { version = "0.4", features = ["serde"] }
+etcetera = "0.10"
+tempfile = "3"
+include_dir = { version = "0.7", optional = true }
+once_cell = "1"
+lopdf = { version = "0.45", default-features = false, optional = true }
+docx-rs = { version = "0.4.18", default-features = false, features = ["image"], optional = true }
+image = { version = "0.24.4", default-features = false, features = ["bmp", "dds", "dxt", "farbfeld", "gif", "hdr", "ico", "jpeg", "jpeg_rayon", "openexr", "png", "pnm", "tga", "tiff", "webp"], optional = true }
+umya-spreadsheet = { version = "3", default-features = false, optional = true }
+shell-words = "1"
+process-wrap = { version = "9", default-features = false, features = ["std", "process-session"] }

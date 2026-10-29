@@ -1,0 +1,27 @@
+[package]
+name = "phoenix-roaming"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Peer-to-peer roaming transport for Phoenix agents (iroh-based)"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+fs2 = "0.4"
+futures = "0.3"
+iroh = { version = "1", features = ["tls-aws-lc-rs"] }
+iroh-relay = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "sync", "macros", "time", "io-util"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+tracing = "0.1"
+
+[dev-dependencies]
+iroh = { version = "1", features = ["test-utils"] }
+iroh-relay = { version = "1.0.3", default-features = false, features = ["server", "test-utils"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
