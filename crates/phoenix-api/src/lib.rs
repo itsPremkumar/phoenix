@@ -191,6 +191,11 @@ pub struct AppState {
         Option<std::sync::Arc<dyn phoenix_storage::ProactiveCandidateRepository>>,
     /// Owner-scoped backend for peer identities, invitations, pairings and receipts.
     pub(crate) peer_repository: Option<std::sync::Arc<dyn phoenix_storage::PeerRepository>>,
+    /// Live process status for the lifecycle-managed Alpha-compatible UDP peer responder.
+    pub(crate) peer_discovery_runtime:
+        std::sync::Arc<routes::parity::peer_discovery::PeerDiscoveryRuntime>,
+    /// Bounded admission for explicitly enabled peer-originated agent turns.
+    pub(crate) peer_agent_turn_admission: std::sync::Arc<tokio::sync::Mutex<usize>>,
     /// Health checks for the selected primary database.
     pub(crate) health_repository:
         Option<std::sync::Arc<dyn phoenix_storage::StorageHealthRepository>>,
@@ -900,6 +905,7 @@ pub fn router_with_extras(
     plugin_statuses: Vec<PluginStatus>,
     mut extras: Extras,
 ) -> Router {
+    let peer_agent_turn_capacity = config.peer_network.max_agent_turns_in_flight.clamp(1, 64);
     let background_job_capacity = config.server.max_in_flight_runs;
     let background_job_queue_capacity = background_job_capacity
         .saturating_mul(crate::routes::parity::surfaces::BACKGROUND_JOB_QUEUE_MULTIPLIER)
@@ -1386,6 +1392,10 @@ pub fn router_with_extras(
             project_repository: extras.project_repository,
             proactive_candidate_repository: extras.proactive_candidate_repository,
             peer_repository: extras.peer_repository,
+            peer_discovery_runtime: std::sync::Arc::new(
+                routes::parity::peer_discovery::PeerDiscoveryRuntime::default(),
+            ),
+            peer_agent_turn_admission: std::sync::Arc::new(tokio::sync::Mutex::new(0)),
             health_repository: extras.health_repository,
             scorecard_repository: extras.scorecard_repository.clone(),
             artifact_repository: extras.artifact_repository.clone(),
@@ -1409,6 +1419,7 @@ pub fn router_with_extras(
             graph: extras.graph,
         };
     let app = app.with_state(app_state.clone());
+    routes::parity::peer_discovery::start_responder(app_state.clone());
     routes::subagent_batches::start_recovery(app_state);
     // The durable agent harness mounts its own /api/durable/* surface.
     let mut plugin_routes = plugin_routes;

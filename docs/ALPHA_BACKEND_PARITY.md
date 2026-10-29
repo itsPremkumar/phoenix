@@ -127,11 +127,15 @@ is not behavioral parity; the transport gaps and their limits are in
 [`PENDING_ENDPOINTS.md`](PENDING_ENDPOINTS.md).
 
 Follow-up source review confirmed additional peer-network behavior gaps even on
-paths counted as registered: Phoenix's `pair`, `pair/rotate`, `status`, `discover`,
-`github/publish`, and `remote/pair` handlers do not implement Alpha's frontend
-contracts or side effects. The current worktree adds a SurrealDB digest-only token
-boundary for inbound HTTP and WebSocket, but pairing handshake and outbound delivery
-remain incomplete. The detailed current-state matrix is in
+paths counted as registered. Current source now has Alpha-shaped card/status
+responses, remote pairing ingress/egress, SurrealDB-backed invite lifecycle,
+installation identity, HTTP delivery with WebSocket fallback, UDP discovery,
+GitHub rendezvous, and durable pairing throttling. A source-only automatic peer-turn
+path now checks active pairing, separate blocked-peer state, and explicit auto-reply
+consent before an actionable message can create a bounded run. Durable claim/recovery,
+runtime verification, mDNS, invite replay epochs, and encryption for the retrievable
+outbound bearer remain open. New two-server coverage is authored but uncompiled and
+unrun. The detailed current-state matrix is in
 [`PENDING_ENDPOINTS.md`](PENDING_ENDPOINTS.md). These are behavioral gaps and do
 not change the route-shape metric above.
 
@@ -204,8 +208,15 @@ Examples of confirmed contract gaps or non-equivalent APIs:
   resets the attempt counter while retaining prior result, acceptance, timing, and
   execution identifiers in the item attempt history. Cancelling a pending item now
   marks its acceptance state `not_evaluated` instead of leaving a stale `pending` verdict.
-  Remaining batch gaps include Alpha's richer hierarchical executor, first-party tool
-  integration, file/test evidence evaluation, and Alpha's lease-expiry requeue semantics.
+  Stale `leased` items whose deterministic run ID has no durable run record now return
+  to `pending` up to `delegation.batch_max_attempts` (default 3, validated 1–10). Each
+  expired attempt is retained in the batch record and the `batch_runs_reconciled`
+  journal event; exhausted leases become `failed`. Existing durable run records are
+  reconciled instead of relaunched, avoiding duplicate execution of a live child. Old
+  batch records without `max_attempts` use the current configured default; the addition
+  is backward-compatible and needs no data migration. Source tests were added but
+  have not been compiled or run. Remaining batch gaps include Alpha's richer
+  hierarchical executor, first-party tool integration, and file/test evidence evaluation.
   List and item routes reject limits outside Alpha's 1–100 and 1–500 ranges, and JSONL
   exports use a batch-specific filename after validating header-safe ID characters.
   Thread lists query an owner-scoped SurrealDB `thread_id` projection before applying
@@ -486,7 +497,7 @@ migrations, recovery procedure and the Windows build/run/debug recipe are in
 | Company board/attendance/KPIs, arena | `routes/parity/office.rs` | board moves journalled; arena snapshots profiles at run start |
 | Operator surfaces: jobs, missions, MCP config, mods, group runs, provider config, peers, scenarios, anomalies, run artifact archive | `routes/parity/surfaces.rs` | secrets are refused at the boundary; only `credential_ref` is accepted |
 | Group claim reclaim | `routes/groups.rs` | repaired: release + re-claim instead of release-only |
-| Peer network: pairing, trust, conversations, messages, transcripts, agent card | `routes/parity/peer_network.rs` | identity/pairing delegate to `PeerRepository`; inbound messages require an existing pairing |
+| Peer network: pairing, trust, conversations, messages, transcripts, agent card | `routes/parity/peer_network.rs`, `routes/parity/peer_delivery.rs`, `routes/parity/peer_discovery.rs`, `routes/parity/peer_pairing_throttle.rs`, `routes/parity/peer_github.rs` | SurrealDB peer identities and pairing credentials; authenticated HTTP/WebSocket ingress; bounded HTTP delivery with WebSocket fallback; on-demand Alpha-compatible UDP and a lifecycle-managed UDP responder plus bounded GitHub card discovery, card validation, paired-endpoint protection, and durable roster/cache writes; live responder counters/status; durable two-tier pairing throttle; GitHub card publishing; and a drafted opt-in auto-reply path that checks the active pairing separately from operator trust, checks the explicit auto-reply policy, and uses a stable peer thread/run ID plus durable dispatch claim. Source-only, uncompiled and unverified; mDNS, invite epoch replay semantics, claim-expiry/recovery, card signing, bearer encryption, and end-to-end agent-turn behavior remain incomplete. |
 | Intelligence cockpit: state, mode, capabilities, inventory, experts, journal, replay, regressions, snapshots, investigations, paging, health, difficulty | `routes/parity/intelligence.rs` | projections over ledger state and the existing expert catalog |
 | Autonomy sentinel: derived signals, reports, escalations | `routes/parity/autonomy.rs` | each run derives signals from overdue jobs, failed/blocked records and undrained queues |
 | Mission lifecycle: detail, guarded transitions, threads, artifacts, observations, acceptance of record | `routes/parity/missions_ext.rs` | completion requires every acceptance criterion to be met |

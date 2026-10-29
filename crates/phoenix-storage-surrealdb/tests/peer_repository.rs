@@ -213,6 +213,8 @@ async fn local_installation_identity_is_stable_and_refreshes_addresses() {
         .unwrap();
     assert_eq!(first.id, "__phoenix_local_installation__");
     assert_eq!(second.id, first.id);
+    assert!(first.agent_id.as_deref().unwrap().starts_with("phoenix-"));
+    assert_eq!(second.agent_id, first.agent_id);
     assert_eq!(second.name, "Phoenix One");
     assert_ne!(second.addresses, first.addresses);
     assert_eq!(second.created_at, first.created_at);

@@ -443,6 +443,8 @@ max_summary_chars = 24000
 # Wall-clock budget per child in seconds; 0 disables it, a set value floors at 30.
 # child_timeout_seconds = 0
 max_concurrent_children = 10
+  # Maximum attempts for durable batch items, including expired-lease recovery.
+  batch_max_attempts = 3
 max_spawn_depth = 1
 # Children one delegate_task call may start; 0 is unlimited.
 oneshot_max_children = 2
@@ -1099,3 +1101,32 @@ judge_model = ""
 # The largest always-on text a harness may carry, in characters. Every token of the
 # always-on text competes with the agent's own output budget on every run.
 always_on_max = 24000
+
+# Optional Alpha-compatible public peer-card rendezvous. Publishing is performed
+# only on an explicit administrator request; the repository contains Agent Cards
+# only, never pairing credentials, message bodies, or conversation history.
+# Alpha-compatible peer ingress and background discovery are disabled by default.
+# Enable explicitly before exposing pairing/message ingress or LAN/GitHub discovery.
+# [peer_network]
+# enabled = true
+# Store the token in .env and reference it here; never paste the token into TOML.
+# [peer_network.github]
+# repo = "your-owner/peer-cards"
+# branch = "main"
+# directory = ".alpha-network/peers"
+# token = "env:PHOENIX_PEER_NETWORK_GITHUB_TOKEN"
+# request_timeout_seconds = 8
+# [peer_network.pairing_throttle]
+# max_attempts_per_identity = 5
+# window_seconds = 300
+# max_failures = 3
+# base_lockout_seconds = 5
+# max_lockout_seconds = 900
+# global_max_attempts = 30
+# global_window_seconds = 60
+# breaker_failures = 10
+# breaker_cooldown_seconds = 60
+# max_tracked_keys = 256
+# Maximum accepted peer-originated agent turns executing concurrently. This
+# caps process memory and provider fan-out; rejected turns stay persisted.
+# max_agent_turns_in_flight = 4

@@ -521,6 +521,75 @@ fn reset_failed_item_for_retry(item: &mut Value) -> bool {
     true
 }
 
+/// Recover only a stale lease whose run record is absent. That proves Phoenix
+/// never durably admitted the child run, so retrying cannot duplicate a run that
+/// is still executing. Every reclaimed attempt is retained for operator review.
+fn recover_expired_lease(item: &mut Value, max_attempts: u64, now: f64) -> &'static str {
+    let attempt_count = item
+        .get("attempt_count")
+        .and_then(Value::as_u64)
+        .unwrap_or(max_attempts);
+    let requeue = attempt_count < max_attempts;
+    let outcome = if requeue {
+        "lease_expired_requeued"
+    } else {
+        "lease_expired_exhausted"
+    };
+    let attempt = json!({
+        "key": item.get("key"),
+        "run_id": item.get("run_id"),
+        "child_thread_id": item.get("child_thread_id"),
+        "attempt_count": attempt_count,
+        "status": item.get("status"),
+        "result": item.get("result"),
+        "result_preview": item.get("result_preview"),
+        "result_truncated": item.get("result_truncated"),
+        "acceptance": item.get("acceptance"),
+        "error": "No Phoenix run record appeared before the worker lease expired.",
+        "started_at": item.get("started_at"),
+        "leased_at": item.get("leased_at"),
+        "ended_at": now,
+        "outcome": outcome,
+    });
+    if !item.get("attempts").is_some_and(Value::is_array) {
+        item["attempts"] = json!([]);
+    }
+    if let Some(attempts) = item.get_mut("attempts").and_then(Value::as_array_mut) {
+        attempts.push(attempt);
+    }
+    item["ended_at"] = json!(now);
+    item["error"] = json!(if requeue {
+        format!("Worker lease expired before run admission; retrying (attempt {attempt_count} of {max_attempts}).")
+    } else {
+        format!("Worker lease expired before run admission after {attempt_count} attempts.")
+    });
+    if requeue {
+        item["status"] = json!("pending");
+        item["run_id"] = Value::Null;
+        item["child_thread_id"] = Value::Null;
+        item["started_at"] = Value::Null;
+        item["leased_at"] = Value::Null;
+        item["ended_at"] = Value::Null;
+        item["result"] = Value::Null;
+        item["result_preview"] = Value::Null;
+        item["result_truncated"] = json!(false);
+        set_acceptance_outcome(
+            item,
+            "pending",
+            "Acceptance checks will run only after a child execution completes.",
+        );
+        "requeued"
+    } else {
+        item["status"] = json!("failed");
+        set_acceptance_outcome(
+            item,
+            "not_evaluated",
+            "The maximum retry count was reached before a verifiable child run started.",
+        );
+        "exhausted"
+    }
+}
+
 fn cancel_pending_item(item: &mut Value, at: f64) {
     item["status"] = json!("cancelled");
     item["error"] = json!("Cancelled by user");
@@ -658,6 +727,7 @@ async fn advance_batch(
     let mut body = record.body.clone();
     let items = get_items(&body);
     let mut changed = false;
+    let mut expired_lease_items = Vec::new();
     for item in items {
         let status = item
             .get("status")
@@ -803,18 +873,25 @@ async fn advance_batch(
             None if matches!(status, "leased" | "cancelling") => {
                 let leased_at = item.get("leased_at").and_then(Value::as_f64).unwrap_or(0.0);
                 if leased_at > 0.0 && now_seconds() - leased_at >= STALE_LEASE_SECONDS {
+                    let now = now_seconds();
                     update_item(&mut body, &id, |item| {
-                        let cancelled = status == "cancelling";
-                        item["status"] = json!(if cancelled { "cancelled" } else { "failed" });
-                        if !cancelled {
-                            item["error"] = json!("No Phoenix run record appeared within five minutes; retry is available after confirming execution did not start.");
+                        if status == "cancelling" {
+                            item["status"] = json!("cancelled");
+                            item["ended_at"] = json!(now);
+                            set_acceptance_outcome(
+                                item,
+                                "not_evaluated",
+                                "The item was cancelled before a verifiable child run completed.",
+                            );
+                            return;
                         }
-                        item["ended_at"] = json!(now_seconds());
-                        set_acceptance_outcome(
-                            item,
-                            "not_evaluated",
-                            "The item did not complete a verifiable child run.",
-                        );
+                        let max_attempts = record
+                            .body
+                            .get("max_attempts")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(state.config.delegation.batch_max_attempts as u64);
+                        let outcome = recover_expired_lease(item, max_attempts, now);
+                        expired_lease_items.push(json!({"item_id": id, "outcome": outcome}));
                     });
                     changed = true;
                 }
@@ -828,7 +905,7 @@ async fn advance_batch(
             &record,
             body,
             "batch_runs_reconciled",
-            json!({"thread_id": thread_id}),
+            json!({"thread_id": thread_id, "expired_lease_items": expired_lease_items}),
         )
         .await?;
     }
@@ -1474,6 +1551,7 @@ async fn create_batch(
         "subagent_type": subagent_type,
         "max_concurrent": max_concurrent,
         "max_live_items": max_live_items,
+        "max_attempts": state.config.delegation.batch_max_attempts,
         "status": "queued", "paused": false, "cancel_requested": false,
         "items": items, "created_at": now, "updated_at": now,
     });
@@ -1905,7 +1983,8 @@ mod tests {
         batch_submission_digest, configured_batch_concurrency, effective_live_window,
         cancel_pending_item, effective_requested_concurrency, export_filename, keyed_batch_id,
         live_batch_item_ids, public_batch_item, public_batch_summary, reset_failed_item_for_retry,
-        retryable_worker_error, set_acceptance_outcome, total_acceptance_bytes, valid_acceptance_criteria,
+        recover_expired_lease, retryable_worker_error, set_acceptance_outcome,
+        total_acceptance_bytes, valid_acceptance_criteria,
         truncate_chars, valid_batch_limit, valid_item_page, CreateBatchItem,
     };
     use axum::http::StatusCode;
@@ -2123,6 +2202,49 @@ mod tests {
         assert_eq!(item["attempts"][0]["result"], "partial output");
         assert_eq!(item["attempts"][0]["acceptance"]["status"], "not_met");
         assert_eq!(item["attempts"][0]["key"], "analysis");
+    }
+
+    #[test]
+    fn expired_pre_admission_lease_is_requeued_with_attempt_history() {
+        let mut item = json!({
+            "status": "leased",
+            "attempt_count": 1,
+            "key": "analysis",
+            "run_id": "run-not-created",
+            "child_thread_id": "thread-orphaned",
+            "leased_at": 10.0,
+            "started_at": 10.0,
+            "acceptance_criteria": ["report exists"],
+            "acceptance": {"status": "pending"}
+        });
+
+        assert_eq!(recover_expired_lease(&mut item, 3, 20.0), "requeued");
+        assert_eq!(item["status"], "pending");
+        assert_eq!(item["attempt_count"], 1);
+        assert_eq!(item["run_id"], Value::Null);
+        assert_eq!(item["child_thread_id"], Value::Null);
+        assert_eq!(item["attempts"][0]["outcome"], "lease_expired_requeued");
+        assert_eq!(item["attempts"][0]["run_id"], "run-not-created");
+        assert_eq!(item["acceptance"]["status"], "pending");
+    }
+
+    #[test]
+    fn expired_pre_admission_lease_fails_after_configured_attempt_limit() {
+        let mut item = json!({
+            "status": "leased",
+            "attempt_count": 2,
+            "key": "analysis",
+            "run_id": "run-not-created",
+            "child_thread_id": "thread-orphaned",
+            "leased_at": 10.0,
+            "acceptance_criteria": ["report exists"],
+            "acceptance": {"status": "pending"}
+        });
+
+        assert_eq!(recover_expired_lease(&mut item, 2, 20.0), "exhausted");
+        assert_eq!(item["status"], "failed");
+        assert_eq!(item["attempts"][0]["outcome"], "lease_expired_exhausted");
+        assert_eq!(item["acceptance"]["status"], "not_evaluated");
     }
 
     #[test]

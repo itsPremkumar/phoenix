@@ -185,6 +185,247 @@ pub struct Config {
     /// The webhook automations: the events that start a turn without an operator present.
     #[serde(default)]
     pub webhooks: WebhooksConfig,
+    /// Configuration for the installation-scoped Alpha peer network adapters.
+    #[serde(default)]
+    pub peer_network: PeerNetworkConfig,
+}
+
+/// Optional peer-network integrations. Secrets resolve through the same env/file
+/// mechanism as provider credentials and are redacted when configuration is saved.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeerNetworkConfig {
+    /// Enables background LAN/GitHub discovery. Disabled by default, matching Alpha's safe opt-in.
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub github: PeerGitHubConfig,
+    #[serde(default)]
+    pub pairing_throttle: PeerPairingThrottleConfig,
+    /// Hard cap for accepted peer-originated agent turns running concurrently.
+    #[serde(default = "default_peer_agent_turn_limit")]
+    pub max_agent_turns_in_flight: usize,
+}
+
+impl Default for PeerNetworkConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            github: PeerGitHubConfig::default(),
+            pairing_throttle: PeerPairingThrottleConfig::default(),
+            max_agent_turns_in_flight: default_peer_agent_turn_limit(),
+        }
+    }
+}
+
+fn default_peer_agent_turn_limit() -> usize { 4 }
+
+/// Durable, bounded limits for unauthenticated peer pairing attempts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeerPairingThrottleConfig {
+    #[serde(default = "default_peer_pair_attempts")]
+    pub max_attempts_per_identity: u32,
+    #[serde(default = "default_peer_pair_window")]
+    pub window_seconds: u64,
+    #[serde(default = "default_peer_pair_failures")]
+    pub max_failures: u32,
+    #[serde(default = "default_peer_pair_lockout")]
+    pub base_lockout_seconds: u64,
+    #[serde(default = "default_peer_pair_max_lockout")]
+    pub max_lockout_seconds: u64,
+    #[serde(default = "default_peer_pair_global_attempts")]
+    pub global_max_attempts: u32,
+    #[serde(default = "default_peer_pair_global_window")]
+    pub global_window_seconds: u64,
+    #[serde(default = "default_peer_pair_breaker_failures")]
+    pub breaker_failures: u32,
+    #[serde(default = "default_peer_pair_breaker_cooldown")]
+    pub breaker_cooldown_seconds: u64,
+    #[serde(default = "default_peer_pair_tracked_keys")]
+    pub max_tracked_keys: usize,
+}
+
+impl Default for PeerPairingThrottleConfig {
+    fn default() -> Self {
+        Self {
+            max_attempts_per_identity: default_peer_pair_attempts(),
+            window_seconds: default_peer_pair_window(),
+            max_failures: default_peer_pair_failures(),
+            base_lockout_seconds: default_peer_pair_lockout(),
+            max_lockout_seconds: default_peer_pair_max_lockout(),
+            global_max_attempts: default_peer_pair_global_attempts(),
+            global_window_seconds: default_peer_pair_global_window(),
+            breaker_failures: default_peer_pair_breaker_failures(),
+            breaker_cooldown_seconds: default_peer_pair_breaker_cooldown(),
+            max_tracked_keys: default_peer_pair_tracked_keys(),
+        }
+    }
+}
+
+impl PeerPairingThrottleConfig {
+    fn validate(&self) -> Vec<ValidationError> {
+        let mut errors = Vec::new();
+        let limits = [
+            ("max_attempts_per_identity", self.max_attempts_per_identity, 1, 100),
+            ("max_failures", self.max_failures, 1, 100),
+            ("global_max_attempts", self.global_max_attempts, 1, 1000),
+            ("breaker_failures", self.breaker_failures, 1, 100),
+        ];
+        for (field, value, min, max) in limits {
+            if value < min || value > max {
+                errors.push(ValidationError {
+                    path: format!("peer_network.pairing_throttle.{field}"),
+                    message: format!("must be between {min} and {max}"),
+                });
+            }
+        }
+        let seconds = [
+            ("window_seconds", self.window_seconds, 1, 3600),
+            ("base_lockout_seconds", self.base_lockout_seconds, 1, 3600),
+            ("max_lockout_seconds", self.max_lockout_seconds, 1, 3600),
+            ("global_window_seconds", self.global_window_seconds, 1, 3600),
+            ("breaker_cooldown_seconds", self.breaker_cooldown_seconds, 1, 3600),
+        ];
+        for (field, value, min, max) in seconds {
+            if value < min || value > max {
+                errors.push(ValidationError {
+                    path: format!("peer_network.pairing_throttle.{field}"),
+                    message: format!("must be between {min} and {max}"),
+                });
+            }
+        }
+        if self.base_lockout_seconds > self.max_lockout_seconds {
+            errors.push(ValidationError {
+                path: "peer_network.pairing_throttle.max_lockout_seconds".into(),
+                message: "must be greater than or equal to base_lockout_seconds".into(),
+            });
+        }
+        if !(1..=499).contains(&self.max_tracked_keys) {
+            errors.push(ValidationError {
+                path: "peer_network.pairing_throttle.max_tracked_keys".into(),
+                message: "must be between 1 and 499 so every bounded SurrealDB slot fits in one scan".into(),
+            });
+        }
+        errors
+    }
+}
+
+fn default_peer_pair_attempts() -> u32 { 5 }
+fn default_peer_pair_window() -> u64 { 300 }
+fn default_peer_pair_failures() -> u32 { 3 }
+fn default_peer_pair_lockout() -> u64 { 5 }
+fn default_peer_pair_max_lockout() -> u64 { 900 }
+fn default_peer_pair_global_attempts() -> u32 { 30 }
+fn default_peer_pair_global_window() -> u64 { 60 }
+fn default_peer_pair_breaker_failures() -> u32 { 10 }
+fn default_peer_pair_breaker_cooldown() -> u64 { 60 }
+fn default_peer_pair_tracked_keys() -> usize { 256 }
+
+/// GitHub Contents API rendezvous for public peer-card publishing and discovery.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeerGitHubConfig {
+    /// Public repository in `owner/name` form. When unset, the adapter is disabled.
+    #[serde(default)]
+    pub repo: Option<String>,
+    #[serde(default = "default_peer_github_branch")]
+    pub branch: String,
+    #[serde(default = "default_peer_github_directory")]
+    pub directory: String,
+    /// Optional write token, usually `env:PHOENIX_PEER_NETWORK_GITHUB_TOKEN`.
+    #[serde(default, with = "serde_optional_secret")]
+    pub token: Option<Secret>,
+    #[serde(default = "default_peer_github_timeout")]
+    pub request_timeout_seconds: u64,
+}
+
+impl Default for PeerGitHubConfig {
+    fn default() -> Self {
+        Self {
+            repo: None,
+            branch: default_peer_github_branch(),
+            directory: default_peer_github_directory(),
+            token: None,
+            request_timeout_seconds: default_peer_github_timeout(),
+        }
+    }
+}
+
+impl PeerGitHubConfig {
+    fn validate(&self) -> Vec<ValidationError> {
+        let mut errors = Vec::new();
+        if let Some(repo) = self.repo.as_deref() {
+            let mut parts = repo.split('/');
+            let valid_component = |part: &str| {
+                !part.is_empty()
+                    && part != "."
+                    && part != ".."
+                    && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            };
+            if !parts.next().is_some_and(|part| valid_component(part))
+                || !parts.next().is_some_and(|part| valid_component(part))
+                || parts.next().is_some()
+            {
+                errors.push(ValidationError {
+                    path: "peer_network.github.repo".into(),
+                    message: "must be a GitHub repository in owner/name form".into(),
+                });
+            }
+        }
+        if !valid_peer_github_branch(&self.branch) {
+            errors.push(ValidationError {
+                path: "peer_network.github.branch".into(),
+                message: "must be a non-empty branch name no longer than 255 bytes".into(),
+            });
+        }
+        let path = self.directory.replace('\\', "/");
+        let safe_path = !path.trim().is_empty()
+            && !path.starts_with('/')
+            && !path.split('/').any(|part| part == ".." || part.contains(':'))
+            && !path.chars().any(char::is_control);
+        if !safe_path {
+            errors.push(ValidationError {
+                path: "peer_network.github.directory".into(),
+                message: "must be a non-empty relative path without traversal segments".into(),
+            });
+        }
+        if !(1..=30).contains(&self.request_timeout_seconds) {
+            errors.push(ValidationError {
+                path: "peer_network.github.request_timeout_seconds".into(),
+                message: "must be between 1 and 30 seconds".into(),
+            });
+        }
+        errors
+    }
+}
+
+fn default_peer_github_branch() -> String {
+    "main".into()
+}
+
+fn default_peer_github_directory() -> String {
+    ".alpha-network/peers".into()
+}
+
+fn default_peer_github_timeout() -> u64 {
+    8
+}
+
+pub fn valid_peer_github_branch(branch: &str) -> bool {
+    !branch.trim().is_empty()
+        && branch.len() <= 255
+        && !branch.starts_with('-')
+        && !branch.starts_with('/')
+        && !branch.ends_with('/')
+        && !branch.ends_with('.')
+        && !branch.contains("..")
+        && !branch.contains("@{")
+        && !branch.contains("//")
+        && !branch.ends_with(".lock")
+        && !branch.chars().any(|c| {
+            c.is_ascii_control() || matches!(c, ' ' | '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+        })
 }
 
 /// Settings for the separate LLM configuration file.
@@ -1632,6 +1873,16 @@ impl Config {
     /// Validate cross-section references and security-critical settings.
     pub fn validate(&self) -> Vec<ValidationError> {
         let mut errs = Vec::new();
+        errs.extend(self.peer_network.github.validate());
+        errs.extend(self.peer_network.pairing_throttle.validate());
+        if self.peer_network.max_agent_turns_in_flight == 0
+            || self.peer_network.max_agent_turns_in_flight > 64
+        {
+            errs.push(ValidationError {
+                path: "peer_network.max_agent_turns_in_flight".into(),
+                message: "must be between 1 and 64".into(),
+            });
+        }
         // Identity settings.
         if self.auth.enabled {
             if self.auth.session_cookie.trim().is_empty() {
@@ -2243,6 +2494,12 @@ impl Config {
             errs.push(ValidationError {
                 path: "delegation.batch_max_result_chars".into(),
                 message: "must be between 1000 and 1000000 characters".into(),
+            });
+        }
+        if !(1..=10).contains(&self.delegation.batch_max_attempts) {
+            errs.push(ValidationError {
+                path: "delegation.batch_max_attempts".into(),
+                message: "must be between 1 and 10 attempts".into(),
             });
         }
         if !(64..=100_000).contains(&self.delegation.batch_result_preview_chars)
@@ -6364,6 +6621,10 @@ pub struct DelegationConfig {
     /// Maximum characters retained for one durable batch item result.
     #[serde(default = "default_batch_max_result_chars")]
     pub batch_max_result_chars: usize,
+    /// Maximum execution attempts for one durable batch item, including reclaims
+    /// after an expired worker lease.
+    #[serde(default = "default_batch_max_attempts")]
+    pub batch_max_attempts: usize,
     /// Characters returned in batch-item list responses as the result preview.
     #[serde(default = "default_batch_result_preview_chars")]
     pub batch_result_preview_chars: usize,
@@ -6393,6 +6654,7 @@ impl Default for DelegationConfig {
             child_timeout_seconds: 0,
             max_concurrent_children: default_delegation_max_children(),
             batch_max_result_chars: default_batch_max_result_chars(),
+            batch_max_attempts: default_batch_max_attempts(),
             batch_result_preview_chars: default_batch_result_preview_chars(),
             max_spawn_depth: default_delegation_max_spawn_depth(),
             oneshot_max_children: default_delegation_oneshot_children(),
@@ -6444,6 +6706,10 @@ fn default_delegation_max_children() -> usize {
 
 fn default_batch_max_result_chars() -> usize {
     100_000
+}
+
+fn default_batch_max_attempts() -> usize {
+    3
 }
 
 fn default_batch_result_preview_chars() -> usize {
@@ -6775,6 +7041,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn peer_github_config_is_opt_in_and_rejects_unsafe_targets() {
+        let mut config = Config::default();
+        assert!(!config.peer_network.enabled);
+        assert!(config.peer_network.github.repo.is_none());
+        assert!(config.validate().is_empty());
+
+        config.peer_network.github.repo = Some("phoenix-network/peer-cards".into());
+        config.peer_network.github.token = Some(Secret::new("test-token"));
+        assert!(config.validate().is_empty());
+
+        config.peer_network.pairing_throttle.max_attempts_per_identity = 0;
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "peer_network.pairing_throttle.max_attempts_per_identity"));
+        config.peer_network.pairing_throttle.max_attempts_per_identity = 5;
+
+        config.peer_network.github.directory = "../private".into();
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "peer_network.github.directory"));
+        config.peer_network.github.directory = ".alpha-network/peers".into();
+        config.peer_network.github.branch = "release/../main".into();
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "peer_network.github.branch"));
+    }
+
+    #[test]
     fn realtime_voice_policy_has_bounded_defaults_and_rejects_invalid_limits() {
         let mut config = Config::default();
         assert_eq!(config.tools.realtime_voice.sample_rate, 16_000);
@@ -6796,6 +7093,7 @@ mod tests {
         let mut config = Config::default();
         assert_eq!(config.delegation.batch_max_result_chars, 100_000);
         assert_eq!(config.delegation.batch_result_preview_chars, 2_000);
+        assert_eq!(config.delegation.batch_max_attempts, 3);
         assert!(config.validate().is_empty());
 
         config.delegation.batch_max_result_chars = 500;
@@ -6807,6 +7105,12 @@ mod tests {
         assert!(errors
             .iter()
             .any(|error| error.path == "delegation.batch_result_preview_chars"));
+
+        config.delegation.batch_max_attempts = 11;
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "delegation.batch_max_attempts"));
     }
 
     #[test]

@@ -256,6 +256,18 @@ impl PeerRepository for SurrealPeerRepository {
             .map_err(Self::err)?;
         Ok(Self::invite(row))
     }
+    async fn latest_open_peer_invite(&self) -> Result<Option<PeerInviteRow>> {
+        let rows: Vec<Invite> = self.core.engine().query_with(
+            "SELECT * FROM phoenix_peer_invite WHERE owner_id=$owner AND state='open' ORDER BY created_at DESC LIMIT 1;",
+            vec![("owner", value(self.owner_id.clone()))],
+        ).await.map_err(Self::err)?;
+        let Some(invite) = rows.into_iter().next() else {
+            return Ok(None);
+        };
+        let expires = chrono::DateTime::parse_from_rfc3339(&invite.expires_at)
+            .map_err(|error| PhoenixError::Storage(format!("peer invite expiry is invalid: {error}")))?;
+        Ok((expires > chrono::Utc::now()).then(|| Self::invite(invite)))
+    }
     async fn rotate_peer_invite(
         &self,
         suggested_name: &str,
@@ -322,6 +334,17 @@ impl PeerRepository for SurrealPeerRepository {
         peer_id: &str,
         peer_name: &str,
     ) -> Result<(PeerInviteRow, PeerPairingRow)> {
+        self.accept_peer_invite_with_identity(code, peer_id, peer_name, &[], "")
+            .await
+    }
+    async fn accept_peer_invite_with_identity(
+        &self,
+        code: &str,
+        peer_id: &str,
+        peer_name: &str,
+        addresses: &[String],
+        inbound_token: &str,
+    ) -> Result<(PeerInviteRow, PeerPairingRow)> {
         let code = code.trim().to_string();
         let peer_id = peer_id.trim();
         if peer_id.is_empty() {
@@ -330,6 +353,11 @@ impl PeerRepository for SurrealPeerRepository {
         let owner = self.owner_id.clone();
         let peer_id = peer_id.to_string();
         let peer_name = peer_name.trim().to_string();
+        let identity_addresses = (!addresses.is_empty())
+            .then(|| serde_json::to_string(addresses).unwrap_or_else(|_| "[]".into()));
+        let inbound_token_hash = (!inbound_token.is_empty())
+            .then(|| format!("{:x}", Sha256::digest(inbound_token.trim().as_bytes())));
+        let outbound_token = (!inbound_token.is_empty()).then(|| inbound_token.trim().to_owned());
         let invite_code = code.clone();
         let engine = self.core.engine().clone();
         let outcome = engine
@@ -429,8 +457,8 @@ impl PeerRepository for SurrealPeerRepository {
                             record_id: peer_id.clone(),
                             agent_id: None,
                             owner_id: owner.clone(),
-                            name: peer_name,
-                            addresses: "[]".into(),
+                            name: peer_name.clone(),
+                            addresses: identity_addresses.clone().unwrap_or_else(|| "[]".into()),
                             transport_state: TRANSPORT_STATE.into(),
                             created_at: accepted_at.clone(),
                             updated_at: Some(accepted_at.clone()),
@@ -439,6 +467,17 @@ impl PeerRepository for SurrealPeerRepository {
                             .query("UPSERT $id CONTENT $row;")
                             .bind(("id", value(identity.id.clone())))
                             .bind(("row", value(identity)))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    } else if let Some(addresses) = identity_addresses.as_ref() {
+                        transaction
+                            .query("UPDATE $id SET name=$name, addresses=$addresses, updated_at=$now;")
+                            .bind(("id", value(identities[0].id.clone())))
+                            .bind(("name", value(peer_name.clone())))
+                            .bind(("addresses", value(addresses.clone())))
+                            .bind(("now", value(accepted_at.clone())))
                             .await
                             .map_err(|error| crate::SurrealError::Query(error.to_string()))?
                             .check()
@@ -460,10 +499,8 @@ impl PeerRepository for SurrealPeerRepository {
                             .unwrap_or(accepted_at),
                         revoked_at: None,
                         conversation_owner_id: candidate.created_by.clone(),
-                        inbound_token_hash: None,
-                        // Accepting an invite does not yet carry the shared bearer; the
-                        // pairing handshake binds it explicitly once both sides agree.
-                        outbound_token: None,
+                        inbound_token_hash: inbound_token_hash.clone(),
+                        outbound_token: outbound_token.clone(),
                     };
                     transaction
                         .query("UPSERT $id CONTENT $row;")
@@ -532,7 +569,7 @@ impl PeerRepository for SurrealPeerRepository {
         Ok(rows.into_iter().map(Self::pairing).collect())
     }
     async fn revoke_peer_pairing(&self, peer_id: &str) -> Result<bool> {
-        let rows: Vec<Pairing> = self.core.engine().query_with("UPDATE phoenix_peer_pairing SET state='revoked', revoked_at=$now, inbound_token_hash=NONE WHERE owner_id=$owner AND record_id=$peer AND state='paired' RETURN AFTER;", vec![("now", value(chrono::Utc::now().to_rfc3339())), ("owner", value(self.owner_id.clone())), ("peer", value(peer_id.trim().to_string()))]).await.map_err(Self::err)?;
+        let rows: Vec<Pairing> = self.core.engine().query_with("UPDATE phoenix_peer_pairing SET state='revoked', revoked_at=$now, inbound_token_hash=NONE, outbound_token=NONE WHERE owner_id=$owner AND record_id=$peer AND state='paired' RETURN AFTER;", vec![("now", value(chrono::Utc::now().to_rfc3339())), ("owner", value(self.owner_id.clone())), ("peer", value(peer_id.trim().to_string()))]).await.map_err(Self::err)?;
         Ok(!rows.is_empty())
     }
     async fn bind_peer_inbound_token(&self, peer_id: &str, token: &str) -> Result<()> {

@@ -33,6 +33,13 @@ pub trait PeerRepository: Send + Sync {
         created_by: Option<&str>,
         ttl_secs: i64,
     ) -> Result<PeerInviteRow>;
+    /// Return the most recent unexpired, unused local invitation for an
+    /// explicitly authorized status projection.
+    async fn latest_open_peer_invite(&self) -> Result<Option<PeerInviteRow>> {
+        Err(PhoenixError::Unavailable(
+            "active peer invite lookup is not supported by this repository".into(),
+        ))
+    }
     /// Replace all open local peer codes and mint a new single-use code. The
     /// plaintext is returned once for the operator to share; ingress stores a
     /// digest on acceptance.
@@ -52,6 +59,22 @@ pub trait PeerRepository: Send + Sync {
         peer_id: &str,
         peer_name: &str,
     ) -> Result<(PeerInviteRow, PeerPairingRow)>;
+    /// Consume an invite and persist the remote identity plus its inbound
+    /// bearer. SurrealDB implements this as one transaction; compatibility
+    /// repositories use the same operations sequentially.
+    async fn accept_peer_invite_with_identity(
+        &self,
+        code: &str,
+        peer_id: &str,
+        peer_name: &str,
+        addresses: &[String],
+        inbound_token: &str,
+    ) -> Result<(PeerInviteRow, PeerPairingRow)> {
+        let (invite, pairing) = self.accept_peer_invite(code, peer_id, peer_name).await?;
+        self.upsert_peer_identity(peer_id, peer_name, addresses).await?;
+        self.bind_peer_inbound_token(peer_id, inbound_token).await?;
+        Ok((invite, pairing))
+    }
     async fn pair_with_peer(
         &self,
         peer_id: &str,
@@ -152,6 +175,9 @@ impl PeerRepository for crate::Store {
         ttl: i64,
     ) -> Result<PeerInviteRow> {
         crate::Store::create_peer_invite(self, name, by, ttl).await
+    }
+    async fn latest_open_peer_invite(&self) -> Result<Option<PeerInviteRow>> {
+        crate::Store::latest_open_peer_invite(self).await
     }
     async fn accept_peer_invite(
         &self,

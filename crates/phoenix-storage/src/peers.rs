@@ -307,6 +307,30 @@ impl crate::Store {
         Ok(row)
     }
 
+    /// Load the newest currently usable invitation without changing its state.
+    pub async fn latest_open_peer_invite(&self) -> Result<Option<PeerInviteRow>> {
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                let mut statement = conn
+                    .prepare(&format!(
+                        "SELECT {INVITE_COLUMNS} FROM peer_invites WHERE state = 'open' ORDER BY created_at DESC LIMIT 1"
+                    ))
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let invite = statement
+                    .query_row([], invite_row)
+                    .optional()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(invite.filter(|invite| {
+                    chrono::DateTime::parse_from_rfc3339(&invite.expires_at)
+                        .is_ok_and(|expires| expires > chrono::Utc::now())
+                }))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
     /// Accept an invite.
     ///
     /// An invite is accepted exactly once, and only while it is open and not expired.

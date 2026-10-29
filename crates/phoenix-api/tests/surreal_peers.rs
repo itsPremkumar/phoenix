@@ -2,7 +2,7 @@ use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage::{capability_ledger::CapabilityLedger, Store};
+use phoenix_storage::{capability_ledger::CapabilityLedger, PeerRepository, Store};
 use phoenix_storage_surrealdb::{SurrealPeerRepository, SurrealRepositories};
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
@@ -14,7 +14,8 @@ use tower::ServiceExt;
 async fn peer_routes_use_surreal_repository_and_isolate_owners() {
     let directory = tempdir().unwrap();
     let sqlite = Store::new(&directory.path().join("legacy.db")).unwrap();
-    let config = Config::default();
+    let mut config = Config::default();
+    config.database.engine = phoenix_config::DatabaseEngine::Surreal;
     let models = ModelRouter::new(
         Vec::new(),
         ModelRegistry::build(&config.models, &config.providers),
@@ -91,10 +92,79 @@ async fn peer_routes_use_surreal_repository_and_isolate_owners() {
 }
 
 #[tokio::test]
+async fn peer_network_roster_returns_the_frontend_card_contract_from_surrealdb() {
+    let directory = tempdir().unwrap();
+    let mut config = Config::default();
+    config.database.engine = phoenix_config::DatabaseEngine::Surreal;
+    let models = ModelRouter::new(
+        Vec::new(),
+        ModelRegistry::build(&config.models, &config.providers),
+        None,
+        None,
+    );
+    let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+    let repositories = SurrealRepositories::open_in_memory("bootstrap")
+        .await
+        .unwrap();
+    let peers = Arc::new(SurrealPeerRepository::new(
+        repositories.core.clone(),
+        phoenix_storage::peers::NETWORK_OWNER,
+    ));
+    peers
+        .upsert_peer_identity(
+            "alpha-discovered",
+            "Alpha Discovered",
+            &[
+                "http://192.168.1.22:8080".into(),
+                "ws://192.168.1.22:8080/api/peer-network/ws".into(),
+            ],
+        )
+        .await
+        .unwrap();
+    let app = phoenix_api::router_with_extras(
+        Store::new(&directory.path().join("legacy.db")).unwrap(),
+        config,
+        models,
+        tools,
+        Vec::new(),
+        phoenix_api::Extras {
+            peer_repository: Some(peers),
+            capability_ledger: Some(repositories.capability_ledger.clone()),
+            ..Default::default()
+        },
+    );
+
+    let response = app
+        .oneshot(
+            Request::get("/api/peer-network/peers")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(
+        &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+    )
+    .unwrap();
+    let peer = &body["peers"][0];
+    assert_eq!(body["count"], 1);
+    assert_eq!(peer["agent_id"], "alpha-discovered");
+    assert_eq!(peer["name"], "Alpha Discovered");
+    assert_eq!(peer["url"], "http://192.168.1.22:8080");
+    assert_eq!(peer["websocket_url"], "ws://192.168.1.22:8080/api/peer-network/ws");
+    assert_eq!(peer["trust"], "discovered");
+    assert!(peer["capabilities"].is_array());
+    assert!(peer["card"].is_object());
+}
+
+#[tokio::test]
 async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
     let directory = tempdir().unwrap();
     let sqlite = Store::new(&directory.path().join("legacy.db")).unwrap();
-    let config = Config::default();
+    let mut config = Config::default();
+    config.database.engine = phoenix_config::DatabaseEngine::Surreal;
+    config.peer_network.enabled = true;
     let models = ModelRouter::new(
         Vec::new(),
         ModelRegistry::build(&config.models, &config.providers),
@@ -130,6 +200,7 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
         sqlite,
         {
             let mut config = config;
+            config.peer_network.enabled = true;
             config.server.public_url = Some("https://phoenix.example.test".into());
             config
         },
@@ -158,12 +229,30 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
     .unwrap();
     assert_eq!(card["protocol"], "alpha-a2a");
     assert_eq!(card["protocol_version"], "1.0");
-    assert_eq!(card["agent_id"], "__phoenix_local_installation__");
+    assert!(card["agent_id"].as_str().unwrap().starts_with("phoenix-"));
     assert_eq!(card["url"], "https://phoenix.example.test");
     assert_eq!(
         card["websocket_url"],
         "wss://phoenix.example.test/api/peer-network/ws"
     );
+
+    let status_response = app
+        .clone()
+        .oneshot(
+            Request::get("/api/peer-network/status")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(status_response.status(), StatusCode::OK);
+    let status: Value = serde_json::from_slice(
+        &to_bytes(status_response.into_body(), 1024 * 1024).await.unwrap(),
+    )
+    .unwrap();
+    assert_eq!(status["identity"]["agent_id"], card["agent_id"]);
+    assert_eq!(status["persistence"]["backend"], "surrealdb");
+    assert!(status["discovery"]["udp"]["enabled"] == false);
 
     let remote_invite = peer_repository
         .create_peer_invite("Remote B", Some("test-owner"), 3600)
@@ -206,6 +295,14 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
     );
     assert_eq!(
         peer_repository
+            .peer_outbound_token("remote-b")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some(remote_invite.code.as_str())
+    );
+    assert_eq!(
+        peer_repository
             .peer_conversation_owner("remote-b")
             .await
             .unwrap()
@@ -234,6 +331,47 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
         .unwrap();
     assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
 
+    let peer_network_ledger = repositories
+        .capability_ledger
+        .scoped_to(phoenix_storage::peers::NETWORK_OWNER);
+    let blocked_trust = peer_network_ledger
+        .put(
+            "peer_trust",
+            "remote-a",
+            "blocked",
+            json!({"peer_id": "remote-a", "trust": "blocked"}),
+            Some(0),
+        )
+        .await
+        .unwrap();
+    let blocked = app
+        .clone()
+        .oneshot(
+            Request::post("/api/peer-network/inbound/messages")
+                .header("content-type", "application/json")
+                .header("x-alpha-peer-token", invite.code.as_str())
+                .body(Body::from(envelope.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
+    assert!(peer_network_ledger
+        .list("peer_message", None, 10)
+        .await
+        .unwrap()
+        .is_empty());
+    peer_network_ledger
+        .put(
+            "peer_trust",
+            "remote-a",
+            "discovered",
+            json!({"peer_id": "remote-a", "trust": "discovered"}),
+            Some(blocked_trust.version),
+        )
+        .await
+        .unwrap();
+
     let accepted = app
         .clone()
         .oneshot(
@@ -253,7 +391,7 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
     assert_eq!(
         repositories
             .capability_ledger
-            .scoped_to("test-owner")
+            .scoped_to(phoenix_storage::peers::NETWORK_OWNER)
             .list("peer_message", None, 10)
             .await
             .unwrap()
@@ -289,4 +427,211 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
             .unwrap();
     assert_eq!(result["status"], "rotated");
     assert!(result["pairing_code"].as_str().unwrap().len() >= 16);
+}
+
+#[tokio::test]
+async fn outbound_pair_completes_alpha_handshake_between_surreal_installations() {
+    let directory_a = tempdir().unwrap();
+    let directory_b = tempdir().unwrap();
+    let mut config_a = Config::default();
+    config_a.database.engine = phoenix_config::DatabaseEngine::Surreal;
+    config_a.peer_network.enabled = true;
+    let models_a = ModelRouter::new(
+        Vec::new(),
+        ModelRegistry::build(&config_a.models, &config_a.providers),
+        None,
+        None,
+    );
+    let tools_a = ToolRegistry::new(&[], true, &[]).unwrap();
+    let repositories_a = SurrealRepositories::open_in_memory("bootstrap")
+        .await
+        .unwrap();
+    let peers_a = Arc::new(SurrealPeerRepository::new(
+        repositories_a.core.clone(),
+        phoenix_storage::peers::NETWORK_OWNER,
+    ));
+    config_a.server.public_url = Some("http://127.0.0.1:8181".into());
+    let app_a = phoenix_api::router_with_extras(
+        Store::new(&directory_a.path().join("legacy-a.db")).unwrap(),
+        config_a,
+        models_a,
+        tools_a,
+        Vec::new(),
+        phoenix_api::Extras {
+            peer_repository: Some(peers_a.clone()),
+            capability_ledger: Some(repositories_a.capability_ledger.clone()),
+            ..Default::default()
+        },
+    );
+
+    let mut config_b = Config::default();
+    config_b.database.engine = phoenix_config::DatabaseEngine::Surreal;
+    config_b.peer_network.enabled = true;
+    let models_b = ModelRouter::new(
+        Vec::new(),
+        ModelRegistry::build(&config_b.models, &config_b.providers),
+        None,
+        None,
+    );
+    let tools_b = ToolRegistry::new(&[], true, &[]).unwrap();
+    let repositories_b = SurrealRepositories::open_in_memory("bootstrap")
+        .await
+        .unwrap();
+    let peers_b = Arc::new(SurrealPeerRepository::new(
+        repositories_b.core.clone(),
+        phoenix_storage::peers::NETWORK_OWNER,
+    ));
+    let invite_b = peers_b
+        .create_peer_invite("Phoenix A", Some("owner-b"), 3600)
+        .await
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let local_b = peers_b
+        .ensure_local_peer_identity(
+            "Phoenix B",
+            &[
+                format!("http://{address}"),
+                format!("ws://{address}/api/peer-network/ws"),
+            ],
+        )
+        .await
+        .unwrap();
+    let local_b_agent_id = local_b.agent_id.unwrap();
+    config_b.server.public_url = Some(format!("http://{address}"));
+    let app_b = phoenix_api::router_with_extras(
+        Store::new(&directory_b.path().join("legacy-b.db")).unwrap(),
+        config_b,
+        models_b,
+        tools_b,
+        Vec::new(),
+        phoenix_api::Extras {
+            peer_repository: Some(peers_b.clone()),
+            capability_ledger: Some(repositories_b.capability_ledger.clone()),
+            ..Default::default()
+        },
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app_b).await.unwrap() });
+
+    let response = app_a
+        .clone()
+        .oneshot(
+            Request::post("/api/peer-network/pair")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "endpoint": format!("http://{address}"),
+                        "pairing_code": invite_b.code.clone(),
+                        "expected_agent_id": local_b_agent_id.clone(),
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let response: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
+    assert_eq!(response["accepted"], true);
+
+    let local_a = peers_a
+        .peer_identity("__phoenix_local_installation__")
+        .await
+        .unwrap()
+        .unwrap();
+    let local_a_agent_id = local_a.agent_id.unwrap();
+    let peer_a = peers_b
+        .peer_pairing(&local_a_agent_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(peer_a.state, "paired");
+    assert_eq!(
+        peers_b.peer_for_inbound_token(&invite_b.code).await.unwrap(),
+        Some(local_a_agent_id.clone())
+    );
+    assert_eq!(
+        peers_b.peer_outbound_token(&local_a_agent_id).await.unwrap(),
+        Some(invite_b.code.clone())
+    );
+    assert_eq!(
+        peers_a.peer_outbound_token(&local_b_agent_id).await.unwrap(),
+        Some(invite_b.code.clone())
+    );
+    assert_eq!(
+        peers_a.peer_for_inbound_token(&invite_b.code).await.unwrap(),
+        Some(local_b_agent_id.clone())
+    );
+
+    let delivery = app_a
+        .clone()
+        .oneshot(
+            Request::post("/api/peer-network/messages")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "peer_id": local_b_agent_id.clone(),
+                        "kind": "chat",
+                        "text": "delivery integration probe",
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(delivery.status(), StatusCode::CREATED);
+    let delivery: Value =
+        serde_json::from_slice(&to_bytes(delivery.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
+    assert_eq!(delivery["delivery"]["state"], "delivered");
+
+    // Keep both transport paths exercised in one two-installation scenario:
+    // the first delivery uses HTTP, then the remote identity advertises an
+    // unreachable HTTP endpoint and the same valid WebSocket endpoint.
+    peers_a
+        .upsert_peer_identity(
+            &local_b_agent_id,
+            "Phoenix B",
+            &[
+                "http://127.0.0.1:1".to_owned(),
+                format!("ws://{address}/api/peer-network/ws"),
+            ],
+        )
+        .await
+        .unwrap();
+    let websocket_delivery = app_a
+        .oneshot(
+            Request::post("/api/peer-network/messages")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "peer_id": local_b_agent_id,
+                        "kind": "chat",
+                        "text": "websocket fallback integration probe",
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(websocket_delivery.status(), StatusCode::CREATED);
+    let websocket_delivery: Value = serde_json::from_slice(
+        &to_bytes(websocket_delivery.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(websocket_delivery["delivery"]["state"], "delivered");
+    let inbound = repositories_b
+        .capability_ledger
+        .scoped_to(phoenix_storage::peers::NETWORK_OWNER)
+        .list("peer_message", None, 20)
+        .await
+        .unwrap();
+    assert_eq!(inbound.len(), 2);
+    server.abort();
 }
