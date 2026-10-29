@@ -351,6 +351,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0068_expert_catalog",
         include_str!("../../../migrations/0068_expert_catalog.sql"),
     ),
+    (
+        "0072_semantic_supersession",
+        include_str!("../../../migrations/0072_semantic_supersession.sql"),
+    ),
+    (
+        "0073_semantic_conflict_evidence",
+        include_str!("../../../migrations/0073_semantic_conflict_evidence.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.

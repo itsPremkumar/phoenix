@@ -384,7 +384,23 @@ pub const SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS sources ON TABLE memory_semantic TYPE string DEFAULT '[]';
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_semantic TYPE datetime;
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE memory_semantic TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS superseded_by ON TABLE memory_semantic TYPE option<string>;
     DEFINE INDEX IF NOT EXISTS memory_semantic_scope ON TABLE memory_semantic FIELDS owner_id, scope, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS semantic_memory_conflict SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS evidence_id ON TABLE semantic_memory_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE semantic_memory_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE semantic_memory_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS subject ON TABLE semantic_memory_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS predicate ON TABLE semantic_memory_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_a ON TABLE semantic_memory_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_b ON TABLE semantic_memory_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS detail ON TABLE semantic_memory_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS outcome ON TABLE semantic_memory_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE semantic_memory_conflict TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS semantic_memory_conflict_evidence ON TABLE semantic_memory_conflict FIELDS owner_id, evidence_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS semantic_memory_conflict_scope_created ON TABLE semantic_memory_conflict FIELDS owner_id, scope, created_at;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS memory_procedural SCHEMAFULL PERMISSIONS NONE;

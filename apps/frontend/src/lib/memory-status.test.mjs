@@ -114,6 +114,47 @@ test("tier names are preserved verbatim and a missing count is not coerced to ze
   assert.equal(status.local_items, 0);
 });
 
+test("belief reconciliation maps conflict evidence and maintenance counts", async () => {
+  setHttpHandler((path, method, payload) => {
+    assert.equal(path, "/memory/cognitive/reconcile");
+    assert.equal(method, "POST");
+    assert.deepEqual(payload, {});
+    return {
+      scope: "workspace",
+      reconciled_count: 1,
+      conflicts_detected_count: 1,
+      conflicts_truncated: false,
+      details: [{
+        n1: "Phoenix uses SurrealDB",
+        n2: "Phoenix uses SQLite",
+        reason: "direct value contradiction",
+        first_id: "fact-new",
+        second_id: "fact-old",
+      }],
+      expired_working: 1,
+      cleared_working: 1,
+      cancelled_intentions: 0,
+    };
+  });
+
+  assert.deepEqual(await memory.triggerBeliefReconciliation(), {
+    scope: "workspace",
+    reconciled_count: 1,
+    conflicts_detected_count: 1,
+    conflicts_truncated: false,
+    details: [{
+      n1: "Phoenix uses SurrealDB",
+      n2: "Phoenix uses SQLite",
+      reason: "direct value contradiction",
+      first_id: "fact-new",
+      second_id: "fact-old",
+    }],
+    expired_working: 1,
+    cleared_working: 1,
+    cancelled_intentions: 0,
+  });
+});
+
 test("a malformed status envelope is a failure, not an empty store", async () => {
   setHttpHandler(() => null);
 
@@ -141,9 +182,8 @@ test("MemorySection renders the runtime contract and does not invent health or n
   assert.match(src, /status\.retrieval_enabled/);
   assert.match(src, /status\.retrieval_limit/);
   assert.match(src, /status\.retention_days/);
-  // `local_items` is computed from a one-row probe, so it is 0 or 1, not a
-  // count. The surface must not present that value as "local facts".
-  assert.doesNotMatch(src, /status\.local_items/);
+  // `local_items` is backed by the repository count and is shown as a measured total.
+  assert.match(src, /status\.local_items/);
 
   // Tier counts are a flat array, not the old nested semantic_graph object.
   assert.match(src, /cognitive\.tiers\.map/);

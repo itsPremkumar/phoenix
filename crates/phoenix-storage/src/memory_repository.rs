@@ -11,7 +11,7 @@ use crate::{
     BeliefRow, EpisodicRow, ExperienceRow, MemoryAge, MemoryCapture, MemoryConflictRow,
     MemoryHealthCounters, MemoryPreferenceRow, MemoryRecordFilter, MemoryRecordPatch,
     MemoryRelationRow, MemoryRow, MemorySummaryRow, NativeMemoryHit, PendingMemoryProposalRow,
-    ProceduralRow, ProspectiveRow, SemanticRow, Store, VectorCandidate, WorkingRow,
+    ProceduralRow, ProspectiveRow, SemanticConflictRow, SemanticRow, Store, VectorCandidate, WorkingRow,
 };
 
 #[async_trait]
@@ -441,6 +441,24 @@ pub trait MemoryRepository: Send + Sync {
             stringify!(update_semantic)
         )))
     }
+    /// Apply a set of semantic-state changes atomically within one scope.
+    async fn update_semantic_states(
+        &self,
+        scope: &str,
+        updates: &[(String, String, String, Option<String>)],
+        conflicts: &[SemanticConflictRow],
+    ) -> Result<()> {
+        Err(PhoenixError::Unavailable(format!(
+            "memory repository operation {} is not implemented by this backend",
+            stringify!(update_semantic_states)
+        )))
+    }
+    async fn list_semantic_conflicts(&self, scope: &str, limit: usize) -> Result<Vec<SemanticConflictRow>> {
+        Err(PhoenixError::Unavailable(format!(
+            "memory repository operation {} is not implemented by this backend",
+            stringify!(list_semantic_conflicts)
+        )))
+    }
     async fn delete_semantic(&self, id: &str) -> Result<bool> {
         Err(PhoenixError::Unavailable(format!(
             "memory repository operation {} is not implemented by this backend",
@@ -483,6 +501,12 @@ pub trait MemoryRepository: Send + Sync {
         Err(PhoenixError::Unavailable(format!(
             "memory repository operation {} is not implemented by this backend",
             stringify!(clear_working)
+        )))
+    }
+    async fn delete_working(&self, scope: &str, id: &str) -> Result<bool> {
+        Err(PhoenixError::Unavailable(format!(
+            "memory repository operation {} is not implemented by this backend",
+            stringify!(delete_working)
         )))
     }
     async fn insert_prospective(&self, row: &ProspectiveRow) -> Result<()> {
@@ -904,6 +928,17 @@ impl MemoryRepository for Store {
     ) -> Result<bool> {
         Store::update_semantic(self, id, state, confidence).await
     }
+    async fn update_semantic_states(
+        &self,
+        scope: &str,
+        updates: &[(String, String, String, Option<String>)],
+        conflicts: &[SemanticConflictRow],
+    ) -> Result<()> {
+        Store::update_semantic_states(self, scope, updates, conflicts).await
+    }
+    async fn list_semantic_conflicts(&self, scope: &str, limit: usize) -> Result<Vec<SemanticConflictRow>> {
+        Store::list_semantic_conflicts(self, scope, limit).await
+    }
     async fn delete_semantic(&self, id: &str) -> Result<bool> {
         Store::delete_semantic(self, id).await
     }
@@ -929,6 +964,9 @@ impl MemoryRepository for Store {
     }
     async fn clear_working(&self, scope: &str) -> Result<usize> {
         Store::clear_working(self, scope).await
+    }
+    async fn delete_working(&self, scope: &str, id: &str) -> Result<bool> {
+        Store::delete_working(self, scope, id).await
     }
     async fn insert_prospective(&self, row: &ProspectiveRow) -> Result<()> {
         Store::insert_prospective(self, row).await

@@ -12,8 +12,9 @@
 //!   helper, which re-launches it with a restricted token (`WRITE_RESTRICTED | LUA_TOKEN |
 //!   DISABLE_MAX_PRIVILEGE`) carrying a persisted capability SID. Writes outside the policy's
 //!   writable roots fail the restricted write check; the child runs inside a kill-on-close job
-//!   object. Deny-read lists cannot participate in access checks under `WRITE_RESTRICTED` and are
-//!   refused rather than ignored.
+//!   object. The backend cannot enforce deny-read or deny-network policies; both are refused
+//!   rather than ignored. Configuring a proxy does not prevent direct network access unless the
+//!   policy requests deny-network, which Windows then rejects.
 //! * **Linux** — [`linux::bwrap_args`] builds a bubblewrap invocation with user/IPC/PID
 //!   namespaces, a read-only `/`, writable binds for the policy roots and read masks for
 //!   deny-read paths; network isolation uses `--unshare-net` unless the policy allows network.

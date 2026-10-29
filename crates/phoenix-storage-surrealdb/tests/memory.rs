@@ -243,6 +243,7 @@ async fn failed_run_counts_use_owner_scoped_surreal_records() {
             model: None,
             created_at: now.clone(),
             updated_at: None,
+            superseded_by: None,
             started_at: now.clone(),
             ended_at: Some(now.clone()),
             finished_at: Some(now.clone()),
@@ -807,6 +808,7 @@ async fn cognitive_memory_tiers_use_owner_scoped_surreal_tables() {
             sources: "[\"doc-1\"]".into(),
             created_at: now.clone(),
             updated_at: None,
+            superseded_by: None,
         })
         .await
         .expect("insert semantic memory");
@@ -820,6 +822,74 @@ async fn cognitive_memory_tiers_use_owner_scoped_surreal_tables() {
         .expect("list semantic memories");
     assert_eq!(facts[0].state, "contested");
     assert_eq!(facts[0].confidence, 0.4);
+
+    repository
+        .insert_semantic(&phoenix_storage::SemanticRow {
+            id: "fact-2".into(),
+            scope: "workspace".into(),
+            subject: "SurrealDB".into(),
+            predicate: Some("provides".into()),
+            object: Some("transactions".into()),
+            content: "SurrealDB provides transactions".into(),
+            state: "asserted".into(),
+            confidence: 0.8,
+            sources: "[]".into(),
+            created_at: now.clone(),
+            updated_at: None,
+            superseded_by: None,
+        })
+        .await
+        .expect("insert second semantic memory");
+    repository
+        .update_semantic_states(
+            "workspace",
+            &[
+                ("fact-1".into(), "contested".into(), "superseded".into(), Some("fact-2".into())),
+                ("fact-2".into(), "asserted".into(), "asserted".into(), None),
+            ],
+            &[phoenix_storage::SemanticConflictRow {
+                id: "semantic-conflict-evidence-1".into(),
+                scope: "workspace".into(),
+                subject: "SurrealDB".into(),
+                predicate: "provides".into(),
+                record_a: "fact-1".into(),
+                record_b: "fact-2".into(),
+                detail: "supersession selected fact-2".into(),
+                outcome: "superseded".into(),
+                created_at: now.clone(),
+            }],
+        )
+        .await
+        .expect("atomically reconcile semantic memory states");
+    let facts = repository
+        .list_semantic("workspace", 10)
+        .await
+        .expect("read reconciled semantic memories");
+    assert!(facts.iter().any(|fact| fact.id == "fact-1" && fact.state == "superseded"));
+    assert!(facts.iter().any(|fact| fact.id == "fact-1" && fact.superseded_by.as_deref() == Some("fact-2")));
+    assert!(facts.iter().any(|fact| fact.id == "fact-2" && fact.state == "asserted"));
+    let evidence = repository.list_semantic_conflicts("workspace", 10).await.expect("list semantic conflict evidence");
+    assert_eq!(evidence.len(), 1);
+    assert_eq!(evidence[0].record_b, "fact-2");
+    let other_owner = store.scoped_to("other-cognitive-owner");
+    assert!(other_owner.list_semantic_conflicts("workspace", 10).await.expect("other owner evidence view").is_empty());
+    assert!(repository
+        .update_semantic_states(
+            "workspace",
+            &[
+                ("fact-2".into(), "asserted".into(), "contested".into(), None),
+                ("fact-1".into(), "asserted".into(), "refuted".into(), None),
+            ],
+            &[],
+        )
+        .await
+        .is_err());
+    let unchanged = repository
+        .list_semantic("workspace", 10)
+        .await
+        .expect("read state after rejected stale reconciliation");
+    assert!(unchanged.iter().any(|fact| fact.id == "fact-1" && fact.state == "superseded"));
+    assert!(unchanged.iter().any(|fact| fact.id == "fact-2" && fact.state == "asserted"));
 
     repository
         .insert_procedural(&phoenix_storage::ProceduralRow {
@@ -855,6 +925,17 @@ async fn cognitive_memory_tiers_use_owner_scoped_surreal_tables() {
         )
         .await
         .expect("set working memory");
+    repository
+        .set_working(
+            "working-2",
+            "workspace",
+            "task-2",
+            "current_step",
+            "keep this unrelated task state",
+            None,
+        )
+        .await
+        .expect("set second working-memory entry");
     assert_eq!(
         repository
             .list_working("workspace")
@@ -862,6 +943,18 @@ async fn cognitive_memory_tiers_use_owner_scoped_surreal_tables() {
             .expect("list working memory")[0]
             .value,
         "run cargo check"
+    );
+    assert!(repository
+        .delete_working("workspace", "working-1")
+        .await
+        .expect("delete one working-memory entry"));
+    assert_eq!(
+        repository
+            .list_working("workspace")
+            .await
+            .expect("list remaining working memory")[0]
+            .task_id,
+        "task-2"
     );
 
     repository

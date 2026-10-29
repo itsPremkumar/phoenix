@@ -10,7 +10,9 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use phoenix_core::{PhoenixError, RiskLevel, RunId, ThreadId, ToolOutput, ToolSpec};
+use phoenix_core::{
+    ContentPart, PhoenixError, RiskLevel, RunId, ThreadId, ToolCall, ToolOutput, ToolSpec,
+};
 use phoenix_identity::{Action, Principal, Resource};
 use phoenix_storage::capability_ledger::{CapabilityLedger, LedgerRecord};
 use phoenix_storage::{BotRepository, ConversationRepository, RunRepository};
@@ -32,6 +34,10 @@ const MAX_BATCH_ACCEPTANCE_BYTES: usize = 256 * 1024;
 const MAX_CONCURRENT_ITEMS: usize = 2;
 const MAX_BATCH_WORKERS: usize = 128;
 const RECOVERY_PAGE_SIZE: usize = 200;
+const MAX_ACCEPTANCE_MESSAGES: usize = 5_000;
+const MAX_ACCEPTANCE_EVENTS: usize = 50_000;
+const MAX_ACCEPTANCE_ARTIFACT_BYTES: usize = 1 << 20;
+const MAX_ACCEPTANCE_EVIDENCE_BYTES: usize = 16 << 20;
 const STALE_LEASE_SECONDS: f64 = 300.0;
 static ACTIVE_BATCH_WORKERS: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
@@ -230,7 +236,8 @@ struct CreateBatchItem {
     label: Option<String>,
     prompt: String,
     /// Declared completion checks are retained separately from execution status.
-    /// Phoenix reports these as unverified until an evidence evaluator is wired.
+    /// Phoenix evaluates supported readback checks from correlated run records;
+    /// unsupported or incomplete evidence remains explicitly unverified.
     #[serde(default)]
     acceptance_criteria: Vec<String>,
 }
@@ -308,7 +315,7 @@ async fn persist_batch_submission(
         let label = item.label.as_deref().map(str::trim).filter(|label| !label.is_empty())
             .map(str::to_owned).or_else(|| item.key.clone()).unwrap_or_else(|| "Subagent task".into());
         let acceptance = if item.acceptance_criteria.is_empty() { Value::Null } else {
-            json!({"status":"pending","evaluator":Value::Null,"reason":"No Phoenix batch acceptance evidence evaluator is configured.","evaluated_at":Value::Null})
+            json!({"status":"pending","evaluator":Value::Null,"reason":"Phoenix evaluates only supported, correlated file-readback evidence; other criteria remain unverified.","evaluated_at":Value::Null})
         };
         json!({
             "id": item_id.clone(), "key": item.key.unwrap_or_else(|| item_id.clone()),
@@ -758,6 +765,326 @@ fn set_acceptance_outcome(item: &mut Value, status: &str, reason: &str) {
     });
 }
 
+#[derive(Debug)]
+struct BatchToolEvidence {
+    name: String,
+    path: String,
+    content: Option<String>,
+    requested_seq: i64,
+    completed_seq: i64,
+}
+
+fn canonical_batch_file_tool(name: &str) -> Option<&'static str> {
+    match name {
+        "fs_write" | "write_file" => Some("fs_write"),
+        "fs_read" | "read_file" => Some("fs_read"),
+        _ => None,
+    }
+}
+
+/// Evaluate only the deterministic readback checks that Alpha supports. Free-form
+/// criteria and Phoenix's caller-supplied test commands remain explicitly unverified.
+/// Both the transcript and run journal are owner-scoped and must be read completely;
+/// a bounded or ambiguous evidence window can never produce a pass.
+async fn evaluate_batch_item_acceptance(
+    state: &AppState,
+    owner_id: &str,
+    run_id: &RunId,
+    raw_criteria: Option<&Vec<Value>>,
+) -> Result<Option<Value>, PhoenixError> {
+    let Some(criteria) = raw_criteria else {
+        return Ok(None);
+    };
+    if criteria.is_empty() {
+        return Ok(None);
+    }
+    let Some(criteria) = criteria.iter().map(Value::as_str).collect::<Option<Vec<_>>>() else {
+        return Ok(None);
+    };
+    let Some(conversations) = state.conversation_repository.as_ref() else {
+        return Ok(None);
+    };
+    let Some(runs) = state.run_repository.as_ref() else {
+        return Ok(None);
+    };
+    let conversations = conversations.scoped_to(owner_id);
+    let runs = runs.scoped_to(owner_id);
+    let messages = conversations
+        .list_run_messages(&run_id.to_string(), MAX_ACCEPTANCE_MESSAGES)
+        .await?;
+    // The current backend-neutral transcript API has no cursor. Treat a full page
+    // as truncated because the selected adapter may have applied its own hard cap.
+    if messages.len() >= MAX_ACCEPTANCE_MESSAGES {
+        return Ok(None);
+    }
+    let message_bytes = messages.iter().fold(0_usize, |total, message| {
+        total
+            .saturating_add(message.parts.len())
+            .saturating_add(message.tool_calls.as_ref().map_or(0, String::len))
+    });
+    if message_bytes > MAX_ACCEPTANCE_EVIDENCE_BYTES {
+        return Ok(None);
+    }
+
+    let mut events = Vec::new();
+    let mut cursor = 0_i64;
+    let mut event_bytes = 0_usize;
+    loop {
+        let remaining = MAX_ACCEPTANCE_EVENTS.saturating_sub(events.len());
+        if remaining == 0 {
+            return Ok(None);
+        }
+        let page = runs
+            .list_events_after(*run_id, cursor, remaining.min(1_000))
+            .await?;
+        if page.is_empty() {
+            break;
+        }
+        event_bytes = page.iter().fold(event_bytes, |total, event| {
+            total
+                .saturating_add(event.payload.len())
+                .saturating_add(event.message.len())
+        });
+        if event_bytes > MAX_ACCEPTANCE_EVIDENCE_BYTES {
+            return Ok(None);
+        }
+        let Some(last) = page.last() else {
+            return Ok(None);
+        };
+        cursor = last.seq;
+        let page_len = page.len();
+        events.extend(page);
+        if page_len < remaining.min(1_000) {
+            break;
+        }
+    }
+    Ok(evaluate_batch_acceptance_records(&criteria, &messages, &events))
+}
+
+fn evaluate_batch_acceptance_records(
+    criteria: &[&str],
+    messages: &[phoenix_storage::MessageRow],
+    events: &[phoenix_storage::EventRow],
+) -> Option<Value> {
+    use sha2::Digest;
+    let mut requests = std::collections::HashMap::<String, (String, i64)>::new();
+    let mut completions = std::collections::HashMap::<String, (bool, bool, i64)>::new();
+    for event in events {
+        if !matches!(
+            event.kind.as_str(),
+            "tool.requested" | "tool.completed" | "tool.failed" | "tool.denied"
+        ) {
+            continue;
+        }
+        let payload: Value = serde_json::from_str(&event.payload).ok()?;
+        let Some(call_id) = payload.get("call_id").and_then(Value::as_str) else {
+            continue;
+        };
+        match event.kind.as_str() {
+            "tool.requested" => {
+                let name = payload.get("tool_name").and_then(Value::as_str)?.to_owned();
+                if requests.insert(call_id.to_owned(), (name, event.seq)).is_some() {
+                    return None;
+                }
+            }
+            "tool.completed" | "tool.failed" | "tool.denied" => {
+                let succeeded = event.kind == "tool.completed"
+                    && payload.get("is_error").and_then(Value::as_bool) == Some(false);
+                let truncated = payload.get("truncated").and_then(Value::as_bool) == Some(true);
+                if completions
+                    .insert(call_id.to_owned(), (succeeded, truncated, event.seq))
+                    .is_some()
+                {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut calls = std::collections::HashMap::<String, ToolCall>::new();
+    for message in messages {
+        if message.role != "assistant" {
+            continue;
+        }
+        let Some(raw_calls) = message.tool_calls.as_deref() else {
+            continue;
+        };
+        let parsed: Vec<ToolCall> = serde_json::from_str(raw_calls).ok()?;
+        for call in parsed {
+            if calls.insert(call.id.clone(), call).is_some() {
+                return None;
+            }
+        }
+    }
+
+    let mut tool_results = std::collections::HashMap::<String, (String, String)>::new();
+    for message in messages {
+        if message.role != "tool" {
+            continue;
+        }
+        let (Some(call_id), Some(name)) =
+            (message.tool_call_id.as_deref(), message.name.as_deref())
+        else {
+            continue;
+        };
+        let parts: Vec<ContentPart> = serde_json::from_str(&message.parts).ok()?;
+        let mut content = String::new();
+        for part in parts {
+            if let ContentPart::Text { text } = part {
+                content.push_str(&text);
+            }
+        }
+        if tool_results
+            .insert(call_id.to_owned(), (name.to_owned(), content))
+            .is_some()
+        {
+            return None;
+        }
+    }
+
+    let mut measured = Vec::new();
+    for (call_id, call) in calls {
+        let Some((request_name, requested_seq)) = requests.get(&call_id) else {
+            continue;
+        };
+        if request_name != &call.name {
+            return None;
+        }
+        let Some(canonical_name) = canonical_batch_file_tool(&call.name) else {
+            continue;
+        };
+        let Some((true, false, completed_seq)) = completions.get(&call_id).copied() else {
+            continue;
+        };
+        if completed_seq <= *requested_seq {
+            return None;
+        }
+        let (name, result) = tool_results.get(&call_id).cloned()?;
+        if name != call.name {
+            return None;
+        }
+        let path = call.arguments.get("path").and_then(Value::as_str)?;
+        if path.trim().is_empty() {
+            return None;
+        }
+        let content = match canonical_name {
+            "fs_write" => Some(call.arguments.get("content")?.as_str()?.to_owned()),
+            "fs_read" => Some(result),
+            _ => unreachable!("unsupported tool calls are skipped above"),
+        };
+        measured.push(BatchToolEvidence {
+            name: canonical_name.to_owned(),
+            path: path.to_owned(),
+            content,
+            requested_seq: *requested_seq,
+            completed_seq,
+        });
+    }
+
+    let exact_text = regex::Regex::new(r#"(?is)(?:exactly|exact(?:\s+text)?\s+of)\s+([\"'`])(.+?)\1"#).ok()?;
+    let artifact = regex::Regex::new(
+        r#"(?i)\bfile\s+artifact\s+(?:at|path\s+is)\s+[`\"']([^`\"']+)[`\"']\s+(?:exists|is\s+present)\s+and\s+(?:is\s+)?non-empty\b"#,
+    )
+    .ok()?;
+    let mut verdicts = Vec::with_capacity(criteria.len());
+    let mut all_met = true;
+    for criterion in criteria {
+        let lowered = criterion.to_lowercase();
+        let (kind, path, expected) = if lowered.contains("file")
+            && lowered.contains("read")
+            && lowered.contains("exact")
+        {
+            let captures = exact_text.captures(criterion)?;
+            let expected = captures.get(2)?.as_str();
+            if expected.is_empty() || expected.len() > 16_384 {
+                return None;
+            }
+            ("exact_text_readback", None, Some(expected))
+        } else if let Some(captures) = artifact.captures(criterion) {
+            let path = captures.get(1)?.as_str().trim();
+            if path.is_empty() || path.len() > 1_024 {
+                return None;
+            }
+            ("artifact_digest", Some(path), None)
+        } else {
+            return None;
+        };
+
+        let mut latest_write: std::collections::HashMap<&str, &BatchToolEvidence> =
+            std::collections::HashMap::new();
+        for evidence in measured.iter().filter(|evidence| evidence.name == "fs_write") {
+            let replace = latest_write
+                .get(evidence.path.as_str())
+                .is_none_or(|previous| evidence.completed_seq > previous.completed_seq);
+            if replace {
+                latest_write.insert(&evidence.path, evidence);
+            }
+        }
+        let mut candidates = Vec::new();
+        for write in latest_write.values() {
+            if path.is_some_and(|expected_path| expected_path != write.path.as_str()) {
+                continue;
+            }
+            let read = measured
+                .iter()
+                .filter(|evidence| {
+                    evidence.name == "fs_read"
+                        && evidence.path == write.path
+                        && evidence.requested_seq > write.completed_seq
+                })
+                .max_by_key(|evidence| evidence.completed_seq);
+            if let Some(read) = read {
+                candidates.push((write, read));
+            }
+        }
+        if candidates.len() != 1 {
+            return None;
+        }
+        let (write, read) = candidates[0];
+        let read_content = read.content.as_deref()?;
+        let (passed, evidence_text) = if let Some(expected) = expected {
+            let passed = write.content.as_deref()? == expected && read_content == expected;
+            (
+                passed,
+                format!(
+                    "successful fs_write and later fs_read for {}; exact text {}",
+                    write.path,
+                    if passed { "matched" } else { "did not match" }
+                ),
+            )
+        } else {
+            let content_bytes = read_content.as_bytes();
+            if content_bytes.len() > MAX_ACCEPTANCE_ARTIFACT_BYTES {
+                return None;
+            }
+            let digest = hex::encode(sha2::Sha256::digest(content_bytes));
+            (
+                !read_content.is_empty(),
+                format!(
+                    "successful fs_read for {}; bytes={} sha256={digest}",
+                    write.path,
+                    content_bytes.len()
+                ),
+            )
+        };
+        all_met &= passed;
+        verdicts.push(json!({
+            "criterion": criterion,
+            "status": if passed { "met" } else { "not_met" },
+            "evidence": evidence_text,
+            "evidence_kind": kind,
+        }));
+    }
+    Some(json!({
+        "status": if all_met { "met" } else { "not_met" },
+        "evaluator": "phoenix_run_tool_readback_v1",
+        "reason": if all_met { "Every declared criterion has correlated successful file readback evidence." } else { "One or more declared criteria did not match the measured file readback." },
+        "criteria": verdicts,
+        "evaluated_at": now_seconds(),
+    }))
+}
+
 fn reset_failed_item_for_retry(item: &mut Value) -> bool {
     if item.get("status").and_then(Value::as_str) != Some("failed") {
         return false;
@@ -793,7 +1120,7 @@ fn reset_failed_item_for_retry(item: &mut Value) -> bool {
     set_acceptance_outcome(
         item,
         "pending",
-        "Acceptance checks will be evaluated only when an evidence evaluator is configured.",
+        "Acceptance checks run after completion when Phoenix can collect supported correlated evidence.",
     );
     true
 }
@@ -853,7 +1180,7 @@ fn recover_expired_lease(item: &mut Value, max_attempts: u64, now: f64) -> &'sta
         set_acceptance_outcome(
             item,
             "pending",
-            "Acceptance checks will run only after a child execution completes.",
+            "Acceptance checks run after completion when Phoenix can collect supported correlated evidence.",
         );
         "requeued"
     } else {
@@ -1082,17 +1409,29 @@ async fn advance_batch(
                             &output,
                             state.config.delegation.batch_result_preview_chars,
                         );
+                        let acceptance = evaluate_batch_item_acceptance(
+                            state,
+                            owner_id,
+                            &run_id,
+                            item.get("acceptance_criteria").and_then(Value::as_array),
+                        )
+                        .await
+                        .map_err(crate::routes::parity::map_error)?;
                         update_item(&mut body, &id, |item| {
                             item["status"] = json!("succeeded");
                             item["result"] = json!(stored_output);
                             item["result_preview"] = json!(result_preview);
                             item["result_truncated"] = json!(result_truncated);
                             item["ended_at"] = json!(now_seconds());
-                            set_acceptance_outcome(
-                                item,
-                                "unverified",
-                                "The child run completed, but Phoenix has no configured batch evidence evaluator.",
-                            );
+                            if let Some(outcome) = acceptance {
+                                item["acceptance"] = outcome;
+                            } else {
+                                set_acceptance_outcome(
+                                    item,
+                                    "unverified",
+                                    "Phoenix could not collect a complete, unambiguous evidence record for the declared criteria.",
+                                );
+                            }
                         });
                         changed = true;
                     }
@@ -2047,6 +2386,7 @@ mod tests {
         cancel_pending_item, effective_requested_concurrency, export_filename, keyed_batch_id,
         live_batch_item_ids, public_batch_item, public_batch_summary, reset_failed_item_for_retry,
         recover_expired_lease, retryable_worker_error, set_acceptance_outcome,
+        evaluate_batch_acceptance_records,
         total_acceptance_bytes, valid_acceptance_criteria,
         truncate_chars, valid_batch_limit, valid_item_page, CreateBatchItem,
     };
@@ -2137,6 +2477,112 @@ mod tests {
         );
         assert_eq!(item["acceptance"]["status"], "unverified");
         assert_eq!(item["acceptance"]["evaluated_at"], Value::Null);
+    }
+
+    fn readback_evidence(read_text: &str, fail_read: bool) -> (Vec<phoenix_storage::MessageRow>, Vec<phoenix_storage::EventRow>) {
+        use phoenix_core::{ContentPart, ToolCall};
+        use phoenix_storage::{EventRow, MessageRow};
+
+        let calls = vec![
+            ToolCall {
+                id: "write-1".into(),
+                name: "fs_write".into(),
+                arguments: json!({"path":"report.txt", "content":"hello"}),
+            },
+            ToolCall {
+                id: "read-1".into(),
+                name: "fs_read".into(),
+                arguments: json!({"path":"report.txt"}),
+            },
+        ];
+        let messages = vec![
+            MessageRow {
+                id: "assistant-1".into(), thread_id: "thread-1".into(), role: "assistant".into(),
+                parts: "[]".into(), tool_calls: Some(serde_json::to_string(&calls).unwrap()),
+                tool_call_id: None, name: None, created_at: "2026-01-01T00:00:00Z".into(), run_id: Some("run-1".into()),
+            },
+            MessageRow {
+                id: "write-result".into(), thread_id: "thread-1".into(), role: "tool".into(),
+                parts: serde_json::to_string(&[ContentPart::text("written")]).unwrap(), tool_calls: None,
+                tool_call_id: Some("write-1".into()), name: Some("fs_write".into()),
+                created_at: "2026-01-01T00:00:01Z".into(), run_id: Some("run-1".into()),
+            },
+            MessageRow {
+                id: "read-result".into(), thread_id: "thread-1".into(), role: "tool".into(),
+                parts: serde_json::to_string(&[ContentPart::text(read_text)]).unwrap(), tool_calls: None,
+                tool_call_id: Some("read-1".into()), name: Some("fs_read".into()),
+                created_at: "2026-01-01T00:00:02Z".into(), run_id: Some("run-1".into()),
+            },
+        ];
+        let event = |seq, kind: &str, call_id: &str, tool_name: &str, is_error: Option<bool>| EventRow {
+            id: format!("event-{seq}"), run_id: "run-1".into(), seq, kind: kind.into(),
+            severity: "info".into(), message: "tool event".into(),
+            payload: json!({"call_id":call_id,"tool_name":tool_name,"is_error":is_error,"truncated":false}).to_string(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+        };
+        let events = vec![
+            event(1, "tool.requested", "write-1", "fs_write", None),
+            event(2, "tool.completed", "write-1", "fs_write", Some(false)),
+            event(3, "tool.requested", "read-1", "fs_read", None),
+            event(4, if fail_read { "tool.failed" } else { "tool.completed" }, "read-1", "fs_read", Some(fail_read)),
+        ];
+        (messages, events)
+    }
+
+    #[test]
+    fn acceptance_evaluator_requires_correlated_successful_exact_readback() {
+        let (messages, events) = readback_evidence("hello", false);
+        let result = evaluate_batch_acceptance_records(
+            &["Read file exactly `hello`"],
+            &messages,
+            &events,
+        ).unwrap();
+        assert_eq!(result["status"], "met");
+        assert_eq!(result["criteria"][0]["evidence_kind"], "exact_text_readback");
+
+        let (messages, events) = readback_evidence("different", false);
+        let result = evaluate_batch_acceptance_records(
+            &["Read file exactly `hello`"],
+            &messages,
+            &events,
+        ).unwrap();
+        assert_eq!(result["status"], "not_met");
+
+        let (messages, events) = readback_evidence("hello", false);
+        let result = evaluate_batch_acceptance_records(
+            &["File artifact at `report.txt` exists and is non-empty."],
+            &messages,
+            &events,
+        )
+        .unwrap();
+        assert_eq!(result["status"], "met");
+        assert_eq!(result["criteria"][0]["evidence_kind"], "artifact_digest");
+
+        let (messages, events) = readback_evidence("", false);
+        let result = evaluate_batch_acceptance_records(
+            &["File artifact at `report.txt` exists and is non-empty."],
+            &messages,
+            &events,
+        )
+        .unwrap();
+        assert_eq!(result["status"], "not_met");
+    }
+
+    #[test]
+    fn acceptance_evaluator_never_promotes_unverified_or_failed_evidence() {
+        let (messages, events) = readback_evidence("hello", true);
+        assert!(evaluate_batch_acceptance_records(
+            &["Read file exactly `hello`"],
+            &messages,
+            &events,
+        ).is_none());
+
+        let (messages, events) = readback_evidence("hello", false);
+        assert!(evaluate_batch_acceptance_records(
+            &["The implementation is production ready"],
+            &messages,
+            &events,
+        ).is_none());
     }
 
     #[test]

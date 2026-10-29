@@ -16,7 +16,7 @@ use serde_json::json;
 use std::str::FromStr;
 
 use regex::Regex;
-use phoenix_brain::CommandCatalog;
+use phoenix_brain::{Command, CommandAction, CommandCatalog};
 
 use crate::AppState;
 
@@ -79,6 +79,11 @@ fn catalog(state: &AppState) -> (CommandCatalog, Option<String>) {
 /// The catalog.
 async fn list_commands(State(state): State<AppState>) -> Response {
     let (catalog, error) = catalog(&state);
+    let executable = catalog
+        .commands
+        .iter()
+        .filter(|command| command_is_executable(command, state.config.commands.enabled))
+        .count();
     Json(json!({
         "enabled": state.config.commands.enabled,
         "path": command_path(&state).display().to_string(),
@@ -90,8 +95,12 @@ async fn list_commands(State(state): State<AppState>) -> Response {
             "review_gate": command.review_gate,
             "aliases": command.aliases,
             "built_in": command.built_in,
+            "has_handler": command_has_handler(command),
+            "executable": command_is_executable(command, state.config.commands.enabled),
         })).collect::<Vec<_>>(),
         "count": catalog.len(),
+        "total": catalog.len(),
+        "executable": executable,
         "error": error,
     }))
     .into_response()
@@ -155,6 +164,8 @@ async fn search_commands(
                 "review_gate": command.review_gate,
                 "aliases": command.aliases,
                 "built_in": command.built_in,
+                "has_handler": command_has_handler(command),
+                "executable": command_is_executable(command, state.config.commands.enabled),
             })
         })
         .collect::<Vec<_>>();
@@ -176,6 +187,42 @@ fn command_category(built_in: bool) -> &'static str {
     }
 }
 
+/// Whether Phoenix has a dispatch implementation for this catalog action.
+fn command_has_handler(command: &Command) -> bool {
+    command.action == CommandAction::Prompt
+}
+
+/// Whether the current API call can execute the command without additional approval.
+fn command_is_executable(command: &Command, enabled: bool) -> bool {
+    enabled && command_has_handler(command) && !command.review_gate
+}
+
+/// Describe a review-gated command without pretending that recording an approval
+/// is equivalent to safely resuming execution.
+fn review_gate_result(command: &Command) -> serde_json::Value {
+    let unhandled = if command_has_handler(command) {
+        String::new()
+    } else {
+        " This command also has no Phoenix handler, so approval alone would not run it.".to_owned()
+    };
+    json!({
+        "status": "approval_required",
+        "verdict": "blocked_needs_approval",
+        "command": format!("/{}", command.name),
+        "output": format!(
+            "/{} was not executed because it requires human review. Phoenix does not yet provide a trusted approve-and-resume path for catalog commands.{unhandled}",
+            command.name,
+        ),
+        "data": {
+            "executed": false,
+            "requires_approval": true,
+            "has_handler": command_has_handler(command),
+            "approval_resume_available": false,
+        },
+        "autonomous_directives": [],
+    })
+}
+
 /// Execute a prompt-backed catalog command through the same persisted agent
 /// turn path as chat. The caller supplies only a thread identifier; identity,
 /// memory scope, execution permission and tool policy come from the request's
@@ -192,6 +239,12 @@ async fn execute_command(
         return crate::api_error(
             StatusCode::FORBIDDEN,
             "thread execution permission is required",
+        );
+    }
+    if !state.config.commands.enabled {
+        return crate::api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the command catalog is disabled",
         );
     }
 
@@ -231,10 +284,7 @@ async fn execute_command(
         return crate::api_error(StatusCode::NOT_FOUND, message);
     };
     if command.review_gate {
-        return crate::api_error(
-            StatusCode::CONFLICT,
-            "this command requires a review-gated execution path that is not available through this endpoint",
-        );
+        return Json(review_gate_result(command)).into_response();
     }
     if command.action != phoenix_brain::CommandAction::Prompt {
         return crate::api_error(
@@ -287,13 +337,18 @@ async fn execute_command(
             Json(json!({
                 "status": "success",
                 "verdict": "succeeded",
-                "command": format!("/{name}"),
+                "command": format!("/{}", command.name),
                 "output": output,
                 "data": {
+                    "category": command_category(command.built_in),
+                    "arguments": arguments,
+                    "executed": true,
+                    "has_handler": true,
                     "thread_id": thread_id.to_string(),
                     "message_id": message.id,
                     "run_id": message.run_id,
                 },
+                "autonomous_directives": [],
             }))
             .into_response()
         }
@@ -383,13 +438,7 @@ async fn auto_trigger_command(
         .phase
         .as_deref()
         .map(str::to_ascii_lowercase)
-        .filter(|phase| {
-            matches!(
-                phase.as_str(),
-                "planning" | "research" | "swarm" | "coding" | "verification"
-                    | "self_heal" | "reflection" | "schedule" | "general"
-            )
-        });
+        .filter(|phase| LIFECYCLE_PHASES.contains(&phase.as_str()));
 
     let (matched, command, phase, confidence, reason, rule_id) = if prompt.starts_with('/') {
         (
@@ -481,84 +530,118 @@ async fn auto_trigger_command(
     .into_response()
 }
 
+struct LifecycleRule {
+    rule_id: &'static str,
+    phase: &'static str,
+    command: &'static str,
+    description: &'static str,
+    keywords: &'static [&'static str],
+    patterns: &'static [&'static str],
+    priority: i32,
+}
+
+/// One source of truth for both auto-trigger decisions and the public rule catalog.
+const LIFECYCLE_RULES: &[LifecycleRule] = &[
+    LifecycleRule {
+        rule_id: "auto_goal_create",
+        phase: "planning",
+        command: "/goal create",
+        description: "Decomposes an explicitly requested long-running objective",
+        keywords: &[],
+        patterns: &[r"\b(?:create|start|launch|provision)\s+(?:(?:a|an|the)\s+)?(?:(?:new|autonomous|continuous|long[- ]running)\s+)*(?:goal|mission|loop)\b"],
+        priority: 80,
+    },
+    LifecycleRule {
+        rule_id: "auto_plan_mode",
+        phase: "planning",
+        command: "/plan mode:auto",
+        description: "Selects planning mode for architecture and multi-step design requests",
+        keywords: &["plan", "design", "architecture", "strategy", "design pattern", "system design", "spec", "specification", "from scratch", "build a complete", "build a full"],
+        patterns: &[r"how\s+should\s+we\s+design", r"(?:design|create|build)\s+(?:an?\s+)?(?:\w+\s+)?(?:architecture|system)"],
+        priority: 75,
+    },
+    LifecycleRule {
+        rule_id: "auto_swarm_create",
+        phase: "swarm",
+        command: "/swarm create",
+        description: "Selects swarm creation when explicitly requested",
+        keywords: &[],
+        patterns: &[r"(?:use|spawn|start|create|launch|provision|deploy)\s+(?:(?:a|the)\s+)?(?:swarm|multi-agent(?:\s+swarm)?|team)"],
+        priority: 85,
+    },
+    LifecycleRule {
+        rule_id: "auto_research_deep",
+        phase: "research",
+        command: "/research deep",
+        description: "Selects deeper research for investigation requests",
+        keywords: &["research", "investigate", "find papers", "state of the art", "compare solutions", "crawl", "documentation for", "how does"],
+        patterns: &[r"research\s+(?:about|on|into)", r"look\s+up\s+the\s+latest"],
+        priority: 70,
+    },
+    LifecycleRule {
+        rule_id: "auto_code_refactor",
+        phase: "coding",
+        command: "/code refactor",
+        description: "Selects code refactoring for restructuring requests",
+        keywords: &["refactor", "restructure", "clean up code", "modularize", "rewrite function", "optimize code"],
+        patterns: &[r"refactor\s+(?:the\s+)?\w+", r"clean\s+up\s+(?:the\s+)?code"],
+        priority: 65,
+    },
+    LifecycleRule {
+        rule_id: "auto_verify_tests",
+        phase: "verification",
+        command: "/verify tests",
+        description: "Selects verification for explicit test and validation requests",
+        keywords: &[],
+        patterns: &[r"\b(?:run|execute)\s+(?:the\s+)?(?:tests?|pytest|test suite|typecheck)\b", r"\b(?:verify|validate|check)\s+(?:that\s+)?(?:it|this|invariants|(?:all|the)\s+(?:tests?|invariants|build|code|changes?|results?))\b", r"\bcheck\s+if\s+it\s+works?\b"],
+        priority: 90,
+    },
+    LifecycleRule {
+        rule_id: "auto_self_heal",
+        phase: "self_heal",
+        command: "/self-heal",
+        description: "Selects recovery for error and repair requests",
+        keywords: &["error", "exception", "traceback", "failed", "bug", "crash", "broken", "fix error", "repair", "remedy"],
+        patterns: &[r"(?:fix|resolve)\s+(?:the\s+)?(?:error|bug|issue)", r"traceback\s+\(most\s+recent"],
+        priority: 95,
+    },
+    LifecycleRule {
+        rule_id: "auto_learn_save",
+        phase: "reflection",
+        command: "/learn save",
+        description: "Selects learning capture for reflection and retention requests",
+        keywords: &["remember this", "save learning", "note for future", "reflect", "good job", "lesson learned", "persist heuristic"],
+        patterns: &[r"(?:remember|save)\s+(?:this\s+)?(?:rule|lesson|pattern)"],
+        priority: 60,
+    },
+    LifecycleRule {
+        rule_id: "auto_cron_schedule",
+        phase: "schedule",
+        command: "/cron create",
+        description: "Selects schedule creation for recurring task requests",
+        keywords: &["schedule", "cron", "every day", "every hour", "every 5 minutes", "recurring", "interval timer"],
+        patterns: &[r"every\s+\d+\s+(?:minutes?|hours?|days?)", r"run\s+(?:this\s+)?on\s+a\s+schedule"],
+        priority: 70,
+    },
+];
+
+/// Stable public phase order retained for the Alpha frontend contract.
+const LIFECYCLE_PHASES: &[&str] = &[
+    "planning",
+    "research",
+    "swarm",
+    "coding",
+    "verification",
+    "self_heal",
+    "reflection",
+    "schedule",
+    "general",
+];
+
 fn detect_lifecycle_command(
     prompt: &str,
     phase_hint: Option<&str>,
 ) -> Option<(bool, String, String, f64, String, String)> {
-    const RULES: &[(&str, &str, &str, &[&str], &[&str], i32)] = &[
-        (
-            "auto_goal_create",
-            "planning",
-            "/goal create",
-            &[],
-            &[r"\b(?:create|start|launch|provision)\s+(?:(?:a|an|the)\s+)?(?:(?:new|autonomous|continuous|long[- ]running)\s+)*(?:goal|mission|loop)\b"],
-            80,
-        ),
-        (
-            "auto_plan_mode",
-            "planning",
-            "/plan mode:auto",
-            &["plan", "design", "architecture", "strategy", "design pattern", "system design", "spec", "specification", "from scratch", "build a complete", "build a full"],
-            &[r"how\s+should\s+we\s+design", r"(?:design|create|build)\s+(?:an?\s+)?(?:\w+\s+)?(?:architecture|system)"],
-            75,
-        ),
-        (
-            "auto_swarm_create",
-            "swarm",
-            "/swarm create",
-            &[],
-            &[r"(?:use|spawn|start|create|launch|provision|deploy)\s+(?:(?:a|the)\s+)?(?:swarm|multi-agent(?:\s+swarm)?|team)"],
-            85,
-        ),
-        (
-            "auto_research_deep",
-            "research",
-            "/research deep",
-            &["research", "investigate", "find papers", "state of the art", "compare solutions", "crawl", "documentation for", "how does"],
-            &[r"research\s+(?:about|on|into)", r"look\s+up\s+the\s+latest"],
-            70,
-        ),
-        (
-            "auto_code_refactor",
-            "coding",
-            "/code refactor",
-            &["refactor", "restructure", "clean up code", "modularize", "rewrite function", "optimize code"],
-            &[r"refactor\s+(?:the\s+)?\w+", r"clean\s+up\s+(?:the\s+)?code"],
-            65,
-        ),
-        (
-            "auto_verify_tests",
-            "verification",
-            "/verify tests",
-            &[],
-            &[r"\b(?:run|execute)\s+(?:the\s+)?(?:tests?|pytest|test suite|typecheck)\b", r"\b(?:verify|validate|check)\s+(?:that\s+)?(?:it|this|invariants|(?:all|the)\s+(?:tests?|invariants|build|code|changes?|results?))\b", r"\bcheck\s+if\s+it\s+works?\b"],
-            90,
-        ),
-        (
-            "auto_self_heal",
-            "self_heal",
-            "/self-heal",
-            &["error", "exception", "traceback", "failed", "bug", "crash", "broken", "fix error", "repair", "remedy"],
-            &[r"(?:fix|resolve)\s+(?:the\s+)?(?:error|bug|issue)", r"traceback\s+\(most\s+recent"],
-            95,
-        ),
-        (
-            "auto_learn_save",
-            "reflection",
-            "/learn save",
-            &["remember this", "save learning", "note for future", "reflect", "good job", "lesson learned", "persist heuristic"],
-            &[r"(?:remember|save)\s+(?:this\s+)?(?:rule|lesson|pattern)"],
-            60,
-        ),
-        (
-            "auto_cron_schedule",
-            "schedule",
-            "/cron create",
-            &["schedule", "cron", "every day", "every hour", "every 5 minutes", "recurring", "interval timer"],
-            &[r"every\s+\d+\s+(?:minutes?|hours?|days?)", r"run\s+(?:this\s+)?on\s+a\s+schedule"],
-            70,
-        ),
-    ];
 
     let text = prompt.to_lowercase();
     let verify_negated = Regex::new(
@@ -574,15 +657,15 @@ fn detect_lifecycle_command(
 
     let mut best: Option<(String, String, String, f64, String)> = None;
     let mut best_score = 0.0f64;
-    for (rule_id, phase, command, keywords, patterns, priority) in RULES {
-        if (*rule_id == "auto_verify_tests" && verify_negated)
-            || (*rule_id == "auto_goal_create" && create_negated)
+    for rule in LIFECYCLE_RULES {
+        if (rule.rule_id == "auto_verify_tests" && verify_negated)
+            || (rule.rule_id == "auto_goal_create" && create_negated)
         {
             continue;
         }
-        let mut score = if phase_hint == Some(*phase) { 0.3 } else { 0.0 };
+        let mut score = if phase_hint == Some(rule.phase) { 0.3 } else { 0.0 };
         let mut reason = String::new();
-        for pattern in *patterns {
+        for pattern in rule.patterns {
             let regex = Regex::new(pattern).ok()?;
             if regex.is_match(&text) {
                 score += 0.5;
@@ -590,7 +673,7 @@ fn detect_lifecycle_command(
                 break;
             }
         }
-        let matched_keywords: Vec<&str> = keywords
+        let matched_keywords: Vec<&str> = rule.keywords
             .iter()
             .copied()
             .filter(|keyword| {
@@ -605,15 +688,15 @@ fn detect_lifecycle_command(
                 reason = format!("Matched keyword(s): {}", matched_keywords.join(", "));
             }
         }
-        let weighted = score * (*priority as f64 / 100.0);
+        let weighted = score * (rule.priority as f64 / 100.0);
         if weighted > best_score {
             best_score = weighted;
             best = Some((
-                (*command).to_owned(),
-                (*phase).to_owned(),
+                rule.command.to_owned(),
+                rule.phase.to_owned(),
                 reason,
                 weighted,
-                (*rule_id).to_owned(),
+                rule.rule_id.to_owned(),
             ));
         }
     }
@@ -624,8 +707,41 @@ fn detect_lifecycle_command(
 
 #[cfg(test)]
 mod autonomous_trigger_tests {
-    use super::{command_result_value, detect_lifecycle_command, rule_for_phase};
+    use super::{
+        command_has_handler, command_is_executable, command_result_value,
+        detect_lifecycle_command, rule_for_phase, LIFECYCLE_PHASES, LIFECYCLE_RULES,
+    };
     use axum::http::StatusCode;
+    use phoenix_brain::{Command, CommandAction};
+
+    #[test]
+    fn command_catalog_only_advertises_routes_the_api_can_execute() {
+        let prompt = Command::builtin("help", "help", "show help");
+        assert!(command_has_handler(&prompt));
+        assert!(command_is_executable(&prompt, true));
+        assert!(!command_is_executable(&prompt, false));
+
+        let mut gated = prompt.clone();
+        gated.review_gate = true;
+        assert!(command_has_handler(&gated));
+        assert!(!command_is_executable(&gated, true));
+
+        let mut system = prompt;
+        system.action = CommandAction::System;
+        assert!(!command_has_handler(&system));
+        assert!(!command_is_executable(&system, true));
+    }
+
+    #[test]
+    fn review_gated_command_is_refused_with_a_machine_readable_verdict() {
+        let mut command = Command::builtin("review", "review changes", "inspect changes");
+        command.review_gate = true;
+        let result = super::review_gate_result(&command);
+        assert_eq!(result["status"], "approval_required");
+        assert_eq!(result["verdict"], "blocked_needs_approval");
+        assert_eq!(result["data"]["executed"], false);
+        assert_eq!(result["data"]["approval_resume_available"], false);
+    }
 
     #[test]
     fn explicit_goal_creation_phrase_selects_the_alpha_trigger() {
@@ -653,6 +769,20 @@ mod autonomous_trigger_tests {
         assert_eq!(rule_for_phase("planning"), Some(("auto_goal_create", "/goal create")));
         assert_eq!(rule_for_phase("verification"), Some(("auto_verify_tests", "/verify tests")));
         assert_eq!(rule_for_phase("general"), None);
+    }
+
+    #[test]
+    fn every_lifecycle_rule_uses_a_public_phase_and_phase_dispatch_uses_first_rule() {
+        for rule in LIFECYCLE_RULES {
+            assert!(LIFECYCLE_PHASES.contains(&rule.phase));
+            assert_eq!(
+                rule_for_phase(rule.phase),
+                LIFECYCLE_RULES
+                    .iter()
+                    .find(|candidate| candidate.phase == rule.phase)
+                    .map(|first| (first.rule_id, first.command))
+            );
+        }
     }
 
     #[test]
@@ -720,31 +850,22 @@ fn allowed_targets(from: &str) -> Vec<&'static str> {
 /// The lifecycle rule set.
 async fn lifecycle_rules(State(state): State<AppState>) -> Response {
     let _ = &state;
-    let phases = [
-        "planning",
-        "research",
-        "swarm",
-        "coding",
-        "verification",
-        "self_heal",
-        "reflection",
-        "schedule",
-        "general",
-    ];
-    let rules = vec![
-        json!({"rule_id":"auto_goal_create","phase":"planning","target_command":"/goal create","description":"Decomposes an explicitly requested long-running objective","keywords":[],"priority":80}),
-        json!({"rule_id":"auto_plan_mode","phase":"planning","target_command":"/plan mode:auto","description":"Selects planning mode for architecture and multi-step design requests","keywords":["plan","design","architecture","strategy","design pattern","system design","spec","specification","from scratch","build a complete","build a full"],"priority":75}),
-        json!({"rule_id":"auto_swarm_create","phase":"swarm","target_command":"/swarm create","description":"Selects swarm creation when explicitly requested","keywords":[],"priority":85}),
-        json!({"rule_id":"auto_research_deep","phase":"research","target_command":"/research deep","description":"Selects deeper research for investigation requests","keywords":["research","investigate","find papers","state of the art","compare solutions","crawl","documentation for","how does"],"priority":70}),
-        json!({"rule_id":"auto_code_refactor","phase":"coding","target_command":"/code refactor","description":"Selects code refactoring for restructuring requests","keywords":["refactor","restructure","clean up code","modularize","rewrite function","optimize code"],"priority":65}),
-        json!({"rule_id":"auto_verify_tests","phase":"verification","target_command":"/verify tests","description":"Selects verification for explicit test and validation requests","keywords":[],"priority":90}),
-        json!({"rule_id":"auto_self_heal","phase":"self_heal","target_command":"/self-heal","description":"Selects recovery for error and repair requests","keywords":["error","exception","traceback","failed","bug","crash","broken","fix error","repair","remedy"],"priority":95}),
-        json!({"rule_id":"auto_learn_save","phase":"reflection","target_command":"/learn save","description":"Selects learning capture for reflection and retention requests","keywords":["remember this","save learning","note for future","reflect","good job","lesson learned","persist heuristic"],"priority":60}),
-        json!({"rule_id":"auto_cron_schedule","phase":"schedule","target_command":"/cron create","description":"Selects schedule creation for recurring task requests","keywords":["schedule","cron","every day","every hour","every 5 minutes","recurring","interval timer"],"priority":70}),
-    ];
+    let rules = LIFECYCLE_RULES
+        .iter()
+        .map(|rule| {
+            json!({
+                "rule_id": rule.rule_id,
+                "phase": rule.phase,
+                "target_command": rule.command,
+                "description": rule.description,
+                "keywords": rule.keywords,
+                "priority": rule.priority,
+            })
+        })
+        .collect::<Vec<_>>();
     Json(json!({
         "source": "builtin",
-        "phases": phases,
+        "phases": LIFECYCLE_PHASES,
         "rules": rules,
         "count": rules.len(),
         "state_transitions": TRANSITIONS.iter().map(|(from, to)| json!({"from": from, "to": to})).collect::<Vec<_>>(),
@@ -781,7 +902,7 @@ async fn phase_transition(
     // from/to state-transition payload as a compatibility path below.
     if let Some(phase) = body.phase.as_deref() {
         let phase = phase.trim().to_ascii_lowercase();
-        if !matches!(phase.as_str(), "planning" | "research" | "swarm" | "coding" | "verification" | "self_heal" | "reflection" | "schedule" | "general") {
+        if !LIFECYCLE_PHASES.contains(&phase.as_str()) {
             return crate::api_error(
                 StatusCode::BAD_REQUEST,
                 "phase must be one of planning, research, swarm, coding, verification, self_heal, reflection, schedule, general",
@@ -905,15 +1026,8 @@ async fn phase_transition(
 /// Phoenix dispatches it through the command catalog, which reports an explicit
 /// no-handler result unless a real Phoenix prompt/system command is registered.
 fn rule_for_phase(phase: &str) -> Option<(&'static str, &'static str)> {
-    match phase {
-        "planning" => Some(("auto_goal_create", "/goal create")),
-        "research" => Some(("auto_research_deep", "/research deep")),
-        "swarm" => Some(("auto_swarm_create", "/swarm create")),
-        "coding" => Some(("auto_code_refactor", "/code refactor")),
-        "verification" => Some(("auto_verify_tests", "/verify tests")),
-        "self_heal" => Some(("auto_self_heal", "/self-heal")),
-        "reflection" => Some(("auto_learn_save", "/learn save")),
-        "schedule" => Some(("auto_cron_schedule", "/cron create")),
-        _ => None,
-    }
+    LIFECYCLE_RULES
+        .iter()
+        .find(|rule| rule.phase == phase)
+        .map(|rule| (rule.rule_id, rule.command))
 }

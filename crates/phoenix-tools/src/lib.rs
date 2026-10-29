@@ -351,7 +351,10 @@ impl ToolPolicyConfig {
             && match self.process_sandbox {
                 ProcessSandboxMode::TrustedLocal => true,
                 // Fail closed: without a backend the shell tool is not advertised at all.
-                ProcessSandboxMode::OsEnforced => phoenix_sandbox::backend_available(),
+                ProcessSandboxMode::OsEnforced => {
+                    phoenix_sandbox::backend_available()
+                        && (!cfg!(windows) || self.sandbox_policy.network_access)
+                }
                 ProcessSandboxMode::Disabled => false,
             }
     }
@@ -9167,6 +9170,28 @@ mod tests {
             "{}",
             output.content
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn os_enforced_shell_is_not_advertised_for_deny_network_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut policy =
+            phoenix_sandbox::SandboxPolicy::workspace_write(vec![dir.path().to_path_buf()]);
+        policy.network_access = false;
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::OsEnforced,
+            sandbox_policy: policy,
+            shell_allowlist: vec!["cargo".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!registry
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "shell_exec"));
     }
 
     #[test]

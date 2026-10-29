@@ -42,6 +42,14 @@ pub fn wrap_command(
 
     #[cfg(windows)]
     {
+        if !policy.network_access {
+            // The restricted-token backend limits filesystem writes but has no
+            // network isolation primitive. A deny-network request (including a
+            // proxy-only policy) must fail closed instead of passing through.
+            return Err(SandboxError::Unenforceable(
+                "the Windows restricted-token sandbox cannot enforce deny-network or proxy-only policies; refusing to run without the requested network boundary".into(),
+            ));
+        }
         if !policy.deny_read.is_empty() {
             // Mirrors Codex: the unelevated restricted token cannot make deny-read ACEs
             // participate in access checks, so the request is refused instead of ignored.
@@ -127,6 +135,16 @@ mod tests {
         let error = wrap_command(&policy, "cmd", &[]).unwrap_err();
         assert!(error.to_string().contains("deny-read"));
         assert!(error.to_string().contains("refusing to run unsandboxed"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn deny_network_is_refused_on_windows() {
+        let mut policy = SandboxPolicy::workspace_write(vec![PathBuf::from("C:\\work")]);
+        policy.network_access = false;
+        let error = wrap_command(&policy, "cmd.exe", &[]).unwrap_err();
+        assert!(error.to_string().contains("cannot enforce deny-network"));
+        assert!(error.to_string().contains("refusing to run"));
     }
 
     #[cfg(windows)]

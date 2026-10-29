@@ -29,12 +29,7 @@ export interface MemoryStatus {
   retrieval_enabled: boolean | null;
   retrieval_limit: number | null;
   retention_days: number | null;
-  /**
-   * The current runtime derives this from a one-row probe (`list(scope, 1)`),
-   * so it is 0 or 1, not a total. Keep it in the contract, but never render it
-   * as a count. The tier counts and the loaded facts list are the measured
-   * views.
-   */
+  /** Total number of active typed memory records in the selected scope. */
   local_items: number | null;
   tiers: MemoryTierCount[];
 }
@@ -80,6 +75,7 @@ export interface SemanticNodeItem {
   sources: unknown;
   created_at: string | null;
   updated_at: string | null;
+  superseded_by: string | null;
 }
 
 export interface SemanticGraph {
@@ -87,6 +83,18 @@ export interface SemanticGraph {
   nodes: SemanticNodeItem[];
   /** Subject-predicate-object assertions derived from the scoped semantic rows. */
   edges: SemanticEdgeItem[];
+}
+
+export interface SemanticConflictEvidence {
+  id: string;
+  scope: string | null;
+  subject: string;
+  predicate: string;
+  record_a: string;
+  record_b: string;
+  detail: string;
+  outcome: string;
+  created_at: string | null;
 }
 
 export interface SemanticEdgeItem {
@@ -156,9 +164,21 @@ export interface ConsolidationResult {
 
 export interface ReconciliationResult {
   scope: string | null;
+  reconciled_count: number | null;
+  conflicts_detected_count: number | null;
+  conflicts_truncated: boolean | null;
+  details: SemanticConflict[];
   expired_working: number | null;
   cleared_working: number | null;
   cancelled_intentions: number | null;
+}
+
+export interface SemanticConflict {
+  n1: string;
+  n2: string;
+  reason: string;
+  first_id: string | null;
+  second_id: string | null;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -242,6 +262,7 @@ function toSemanticNode(row: Record<string, unknown>): SemanticNodeItem {
     sources: row.sources ?? null,
     created_at: asTrimmedText(row.created_at),
     updated_at: asTrimmedText(row.updated_at),
+    superseded_by: asTrimmedText(row.superseded_by),
   };
 }
 
@@ -388,6 +409,21 @@ export async function fetchSemanticGraph(): Promise<SemanticGraph> {
   };
 }
 
+export async function fetchSemanticConflictEvidence(): Promise<SemanticConflictEvidence[]> {
+  const body = await get<Record<string, unknown>>("/memory/cognitive/conflicts");
+  return asList(body, ["data"]).map((row) => ({
+    id: text(row.id),
+    scope: asTrimmedText(row.scope),
+    subject: text(row.subject),
+    predicate: text(row.predicate),
+    record_a: text(row.record_a),
+    record_b: text(row.record_b),
+    detail: text(row.detail),
+    outcome: text(row.outcome, "not reported"),
+    created_at: asTrimmedText(row.created_at),
+  }));
+}
+
 function toSemanticEdge(row: Record<string, unknown>): SemanticEdgeItem {
   return {
     id: text(row.id),
@@ -464,6 +500,16 @@ export async function triggerBeliefReconciliation(): Promise<ReconciliationResul
   const body = await send<Record<string, unknown>>("/memory/cognitive/reconcile", "POST", {});
   return {
     scope: asTrimmedText(body.scope),
+    reconciled_count: asFiniteNumber(body.reconciled_count),
+    conflicts_detected_count: asFiniteNumber(body.conflicts_detected_count),
+    conflicts_truncated: typeof body.conflicts_truncated === "boolean" ? body.conflicts_truncated : null,
+    details: asList(body, ["details"]).map((row) => ({
+      n1: text(row.n1),
+      n2: text(row.n2),
+      reason: text(row.reason),
+      first_id: asTrimmedText(row.first_id),
+      second_id: asTrimmedText(row.second_id),
+    })),
     expired_working: asFiniteNumber(body.expired_working),
     cleared_working: asFiniteNumber(body.cleared_working),
     cancelled_intentions: asFiniteNumber(body.cancelled_intentions),

@@ -323,3 +323,97 @@ async fn an_intention_is_completed_or_cancelled() {
     // The prospective tier is driven through the store, since the route creates working entries.
     let _ = client.get("/api/memory/prospective").await;
 }
+
+#[tokio::test]
+async fn reconcile_removes_only_expired_working_memory() {
+    let (client, _store, _dir) = Client::new().await;
+    let older_belief = client
+        .post(
+            "/api/memory/cognitive/semantic",
+            json!({
+                "subject": "phoenix-memory-test",
+                "predicate": "uses",
+                "object": "sqlite",
+                "content": "phoenix-memory-test uses sqlite",
+                "confidence": 0.5
+            }),
+        )
+        .await;
+    assert_eq!(older_belief.status(), StatusCode::CREATED);
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let newer_belief = client
+        .post(
+            "/api/memory/cognitive/semantic",
+            json!({
+                "subject": "phoenix-memory-test",
+                "predicate": "uses",
+                "object": "surrealdb",
+                "content": "phoenix-memory-test uses surrealdb",
+                "confidence": 0.9
+            }),
+        )
+        .await;
+    assert_eq!(newer_belief.status(), StatusCode::CREATED);
+
+    let active = client
+        .post(
+            "/api/memory/cognitive/working",
+            json!({
+                "task_id": "task-active",
+                "key": "keep",
+                "value": "still needed",
+                "expires_at": "2999-01-01T00:00:00Z"
+            }),
+        )
+        .await;
+    assert_eq!(active.status(), StatusCode::CREATED);
+    let expired = client
+        .post(
+            "/api/memory/cognitive/working",
+            json!({
+                "task_id": "task-expired",
+                "key": "remove",
+                "value": "expired",
+                "expires_at": "2000-01-01T00:00:00Z"
+            }),
+        )
+        .await;
+    assert_eq!(expired.status(), StatusCode::CREATED);
+
+    let reconciled = client
+        .post("/api/memory/cognitive/reconcile", json!({"scope": "workspace"}))
+        .await;
+    assert_eq!(reconciled.status(), StatusCode::OK);
+    let report = body_json(reconciled).await;
+    assert_eq!(report["expired_working"], json!(1));
+    assert_eq!(report["conflicts_detected_count"], json!(1));
+    assert_eq!(report["reconciled_count"], json!(1));
+
+    let semantics = client.get("/api/memory/cognitive/semantic").await;
+    assert_eq!(semantics.status(), StatusCode::OK);
+    let semantics = body_json(semantics).await;
+    let semantics = semantics["data"].as_array().unwrap();
+    let newer = semantics
+        .iter()
+        .find(|row| row["object"] == json!("surrealdb"))
+        .unwrap();
+    let older = semantics
+        .iter()
+        .find(|row| row["object"] == json!("sqlite"))
+        .unwrap();
+    assert_eq!(newer["state"], json!("asserted"));
+    assert_eq!(older["state"], json!("superseded"));
+    assert_eq!(older["superseded_by"], newer["id"]);
+
+    let evidence = client.get("/api/memory/cognitive/conflicts").await;
+    assert_eq!(evidence.status(), StatusCode::OK);
+    let evidence = body_json(evidence).await;
+    assert_eq!(evidence["data"].as_array().unwrap().len(), 1);
+    assert_eq!(evidence["data"][0]["outcome"], json!("superseded"));
+
+    let listed = client.get("/api/memory/cognitive/working").await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let rows = body_json(listed).await;
+    assert_eq!(rows["data"].as_array().unwrap().len(), 1);
+    assert_eq!(rows["data"][0]["task_id"], json!("task-active"));
+}

@@ -954,14 +954,32 @@ pub fn router_with_extras(
     } else {
         CorsLayer::new().allow_origin(AllowOrigin::list(origins))
     };
+    let mut configured_secrets: Vec<&str> = config
+        .providers
+        .iter()
+        .flat_map(|provider| {
+            std::iter::once(provider.api_key.expose())
+                .chain(provider.headers.values().map(String::as_str))
+        })
+        .collect();
+    if let Some(token) = config.server.api_token.as_ref() {
+        configured_secrets.push(token.expose());
+    }
+    let memory_redactor = std::sync::Arc::new(
+        phoenix_security::Redactor::new().with_secrets(&configured_secrets),
+    );
     let memory = if let Some(service) = extras.memory_service.as_ref() {
-        service.as_ref().clone()
+        service
+            .as_ref()
+            .clone()
+            .with_redactor(memory_redactor.clone())
     } else {
         let base_memory = match extras.memory_repository.clone() {
             Some(repository) => MemoryService::with_repository(repository),
             None => MemoryService::new(std::sync::Arc::new(store.clone())),
         };
         base_memory
+            .with_redactor(memory_redactor)
             .with_configured_policy(&config.memory)
             // The embedder the configuration names makes the semantic half of hybrid
             // retrieval work; the local embedder is the fallback when none is configured.

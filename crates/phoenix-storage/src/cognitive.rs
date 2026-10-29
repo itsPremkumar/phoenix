@@ -77,9 +77,26 @@ pub struct SemanticRow {
     pub content: String,
     pub state: String,
     pub confidence: f64,
+    /// The newer semantic node that superseded this belief, if any.
+    pub superseded_by: Option<String>,
     pub sources: String,
     pub created_at: String,
     pub updated_at: Option<String>,
+}
+
+/// Durable evidence for one semantic contradiction reconciliation decision.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SemanticConflictRow {
+    pub id: String,
+    pub scope: String,
+    pub subject: String,
+    pub predicate: String,
+    pub record_a: String,
+    pub record_b: String,
+    pub detail: String,
+    /// `superseded` when the recency/confidence policy selected a winner, otherwise `contested`.
+    pub outcome: String,
+    pub created_at: String,
 }
 
 /// A procedural record: a learned procedure.
@@ -250,7 +267,7 @@ impl Store {
                 let mut stmt = conn
                     .prepare(
                         "SELECT id, scope, subject, predicate, object, content, state, confidence,
-                                sources, created_at, updated_at
+                                sources, created_at, updated_at, superseded_by
                          FROM memory_semantic WHERE scope = ?1
                          ORDER BY created_at DESC LIMIT ?2",
                     )
@@ -269,6 +286,7 @@ impl Store {
                             sources: row.get(8)?,
                             created_at: row.get(9)?,
                             updated_at: row.get(10)?,
+                            superseded_by: row.get(11)?,
                         })
                     })
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
@@ -307,6 +325,92 @@ impl Store {
         })
         .await
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Atomically update the states of several semantic rows in one scope.
+    pub async fn update_semantic_states(
+        &self,
+        scope: &str,
+        updates: &[(String, String, String, Option<String>)],
+        conflicts: &[SemanticConflictRow],
+    ) -> Result<()> {
+        if conflicts.iter().any(|conflict| {
+            conflict.scope != scope
+                || conflict.record_a == conflict.record_b
+                || !matches!(conflict.outcome.as_str(), "superseded" | "contested")
+        }) {
+            return Err(PhoenixError::Invalid("semantic conflict evidence is invalid".into()));
+        }
+        if updates.is_empty() && conflicts.is_empty() {
+            return Ok(());
+        }
+        let pool = self.pool.clone();
+        let scope = scope.to_string();
+        let updates = updates.to_vec();
+        let conflicts = conflicts.to_vec();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                let tx = conn
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                for (id, expected_state, state, superseded_by) in updates {
+                    let changed = tx
+                        .execute(
+                            "UPDATE memory_semantic SET state = ?4, superseded_by = ?5, updated_at = datetime('now') WHERE scope = ?1 AND id = ?2 AND state = ?3",
+                            params![scope, id, expected_state, state, superseded_by],
+                        )
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    if changed != 1 {
+                        return Err(PhoenixError::Storage(format!(
+                            "semantic row `{id}` changed or disappeared during reconciliation"
+                        )));
+                    }
+                }
+                for conflict in conflicts {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO memory_semantic_conflicts
+                             (id, scope, subject, predicate, record_a, record_b, detail, outcome, created_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                        params![conflict.id, scope, conflict.subject, conflict.predicate,
+                            conflict.record_a, conflict.record_b, conflict.detail,
+                            conflict.outcome, conflict.created_at],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                }
+                tx.commit()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Read durable semantic reconciliation evidence for one scope.
+    pub async fn list_semantic_conflicts(
+        &self,
+        scope: &str,
+        limit: usize,
+    ) -> Result<Vec<SemanticConflictRow>> {
+        let pool = self.pool.clone();
+        let scope = scope.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT id, scope, subject, predicate, record_a, record_b, detail, outcome, created_at
+                     FROM memory_semantic_conflicts WHERE scope = ?1 ORDER BY created_at DESC LIMIT ?2",
+                ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = stmt.query_map(params![scope, limit.clamp(1, 500) as i64], |row| {
+                    Ok(SemanticConflictRow {
+                        id: row.get(0)?, scope: row.get(1)?, subject: row.get(2)?,
+                        predicate: row.get(3)?, record_a: row.get(4)?, record_b: row.get(5)?,
+                        detail: row.get(6)?, outcome: row.get(7)?, created_at: row.get(8)?,
+                    })
+                }).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        }).await.map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
     /// Delete a semantic fact.
@@ -500,6 +604,26 @@ impl Store {
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
+    /// Remove one working-memory entry without affecting other task state.
+    pub async fn delete_working(&self, scope: &str, id: &str) -> Result<bool> {
+        let pool = self.pool.clone();
+        let scope = scope.to_string();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                let changed = conn
+                    .execute(
+                        "DELETE FROM memory_working WHERE scope = ?1 AND id = ?2",
+                        params![scope, id],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(changed > 0)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
     // ---- prospective -------------------------------------------------------
 
     /// Insert an intention.
@@ -610,6 +734,7 @@ impl Store {
                 content: episode.content.clone(),
                 state: "asserted".into(),
                 confidence: episode.strength,
+                superseded_by: None,
                 sources: episode.sources.clone(),
                 created_at: chrono::Utc::now().to_rfc3339(),
                 updated_at: None,

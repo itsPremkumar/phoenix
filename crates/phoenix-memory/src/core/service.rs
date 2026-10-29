@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use phoenix_core::{MemoryId, PhoenixError, Result};
+use phoenix_security::Redactor;
 use phoenix_storage::{MemoryRepository, MemoryRow, PendingMemoryProposalRow, Store};
 use serde::{Deserialize, Serialize};
 
@@ -413,11 +414,58 @@ impl MemoryWrite {
     }
 }
 
+fn validate_memory_identifier(
+    redactor: &Redactor,
+    field: &str,
+    value: Option<&str>,
+) -> Result<()> {
+    if value.is_some_and(|value| redactor.redact(value) != value) {
+        return Err(PhoenixError::Invalid(format!(
+            "memory {field} must not contain credential-shaped content"
+        )));
+    }
+    Ok(())
+}
+
+fn sanitize_memory_write(mut request: MemoryWrite, redactor: &Redactor) -> Result<MemoryWrite> {
+    // These fields participate in ownership, lookup, or stable-key semantics. Redacting
+    // them would silently move a record or merge unrelated records, so refuse them.
+    validate_memory_identifier(redactor, "scope", request.scope.as_deref())?;
+    validate_memory_identifier(redactor, "workspace", request.workspace.as_deref())?;
+    validate_memory_identifier(redactor, "agent id", request.agent_id.as_deref())?;
+    validate_memory_identifier(redactor, "key", request.key.as_deref())?;
+    validate_memory_identifier(redactor, "source reference", request.source_ref.as_deref())?;
+    validate_memory_identifier(redactor, "expiry timestamp", request.expires_at.as_deref())?;
+    validate_memory_identifier(redactor, "valid-from timestamp", request.valid_from.as_deref())?;
+    validate_memory_identifier(redactor, "valid-to timestamp", request.valid_to.as_deref())?;
+
+    // Content is sanitized before validation, hashing, deduplication, indexing,
+    // embeddings, or persistence. No downstream projection can reintroduce the input.
+    request.content = redactor.redact(&request.content);
+    request.summary = request.summary.map(|summary| redactor.redact(&summary));
+    request.tags = request
+        .tags
+        .into_iter()
+        .map(|tag| redactor.redact(&tag))
+        .collect();
+    request.source_kind = request
+        .source_kind
+        .map(|source_kind| redactor.redact(&source_kind));
+    for source in &mut request.provenance.sources {
+        source.kind = redactor.redact(&source.kind);
+        validate_memory_identifier(redactor, "provenance timestamp", source.observed_at.as_deref())?;
+        validate_memory_identifier(redactor, "provenance reference", source.reference.as_deref())?;
+        source.note = source.note.take().map(|note| redactor.redact(&note));
+    }
+    Ok(request)
+}
+
 /// Persistence and retrieval for agent memory.
 #[derive(Clone)]
 pub struct MemoryService {
     store: Arc<dyn MemoryRepository>,
     embedder: Option<Arc<dyn Embedder>>,
+    redactor: Arc<Redactor>,
     policy: Arc<std::sync::RwLock<MemoryPolicySettings>>,
     /// Whether a record fades when it is not used.
     decay_enabled: bool,
@@ -459,37 +507,6 @@ fn validate_type_switches(policies: BTreeMap<String, bool>) -> Result<BTreeMap<S
     Ok(policies)
 }
 
-/// The patterns that are scrubbed from a memory before it is stored.
-///
-/// The memory record is durable and may be read by anything that can read the database,
-/// so a credential that reached it must not stay. The replacement names the kind, never the
-/// value.
-const SECRET_PATTERNS: &[(&str, &str)] = &[
-    ("sk-", "an API key"),
-    ("sk_live_", "an API key"),
-    ("pk_live_", "an API key"),
-    ("ghp_", "a GitHub token"),
-    ("gho_", "a GitHub token"),
-    ("github_pat_", "a GitHub token"),
-    ("xoxb-", "a chat token"),
-    ("xoxp-", "a chat token"),
-    ("AKIA", "an AWS access key"),
-    ("AIza", "a Google API key"),
-    ("-----BEGIN", "a private key"),
-    ("eyJhbGciOi", "a JSON web token"),
-];
-
-/// Scrub the secrets from a piece of text.
-fn scrub(text: &str) -> String {
-    let mut out = text.to_string();
-    for (pattern, kind) in SECRET_PATTERNS {
-        if out.contains(pattern) {
-            out = out.replace(pattern, &format!("[{kind} redacted]"));
-        }
-    }
-    out
-}
-
 impl MemoryService {
     pub fn new(store: Arc<Store>) -> Self {
         Self::with_repository(store)
@@ -503,9 +520,36 @@ impl MemoryService {
         Self {
             store,
             embedder: None,
+            redactor: Arc::new(Redactor::new()),
             policy: Arc::new(std::sync::RwLock::new(MemoryPolicySettings::default())),
             decay_enabled: true,
         }
+    }
+
+    /// Use the host's process-shared redactor for every durable memory write.
+    ///
+    /// Hosts can register known credential values once and pass the same redactor to
+    /// memory, event, and logging boundaries. Shape-based redaction remains enabled
+    /// even when no explicit values are registered.
+    pub fn with_redactor(mut self, redactor: Arc<Redactor>) -> Self {
+        self.redactor = redactor;
+        self
+    }
+
+    /// Redact credential-shaped material at an adjacent memory write boundary.
+    pub fn redact_text(&self, value: &str) -> String {
+        self.redactor.redact(value)
+    }
+
+    /// Redact text values and secret-named fields in a structured memory payload.
+    pub fn redact_value(&self, value: &serde_json::Value) -> serde_json::Value {
+        self.redactor.redact_json(value)
+    }
+
+    /// Reject credential-shaped values in scope/key fields whose meaning depends on
+    /// their exact value. Redacting one would change ownership or merge records.
+    pub fn validate_identifier(&self, field: &str, value: &str) -> Result<()> {
+        validate_memory_identifier(&self.redactor, field, Some(value))
     }
 
     /// Apply the shared memory policy from Phoenix configuration.
@@ -731,6 +775,7 @@ impl MemoryService {
     /// exists in the same scope and type, that record is returned and its access
     /// counter is bumped instead of a second copy being stored.
     pub async fn write(&self, request: MemoryWrite) -> Result<MemoryItem> {
+        let request = sanitize_memory_write(request, &self.redactor)?;
         let memory_type = request.memory_type.unwrap_or(MemoryType::Note);
         if !self.capture_enabled(memory_type) {
             return Err(PhoenixError::Unavailable(format!(
@@ -1027,13 +1072,8 @@ impl MemoryService {
                 "memory confidence and salience must be finite values in [0, 1]".into(),
             ));
         }
-        // The content is scrubbed before the record is written: a memory that holds a
-        // credential must not keep it, and the identifier is derived from the scrubbed
-        // content, so the same credential cannot be recognised by its digest either.
         let content: String = content.into();
         let summary: Option<String> = summary.map(Into::into);
-        let content = scrub(&content);
-        let summary = summary.map(|value| scrub(&value));
         let item = self
             .write(MemoryWrite {
                 memory_type: Some(memory_type),
@@ -1083,6 +1123,7 @@ impl MemoryService {
             provenance: Provenance::single(ProvenanceSource::new("background_review")),
             ..MemoryWrite::default()
         };
+        let request = sanitize_memory_write(request, &self.redactor)?;
         self.build_row(&request, memory_type, scope.clone())?;
         if reason.trim().is_empty() || reason.len() > 1000 {
             return Err(PhoenixError::Invalid(
@@ -1093,12 +1134,12 @@ impl MemoryService {
             id: MemoryId::new().to_string(),
             kind,
             scope,
-            content,
-            summary,
-            tags,
+            content: request.content,
+            summary: request.summary,
+            tags: request.tags,
             confidence,
             salience,
-            reason,
+            reason: self.redact_text(&reason),
             created_at: chrono::Utc::now().to_rfc3339(),
         };
         let payload = serde_json::to_string(&proposal)

@@ -2180,10 +2180,10 @@ impl Config {
                 });
             }
         }
-        if !(1..=100).contains(&self.agent.max_steps) {
+        if !(1..=200).contains(&self.agent.max_steps) {
             errs.push(ValidationError {
                 path: "agent.max_steps".into(),
-                message: "must be between 1 and 100".into(),
+                message: "must be between 1 and 200".into(),
             });
         }
         if !(1..=3_600).contains(&self.agent.request_timeout_seconds) {
@@ -2652,6 +2652,13 @@ impl Config {
                             .reason
                             .unwrap_or_else(|| "no reason reported".into())
                     ),
+                });
+            }
+            #[cfg(windows)]
+            if !self.security.sandbox_network_access {
+                errs.push(ValidationError {
+                    path: "security.sandbox_network_access".into(),
+                    message: "the Windows restricted-token backend cannot enforce deny-network or proxy-only sandbox policies".into(),
                 });
             }
         }
@@ -7592,13 +7599,19 @@ api_token = "a-long-test-token-value"
                 .iter()
                 .any(|error| error.path == "agent.max_steps")
         );
-        invalid_steps.agent.max_steps = 101;
+        invalid_steps.agent.max_steps = 201;
         assert!(
             invalid_steps
                 .validate()
                 .iter()
                 .any(|error| error.path == "agent.max_steps")
         );
+        let mut deep_research_steps = Config::default();
+        deep_research_steps.agent.max_steps = 150;
+        assert!(!deep_research_steps
+            .validate()
+            .iter()
+            .any(|error| error.path == "agent.max_steps"));
 
         let mut invalid_timeout = Config::default();
         invalid_timeout.agent.request_timeout_seconds = 0;
@@ -7786,6 +7799,20 @@ api_token = "a-long-test-token-value"
         assert!(toml::from_str::<Config>("[security]\nsandbox_mode = 'nonsense'\n").is_err());
         assert!(Config::default().security.sandbox_network_access);
         assert!(toml::from_str::<Config>("[security]\nsandbox_exclude_unknown = true\n").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_config_rejects_unenforceable_deny_network_shell_policy() {
+        let mut config = Config::default();
+        config.security.allow_shell = true;
+        config.security.process_sandbox = ProcessSandboxMode::OsEnforced;
+        config.security.sandbox_network_access = false;
+        config.tools.shell_allowlist = vec!["cargo".into()];
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "security.sandbox_network_access"));
     }
 
     #[test]

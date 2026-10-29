@@ -87,6 +87,94 @@ async fn add_and_search_keyword() {
 }
 
 #[tokio::test]
+async fn typed_memory_writes_redact_credentials_before_hashing_and_persistence() {
+    let s = service().await;
+    let raw = "api_key=abcd1234efgh5678";
+    let item = s
+        .write(
+            MemoryWrite::new(
+                MemoryType::Note,
+                format!("Keep this deployment note; {raw}"),
+            )
+            .with_summary(format!("Credential example: {raw}")),
+        )
+        .await
+        .unwrap();
+
+    assert!(!item.content.contains(raw));
+    assert!(!item.summary.as_deref().unwrap_or_default().contains(raw));
+    assert!(item.content.contains("[REDACTED]"));
+    let persisted = s.list_typed(MemoryType::Note, "workspace", 10).await.unwrap();
+    assert_eq!(persisted.len(), 1);
+    assert!(!persisted[0].content.contains(raw));
+    assert!(!persisted[0].summary.as_deref().unwrap_or_default().contains(raw));
+}
+
+#[tokio::test]
+async fn typed_memory_write_rejects_credentials_in_scope_and_key_fields() {
+    let s = service().await;
+    let scope_error = s
+        .write(MemoryWrite::new(MemoryType::Note, "safe content").in_scope("sk-abcdefghijklmnopqrstuvwxyz123456"))
+        .await
+        .unwrap_err();
+    assert!(matches!(scope_error, PhoenixError::Invalid(_)));
+
+    let key_error = s
+        .write(MemoryWrite::new(MemoryType::Note, "safe content").with_key("password=secret-value-123"))
+        .await
+        .unwrap_err();
+    assert!(matches!(key_error, PhoenixError::Invalid(_)));
+    assert!(s.list_typed(MemoryType::Note, "workspace", 10).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn staged_memory_proposals_redact_credentials_before_persistence() {
+    let service = service().await;
+    let raw = "api_key=abcd1234efgh5678";
+    let proposal = service
+        .stage_proposal(
+            "semantic".into(),
+            "workspace".into(),
+            format!("Keep this note; {raw}"),
+            Some(format!("Summary with {raw}")),
+            vec![format!("tag-{raw}")],
+            0.8,
+            0.5,
+            format!("Review context included {raw}"),
+        )
+        .await
+        .unwrap();
+
+    assert!(!proposal.content.contains(raw));
+    assert!(!proposal.summary.as_deref().unwrap_or_default().contains(raw));
+    assert!(proposal.tags.iter().all(|tag| !tag.contains(raw)));
+    assert!(!proposal.reason.contains(raw));
+    let stored = service.pending_proposals().await.unwrap();
+    assert_eq!(stored.len(), 1);
+    assert!(!stored[0].content.contains(raw));
+    assert!(!stored[0].reason.contains(raw));
+}
+
+#[tokio::test]
+async fn configured_provider_secrets_are_redacted_from_memory() {
+    let store = service().await;
+    let secret = "phoenix-configured-secret-9f86d081";
+    let service = store.with_redactor(Arc::new(
+        phoenix_security::Redactor::new().with_secrets(&[secret]),
+    ));
+    let item = service
+        .write(MemoryWrite::new(
+            MemoryType::Note,
+            format!("deployment credential: {secret}"),
+        ))
+        .await
+        .unwrap();
+
+    assert!(!item.content.contains(secret));
+    assert!(item.content.contains("[REDACTED]"));
+}
+
+#[tokio::test]
 async fn staged_memory_is_invisible_until_approved_and_rejection_discards_it() {
     let service = service().await;
     let staged = service

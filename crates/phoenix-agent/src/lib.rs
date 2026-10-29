@@ -100,6 +100,19 @@ fn toolset_allows(toolsets: &[String], tool: &str, categories: &[String]) -> boo
             .any(|allowed| allowed == tool || categories.iter().any(|category| category == allowed))
 }
 
+fn apply_subagent_preset_limits(
+    config: &mut Config,
+    preset: &phoenix_subagents::SubagentPresetDefinition,
+) -> Result<()> {
+    let preset_budget: Budget = serde_json::from_value(preset.budget.clone()).map_err(|error| {
+        PhoenixError::Config(format!("subagent preset `{}` has an invalid budget: {error}", preset.id))
+    })?;
+    config.agent.budget = config.agent.budget.most_restrictive(preset_budget);
+    let preset_steps = preset.max_steps.clamp(1, 200) as usize;
+    config.agent.max_steps = config.agent.max_steps.min(preset_steps);
+    Ok(())
+}
+
 fn bot_toolsets(bot: &BotRow) -> Vec<String> {
     serde_json::from_str(&bot.toolsets).unwrap_or_else(|_| vec!["<invalid-toolsets>".into()])
 }
@@ -1433,11 +1446,7 @@ impl AgentRunner {
             runner.config.agent.reasoning_effort = Some(effort);
         }
         if let Some(preset) = runner.bot_subagent_preset(bot)? {
-            runner.config.agent.max_steps = runner
-                .config
-                .agent
-                .max_steps
-                .min(preset.max_steps.clamp(1, 100));
+            apply_subagent_preset_limits(&mut runner.config, &preset)?;
         }
         Ok(runner)
     }
@@ -2478,12 +2487,8 @@ impl AgentRunner {
             .bot_subagent_preset(bot)
             .map_err(|error| error.to_string())?
         {
-            // Presets may narrow a child profile's configured step ceiling, never widen it.
-            child.config.agent.max_steps = child
-                .config
-                .agent
-                .max_steps
-                .min(preset.max_steps.clamp(1, 100));
+            apply_subagent_preset_limits(&mut child.config, &preset)
+                .map_err(|error| error.to_string())?;
         }
         if let Some(effort) = route
             .route
@@ -5589,11 +5594,7 @@ impl AgentRunner {
                     runner.config.agent.reasoning_effort = Some(effort);
                 }
                 if let Some(preset) = self.bot_subagent_preset(&bot)? {
-                    runner.config.agent.max_steps = runner
-                        .config
-                        .agent
-                        .max_steps
-                        .min(preset.max_steps.clamp(1, 100));
+                    apply_subagent_preset_limits(&mut runner.config, &preset)?;
                 }
                 runner.delegated_child = true;
                 child_model = bot.model;
@@ -7460,9 +7461,9 @@ impl AgentRunner {
                 .with_idempotent(true),
             );
         }
-        // `max_steps` is validated to 1..=100 by the configuration layer. Clamp again here
+        // `max_steps` is validated to 1..=200 by the configuration layer. Clamp again here
         // so a hand-built Config in an embedding cannot make an unbounded loop.
-        let step_limit = self.config.agent.max_steps.clamp(1, 100) as usize;
+        let step_limit = self.config.agent.max_steps.clamp(1, 200) as usize;
         // Consecutive failed tool results in this turn. A success resets the count; the run
         // stops once the configured ceiling is reached (0 disables the guard).
         let max_consecutive_tool_errors = self.config.agent.max_consecutive_tool_errors as usize;
@@ -12177,6 +12178,45 @@ mod tests {
         });
         config.agent.budget = budget;
         config
+    }
+
+    #[test]
+    fn preset_limits_apply_without_widening_host_budgets() {
+        let mut config = Config::default();
+        config.agent.max_steps = 180;
+        config.agent.budget.max_total_tokens = Some(200_000);
+        config.agent.budget.max_cost_micros = Some(100_000);
+        let preset = phoenix_subagents::SubagentPresetDefinition {
+            id: "deep-research".into(),
+            name: "deep-research".into(),
+            description: "bounded research preset".into(),
+            role: "researcher".into(),
+            soul: "Research with cited evidence".into(),
+            guidelines: vec![],
+            max_steps: 150,
+            budget: json!({
+                "max_total_tokens": 400_000,
+                "max_cost_micros": 2_000_000,
+                "max_steps": 150,
+                "max_tool_calls": 300,
+                "max_wall_clock_secs": 3_600
+            }),
+        };
+
+        apply_subagent_preset_limits(&mut config, &preset)
+            .expect("the preset budget is a valid Phoenix budget");
+
+        assert_eq!(config.agent.max_steps, 150);
+        assert_eq!(config.agent.budget.max_total_tokens, Some(200_000));
+        assert_eq!(config.agent.budget.max_cost_micros, Some(100_000));
+        assert_eq!(config.agent.budget.max_steps, Some(150));
+        assert_eq!(config.agent.budget.max_tool_calls, Some(300));
+
+        let mut stricter_host = Config::default();
+        stricter_host.agent.max_steps = 120;
+        apply_subagent_preset_limits(&mut stricter_host, &preset)
+            .expect("preset limits compose with a stricter host ceiling");
+        assert_eq!(stricter_host.agent.max_steps, 120);
     }
 
     #[tokio::test]

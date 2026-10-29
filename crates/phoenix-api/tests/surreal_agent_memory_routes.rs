@@ -160,6 +160,82 @@ async fn typed_memory_api_uses_surreal_for_records_recall_and_graph_relations() 
 }
 
 #[tokio::test]
+async fn typed_and_cognitive_memory_writes_redact_credentials_before_surreal_persistence() {
+    let directory = tempdir().unwrap();
+    let sqlite = Store::new(&directory.path().join("legacy-core.db")).unwrap();
+    let config = Config::default();
+    let models = ModelRouter::new(
+        Vec::new(),
+        ModelRegistry::build(&config.models, &config.providers),
+        None,
+        None,
+    );
+    let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let memory = SurrealMemoryStore::new(engine);
+    let app = phoenix_api::router_with_extras(
+        sqlite,
+        config,
+        models,
+        tools,
+        Vec::new(),
+        phoenix_api::Extras {
+            memory_repository: Some(std::sync::Arc::new(memory.clone())),
+            ..Default::default()
+        },
+    );
+    let raw_secret = "api_key=abcd1234efgh5678";
+
+    let (status, typed) = send(
+        app.clone(),
+        post(
+            "/api/memory/records",
+            json!({
+                "content":format!("typed note: {raw_secret}"),
+                "summary":format!("summary: {raw_secret}"),
+                "type":"note",
+                "scope":"workspace"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{typed}");
+    assert!(!typed.to_string().contains(raw_secret));
+
+    let (status, cognitive) = send(
+        app.clone(),
+        post(
+            "/api/memory/cognitive/semantic",
+            json!({
+                "content":format!("semantic fact: {raw_secret}"),
+                "subject":"credential-handling",
+                "scope":"workspace"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{cognitive}");
+    assert!(!cognitive.to_string().contains(raw_secret));
+
+    let flat_rows = memory
+        .list_memory_records(
+            &MemoryRecordFilter {
+                scope: Some("workspace".into()),
+                ..MemoryRecordFilter::default()
+            },
+            10,
+        )
+        .await
+        .unwrap();
+    assert!(flat_rows.iter().any(|row| row.content.contains("[REDACTED]")));
+    assert!(flat_rows.iter().all(|row| !row.content.contains(raw_secret)));
+
+    let semantic_rows = memory.list_semantic("workspace", 10).await.unwrap();
+    assert!(semantic_rows.iter().any(|row| row.content.contains("[REDACTED]")));
+    assert!(semantic_rows.iter().all(|row| !row.content.contains(raw_secret)));
+}
+
+#[tokio::test]
 async fn composed_api_does_not_fall_back_when_core_memory_plugin_is_absent() {
     let directory = tempdir().unwrap();
     let sqlite = Store::new(&directory.path().join("legacy-core.db")).unwrap();

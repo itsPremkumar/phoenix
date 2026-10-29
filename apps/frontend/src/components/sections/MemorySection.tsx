@@ -15,6 +15,7 @@ import {
   addWorkingMemory,
   clearWorkingMemory,
   fetchSemanticGraph,
+  fetchSemanticConflictEvidence,
   addSemanticBelief,
   deleteSemanticBelief,
   fetchProceduralSkills,
@@ -33,6 +34,7 @@ import {
   ProspectiveMemoryItem,
   ConsolidationResult,
   ReconciliationResult,
+  SemanticConflictEvidence,
 } from "@/lib/memory";
 import {
   Section,
@@ -137,6 +139,7 @@ function MemoryRuntimeCard({ status, error }: { status: MemoryStatus | null; err
       <div className="grid gap-x-4 gap-y-1 text-[11px] text-muted-foreground sm:grid-cols-2">
         <span>Scope: <span className="text-foreground">{status.scope ?? "not reported"}</span></span>
         <span>Retrieval limit: <span className="text-foreground">{countText(status.retrieval_limit)}</span></span>
+        <span>Active memory records: <span className="text-foreground">{countText(status.local_items)}</span></span>
         <span>
           Retention:{" "}
           <span className="text-foreground">
@@ -177,7 +180,7 @@ function ConsolidationCard({ result }: { result: ConsolidationResult | null }) {
   );
 }
 
-function ReconciliationCard({ result }: { result: ReconciliationResult | null }) {
+function ReconciliationCard({ result, evidence, evidenceError }: { result: ReconciliationResult | null; evidence: SemanticConflictEvidence[]; evidenceError: string | null }) {
   return (
     <div className="rounded-2xl border border-border/70 bg-card p-4 space-y-2">
       <div className="flex items-center gap-2">
@@ -185,19 +188,54 @@ function ReconciliationCard({ result }: { result: ReconciliationResult | null })
         <span className="text-xs font-semibold">Reconciliation</span>
       </div>
       <p className="text-xs text-muted-foreground">
-        Clears working memory and cancels pending reminders whose due time has passed.
+        Reconciles conflicting semantic beliefs, expires working memory, and cancels due reminders.
       </p>
       {result ? (
-        <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
-          <Badge tone="blue">expired working {countText(result.expired_working)}</Badge>
-          <Badge tone="gray">cleared working {countText(result.cleared_working)}</Badge>
-          <Badge tone="amber">cancelled intentions {countText(result.cancelled_intentions)}</Badge>
-        </div>
+        <>
+          <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
+            <Badge tone="amber">conflicts found {countText(result.conflicts_detected_count)}</Badge>
+            <Badge tone="blue">conflicts reconciled {countText(result.reconciled_count)}</Badge>
+            <Badge tone="gray">expired working {countText(result.expired_working)}</Badge>
+            <Badge tone="gray">cleared working {countText(result.cleared_working)}</Badge>
+            <Badge tone="amber">cancelled intentions {countText(result.cancelled_intentions)}</Badge>
+          </div>
+          {result.details.length > 0 ? (
+            <ul className="space-y-1 border-t border-border/50 pt-2 text-[11px]" aria-label="Semantic conflicts found">
+              {result.details.slice(0, 5).map((conflict, index) => (
+                <li key={`${conflict.first_id ?? index}:${conflict.second_id ?? index}`} className="rounded-lg bg-muted/30 p-2">
+                  <p className="text-foreground">{conflict.n1} ↔ {conflict.n2}</p>
+                  <p className="text-muted-foreground">{conflict.reason}</p>
+                </li>
+              ))}
+              {result.conflicts_truncated === true ? (
+                <li className="text-amber-300">The scan reached its safety limit; run reconciliation again to continue.</li>
+              ) : null}
+            </ul>
+          ) : null}
+        </>
       ) : (
         <p className="text-[11px] text-muted-foreground">
           No reconciliation has run from this view since the page loaded.
         </p>
       )}
+      <div className="border-t border-border/50 pt-2">
+        <p className="mb-1 text-[11px] font-medium">Saved reconciliation evidence</p>
+        {evidenceError ? (
+          <p className="text-[11px] text-amber-300">Saved evidence is unavailable: {evidenceError}</p>
+        ) : evidence.length ? (
+          <ul className="space-y-1 text-[11px]" aria-label="Saved semantic conflict evidence">
+            {evidence.slice(0, 5).map((item) => (
+              <li key={item.id} className="rounded-lg bg-muted/30 p-2">
+                <p className="text-foreground">{item.subject} · {item.predicate} · {item.outcome}</p>
+                <p className="text-muted-foreground">{item.detail}</p>
+                <p className="text-muted-foreground">Records {item.record_a} and {item.record_b}</p>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-[11px] text-muted-foreground">No saved semantic conflict evidence.</p>
+        )}
+      </div>
     </div>
   );
 }
@@ -213,6 +251,8 @@ export function MemorySection() {
   const [workingItems, setWorkingItems] = useState<WorkingMemoryItem[]>([]);
   const [semanticNodes, setSemanticNodes] = useState<SemanticNodeItem[]>([]);
   const [semanticEdges, setSemanticEdges] = useState<SemanticEdgeItem[]>([]);
+  const [semanticConflictEvidence, setSemanticConflictEvidence] = useState<SemanticConflictEvidence[]>([]);
+  const [semanticConflictError, setSemanticConflictError] = useState<string | null>(null);
   const [proceduralSkills, setProceduralSkills] = useState<ProceduralSkillItem[]>([]);
   const [prospectiveItems, setProspectiveItems] = useState<ProspectiveMemoryItem[]>([]);
 
@@ -272,6 +312,13 @@ export function MemorySection() {
       setBeliefsError(null);
     } catch (e) {
       setBeliefsError(errMsg(e));
+    }
+    try {
+      setSemanticConflictEvidence(await fetchSemanticConflictEvidence());
+      setSemanticConflictError(null);
+    } catch (e) {
+      setSemanticConflictEvidence([]);
+      setSemanticConflictError(errMsg(e));
     }
   };
 
@@ -674,7 +721,7 @@ export function MemorySection() {
 
               <div className="grid gap-3 xl:grid-cols-2">
                 <ConsolidationCard result={consolidationResult} />
-                <ReconciliationCard result={reconciliationResult} />
+                <ReconciliationCard result={reconciliationResult} evidence={semanticConflictEvidence} evidenceError={semanticConflictError} />
               </div>
             </div>
           )}
@@ -873,6 +920,9 @@ export function MemorySection() {
                           {" → "}
                           {node.object ?? "object not reported"}
                         </p>
+                        {node.superseded_by ? (
+                          <p className="text-[10px] text-muted-foreground">Superseded by belief {node.superseded_by}</p>
+                        ) : null}
                         {node.content && <p className="text-xs text-muted-foreground whitespace-pre-wrap">{node.content}</p>}
                         <div className="flex items-center justify-between text-[10px] text-muted-foreground pt-1">
                           <span>

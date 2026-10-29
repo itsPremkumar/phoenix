@@ -21,11 +21,12 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::Digest;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::{Path as FsPath, PathBuf};
 
 use phoenix_identity::{Action, Permission, Principal, Resource, Role};
 
+use super::completion_engine as engine;
 use super::{
     bad, conflict, created, journal, ledger_for, load, mutate,
     new_id, not_found, ok, record_json, required_str, transition, unprocessable,
@@ -33,6 +34,50 @@ use super::{
 use crate::AppState;
 
 const COLLECTION: &str = "completion_scope";
+
+/// The execution posture every registered check runs under. Only a narrow,
+/// explicit surface is exposed: workspace root, shell/network permission and
+/// the output ceiling. Checks never see provider keys or unrelated config.
+fn check_settings(state: &AppState) -> engine::CheckSettings {
+    let workspace = state
+        .config
+        .security
+        .workspace_roots
+        .first()
+        .cloned()
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."));
+    engine::CheckSettings::new(
+        workspace,
+        state.config.security.allow_shell,
+        state.config.security.allow_network,
+    )
+}
+
+fn workspace_of(settings: &engine::CheckSettings) -> &FsPath {
+    &settings.workspace
+}
+
+/// Alpha's typed contract refusal envelope: `422` with top-level `detail`,
+/// `code`, `findings` and `subject`, while Phoenix's existing `error` field is
+/// retained so older local clients keep rendering the failure.
+fn contract_invalid(scope_id: &str, findings: &[Value]) -> Response {
+    let detail = format!(
+        "contract for scope `{scope_id}` has {} blocking findings; work may not start",
+        findings.len()
+    );
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(json!({
+            "error": detail,
+            "detail": detail,
+            "code": "contract_invalid",
+            "findings": findings,
+            "subject": scope_id,
+        })),
+    )
+        .into_response()
+}
 
 fn require_completion_read(state: &AppState, principal: &Principal) -> Result<(), Response> {
     crate::routes::browser::require_permission(
@@ -109,10 +154,11 @@ fn completion_event_kind(kind: &str, body: &Value) -> String {
         "contract_revised" => "contract.revised".into(),
         "dispatch_queued" => "task.dispatched".into(),
         "dispatch_updated" => match body.get("state").and_then(Value::as_str) {
-            Some("confirmed") => "task.started".into(),
+            Some("confirmed") | Some("started") => "task.started".into(),
             Some("returned") => "task.returned".into(),
             Some("launch_failed") => "dispatch.launch_failed".into(),
-            Some("abandoned") => "dispatch.abandoned".into(),
+            Some("abandoned") | Some("cancelled") => "dispatch.abandoned".into(),
+            Some("requested") | Some("queued") => "task.dispatched".into(),
             _ => "dispatch.updated".into(),
         },
         "task_added" => "task.ready".into(),
@@ -295,29 +341,291 @@ fn find_child_mut<'a>(body: &'a mut Value, key: &str, id: &str) -> Result<&'a mu
     child_mut(body, key, id).ok_or_else(|| not_found(not_found_message))
 }
 
-fn gate_state<'a>(body: &'a Value, gate: &str) -> Option<&'a str> {
-    child(body, "gates", gate)
-        .and_then(|entry| entry.get("state"))
-        .and_then(Value::as_str)
+fn task_readiness(body: &Value, task: &Value) -> (bool, String, Vec<String>) {
+    let id = engine::task_id(task).unwrap_or("");
+    let state = engine::task_state(task);
+    if matches!(state.as_str(), "verified" | "abandoned" | "failed") {
+        return (false, format!("task is {state} (terminal)"), Vec::new());
+    }
+    if matches!(state.as_str(), "in_flight" | "returned" | "verifying") {
+        return (false, format!("task is already {state}"), Vec::new());
+    }
+    let tasks = body
+        .get("tasks")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut blocking = Vec::new();
+    let mut reasons = Vec::new();
+    for dependency in task
+        .get("depends_on")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        match tasks
+            .iter()
+            .find(|candidate| engine::task_id(candidate) == Some(dependency))
+        {
+            None => {
+                blocking.push(dependency.to_owned());
+                reasons.push(format!("dependency `{dependency}` does not exist"));
+            }
+            Some(dependency_task) => {
+                let dependency_state = engine::task_state(dependency_task);
+                if dependency_state != "verified" {
+                    blocking.push(dependency.to_owned());
+                    reasons.push(format!(
+                        "dependency `{dependency}` is {dependency_state}, not verified"
+                    ));
+                }
+            }
+        }
+    }
+    if task.get("integration").and_then(Value::as_bool) == Some(true) {
+        for child in tasks.iter().filter(|candidate| {
+            candidate.get("parent_id").and_then(Value::as_str) == Some(id)
+        }) {
+            if engine::task_state(child) != "verified" {
+                let child_id = engine::task_id(child).unwrap_or("");
+                blocking.push(child_id.to_owned());
+                reasons.push(format!(
+                    "child task `{child_id}` is {}, not verified",
+                    engine::task_state(child)
+                ));
+            }
+        }
+    }
+    let unresolved: Vec<String> = body
+        .get("dispatches")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|dispatch| {
+            dispatch.get("task_id").and_then(Value::as_str) == Some(id)
+                && matches!(
+                    dispatch.get("state").and_then(Value::as_str),
+                    Some("requested" | "queued" | "started" | "confirmed" | "unknown")
+                )
+        })
+        .filter_map(|dispatch| {
+            dispatch
+                .get("dispatch_id")
+                .or_else(|| dispatch.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect();
+    if !blocking.is_empty() {
+        return (false, reasons.join("; "), blocking);
+    }
+    if !unresolved.is_empty() {
+        return (
+            false,
+            format!("dispatch {unresolved:?} for this task is unresolved"),
+            unresolved,
+        );
+    }
+    if state == "blocked" {
+        let reason = task
+            .get("blocked_reason")
+            .and_then(Value::as_str)
+            .unwrap_or("the task is blocked");
+        return (false, format!("task is blocked: {reason}"), Vec::new());
+    }
+    (true, String::new(), Vec::new())
 }
 
-fn gate_definition_digest(gate: &Value) -> String {
-    let definition = json!({
-        "gate_id": gate.get("gate_id").or_else(|| gate.get("id")),
-        "task_id": gate.get("task_id"),
-        "title": gate.get("title").or_else(|| gate.get("name")),
-        "required": gate.get("required"),
-        "kind": gate.get("kind"),
-        "check_ref": gate.get("check_ref"),
-        "parameters": gate.get("parameters"),
-        "expectation": gate.get("expectation"),
-        "owner": gate.get("owner"),
-        "risk_tier": gate.get("risk_tier"),
-        "approval_policy": gate.get("approval_policy"),
-        "integration": gate.get("integration"),
+/// The scheduling buckets the UI renders: ready, waiting, in flight and
+/// blocked, plus why each non-terminal task is or is not dispatchable.
+fn scheduling_view(body: &Value) -> Value {
+    let mut tasks = body
+        .get("tasks")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    tasks.sort_by(|left, right| {
+        let depth = |task: &Value| task.get("depth").and_then(Value::as_u64).unwrap_or(0);
+        depth(left)
+            .cmp(&depth(right))
+            .then_with(|| engine::task_id(left).cmp(&engine::task_id(right)))
     });
-    let canonical = serde_json::to_vec(&definition).unwrap_or_default();
-    hex::encode(sha2::Sha256::digest(canonical))
+    let mut ready = Vec::new();
+    let mut waiting = Vec::new();
+    let mut in_flight = Vec::new();
+    let mut blocked = Vec::new();
+    let mut verdicts = serde_json::Map::new();
+    for task in &tasks {
+        let Some(id) = engine::task_id(task) else {
+            continue;
+        };
+        let state = engine::task_state(task);
+        let (dispatchable, reason, blocking) = task_readiness(body, task);
+        verdicts.insert(
+            id.to_owned(),
+            json!({
+                "task_id": id,
+                "ready": dispatchable,
+                "reason": reason,
+                "blocking": blocking,
+            }),
+        );
+        match state.as_str() {
+            "in_flight" | "returned" | "verifying" | "submitted" => {
+                in_flight.push(json!(id));
+            }
+            "blocked" | "failed" | "abandoned" => {
+                blocked.push(json!({
+                    "task_id": id,
+                    "reason": task.get("blocked_reason").and_then(Value::as_str).unwrap_or(&reason),
+                }));
+            }
+            "verified" => {}
+            _ => {
+                if dispatchable {
+                    ready.push(json!(id));
+                } else {
+                    waiting.push(json!(id));
+                }
+            }
+        }
+    }
+    json!({
+        "ready": ready,
+        "waiting": waiting,
+        "in_flight": in_flight,
+        "blocked": blocked,
+        "dispatchable": ready.clone(),
+        "verdicts": verdicts,
+    })
+}
+
+fn promote_ready_tasks(body: &mut Value, now: &str) -> Vec<String> {
+    let tasks = body
+        .get("tasks")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut promote = Vec::new();
+    for task in &tasks {
+        if engine::task_state(task) != "waiting" {
+            continue;
+        }
+        if task_readiness(body, task).0 {
+            if let Some(id) = engine::task_id(task) {
+                promote.push(id.to_owned());
+            }
+        }
+    }
+    let mut promoted = Vec::new();
+    if let Some(tasks) = body.get_mut("tasks").and_then(Value::as_array_mut) {
+        for task in tasks.iter_mut() {
+            let Some(id) = engine::task_id(task).map(str::to_owned) else {
+                continue;
+            };
+            if promote.contains(&id) && engine::task_state(task) == "waiting" {
+                task["state"] = json!("ready");
+                task["blocked_reason"] = Value::Null;
+                task["updated_at"] = json!(now);
+                promoted.push(id);
+            }
+        }
+    }
+    promoted
+}
+
+/// Insert evidence exactly once. A retried optimistic mutation must not
+/// duplicate a row that is already present under the same id.
+fn insert_evidence_once(body: &mut Value, gate_id_value: &str, evidence: &Value) {
+    let id = evidence
+        .get("evidence_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !id.is_empty()
+        && body
+            .get("evidence")
+            .and_then(Value::as_object)
+            .map(|store| store.contains_key(id))
+            .unwrap_or(false)
+    {
+        return;
+    }
+    engine::insert_evidence(body, gate_id_value, evidence.clone());
+}
+
+/// Waves that still owe an answer, with honest per-state counts.
+fn unresolved_waves(body: &Value) -> Vec<Value> {
+    let mut waves: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for dispatch in body
+        .get("dispatches")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(wave_id) = dispatch.get("wave_id").and_then(Value::as_str) else {
+            continue;
+        };
+        waves
+            .entry(wave_id.to_owned())
+            .or_default()
+            .push(dispatch.clone());
+    }
+    waves
+        .into_iter()
+        .filter_map(|(wave_id, rows)| {
+            let count = |state: &str| {
+                rows.iter()
+                    .filter(|row| row.get("state").and_then(Value::as_str) == Some(state))
+                    .count()
+            };
+            let unknown = rows
+                .iter()
+                .filter(|row| {
+                    matches!(
+                        row.get("state").and_then(Value::as_str),
+                        Some("unknown" | "requested")
+                    )
+                })
+                .count();
+            let unresolved: Vec<Value> = rows
+                .iter()
+                .filter(|row| {
+                    matches!(
+                        row.get("state").and_then(Value::as_str),
+                        Some("requested" | "queued" | "started" | "confirmed" | "unknown")
+                    )
+                })
+                .filter_map(|row| {
+                    row.get("dispatch_id")
+                        .or_else(|| row.get("id"))
+                        .and_then(Value::as_str)
+                        .map(|id| json!(id))
+                })
+                .collect();
+            if unresolved.is_empty() {
+                return None;
+            }
+            Some(json!({
+                "wave_id": wave_id,
+                "requested": count("requested") + count("queued"),
+                "started": count("started") + count("confirmed"),
+                "returned": count("returned"),
+                "launch_failed": count("launch_failed"),
+                "cancelled": count("cancelled") + count("abandoned"),
+                "unknown": unknown,
+                "terminal": false,
+                "partial": count("started") + count("confirmed") > 0
+                    && count("launch_failed") > 0,
+                "unresolved": unresolved,
+            }))
+        })
+        .collect()
+}
+
+
+fn gate_definition_digest(gate: &Value, workspace: &FsPath) -> String {
+    engine::gate_definition_digest(gate, workspace, None)
 }
 
 fn tasks_verified(body: &Value) -> bool {
@@ -327,7 +635,7 @@ fn tasks_verified(body: &Value) -> bool {
             !tasks.is_empty()
                 && tasks
                     .iter()
-                    .all(|task| task.get("state").and_then(Value::as_str) == Some("verified"))
+                    .all(|task| engine::task_state(task) == "verified")
         })
         .unwrap_or(false)
 }
@@ -338,23 +646,10 @@ fn gates_approved(body: &Value) -> bool {
         .map(|gates| {
             gates.iter().all(|gate| {
                 gate.get("required").and_then(Value::as_bool) == Some(false)
-                    || gate.get("state").and_then(Value::as_str) == Some("approved")
+                    || engine::gate_status(gate) == "passed"
             })
         })
         .unwrap_or(false)
-}
-
-fn finalization_blockers(body: &Value) -> Vec<Value> {
-    block_reasons(body).into_iter().map(|message| {
-        let code = if message.contains("contract") {
-            "contract_missing"
-        } else if message.contains("task") {
-            "tasks_unverified"
-        } else {
-            "required_gates_unapproved"
-        };
-        json!({"code": code, "message": message, "subject_id": Value::Null, "kind": "phoenix_ledger"})
-    }).collect()
 }
 
 fn contract_present(body: &Value) -> bool {
@@ -377,7 +672,37 @@ fn block_reasons(body: &Value) -> Vec<String> {
     reasons
 }
 
-fn summary(record: &phoenix_storage::capability_ledger::LedgerRecord) -> Value {
+fn evidence_total(body: &Value) -> usize {
+    if let Some(store) = body.get("evidence").and_then(Value::as_object) {
+        if !store.is_empty() {
+            return store.len();
+        }
+    }
+    body.get("gates")
+        .and_then(Value::as_array)
+        .map(|gates| {
+            gates
+                .iter()
+                .map(|gate| {
+                    gate.get("evidence_ids")
+                        .and_then(Value::as_array)
+                        .map(Vec::len)
+                        .unwrap_or_else(|| {
+                            gate.get("evidence")
+                                .and_then(Value::as_array)
+                                .map(Vec::len)
+                                .unwrap_or(0)
+                        })
+                })
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+fn summary(
+    record: &phoenix_storage::capability_ledger::LedgerRecord,
+    workspace: &FsPath,
+) -> Value {
     let mut value = record_json(record);
     let tasks = record
         .body
@@ -398,6 +723,27 @@ fn summary(record: &phoenix_storage::capability_ledger::LedgerRecord) -> Value {
         .cloned()
         .unwrap_or_default();
     let contract = record.body.get("contract").filter(|value| !value.is_null());
+    let requirements: Vec<Value> = contract
+        .and_then(|contract| contract.get("requirements"))
+        .and_then(Value::as_array)
+        .cloned()
+        .or_else(|| {
+            contract
+                .and_then(|contract| contract.get("acceptance"))
+                .and_then(Value::as_array)
+                .cloned()
+        })
+        .unwrap_or_default();
+    let statuses = engine::requirement_statuses(&record.body, workspace);
+    let requirements_met = requirements
+        .iter()
+        .filter(|requirement| {
+            statuses
+                .get(requirement_id_string(requirement).as_str())
+                .map(String::as_str)
+                == Some("met")
+        })
+        .count();
 
     // Keep Phoenix's original record fields while publishing the stable
     // frontend summary contract alongside them.
@@ -407,39 +753,60 @@ fn summary(record: &phoenix_storage::capability_ledger::LedgerRecord) -> Value {
     value["mode"] = record.body.get("mode").cloned().unwrap_or(Value::Null);
     value["status"] = json!(frontend_scope_status(&record.state));
     value["status_reason"] = record.body.get("status_reason").cloned().unwrap_or(Value::Null);
-    value["request_snapshot"] = record.body.get("description").cloned().unwrap_or(Value::Null);
+    let snapshot = record
+        .body
+        .get("request_snapshot")
+        .and_then(Value::as_str)
+        .or_else(|| record.body.get("description").and_then(Value::as_str))
+        .or_else(|| record.body.get("title").and_then(Value::as_str))
+        .unwrap_or("");
+    value["request_snapshot"] = json!(snapshot.chars().take(400).collect::<String>());
     value["request_revision"] = contract
-        .and_then(|contract| contract.get("revision"))
+        .and_then(|contract| {
+            contract
+                .get("request_revision")
+                .or_else(|| contract.get("revision"))
+        })
         .cloned()
         .unwrap_or(Value::Null);
-    value["contract_valid"] = Value::Null;
-    value["contract_digest"] = Value::Null;
-    value["requirements_total"] = json!(contract
-        .and_then(|contract| contract.get("acceptance"))
-        .and_then(Value::as_array)
-        .map(Vec::len)
-        .unwrap_or(0));
-    value["requirements_met"] = Value::Null;
+    value["contract_valid"] = contract
+        .and_then(|contract| contract.get("valid"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    value["contract_digest"] = contract
+        .and_then(|contract| contract.get("digest"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    value["requirements_total"] = json!(requirements.len());
+    value["requirements_met"] = json!(requirements_met);
     value["tasks_total"] = json!(tasks.len());
-    value["tasks_verified"] = json!(tasks.iter().filter(|task| {
-        task.get("state").and_then(Value::as_str) == Some("verified")
-    }).count());
-    value["tasks_in_flight"] = json!(tasks.iter().filter(|task| {
-        task.get("state").and_then(Value::as_str) == Some("in_progress")
-    }).count());
+    value["tasks_verified"] = json!(tasks
+        .iter()
+        .filter(|task| engine::task_state(task) == "verified")
+        .count());
+    value["tasks_in_flight"] = json!(tasks
+        .iter()
+        .filter(|task| {
+            matches!(
+                engine::task_state(task).as_str(),
+                "in_flight" | "returned" | "verifying"
+            )
+        })
+        .count());
     value["gates_total"] = json!(gates.len());
-    value["gates_required"] = if gates.iter().all(|gate| gate.get("required").is_some()) {
-        json!(gates.iter().filter(|gate| gate["required"] == true).count())
-    } else {
-        Value::Null
-    };
-    value["gates_passed"] = json!(gates.iter().filter(|gate| {
-        gate.get("verdict").and_then(Value::as_str) == Some("pass")
-    }).count());
-    value["gates_stale"] = json!(gates.iter().filter(|gate| {
-        gate.get("state").and_then(Value::as_str) == Some("stale")
-    }).count());
-    value["evidence_total"] = Value::Null;
+    value["gates_required"] = json!(gates
+        .iter()
+        .filter(|gate| gate.get("required").and_then(Value::as_bool) != Some(false))
+        .count());
+    value["gates_passed"] = json!(gates
+        .iter()
+        .filter(|gate| engine::gate_status(gate) == "passed")
+        .count());
+    value["gates_stale"] = json!(gates
+        .iter()
+        .filter(|gate| engine::gate_status(gate) == "stale")
+        .count());
+    value["evidence_total"] = json!(evidence_total(&record.body));
     value["dispatches_total"] = json!(dispatches.len());
     value["finalize_attempts"] = record.body.get("finalize_attempts").cloned().unwrap_or(Value::Null);
     value["no_progress_count"] = record.body.get("no_progress_count").cloned().unwrap_or(Value::Null);
@@ -450,8 +817,10 @@ fn summary(record: &phoenix_storage::capability_ledger::LedgerRecord) -> Value {
         .and_then(|finalization| finalization.get("finalized_at"))
         .cloned()
         .unwrap_or(Value::Null);
-    value["final_status"] = record.body.get("finalization")
-        .and_then(|finalization| finalization.get("status"))
+    value["final_status"] = record.body.get("final_report")
+        .and_then(|report| report.get("status"))
+        .or_else(|| record.body.get("finalization")
+            .and_then(|finalization| finalization.get("status")))
         .cloned()
         .unwrap_or(Value::Null);
     value["task_count"] = json!(tasks.len());
@@ -461,10 +830,21 @@ fn summary(record: &phoenix_storage::capability_ledger::LedgerRecord) -> Value {
     value
 }
 
+fn requirement_id_string(requirement: &Value) -> String {
+    requirement
+        .get("requirement_id")
+        .or_else(|| requirement.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned()
+}
+
+
 fn project_children(body: &Value, collection: &str, id_field: &str, state_field: Option<&str>) -> Value {
     let Some(entries) = body.get(collection).and_then(Value::as_array) else {
         return json!([]);
     };
+    let all_tasks = body.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
     Value::Array(entries.iter().cloned().map(|mut entry| {
         if !entry.is_object() {
             return entry;
@@ -475,24 +855,50 @@ fn project_children(body: &Value, collection: &str, id_field: &str, state_field:
             }
         }
         if let Some(state_field) = state_field {
-            if entry.get(state_field).is_none() {
-                if let Some(state) = entry.get("state").cloned() {
-                    entry[state_field] = state;
-                }
-            }
             if id_field == "task_id" {
-                entry[state_field] = match entry.get(state_field).and_then(Value::as_str) {
-                    Some("pending") => json!("waiting"),
-                    Some("in_progress") => json!("in_flight"),
-                    _ => entry[state_field].clone(),
-                };
+                entry[state_field] = json!(engine::task_state(&entry));
+                let task_id = engine::task_id(&entry).unwrap_or("").to_owned();
+                entry["children"] = json!(all_tasks
+                    .iter()
+                    .filter(|candidate| {
+                        candidate.get("parent_id").and_then(Value::as_str) == Some(task_id.as_str())
+                    })
+                    .filter_map(engine::task_id)
+                    .collect::<Vec<_>>());
+                let gate_statuses = entry
+                    .get("gate_ids")
+                    .and_then(Value::as_array)
+                    .map(|ids| {
+                        let gates = body.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
+                        ids.iter()
+                            .filter_map(Value::as_str)
+                            .map(|id| {
+                                let status = gates
+                                    .iter()
+                                    .find(|gate| engine::gate_id(gate) == Some(id))
+                                    .map(engine::gate_status)
+                                    .unwrap_or_else(|| "pending".to_owned());
+                                (id.to_owned(), json!(status))
+                            })
+                            .collect::<serde_json::Map<String, Value>>()
+                    })
+                    .unwrap_or_default();
+                entry["gate_statuses"] = Value::Object(gate_statuses);
+                let state = engine::task_state(&entry);
+                entry["dispatchable"] = json!(state == "ready");
+                entry["readiness_reason"] = json!(match state.as_str() {
+                    "ready" => "dependencies verified and the task is dispatchable",
+                    "waiting" | "pending" => "waiting for dependencies to be verified",
+                    "in_flight" => "a dispatch is running",
+                    _ => "",
+                });
+                entry["blocking"] = json!(entry
+                    .get("depends_on")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default());
             } else if id_field == "gate_id" {
-                entry[state_field] = match entry.get(state_field).and_then(Value::as_str) {
-                    Some("approved") => json!("passed"),
-                    Some("reviewed") if entry.get("verdict").and_then(Value::as_str) == Some("pass") => json!("passed"),
-                    Some("revoked") => json!("pending"),
-                    _ => entry[state_field].clone(),
-                };
+                entry[state_field] = json!(engine::gate_status(&entry));
                 if entry.get("latest_evidence").is_none() {
                     let evidence = match entry.get("evidence") {
                         Some(Value::Array(rows)) => rows.last().cloned(),
@@ -501,6 +907,24 @@ fn project_children(body: &Value, collection: &str, id_field: &str, state_field:
                     };
                     if let Some(evidence) = evidence {
                         entry["latest_evidence"] = evidence;
+                    }
+                }
+                let digest = entry.get("definition_digest").and_then(Value::as_str).unwrap_or("");
+                let approved = entry
+                    .get("approval")
+                    .and_then(|approval| approval.get("definition_digest"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                entry["approval_live"] = json!(!digest.is_empty() && digest == approved);
+                if entry.get("last_failure").is_none() {
+                    entry["last_failure"] = json!(
+                        entry.get("note").and_then(Value::as_str).unwrap_or("")
+                    );
+                }
+            } else {
+                if entry.get(state_field).is_none() {
+                    if let Some(state) = entry.get("state").cloned() {
+                        entry[state_field] = state;
                     }
                 }
             }
@@ -517,16 +941,38 @@ fn project_contract(scope_id: &str, contract: Option<&Value>) -> Value {
     if projected.get("contract_id").is_none() {
         projected["contract_id"] = json!(scope_id);
     }
-    if projected.get("version").is_none() {
-        let version = projected.get("revision").cloned().unwrap_or(Value::Null);
-        projected["version"] = version;
-    }
     if projected.get("requirements").is_none() {
-        let requirements = projected.get("acceptance").cloned().unwrap_or(Value::Null);
-        projected["requirements"] = requirements;
+        projected["requirements"] = projected
+            .get("acceptance")
+            .cloned()
+            .unwrap_or_else(|| json!([]));
     }
-    // Phoenix stores the caller's acceptance contract but does not yet run the
-    // Alpha validator, so validity/findings/digest are intentionally unknown.
+    if projected.get("version").is_none() {
+        projected["version"] = projected
+            .get("revision")
+            .cloned()
+            .unwrap_or_else(|| json!(1));
+    }
+    if projected.get("request_revision").is_none() {
+        projected["request_revision"] = projected
+            .get("revision")
+            .cloned()
+            .unwrap_or_else(|| json!(1));
+    }
+    if projected.get("mode").is_none() {
+        projected["mode"] = json!("normal");
+    }
+    if projected.get("findings").is_none() {
+        projected["findings"] = json!([]);
+    }
+    if projected.get("valid").is_none() {
+        // Legacy Phoenix contracts predate deterministic validation; report the
+        // reading as unknown rather than silently claiming it was validated.
+        projected["valid"] = Value::Null;
+    }
+    if projected.get("digest").is_none() {
+        projected["digest"] = json!(engine::contract_digest(&projected));
+    }
     projected
 }
 
@@ -544,16 +990,50 @@ fn normalize_task_entry(input: &Value) -> Result<Value, String> {
         .map(str::to_owned).unwrap_or_else(|| new_id("task"));
     task["id"] = json!(id.clone());
     task["task_id"] = json!(id);
-    if task.get("state").is_none() {
-        task["state"] = json!("pending");
+    let state = task.get("state").and_then(Value::as_str).map(str::to_owned)
+        .unwrap_or_else(|| "waiting".to_owned());
+    task["state"] = json!(state);
+    for (field, default) in [
+        ("objective", json!("")),
+        ("parent_id", Value::Null),
+        ("owner", json!("")),
+        ("blocked_reason", Value::Null),
+    ] {
+        if task.get(field).is_none() {
+            task[field] = default;
+        }
+    }
+    for field in ["depends_on", "gate_ids", "owns", "expected_outputs", "dispatch_ids"] {
+        if !task.get(field).map(Value::is_array).unwrap_or(false) {
+            task[field] = json!([]);
+        }
+    }
+    for (field, default) in [
+        ("integration", json!(false)),
+        ("attempts", json!(0)),
+        ("max_attempts", json!(3)),
+        ("depth", json!(0)),
+    ] {
+        if task.get(field).is_none() {
+            task[field] = default;
+        }
     }
     if task.get("evidence").is_none() {
         task["evidence"] = Value::Null;
     }
-    if task.get("blocked_reason").is_none() {
-        task["blocked_reason"] = Value::Null;
-    }
     Ok(task)
+}
+
+fn gate_kind_for(check_ref: &str) -> &'static str {
+    match check_ref {
+        "command.run" => "command",
+        "pytest.run" => "pytest",
+        "file.exists" => "file",
+        "artifact.parse" => "artifact",
+        "api.request" => "api",
+        "manual.review" => "manual_review",
+        _ => "registered",
+    }
 }
 
 fn normalize_gate_entry(input: &Value) -> Result<Value, String> {
@@ -569,7 +1049,7 @@ fn normalize_gate_entry(input: &Value) -> Result<Value, String> {
     };
     let id = gate.get("gate_id").or_else(|| gate.get("id"))
         .and_then(Value::as_str).filter(|id| !id.trim().is_empty())
-        .map(str::to_owned).unwrap_or_else(|| name.clone());
+        .map(str::to_owned).unwrap_or_else(|| new_id("gate"));
     gate["id"] = json!(id.clone());
     gate["gate_id"] = json!(id);
     if gate.get("name").is_none() {
@@ -578,13 +1058,61 @@ fn normalize_gate_entry(input: &Value) -> Result<Value, String> {
     if gate.get("title").is_none() {
         gate["title"] = json!(name);
     }
+    let check_ref = gate.get("check_ref").and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty()).map(str::to_owned);
+    if let Some(check_ref) = &check_ref {
+        gate["check_ref"] = json!(check_ref);
+        if gate.get("kind").is_none() {
+            gate["kind"] = json!(gate_kind_for(check_ref));
+        }
+    } else if gate.get("kind").is_none() {
+        // Legacy Phoenix gates did not name a check implementation. They stay
+        // readable and reviewable but cannot be executed by a registered check.
+        gate["kind"] = json!("registered");
+    }
+    if gate.get("parameters").is_none() {
+        gate["parameters"] = json!({});
+    }
+    if gate.get("expectation").is_none() {
+        gate["expectation"] = json!({});
+    }
+    if gate.get("status").is_none() {
+        if let Some(state) = gate.get("state").and_then(Value::as_str) {
+            gate["status"] = json!(state);
+        } else {
+            gate["status"] = json!("pending");
+        }
+    }
     if gate.get("state").is_none() {
-        gate["state"] = json!("pending");
+        gate["state"] = gate.get("status").cloned().unwrap_or_else(|| json!("pending"));
     }
     if gate.get("required").is_none() {
         gate["required"] = json!(true);
     }
-    for field in ["reviewer", "verdict", "note", "approval"] {
+    for (field, default) in [
+        ("owner", json!("")),
+        ("risk_tier", json!("low")),
+        ("approval_policy", json!("automatic")),
+        ("integration", json!(false)),
+        ("created_from_request_revision", json!(1)),
+        ("attempts", json!(0)),
+        ("last_failure", json!("")),
+        ("waiver_reason", json!("")),
+        ("definition_digest", json!("")),
+    ] {
+        if gate.get(field).is_none() {
+            gate[field] = default;
+        }
+    }
+    for field in ["evidence_ids"] {
+        if !gate.get(field).map(Value::is_array).unwrap_or(false) {
+            gate[field] = json!([]);
+        }
+    }
+    if gate.get("evidence").is_none() {
+        gate["evidence"] = json!([]);
+    }
+    for field in ["reviewer", "verdict", "note", "approval", "latest_evidence"] {
         if gate.get(field).is_none() {
             gate[field] = Value::Null;
         }
@@ -731,14 +1259,20 @@ async fn health(State(state): State<AppState>, principal: Principal) -> Response
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    let settings = check_settings(&state);
     let scopes = match ledger.list(COLLECTION, None, 500).await {
         Ok(scopes) => scopes,
-        Err(error) => return super::map_error(error),
+        Err(error) => {
+            // An unreadable ledger must not read as "nothing recorded".
+            return super::map_error(error);
+        }
     };
     let mut by_state: BTreeMap<String, usize> = BTreeMap::new();
     let mut open_gates = 0usize;
+    let mut evidence = 0usize;
     for scope in &scopes {
         *by_state.entry(scope.state.clone()).or_default() += 1;
+        evidence += evidence_total(&scope.body);
         open_gates += scope
             .body
             .get("gates")
@@ -746,11 +1280,13 @@ async fn health(State(state): State<AppState>, principal: Principal) -> Response
             .map(|gates| {
                 gates
                     .iter()
-                    .filter(|gate| gate.get("state").and_then(Value::as_str) != Some("approved"))
+                    .filter(|gate| engine::gate_status(gate) != "passed")
                     .count()
             })
             .unwrap_or(0);
     }
+    let allow_shell = settings.allow_shell;
+    let allow_network = settings.allow_network;
     ok(json!({
         "backend": "surrealdb",
         "durable": true,
@@ -758,6 +1294,30 @@ async fn health(State(state): State<AppState>, principal: Principal) -> Response
         "scopes": scopes.len(),
         "by_state": by_state,
         "open_gates": open_gates,
+        "evidence_total": evidence,
+        // Alpha's completion-health contract.
+        "enabled": true,
+        "mode": "enforce",
+        "enforcing": true,
+        "policy_id": Value::Null,
+        "readable": true,
+        "count": scopes.len(),
+        "events": Value::Null,
+        "path": Value::Null,
+        "max_events": Value::Null,
+        "limits": {
+            "max_gate_runs": Value::Null,
+            "max_concurrency": Value::Null,
+            "max_depth": Value::Null,
+            "max_tasks": Value::Null,
+            "max_events": Value::Null,
+        },
+        "policy": {
+            "allow_shell": allow_shell,
+            "allow_network_checks": allow_network,
+            "workspace": workspace_of(&settings).display().to_string(),
+        },
+        "generated_at": crate::routes::iso_now(),
     }))
 }
 
@@ -765,27 +1325,30 @@ async fn checks(State(state): State<AppState>, principal: Principal) -> Response
     if let Err(response) = require_completion_read(&state, &principal) {
         return response;
     }
-    // Only manual.review has a real implementation in Phoenix today. Expose
-    // it as the sole registered check and list Alpha's other check references
-    // as unavailable so planning clients cannot mistake a known name for an
-    // executable capability.
-    let available = vec!["manual.review"];
-    let unavailable = vec![
-        "file.exists", "artifact.parse", "command.run", "pytest.run", "api.request",
-    ];
+    let settings = check_settings(&state);
+    let checks: Vec<&str> = engine::REGISTERED_CHECKS.to_vec();
     ok(json!({
-        "checks": available,
-        "unavailable_checks": unavailable,
-        "execution_enabled": false,
+        "checks": checks,
+        "unavailable_checks": [],
+        "execution_enabled": true,
         "reverify_modes": ["status", "verify", "reverify"],
         "scope_statuses": COMPLETION_SCOPE_STATUSES,
         "task_states": COMPLETION_TASK_STATES,
         "gate_statuses": COMPLETION_GATE_STATES,
         "event_kinds": COMPLETION_EVENT_KINDS,
-        "policy": {"enabled": false, "mode": "observe", "enforcing": false,
-                    "guarding": false, "policy_id": Value::Null,
-                    "allow_network_checks": false, "preapproved_commands": []},
-        "limits": {"max_gate_runs": 0},
+        "policy": {
+            "enabled": true,
+            "mode": "enforce",
+            "enforcing": true,
+            "guarding": true,
+            "policy_id": Value::Null,
+            "allow_shell": settings.allow_shell,
+            "allow_network_checks": settings.allow_network,
+            "workspace": workspace_of(&settings).display().to_string(),
+            "preapproved_commands": [],
+            "check_version": engine::CHECK_VERSION,
+        },
+        "limits": {"max_gate_runs": Value::Null},
     }))
 }
 
@@ -801,6 +1364,7 @@ async fn list_scopes(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    let settings = check_settings(&state);
     let limit = match params.get("limit") {
         Some(raw) => match raw.parse::<usize>() {
             Ok(limit) if (1..=500).contains(&limit) => limit,
@@ -844,7 +1408,7 @@ async fn list_scopes(
         Some("running") => Some(vec!["active".to_owned()]),
         Some("complete") => Some(vec!["completed".to_owned()]),
         Some("cancelled") => Some(vec!["cancelled".to_owned()]),
-        Some(_) => Some(Vec::new()),
+        Some(other) => Some(vec![other.to_owned()]),
         None if !include_terminal => Some(vec!["draft".to_owned(), "scheduled".to_owned(), "active".to_owned()]),
         None => None,
     };
@@ -880,7 +1444,10 @@ async fn list_scopes(
                     status.as_deref().is_none_or(|wanted| frontend_scope_status(&scope.state) == wanted)
                 })
                 .filter(|scope| {
-                    include_terminal || !matches!(frontend_scope_status(&scope.state), "complete" | "cancelled")
+                    include_terminal || !matches!(
+                        frontend_scope_status(&scope.state),
+                        "complete" | "cancelled" | "partial" | "blocked" | "failed" | "handoff_required"
+                    )
                 })
                 .filter(|scope| {
                     thread_id.is_none_or(|wanted| {
@@ -888,7 +1455,7 @@ async fn list_scopes(
                     })
                 })
                 .take(limit)
-                .map(summary)
+                .map(|scope| summary(scope, workspace_of(&settings)))
                 .collect();
             ok(json!({
                 "reported": true,
@@ -1012,6 +1579,7 @@ async fn create_scope(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    let settings = check_settings(&state);
     let title = body
         .get("title")
         .or_else(|| body.get("request"))
@@ -1038,7 +1606,7 @@ async fn create_scope(
         },
         None => Vec::new(),
     };
-    let gates: Vec<Value> = match body.get("gates").and_then(Value::as_array) {
+    let mut gates: Vec<Value> = match body.get("gates").and_then(Value::as_array) {
         Some(gates) => match gates.iter().map(normalize_gate_entry).collect() {
             Ok(gates) => gates,
             Err(error) => return bad(error),
@@ -1055,45 +1623,107 @@ async fn create_scope(
         return unprocessable(error);
     }
     link_gates_to_tasks(&mut tasks, &gates);
-    let acceptance = body
+    for gate in gates.iter_mut() {
+        gate["definition_digest"] = json!(engine::gate_definition_digest(
+            gate,
+            workspace_of(&settings),
+            None,
+        ));
+    }
+    let now = crate::routes::iso_now();
+    let mode = body
+        .get("mode")
+        .and_then(Value::as_str)
+        .filter(|mode| !mode.trim().is_empty())
+        .unwrap_or("normal");
+    let requirement_inputs = body
         .get("requirements")
         .or_else(|| body.get("acceptance"))
+        .or_else(|| body.get("contract").and_then(|contract| contract.get("requirements")))
         .and_then(Value::as_array)
-        .cloned();
-    let contract = acceptance.filter(|items| !items.is_empty()).map(|items| json!({
-        "scope": body.get("scope").cloned().unwrap_or(Value::Null),
-        "acceptance": items.clone(),
-        "requirements": items,
-        "revision": 1,
-        "set_at": crate::routes::iso_now(),
-    })).unwrap_or(Value::Null);
+        .cloned()
+        .unwrap_or_default();
+    let requirements = match engine::normalize_requirements(&requirement_inputs, 1) {
+        Ok(requirements) => requirements,
+        Err(error) => return unprocessable(error),
+    };
+    let mut contract = engine::build_contract(
+        &format!("ct-{id}"),
+        mode,
+        requirements,
+        1,
+        1,
+        &now,
+    );
+    let findings = engine::validate_contract(
+        &contract,
+        &tasks,
+        &gates,
+        engine::REGISTERED_CHECKS,
+        &now,
+    );
+    engine::apply_validation(&mut contract, findings, &now);
+    let blocking = engine::blocking_findings(&contract);
+    let request_snapshot = body
+        .get("request")
+        .or_else(|| body.get("description"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| title.clone());
     let scope = json!({
         "title": title,
-        "description": body.get("description").or_else(|| body.get("request")).cloned().unwrap_or(Value::Null),
+        "description": request_snapshot,
+        "request_snapshot": request_snapshot,
         "thread_id": body.get("thread_id").cloned().unwrap_or(Value::Null),
-        "mode": body.get("mode").cloned().unwrap_or(Value::Null),
+        "mode": mode,
         "contract": contract,
         "tasks": tasks,
         "gates": gates,
         "dispatches": [],
+        "ownership": [],
+        "budget": body.get("budget").cloned().unwrap_or(Value::Null),
         "schedule": Value::Null,
         "reconciliation": Value::Null,
         "finalization": Value::Null,
+        "final_report": Value::Null,
+        "enforcing": true,
+        "policy_id": Value::Null,
     });
-    match ledger.put(COLLECTION, &id, "draft", scope, Some(0)).await {
-        Ok(record) => {
-            let _ = journal(
-                &ledger,
-                COLLECTION,
-                &id,
-                "scope_created",
-                json!({"title": record.body["title"]}),
-            )
-            .await;
-            created(summary(&record))
-        }
-        Err(error) => super::map_error(error),
+    let record = match ledger.put(COLLECTION, &id, "draft", scope, Some(0)).await {
+        Ok(record) => record,
+        Err(error) => return super::map_error(error),
+    };
+    let _ = journal(
+        &ledger,
+        COLLECTION,
+        &id,
+        if blocking.is_empty() {
+            "scope_created"
+        } else {
+            "contract_validation_failed"
+        },
+        if blocking.is_empty() {
+            json!({
+                "title": record.body["title"],
+                "contract_digest": record.body.get("contract").and_then(|c| c.get("digest")),
+            })
+        } else {
+            json!({
+                "title": record.body["title"],
+                "findings": blocking,
+            })
+        },
+    )
+    .await;
+    if !blocking.is_empty() {
+        // The refused scope is persisted first so the caller can read and repair
+        // the exact plan that was considered.
+        return contract_invalid(&id, &blocking);
     }
+    created(json!({
+        "created": true,
+        "scope": summary(&record, workspace_of(&settings)),
+    }))
 }
 
 async fn get_scope(
@@ -1108,21 +1738,28 @@ async fn get_scope(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    let settings = check_settings(&state);
     match load(&ledger, COLLECTION, &scope_id).await {
-        Ok(record) => ok(json!({
-            "scope": summary(&record),
-            "contract": project_contract(&scope_id, record.body.get("contract")),
-            "tasks": project_children(&record.body, "tasks", "task_id", Some("state")),
-            "gates": project_children(&record.body, "gates", "gate_id", Some("status")),
-            "dispatches": project_children(&record.body, "dispatches", "dispatch_id", None),
-            "ownership": record.body.get("ownership").cloned().unwrap_or(Value::Null),
-            "budget": record.body.get("budget").cloned().unwrap_or(Value::Null),
-            "final_report": record.body.get("final_report").cloned().unwrap_or(Value::Null),
-            "scheduling": record.body.get("schedule").cloned().unwrap_or(Value::Null),
-            "mode": record.body.get("mode").cloned().unwrap_or(Value::Null),
-            "enforcing": record.body.get("enforcing").cloned().unwrap_or(Value::Null),
-            "policy_id": record.body.get("policy_id").cloned().unwrap_or(Value::Null),
-        })),
+        Ok(record) => {
+            // Freshness is recomputed on read, never trusted from storage: an
+            // edited input demotes a green gate in the projection immediately.
+            let mut body = record.body.clone();
+            engine::refresh_freshness(&mut body, workspace_of(&settings));
+            ok(json!({
+                "scope": summary(&record, workspace_of(&settings)),
+                "contract": project_contract(&scope_id, body.get("contract")),
+                "tasks": project_children(&body, "tasks", "task_id", Some("state")),
+                "gates": project_children(&body, "gates", "gate_id", Some("status")),
+                "dispatches": project_children(&body, "dispatches", "dispatch_id", None),
+                "ownership": body.get("ownership").cloned().unwrap_or_else(|| json!([])),
+                "budget": body.get("budget").cloned().unwrap_or(Value::Null),
+                "final_report": body.get("final_report").cloned().unwrap_or(Value::Null),
+                "scheduling": body.get("schedule").cloned().unwrap_or(Value::Null),
+                "mode": body.get("mode").cloned().unwrap_or(Value::Null),
+                "enforcing": body.get("enforcing").cloned().unwrap_or(Value::Null),
+                "policy_id": body.get("policy_id").cloned().unwrap_or(Value::Null),
+            }))
+        }
         Err(response) => response,
     }
 }
@@ -1143,21 +1780,49 @@ async fn start_scope(
         Ok(record) => record,
         Err(response) => return response,
     };
-    if !contract_present(&record.body) {
-        return unprocessable("set the acceptance contract before starting the scope");
+    let contract = match record.body.get("contract").filter(|value| !value.is_null()) {
+        Some(contract) => contract,
+        None => return unprocessable("set the acceptance contract before starting the scope"),
+    };
+    let blocking = engine::blocking_findings(contract);
+    if !blocking.is_empty() || contract.get("valid").and_then(Value::as_bool) == Some(false) {
+        return contract_invalid(&scope_id, &blocking);
     }
+    if record.state == "active" {
+        return ok(json!({
+            "started": true,
+            "status": "running",
+            "status_reason": record.body.get("status_reason").cloned().unwrap_or(Value::Null),
+        }));
+    }
+    if matches!(record.state.as_str(), "completed" | "cancelled") {
+        return conflict("a terminal scope cannot be started");
+    }
+    let now = crate::routes::iso_now();
     match transition(
         &ledger,
         COLLECTION,
         &scope_id,
-        &["draft", "scheduled"],
+        &["draft", "scheduled", "blocked", "partial", "failed", "handoff_required"],
         "active",
         "scope_started",
-        |_| Ok(()),
+        |body| {
+            body["status_reason"] = json!("work started");
+            body["started_at"] = body
+                .get("started_at")
+                .cloned()
+                .unwrap_or_else(|| json!(now));
+            promote_ready_tasks(body, &now);
+            Ok(())
+        },
     )
     .await
     {
-        Ok(result) => ok(super::record_with_events_json(&result)),
+        Ok(_) => ok(json!({
+            "started": true,
+            "status": "running",
+            "status_reason": "work started",
+        })),
         Err(response) => response,
     }
 }
@@ -1166,6 +1831,7 @@ async fn cancel_scope(
     State(state): State<AppState>,
     principal: Principal,
     Path(scope_id): Path<String>,
+    body: Option<Json<Value>>,
 ) -> Response {
     if let Err(response) = require_completion_admin(&state, &principal) {
         return response;
@@ -1174,21 +1840,69 @@ async fn cancel_scope(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    let reason = body
+        .as_ref()
+        .and_then(|Json(body)| body.get("reason"))
+        .and_then(Value::as_str)
+        .filter(|reason| !reason.trim().is_empty())
+        .unwrap_or("cancelled by request")
+        .to_owned();
+    let record = match load(&ledger, COLLECTION, &scope_id).await {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    if record.state == "cancelled" {
+        return ok(json!({
+            "cancelled": true,
+            "status": "cancelled",
+            "status_reason": record.body.get("status_reason").cloned().unwrap_or(Value::Null),
+        }));
+    }
+    if record.state == "completed" {
+        return conflict("a completed scope cannot be cancelled");
+    }
+    let now = crate::routes::iso_now();
     match transition(
         &ledger,
         COLLECTION,
         &scope_id,
-        &["draft", "scheduled", "active"],
+        &[
+            "draft",
+            "scheduled",
+            "active",
+            "blocked",
+            "partial",
+            "failed",
+            "handoff_required",
+        ],
         "cancelled",
         "scope_cancelled",
         |body| {
-            body["cancelled_at"] = json!(crate::routes::iso_now());
+            body["cancelled_at"] = json!(now);
+            body["status_reason"] = json!(reason);
+            if let Some(tasks) = body.get_mut("tasks").and_then(Value::as_array_mut) {
+                for task in tasks {
+                    if matches!(
+                        engine::task_state(task).as_str(),
+                        "in_flight" | "ready" | "waiting" | "returned" | "verifying"
+                    ) {
+                        task["state"] = json!("abandoned");
+                        task["blocked_reason"] = json!(reason);
+                        task["updated_at"] = json!(now);
+                    }
+                }
+            }
+            body["ownership"] = json!([]);
             Ok(())
         },
     )
     .await
     {
-        Ok(result) => ok(super::record_with_events_json(&result)),
+        Ok(_) => ok(json!({
+            "cancelled": true,
+            "status": "cancelled",
+            "status_reason": reason,
+        })),
         Err(response) => response,
     }
 }
@@ -1207,11 +1921,33 @@ async fn get_contract(
     };
     match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => {
-            let mut contract = project_contract(&scope_id, record.body.get("contract"));
-            if contract.is_object() {
-                contract["scope_id"] = json!(scope_id);
+            let contract = project_contract(&scope_id, record.body.get("contract"));
+            let request_revision = contract
+                .get("request_revision")
+                .or_else(|| contract.get("revision"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            let request_snapshot = record
+                .body
+                .get("request_snapshot")
+                .or_else(|| record.body.get("description"))
+                .or_else(|| record.body.get("title"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            let mut payload = json!({
+                "scope_id": scope_id,
+                "request_revision": request_revision,
+                "request_snapshot": request_snapshot,
+                "contract": contract,
+            });
+            // Alpha's envelope nests the contract; its list/detail mappers read
+            // the fields at the top level. Publish both so either reader works.
+            if let Some(fields) = contract.as_object() {
+                for (key, value) in fields {
+                    payload[key] = value.clone();
+                }
             }
-            ok(contract)
+            ok(payload)
         }
         Err(response) => response,
     }
@@ -1230,6 +1966,7 @@ async fn set_contract(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    let settings = check_settings(&state);
     let criteria = body
         .get("requirements")
         .or_else(|| body.get("acceptance"))
@@ -1239,13 +1976,6 @@ async fn set_contract(
     if criteria.is_empty() {
         return bad("`requirements` must list at least one acceptance criterion");
     }
-    let contract = json!({
-        "scope": body.get("scope").cloned().unwrap_or(Value::Null),
-        "acceptance": criteria.clone(),
-        "requirements": criteria,
-        "revision": 1,
-        "set_at": crate::routes::iso_now(),
-    });
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
         Err(response) => return response,
@@ -1253,25 +1983,67 @@ async fn set_contract(
     if !matches!(record.state.as_str(), "draft" | "scheduled") {
         return conflict("the contract can only be set before the scope starts");
     }
-    match mutate(&ledger, COLLECTION, &scope_id, |body| {
+    let now = crate::routes::iso_now();
+    let revision = record
+        .body
+        .get("contract")
+        .and_then(|contract| {
+            contract
+                .get("request_revision")
+                .or_else(|| contract.get("revision"))
+        })
+        .and_then(Value::as_i64)
+        .unwrap_or(1);
+    let mode = body
+        .get("mode")
+        .and_then(Value::as_str)
+        .or_else(|| record.body.get("mode").and_then(Value::as_str))
+        .unwrap_or("normal");
+    let requirements = match engine::normalize_requirements(&criteria, revision) {
+        Ok(requirements) => requirements,
+        Err(error) => return unprocessable(error),
+    };
+    let tasks = record.body.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
+    let gates = record.body.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut contract = engine::build_contract(&format!("ct-{scope_id}"), mode, requirements, revision, 1, &now);
+    let findings = engine::validate_contract(&contract, &tasks, &gates, engine::REGISTERED_CHECKS, &now);
+    engine::apply_validation(&mut contract, findings, &now);
+    let blocking = engine::blocking_findings(&contract);
+    let record = match mutate(&ledger, COLLECTION, &scope_id, |body| {
         body["contract"] = contract.clone();
         Ok(())
     })
     .await
     {
-        Ok(record) => {
-            let _ = journal(
-                &ledger,
-                COLLECTION,
-                &scope_id,
-                "contract_set",
-                json!({"revision": 1}),
-            )
-            .await;
-            ok(summary(&record))
-        }
-        Err(response) => response,
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    let _ = journal(
+        &ledger,
+        COLLECTION,
+        &scope_id,
+        if blocking.is_empty() {
+            "contract_set"
+        } else {
+            "contract_validation_failed"
+        },
+        json!({
+            "revision": revision,
+            "digest": contract.get("digest").cloned().unwrap_or(Value::Null),
+            "findings": blocking,
+        }),
+    )
+    .await;
+    if !blocking.is_empty() {
+        return contract_invalid(&scope_id, &blocking);
     }
+    let mut value = summary(&record, workspace_of(&settings));
+    value["scope_id"] = json!(scope_id);
+    value["request_revision"] = contract.get("request_revision").cloned().unwrap_or(Value::Null);
+    value["contract"] = contract.clone();
+    value["valid"] = contract.get("valid").cloned().unwrap_or(Value::Null);
+    value["digest"] = contract.get("digest").cloned().unwrap_or(Value::Null);
+    ok(value)
 }
 
 async fn revise_contract(
@@ -1287,52 +2059,117 @@ async fn revise_contract(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let note = match required_str(&body, "note") {
-        Ok(note) => note,
-        Err(response) => return response,
-    };
-    let requirements = body
+    let settings = check_settings(&state);
+    let note = body
+        .get("note")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let requirements_input = body
         .get("requirements")
         .or_else(|| body.get("acceptance"))
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    if requirements.is_empty() {
+    if requirements_input.is_empty() {
         return bad("`requirements` must list at least one acceptance criterion");
     }
-    let mut revision = 0i64;
-    let result = mutate(&ledger, COLLECTION, &scope_id, |current| {
-        let previous = current
-            .get("contract")
-            .and_then(|contract| contract.get("revision"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        revision = previous + 1;
-        current["contract"] = json!({
-            "scope": current.get("contract").and_then(|c| c.get("scope")).cloned().unwrap_or(Value::Null),
-            "acceptance": requirements.clone(),
-            "requirements": requirements.clone(),
-            "revision": revision,
-            "note": note.clone(),
-            "set_at": crate::routes::iso_now(),
-        });
+    let now = crate::routes::iso_now();
+    let record = match load(&ledger, COLLECTION, &scope_id).await {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    if matches!(record.state.as_str(), "completed" | "cancelled") {
+        return conflict("this scope is terminal; its contract is frozen");
+    }
+    let previous = record.body.get("contract").cloned().unwrap_or(Value::Null);
+    let previous_revision = previous
+        .get("request_revision")
+        .or_else(|| previous.get("revision"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let revision = previous_revision + 1;
+    let version = previous
+        .get("version")
+        .and_then(Value::as_i64)
+        .unwrap_or(1)
+        + 1;
+    let contract_id = previous
+        .get("contract_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("ct-{scope_id}"));
+    let mode = previous
+        .get("mode")
+        .and_then(Value::as_str)
+        .or_else(|| record.body.get("mode").and_then(Value::as_str))
+        .unwrap_or("normal")
+        .to_owned();
+    let created_at = previous
+        .get("created_at")
+        .and_then(Value::as_str)
+        .unwrap_or(&now)
+        .to_owned();
+    let requirements = match engine::normalize_requirements(&requirements_input, revision) {
+        Ok(requirements) => requirements,
+        Err(error) => return unprocessable(error),
+    };
+    let tasks = record.body.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut gates = record.body.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut contract = engine::build_contract(&contract_id, &mode, requirements, revision, version, &created_at);
+    contract["updated_at"] = json!(now);
+    // The obligations moved, so a prior pass no longer answers the question now
+    // being asked: demote every passed/stale gate and rebind its digest.
+    for gate in gates.iter_mut() {
+        gate["created_from_request_revision"] = json!(revision);
+        gate["definition_digest"] = json!(engine::gate_definition_digest(
+            gate,
+            workspace_of(&settings),
+            None,
+        ));
+        if matches!(engine::gate_status(gate).as_str(), "passed" | "stale") {
+            gate["status"] = json!("stale");
+            gate["state"] = json!("stale");
+        }
+    }
+    let findings = engine::validate_contract(&contract, &tasks, &gates, engine::REGISTERED_CHECKS, &now);
+    engine::apply_validation(&mut contract, findings, &now);
+    let blocking = engine::blocking_findings(&contract);
+    let record = match mutate(&ledger, COLLECTION, &scope_id, |current| {
+        current["contract"] = contract.clone();
+        current["gates"] = json!(gates.clone());
         Ok(())
     })
+    .await
+    {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    let _ = journal(
+        &ledger,
+        COLLECTION,
+        &scope_id,
+        "contract_revised",
+        json!({
+            "version": version,
+            "revision": revision,
+            "note": note,
+            "digest": contract.get("digest").cloned().unwrap_or(Value::Null),
+            "findings": blocking,
+        }),
+    )
     .await;
-    match result {
-        Ok(record) => {
-            let _ = journal(
-                &ledger,
-                COLLECTION,
-                &scope_id,
-                "contract_revised",
-                json!({"revision": revision, "note": note}),
-            )
-            .await;
-            ok(summary(&record))
-        }
-        Err(response) => response,
+    if !blocking.is_empty() {
+        return contract_invalid(&scope_id, &blocking);
     }
+    ok(json!({
+        "revised": true,
+        "version": version,
+        "request_revision": revision,
+        "valid": contract.get("valid").cloned().unwrap_or(Value::Null),
+        "digest": contract.get("digest").cloned().unwrap_or(Value::Null),
+        "scope": summary(&record, workspace_of(&settings)),
+    }))
 }
 async fn create_dispatch(
     State(state): State<AppState>,
@@ -1357,16 +2194,33 @@ async fn create_dispatch(
         return bad("`task_id` or a legacy `target` is required");
     }
     let dispatch_id = new_id("dispatch");
+    let wave_id = body
+        .get("wave_id")
+        .and_then(Value::as_str)
+        .filter(|wave| !wave.trim().is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| new_id("wave"));
+    let now = crate::routes::iso_now();
     let entry = json!({
         "id": dispatch_id.clone(),
         "dispatch_id": dispatch_id,
+        "wave_id": wave_id,
+        "scope_id": scope_id,
         "task_id": task_id.clone(),
         "agent": agent.clone(),
         "target": target.clone(),
-        "state": "queued",
+        "attempt": body.get("attempt").cloned().unwrap_or(json!(1)),
+        "state": "requested",
+        "handle": "",
+        "requested_at": now,
+        "started_at": Value::Null,
+        "finished_at": Value::Null,
+        "launch_error": "",
+        "terminal_reason": "",
+        "artifacts": [],
         "detail": body.get("detail").cloned().unwrap_or(Value::Null),
-        "requested_at": crate::routes::iso_now(),
-        "created_at": crate::routes::iso_now(),
+        "created_at": now,
+        "updated_at": now,
     });
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
@@ -1375,33 +2229,51 @@ async fn create_dispatch(
     if record.state != "active" {
         return conflict("a completion dispatch requires an active scope");
     }
+    if let Some(contract) = record.body.get("contract").filter(|value| !value.is_null()) {
+        let blocking = engine::blocking_findings(contract);
+        if !blocking.is_empty() {
+            return contract_invalid(&scope_id, &blocking);
+        }
+    } else {
+        return unprocessable("a completion dispatch requires an acceptance contract");
+    }
     if let Some(task_id) = task_id.as_deref() {
         let Some(task) = child(&record.body, "tasks", task_id) else {
             return not_found(format!("task `{task_id}`"));
         };
-        if !matches!(task.get("state").and_then(Value::as_str), Some("pending" | "ready")) {
+        if !matches!(
+            engine::task_state(task).as_str(),
+            "ready" | "waiting" | "pending"
+        ) {
             return conflict("the task is not ready to dispatch");
         }
     }
-    if !contract_present(&record.body) {
-        return unprocessable("a completion dispatch requires an acceptance contract");
-    }
     match mutate(&ledger, COLLECTION, &scope_id, |current| {
         array_mut(current, "dispatches").push(entry.clone());
+        if let Some(task_id) = task_id.as_deref() {
+            if let Some(task) = find_child_mut(current, "tasks", task_id).ok() {
+                if let Some(ids) = task.get_mut("dispatch_ids").and_then(Value::as_array_mut) {
+                    let dispatch_id = entry.get("dispatch_id").and_then(Value::as_str).unwrap_or("");
+                    if !ids.iter().any(|id| id.as_str() == Some(dispatch_id)) {
+                        ids.push(json!(dispatch_id));
+                    }
+                }
+            }
+        }
         Ok(())
     })
     .await
     {
-        Ok(record) => {
+        Ok(_) => {
             let _ = journal(
                 &ledger,
                 COLLECTION,
                 &scope_id,
                 "dispatch_queued",
-                json!({"dispatch_id": dispatch_id, "task_id": task_id, "target": target}),
+                json!({"dispatch_id": entry["dispatch_id"], "task_id": task_id, "target": target}),
             )
             .await;
-            created(record_json(&record))
+            created(entry)
         }
         Err(response) => response,
     }
@@ -1426,14 +2298,16 @@ async fn set_dispatch_state(
     if let Err(response) = load(&ledger, COLLECTION, &scope_id).await {
         return response;
     }
+    let now = crate::routes::iso_now();
     match mutate(&ledger, COLLECTION, &scope_id, |body| {
         let current_state = child(body, "dispatches", &dispatch_id)
             .and_then(|dispatch| dispatch.get("state"))
             .and_then(Value::as_str)
             .unwrap_or("unknown");
         let allowed = match next {
-            "confirmed" | "launch_failed" => current_state == "queued" || current_state == next,
-            "returned" => current_state == "confirmed" || current_state == next,
+            "started" => matches!(current_state, "requested" | "queued" | "started" | "confirmed"),
+            "returned" => matches!(current_state, "started" | "confirmed" | "returned"),
+            "launch_failed" => matches!(current_state, "requested" | "queued" | "launch_failed"),
             _ => false,
         };
         if !allowed {
@@ -1447,12 +2321,12 @@ async fn set_dispatch_state(
             .map(str::to_owned);
         let dispatch = find_child_mut(body, "dispatches", &dispatch_id)?;
         dispatch["state"] = json!(next);
-        dispatch["updated_at"] = json!(crate::routes::iso_now());
-        if next == "confirmed" {
-            dispatch["started_at"] = json!(crate::routes::iso_now());
+        dispatch["updated_at"] = json!(now);
+        if next == "started" {
+            dispatch["started_at"] = json!(now);
         }
         if next == "returned" || next == "launch_failed" {
-            dispatch["finished_at"] = json!(crate::routes::iso_now());
+            dispatch["finished_at"] = json!(now);
         }
         if let Some(detail) = &detail {
             dispatch["detail"] = json!(detail);
@@ -1464,11 +2338,11 @@ async fn set_dispatch_state(
         }
         if let Some(task_id) = task_id {
             let task = find_child_mut(body, "tasks", &task_id)?;
-            if next == "confirmed" {
-                task["state"] = json!("in_progress");
+            if next == "started" {
+                task["state"] = json!("in_flight");
             } else if next == "returned" {
                 task["state"] = json!("returned");
-                task["returned_at"] = json!(crate::routes::iso_now());
+                task["returned_at"] = json!(now);
             }
         }
         Ok(())
@@ -1484,7 +2358,10 @@ async fn set_dispatch_state(
                 json!({"dispatch_id": dispatch_id, "state": next, "detail": detail, "payload": payload}),
             )
             .await;
-            ok(record_json(&record))
+            match child(&record.body, "dispatches", &dispatch_id) {
+                Some(entry) => ok(entry.clone()),
+                None => not_found(format!("dispatch `{dispatch_id}`")),
+            }
         }
         Err(response) => response,
     }
@@ -1501,7 +2378,7 @@ async fn confirm_dispatch(
         Err(response) => return response,
     };
     set_dispatch_state(
-        state, principal, scope_id, dispatch_id, "confirmed", None, json!({"handle": handle}),
+        state, principal, scope_id, dispatch_id, "started", None, json!({"handle": handle}),
     ).await
 }
 
@@ -1519,7 +2396,7 @@ async fn return_dispatch(
     let artifacts = body.get("artifacts").cloned().unwrap_or_else(|| json!([]));
     set_dispatch_state(
         state, principal, scope_id, dispatch_id, "returned", reason.clone(),
-        json!({"reason": reason, "artifacts": artifacts}),
+        json!({"terminal_reason": reason, "reason": reason, "artifacts": artifacts}),
     ).await
 }
 
@@ -1544,7 +2421,7 @@ async fn failed_dispatch(
         dispatch_id,
         "launch_failed",
         error.clone(),
-        json!({"error": error}),
+        json!({"launch_error": error, "error": error}),
     )
     .await
 }
@@ -1583,6 +2460,7 @@ async fn add_task(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    let settings = check_settings(&state);
     let task_inputs: Vec<Value> = match body.get("tasks").and_then(Value::as_array) {
         Some(tasks) => tasks.clone(),
         None => match body.get("title").and_then(Value::as_str) {
@@ -1615,6 +2493,9 @@ async fn add_task(
         Ok(record) => record,
         Err(response) => return response,
     };
+    if matches!(existing.state.as_str(), "completed" | "cancelled") {
+        return conflict("this scope is terminal; its plan is frozen");
+    }
     let mut combined_tasks = existing.body.get("tasks").and_then(Value::as_array)
         .cloned().unwrap_or_default();
     combined_tasks.extend(tasks.clone());
@@ -1624,7 +2505,24 @@ async fn add_task(
     if let Err(error) = validate_scope_graph(&combined_tasks, &combined_gates) {
         return unprocessable(error);
     }
-    match mutate(&ledger, COLLECTION, &scope_id, |current| {
+    let now = crate::routes::iso_now();
+    let mut new_gates = gates;
+    for gate in new_gates.iter_mut() {
+        gate["created_from_request_revision"] = existing
+            .body
+            .get("contract")
+            .and_then(|contract| {
+                contract.get("request_revision").or_else(|| contract.get("revision"))
+            })
+            .cloned()
+            .unwrap_or(json!(1));
+        gate["definition_digest"] = json!(engine::gate_definition_digest(
+            gate,
+            workspace_of(&settings),
+            None,
+        ));
+    }
+    let record = match mutate(&ledger, COLLECTION, &scope_id, |current| {
         for task in &tasks {
             if task.get("id").and_then(Value::as_str)
                 .is_some_and(|id| child(current, "tasks", id).is_some())
@@ -1632,7 +2530,7 @@ async fn add_task(
                 return Err(conflict("task ids must be unique within a scope"));
             }
         }
-        for gate in &gates {
+        for gate in &new_gates {
             if gate.get("id").and_then(Value::as_str)
                 .is_some_and(|id| child(current, "gates", id).is_some())
             {
@@ -1640,43 +2538,82 @@ async fn add_task(
             }
         }
         array_mut(current, "tasks").extend(tasks.clone());
-        array_mut(current, "gates").extend(gates.clone());
+        array_mut(current, "gates").extend(new_gates.clone());
         let all_gates = current.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
         if let Some(all_tasks) = current.get_mut("tasks").and_then(Value::as_array_mut) {
             link_gates_to_tasks(all_tasks, &all_gates);
+        }
+        // A plan that just grew is re-validated against its obligations; the
+        // findings land on the contract the caller reads back.
+        if let Some(contract) = current.get("contract").filter(|value| !value.is_null()).cloned() {
+            let all_tasks = current.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
+            let all_gates = current.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
+            let findings = engine::validate_contract(
+                &contract,
+                &all_tasks,
+                &all_gates,
+                engine::REGISTERED_CHECKS,
+                &now,
+            );
+            let mut updated = contract;
+            engine::apply_validation(&mut updated, findings, &now);
+            current["contract"] = updated;
         }
         Ok(())
     })
     .await
     {
-        Ok(record) => {
-            for task in &tasks {
-                let _ = journal(
-                    &ledger,
-                    COLLECTION,
-                    &scope_id,
-                    "task_added",
-                    json!({
-                        "task_id": task.get("task_id").cloned().unwrap_or(Value::Null),
-                        "title": task.get("title").cloned().unwrap_or(Value::Null),
-                    }),
-                )
-                .await;
-            }
-            if !gates.is_empty() {
-                let _ = journal(
-                    &ledger,
-                    COLLECTION,
-                    &scope_id,
-                    "gates_added",
-                    json!({"gate_count": gates.len(), "task_ids": task_ids}),
-                )
-                .await;
-            }
-            created(summary(&record))
-        }
-        Err(response) => response,
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    for task in &tasks {
+        let _ = journal(
+            &ledger,
+            COLLECTION,
+            &scope_id,
+            "task_added",
+            json!({
+                "task_id": task.get("task_id").cloned().unwrap_or(Value::Null),
+                "title": task.get("title").cloned().unwrap_or(Value::Null),
+            }),
+        )
+        .await;
     }
+    if !new_gates.is_empty() {
+        let _ = journal(
+            &ledger,
+            COLLECTION,
+            &scope_id,
+            "gates_added",
+            json!({"gate_count": new_gates.len(), "task_ids": task_ids}),
+        )
+        .await;
+    }
+    let _ = journal(
+        &ledger,
+        COLLECTION,
+        &scope_id,
+        "contract_revised",
+        json!({"tasks": tasks.len(), "gates": new_gates.len()}),
+    )
+    .await;
+    let all_tasks = record.body.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
+    let all_gates = record.body.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
+    let contract_valid = record
+        .body
+        .get("contract")
+        .and_then(|contract| contract.get("valid"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    created(json!({
+        "added": tasks.len(),
+        "tasks": all_tasks.len(),
+        "gates": all_gates.len(),
+        "added_tasks": tasks,
+        "added_gates": new_gates,
+        "contract_valid": contract_valid,
+        "scope": summary(&record, workspace_of(&settings)),
+    }))
 }
 
 async fn block_task(
@@ -1699,10 +2636,15 @@ async fn block_task(
     if let Err(response) = load(&ledger, COLLECTION, &scope_id).await {
         return response;
     }
+    let now = crate::routes::iso_now();
     match mutate(&ledger, COLLECTION, &scope_id, |current| {
         let task = find_child_mut(current, "tasks", &task_id)?;
+        if engine::task_state(task) == "verified" {
+            return Err(conflict("a verified task must be re-opened for verification, not blocked"));
+        }
         task["state"] = json!("blocked");
         task["blocked_reason"] = json!(reason);
+        task["updated_at"] = json!(now);
         Ok(())
     })
     .await
@@ -1716,10 +2658,96 @@ async fn block_task(
                 json!({"task_id": task_id, "reason": reason}),
             )
             .await;
-            ok(record_json(&record))
+            match child(&record.body, "tasks", &task_id) {
+                Some(task) => {
+                    let mut projected = task.clone();
+                    projected["state"] = json!(engine::task_state(task));
+                    if projected.get("task_id").is_none() {
+                        projected["task_id"] = json!(task_id);
+                    }
+                    ok(json!({
+                        "task_id": task_id,
+                        "state": projected["state"].clone(),
+                        "blocked_reason": projected["blocked_reason"].clone(),
+                        "task": projected,
+                    }))
+                }
+                None => not_found(format!("task `{task_id}`")),
+            }
         }
         Err(response) => response,
     }
+}
+
+struct ExecutedGate {
+    gate_id: String,
+    evidence: Value,
+    outcome: String,
+    reason: String,
+}
+
+/// Execute registered checks outside the ledger mutation. Execution is the
+/// slow, side-effecting part; the mutation that records it stays a pure
+/// transformation so an optimistic retry cannot run a check twice.
+async fn execute_gates(
+    scope_id: &str,
+    gates: &[Value],
+    settings: &engine::CheckSettings,
+    worker: &str,
+) -> Vec<ExecutedGate> {
+    let mut executed = Vec::new();
+    for gate in gates {
+        let Some(gate_id) = engine::gate_id(gate) else {
+            continue;
+        };
+        let result = engine::execute_check(gate, settings).await;
+        let now = crate::routes::iso_now();
+        let evidence = engine::build_evidence(
+            &new_id("evidence"),
+            scope_id,
+            gate,
+            &result,
+            workspace_of(settings),
+            worker,
+            &now,
+        );
+        executed.push(ExecutedGate {
+            gate_id: gate_id.to_owned(),
+            evidence,
+            outcome: result.outcome.to_owned(),
+            reason: result.reason,
+        });
+    }
+    executed
+}
+
+fn gate_event_kind(outcome: &str) -> &'static str {
+    match outcome {
+        "passed" => "gate_passed",
+        "failed" | "timed_out" => "gate_failed",
+        "blocked" => "gate_blocked",
+        _ => "gate_blocked",
+    }
+}
+
+fn outcomes_map(executed: &[ExecutedGate]) -> (serde_json::Map<String, Value>, serde_json::Map<String, Value>, usize) {
+    let mut outcomes = serde_json::Map::new();
+    let mut blocked = serde_json::Map::new();
+    let mut charged = 0usize;
+    for gate in executed {
+        if matches!(
+            gate.outcome.as_str(),
+            "blocked" | "not_run" | "invalid_configuration"
+        ) {
+            blocked.insert(gate.gate_id.clone(), json!(gate.reason));
+        } else {
+            outcomes.insert(gate.gate_id.clone(), json!(gate.outcome));
+            if matches!(gate.outcome.as_str(), "passed" | "failed") {
+                charged += 1;
+            }
+        }
+    }
+    (outcomes, blocked, charged)
 }
 
 async fn verify_task(
@@ -1735,11 +2763,12 @@ async fn verify_task(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let mode = body.get("mode").and_then(Value::as_str).unwrap_or("verify");
-    if !matches!(mode, "status" | "verify" | "reverify") {
+    let settings = check_settings(&state);
+    let mode = body.get("mode").and_then(Value::as_str).unwrap_or("verify").to_owned();
+    if !matches!(mode.as_str(), "status" | "verify" | "reverify") {
         return unprocessable("`mode` must be `status`, `verify`, or `reverify`");
     }
-    let worker = body.get("worker").and_then(Value::as_str).unwrap_or("");
+    let worker = body.get("worker").and_then(Value::as_str).unwrap_or("").to_owned();
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
         Err(response) => return response,
@@ -1747,125 +2776,225 @@ async fn verify_task(
     let Some(task) = child(&record.body, "tasks", &task_id) else {
         return not_found(format!("task `{task_id}`"));
     };
-    let task_state = task.get("state").and_then(Value::as_str).unwrap_or("unknown");
-    if mode == "status" {
-        return ok(json!({
-            "task_id": task_id,
-            "state": task_state,
-            "passed": task_state == "verified",
-            "ran": 0,
-            "worker": worker,
-            "mode": mode,
-        }));
-    }
+    let task_gate_ids: Vec<String> = task
+        .get("gate_ids")
+        .and_then(Value::as_array)
+        .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default();
+    let all_gates = record.body.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
+    let task_gates: Vec<Value> = task_gate_ids
+        .iter()
+        .filter_map(|id| {
+            all_gates
+                .iter()
+                .find(|gate| engine::gate_id(gate) == Some(id.as_str()))
+                .cloned()
+        })
+        .collect();
+    let workspace = workspace_of(&settings);
+    let selected: Vec<Value> = match mode.as_str() {
+        "status" => Vec::new(),
+        "verify" => task_gates
+            .iter()
+            .filter(|gate| engine::current_passing(&record.body, gate, workspace).is_none())
+            .cloned()
+            .collect(),
+        _ => task_gates
+            .iter()
+            .filter(|gate| {
+                gate.get("required").and_then(Value::as_bool) != Some(false)
+                    || engine::gate_status(gate) != "passed"
+            })
+            .cloned()
+            .collect(),
+    };
 
-    let gate_ids = task.get("gate_ids").and_then(Value::as_array).cloned().unwrap_or_default();
-    let gates = record.body.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
-    let mut required_manual = Vec::new();
-    let mut unsupported = Vec::new();
-    for gate_id in gate_ids.iter().filter_map(Value::as_str) {
-        let Some(gate) = gates.iter().find(|gate| {
-            gate.get("gate_id").or_else(|| gate.get("id")).and_then(Value::as_str) == Some(gate_id)
-        }) else {
-            return unprocessable(format!("task `{task_id}` references missing gate `{gate_id}`"));
+    let mut skipped = serde_json::Map::new();
+    for gate in &task_gates {
+        let Some(id) = engine::gate_id(gate) else {
+            continue;
         };
-        if gate.get("required").and_then(Value::as_bool) == Some(false) {
+        if selected.iter().any(|selected_gate| engine::gate_id(selected_gate) == Some(id)) {
             continue;
         }
-        if gate.get("check_ref").and_then(Value::as_str) == Some("manual.review") {
-            required_manual.push(gate.clone());
-        } else {
-            unsupported.push(gate.get("check_ref").and_then(Value::as_str).unwrap_or("unregistered").to_owned());
+        let reason = match engine::latest_evidence(&record.body, gate) {
+            None => "no evidence recorded for this gate".to_owned(),
+            Some(evidence) => {
+                let (freshness, why) = engine::evaluate_freshness(evidence, gate, workspace);
+                if why.is_empty() {
+                    format!("already {} and {freshness}", engine::gate_status(gate))
+                } else {
+                    why
+                }
+            }
+        };
+        skipped.insert(id.to_owned(), json!(reason));
+    }
+
+    let executed = if mode == "status" {
+        Vec::new()
+    } else {
+        execute_gates(&scope_id, &selected, &settings, &worker).await
+    };
+    let (outcomes, blocked, charged) = outcomes_map(&executed);
+    let ran = outcomes.len() + blocked.len();
+    let passed_count = outcomes
+        .values()
+        .filter(|outcome| outcome.as_str() == Some("passed"))
+        .count();
+    let gate_ids: Vec<String> = executed.iter().map(|gate| gate.gate_id.clone()).collect();
+    let evidence_ids: Vec<String> = executed
+        .iter()
+        .filter_map(|gate| gate.evidence.get("evidence_id").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect();
+
+    if mode == "status" {
+        let proven = task_gates.iter().all(|gate| {
+            gate.get("required").and_then(Value::as_bool) == Some(false)
+                || engine::current_passing(&record.body, gate, workspace).is_some()
+        });
+        return ok(json!({
+            "task_id": task_id,
+            "state": engine::task_state(task),
+            "passed": proven,
+            "ran": 0,
+            "passed_count": 0,
+            "worker": worker,
+            "mode": mode,
+            "gate_ids": Vec::<String>::new(),
+            "evidence_ids": Vec::<String>::new(),
+            "outcomes": serde_json::Map::<String, Value>::new(),
+            "blocked": serde_json::Map::<String, Value>::new(),
+            "skipped": skipped,
+            "charged": 0,
+        }));
+    }
+
+    let now = crate::routes::iso_now();
+    let result = mutate(&ledger, COLLECTION, &scope_id, |current| {
+        for gate in &executed {
+            engine::insert_evidence(current, &gate.gate_id, gate.evidence.clone());
+            if let Some(entry) = current
+                .get_mut("gates")
+                .and_then(Value::as_array_mut)
+                .and_then(|gates| {
+                    gates
+                        .iter_mut()
+                        .find(|entry| engine::gate_id(entry) == Some(gate.gate_id.as_str()))
+                })
+            {
+                engine::apply_gate_outcome(entry, &gate.outcome, &gate.reason);
+                entry["updated_at"] = json!(now);
+            }
         }
-    }
-    if !unsupported.is_empty() {
-        return crate::api_error(
-            StatusCode::NOT_IMPLEMENTED,
-            format!("no Phoenix completion check runner is registered for required check(s): {unsupported:?}"),
-        );
-    }
-
-    let failed_review = required_manual.iter().find(|gate| {
-        gate.get("verdict").and_then(Value::as_str) == Some("fail")
-    });
-    let missing_reviews: Vec<String> = required_manual.iter().filter_map(|gate| {
-        let passed = gate.get("verdict").and_then(Value::as_str) == Some("pass")
-            && matches!(gate.get("state").and_then(Value::as_str), Some("reviewed" | "approved"));
-        (!passed).then(|| gate.get("gate_id").or_else(|| gate.get("id"))
-            .and_then(Value::as_str).unwrap_or("unknown").to_owned())
-    }).collect();
-
-    if mode == "reverify" && !required_manual.is_empty() {
-        return ok(json!({
-            "task_id": task_id,
-            "state": task_state,
-            "passed": false,
-            "ran": 0,
-            "worker": worker,
-            "mode": mode,
-            "not_rerun": required_manual.iter().filter_map(|gate| {
-                gate.get("gate_id").or_else(|| gate.get("id")).and_then(Value::as_str)
-            }).collect::<Vec<_>>(),
-            "reason": "manual reviews require a new human review; prior reviews were not silently reused",
-        }));
-    }
-    if !missing_reviews.is_empty() && failed_review.is_none() {
-        return ok(json!({
-            "task_id": task_id,
-            "state": task_state,
-            "passed": false,
-            "ran": 0,
-            "worker": worker,
-            "mode": mode,
-            "blocked": missing_reviews,
-            "reason": "required manual review evidence is missing",
-        }));
-    }
-
-    let verified = failed_review.is_none();
-    match mutate(&ledger, COLLECTION, &scope_id, |current| {
+        engine::refresh_freshness(current, workspace);
+        let gates = current.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
+        let required: Vec<Value> = task_gate_ids
+            .iter()
+            .filter_map(|id| {
+                gates
+                    .iter()
+                    .find(|gate| engine::gate_id(gate) == Some(id.as_str()))
+                    .filter(|gate| gate.get("required").and_then(Value::as_bool) != Some(false))
+                    .cloned()
+            })
+            .collect();
+        let all_proven = required
+            .iter()
+            .all(|gate| engine::current_passing(current, gate, workspace).is_some());
         let task = find_child_mut(current, "tasks", &task_id)?;
-        if verified {
+        let attempts = task.get("attempts").and_then(Value::as_u64).unwrap_or(0);
+        let max_attempts = task.get("max_attempts").and_then(Value::as_u64).unwrap_or(3);
+        if all_proven {
             task["state"] = json!("verified");
             task["blocked_reason"] = Value::Null;
-            task["verified_at"] = json!(crate::routes::iso_now());
-            task["verification"] = json!({
-                "mode": mode,
-                "worker": worker,
-                "gate_ids": required_manual.iter().filter_map(|gate| {
-                    gate.get("gate_id").or_else(|| gate.get("id")).and_then(Value::as_str)
-                }).collect::<Vec<_>>(),
-                "verified_at": crate::routes::iso_now(),
-            });
+            task["verified_at"] = json!(now);
         } else {
             task["state"] = json!("returned");
-            task["blocked_reason"] = json!("a required manual review failed");
+            task["blocked_reason"] = json!("required gates did not pass against current evidence");
+        }
+        task["attempts"] = json!(attempts + 1);
+        if !all_proven && attempts + 1 >= max_attempts {
+            task["state"] = json!("failed");
+            task["blocked_reason"] = json!(format!(
+                "retry budget exhausted after {} attempts",
+                attempts + 1
+            ));
+        }
+        task["verification"] = json!({
+            "mode": mode,
+            "worker": worker,
+            "gate_ids": gate_ids,
+            "evidence_ids": evidence_ids,
+            "verified_at": if all_proven { json!(now) } else { Value::Null },
+        });
+        task["updated_at"] = json!(now);
+        if all_proven {
+            promote_ready_tasks(current, &now);
         }
         Ok(())
-    }).await {
-        Ok(record) => {
-            if verified {
-                let _ = journal(
-                    &ledger,
-                    COLLECTION,
-                    &scope_id,
-                    "task_verified",
-                    json!({"task_id": task_id, "manual_gate_count": required_manual.len(), "worker": worker}),
-                ).await;
-            }
-            ok(json!({
-                "task_id": task_id,
-                "state": child(&record.body, "tasks", &task_id)
-                    .and_then(|task| task.get("state")).cloned().unwrap_or(Value::Null),
-                "passed": verified,
-                "ran": 0,
+    })
+    .await;
+    let record = match result {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    for gate in &executed {
+        let _ = journal(
+            &ledger,
+            COLLECTION,
+            &scope_id,
+            "evidence.created",
+            json!({
+                "evidence_id": gate.evidence.get("evidence_id"),
+                "gate_id": gate.gate_id,
+                "outcome": gate.outcome,
+                "reason": gate.reason,
                 "worker": worker,
-                "mode": mode,
-                "reason": if verified { Value::Null } else { json!("a required manual review failed") },
-            }))
-        }
-        Err(response) => response,
+            }),
+        )
+        .await;
+        let _ = journal(
+            &ledger,
+            COLLECTION,
+            &scope_id,
+            gate_event_kind(&gate.outcome),
+            json!({
+                "gate_id": gate.gate_id,
+                "outcome": gate.outcome,
+                "reason": gate.reason,
+            }),
+        )
+        .await;
     }
+    let final_state = child(&record.body, "tasks", &task_id)
+        .map(engine::task_state)
+        .unwrap_or_else(|| "unknown".to_owned());
+    let verified = final_state == "verified";
+    let _ = journal(
+        &ledger,
+        COLLECTION,
+        &scope_id,
+        if verified { "task_verified" } else { "task_returned" },
+        json!({"task_id": task_id, "mode": mode, "worker": worker, "ran": ran}),
+    )
+    .await;
+    ok(json!({
+        "task_id": task_id,
+        "state": final_state,
+        "passed": verified,
+        "ran": ran,
+        "passed_count": passed_count,
+        "worker": worker,
+        "mode": mode,
+        "gate_ids": gate_ids,
+        "evidence_ids": evidence_ids,
+        "outcomes": outcomes,
+        "blocked": blocked,
+        "skipped": skipped,
+        "charged": charged,
+    }))
 }
 
 async fn list_gates(
@@ -1902,6 +3031,7 @@ async fn run_gate(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    let settings = check_settings(&state);
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
         Err(response) => return response,
@@ -1909,54 +3039,63 @@ async fn run_gate(
     let Some(gate_record) = child(&record.body, "gates", &gate) else {
         return not_found(format!("gate `{gate}`"));
     };
-    if gate_record.get("check_ref").and_then(Value::as_str) != Some("manual.review") {
-        let check_ref = gate_record.get("check_ref").and_then(Value::as_str).unwrap_or("unknown");
-        return crate::api_error(
-            StatusCode::NOT_IMPLEMENTED,
-            format!("Phoenix has no registered check executor for `{check_ref}`; the gate was not run"),
-        );
-    }
     let worker = body.as_ref().and_then(|Json(body)| body.get("worker"))
         .and_then(Value::as_str).unwrap_or("");
-    let evidence_id = new_id("evidence");
-    let reason = "manual review does not execute; submit a named human verdict through the review endpoint";
-    let evidence = json!({
-        "evidence_id": evidence_id,
-        "gate_id": gate,
-        "task_id": gate_record.get("task_id").cloned().unwrap_or(Value::Null),
-        "outcome": "not_run",
-        "reason": reason,
-        "summary": reason,
-        "worker": worker,
-        "ended_at": crate::routes::iso_now(),
-    });
+    let result = engine::execute_check(gate_record, &settings).await;
+    let now = crate::routes::iso_now();
+    let evidence = engine::build_evidence(
+        &new_id("evidence"),
+        &scope_id,
+        gate_record,
+        &result,
+        workspace_of(&settings),
+        worker,
+        &now,
+    );
+    let outcome = result.outcome.to_owned();
+    let reason = result.reason.clone();
     match mutate(&ledger, COLLECTION, &scope_id, |current| {
-        let entry = find_child_mut(current, "gates", &gate)?;
-        array_mut(entry, "evidence").push(evidence.clone());
-        if !entry.get("evidence_ids").and_then(Value::as_array)
-            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(evidence_id.as_str())))
+        engine::insert_evidence(current, &gate, evidence.clone());
+        if let Some(entry) = current
+            .get_mut("gates")
+            .and_then(Value::as_array_mut)
+            .and_then(|gates| {
+                gates
+                    .iter_mut()
+                    .find(|entry| engine::gate_id(entry) == Some(gate.as_str()))
+            })
         {
-            array_mut(entry, "evidence_ids").push(json!(evidence_id));
+            engine::apply_gate_outcome(entry, &outcome, &reason);
+            entry["updated_at"] = json!(now);
         }
         Ok(())
-    }).await {
+    })
+    .await
+    {
         Ok(_) => {
-            if let Err(response) = journal(
+            let _ = journal(
                 &ledger,
                 COLLECTION,
                 &scope_id,
                 "evidence.created",
                 json!({
-                    "evidence_id": evidence_id,
+                    "evidence_id": evidence.get("evidence_id"),
                     "gate_id": gate,
                     "task_id": gate_record.get("task_id").cloned().unwrap_or(Value::Null),
-                    "outcome": "not_run",
+                    "outcome": outcome,
                     "reason": reason,
                     "worker": worker,
                 }),
-            ).await {
-                return response;
-            }
+            )
+            .await;
+            let _ = journal(
+                &ledger,
+                COLLECTION,
+                &scope_id,
+                gate_event_kind(&outcome),
+                json!({"gate_id": gate, "outcome": outcome, "reason": reason}),
+            )
+            .await;
             ok(evidence)
         }
         Err(response) => response,
@@ -1976,10 +3115,14 @@ async fn review_gate(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    let settings = check_settings(&state);
     let reviewer = match required_str(&body, "reviewer") {
-        Ok(reviewer) => reviewer,
+        Ok(reviewer) => reviewer.trim().to_owned(),
         Err(response) => return response,
     };
+    if reviewer.is_empty() {
+        return bad("a manual review needs a named `reviewer`");
+    }
     let verdict = match required_str(&body, "verdict") {
         Ok(verdict) => verdict,
         Err(response) => return response,
@@ -1999,34 +3142,37 @@ async fn review_gate(
     if gate_record.get("check_ref").and_then(Value::as_str) != Some("manual.review") {
         return unprocessable("human review is only valid for a `manual.review` gate");
     }
-    let evidence_id = new_id("evidence");
+    let outcome = if verdict == "pass" { "passed" } else { "failed" };
+    let reason = note.clone().unwrap_or_else(|| format!("manual review by {reviewer}: {verdict}"));
+    let mut result = engine::CheckResult::new(outcome, reason.clone());
+    result.context = json!({"reviewer": reviewer, "verdict": verdict});
+    let now = crate::routes::iso_now();
+    let evidence = engine::build_evidence(
+        &new_id("evidence"),
+        &scope_id,
+        gate_record,
+        &result,
+        workspace_of(&settings),
+        &reviewer,
+        &now,
+    );
+    let evidence_id = evidence
+        .get("evidence_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
     let task_id = gate_record.get("task_id").cloned().unwrap_or(Value::Null);
-    let evidence = json!({
-        "evidence_id": evidence_id,
-        "gate_id": gate,
-        "task_id": task_id,
-        "outcome": if verdict == "pass" { "passed" } else { "failed" },
-        "reason": note,
-        "summary": note,
-        "worker": reviewer,
-        "ended_at": crate::routes::iso_now(),
-        "context": {"reviewer": reviewer, "verdict": verdict},
-    });
     match mutate(&ledger, COLLECTION, &scope_id, |current| {
+        insert_evidence_once(current, &gate, &evidence);
         let entry = find_child_mut(current, "gates", &gate)?;
-        entry["state"] = json!(if verdict == "pass" {
-            "reviewed"
-        } else {
-            "failed"
-        });
+        engine::apply_gate_outcome(entry, outcome, &reason);
         entry["reviewer"] = json!(reviewer);
         entry["verdict"] = json!(verdict);
         entry["note"] = json!(note);
-        entry["reviewed_at"] = json!(crate::routes::iso_now());
-        entry["latest_evidence"] = evidence.clone();
-        array_mut(entry, "evidence").push(evidence.clone());
+        entry["reviewed_at"] = json!(now);
+        // A new verdict supersedes any grant that covered the previous review.
         entry["approval"] = Value::Null;
-        array_mut(entry, "evidence_ids").push(json!(evidence_id));
+        entry["updated_at"] = json!(now);
         Ok(())
     })
     .await
@@ -2036,12 +3182,22 @@ async fn review_gate(
                 &ledger,
                 COLLECTION,
                 &scope_id,
-                "gate_reviewed",
+                if outcome == "passed" { "gate_passed" } else { "gate_failed" },
                 json!({"gate_id": gate, "task_id": task_id, "evidence_id": evidence_id,
                        "reviewer": reviewer, "verdict": verdict, "notes": note}),
             )
             .await;
-            ok(record_json(&record))
+            let status = child(&record.body, "gates", &gate)
+                .map(engine::gate_status)
+                .unwrap_or_else(|| "pending".to_owned());
+            ok(json!({
+                "scope_id": scope_id,
+                "gate_id": gate,
+                "status": status,
+                "last_failure": if outcome == "passed" { json!("") } else { json!(reason) },
+                "evidence_id": evidence_id,
+                "gate": child(&record.body, "gates", &gate).cloned().unwrap_or(Value::Null),
+            }))
         }
         Err(response) => response,
     }
@@ -2060,53 +3216,92 @@ async fn approve_gate(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    let settings = check_settings(&state);
     let approver = match required_str(&body, "approver") {
-        Ok(approver) => approver,
+        Ok(approver) => approver.trim().to_owned(),
         Err(response) => return response,
     };
+    if approver.is_empty() {
+        return bad("an approval needs an identified `approver`");
+    }
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
         Err(response) => return response,
     };
-    let entry = child(&record.body, "gates", &gate);
-    let state = entry
-        .and_then(|entry| entry.get("state"))
-        .and_then(Value::as_str);
-    let verdict = entry
-        .and_then(|entry| entry.get("verdict"))
-        .and_then(Value::as_str);
-    if verdict != Some("pass") || state != Some("reviewed") {
-        return unprocessable("a gate can only be approved after a passing review");
+    let Some(entry) = child(&record.body, "gates", &gate) else {
+        return not_found(format!("gate `{gate}`"));
+    };
+    if entry.get("approval_policy").and_then(Value::as_str) == Some("denied") {
+        return unprocessable(format!(
+            "gate `{gate}` declares approval_policy=denied; it can never be approved"
+        ));
     }
-    let definition_digest = entry.map(gate_definition_digest).unwrap_or_default();
+    let definition_digest = gate_definition_digest(entry, workspace_of(&settings));
+    if definition_digest.is_empty() {
+        return unprocessable(format!(
+            "gate `{gate}` has no definition digest; digest it before approving"
+        ));
+    }
+    let now = crate::routes::iso_now();
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
     let approval_id = new_id("approval");
-    match mutate(&ledger, COLLECTION, &scope_id, |current| {
+    let approval = json!({
+        "approval_id": approval_id,
+        "gate_id": gate,
+        "approved_by": approver,
+        "approver": approver,
+        "approved_at": now,
+        "definition_digest": definition_digest,
+        "reason": reason,
+    });
+    let record = match mutate(&ledger, COLLECTION, &scope_id, |current| {
         let entry = find_child_mut(current, "gates", &gate)?;
-        entry["state"] = json!("approved");
-        entry["approval"] = json!({
-            "approval_id": approval_id,
-            "approver": approver,
-            "approved_at": crate::routes::iso_now(),
-            "definition_digest": definition_digest,
-            "reason": body.get("reason").cloned().unwrap_or(Value::Null),
-        });
+        entry["approval"] = approval.clone();
+        if !current.get("approvals").map(Value::is_object).unwrap_or(false) {
+            current["approvals"] = json!({});
+        }
+        if let Some(approvals) = current.get_mut("approvals").and_then(Value::as_object_mut) {
+            approvals.insert(gate.clone(), approval.clone());
+        }
+        // Legacy gates used `approved` as their pass state; keep that reading
+        // alive while Alpha reads the grant itself.
+        if engine::gate_status(entry) == "passed" || entry.get("state").and_then(Value::as_str) == Some("reviewed") {
+            entry["state"] = json!("approved");
+            entry["status"] = json!("passed");
+        }
+        entry["updated_at"] = json!(now);
         Ok(())
     })
     .await
     {
-        Ok(record) => {
-            let _ = journal(
-                &ledger,
-                COLLECTION,
-                &scope_id,
-                "gate_approved",
-                json!({"gate": gate, "approver": approver, "approval_id": approval_id}),
-            )
-            .await;
-            ok(record_json(&record))
-        }
-        Err(response) => response,
-    }
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    let _ = journal(
+        &ledger,
+        COLLECTION,
+        &scope_id,
+        "approval_granted",
+        json!({
+            "gate_id": gate,
+            "approved_by": approver,
+            "approval_id": approval_id,
+            "digest": definition_digest,
+            "reason": reason,
+        }),
+    )
+    .await;
+    ok(json!({
+        "scope_id": scope_id,
+        "gate_id": gate,
+        "approval": approval,
+        "definition_digest": definition_digest,
+        "status": child(&record.body, "gates", &gate).map(engine::gate_status).unwrap_or_else(|| "pending".to_owned()),
+    }))
 }
 
 async fn revoke_gate(
@@ -2122,36 +3317,70 @@ async fn revoke_gate(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let reason = match required_str(&body, "reason") {
-        Ok(reason) => reason,
-        Err(response) => return response,
-    };
-    if let Err(response) = load(&ledger, COLLECTION, &scope_id).await {
-        return response;
-    }
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let now = crate::routes::iso_now();
+    let mut existed = false;
     match mutate(&ledger, COLLECTION, &scope_id, |current| {
-        let entry = find_child_mut(current, "gates", &gate)?;
-        entry["state"] = json!("revoked");
-        entry["revoked_reason"] = json!(reason);
-        entry["revoked_at"] = json!(crate::routes::iso_now());
-        if let Some(approval) = entry.get_mut("approval").and_then(Value::as_object_mut) {
-            approval.insert("revoked_at".into(), json!(crate::routes::iso_now()));
-            approval.insert("revoked_reason".into(), json!(reason));
+        existed = false;
+        if let Some(approvals) = current.get_mut("approvals").and_then(Value::as_object_mut) {
+            existed = approvals.remove(&gate).is_some();
         }
+        let entry = find_child_mut(current, "gates", &gate)?;
+        let prior = entry.get("approval").cloned().unwrap_or(Value::Null);
+        let was_approved = entry.get("state").and_then(Value::as_str) == Some("approved")
+            || engine::gate_status(entry) == "passed";
+        if !prior.is_null() {
+            existed = true;
+        }
+        entry["approval"] = Value::Null;
+        entry["revoked_at"] = json!(now);
+        entry["revoked_reason"] = json!(reason);
+        // Only a grant was withdrawn; evidence is untouched. A legacy gate whose
+        // pass came from the grant alone is demoted so it cannot keep reading green.
+        let has_evidence = !entry
+            .get("evidence")
+            .and_then(Value::as_array)
+            .map(Vec::is_empty)
+            .unwrap_or(true)
+            || entry
+                .get("evidence_ids")
+                .and_then(Value::as_array)
+                .map(|ids| !ids.is_empty())
+                .unwrap_or(false);
+        if was_approved && !has_evidence {
+            entry["state"] = json!("revoked");
+            entry["status"] = json!("pending");
+        }
+        if !reason.is_empty() {
+            entry["last_failure"] = json!(format!("approval revoked: {reason}"));
+        }
+        entry["updated_at"] = json!(now);
         Ok(())
     })
     .await
     {
         Ok(record) => {
-            let _ = journal(
-                &ledger,
-                COLLECTION,
-                &scope_id,
-                "gate_revoked",
-                json!({"gate": gate, "reason": reason}),
-            )
-            .await;
-            ok(record_json(&record))
+            if existed {
+                let _ = journal(
+                    &ledger,
+                    COLLECTION,
+                    &scope_id,
+                    "approval_revoked",
+                    json!({"gate_id": gate, "reason": reason}),
+                )
+                .await;
+            }
+            ok(json!({
+                "scope_id": scope_id,
+                "gate_id": gate,
+                "revoked": existed,
+                "approval": Value::Null,
+                "status": child(&record.body, "gates", &gate).map(engine::gate_status).unwrap_or_else(|| "pending".to_owned()),
+            }))
         }
         Err(response) => response,
     }
@@ -2169,23 +3398,50 @@ async fn gate_approval(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    let settings = check_settings(&state);
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
         Err(response) => return response,
     };
     match child(&record.body, "gates", &gate) {
-        Some(entry) => ok(json!({
-            "scope_id": scope_id,
-            "gate": gate,
-            "state": entry.get("state").cloned().unwrap_or(Value::Null),
-            "definition_digest": gate_definition_digest(entry),
-            "reason": entry.get("approval").and_then(|approval| approval.get("reason"))
-                .cloned().or_else(|| entry.get("note").cloned()).unwrap_or(Value::Null),
-            "approval": entry.get("approval").cloned().unwrap_or(Value::Null),
-        })),
+        Some(entry) => {
+            let digest = gate_definition_digest(entry, workspace_of(&settings));
+            let approval = entry
+                .get("approval")
+                .cloned()
+                .or_else(|| {
+                    record
+                        .body
+                        .get("approvals")
+                        .and_then(|approvals| approvals.get(&gate))
+                        .cloned()
+                })
+                .unwrap_or(Value::Null);
+            let approval_live = approval
+                .get("definition_digest")
+                .and_then(Value::as_str)
+                .map(|stored| !digest.is_empty() && stored == digest)
+                .unwrap_or(false);
+            ok(json!({
+                "scope_id": scope_id,
+                "gate_id": gate,
+                "title": entry.get("title").or_else(|| entry.get("name")).cloned().unwrap_or(Value::Null),
+                "definition_digest": digest,
+                "risk_tier": entry.get("risk_tier").cloned().unwrap_or_else(|| json!("low")),
+                "approval_policy": entry.get("approval_policy").cloned().unwrap_or_else(|| json!("automatic")),
+                "requested_at": crate::routes::iso_now(),
+                "reason": entry.get("approval").and_then(|approval| approval.get("reason"))
+                    .cloned().or_else(|| entry.get("note").cloned()).unwrap_or(Value::Null),
+                "state": engine::gate_status(entry),
+                "status": engine::gate_status(entry),
+                "approval": approval,
+                "approval_live": approval_live,
+            }))
+        }
         None => not_found(format!("gate `{gate}`")),
     }
 }
+
 async fn schedule_scope(
     State(state): State<AppState>,
     principal: Principal,
@@ -2225,75 +3481,79 @@ async fn schedule_scope(
         };
     }
 
+    let settings = check_settings(&state);
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
         Err(response) => return response,
     };
-    if record.state != "active" {
-        return conflict("readiness scheduling requires an active scope");
+    if matches!(record.state.as_str(), "draft") {
+        return conflict("readiness scheduling requires a started scope");
+    }
+    if matches!(record.state.as_str(), "completed" | "cancelled") {
+        return conflict("a terminal scope cannot be scheduled");
     }
     let tasks = record.body.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
     let gates = record.body.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
     if let Err(error) = validate_scope_graph(&tasks, &gates) {
         return unprocessable(format!("scope graph is not schedulable: {error}"));
     }
-    let task_ids: std::collections::BTreeSet<String> = tasks.iter().filter_map(|task| {
-        task.get("task_id").or_else(|| task.get("id"))
-            .and_then(Value::as_str).map(str::to_owned)
-    }).collect();
-    let verified: std::collections::BTreeSet<String> = tasks.iter().filter_map(|task| {
-        (task.get("state").and_then(Value::as_str) == Some("verified"))
-            .then(|| task.get("task_id").or_else(|| task.get("id"))
-                .and_then(Value::as_str).map(str::to_owned))
-            .flatten()
-    }).collect();
-    let mut dispatchable = Vec::new();
-    let updated = match mutate(&ledger, COLLECTION, &scope_id, |current| {
-        dispatchable.clear();
-        let Some(tasks) = current.get_mut("tasks").and_then(Value::as_array_mut) else {
-            return Ok(());
-        };
-        for task in tasks {
-            let state = task.get("state").and_then(Value::as_str).unwrap_or("pending");
-            if !matches!(state, "pending" | "ready" | "waiting") {
-                continue;
-            }
-            let task_id = task.get("task_id").or_else(|| task.get("id"))
-                .and_then(Value::as_str).map(str::to_owned);
-            let dependencies_met = task.get("depends_on").and_then(Value::as_array)
-                .map(|dependencies| dependencies.iter().filter_map(Value::as_str)
-                    .all(|dependency| verified.contains(dependency)))
-                .unwrap_or(true);
-            if dependencies_met {
-                task["state"] = json!("ready");
-                if let Some(task_id) = task_id {
-                    dispatchable.push(task_id);
-                }
-            } else {
-                task["state"] = json!("pending");
-            }
-        }
+    let now = crate::routes::iso_now();
+    let mut promoted = Vec::new();
+    let record = match mutate(&ledger, COLLECTION, &scope_id, |current| {
+        engine::refresh_freshness(current, workspace_of(&settings));
+        promoted = promote_ready_tasks(current, &now);
+        let view = scheduling_view(current);
         current["schedule"] = json!({
-            "scheduled_at": crate::routes::iso_now(),
-            "dispatchable": dispatchable.clone(),
+            "scheduled_at": now,
+            "ready": view.get("ready").cloned().unwrap_or_else(|| json!([])),
+            "waiting": view.get("waiting").cloned().unwrap_or_else(|| json!([])),
+            "in_flight": view.get("in_flight").cloned().unwrap_or_else(|| json!([])),
+            "blocked": view.get("blocked").cloned().unwrap_or_else(|| json!([])),
+            "dispatchable": view.get("dispatchable").cloned().unwrap_or_else(|| json!([])),
+            "promoted": promoted.clone(),
         });
         Ok(())
-    }).await {
+    })
+    .await
+    {
         Ok(record) => record,
         Err(response) => return response,
     };
+    for task_id in &promoted {
+        let _ = journal(
+            &ledger,
+            COLLECTION,
+            &scope_id,
+            "task_ready",
+            json!({"task_id": task_id}),
+        )
+        .await;
+    }
     let _ = journal(
         &ledger,
         COLLECTION,
         &scope_id,
         "readiness_scheduled",
-        json!({"dispatchable": dispatchable}),
-    ).await;
+        json!({"promoted": promoted}),
+    )
+    .await;
+    let view = scheduling_view(&record.body);
     ok(json!({
         "scope_id": scope_id,
-        "state": updated.state,
-        "dispatchable": dispatchable,
-        "tasks": updated.body.get("tasks").cloned().unwrap_or_else(|| json!([])),
+        "scope_status": frontend_scope_status(&record.state),
+        "state": frontend_scope_status(&record.state),
+        "ready": view.get("ready").cloned().unwrap_or_else(|| json!([])),
+        "waiting": view.get("waiting").cloned().unwrap_or_else(|| json!([])),
+        "in_flight": view.get("in_flight").cloned().unwrap_or_else(|| json!([])),
+        "blocked": view.get("blocked").cloned().unwrap_or_else(|| json!([])),
+        "dispatchable": view.get("dispatchable").cloned().unwrap_or_else(|| json!([])),
+        "verdicts": view.get("verdicts").cloned().unwrap_or_else(|| json!({})),
+        "promoted": promoted,
+        // Phoenix has no configured concurrency ceiling; report the field as
+        // unknown rather than inventing a number the scheduler does not honour.
+        "capacity": Value::Null,
+        "budget_exhausted": record.body.get("budget_exhausted").cloned().unwrap_or(json!(false)),
+        "tasks": project_children(&record.body, "tasks", "task_id", Some("state")),
     }))
 }
 
@@ -2333,19 +3593,43 @@ async fn recover_scope(
         }
         reported_states.insert(dispatch_id.clone(), state.to_owned());
     }
+    let settings = check_settings(&state);
     let mut recovered_gates = 0usize;
     let mut changed_dispatches = Vec::new();
     let mut unresolved_dispatches = Vec::new();
+    let mut expired_claims: Vec<String> = Vec::new();
+    let mut promoted: Vec<String> = Vec::new();
+    let now = crate::routes::iso_now();
     match mutate(&ledger, COLLECTION, &scope_id, |current| {
         changed_dispatches.clear();
         unresolved_dispatches.clear();
+        expired_claims.clear();
+        recovered_gates = 0;
         if let Some(gates) = current.get_mut("gates").and_then(Value::as_array_mut) {
             for gate in gates {
                 if gate.get("state").and_then(Value::as_str) == Some("running") {
                     gate["state"] = json!("pending");
-                    gate["recovered_at"] = json!(crate::routes::iso_now());
+                    gate["recovered_at"] = json!(now);
                     recovered_gates += 1;
                 }
+            }
+        }
+        // Release ownership claims whose lease has expired. A claim with no
+        // recorded expiry is not assumed dead.
+        if let Some(ownership) = current.get("ownership").and_then(Value::as_array).cloned() {
+            let mut retained = Vec::new();
+            for claim in ownership {
+                let expires = claim.get("expires_at").and_then(Value::as_str);
+                if expires.is_some_and(|expires| expires <= now.as_str()) {
+                    if let Some(task_id) = claim.get("task_id").and_then(Value::as_str) {
+                        expired_claims.push(task_id.to_owned());
+                    }
+                    continue;
+                }
+                retained.push(claim);
+            }
+            if !expired_claims.is_empty() {
+                current["ownership"] = Value::Array(retained);
             }
         }
         let dispatches = current.get("dispatches").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -2407,28 +3691,46 @@ async fn recover_scope(
                 }
             }
         }
+        engine::refresh_freshness(current, workspace_of(&settings));
+        promoted = promote_ready_tasks(current, &now);
         Ok(())
     })
     .await
     {
         Ok(record) => {
+            for task_id in &promoted {
+                let _ = journal(
+                    &ledger,
+                    COLLECTION,
+                    &scope_id,
+                    "task_ready",
+                    json!({"task_id": task_id}),
+                )
+                .await;
+            }
+            let waves = unresolved_waves(&record.body);
             let _ = journal(
                 &ledger,
                 COLLECTION,
                 &scope_id,
                 "scope_recovered",
                 json!({"gates": recovered_gates, "changed_dispatches": changed_dispatches,
-                       "unresolved_dispatches": unresolved_dispatches}),
+                       "unresolved_dispatches": unresolved_dispatches,
+                       "expired_claims": expired_claims, "promoted": promoted,
+                       "unresolved_waves": waves}),
             )
             .await;
-            let mut value = summary(&record);
-            value["recovered_gates"] = json!(recovered_gates);
-            value["changed_dispatches"] = json!(changed_dispatches);
-            value["unresolved_dispatches"] = json!(unresolved_dispatches);
-            value["changed"] = json!(changed_dispatches);
-            value["expired_claims"] = Value::Null;
-            value["unresolved_waves"] = Value::Null;
-            ok(value)
+            ok(json!({
+                "scope_id": scope_id,
+                "scope_status": frontend_scope_status(&record.state),
+                "changed": changed_dispatches,
+                "recovered_gates": recovered_gates,
+                "expired_claims": expired_claims,
+                "unresolved_waves": waves,
+                "unresolved_dispatches": unresolved_dispatches,
+                "promoted": promoted,
+                "scope": summary(&record, workspace_of(&settings)),
+            }))
         }
         Err(response) => response,
     }
@@ -2446,12 +3748,16 @@ async fn reconciliation(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    let settings = check_settings(&state);
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
         Err(response) => return response,
     };
-    let dispatches = record
-        .body
+    // Freshness is recomputed so "unmet" reflects the files as they are now.
+    let mut body = record.body.clone();
+    engine::refresh_freshness(&mut body, workspace_of(&settings));
+    let mut report = engine::reconcile(&body, workspace_of(&settings));
+    let dispatches = body
         .get("dispatches")
         .and_then(Value::as_array)
         .cloned()
@@ -2468,30 +3774,20 @@ async fn reconciliation(
     let unresolved: Vec<Value> = dispatches
         .iter()
         .filter(|dispatch| {
-            !matches!(
+            matches!(
                 dispatch.get("state").and_then(Value::as_str),
-                Some("confirmed") | Some("returned") | Some("launch_failed")
+                Some("requested" | "queued" | "started" | "confirmed" | "unknown")
             )
         })
         .cloned()
         .collect();
-    ok(json!({
-        "scope_id": scope_id,
-        "state": record.state,
-        "dispatches_by_state": by_state,
-        "unresolved": unresolved,
-        "reconciled": unresolved.is_empty(),
-        // The Alpha frontend also renders a request/requirements audit here.
-        // Phoenix does not yet have the clause matcher or freshness evaluator;
-        // keep those unknown instead of inferring a clean reconciliation.
-        "basis": Value::Null,
-        "clauses_seen": Value::Null,
-        "unrepresented": Value::Null,
-        "unmet": Value::Null,
-        "unverifiable": Value::Null,
-        "clean": Value::Null,
-        "notes": "Phoenix reconciled persisted dispatch state only; request clause coverage and evidence freshness are not evaluated.",
-    }))
+    report["scope_id"] = json!(scope_id);
+    report["scope_status"] = json!(frontend_scope_status(&record.state));
+    report["dispatches_by_state"] = json!(by_state);
+    report["unresolved_dispatches"] = json!(unresolved);
+    report["reconciled"] = json!(unresolved.is_empty());
+    report["unresolved_waves"] = json!(unresolved_waves(&body));
+    ok(report)
 }
 
 async fn finalization_preview(
@@ -2506,43 +3802,38 @@ async fn finalization_preview(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    let settings = check_settings(&state);
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
         Err(response) => return response,
     };
-    let blockers = finalization_blockers(&record.body);
-    let summary = summary(&record);
-    let not_rerun: Vec<String> = record.body.get("gates").and_then(Value::as_array)
-        .into_iter().flatten()
-        .filter(|gate| gate.get("required").and_then(Value::as_bool) != Some(false))
-        .filter_map(|gate| gate.get("gate_id").or_else(|| gate.get("id"))
-            .and_then(Value::as_str).map(str::to_owned))
-        .collect();
-    ok(json!({
-        "scope_id": scope_id,
-        "state": record.state,
-        "status": if blockers.is_empty() { "ready" } else { "blocked" },
-        "enforced": false,
-        "complete": blockers.is_empty(),
-        "would_complete": blockers.is_empty(),
-        "blockers": blockers,
-        "blocked_by": block_reasons(&record.body),
-        "checks_ran": Value::Null,
-        "checks_passed": Value::Null,
-        "checks_failed": Value::Null,
-        "checks_stale": Value::Null,
-        "checks_not_run": not_rerun.len(),
-        "requirements_met": summary.get("requirements_met").cloned().unwrap_or(Value::Null),
-        "requirements_total": summary.get("requirements_total").cloned().unwrap_or(Value::Null),
-        "not_rerun": not_rerun,
-        "reconciliation": Value::Null,
-        "summary": "Preview uses Phoenix's persisted scope, task, and approval state; it does not execute gates or claim fresh evidence.",
-        "generated_at": crate::routes::iso_now(),
-        "attempt": record.body.get("finalize_attempts").cloned().unwrap_or(Value::Null),
-        "contract": record.body.get("contract").cloned().unwrap_or(Value::Null),
-        "tasks": record.body.get("tasks").cloned().unwrap_or_else(|| json!([])),
-        "gates": record.body.get("gates").cloned().unwrap_or_else(|| json!([])),
-    }))
+    let mut body = record.body.clone();
+    engine::refresh_freshness(&mut body, workspace_of(&settings));
+    let now = crate::routes::iso_now();
+    let attempt = record
+        .body
+        .get("finalize_attempts")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let report = engine::evaluate_final(
+        &body,
+        workspace_of(&settings),
+        &now,
+        attempt,
+        true,
+        &BTreeSet::new(),
+    );
+    let mut payload = report.clone();
+    payload["scope_id"] = json!(scope_id);
+    payload["state"] = json!(frontend_scope_status(&record.state));
+    payload["scope_status"] = json!(frontend_scope_status(&record.state));
+    payload["enforced"] = json!(false);
+    payload["would_complete"] = report.get("complete").cloned().unwrap_or(Value::Null);
+    payload["blocked_by"] = json!(block_reasons(&body));
+    payload["contract"] = project_contract(&scope_id, body.get("contract"));
+    payload["tasks"] = project_children(&body, "tasks", "task_id", Some("state"));
+    payload["gates"] = project_children(&body, "gates", "gate_id", Some("status"));
+    ok(payload)
 }
 
 async fn finalize_scope(
@@ -2558,10 +3849,14 @@ async fn finalize_scope(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    let settings = check_settings(&state);
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
         Err(response) => return response,
     };
+    if record.state == "cancelled" {
+        return conflict("a cancelled scope is never finalized");
+    }
     let rerun_required = body.get("rerun_required").and_then(Value::as_bool).unwrap_or(true);
     let requested_reruns = match body.get("rerun_gate_ids") {
         Some(Value::Array(ids)) => {
@@ -2578,107 +3873,144 @@ async fn finalize_scope(
         _ => return bad("`rerun_gate_ids` must be an array of gate ids or null"),
     };
     let gates = record.body.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
-    let required_gate_ids: Vec<String> = gates.iter()
-        .filter(|gate| gate.get("required").and_then(Value::as_bool) != Some(false))
-        .filter_map(|gate| gate.get("gate_id").or_else(|| gate.get("id"))
-            .and_then(Value::as_str).map(str::to_owned))
-        .collect();
     if let Some(requested) = &requested_reruns {
-        let known: BTreeSet<&str> = gates.iter().filter_map(|gate| {
-            gate.get("gate_id").or_else(|| gate.get("id")).and_then(Value::as_str)
-        }).collect();
+        let known: BTreeSet<&str> = gates.iter().filter_map(engine::gate_id).collect();
         if let Some(unknown) = requested.iter().find(|id| !known.contains(id.as_str())) {
             return not_found(format!("gate `{unknown}`"));
         }
     }
-    let selected_reruns: Vec<String> = if rerun_required {
-        requested_reruns.map(|ids| ids.into_iter().collect()).unwrap_or_else(|| required_gate_ids.clone())
-    } else {
-        Vec::new()
-    };
-
-    let mut blockers = finalization_blockers(&record.body);
-    if record.state == "cancelled" {
-        blockers.push(json!({"code": "scope_cancelled", "message": "a cancelled scope cannot be finalized", "subject_id": scope_id, "kind": "lifecycle"}));
-    }
-    if rerun_required && !selected_reruns.is_empty() {
-        blockers.push(json!({
-            "code": "check_executor_unavailable",
-            "message": "Phoenix has no registered completion check executor; requested gates were not run",
-            "subject_id": selected_reruns.first(),
-            "kind": "check",
-        }));
-    }
-    let complete = blockers.is_empty() || record.state == "completed";
+    let rerun_set: BTreeSet<String> = requested_reruns.unwrap_or_default();
+    let now = crate::routes::iso_now();
     let attempt = record.body.get("finalize_attempts").and_then(Value::as_u64).unwrap_or(0) + 1;
-    let report = json!({
-        "status": if complete { "complete" } else { "blocked" },
-        "enforced": true,
-        "complete": complete,
-        "blockers": if record.state == "completed" { json!([]) } else { json!(blockers) },
-        "checks_ran": 0,
-        "checks_passed": 0,
-        "checks_failed": 0,
-        "checks_stale": 0,
-        "checks_not_run": if rerun_required { selected_reruns.len() } else { required_gate_ids.len() },
-        "requirements_met": Value::Null,
-        "requirements_total": summary(&record).get("requirements_total").cloned().unwrap_or(Value::Null),
-        "not_rerun": required_gate_ids,
-        "reconciliation": Value::Null,
-        "summary": if record.state == "completed" {
-            "This scope was already finalized."
-        } else if complete {
-            "Finalized from persisted Phoenix task and gate state; no gates were re-executed."
-        } else {
-            "Finalization was not applied because blockers remain or a requested check could not run."
-        },
-        "generated_at": crate::routes::iso_now(),
-        "attempt": attempt,
-        "scope_status": if complete { "complete" } else { frontend_scope_status(&record.state) },
-    });
 
     if record.state == "completed" {
+        // A completed scope is terminal in the state graph; re-finalizing it
+        // would move no state, so return the recorded decision verbatim.
+        let mut report = record.body.get("final_report").cloned().unwrap_or_else(|| {
+            let mut body = record.body.clone();
+            engine::refresh_freshness(&mut body, workspace_of(&settings));
+            engine::evaluate_final(
+                &body,
+                workspace_of(&settings),
+                &now,
+                attempt,
+                rerun_required,
+                &rerun_set,
+            )
+        });
+        report["scope_status"] = json!("complete");
+        report["enforced"] = json!(true);
         return ok(report);
     }
-    if complete {
-        return match transition(
-            &ledger,
-            COLLECTION,
-            &scope_id,
-            &["active", "scheduled", "draft"],
-            "completed",
-            "scope_completed",
-            |current| {
-                current["finalize_attempts"] = json!(attempt);
-                current["final_report"] = report.clone();
-                current["finalization"] = json!({
-                    "finalized_at": crate::routes::iso_now(),
-                    "contract_revision": current.get("contract")
-                        .and_then(|contract| contract.get("revision"))
-                        .cloned().unwrap_or(Value::Null),
-                });
-                Ok(())
-            },
-        ).await {
-            Ok(_) => ok(report),
-            Err(response) => response,
-        };
-    }
 
-    match mutate(&ledger, COLLECTION, &scope_id, |current| {
-        current["finalize_attempts"] = json!(attempt);
-        current["final_report"] = report.clone();
-        Ok(())
-    }).await {
+    let mut body = record.body.clone();
+    engine::refresh_freshness(&mut body, workspace_of(&settings));
+    let report = engine::evaluate_final(
+        &body,
+        workspace_of(&settings),
+        &now,
+        attempt,
+        rerun_required,
+        &rerun_set,
+    );
+    let target = report
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("partial")
+        .to_owned();
+    let next_state = if target == "complete" { "completed" } else { target.as_str() };
+    let has_request_blocker = report
+        .get("blockers")
+        .and_then(Value::as_array)
+        .map(|blockers| {
+            blockers.iter().any(|blocker| {
+                blocker
+                    .get("code")
+                    .and_then(Value::as_str)
+                    .map(|code| code.starts_with("request."))
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false);
+    let event_kind = if target == "complete" {
+        "scope_completed"
+    } else if has_request_blocker {
+        "scope_reconciliation_failed"
+    } else if target == "handoff_required" {
+        "scope_handoff_required"
+    } else {
+        "scope_finalize_blocked"
+    };
+
+    let mut applied_report = report.clone();
+    applied_report["enforced"] = json!(true);
+    let result = transition(
+        &ledger,
+        COLLECTION,
+        &scope_id,
+        &["draft", "scheduled", "active", "partial", "blocked", "failed", "handoff_required"],
+        next_state,
+        event_kind,
+        |current| {
+            engine::refresh_freshness(current, workspace_of(&settings));
+            let fingerprint = engine::progress_fingerprint(current);
+            let unchanged = current
+                .get("progress_fingerprint")
+                .and_then(Value::as_str)
+                == Some(fingerprint.as_str());
+            let no_progress = current
+                .get("no_progress_count")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            current["progress_fingerprint"] = json!(fingerprint);
+            current["no_progress_count"] = json!(if unchanged { no_progress + 1 } else { 0 });
+            current["finalize_attempts"] = json!(attempt);
+            current["status_reason"] = json!(report
+                .get("summary")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .chars()
+                .take(500)
+                .collect::<String>());
+            if matches!(target.as_str(), "complete" | "partial" | "failed") {
+                current["finished_at"] = json!(now);
+            }
+            current["final_report"] = applied_report.clone();
+            current["finalization"] = json!({
+                "finalized_at": now,
+                "status": target,
+                "attempt": attempt,
+                "enforced": true,
+                "contract_revision": current
+                    .get("contract")
+                    .and_then(|contract| contract.get("request_revision").or_else(|| contract.get("revision")))
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            });
+            Ok(())
+        },
+    )
+    .await;
+
+    match result {
         Ok(_) => {
             let _ = journal(
                 &ledger,
                 COLLECTION,
                 &scope_id,
-                "scope_finalize_blocked",
-                json!({"attempt": attempt, "blockers": blockers}),
-            ).await;
-            ok(report)
+                event_kind,
+                json!({
+                    "status": target,
+                    "attempt": attempt,
+                    "blockers": applied_report.get("blockers").cloned().unwrap_or_else(|| json!([])),
+                    "enforced": true,
+                }),
+            )
+            .await;
+            applied_report["scope_status"] = json!(target);
+            applied_report["enforced"] = json!(true);
+            applied_report["state"] = json!(next_state);
+            ok(applied_report)
         }
         Err(response) => response,
     }

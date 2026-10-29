@@ -129,7 +129,7 @@ pub use capability_ledger::{
 };
 
 pub use capability_repository::CapabilityRepository;
-pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
+pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticConflictRow, SemanticRow, Tier, WorkingRow};
 pub use company_os::{CompanyDoc, CompanyOsRepository, TickRecord as CompanyTickRecord};
 pub use context_windows::{
     ContextWindowHit, ContextWindowMessageRow, ContextWindowRepository, ContextWindowRow,

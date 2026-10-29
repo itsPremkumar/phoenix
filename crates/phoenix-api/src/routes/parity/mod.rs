@@ -383,6 +383,7 @@ pub mod autonomy;
 pub mod channels_ext;
 pub mod company_ops;
 pub mod completion;
+pub mod completion_engine;
 pub mod evolution_ext;
 pub mod gateway_aliases;
 pub mod goals_ext;

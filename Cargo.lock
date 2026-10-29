@@ -5533,6 +5533,7 @@ dependencies = [
  "phoenix-core",
  "phoenix-models",
  "phoenix-plugins",
+ "phoenix-security",
  "phoenix-storage",
  "serde",
  "serde_json",

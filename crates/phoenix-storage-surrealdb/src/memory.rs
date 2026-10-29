@@ -32,6 +32,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
 use crate::engine::{optional, value, SurrealEngine};
@@ -233,6 +234,30 @@ struct SemanticRecord {
     sources: String,
     created_at: Datetime,
     updated_at: Option<Datetime>,
+    superseded_by: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+struct SemanticStateChange {
+    id: String,
+    expected_state: String,
+    state: String,
+    superseded_by: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+struct SemanticConflictEvidence {
+    id: RecordId,
+    evidence_id: String,
+    owner_id: String,
+    scope: String,
+    subject: String,
+    predicate: String,
+    record_a: String,
+    record_b: String,
+    detail: String,
+    outcome: String,
+    created_at: Datetime,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
@@ -350,6 +375,7 @@ fn procedural_row(record: ProceduralRecord) -> phoenix_storage::ProceduralRow {
         failure_count: record.failure_count,
         created_at: record.created_at.to_string(),
         updated_at: record.updated_at.map(|time| time.to_string()),
+        superseded_by: record.superseded_by,
     }
 }
 
@@ -380,6 +406,7 @@ fn semantic_row(record: SemanticRecord) -> phoenix_storage::SemanticRow {
         sources: record.sources,
         created_at: record.created_at.to_string(),
         updated_at: record.updated_at.map(|time| time.to_string()),
+        superseded_by: record.superseded_by,
     }
 }
 
@@ -2037,6 +2064,15 @@ fn now() -> Datetime {
     Datetime::now()
 }
 
+fn is_transaction_conflict(error: &SurrealError) -> bool {
+    let message = match error {
+        SurrealError::Query(message) | SurrealError::Transaction(message) => message,
+        _ => return false,
+    };
+    let message = message.to_ascii_lowercase();
+    message.contains("transaction conflict") || message.contains("-32009")
+}
+
 fn parse_datetime(value: &str) -> SurrealResult<Datetime> {
     value
         .parse::<Datetime>()
@@ -2847,6 +2883,7 @@ impl phoenix_storage::MemoryRepository for SurrealMemoryStore {
             sources: row.sources.clone(),
             created_at: parse_datetime(&row.created_at)?,
             updated_at: row.updated_at.as_deref().map(parse_datetime).transpose()?,
+            superseded_by: row.superseded_by.clone(),
         };
         self.engine
             .db()
@@ -2866,7 +2903,7 @@ impl phoenix_storage::MemoryRepository for SurrealMemoryStore {
     ) -> phoenix_core::Result<Vec<phoenix_storage::SemanticRow>> {
         let rows: Vec<SemanticRecord> = self.engine.query_with(
             "SELECT * FROM memory_semantic WHERE owner_id = $owner AND scope = $scope ORDER BY created_at DESC LIMIT $limit;",
-            vec![("owner", value(self.repository_owner()?)), ("scope", value(scope)), ("limit", value(limit.clamp(1, 500) as i64))],
+            vec![("owner", value(self.repository_owner()?)), ("scope", value(scope)), ("limit", value(limit.clamp(1, 2_000) as i64))],
         ).await?;
         Ok(rows.into_iter().map(semantic_row).collect())
     }
@@ -2892,6 +2929,93 @@ impl phoenix_storage::MemoryRepository for SurrealMemoryStore {
             ).await?;
         }
         Ok(true)
+    }
+
+    async fn update_semantic_states(
+        &self,
+        scope: &str,
+        updates: &[(String, String, String, Option<String>)],
+        conflicts: &[phoenix_storage::SemanticConflictRow],
+    ) -> phoenix_core::Result<()> {
+        if updates.is_empty() && conflicts.is_empty() {
+            return Ok(());
+        }
+        if conflicts.iter().any(|conflict| conflict.scope != scope || !matches!(conflict.outcome.as_str(), "superseded" | "contested")) {
+            return Err(SurrealError::Record("semantic conflict evidence scope or outcome is invalid".into()).into());
+        }
+        let changes: Vec<SemanticStateChange> = updates
+            .iter()
+            .map(|(id, expected_state, state, superseded_by)| SemanticStateChange {
+                id: id.clone(),
+                expected_state: expected_state.clone(),
+                state: state.clone(),
+                superseded_by: superseded_by.clone(),
+            })
+            .collect();
+        let owner = self.repository_owner()?.to_string();
+        let owner_hash = format!("{:x}", Sha256::digest(owner.as_bytes()));
+        let mut evidence = Vec::with_capacity(conflicts.len());
+        for conflict in conflicts {
+            evidence.push(SemanticConflictEvidence {
+                id: RecordId::new("semantic_memory_conflict", format!("{owner_hash}_{}", conflict.id)),
+                evidence_id: conflict.id.clone(),
+                owner_id: owner.clone(),
+                scope: conflict.scope.clone(),
+                subject: conflict.subject.clone(),
+                predicate: conflict.predicate.clone(),
+                record_a: conflict.record_a.clone(),
+                record_b: conflict.record_b.clone(),
+                detail: conflict.detail.clone(),
+                outcome: conflict.outcome.clone(),
+                created_at: parse_datetime(&conflict.created_at)?,
+            });
+        }
+        const RECONCILE_TRANSACTION: &str = "BEGIN TRANSACTION; FOR $change IN $changes { LET $updated = UPDATE memory_semantic SET state = $change.state, superseded_by = $change.superseded_by, updated_at = time::now() WHERE owner_id = $owner AND scope = $scope AND record_id = $change.id AND state = $change.expected_state RETURN AFTER; IF array::len($updated) = 0 { THROW 'semantic memory changed during reconciliation'; }; }; FOR $evidence_row IN $evidence { LET $existing = SELECT * FROM semantic_memory_conflict WHERE owner_id = $owner AND evidence_id = $evidence_row.evidence_id; IF array::len($existing) = 0 { CREATE $evidence_row.id CONTENT { evidence_id: $evidence_row.evidence_id, owner_id: $owner, scope: $evidence_row.scope, subject: $evidence_row.subject, predicate: $evidence_row.predicate, record_a: $evidence_row.record_a, record_b: $evidence_row.record_b, detail: $evidence_row.detail, outcome: $evidence_row.outcome, created_at: $evidence_row.created_at }; }; }; COMMIT TRANSACTION;";
+        for attempt in 0..3 {
+            match self.engine.execute_with(
+                RECONCILE_TRANSACTION,
+                vec![
+                    ("owner", value(owner.clone())),
+                    ("scope", value(scope)),
+                    ("changes", value(changes.clone())),
+                    ("evidence", value(evidence.clone())),
+                ],
+            ).await {
+                Ok(()) => return Ok(()),
+                Err(error) if is_transaction_conflict(&error) => {
+                    if attempt == 2 {
+                        return Err(SurrealError::Transaction(
+                            "semantic reconciliation exceeded its transaction conflict retry limit".into(),
+                        ).into());
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20_u64 << attempt)).await;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        unreachable!("the bounded reconciliation retry loop returns on every path")
+    }
+
+    async fn list_semantic_conflicts(
+        &self,
+        scope: &str,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<phoenix_storage::SemanticConflictRow>> {
+        let rows: Vec<SemanticConflictEvidence> = self.engine.query_with(
+            "SELECT * FROM semantic_memory_conflict WHERE owner_id = $owner AND scope = $scope ORDER BY created_at DESC LIMIT $limit;",
+            vec![("owner", value(self.repository_owner()?)), ("scope", value(scope)), ("limit", value(limit.clamp(1, 500) as i64))],
+        ).await?;
+        Ok(rows.into_iter().map(|row| phoenix_storage::SemanticConflictRow {
+            id: row.evidence_id,
+            scope: row.scope,
+            subject: row.subject,
+            predicate: row.predicate,
+            record_a: row.record_a,
+            record_b: row.record_b,
+            detail: row.detail,
+            outcome: row.outcome,
+            created_at: row.created_at.to_string(),
+        }).collect())
     }
 
     async fn delete_semantic(&self, id: &str) -> phoenix_core::Result<bool> {
@@ -3034,6 +3158,25 @@ impl phoenix_storage::MemoryRepository for SurrealMemoryStore {
             )
             .await?;
         Ok(rows.len())
+    }
+
+    async fn delete_working(
+        &self,
+        scope: &str,
+        id: &str,
+    ) -> phoenix_core::Result<bool> {
+        let rows: Vec<WorkingRecord> = self
+            .engine
+            .query_with(
+                "DELETE memory_working WHERE owner_id = $owner AND scope = $scope AND record_id = $id RETURN BEFORE;",
+                vec![
+                    ("owner", value(self.repository_owner()?)),
+                    ("scope", value(scope)),
+                    ("id", value(id)),
+                ],
+            )
+            .await?;
+        Ok(!rows.is_empty())
     }
 
     async fn insert_prospective(
