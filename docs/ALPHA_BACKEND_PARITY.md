@@ -62,7 +62,7 @@ side effects, persistence, and response meaning are preserved.
 | Tools, sandbox, terminal and browser | `phoenix-tools`, `phoenix-sandbox`, `phoenix-environments`, `phoenix-unified-exec`, `phoenix-browser` | Existing capability; test each UI action and policy boundary |
 | MCP and extensions | `phoenix-mcp`, `phoenix-plugins`, `phoenix-extensions` | MCP runtime and task workers exist. `GET /api/mcp/config` now returns the frontend's keyed `mcp_servers` projection plus the existing `config.servers` envelope. Server add accepts the frontend's `{mcp_servers:{name:{command,args}}}` and legacy flat request; toggle accepts `{server_name,enabled}` and legacy `{name,enabled}`; records preserve args, description and enabled state. Bulk PATCH merges only supplied fields, while PUT keeps its upsert/replacement behavior. `POST /api/mcp/cache/reset` stops process-wide clients, clears cached tool catalogs, and records an owner-scoped SurrealDB receipt; it is owner/admin-only. MCP server CRUD still writes owner-scoped capability-ledger configuration without applying it to the live shared registry or hydrating it on restart, so the UI contract is wired but configuration management is not runtime parity. |
 | Subagents and swarms | `phoenix-subagents`, `phoenix-swarm`, `phoenix-orchestrator`; durable task/run repositories and the SurrealDB capability ledger | Durable thread batch routes and the source-registered `batch_task` tool use the owner-scoped SurrealDB ledger. A source-only evaluator checks supported exact-text and non-empty artifact criteria using owner-scoped, correlated successful `fs_write`/`fs_read` transcript messages and run events; the exact Alpha test-suite criterion also accepts a unique, latest correlated Phoenix `auto_test_and_repair` receipt with exit code zero, zero failures, and complete output. `POST /api/swarms/evaluate` accepts Alpha's bounded `{goal, items}` request and returns the deterministic feasibility estimate; Phoenix's `{swarm_id}` projection remains supported. Alpha-shaped `POST /api/swarms` supports `auto`, `parallel`, and `map_reduce`, writes a SurrealDB-backed goal/task graph, binds it to an owner-scoped active bot, and returns the Alpha create projection. With no supplied items it creates one executable goal task; it does not call a planning model to decompose the goal. The cost response is a labelled static heuristic, with token/tool usage unmeasured. Phoenix limits this route to 64 tasks, 512-byte item titles and 16 KiB goals; it rejects missing active bots, unsupported topology modes, auto-replan, consensus and idempotency requests. Goal, task plan, and swarm are persisted through separate repository operations; a partial failure can leave a planning goal/task graph, and the response/log identifies the recovery goal. Swarm list/detail projections resolve the owner-scoped goal and task graph and expose Alpha's objective, mode and task counters; repository errors propagate rather than becoming empty values. `POST /api/swarms/{id}/run-async` accepts Alpha's bodyless request, owner-scopes the lookup, activates its planning goal, records a durable launch receipt, and starts it through the existing task worker; it returns unavailable when that worker is disabled, and concurrent launch acknowledgements require confirmation that the persisted swarm is running. Continuous supervision, the remaining Alpha topologies, atomic create/recovery across goal/plan/swarm, and full crash-window reconciliation remain incomplete. |
-| Groups, teams, workforce and company operations | SurrealDB workforce/group repositories, `phoenix-swarm`, Phoenix groups/workforce/teams API | Partial; `phoenix-tools::group_chat` now exposes owner-scoped rooms, durable transcripts, append-only voting events, policy-backed speaker modes, and canonical claim records to agents. `phoenix-tools::bot_work_journal` stores owner-scoped journal projections and immutable append events in the capability ledger, with secret/reasoning rejection and a paginated blocker roll-up. Runtime verification and broader group ownership migration, notification delivery, automatic agent scheduling, claim lease/recovery, task transitions, and telemetry parity remain open. |
+| Groups, teams, workforce and company operations | SurrealDB workforce/group repositories, `phoenix-swarm`, Phoenix groups/workforce/teams API | Partial; `phoenix-tools::group_chat` now exposes owner-scoped rooms, durable transcripts, append-only voting events, policy-backed speaker modes, and canonical claim records to agents. `phoenix-tools::bot_work_journal` stores owner-scoped journal projections and immutable append events in the capability ledger, with secret/reasoning rejection and a paginated blocker roll-up. Runtime verification and broader group ownership migration, notification delivery, automatic agent scheduling, claim lease/recovery, task transitions, and telemetry parity remain open. Alpha's five-route coordination contract (snapshot, claim take/renew, release, reclaim, reconcile) is now served by `routes/group_coordination.rs` on the owner-scoped SurrealDB capability ledger; see the implementation status below for its evidence gaps. |
 | Schedules and automations | `phoenix-scheduler`, `phoenix-cron`, `phoenix-automations` | Existing Phoenix automation routes are bridged for scheduled-task basics; blueprint operations need parity review |
 | Workflows | `phoenix-durable-*`, `phoenix-recipes`, Phoenix workflow API | Durable Phoenix workflow API exists; Alpha dynamic workflow and lifecycle contracts need comparison |
 | APEX/autonomy sessions | `phoenix-orchestrator`, `phoenix-proactive`, `phoenix-supervisor`, `phoenix-api::routes::apex`, shared SurrealDB capability ledger | Session, goal, approval, steering, acceptance, cycle, and run-dispatch routes are implemented with owner-scoped durable records. A stale `starting` dispatch with no durable run is fenced as an unknown outcome after 60 seconds and journalled atomically; it is never automatically retried. Admins may explicitly replan after acknowledging possible side effects, and that acknowledgement is retained in history. Alpha lifecycle semantics remain partial: there is no continuously running APEX executive loop, several policy/invariant sites are reported unavailable, and runtime-wide policy enforcement remains incomplete. Source is unverified |
@@ -347,8 +347,41 @@ backend used the configured embedded SurrealDB datastore.
   perspectives visible, redacts their content before synthesis, and returns an
   explicit evidence status. Alpha's provider catalog and MoA slash-command
   integration are still unimplemented.
-- Group coordination read: **implemented, not yet verified** at
-  `GET /api/groups/{name}/coordination`, returning persisted claim records.
+- Group coordination: **implemented in source, not verified** in
+  `crates/phoenix-api/src/routes/group_coordination.rs`, which serves Alpha's
+  five-route contract: `GET /api/groups/{name}/coordination` (activity, claims
+  and conflicts in one read), `POST /api/groups/{name}/coordination/claims`
+  (take or renew), `.../coordination/claims/{claim_id}/release`,
+  `.../coordination/claims/{claim_id}/reclaim` and
+  `POST /api/groups/{name}/reconcile`. Claims are durable records in the
+  owner-scoped SurrealDB capability ledger (`group_coordination_claim`) with a
+  per-claim append-only journal, so this adds no second SQLite surface; roster,
+  presence and the room event journal still come from the group repository. The
+  ledger being absent answers 503 instead of reporting a quiet room. Reads require
+  `Threads:Read` and claim decisions require `Threads:Write`; records are
+  partitioned by the authenticated owner.
+  Activity and health are reported as two separate axes, and `crashed` is only
+  reported when a bot (or an operator) recorded that presence status: Phoenix has
+  no crash detector and no per-bot heartbeat threshold, so a silent bot reads
+  `unknown` with evidence source `absent`, never `offline`. `reconcile` moves a
+  crashed holder's live claims to `orphaned`, journals the decision in both the
+  claim ledger and the room event journal, and posts one system announcement,
+  reporting `announced: 0` plus a reason when that write fails. `reclaim` requires
+  *both* an orphaned claim and a holder whose presence still reads `crashed`, and
+  answers 409 otherwise; a forced release is reported as the operator's rather
+  than the holder's. Claim TTLs (1-3600 s, default 120) are projected as `expired`
+  on read and reconciled on the next write.
+  Remaining gaps: inherited and rule-matched effective membership is not resolved,
+  so `direct_count` equals `effective_count` unless a claim holder is no longer a
+  member; the room read pages the newest 500 ledger records for the owner before
+  filtering to the room, and `claims_truncated` reports when that page was full;
+  no TTL sweeper or released-claim compactor runs, so lapsed records persist in
+  the ledger; and Alpha's run-store evidence, per-agent heartbeat thresholds and
+  crash detector are not ported. This family supersedes the earlier
+  `GET /coordination` handler, which returned only the legacy group claim rows.
+  The legacy `/claims` routes are unchanged and still use the group repository;
+  `DELETE /claims/{claim_id}` now performs a real release, having previously
+  called the repository's opposite transition while answering `released: true`.
 - Run-message inspection: **implemented, not yet verified** at
   `GET /api/threads/{thread_id}/runs/{run_id}/messages`, with run/thread and
   owner checks and sequence fields.

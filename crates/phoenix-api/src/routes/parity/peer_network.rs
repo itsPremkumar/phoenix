@@ -2454,6 +2454,34 @@ async fn deliver_and_record(
     peer_id: &str,
     record: &Value,
 ) -> Value {
+    // `peer_network.enabled` is the operator's switch for this installation's presence on
+    // the network; the ingress routes already refuse when it is off. Egress honours the
+    // same switch, but a send is not lost: the message is already persisted in the local
+    // transcript, and the outcome says plainly that nothing was transmitted.
+    if !state.config.peer_network.enabled {
+        let detail = "peer_network.enabled is false; egress is paused and nothing was transmitted"
+            .to_string();
+        let _ = journal(
+            ledger,
+            CONVERSATION,
+            conversation_id,
+            "peer_delivery",
+            json!({
+                "message_id": message_id,
+                "peer_id": peer_id,
+                "state": "not_attempted",
+                "attempts": 0,
+                "detail": detail,
+            }),
+        )
+        .await;
+        return json!({
+            "state": "not_attempted",
+            "attempts": 0,
+            "latency_ms": 0,
+            "detail": detail,
+        });
+    }
     let outcome =
         super::peer_delivery::deliver_message(state.peer_repository.as_ref(), peer_id, record).await;
     if let Some(receipt_state) = outcome.receipt_state() {

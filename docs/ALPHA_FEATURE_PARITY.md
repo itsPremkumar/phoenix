@@ -104,7 +104,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Assistants compat | PARTIAL | /v1/assistants, /v1/threads, their messages and their runs are served over bots, threads, messages and runs (crates/phoenix-storage/src/assistants.rs, routes/assistants.rs): an assistant is a bot profile, and a run's status is read from the native row at read time, so there is no second clock. Run execution stays with the pipeline's own queue; the compat surface does not force an execution it cannot honestly perform. |
 | Goal contracts | IMPLEMENTED | POST /api/goals/{id}/contract writes the criteria a goal must meet and how each one is verified; GET /api/goals/{id}/contract reads them back with the integrity check. |
 | Goal integrity | IMPLEMENTED | The integrity check reads the contract and the task results and names the criteria that are backed by evidence, the ones that are not and the tasks that carry no result. Completing a goal reports the check instead of closing quietly. |
-| Group coordination | PARTIAL | The group surface exists; the coordination panel and activity view are not. |
+| Group coordination | IMPLEMENTED IN SOURCE, UNVERIFIED | `routes/group_coordination.rs` serves Alpha's five-route contract: `GET /api/groups/{name}/coordination` (activity, claims, conflicts), claim take/renew, release, reclaim, and `POST /api/groups/{name}/reconcile`. Claims are owner-scoped SurrealDB capability-ledger records with a per-claim journal; roster, presence and the room event journal use the group repository. Activity and health stay two axes. `crashed` comes only from a recorded presence status, so a silent bot reads `unknown`; `reclaim` requires an orphaned claim *and* a crashed holder; `reconcile` orphans a crashed holder's claims, journals them, and posts one announcement. Gaps: no inherited/rule-matched effective membership, no TTL sweeper, and the read pages the newest 500 owner records before filtering to the room. Not compiled or exercised. |
 | Jobs | IMPLEMENTED | GET/POST /api/contracts/jobs and PATCH /api/contracts/jobs/{id} track the long-running work a run hands off, independently of the run itself. `/api/jobs` is the separate scheduled-job surface (`phoenix jobs`). |
 | Features | IMPLEMENTED | `phoenix features` reports the configuration-driven capability state. |
 | Predictive RSI | IMPLEMENTED | GET /api/intelligence/forecast gives the advisory probability that the next run succeeds, read from the runs that finished. GET /api/intelligence/calibration reports the Brier score, the calibration error and the coverage of the forecasts that were recorded and checked. |
@@ -367,7 +367,7 @@ rejections to a machine-readable no-handler verdict.
 | Assistants compat | PARTIAL | The inbound /v1/assistants and /v1/threads surfaces are served over bots, threads, messages and runs (crates/phoenix-storage/src/assistants.rs); run execution stays with the pipeline's own queue. |
 | Goal contracts | IMPLEMENTED | See section 3. |
 | Goal integrity | IMPLEMENTED | See section 3. |
-| Group coordination | PARTIAL | See section 3. |
+| Group coordination | PARTIAL | The five Alpha routes are implemented in source on the SurrealDB capability ledger. See section 3 and `ALPHA_BACKEND_PARITY.md`. |
 | Jobs | IMPLEMENTED | See section 3. |
 | Features | IMPLEMENTED | `phoenix features`. |
 | Predictive RSI | IMPLEMENTED | See section 3. |

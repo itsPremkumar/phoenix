@@ -1200,6 +1200,7 @@ pub fn router_with_extras(
         .merge(routes::browser_stream::router())
         .merge(routes::channels::router())
         .merge(routes::goal_integrity::router())
+        .merge(routes::group_coordination::router())
         .merge(routes::groups::router())
         .merge(routes::capability_mesh::router())
         .merge(routes::checkpoints::router())

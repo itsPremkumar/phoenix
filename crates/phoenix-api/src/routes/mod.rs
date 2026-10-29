@@ -42,6 +42,7 @@ pub mod experience;
 pub mod experts;
 pub mod goal_integrity;
 pub mod graph;
+pub mod group_coordination;
 pub mod groups;
 pub mod groups_nested;
 pub mod harness;
