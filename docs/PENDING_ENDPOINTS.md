@@ -11,8 +11,8 @@ response meaning, persistence, side effects, or runtime behavior.
 |---|---:|
 | Alpha method/path pairs | 962 |
 | Phoenix registered route methods/paths | 1,452 |
-| Alpha routes matched directly or through documented gateway aliases | 961 |
-| Alpha routes still missing | 1 |
+| Alpha routes matched directly or through documented gateway aliases | 962 |
+| Alpha routes still missing | 0 |
 | Alpha routes referenced by frontend literals and still missing | 0 |
 
 Phoenix covers the 31 Alpha `/api/gateway/*` double mounts through the canonical
@@ -20,15 +20,16 @@ command router mount and enterprise 307 redirect. The scanner verifies those
 two mappings against `lib.rs` and `routes/parity/gateway_aliases.rs` rather than
 counting them as missing duplicates.
 
-## Route inventory requiring refresh
+## Route inventory source check
 
-The counts above predate the current worktree edits. Phoenix now declares an Axum
-WebSocket route for the previously missing Alpha path; regenerate this inventory
-after implementation and verification rather than treating the old count as current.
+The static route scanner was run against the current Phoenix source on 2026-10-29:
+`node scripts/alpha_frontend_gap.mjs` reported 962 Alpha routes, 1,452 Phoenix route
+registrations, zero pending Alpha routes, and zero frontend-referenced pending routes.
+This establishes route-shape coverage only; it does not compile the server or verify
+handler behavior.
 
-| Method | Alpha path | Tier | Finding |
-|---|---|---|---|
-| WS | `/api/peer-network/ws` | B | Phoenix now registers token-authenticated WebSocket ingress and routes each envelope through the same HTTP persistence handler. Source has not yet been compiled or exercised; this is implementation-in-progress, not verified parity. |
+`WS /api/peer-network/ws` is now syntactically registered. Its authenticated ingress,
+sender checks, and persistence behavior remain source-only until runtime verification.
 
 The capability-mesh POST paths are registered through ordinary Axum `post(handler)`
 method routers, and `/api/channels/` has an explicit trailing-slash alias to the
@@ -41,7 +42,7 @@ router contains additional behavior gaps that the syntax scanner cannot detect:
 
 | Frontend/Alpha capability | Current Phoenix behavior | Required work |
 |---|---|---|
-| `POST /api/peer-network/pair` | The Alpha `endpoint` form fetches/validates the remote card and performs the pairing exchange. The accepting installation transactionally persists identity, owner mapping, inbound digest, and outbound bearer in SurrealDB. The initiator persists its pairing and bearer after remote acceptance. A two-installation test now covers pairing and message delivery, but has not been run. | Encrypt the retrievable outbound bearer at rest with an operator-managed key, make the initiator's post-accept local writes transactional, and run/extend the two-server verification. The current outbound bearer field is plaintext in the database and remains a security limitation. |
+| `POST /api/peer-network/pair` | The Alpha `endpoint` form fetches/validates the remote card and performs the pairing exchange. After remote acceptance, Phoenix now atomically writes the local identity, pairing, encrypted bearer, and conversation owner in one SurrealDB transaction. New bearers use AES-256-GCM with `PHOENIX_CREDENTIAL_KEY`, authenticated to the installation owner and peer ID. Legacy plaintext bearer rows remain readable without the key; with a valid key, outbound reads upgrade them conditionally. A two-installation test covers pairing and message delivery, but has not been run. | Because the remote accepts before the local transaction begins, a local failure can still leave a one-sided remote pairing; add bounded reconciliation/compensation, ensure legacy bearers are upgraded or rotated before claiming full at-rest coverage, and run/extend two-server verification. |
 | `POST /api/peer-network/pair/rotate` | Now accepts the frontend's empty request body, expires prior open local peer invites in a SurrealDB transaction, and returns one new code with a 24-hour expiry. The secret is returned only in this operation's response; invite acceptance remains single-use. | Verify the owner/admin secret-release gate, migrate invite-code storage from plaintext to digest-only while preserving legacy rows, and match Alpha's reusable-until-rotation code semantics if required by compatibility tests. |
 | `GET /api/peer-network/status` | Returns the Alpha-shaped status projection for installation identity, pairings, transport/persistence, current limits and peer-turn capability status. Peer ingress and background adapters are opt-in via `peer_network.enabled` (false by default). It includes the newest open, unexpired pairing code only when enabled and authentication is disabled or the principal is owner/admin; other authenticated roles receive `null`. UDP reports live responder state, packet/card counters, bind/receive failures and the latest on-demand probe failure. Pairing throttle policy and global status are read from the installation-scoped SurrealDB ledger. Auto-reply status lists actionable kinds and process-local active admission count. mDNS remains unavailable. The peer-turn dispatch path is source-only and unverified. | Add optional mDNS, then compile and verify peer-turn ownership, idempotency, recovery and end-to-end behavior. |
 | `POST /api/peer-network/discover` | Sends an Alpha-compatible broadcast on UDP port 8743, listens for up to three seconds, and optionally reads the configured GitHub Contents directory (bounded to 256 entries and a 20-second overall deadline). A lifecycle-managed responder also listens on UDP 8743, broadcasts its public card every eight seconds, replies to valid Alpha discovery beacons, and persists bounded, sanitized cards through the SurrealDB peer repository and installation-scoped ledger while protecting paired peers. Bind failures retry with bounded backoff and live status is exposed. The route validates and sanitizes cards, skips duplicate IDs and paired endpoint updates, and returns the frontend peer-card shape with source counts and partial adapter errors. Requires SurrealDB and a usable advertised local URL. Source-only; no mDNS browser is wired or runtime verified. | Add optional mDNS and cache retention policy; then compile and verify LAN behavior and graceful process shutdown. |
@@ -74,12 +75,15 @@ fallback. The opt-in UDP responder is lifecycle-bound to the API runtime and
 discovery persistence is shared by both background and on-demand paths. Pairing
 attempt budgets and failure lockouts are stored in the installation-scoped SurrealDB
 ledger. A two-server pairing-and-delivery test has been added but has not been
-compiled or run. Known gaps include plaintext outbound bearer storage, invite epoch
+compiled or run. Outbound pairing's local persistence is now a SurrealDB transaction;
+the remote acceptance necessarily precedes it, so one-sided pairings still need bounded
+reconciliation. Known gaps include legacy plaintext outbound bearer rows until read with
+the configured key or re-paired, invite epoch
 replay semantics and mDNS. Peer auto-reply dispatch is now drafted but unverified. GitHub publishing and the
 new throttle/responder code have not been compiled or exercised.
 
 The above list is based on current Phoenix source and frontend client calls, and is
-not included in the one missing route count. Treat each item as incomplete until
+not included in a route-shape gap count. Treat each item as incomplete until
 its request/response contract, authorization, durable effects, and runtime behavior
 have been implemented and verified. Peer pairing and ingress should be completed as
 one coherent protocol migration; a socket that accepts a claimed peer ID is not an

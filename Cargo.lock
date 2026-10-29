@@ -4777,6 +4777,7 @@ dependencies = [
 name = "phoenix-api"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "async-stream",
  "async-trait",
  "axum",
@@ -5828,7 +5829,9 @@ dependencies = [
 name = "phoenix-storage-surrealdb"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "async-trait",
+ "base64 0.22.1",
  "chrono",
  "chrono-tz",
  "phoenix-config",

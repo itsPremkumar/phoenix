@@ -22,6 +22,29 @@ use phoenix_storage::{
 
 use crate::{memory_owner_for_principal, AppState, Principal};
 
+const CREDENTIAL_REQUEST: &str = "credential_request";
+
+fn valid_credential_segment(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+fn credential_record_json(record: &phoenix_storage::capability_ledger::LedgerRecord) -> Value {
+    json!({
+        "id": record.record_id,
+        "provider": record.body.get("provider").cloned().unwrap_or(Value::Null),
+        "name": record.body.get("name").cloned().unwrap_or(Value::Null),
+        "reason": record.body.get("reason").cloned().unwrap_or(Value::Null),
+        "state": record.state,
+        "created_at": record.body.get("created_at").cloned().unwrap_or(json!(record.created_at)),
+        "resolved_at": record.body.get("resolved_at").cloned().unwrap_or(Value::Null),
+        "credential_ref": record.body.get("credential_ref").cloned().unwrap_or(Value::Null),
+    })
+}
+
 fn conversation_repository(
     state: &AppState,
     principal: &Principal,
@@ -246,13 +269,57 @@ pub struct RequestCredential {
 }
 
 /// Body of `POST /api/credentials/submit`.
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct SubmitCredential {
     pub provider: String,
-    /// The credential itself. It is handed to the credential store and never persisted here.
+    /// The credential itself. The handler encrypts it before writing to the owner-scoped vault.
     pub secret: String,
     #[serde(default)]
     pub name: Option<String>,
+}
+
+/// Resolve an owner-scoped credential reference for an internal runtime consumer.
+/// This helper never returns the value through an HTTP response; callers should only
+/// expose it to the client that needs to construct an authenticated request.
+pub async fn resolve_credential_ref(
+    state: &AppState,
+    principal: &Principal,
+    credential_ref: &str,
+) -> Result<phoenix_security::Secret, Response> {
+    let ledger = crate::routes::parity::ledger_for(state, principal)?;
+    let record = match ledger.get("credential_vault", credential_ref).await {
+        Ok(Some(record)) => record,
+        Ok(None) => {
+            return Err(crate::routes::parity::not_found(format!(
+                "credential reference `{credential_ref}`"
+            )))
+        }
+        Err(error) => return Err(crate::routes::parity::map_error(error)),
+    };
+    let provider = record
+        .body
+        .get("provider")
+        .and_then(Value::as_str)
+        .ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "credential metadata is invalid"))?;
+    let name = record
+        .body
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "credential metadata is invalid"))?;
+    let envelope = record
+        .body
+        .get("encrypted_secret")
+        .ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "credential envelope is missing"))?;
+    let owner_id = crate::memory_owner_for_principal(principal);
+    let context_provider = format!("credential-vault:{provider}");
+    let plaintext = crate::routes::parity::channels_ext::decrypt_channel_secret(
+        envelope,
+        &owner_id,
+        &context_provider,
+        name,
+    )
+    .map_err(|_| api_error(StatusCode::SERVICE_UNAVAILABLE, "credential decryption failed; verify the configured key and stored record"))?;
+    Ok(phoenix_security::Secret::new(plaintext))
 }
 
 /// Body of `POST /api/benchmarks/suites/{name}/run`.
@@ -1332,108 +1399,248 @@ async fn run_benchmark(
     (StatusCode::CREATED, Json(benchmark_json(&result))).into_response()
 }
 
-async fn pending_credentials(State(state): State<AppState>) -> Response {
-    let requests = match state
-        .operations_repository()
-        .list_credential_requests()
-        .await
-    {
-        Ok(requests) => requests,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+async fn pending_credentials(State(state): State<AppState>, principal: Principal) -> Response {
+    let local_operator = principal.display_name.as_deref() == Some("local operator");
+    let ledger = match crate::routes::parity::ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(_) if local_operator => {
+            return match state.operations_repository().list_credential_requests().await {
+                Ok(legacy) => Json(json!({"data": legacy.iter().map(credential_json).collect::<Vec<_>>() })).into_response(),
+                Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+            }
+        }
+        Err(response) => return response,
     };
-    Json(json!({
-        "data": requests.iter().map(credential_json).collect::<Vec<_>>()
-    }))
-    .into_response()
+    let mut rows = match ledger.list(CREDENTIAL_REQUEST, None, 500).await {
+        Ok(rows) => rows,
+        Err(error) => return crate::routes::parity::map_error(error),
+    };
+    // Old global requests have no owner column. Expose them only to the local operator
+    // identity; authenticated human users see only records in their owner-scoped ledger.
+    if local_operator {
+        match state.operations_repository().list_credential_requests().await {
+            Ok(legacy) => {
+                let legacy: Vec<Value> = legacy.iter().map(credential_json).collect();
+                let current: Vec<Value> = rows.iter().map(credential_record_json).collect();
+                return Json(json!({"data": legacy.into_iter().chain(current).collect::<Vec<_>>() })).into_response();
+            }
+            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        }
+    }
+    rows.sort_by(|left, right| right.created_at.cmp(&left.created_at));
+    Json(json!({"data": rows.iter().map(credential_record_json).collect::<Vec<_>>() })).into_response()
 }
 
 async fn request_credential(
     State(state): State<AppState>,
+    principal: Principal,
     Json(body): Json<RequestCredential>,
 ) -> Response {
-    if body.provider.trim().is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "the provider must not be empty");
+    let provider = body.provider.trim().to_ascii_lowercase();
+    let name = body.name.as_deref().unwrap_or("api_key").trim().to_ascii_lowercase();
+    if !valid_credential_segment(&provider) || !valid_credential_segment(&name) {
+        return api_error(StatusCode::BAD_REQUEST, "provider and name must be 1-64 ASCII letters, digits, dot, dash or underscore");
     }
-    let request = CredentialRequestRow {
-        id: format!("cred_{}", phoenix_core::MemoryId::new().simple()),
-        provider: body.provider.clone(),
-        name: body.name.clone().unwrap_or_else(|| "api_key".into()),
-        reason: body.reason.clone(),
-        state: "pending".into(),
-        created_at: chrono::Utc::now().to_rfc3339(),
-        resolved_at: None,
+    if body.reason.as_deref().is_some_and(|reason| reason.len() > 2048) {
+        return api_error(StatusCode::BAD_REQUEST, "credential request reason exceeds 2048 bytes");
+    }
+    let ledger = match crate::routes::parity::ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
     };
-    if let Err(error) = state
-        .operations_repository()
-        .insert_credential_request(&request)
+    let id = format!("credreq_{}", phoenix_core::MemoryId::new().simple());
+    let record = json!({
+        "provider": provider,
+        "name": name,
+        "reason": body.reason,
+        "created_at": chrono::Utc::now().to_rfc3339(),
+        "resolved_at": Value::Null,
+    });
+    match ledger
+        .put_and_append_event(
+            CREDENTIAL_REQUEST,
+            &id,
+            "pending",
+            record,
+            Some(0),
+            "credential_requested",
+            json!({"provider": provider, "name": name}),
+        )
         .await
     {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+        Ok((record, _)) => (StatusCode::CREATED, Json(credential_record_json(&record))).into_response(),
+        Err(error) => crate::routes::parity::map_error(error),
     }
-    (StatusCode::CREATED, Json(credential_json(&request))).into_response()
 }
 
 async fn submit_credential(
     State(state): State<AppState>,
+    principal: Principal,
     Json(body): Json<SubmitCredential>,
 ) -> Response {
-    if body.provider.trim().is_empty() || body.secret.is_empty() {
+    let provider = body.provider.trim().to_ascii_lowercase();
+    let name = body.name.as_deref().unwrap_or("api_key").trim().to_ascii_lowercase();
+    if !valid_credential_segment(&provider)
+        || !valid_credential_segment(&name)
+        || body.secret.trim().is_empty()
+        || body.secret.len() > 65_536
+    {
         return api_error(
             StatusCode::BAD_REQUEST,
-            "the provider and secret are required",
+            "provider and name must be 1-64 ASCII letters, digits, dot, dash or underscore; the secret must be non-empty and at most 65536 bytes",
         );
     }
-    // The secret goes to the local credential store; the request record is only marked supplied.
-    let name = body.name.clone().unwrap_or_else(|| "api_key".into());
-    let stored = phoenix_security::Secret::resolve(&body.secret)
-        .map(|secret| secret.expose().to_string())
-        .is_ok();
-    let repository = state.operations_repository();
-    let requests = match repository.list_credential_requests().await {
-        Ok(requests) => requests,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    let ledger = match crate::routes::parity::ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
     };
-    if let Some(pending) = requests
-        .into_iter()
-        .find(|request| request.provider == body.provider && request.state == "pending")
-    {
-        if let Err(error) = repository
-            .resolve_credential_request(&pending.id, "supplied")
-            .await
-        {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+    let owner_id = crate::memory_owner_for_principal(&principal);
+    let context_provider = format!("credential-vault:{provider}");
+    let encrypted = match crate::routes::parity::channels_ext::encrypt_channel_secret(
+        &body.secret,
+        &owner_id,
+        &context_provider,
+        &name,
+    ) {
+        Ok(encrypted) => encrypted,
+        Err(error) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({
+                    "error": error,
+                    "requirement": "PHOENIX_CREDENTIAL_KEY",
+                    "category": "credential_encryption_unavailable",
+                })),
+            )
+                .into_response()
         }
-    }
-    Json(json!({
-        "provider": body.provider,
+    };
+    let credential_ref = format!("credref_{}", phoenix_core::MemoryId::new().simple());
+    let record = json!({
+        "provider": provider,
         "name": name,
-        "stored": stored,
-    }))
-    .into_response()
+        "encrypted_secret": encrypted,
+        "created_at": chrono::Utc::now().to_rfc3339(),
+    });
+    match ledger
+        .put_and_append_event(
+            "credential_vault",
+            &credential_ref,
+            "stored",
+            record,
+            Some(0),
+            "credential_stored",
+            json!({"provider": provider, "name": name}),
+        )
+        .await
+    {
+        Ok(_) => {
+            let mut request_updated = false;
+            match ledger.list(CREDENTIAL_REQUEST, Some("pending"), 500).await {
+                Ok(requests) => {
+                    if let Some(request) = requests.into_iter().find(|request| {
+                        request.body.get("provider").and_then(Value::as_str) == Some(provider.as_str())
+                            && request.body.get("name").and_then(Value::as_str) == Some(name.as_str())
+                    }) {
+                        let mut request_body = request.body.clone();
+                        request_body["credential_ref"] = json!(credential_ref);
+                        request_body["resolved_at"] = json!(chrono::Utc::now().to_rfc3339());
+                        request_updated = match ledger
+                            .put_and_append_event(
+                                CREDENTIAL_REQUEST,
+                                &request.record_id,
+                                "supplied",
+                                request_body,
+                                Some(request.version),
+                                "credential_supplied",
+                                json!({"credential_ref": credential_ref}),
+                            )
+                            .await
+                        {
+                            Ok(_) => true,
+                            Err(error) => {
+                                tracing::warn!(
+                                    request_id = %request.record_id,
+                                    credential_ref = %credential_ref,
+                                    error = %error,
+                                    "credential stored but matching request transition failed"
+                                );
+                                false
+                            }
+                        };
+                    }
+                }
+                Err(error) => tracing::warn!(error = %error, "credential stored but pending request state could not be read"),
+            }
+            (
+                StatusCode::CREATED,
+                Json(json!({
+                    "provider": provider,
+                    "name": name,
+                    "credential_ref": credential_ref,
+                    "stored": true,
+                    "storage": "surrealdb_encrypted",
+                    "request_updated": request_updated,
+                })),
+            )
+                .into_response()
+        }
+        Err(error) => crate::routes::parity::map_error(error),
+    }
 }
 
-async fn clear_credentials(State(state): State<AppState>) -> Response {
-    let repository = state.operations_repository();
-    let requests = match repository.list_credential_requests().await {
-        Ok(requests) => requests,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
-    };
+async fn clear_credentials(State(state): State<AppState>, principal: Principal) -> Response {
+    let local_operator = principal.display_name.as_deref() == Some("local operator");
+    let ledger = state.capability_ledger.as_ref().map(|ledger| {
+        ledger.scoped_to(&memory_owner_for_principal(&principal))
+    });
+    if ledger.is_none() && !local_operator {
+        return crate::routes::parity::unavailable(
+            "the durable capability ledger is not configured; select SurrealDB as the primary engine",
+        );
+    }
     let mut cleared = 0usize;
-    for request in requests {
-        if request.state == "pending" {
-            match repository
-                .resolve_credential_request(&request.id, "cleared")
+    if let Some(ledger) = ledger {
+        let requests = match ledger.list(CREDENTIAL_REQUEST, Some("pending"), 500).await {
+            Ok(requests) => requests,
+            Err(error) => return crate::routes::parity::map_error(error),
+        };
+        for request in requests {
+            let mut body = request.body.clone();
+            body["resolved_at"] = json!(chrono::Utc::now().to_rfc3339());
+            match ledger
+                .put_and_append_event(
+                    CREDENTIAL_REQUEST,
+                    &request.record_id,
+                    "cleared",
+                    body,
+                    Some(request.version),
+                    "credential_request_cleared",
+                    json!({}),
+                )
                 .await
             {
-                Ok(true) => cleared += 1,
-                Ok(false) => {}
-                Err(error) => {
-                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
-                }
+                Ok(_) => cleared += 1,
+                Err(error) => return crate::routes::parity::map_error(error),
             }
         }
     }
-    Json(json!({"cleared": cleared})).into_response()
+    let mut legacy_cleared = 0usize;
+    if local_operator {
+        let repository = state.operations_repository();
+        let requests = match repository.list_credential_requests().await {
+            Ok(requests) => requests,
+            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        };
+        for request in requests.into_iter().filter(|request| request.state == "pending") {
+            match repository.resolve_credential_request(&request.id, "cleared").await {
+                Ok(true) => legacy_cleared += 1,
+                Ok(false) => {}
+                Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+            }
+        }
+    }
+    Json(json!({"cleared": cleared, "legacy_cleared": legacy_cleared})).into_response()
 }
 
 async fn suggestions_config(State(state): State<AppState>) -> Response {

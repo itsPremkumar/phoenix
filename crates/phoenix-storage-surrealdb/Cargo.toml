@@ -7,7 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+aes-gcm.workspace = true
 async-trait.workspace = true
+base64.workspace = true
 phoenix-core.workspace = true
 phoenix-identity.workspace = true
 phoenix-config.workspace = true

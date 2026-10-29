@@ -81,13 +81,45 @@ pub trait PeerRepository: Send + Sync {
         scope: &str,
         hide_from_ui: bool,
     ) -> Result<PeerPairingRow>;
+    /// Persist the local half of an accepted outbound pairing. Implementations
+    /// should commit identity, pairing, bearer and conversation ownership as one
+    /// unit when their database supports transactions. Compatibility stores use
+    /// compensating revocation if a later write fails.
+    async fn establish_outbound_pairing(
+        &self,
+        peer_id: &str,
+        peer_name: &str,
+        addresses: &[String],
+        scope: &str,
+        hide_from_ui: bool,
+        bearer: &str,
+        conversation_owner: &str,
+    ) -> Result<PeerPairingRow> {
+        self.upsert_peer_identity(peer_id, peer_name, addresses).await?;
+        self.pair_with_peer(peer_id, scope, hide_from_ui).await?;
+        if let Err(error) = self.bind_peer_inbound_token(peer_id, bearer).await {
+            let _ = self.revoke_peer_pairing(peer_id).await;
+            return Err(error);
+        }
+        if let Err(error) = self
+            .bind_peer_conversation_owner(peer_id, conversation_owner)
+            .await
+        {
+            let _ = self.revoke_peer_pairing(peer_id).await;
+            return Err(error);
+        }
+        self.peer_pairing(peer_id)
+            .await?
+            .ok_or_else(|| PhoenixError::Internal("the accepted peer pairing was not readable".into()))
+    }
     async fn peer_pairing(&self, peer_id: &str) -> Result<Option<PeerPairingRow>>;
     async fn list_peer_pairings(&self) -> Result<Vec<PeerPairingRow>>;
     async fn revoke_peer_pairing(&self, peer_id: &str) -> Result<bool>;
     /// Bind the shared bearer for a peer. Implementations must require an active pairing,
     /// must persist only a one-way digest for inbound verification, and must keep the
     /// bearer retrievable through [`PeerRepository::peer_outbound_token`] so outbound
-    /// delivery can authenticate. The bearer must never be returned by a pairing row.
+    /// delivery can authenticate. The SurrealDB primary repository must protect the
+    /// retrievable bearer at rest; the bearer must never be returned by a pairing row.
     async fn bind_peer_inbound_token(&self, _peer_id: &str, _token: &str) -> Result<()> {
         Err(PhoenixError::Unavailable(
             "peer bearer credentials are not supported by this repository".into(),

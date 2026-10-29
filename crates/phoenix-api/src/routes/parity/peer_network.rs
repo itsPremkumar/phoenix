@@ -1211,25 +1211,25 @@ async fn pair_remote(state: AppState, principal: Principal, body: &Value, endpoi
         Ok(repository) => repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER),
         Err(response) => return response,
     };
-    if let Err(error) = repository.upsert_peer_identity(&peer_id, remote_name, &remote_addresses).await {
-        return map_error(error);
-    }
     let Some(scope) = pairing_scope(body.get("scope").and_then(Value::as_str)) else {
         return bad("`scope` must be chat, tools, full, reports or transcript");
     };
-    let pairing = match repository.pair_with_peer(&peer_id, scope, body.get("hide_from_ui").and_then(Value::as_bool).unwrap_or(false)).await {
+    let owner_id = crate::memory_owner_for_principal(&principal);
+    let pairing = match repository
+        .establish_outbound_pairing(
+            &peer_id,
+            remote_name,
+            &remote_addresses,
+            scope,
+            body.get("hide_from_ui").and_then(Value::as_bool).unwrap_or(false),
+            pairing_code,
+            &owner_id,
+        )
+        .await
+    {
         Ok(pairing) => pairing,
         Err(error) => return map_error(error),
     };
-    if let Err(error) = repository.bind_peer_inbound_token(&peer_id, pairing_code).await {
-        let _ = repository.revoke_peer_pairing(&peer_id).await;
-        return map_error(error);
-    }
-    let owner_id = crate::memory_owner_for_principal(&principal);
-    if let Err(error) = repository.bind_peer_conversation_owner(&peer_id, &owner_id).await {
-        let _ = repository.revoke_peer_pairing(&peer_id).await;
-        return map_error(error);
-    }
     created(json!({"accepted": true, "peer": remote_card, "pairing": pairing, "message": "Peer paired"}))
 }
 

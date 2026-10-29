@@ -98,6 +98,9 @@ async fn apply(
     let mut written = Vec::new();
     for server in &servers {
         let (name, record) = server_record(server)?;
+        if let Some(credential_ref) = record.get("credential_ref").and_then(Value::as_str) {
+            super::validate_credential_reference(ledger, credential_ref).await?;
+        }
         upsert(ledger, &name, record).await?;
         written.push(name);
     }
@@ -187,6 +190,11 @@ async fn update_server(
     for key in ["transport", "command", "url", "credential_ref", "enabled"] {
         if let Some(value) = body.get(key) {
             merged[key] = value.clone();
+        }
+    }
+    if let Some(credential_ref) = merged.get("credential_ref").and_then(Value::as_str) {
+        if let Err(response) = super::validate_credential_reference(&ledger, credential_ref).await {
+            return response;
         }
     }
     merged["name"] = json!(name);

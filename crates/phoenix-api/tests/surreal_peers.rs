@@ -7,8 +7,17 @@ use phoenix_storage_surrealdb::{SurrealPeerRepository, SurrealRepositories};
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
 use std::sync::Arc;
+use std::sync::Once;
 use tempfile::tempdir;
 use tower::ServiceExt;
+
+fn ensure_peer_credential_key() {
+    static SET_KEY: Once = Once::new();
+    SET_KEY.call_once(|| {
+        // Fixed test-only material: never use this key outside ephemeral test stores.
+        std::env::set_var("PHOENIX_CREDENTIAL_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+    });
+}
 
 #[tokio::test]
 async fn peer_routes_use_surreal_repository_and_isolate_owners() {
@@ -160,6 +169,7 @@ async fn peer_network_roster_returns_the_frontend_card_contract_from_surrealdb()
 
 #[tokio::test]
 async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
+    ensure_peer_credential_key();
     let directory = tempdir().unwrap();
     let sqlite = Store::new(&directory.path().join("legacy.db")).unwrap();
     let mut config = Config::default();
@@ -431,6 +441,7 @@ async fn peer_http_ingress_requires_the_surrealdb_pairing_bearer() {
 
 #[tokio::test]
 async fn outbound_pair_completes_alpha_handshake_between_surreal_installations() {
+    ensure_peer_credential_key();
     let directory_a = tempdir().unwrap();
     let directory_b = tempdir().unwrap();
     let mut config_a = Config::default();
@@ -548,6 +559,10 @@ async fn outbound_pair_completes_alpha_handshake_between_surreal_installations()
         .unwrap()
         .unwrap();
     assert_eq!(peer_a.state, "paired");
+    assert_eq!(
+        peers_a.peer_conversation_owner(&local_b_agent_id).await.unwrap(),
+        Some("local-user".into())
+    );
     assert_eq!(
         peers_b.peer_for_inbound_token(&invite_b.code).await.unwrap(),
         Some(local_a_agent_id.clone())

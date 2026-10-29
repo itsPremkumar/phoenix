@@ -1,7 +1,10 @@
 //! Owner-scoped SurrealDB persistence for peer identities, invites, pairings and receipts.
 
 use crate::{engine::value, SurrealCoreStore};
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce};
 use async_trait::async_trait;
+use base64::Engine as _;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::{
     peers::{scope_valid, SCOPE_TRANSCRIPT, TRANSPORT_STATE},
@@ -11,6 +14,147 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use surrealdb::types::{RecordId, SurrealValue};
+
+const ENCRYPTED_PEER_BEARER_PREFIX: &str = "phoenix-peer-bearer:v1:";
+
+/// Encrypt a retrievable outbound bearer before it is written to SurrealDB.
+/// The encryption key stays outside the database and the record context is
+/// authenticated as AAD so ciphertext cannot be swapped between pairings.
+fn encrypt_peer_bearer(owner_id: &str, peer_id: &str, token: &str) -> Result<String> {
+    let encoded_key = std::env::var("PHOENIX_CREDENTIAL_KEY").map_err(|_| {
+        PhoenixError::Unavailable(
+            "PHOENIX_CREDENTIAL_KEY is required to save peer bearer credentials".into(),
+        )
+    })?;
+    let key = base64::engine::general_purpose::STANDARD
+        .decode(encoded_key.trim())
+        .map_err(|_| PhoenixError::Invalid("PHOENIX_CREDENTIAL_KEY must be base64-encoded 32-byte key material".into()))?;
+    let key: [u8; 32] = key.try_into().map_err(|_| {
+        PhoenixError::Invalid("PHOENIX_CREDENTIAL_KEY must decode to exactly 32 bytes".into())
+    })?;
+    encrypt_peer_bearer_with_key(owner_id, peer_id, token, &key)
+}
+
+fn encrypt_peer_bearer_with_key(
+    owner_id: &str,
+    peer_id: &str,
+    token: &str,
+    key: &[u8; 32],
+) -> Result<String> {
+    let cipher = Aes256Gcm::new_from_slice(&key)
+        .map_err(|_| PhoenixError::Internal("could not initialize peer bearer encryption".into()))?;
+    let nonce = *uuid::Uuid::new_v4().as_bytes();
+    let aad = format!("phoenix-peer-bearer:v1:{owner_id}:{peer_id}");
+    let ciphertext = cipher
+        .encrypt(
+            Nonce::from_slice(&nonce[..12]),
+            Payload {
+                msg: token.as_bytes(),
+                aad: aad.as_bytes(),
+            },
+        )
+        .map_err(|_| PhoenixError::Internal("peer bearer encryption failed".into()))?;
+    Ok(format!(
+        "{ENCRYPTED_PEER_BEARER_PREFIX}{}:{}",
+        base64::engine::general_purpose::STANDARD.encode(&nonce[..12]),
+        base64::engine::general_purpose::STANDARD.encode(ciphertext),
+    ))
+}
+
+/// Decrypt an encrypted SurrealDB bearer. Legacy plaintext rows are handled by
+/// the caller and upgraded on read when the operator key is configured.
+fn decrypt_peer_bearer(owner_id: &str, peer_id: &str, stored: &str) -> Result<String> {
+    let encoded = stored.strip_prefix(ENCRYPTED_PEER_BEARER_PREFIX).ok_or_else(|| {
+        PhoenixError::Invalid("peer bearer is not an encrypted envelope".into())
+    })?;
+    let (nonce, ciphertext) = encoded.split_once(':').ok_or_else(|| {
+        PhoenixError::Invalid("encrypted peer bearer envelope is malformed".into())
+    })?;
+    let key = std::env::var("PHOENIX_CREDENTIAL_KEY").map_err(|_| {
+        PhoenixError::Unavailable(
+            "PHOENIX_CREDENTIAL_KEY is required to use peer bearer credentials".into(),
+        )
+    })?;
+    let key = base64::engine::general_purpose::STANDARD
+        .decode(key.trim())
+        .map_err(|_| PhoenixError::Invalid("PHOENIX_CREDENTIAL_KEY must be base64-encoded 32-byte key material".into()))?;
+    let key: [u8; 32] = key.try_into().map_err(|_| {
+        PhoenixError::Invalid("PHOENIX_CREDENTIAL_KEY must decode to exactly 32 bytes".into())
+    })?;
+    decrypt_peer_bearer_with_key(owner_id, peer_id, nonce, ciphertext, &key)
+}
+
+fn decrypt_peer_bearer_with_key(
+    owner_id: &str,
+    peer_id: &str,
+    nonce: &str,
+    ciphertext: &str,
+    key: &[u8; 32],
+) -> Result<String> {
+    let nonce = base64::engine::general_purpose::STANDARD
+        .decode(nonce)
+        .map_err(|_| PhoenixError::Invalid("encrypted peer bearer nonce is invalid".into()))?;
+    let nonce: [u8; 12] = nonce.try_into().map_err(|_| {
+        PhoenixError::Invalid("encrypted peer bearer nonce has an invalid length".into())
+    })?;
+    let ciphertext = base64::engine::general_purpose::STANDARD
+        .decode(ciphertext)
+        .map_err(|_| PhoenixError::Invalid("encrypted peer bearer ciphertext is invalid".into()))?;
+    let cipher = Aes256Gcm::new_from_slice(&key)
+        .map_err(|_| PhoenixError::Internal("could not initialize peer bearer decryption".into()))?;
+    let aad = format!("phoenix-peer-bearer:v1:{owner_id}:{peer_id}");
+    let plaintext = cipher
+        .decrypt(
+            Nonce::from_slice(&nonce),
+            Payload {
+                msg: &ciphertext,
+                aad: aad.as_bytes(),
+            },
+        )
+        .map_err(|_| PhoenixError::Invalid("peer bearer authentication failed".into()))?;
+    String::from_utf8(plaintext)
+        .map_err(|_| PhoenixError::Invalid("decrypted peer bearer is not valid UTF-8".into()))
+}
+
+#[cfg(test)]
+mod peer_bearer_crypto_tests {
+    use super::{
+        decrypt_peer_bearer_with_key, encrypt_peer_bearer_with_key,
+        ENCRYPTED_PEER_BEARER_PREFIX,
+    };
+
+    #[test]
+    fn encrypted_peer_bearer_round_trips_with_matching_pairing_context() {
+        let key = [0x5a; 32];
+        let envelope = encrypt_peer_bearer_with_key("owner-a", "peer-a", "bearer-token-123456", &key)
+            .expect("encryption should succeed");
+        let encoded = envelope
+            .strip_prefix(ENCRYPTED_PEER_BEARER_PREFIX)
+            .expect("versioned envelope prefix");
+        let (nonce, ciphertext) = encoded.split_once(':').expect("nonce and ciphertext");
+
+        assert_eq!(
+            decrypt_peer_bearer_with_key("owner-a", "peer-a", nonce, ciphertext, &key)
+                .expect("matching context should decrypt"),
+            "bearer-token-123456"
+        );
+    }
+
+    #[test]
+    fn encrypted_peer_bearer_rejects_another_owner_or_peer() {
+        let key = [0x31; 32];
+        let envelope = encrypt_peer_bearer_with_key("owner-a", "peer-a", "bearer-token-123456", &key)
+            .expect("encryption should succeed");
+        let encoded = envelope
+            .strip_prefix(ENCRYPTED_PEER_BEARER_PREFIX)
+            .expect("versioned envelope prefix");
+        let (nonce, ciphertext) = encoded.split_once(':').expect("nonce and ciphertext");
+
+        assert!(decrypt_peer_bearer_with_key("owner-b", "peer-a", nonce, ciphertext, &key).is_err());
+        assert!(decrypt_peer_bearer_with_key("owner-a", "peer-b", nonce, ciphertext, &key).is_err());
+        assert!(decrypt_peer_bearer_with_key("owner-a", "peer-a", nonce, ciphertext, &[0x32; 32]).is_err());
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct Identity {
@@ -53,12 +197,13 @@ struct Pairing {
     /// was created by a signed-in user. Legacy pairings remain installation-local.
     #[serde(default)]
     conversation_owner_id: Option<String>,
-    /// SHA-256 digest of the shared inbound peer bearer. The bearer itself is
-    /// never stored in SurrealDB or exposed through `PeerPairingRow`.
+    /// SHA-256 digest of the shared inbound peer bearer. Its plaintext is never
+    /// stored in the inbound verification field or exposed through `PeerPairingRow`.
     #[serde(default)]
     inbound_token_hash: Option<String>,
-    /// The shared bearer kept for outbound presentation. Never mapped into
-    /// `PeerPairingRow`, so no route can echo it back.
+    /// The authenticated encrypted envelope for the outbound bearer. The
+    /// plaintext is decrypted only for the outbound transport and never mapped
+    /// into `PeerPairingRow`.
     #[serde(default)]
     outbound_token: Option<String>,
 }
@@ -357,7 +502,15 @@ impl PeerRepository for SurrealPeerRepository {
             .then(|| serde_json::to_string(addresses).unwrap_or_else(|_| "[]".into()));
         let inbound_token_hash = (!inbound_token.is_empty())
             .then(|| format!("{:x}", Sha256::digest(inbound_token.trim().as_bytes())));
-        let outbound_token = (!inbound_token.is_empty()).then(|| inbound_token.trim().to_owned());
+        let outbound_token = if inbound_token.trim().is_empty() {
+            None
+        } else {
+            Some(encrypt_peer_bearer(
+                &self.owner_id,
+                &peer_id,
+                inbound_token.trim(),
+            )?)
+        };
         let invite_code = code.clone();
         let engine = self.core.engine().clone();
         let outcome = engine
@@ -560,6 +713,126 @@ impl PeerRepository for SurrealPeerRepository {
             PhoenixError::Internal("the pairing was written and cannot be read".into())
         })
     }
+    async fn establish_outbound_pairing(
+        &self,
+        peer_id: &str,
+        peer_name: &str,
+        addresses: &[String],
+        scope: &str,
+        hide_from_ui: bool,
+        bearer: &str,
+        conversation_owner: &str,
+    ) -> Result<PeerPairingRow> {
+        let peer_id = peer_id.trim();
+        let peer_name = peer_name.trim();
+        let conversation_owner = conversation_owner.trim();
+        let bearer = bearer.trim();
+        if peer_id.is_empty() || peer_id.len() > 256 || peer_name.is_empty() || peer_name.len() > 120 {
+            return Err(PhoenixError::Invalid(
+                "an outbound pairing needs a bounded peer id and name".into(),
+            ));
+        }
+        if !scope_valid(scope) {
+            return Err(PhoenixError::Invalid(
+                "a pairing's scope must be one of `reports`, `transcript`, `full`".into(),
+            ));
+        }
+        if !(16..=256).contains(&bearer.len()) {
+            return Err(PhoenixError::Invalid(
+                "peer bearer must be 16 to 256 bytes".into(),
+            ));
+        }
+        if conversation_owner.is_empty() || conversation_owner.len() > 256 {
+            return Err(PhoenixError::Invalid(
+                "peer conversation ownership needs a bounded owner id".into(),
+            ));
+        }
+        if addresses.len() > 8 || addresses.iter().any(|address| address.len() > 2048) {
+            return Err(PhoenixError::Invalid(
+                "peer pairing addresses exceed the supported limits".into(),
+            ));
+        }
+
+        let owner = self.owner_id.clone();
+        let peer_id = peer_id.to_owned();
+        let peer_name = peer_name.to_owned();
+        let conversation_owner = conversation_owner.to_owned();
+        let scope = scope.to_owned();
+        let addresses = serde_json::to_string(addresses)
+            .map_err(|error| PhoenixError::Internal(format!("could not encode peer addresses: {error}")))?;
+        let digest = format!("{:x}", Sha256::digest(bearer.as_bytes()));
+        let encrypted_bearer = encrypt_peer_bearer(&owner, &peer_id, bearer)?;
+        let identity_key = Self::key(&[&owner, &peer_id]);
+        let pairing_key = identity_key.clone();
+        let now = chrono::Utc::now().to_rfc3339();
+        let engine = self.core.engine().clone();
+        let pairing = engine
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let mut response = transaction
+                        .query("SELECT * FROM phoenix_peer_pairing WHERE owner_id=$owner AND record_id=$peer LIMIT 1;")
+                        .bind(("owner", value(owner.clone())))
+                        .bind(("peer", value(peer_id.clone())))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let existing: Vec<Pairing> = response
+                        .take(0)
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    if existing.iter().any(|row| row.state == "revoked") {
+                        return Ok(Err(
+                            "a revoked peer must be deleted before it can be paired again".to_owned(),
+                        ));
+                    }
+
+                    transaction
+                        .query("UPSERT type::record('phoenix_peer_identity',$key) SET record_id=$peer, owner_id=$owner, name=$name, addresses=$addresses, transport_state=$transport, created_at=created_at ?? $now, updated_at=$now;")
+                        .bind(("key", value(identity_key)))
+                        .bind(("peer", value(peer_id.clone())))
+                        .bind(("owner", value(owner.clone())))
+                        .bind(("name", value(peer_name)))
+                        .bind(("addresses", value(addresses)))
+                        .bind(("transport", value(TRANSPORT_STATE.to_owned())))
+                        .bind(("now", value(now.clone())))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+
+                    let mut response = transaction
+                        .query("UPSERT type::record('phoenix_peer_pairing',$key) SET record_id=$peer, owner_id=$owner, state='paired', scope=$scope, hide_from_ui=$hide, paired_at=paired_at ?? $now, revoked_at=NONE, conversation_owner_id=$conversation_owner, inbound_token_hash=$digest, outbound_token=$bearer RETURN AFTER;")
+                        .bind(("key", value(pairing_key)))
+                        .bind(("peer", value(peer_id)))
+                        .bind(("owner", value(owner)))
+                        .bind(("scope", value(scope)))
+                        .bind(("hide", value(hide_from_ui)))
+                        .bind(("now", value(now)))
+                        .bind(("conversation_owner", value(conversation_owner)))
+                        .bind(("digest", value(digest)))
+                        .bind(("bearer", value(encrypted_bearer)))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let rows: Vec<Pairing> = response
+                        .take(0)
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let pairing = rows.into_iter().next().ok_or_else(|| {
+                        crate::SurrealError::Record(format!(
+                            "the outbound pairing transaction returned no pairing record"
+                        ))
+                    })?;
+                    Ok(Ok(pairing))
+                })
+            })
+            .await
+            .map_err(Self::err)?;
+        match pairing {
+            Ok(pairing) => Ok(Self::pairing(pairing)),
+            Err(message) => Err(PhoenixError::Invalid(message)),
+        }
+    }
     async fn peer_pairing(&self, peer_id: &str) -> Result<Option<PeerPairingRow>> {
         let rows: Vec<Pairing> = self.core.engine().query_with("SELECT * FROM phoenix_peer_pairing WHERE owner_id=$owner AND record_id=$peer LIMIT 1;", vec![("owner", value(self.owner_id.clone())), ("peer", value(peer_id.trim().to_string()))]).await.map_err(Self::err)?;
         Ok(rows.into_iter().next().map(Self::pairing))
@@ -580,6 +853,7 @@ impl PeerRepository for SurrealPeerRepository {
                 "peer bearer must be 16 to 256 bytes and have a peer id".into(),
             ));
         }
+        let encrypted_bearer = encrypt_peer_bearer(&self.owner_id, peer_id, token)?;
         let digest = format!("{:x}", Sha256::digest(token.as_bytes()));
         // One write binds both halves of the shared bearer: the digest that authenticates
         // this peer's inbound traffic, and the bearer itself, which this installation must
@@ -589,7 +863,7 @@ impl PeerRepository for SurrealPeerRepository {
             "UPDATE phoenix_peer_pairing SET inbound_token_hash=$digest, outbound_token=$bearer WHERE owner_id=$owner AND record_id=$peer AND state='paired' RETURN AFTER;",
             vec![
                 ("digest", value(digest)),
-                ("bearer", value(token.to_string())),
+                ("bearer", value(encrypted_bearer)),
                 ("owner", value(self.owner_id.clone())),
                 ("peer", value(peer_id.to_string())),
             ],
@@ -620,12 +894,39 @@ impl PeerRepository for SurrealPeerRepository {
         Ok(rows.into_iter().next().map(|row| row.record_id))
     }
     async fn peer_outbound_token(&self, peer_id: &str) -> Result<Option<String>> {
+        let peer_id = peer_id.trim();
         let rows: Vec<Pairing> = self.core.engine().query_with(
             "SELECT * FROM phoenix_peer_pairing WHERE owner_id=$owner AND record_id=$peer AND state='paired' LIMIT 1;",
-            vec![("owner", value(self.owner_id.clone())), ("peer", value(peer_id.trim().to_string()))],
+            vec![("owner", value(self.owner_id.clone())), ("peer", value(peer_id.to_string()))],
         ).await.map_err(Self::err)?;
         // A revoked pairing resolves to nothing: the credential dies with the pairing.
-        Ok(rows.into_iter().next().and_then(|row| row.outbound_token))
+        let Some(stored) = rows.into_iter().next().and_then(|row| row.outbound_token) else {
+            return Ok(None);
+        };
+        if stored.starts_with(ENCRYPTED_PEER_BEARER_PREFIX) {
+            return decrypt_peer_bearer(&self.owner_id, peer_id, &stored).map(Some);
+        }
+
+        // Preserve existing installations that have not configured the external
+        // encryption key. Once the key is configured, upgrade legacy plaintext
+        // in place before returning the bearer. Conditional update prevents a
+        // concurrent rotation from causing the old value to be resurrected.
+        if std::env::var_os("PHOENIX_CREDENTIAL_KEY").is_some() {
+            let encrypted = encrypt_peer_bearer(&self.owner_id, peer_id, &stored)?;
+            let upgraded: Vec<Pairing> = self.core.engine().query_with(
+                "UPDATE phoenix_peer_pairing SET outbound_token=$encrypted WHERE owner_id=$owner AND record_id=$peer AND state='paired' AND outbound_token=$legacy RETURN AFTER;",
+                vec![
+                    ("encrypted", value(encrypted)),
+                    ("owner", value(self.owner_id.clone())),
+                    ("peer", value(peer_id.to_string())),
+                    ("legacy", value(stored.clone())),
+                ],
+            ).await.map_err(Self::err)?;
+            if upgraded.is_empty() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(stored))
     }
     async fn peer_conversation_owner(&self, peer_id: &str) -> Result<Option<String>> {
         let rows: Vec<Pairing> = self.core.engine().query_with(

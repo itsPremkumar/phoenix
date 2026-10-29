@@ -44,6 +44,28 @@ pub(crate) fn ledger_for(
     }
 }
 
+/// Validate references minted by the SurrealDB credential vault. Older configured
+/// references remain accepted for compatibility; new `credref_` values must resolve
+/// inside the caller's owner-scoped ledger before another capability can store them.
+pub(crate) async fn validate_credential_reference(
+    ledger: &Arc<dyn CapabilityLedger>,
+    credential_ref: &str,
+) -> Result<(), Response> {
+    let raw_reference = credential_ref;
+    let credential_ref = raw_reference.trim();
+    if !credential_ref.starts_with("credref_") {
+        return Ok(());
+    }
+    if credential_ref != raw_reference {
+        return Err(bad("credential references must not contain surrounding whitespace"));
+    }
+    match ledger.get("credential_vault", credential_ref).await {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(not_found(format!("credential reference `{credential_ref}`"))),
+        Err(error) => Err(map_error(error)),
+    }
+}
+
 /// 503 for a capability whose durable backend is absent.
 pub(crate) fn unavailable(message: impl AsRef<str>) -> Response {
     (

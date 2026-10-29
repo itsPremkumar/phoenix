@@ -75,7 +75,7 @@ side effects, persistence, and response meaning are preserved.
 | Run feedback | `phoenix-api::routes::threads`, conversation repository | Ported: one-rating-per-run upsert, run-scoped delete, and the run-scoped read `GET /api/runs/{run_id}/feedback` |
 | Provider credentials and model discovery | `phoenix-models`, `phoenix-secrets`, configuration loader | Configured model listing and live per-provider discovery are implemented; Alpha's provider catalog and credential-management UI are not equivalent |
 | Multimodal speech, OCR and image generation | `phoenix-tools::audio`, `phoenix-tools::vision`, `phoenix-models::ImageRequest`, `/api/multimodal/*` | Configured OpenAI-compatible TTS/STT use bounded audio clients; OCR accepts bounded frontend multipart images and calls Phoenix's configured vision model; image generation calls the configured Phoenix image model and returns Alpha's URL/base64 response shape. Owner-scoped execution state and journal events use the SurrealDB capability ledger; history list/detail/event routes are available. Only metadata, text/prompt lengths and result sizes are persisted, not uploaded media or generated payloads. The realtime socket now provides authenticated PCM push-to-talk plus configurable energy endpointing through the configured STT client; wake-word recognition and Alpha's local fallback chains remain unported. Source-only and unverified |
-| Channels, notifications and peer connectivity | `phoenix-channels`, `phoenix-a2a`, Phoenix peer routes | Partial. `GET /api/channels/providers` now matches the frontend's catalog envelope, and Telegram/Discord/Slack `{values}` writes encrypt secret fields with AES-256-GCM before storing them in the owner-scoped SurrealDB capability ledger; see [`CHANNEL_CREDENTIALS.md`](CHANNEL_CREDENTIALS.md). This is credential persistence only: it does not activate adapters or create Alpha-compatible user bindings/pairing codes. Webhook/email are catalogued but do not have credential forms; Alpha-only Feishu, DingTalk, WeChat, WeCom and Buzz adapters remain unavailable. The generic `/api/credentials/submit` handler still needs a real durable vault integration and currently must not be treated as proof that a credential was stored. Runtime adapter lifecycle and notification parity remain open. Peer APIs and the authenticated WebSocket are registered, with runtime verification still required. Source-written and unverified. |
+| Channels, notifications and peer connectivity | `phoenix-channels`, `phoenix-a2a`, Phoenix peer routes | Partial. `GET /api/channels/providers` matches the frontend catalog envelope; Telegram/Discord/Slack `{values}` writes and generic `/api/credentials/submit` encrypt secrets with AES-256-GCM in the caller's owner-scoped SurrealDB ledger. Credential requests are now owner-scoped there as well; old ownerless requests remain available only to the local operator. This is credential persistence only: it does not activate adapters or create Alpha-compatible user bindings/pairing codes. MCP/Lark/model-provider configuration validates vault references, but runtime consumers do not yet resolve them. Webhook/email are catalogued but have no credential forms; Alpha-only Feishu, DingTalk, WeChat, WeCom and Buzz adapters remain unavailable. Runtime adapter lifecycle and notification parity remain open. Peer APIs and the authenticated WebSocket are registered, with runtime verification still required. Source-written and unverified. |
 | Durable MCP tasks | `phoenix-mcp::tasks` defines normalized states, request validation, ordinary submit/status/cancel tool drivers, a leased retrying worker, and service settings. `phoenix-tools` intercepts only explicitly configured submit tools after normal tool authorization, stamps authenticated owner/thread/run/call identity, and routes remote calls through MCP trust and spend controls. Phoenix startup composes the worker only with SurrealDB and enabled server task contracts; authenticated owner-scoped list/detail/cancel-request routes use the same SurrealDB repository. Terminal task changes and already-terminal submissions write a stable owner-scoped inbox notice atomically; an Agent adapter dispatches and observes a deterministic thread-bound notification run with retry/dead-letter handling. `[server].max_in_flight_runs` now bounds accepted run starts; capacity refusals are recognized and deferred without consuming the delivery retry budget. | Partial and unverified. Source implementation now includes the Alpha-style Agent notification lifecycle, bounded retry, durable exponential capacity backoff, and stable run identity across observation cycles. SurrealDB integration coverage was added but neither compiled nor run; deployment behavior and restart recovery remain unverified. The SQLite compatibility repository fails closed; enabling the worker with SQLite is rejected at startup. |
 | Arena, capability mesh and enterprise panels | `phoenix-harness`, `phoenix-evals`, `phoenix-orchestrator`, `phoenix-api::routes::arena`, `capability_mesh`, and parity arena routes | Capability-mesh composition, routing, and team paths are registered against Phoenix's capability repository; repository failures now return API errors instead of fabricated empty results. Arena has durable run/config/profile paths but remains only a partial behavioral port. |
 
@@ -133,12 +133,12 @@ migration story and API/runtime tests are complete.
 
 The source-only route inventory was refreshed on 2026-10-29 with
 `node scripts/alpha_frontend_gap.mjs --write-ledger`: 962 Alpha method/path pairs,
-1,452 Phoenix route registrations, 961 direct or explicitly mapped route matches,
-and one missing Alpha route, `WS /api/peer-network/ws`. The current worktree now
-registers that socket, checks a peer bearer before upgrade, and acknowledges only
-after the shared persistence handler succeeds. This change has not been compiled or
-exercised; regenerate the inventory after verification. Route registration coverage
-is not behavioral parity; the transport gaps and their limits are in
+1,452 Phoenix route registrations and 962 direct or explicitly mapped Alpha route
+matches, with zero syntax-level pending routes in the 2026-10-29 static source scan.
+The scanner now sees `WS /api/peer-network/ws`; its handler checks a peer bearer before
+upgrade and acknowledges only after the shared persistence handler succeeds. This
+source has not been compiled or exercised. Route registration coverage is not behavioral
+parity; the transport gaps and their limits are in
 [`PENDING_ENDPOINTS.md`](PENDING_ENDPOINTS.md).
 
 Follow-up source review confirmed additional peer-network behavior gaps even on
@@ -147,9 +147,11 @@ responses, remote pairing ingress/egress, SurrealDB-backed invite lifecycle,
 installation identity, HTTP delivery with WebSocket fallback, UDP discovery,
 GitHub rendezvous, and durable pairing throttling. A source-only automatic peer-turn
 path now checks active pairing, separate blocked-peer state, and explicit auto-reply
-consent before an actionable message can create a bounded run. Durable claim/recovery,
-runtime verification, mDNS, invite replay epochs, and encryption for the retrievable
-outbound bearer remain open. New two-server coverage is authored but uncompiled and
+consent before an actionable message can create a bounded run. New SurrealDB peer
+bearers use AES-256-GCM bound to owner and peer identity; legacy plaintext rows upgrade
+conditionally on read when `PHOENIX_CREDENTIAL_KEY` is configured. Durable
+claim/recovery, runtime verification, mDNS, invite replay epochs, and complete legacy
+bearer conversion remain open. New two-server coverage is authored but uncompiled and
 unrun. The detailed current-state matrix is in
 [`PENDING_ENDPOINTS.md`](PENDING_ENDPOINTS.md). These are behavioral gaps and do
 not change the route-shape metric above.

@@ -63,7 +63,7 @@ fn provider_fields(provider: &str) -> &'static [(&'static str, &'static str, boo
 /// Encrypt a provider secret with AES-256-GCM. The key is deliberately external to
 /// SurrealDB so a database backup alone cannot reveal credentials. Operators must set
 /// PHOENIX_CREDENTIAL_KEY to base64-encoded 32-byte key material and back it up separately.
-fn encrypt_channel_secret(secret: &str, owner_id: &str, provider: &str, field: &str) -> Result<Value, String> {
+pub(crate) fn encrypt_channel_secret(secret: &str, owner_id: &str, provider: &str, field: &str) -> Result<Value, String> {
     let key = std::env::var("PHOENIX_CREDENTIAL_KEY")
         .map_err(|_| "PHOENIX_CREDENTIAL_KEY is required to save channel credentials".to_owned())?;
     let key = base64::engine::general_purpose::STANDARD
@@ -88,6 +88,60 @@ fn encrypt_channel_secret(secret: &str, owner_id: &str, provider: &str, field: &
         "nonce": base64::engine::general_purpose::STANDARD.encode(&nonce[..12]),
         "ciphertext": base64::engine::general_purpose::STANDARD.encode(ciphertext),
     }))
+}
+
+/// Decrypt one stored channel secret for the matching owner/provider/field context.
+///
+/// This is intentionally not used by the HTTP read routes. It is the runtime-side
+/// primitive for a future owner-scoped adapter supervisor; authentication failure or
+/// mismatched AAD fails closed instead of returning a possibly substituted credential.
+pub(crate) fn decrypt_channel_secret(
+    envelope: &Value,
+    owner_id: &str,
+    provider: &str,
+    field: &str,
+) -> Result<String, String> {
+    if envelope.get("algorithm").and_then(Value::as_str) != Some("aes-256-gcm")
+        || envelope.get("aad_version").and_then(Value::as_u64) != Some(1)
+    {
+        return Err("unsupported encrypted channel credential envelope".to_owned());
+    }
+    let key = std::env::var("PHOENIX_CREDENTIAL_KEY")
+        .map_err(|_| "PHOENIX_CREDENTIAL_KEY is required to use channel credentials".to_owned())?;
+    let key = base64::engine::general_purpose::STANDARD
+        .decode(key.trim())
+        .map_err(|_| "PHOENIX_CREDENTIAL_KEY must be base64-encoded 32-byte key material".to_owned())?;
+    let key: [u8; 32] = key
+        .try_into()
+        .map_err(|_| "PHOENIX_CREDENTIAL_KEY must decode to exactly 32 bytes".to_owned())?;
+    let cipher = Aes256Gcm::new_from_slice(&key)
+        .map_err(|_| "could not initialize the credential encryption key".to_owned())?;
+    let nonce = envelope
+        .get("nonce")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "encrypted channel credential is missing its nonce".to_owned())?;
+    let nonce = base64::engine::general_purpose::STANDARD
+        .decode(nonce)
+        .map_err(|_| "encrypted channel credential has an invalid nonce".to_owned())?;
+    let nonce: [u8; 12] = nonce
+        .try_into()
+        .map_err(|_| "encrypted channel credential nonce has an invalid length".to_owned())?;
+    let ciphertext = envelope
+        .get("ciphertext")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "encrypted channel credential is missing its ciphertext".to_owned())?;
+    let ciphertext = base64::engine::general_purpose::STANDARD
+        .decode(ciphertext)
+        .map_err(|_| "encrypted channel credential has invalid ciphertext encoding".to_owned())?;
+    let aad = format!("phoenix-channel-credential:v1:{owner_id}:{provider}:{field}");
+    let plaintext = cipher
+        .decrypt(
+            Nonce::from_slice(&nonce),
+            Payload { msg: &ciphertext, aad: aad.as_bytes() },
+        )
+        .map_err(|_| "channel credential authentication failed".to_owned())?;
+    String::from_utf8(plaintext)
+        .map_err(|_| "decrypted channel credential is not valid UTF-8".to_owned())
 }
 
 fn credential_encryption_unavailable(message: impl AsRef<str>) -> Response {
@@ -141,7 +195,7 @@ fn reject_secrets(body: &Value) -> Result<(), Response> {
     for field in ["token", "bot_token", "api_key", "secret", "password", "app_secret"] {
         if body.get(field).is_some() {
             return Err(bad(format!(
-                "`{field}` must not be sent; use `credential_ref` and keep the secret in the environment or the vault"
+                "`{field}` must not be sent at the top level; use the supported provider field under `values` so Phoenix can encrypt it before storage"
             )));
         }
     }
@@ -279,6 +333,10 @@ async fn set_runtime_config(
                         }
                         Err(error) => return credential_encryption_unavailable(error),
                     },
+                    Some(_) if *required => return bad(format!("`{name}` is required for `{channel}`; remove the complete provider configuration to clear it")),
+                    Some(_) => {
+                        encrypted_values.remove(*name);
+                    }
                     _ if *required && !encrypted_values.contains_key(*name) => {
                         return bad(format!("`{name}` is required for `{channel}`"));
                     }
@@ -287,8 +345,10 @@ async fn set_runtime_config(
             } else if let Some(value) = submitted {
                 if !value.trim().is_empty() {
                     settings.insert((*name).to_owned(), json!(value.trim()));
-                } else if *required && !settings.contains_key(*name) {
+                } else if *required {
                     return bad(format!("`{name}` is required for `{channel}`"));
+                } else {
+                    settings.remove(*name);
                 }
             } else if *required && !settings.contains_key(*name) {
                 return bad(format!("`{name}` is required for `{channel}`"));

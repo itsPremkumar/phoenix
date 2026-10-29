@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     bad, conflict, created, journal, ledger_for, limit_from, load, map_error, mutate, new_id, not_found,
-    ok, record_json, required_str, unavailable,
+    ok, record_json, required_str, unavailable, validate_credential_reference,
 };
 use crate::AppState;
 
@@ -719,6 +719,11 @@ async fn add_mcp_server(
             "do not send credentials here; submit them through /api/credentials/submit and reference the credential id",
         );
     }
+    if let Some(credential_ref) = body.get("credential_ref").and_then(Value::as_str) {
+        if let Err(response) = validate_credential_reference(&ledger, credential_ref).await {
+            return response;
+        }
+    }
     // The record id is the server name: `PUT /api/mcp/config/server` and
     // `DELETE /api/mcp/config/servers/{name}` address servers by name, so a generated
     // id here would make both of them 404 on a server this route had just created.
@@ -989,6 +994,11 @@ async fn configure_provider(
             return bad(
                 "provider secrets must be submitted through /api/credentials/submit and referenced by `credential_ref`",
             );
+        }
+    }
+    if let Some(credential_ref) = body.get("credential_ref").and_then(Value::as_str) {
+        if let Err(response) = validate_credential_reference(&ledger, credential_ref).await {
+            return response;
         }
     }
     let id = provider.clone();

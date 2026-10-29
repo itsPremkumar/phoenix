@@ -236,6 +236,9 @@ async fn config_credentials(State(state): State<AppState>, principal: Principal,
         Ok(credential_ref) => credential_ref,
         Err(response) => return response,
     };
+    if let Err(response) = super::validate_credential_reference(&ledger, &credential_ref).await {
+        return response;
+    }
     let record = match current(&ledger).await {
         Ok(Some(record)) => record,
         Ok(None) => return conflict("install the integration before storing credentials"),
