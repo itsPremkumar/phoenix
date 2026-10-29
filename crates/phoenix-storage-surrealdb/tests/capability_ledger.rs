@@ -12,6 +12,8 @@ use serde_json::json;
 
 const DOWN: &str = include_str!("../../../migrations/surreal/0072_capability_ledger.down.surql");
 const UP: &str = include_str!("../../../migrations/surreal/0072_capability_ledger.up.surql");
+const THREAD_QUERY_DOWN: &str = include_str!("../../../migrations/surreal/0076_capability_thread_query.down.surql");
+const THREAD_QUERY_UP: &str = include_str!("../../../migrations/surreal/0076_capability_thread_query.up.surql");
 
 async fn ledger(owner: &str) -> SurrealCapabilityLedger {
     let engine = SurrealEngine::open_in_memory().await.expect("in-memory engine");
@@ -35,6 +37,38 @@ async fn put_get_and_list_round_trip() {
 
     let listed = ledger.list("completion_scope", None, 10).await.expect("list");
     assert_eq!(listed.len(), 1);
+}
+
+#[tokio::test]
+async fn thread_filtered_list_is_owner_scoped_and_filters_before_limit() {
+    let owner_a = ledger("owner-a").await;
+    let owner_b = owner_a.scoped_to("owner-b");
+    owner_a
+        .put("thread_subagent_batch", "batch-other", "queued", json!({"thread_id":"thread-b"}), Some(0))
+        .await
+        .expect("create other thread batch");
+    owner_a
+        .put("thread_subagent_batch", "batch-target", "queued", json!({"thread_id":"thread-a"}), Some(0))
+        .await
+        .expect("create target thread batch");
+    owner_b
+        .put("thread_subagent_batch", "batch-private", "queued", json!({"thread_id":"thread-a"}), Some(0))
+        .await
+        .expect("create private batch");
+
+    let listed = owner_a
+        .list_by_thread_id("thread_subagent_batch", "thread-a", 1)
+        .await
+        .expect("list target thread batches");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].record_id, "batch-target");
+
+    let private = owner_b
+        .list_by_thread_id("thread_subagent_batch", "thread-a", 10)
+        .await
+        .expect("list owner b batches");
+    assert_eq!(private.len(), 1);
+    assert_eq!(private[0].record_id, "batch-private");
 }
 
 #[tokio::test]
@@ -111,6 +145,55 @@ async fn journal_sequence_is_monotonic_per_record() {
 }
 
 #[tokio::test]
+async fn multimodal_execution_history_records_owner_scoped_lifecycle_events() {
+    let owner_a = ledger("owner-a").await;
+    let (started, start_event) = owner_a
+        .put_and_append_event(
+            "multimodal_request",
+            "stt_01",
+            "running",
+            json!({"kind": "stt", "input": {"suffix": "webm", "audio_bytes": 128}}),
+            Some(0),
+            "execution_started",
+            json!({"kind": "stt"}),
+        )
+        .await
+        .expect("create execution and its start event atomically");
+    assert_eq!(started.version, 1);
+    assert_eq!(start_event.seq, 1);
+
+    let (finished, finish_event) = owner_a
+        .put_and_append_event(
+            "multimodal_request",
+            "stt_01",
+            "succeeded",
+            json!({"kind": "stt", "result": {"transcript_characters": 18}}),
+            Some(started.version),
+            "execution_succeeded",
+            json!({"transcript_characters": 18}),
+        )
+        .await
+        .expect("persist terminal state and its event atomically");
+    assert_eq!(finished.version, 2);
+    assert_eq!(finish_event.seq, 2);
+
+    let history = owner_a
+        .events("multimodal_request", "stt_01", 0, 10)
+        .await
+        .expect("read lifecycle history");
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].kind, "execution_started");
+    assert_eq!(history[1].kind, "execution_succeeded");
+
+    let other_owner = ledger("owner-b").await;
+    assert!(other_owner
+        .get("multimodal_request", "stt_01")
+        .await
+        .expect("owner-scoped lookup")
+        .is_none());
+}
+
+#[tokio::test]
 async fn collection_and_id_validation_rejects_unsafe_names() {
     let ledger = ledger("owner-a").await;
     assert!(ledger.put("Bad Name", "x", "s", json!({}), Some(0)).await.is_err());
@@ -132,8 +215,13 @@ async fn reversible_migration_drops_and_restores_the_schema() {
         .await
         .expect("down migration applies");
 
-    // The records are gone with the tables.
-    assert!(ledger.get("mission", "m-1").await.expect("get after down").is_none());
+    // The records are gone with the tables. After `REMOVE TABLE` a read either
+    // returns nothing or fails because the table no longer exists; both mean "gone",
+    // and neither may return the record.
+    let after_down = ledger.get("mission", "m-1").await;
+    if let Ok(Some(record)) = &after_down {
+        panic!("record survived the down migration: {record:?}");
+    }
 
     engine
         .query::<serde_json::Value>(UP)
@@ -149,4 +237,14 @@ async fn reversible_migration_drops_and_restores_the_schema() {
         .put("mission", "m-2", "planned", json!({}), Some(0))
         .await;
     assert!(duplicate.is_err(), "Some(0) must refuse an existing record");
+}
+
+#[test]
+fn thread_query_migration_is_additive_and_reversible_without_dropping_records() {
+    assert!(THREAD_QUERY_UP.contains("DEFINE FIELD IF NOT EXISTS thread_id"));
+    assert!(THREAD_QUERY_UP.contains("capability_doc_thread"));
+    assert!(THREAD_QUERY_UP.contains("encoding::json::decode(body_json)"));
+    assert!(THREAD_QUERY_DOWN.contains("REMOVE INDEX IF EXISTS capability_doc_thread"));
+    assert!(THREAD_QUERY_DOWN.contains("REMOVE FIELD IF EXISTS thread_id"));
+    assert!(!THREAD_QUERY_DOWN.contains("REMOVE TABLE"));
 }

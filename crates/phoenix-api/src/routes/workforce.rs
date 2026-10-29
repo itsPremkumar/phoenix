@@ -1157,24 +1157,222 @@ async fn bot_work_discovery_match(
     State(state): State<AppState>,
     Json(body): Json<Value>,
 ) -> Response {
-    let bots = state
-        .store
-        .list_bots(None, None, 500)
-        .await
-        .unwrap_or_default();
-    let wanted = body.get("capability").and_then(Value::as_str).unwrap_or("");
-    let data = bots
+    let description = match body.get("task_description") {
+        Some(Value::String(description)) => {
+            let description = description.trim();
+            if !(3..=5_000).contains(&description.len()) {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "task_description must be between 3 and 5000 bytes",
+                );
+            }
+            description
+        }
+        Some(_) => {
+            return api_error(StatusCode::BAD_REQUEST, "task_description must be a string")
+        }
+        // Preserve Phoenix's earlier capability-only request while preferring Alpha's
+        // task-description contract whenever it is supplied.
+        None => match body.get("capability") {
+            Some(Value::String(capability)) => capability.trim(),
+            None | Some(Value::Null) => "",
+            Some(_) => return api_error(StatusCode::BAD_REQUEST, "capability must be a string"),
+        },
+    };
+    let required_skills = match body.get("required_skills") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(values)) if values.len() <= 64 => {
+            let mut skills = Vec::with_capacity(values.len());
+            for value in values {
+                let Some(skill) = value.as_str().map(str::trim) else {
+                    return api_error(
+                        StatusCode::BAD_REQUEST,
+                        "required_skills must contain strings",
+                    );
+                };
+                if skill.is_empty() || skill.len() > 128 {
+                    return api_error(
+                        StatusCode::BAD_REQUEST,
+                        "required_skills entries must be 1 to 128 bytes",
+                    );
+                }
+                skills.push(skill.to_ascii_lowercase());
+            }
+            skills
+        }
+        Some(Value::Array(_)) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "required_skills may contain at most 64 entries",
+            )
+        }
+        Some(_) => {
+            return api_error(StatusCode::BAD_REQUEST, "required_skills must be an array")
+        }
+    };
+    let required_department = match body.get("required_department") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) if value.trim().len() <= 128 => {
+            let value = value.trim();
+            (!value.is_empty()).then(|| value.to_ascii_lowercase())
+        }
+        Some(Value::String(_)) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "required_department must not exceed 128 bytes",
+            )
+        }
+        Some(_) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "required_department must be a string",
+            )
+        }
+    };
+    let limit = match body.get("limit") {
+        None => 5,
+        Some(value) => match value.as_u64().filter(|limit| (1..=20).contains(limit)) {
+            Some(limit) => limit as usize,
+            None => {
+                return api_error(StatusCode::BAD_REQUEST, "limit must be between 1 and 20")
+            }
+        },
+    };
+    let bots = match state.bots().list_bots(None, None, 500).await {
+        Ok(bots) => bots,
+        Err(error) => return crate::phoenix_error(error),
+    };
+    let task_tokens = work_discovery_tokens(description);
+    let mut matches = bots
         .iter()
         .filter(|bot| {
-            bot.state == "active"
-                && (wanted.is_empty()
-                    || parse_list(&bot.capabilities)
-                        .iter()
-                        .any(|capability| capability == wanted))
+            matches!(
+                phoenix_core::workforce::BotState::parse(&bot.state),
+                Some(
+                    phoenix_core::workforce::BotState::Active
+                        | phoenix_core::workforce::BotState::Sleeping
+                )
+            )
         })
-        .map(|bot| json!({"bot_id": bot.id, "name": bot.name, "department": bot.department}))
+        .map(|bot| {
+            let metadata = bot
+                .metadata
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .unwrap_or(Value::Null);
+            let capabilities = parse_list(&bot.capabilities);
+            let skills = parse_list(&bot.skills);
+            let responsibilities = metadata
+                .get("responsibilities")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>();
+            let domain = format!(
+                "{} {} {}",
+                bot.role,
+                responsibilities.join(" "),
+                capabilities.join(" ")
+            );
+            let domain_tokens = work_discovery_tokens(&domain);
+            let mut reasons = Vec::new();
+            let mut score = 0.0_f64;
+
+            if let Some(required_department) = required_department.as_deref() {
+                if bot.department.eq_ignore_ascii_case(required_department) {
+                    score += 0.20;
+                    reasons.push(format!("Department match ({})", bot.department));
+                } else {
+                    score -= 0.10;
+                }
+            } else {
+                score += 0.05;
+            }
+
+            let mut keyword_overlap = task_tokens
+                .intersection(&domain_tokens)
+                .cloned()
+                .collect::<Vec<_>>();
+            keyword_overlap.sort();
+            if !keyword_overlap.is_empty() {
+                score += (keyword_overlap.len() as f64 * 0.08).min(0.40);
+                reasons.push(format!(
+                    "Keyword match: {}",
+                    keyword_overlap.into_iter().take(4).collect::<Vec<_>>().join(", ")
+                ));
+            }
+
+            if required_skills.is_empty() {
+                score += 0.10;
+            } else {
+                let available = skills
+                    .iter()
+                    .chain(capabilities.iter())
+                    .map(|skill| skill.to_ascii_lowercase())
+                    .collect::<std::collections::HashSet<_>>();
+                let mut matched_skills = required_skills
+                    .iter()
+                    .filter(|skill| available.contains(*skill))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                matched_skills.sort();
+                if !matched_skills.is_empty() {
+                    score += ((matched_skills.len() as f64 / required_skills.len() as f64)
+                        * 0.25)
+                        .min(0.25);
+                    reasons.push(format!("Skills matched: {}", matched_skills.join(", ")));
+                }
+            }
+
+            let reputation = metadata
+                .get("reputation_score")
+                .and_then(Value::as_f64)
+                .filter(|value| value.is_finite() && (0.0..=1.0).contains(value));
+            score += reputation.unwrap_or(0.5) * 0.15;
+            let match_score = (score.clamp(0.05, 0.99) * 100.0).round() / 100.0;
+            json!({
+                "bot_id": bot.id,
+                "bot_name": bot.name,
+                "name": bot.name,
+                "display_name": bot.display_name,
+                "role": bot.role,
+                "department": bot.department,
+                "avatar": metadata.get("avatar").cloned().unwrap_or(Value::Null),
+                "status": bot.state,
+                "reputation_score": reputation,
+                "match_score": match_score,
+                "reasons": reasons,
+            })
+        })
         .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+    matches.sort_by(|left, right| {
+        right["match_score"]
+            .as_f64()
+            .unwrap_or_default()
+            .total_cmp(&left["match_score"].as_f64().unwrap_or_default())
+            .then_with(|| left["bot_name"].as_str().cmp(&right["bot_name"].as_str()))
+    });
+    matches.truncate(limit);
+    let count = matches.len();
+    let legacy_data = matches.clone();
+    Json(json!({"matches": matches, "data": legacy_data, "count": count})).into_response()
+}
+
+fn work_discovery_tokens(text: &str) -> std::collections::HashSet<String> {
+    let mut tokens = std::collections::HashSet::new();
+    let mut current = String::new();
+    for character in text.chars() {
+        if character.is_ascii_alphanumeric() || character == '_' {
+            current.push(character.to_ascii_lowercase());
+        } else if !current.is_empty() {
+            tokens.insert(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        tokens.insert(current);
+    }
+    tokens
 }
 
 // ---- swarm execution ------------------------------------------------------

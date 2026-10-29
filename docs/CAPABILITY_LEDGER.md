@@ -38,19 +38,21 @@ Defined once in `crates/phoenix-storage-surrealdb/src/schema.rs` (idempotent
 migration in `migrations/surreal/`:
 
 ```
-capability_record
+capability_doc
   collection   string      logical namespace, validated [a-z0-9_]
   record_id    string      caller id, unique per (owner, collection)
   owner_id     string
   state        string      lifecycle state, meaning owned by the capability
   version      int         starts at 1, +1 per successful write
   body_json    string      capability payload (opaque by design)
+  thread_id    option<string> denormalized query key for thread-scoped records
   created_at   datetime
   updated_at   datetime
   UNIQUE INDEX (owner_id, collection, record_id)
   INDEX        (owner_id, collection, state)
+  INDEX        (owner_id, collection, thread_id, updated_at)
 
-capability_event
+capability_doc_event
   event_id     string      UNIQUE
   collection   string
   record_id    string
@@ -64,8 +66,10 @@ capability_event
 
 `body_json` is a JSON *string* on purpose. The ledger owns durability, ordering and
 isolation; each capability owns its payload shape, so a capability can evolve its body
-without a schema migration. Everything that must be queried (state, version, owner,
-timestamps) is a first-class indexed column.
+without a schema migration. `thread_id` is an optional denormalized projection, kept in
+sync by both ledger write paths. It lets the batch list query filter by owner, collection
+and thread before applying the requested limit; the canonical batch payload remains in
+`body_json`.
 
 ### Is the ledger a second database?
 
@@ -120,14 +124,23 @@ which is a correct and distinguishable answer rather than a silent 404.
 |---|---|
 | `migrations/surreal/0072_capability_ledger.up.surql` | creates both tables, fields and indexes (idempotent) |
 | `migrations/surreal/0072_capability_ledger.down.surql` | drops both tables and their data |
+| `migrations/surreal/0076_capability_thread_query.up.surql` | adds and backfills an indexed thread lookup projection; leaves payloads and journals intact |
+| `migrations/surreal/0076_capability_thread_query.down.surql` | removes only the lookup index and projection; canonical records remain |
 
 Apply:
 
 ```powershell
 surreal sql --endpoint http://127.0.0.1:8000 --ns phoenix --db phoenix --file migrations\surreal\0072_capability_ledger.up.surql
+surreal sql --endpoint http://127.0.0.1:8000 --ns phoenix --db phoenix --file migrations\surreal\0076_capability_thread_query.up.surql
 ```
 
-Revert (destructive - take a backup first):
+Revert only the thread lookup projection (non-destructive to canonical records):
+
+```powershell
+surreal sql --endpoint http://127.0.0.1:8000 --ns phoenix --db phoenix --file migrations\surreal\0076_capability_thread_query.down.surql
+```
+
+Revert the original ledger schema (destructive - take a backup first):
 
 ```powershell
 surreal sql --endpoint http://127.0.0.1:8000 --ns phoenix --db phoenix --file migrations\surreal\0072_capability_ledger.down.surql
@@ -158,15 +171,15 @@ surreal sql --ns phoenix --db phoenix --pretty `
 `migrations/surreal/export_capability.sql` is:
 
 ```sql
-SELECT * FROM capability_record;
-SELECT * FROM capability_event ORDER BY at ASC;
+SELECT * FROM capability_doc;
+SELECT * FROM capability_doc_event ORDER BY at ASC;
 ```
 
 ### 5.2 Journal replay (bounded by the 30-day CHANGEFEED window)
 
 ```sql
-SHOW CHANGES FOR TABLE capability_record SINCE d'2026-10-01T00:00:00Z' LIMIT 1000;
-SHOW CHANGES FOR TABLE capability_event  SINCE d'2026-10-01T00:00:00Z' LIMIT 1000;
+SHOW CHANGES FOR TABLE capability_doc SINCE d'2026-10-01T00:00:00Z' LIMIT 1000;
+SHOW CHANGES FOR TABLE capability_doc_event  SINCE d'2026-10-01T00:00:00Z' LIMIT 1000;
 ```
 
 Use this to reconstruct a record's history after an accidental delete inside the
@@ -234,7 +247,7 @@ Debugging tips specific to this work:
   the composition that built the router - check the serve path, not the handler.
 - A 409 with `version_conflict` is expected under concurrent writes; the helper retries
   once, so a persistent 409 means a real conflicting writer.
-- `SELECT * FROM capability_record WHERE collection = 'completion_scope'` is the fastest
+- `SELECT * FROM capability_doc WHERE collection = 'completion_scope'` is the fastest
   way to see what a capability actually persisted.
 
 ---
@@ -272,7 +285,7 @@ Crates in the dependency path of this work:
 | Crate | Role in this work |
 |---|---|
 | `phoenix-storage` | owns the contract: `capability_ledger::{CapabilityLedger, LedgerRecord, LedgerEvent, RecordWithEvents}`, validation, page-size limits |
-| `phoenix-storage-surrealdb` | the only adapter: `SurrealCapabilityLedger`, the `capability_record` / `capability_event` schema, the reversible migration pair, the backup module used by the recovery procedure |
+| `phoenix-storage-surrealdb` | the only adapter: `SurrealCapabilityLedger`, the `capability_doc` / `capability_doc_event` schema, the reversible migration pair, the backup module used by the recovery procedure |
 | `phoenix-api` | `AppState::capability_ledger`, `Extras::capability_ledger`, per-request scoping in the `ScopedAppState` extractor, `routes/parity/*` |
 | `phoenix-identity` | `Principal`; `memory_owner_for_principal` turns it into the ledger's `owner_id` |
 | `phoenix-core` | `PhoenixError` (error-to-status mapping), `EventId`, `RunId`, `GoalId` |

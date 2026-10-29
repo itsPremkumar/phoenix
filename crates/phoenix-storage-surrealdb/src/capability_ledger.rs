@@ -2,9 +2,9 @@
 //!
 //! Two schemafull tables carry every parity capability:
 //!
-//! * `capability_record` - one row per (owner, collection, record_id), with a
+//! * `capability_doc` - one row per (owner, collection, record_id), with a
 //!   monotonic `version` used for optimistic concurrency.
-//! * `capability_event` - the append-only journal, sequenced per record.
+//! * `capability_doc_event` - the append-only journal, sequenced per record.
 //!
 //! Both are `CHANGEFEED`, so an operator can replay exactly what a capability did
 //! during a run, and both are owner-scoped in every statement: a record cannot be
@@ -37,6 +37,7 @@ struct CapabilityRecordRow {
     state: String,
     version: i64,
     body_json: String,
+    thread_id: Option<String>,
     created_at: Datetime,
     updated_at: Datetime,
 }
@@ -56,6 +57,8 @@ struct CapabilityEventRow {
 
 #[derive(Debug, Clone, SurrealValue)]
 struct MaxSeqRow {
+    // `math::max` yields a SurrealDB `number`, not an `int`; decoding into i64 fails
+    // with "Expected int, got number", which silently dropped every journal write.
     max_seq: Option<i64>,
 }
 
@@ -140,6 +143,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
         }
         let body_json = serde_json::to_string(&body)
             .map_err(|error| PhoenixError::Invalid(format!("body is not serialisable: {error}")))?;
+        let thread_id = body.get("thread_id").and_then(serde_json::Value::as_str).map(str::to_owned);
         match self.get(collection, record_id).await? {
             None => {
                 if let Some(expected) = expected_version {
@@ -151,13 +155,14 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                     .engine
                     .query_with(
                         r#"
-                        CREATE type::record('capability_record', $rid) CONTENT {
+                        CREATE type::record('capability_doc', $rid) CONTENT {
                             collection: $collection,
                             record_id: $record_id,
                             owner_id: $owner,
                             state: $state,
                             version: 1,
                             body_json: $body,
+                            thread_id: $thread_id,
                             created_at: time::now(),
                             updated_at: time::now()
                         } RETURN AFTER;
@@ -169,6 +174,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                             ("owner", value(self.owner_id.clone())),
                             ("state", value(state.to_owned())),
                             ("body", value(body_json)),
+                            ("thread_id", value(thread_id)),
                         ],
                     )
                     .await
@@ -192,9 +198,10 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                     .engine
                     .query_with(
                         r#"
-                        UPDATE capability_record SET
+                        UPDATE capability_doc SET
                             state = $state,
                             body_json = $body,
+                            thread_id = $thread_id,
                             version = $next,
                             updated_at = time::now()
                         WHERE owner_id = $owner
@@ -206,6 +213,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                         vec![
                             ("state", value(state.to_owned())),
                             ("body", value(body_json)),
+                            ("thread_id", value(thread_id)),
                             ("next", value(next as i64)),
                             ("current", value(existing.version as i64)),
                             ("owner", value(self.owner_id.clone())),
@@ -243,6 +251,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
         }
         let body_json = serde_json::to_string(&body)
             .map_err(|error| PhoenixError::Invalid(format!("body is not serialisable: {error}")))?;
+        let thread_id = body.get("thread_id").and_then(serde_json::Value::as_str).map(str::to_owned);
         let event_body_json = serde_json::to_string(&event_body).map_err(|error| {
             PhoenixError::Invalid(format!("event body is not serialisable: {error}"))
         })?;
@@ -259,7 +268,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
             .transaction(move |transaction| {
                 Box::pin(async move {
                     let mut current_response = transaction
-                        .query("SELECT * FROM capability_record WHERE owner_id = $owner AND collection = $collection AND record_id = $record_id LIMIT 1;")
+                        .query("SELECT * FROM capability_doc WHERE owner_id = $owner AND collection = $collection AND record_id = $record_id LIMIT 1;")
                         .bind(("owner", value(owner_id.clone())))
                         .bind(("collection", value(collection.clone())))
                         .bind(("record_id", value(record_id.clone())))
@@ -297,9 +306,10 @@ impl CapabilityLedger for SurrealCapabilityLedger {
 
                     let mut record_response = if existing.is_some() {
                         transaction
-                            .query("UPDATE capability_record SET state = $state, body_json = $body, version = $next, updated_at = time::now() WHERE owner_id = $owner AND collection = $collection AND record_id = $record_id AND version = $current RETURN AFTER;")
+                        .query("UPDATE capability_doc SET state = $state, body_json = $body, thread_id = $thread_id, version = $next, updated_at = time::now() WHERE owner_id = $owner AND collection = $collection AND record_id = $record_id AND version = $current RETURN AFTER;")
                             .bind(("state", value(state.clone())))
                             .bind(("body", value(body_json.clone())))
+                            .bind(("thread_id", value(thread_id.clone())))
                             .bind(("next", value(next_version)))
                             .bind(("current", value(next_version.saturating_sub(1))))
                             .bind(("owner", value(owner_id.clone())))
@@ -311,13 +321,14 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                             .map_err(|error| SurrealError::Query(format!("cannot update capability record in transaction: {error}")))?
                     } else {
                         transaction
-                            .query("CREATE type::record('capability_record', $rid) CONTENT { collection: $collection, record_id: $record_id, owner_id: $owner, state: $state, version: 1, body_json: $body, created_at: time::now(), updated_at: time::now() } RETURN AFTER;")
+                            .query("CREATE type::record('capability_doc', $rid) CONTENT { collection: $collection, record_id: $record_id, owner_id: $owner, state: $state, version: 1, body_json: $body, thread_id: $thread_id, created_at: time::now(), updated_at: time::now() } RETURN AFTER;")
                             .bind(("rid", value(record_db_id)))
                             .bind(("collection", value(collection.clone())))
                             .bind(("record_id", value(record_id.clone())))
                             .bind(("owner", value(owner_id.clone())))
                             .bind(("state", value(state)))
                             .bind(("body", value(body_json)))
+                            .bind(("thread_id", value(thread_id)))
                             .await
                             .map_err(|error| SurrealError::Query(format!("cannot create capability record in transaction: {error}")))?
                             .check()
@@ -333,7 +344,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                     };
 
                     let mut max_response = transaction
-                        .query("SELECT math::max(seq) AS max_seq FROM capability_event WHERE owner_id = $owner AND collection = $collection AND record_id = $record_id GROUP ALL;")
+                        .query("SELECT VALUE seq FROM capability_doc_event WHERE owner_id = $owner AND collection = $collection AND record_id = $record_id ORDER BY seq DESC LIMIT 1;")
                         .bind(("owner", value(owner_id.clone())))
                         .bind(("collection", value(collection.clone())))
                         .bind(("record_id", value(record_id.clone())))
@@ -341,12 +352,12 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                         .map_err(|error| SurrealError::Query(format!("cannot allocate capability event sequence: {error}")))?
                         .check()
                         .map_err(|error| SurrealError::Query(format!("cannot allocate capability event sequence: {error}")))?;
-                    let max_rows: Vec<MaxSeqRow> = max_response
+                    let max_rows: Vec<i64> = max_response
                         .take(0)
                         .map_err(|error| SurrealError::Query(format!("cannot decode capability event sequence: {error}")))?;
-                    let seq = max_rows.first().and_then(|row| row.max_seq).unwrap_or(0).saturating_add(1);
+                    let seq = max_rows.first().copied().unwrap_or(0) + 1;
                     let mut event_response = transaction
-                        .query("CREATE type::record('capability_event', $rid) CONTENT { event_id: $event_id, collection: $collection, record_id: $record_id, owner_id: $owner, seq: $seq, kind: $kind, body_json: $body, at: time::now() } RETURN AFTER;")
+                        .query("CREATE type::record('capability_doc_event', $rid) CONTENT { event_id: $event_id, collection: $collection, record_id: $record_id, owner_id: $owner, seq: $seq, kind: $kind, body_json: $body, at: time::now() } RETURN AFTER;")
                         .bind(("rid", value(event_id.clone())))
                         .bind(("event_id", value(event_id)))
                         .bind(("collection", value(collection)))
@@ -386,7 +397,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
             .engine
             .query_with(
                 r#"
-                SELECT * FROM capability_record
+                SELECT * FROM capability_doc
                 WHERE owner_id = $owner
                   AND collection = $collection
                   AND record_id = $record_id
@@ -416,7 +427,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                 .engine
                 .query_with(
                     r#"
-                        SELECT * FROM capability_record
+                        SELECT * FROM capability_doc
                         WHERE owner_id = $owner
                           AND collection = $collection
                           AND state = $state
@@ -436,7 +447,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                 .engine
                 .query_with(
                     r#"
-                        SELECT * FROM capability_record
+                        SELECT * FROM capability_doc
                         WHERE owner_id = $owner
                           AND collection = $collection
                         ORDER BY updated_at DESC
@@ -454,6 +465,37 @@ impl CapabilityLedger for SurrealCapabilityLedger {
         rows.into_iter().map(Self::record).collect()
     }
 
+    async fn list_by_thread_id(
+        &self,
+        collection: &str,
+        thread_id: &str,
+        limit: usize,
+    ) -> Result<Vec<LedgerRecord>> {
+        validate_collection(collection)?;
+        validate_record_id(thread_id)?;
+        let rows: Vec<CapabilityRecordRow> = self
+            .engine
+            .query_with(
+                r#"
+                SELECT * FROM capability_doc
+                WHERE owner_id = $owner
+                  AND collection = $collection
+                  AND thread_id = $thread_id
+                ORDER BY updated_at DESC
+                LIMIT $limit;
+                "#,
+                vec![
+                    ("owner", value(self.owner_id.clone())),
+                    ("collection", value(collection.to_owned())),
+                    ("thread_id", value(thread_id.to_owned())),
+                    ("limit", value(clamp_limit(Some(limit)) as i64)),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        rows.into_iter().map(Self::record).collect()
+    }
+
     async fn delete(&self, collection: &str, record_id: &str) -> Result<bool> {
         validate_collection(collection)?;
         validate_record_id(record_id)?;
@@ -461,7 +503,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
             .engine
             .query_with(
                 r#"
-                DELETE capability_record
+                DELETE capability_doc
                 WHERE owner_id = $owner
                   AND collection = $collection
                   AND record_id = $record_id
@@ -498,15 +540,15 @@ impl CapabilityLedger for SurrealCapabilityLedger {
         // spinning.
         let mut last_error: Option<PhoenixError> = None;
         for _ in 0..3 {
-            let max: Vec<MaxSeqRow> = self
+            let max: Vec<i64> = self
                 .engine
                 .query_with(
                     r#"
-                    SELECT math::max(seq) AS max_seq FROM capability_event
+                    SELECT VALUE seq FROM capability_doc_event
                     WHERE owner_id = $owner
                       AND collection = $collection
                       AND record_id = $record_id
-                    GROUP ALL;
+                    ORDER BY seq DESC LIMIT 1;
                     "#,
                     vec![
                         ("owner", value(self.owner_id.clone())),
@@ -516,16 +558,17 @@ impl CapabilityLedger for SurrealCapabilityLedger {
                 )
                 .await
                 .map_err(Self::storage)?;
-            let next = max
-                .first()
-                .and_then(|row| row.max_seq)
-                .unwrap_or(0)
-                .saturating_add(1);
+            let next = max.first().copied().unwrap_or(0) + 1;
+
+
+
+
+
             let attempt: SurrealResult<Vec<CapabilityEventRow>> = self
                 .engine
                 .query_with(
                     r#"
-                    CREATE type::record('capability_event', $rid) CONTENT {
+                    CREATE type::record('capability_doc_event', $rid) CONTENT {
                         event_id: $event_id,
                         collection: $collection,
                         record_id: $record_id,
@@ -580,7 +623,7 @@ impl CapabilityLedger for SurrealCapabilityLedger {
             .engine
             .query_with(
                 r#"
-                SELECT * FROM capability_event
+                SELECT * FROM capability_doc_event
                 WHERE owner_id = $owner
                   AND collection = $collection
                   AND record_id = $record_id

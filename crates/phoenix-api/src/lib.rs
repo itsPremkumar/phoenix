@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod ownership;
 pub mod routes;
+mod background_jobs;
 mod workforce;
 
 use axum::{
@@ -41,6 +42,14 @@ use crate::auth::AuthService;
 #[derive(Clone)]
 pub struct AppState {
     pub(crate) store: Store,
+    /// Priority-aware bounded host-job execution admission.
+    pub(crate) background_job_dispatcher: background_jobs::BackgroundJobDispatcher,
+    /// Bounded accepted queue for background jobs waiting for an execution slot.
+    pub(crate) background_job_queue_admission: std::sync::Arc<tokio::sync::Semaphore>,
+    /// Live cancellation handles for host jobs in this server process.
+    pub(crate) background_job_cancellations: std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<String, tokio_util::sync::CancellationToken>>,
+    >,
     pub(crate) config: Config,
     pub(crate) agent: AgentRunner,
     pub(crate) tools: ToolRegistry,
@@ -108,6 +117,8 @@ pub struct AppState {
     pub(crate) task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
     /// Owner-scoped durable records for remote ordinary-MCP tasks.
     pub(crate) mcp_task_repository: Option<std::sync::Arc<dyn phoenix_storage::McpTaskRepository>>,
+    /// Optional primary-database backend for war-room records and transcripts.
+    pub(crate) war_room_repository: Option<std::sync::Arc<dyn phoenix_storage::WarRoomRepository>>,
     /// True only when the durable MCP task poll/cancel worker is started.
     pub(crate) mcp_task_worker_available: bool,
     /// Optional backend for bot profiles and operator-visible agent catalogs.
@@ -586,6 +597,7 @@ pub fn router_with_automations(
             managed_subagent_repository: None,
             task_repository: None,
             mcp_task_repository: None,
+            war_room_repository: None,
             mcp_task_worker_available: false,
             goal_repository: None,
             goal_contract_repository: None,
@@ -689,6 +701,8 @@ pub struct Extras {
     pub task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
     /// Optional owner-scoped store for external MCP task handles.
     pub mcp_task_repository: Option<std::sync::Arc<dyn phoenix_storage::McpTaskRepository>>,
+    /// Optional primary-database backend for war-room records and transcripts.
+    pub war_room_repository: Option<std::sync::Arc<dyn phoenix_storage::WarRoomRepository>>,
     /// Host lifecycle reports whether the MCP task worker is running.
     pub mcp_task_worker_available: bool,
     /// Optional owner-scoped goal loop repository shared with agent turns.
@@ -886,6 +900,10 @@ pub fn router_with_extras(
     plugin_statuses: Vec<PluginStatus>,
     mut extras: Extras,
 ) -> Router {
+    let background_job_capacity = config.server.max_in_flight_runs;
+    let background_job_queue_capacity = background_job_capacity
+        .saturating_mul(crate::routes::parity::surfaces::BACKGROUND_JOB_QUEUE_MULTIPLIER)
+        .max(background_job_capacity);
     let plugin_routes = std::mem::take(&mut extras.plugin_routes);
     if let Some(repository) = extras.session_search_repository.clone() {
         tools = tools.with_session_search_repository(repository);
@@ -1219,6 +1237,13 @@ pub fn router_with_extras(
         ))
         .with_state(AppState {
             store: store.clone(),
+            background_job_dispatcher: background_jobs::BackgroundJobDispatcher::new(
+                std::sync::Arc::new(tokio::sync::Semaphore::new(background_job_capacity)),
+            ),
+            background_job_queue_admission: std::sync::Arc::new(tokio::sync::Semaphore::new(
+                background_job_queue_capacity,
+            )),
+            background_job_cancellations: std::sync::Arc::default(),
             channels: std::sync::Arc::new(tokio::sync::RwLock::new(
                 phoenix_channels::ChannelManager::new(store.clone()),
             )),
@@ -1292,10 +1317,25 @@ pub fn router_with_extras(
                     // to another store.
                     None => runner,
                 };
-                match extras.letta.clone() {
+                let runner = match extras.letta.clone() {
                     Some(service) => runner.with_letta(service),
                     None => runner,
+                };
+                if let (Some(conversations), Some(runs)) = (
+                    extras.conversation_repository.clone(),
+                    extras.run_repository.clone(),
+                ) {
+                    if let Some(service) = tools.runtime_service::<
+                        phoenix_mcp::tasks::service::McpTaskService,
+                    >() {
+                        service.set_notification_runtime(std::sync::Arc::new(
+                            routes::mcp_tasks::McpTaskAgentNotifier::new(
+                                runner.clone(), conversations, runs,
+                            ),
+                        ));
+                    }
                 }
+                runner
             },
             tools,
             plugin_statuses,
@@ -1311,6 +1351,7 @@ pub fn router_with_extras(
             routing_repository: extras.routing_repository,
             task_repository: extras.task_repository,
             mcp_task_repository: extras.mcp_task_repository,
+            war_room_repository: extras.war_room_repository,
             mcp_task_worker_available: extras.mcp_task_worker_available,
             swarm_repository: extras.swarm_repository,
             bot_repository: extras.bot_repository,
@@ -5659,6 +5700,15 @@ fn message_json(row: MessageRow) -> Value {
 }
 
 pub(crate) fn phoenix_error(error: PhoenixError) -> Response {
+    if let PhoenixError::RateLimited { retry_after_ms, .. } = &error {
+        let retry_after = retry_after_ms.saturating_add(999) / 1_000;
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, retry_after.to_string())],
+            Json(json!({"detail": error.public_message()})),
+        )
+            .into_response();
+    }
     let status = match error {
         PhoenixError::Invalid(_) | PhoenixError::UnsupportedCapability { .. } => {
             StatusCode::BAD_REQUEST
@@ -5669,9 +5719,9 @@ pub(crate) fn phoenix_error(error: PhoenixError) -> Response {
         }
         PhoenixError::BudgetExhausted(_) => StatusCode::TOO_MANY_REQUESTS,
         PhoenixError::Config(_) | PhoenixError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
-        PhoenixError::Provider { .. }
-        | PhoenixError::RateLimited { .. }
-        | PhoenixError::Timeout(_) => StatusCode::BAD_GATEWAY,
+        PhoenixError::Provider { .. } | PhoenixError::Timeout(_) => StatusCode::BAD_GATEWAY,
+        // RateLimited is handled above so callers receive a standards-based retry hint.
+        PhoenixError::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     api_error(status, error.public_message())
@@ -8432,6 +8482,18 @@ mod tests {
         let mut config = Config::default();
         config.webhooks.github_secret = Some(phoenix_security::Secret::new("shared-secret"));
         config.webhooks.github_events = vec!["pull_request".to_string()];
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "webhook-test".into(),
+            base_url: "http://127.0.0.1:1/v1".into(),
+            ..Default::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "webhook-test-model".into(),
+            provider: "webhook-test".into(),
+            model: "webhook-test-model".into(),
+            ..Default::default()
+        });
+        config.default_model = Some("webhook-test-model".into());
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
         let app = router(store, config, models, tools);
@@ -8480,13 +8542,15 @@ mod tests {
                 .unwrap();
         assert_eq!(body["started"], false);
 
-        // A verified, enabled event starts a thread.
+        // A verified, enabled event is durably admitted with stable thread/run IDs.
         let response = app
+            .clone()
             .oneshot(
                 Request::post("/api/webhooks/github")
                     .header("x-github-event", "pull_request")
+                    .header("x-github-delivery", "7bfa2aac-4ef3-4bdb-8a4b-4fc320ef0422")
                     .header("x-hub-signature-256", sign(&payload))
-                    .body(Body::from(payload))
+                    .body(Body::from(payload.clone()))
                     .unwrap(),
             )
             .await
@@ -8497,6 +8561,25 @@ mod tests {
                 .unwrap();
         assert_eq!(body["started"], true);
         assert!(body["thread_id"].as_str().is_some());
+
+        // GitHub retries keep the same delivery ID and do not start duplicate work.
+        let response = app
+            .oneshot(
+                Request::post("/api/webhooks/github")
+                    .header("x-github-event", "pull_request")
+                    .header("x-github-delivery", "7bfa2aac-4ef3-4bdb-8a4b-4fc320ef0422")
+                    .header("x-hub-signature-256", sign(&payload))
+                    .body(Body::from(payload))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 16 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(body["accepted"], true);
+        assert_eq!(body["started"], false);
     }
 
     #[tokio::test]

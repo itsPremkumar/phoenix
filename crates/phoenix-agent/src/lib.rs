@@ -318,6 +318,8 @@ pub struct AgentRunner {
     /// The user preferences, with their sensitivity and consent controls.
     preferences: Option<PreferenceService>,
     active_runs: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    /// Process-wide admission budget shared by clones of the server AgentRunner.
+    run_admission: Arc<Semaphore>,
     identity: Option<TaskIdentity>,
     bot_behavior_modes: Option<Arc<BotBehaviorModeRegistry>>,
     subagent_extensions: Arc<SubagentExtensionRegistry>,
@@ -587,6 +589,7 @@ impl AgentRunner {
             .map(|registry| registry.build_stack())
             .unwrap_or_default();
         let delegation_concurrency = config.orchestrator.max_concurrency.clamp(1, 128);
+        let run_admission = Arc::new(Semaphore::new(config.server.max_in_flight_runs));
         let audit = tools
             .runtime_service::<phoenix_storage::AuditRecorder>()
             .map(|service| (*service).clone())
@@ -644,6 +647,7 @@ impl AgentRunner {
             assembler,
             preferences,
             active_runs: Arc::new(Mutex::new(HashMap::new())),
+            run_admission,
             identity: None,
             bot_behavior_modes,
             subagent_extensions,
@@ -1715,6 +1719,8 @@ impl AgentRunner {
                     .or_else(|| Some(self.actor_owner.clone())),
                 origin: self.origin,
                 mode,
+                environment_overrides: Default::default(),
+                process_start_only: false,
             })
             .await
     }
@@ -4065,6 +4071,7 @@ impl AgentRunner {
             thread_id: Some(thread_id),
             run_id: Some(run_id),
             owner_id: Some(self.actor_owner.clone()),
+            call_id: Some(call.id.clone()),
         };
         let outcome = self
             .dispatch_tool_with(call, approval, cancellation, context, *mode)
@@ -4123,6 +4130,7 @@ impl AgentRunner {
                 thread_id: Some(thread_id),
                 run_id: Some(run_id),
                 owner_id: Some(self.actor_owner.clone()),
+                call_id: Some(call.id.clone()),
             };
             let answer = self
                 .review_call(call, &reason, model_id, run_id, budget, cancellation)
@@ -4164,6 +4172,7 @@ impl AgentRunner {
                 thread_id: Some(thread_id),
                 run_id: Some(run_id),
                 owner_id: Some(self.actor_owner.clone()),
+                call_id: Some(call.id.clone()),
             };
             let decision = reviewer.review(call, &reason).await;
             match decision {
@@ -4652,6 +4661,17 @@ impl AgentRunner {
     /// a continuation prompt. The continuation is a normal user message, so the system
     /// prompt stays byte-stable and the provider's prompt cache survives the loop.
     pub async fn execute_turn(&self, thread_id: ThreadId, content: &str) -> Result<MessageRow> {
+        // Direct callers (channels, commands, recipes, and automations) share the same
+        // admission limit as durable API runs. API-run workers acquire their permit before
+        // spawning and call execute_turn_inner directly, so this does not double-acquire.
+        let _run_permit = self
+            .run_admission
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| PhoenixError::RateLimited {
+                provider: "gateway_run_capacity_exhausted".into(),
+                retry_after_ms: 1_000,
+            })?;
         let mut content = content.to_string();
         let mut last: Option<MessageRow> = None;
         // The loop is bounded twice: by the goal's own turn budget and by this hard cap, so
@@ -5741,6 +5761,7 @@ impl AgentRunner {
                     thread_id: Some(thread_id),
                     run_id: Some(run_id),
                     owner_id: Some(self.actor_owner.clone()),
+                    call_id: Some(call.id.clone()),
                 },
                 mode,
             )
@@ -12284,6 +12305,7 @@ mod tests {
                             thread_id: None,
                             run_id: Some(run_id),
                             owner_id: Some(runner.actor_owner.clone()),
+                            call_id: None,
                         },
                         phoenix_tools::SessionMode::Default,
                     )
@@ -12348,6 +12370,7 @@ mod tests {
                     thread_id: None,
                     run_id: Some(run_id),
                     owner_id: Some(runner.actor_owner.clone()),
+                    call_id: None,
                 },
                 phoenix_tools::SessionMode::Default,
             )
@@ -12379,6 +12402,7 @@ mod tests {
                     thread_id: None,
                     run_id: Some(run_id),
                     owner_id: Some(runner.actor_owner.clone()),
+                    call_id: None,
                 },
                 phoenix_tools::SessionMode::Default,
             )

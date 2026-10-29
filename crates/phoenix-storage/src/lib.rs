@@ -181,6 +181,7 @@ pub use memory_records::{
 pub use memory_repository::MemoryRepository;
 pub use mod_repository::ModRepository;
 pub use notification_repository::NotificationRepository;
+pub use war_rooms::WarRoomRepository;
 pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
 };

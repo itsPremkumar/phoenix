@@ -18,7 +18,7 @@ use phoenix_storage::{
     BotRepository, CapabilityRepository, CompanyOsRepository, ContextWindowRepository,
     ConversationRepository, CronRepository, CrossSessionRepository, EstopRepository,
     EvolutionRepository, ExpertRepository, FileIntentRepository, GoalContractRepository,
-    GoalRepository, GroupGraphRepository, IdentityRepository, LearningRepository,
+    CapabilityLedger, GoalRepository, GroupGraphRepository, IdentityRepository, LearningRepository,
     ManagedSubagentRepository, McpTaskRepository, MemoryRepository, ModRepository, NotificationRepository,
     OperationsRepository, OvernightRunRepository, OwnershipRepository, PeerRepository,
     PlanEvolutionRepository, ProactiveCandidateRepository, ProjectRepository,
@@ -26,14 +26,14 @@ use phoenix_storage::{
     RunRepository, ScheduledJobRepository, ScopeRepository, ScorecardRepository,
     SessionSearchRepository, SessionSnapshotRepository, SkillRepository, StorageHealthRepository,
     SwarmRepository, TaskRepository, ToolLedgerRepository, UsageRepository, WorkflowRepository,
-    WorktreeRepository,
+    WarRoomRepository, WorktreeRepository,
 };
 
 use crate::{
     SurrealAgentMessageRepository, SurrealApprovalRepository, SurrealArtifactRepository,
     SurrealAssessmentRepository, SurrealAssistantRepository, SurrealAuditRepository,
     SurrealAutomationRepository, SurrealBotConfigRepository, SurrealBotRepository,
-    SurrealCapabilityRepository, SurrealCompanyOsRepository, SurrealConfig,
+    SurrealCapabilityLedger, SurrealCapabilityRepository, SurrealCompanyOsRepository, SurrealConfig,
     SurrealContextWindowRepository, SurrealConversationRepository, SurrealCoreStore,
     SurrealCronRepository, SurrealCrossSessionRepository, SurrealEngine, SurrealEstopRepository,
     SurrealEvolutionRepository, SurrealExpertRepository, SurrealFileIntentRepository,
@@ -47,7 +47,8 @@ use crate::{
     SurrealScheduledJobRepository, SurrealScopeRepository, SurrealScorecardRepository,
     SurrealSessionSearchRepository, SurrealSessionSnapshotRepository, SurrealSkillRepository,
     SurrealMcpTaskRepository, SurrealSwarmRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
-    SurrealUsageRepository, SurrealWorkflowRepository, SurrealWorktreeRepository,
+    SurrealUsageRepository, SurrealWarRoomRepository, SurrealWorkflowRepository,
+    SurrealWorktreeRepository,
 };
 
 /// Repository adapters that share one opened SurrealDB engine.
@@ -89,6 +90,10 @@ pub struct SurrealRepositories {
     pub tasks: Arc<dyn TaskRepository>,
     /// Owner-bound durable handles for remote ordinary-MCP tasks.
     pub mcp_tasks: Arc<dyn McpTaskRepository>,
+    /// Installation-local war-room deliberation and transcript storage.
+    pub war_rooms: Arc<dyn WarRoomRepository>,
+    /// Durable capability ledger used by the Alpha-parity route modules.
+    pub capability_ledger: Arc<dyn CapabilityLedger>,
     /// Owner-bound routing decision persistence.
     pub routing: Arc<dyn RoutingRepository>,
     /// Owner-bound goal loop persistence.
@@ -229,6 +234,11 @@ impl SurrealRepositories {
             )),
             tasks: Arc::new(SurrealTaskRepository::new(core.clone(), owner_id.clone())),
             mcp_tasks: Arc::new(SurrealMcpTaskRepository::new(engine.clone(), owner_id.clone())),
+            war_rooms: Arc::new(SurrealWarRoomRepository::new(engine.clone())),
+            capability_ledger: Arc::new(SurrealCapabilityLedger::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
             routing: Arc::new(SurrealRoutingRepository::new(
                 core.clone(),
                 owner_id.clone(),
@@ -506,6 +516,11 @@ impl SurrealRepositories {
                 owner_id.clone(),
             )),
             mcp_tasks: Arc::new(SurrealMcpTaskRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
+            war_rooms: self.war_rooms.clone(),
+            capability_ledger: Arc::new(SurrealCapabilityLedger::new(
                 self.engine.clone(),
                 owner_id.clone(),
             )),

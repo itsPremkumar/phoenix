@@ -149,7 +149,7 @@ phoenix-durable-plugin = { path = "crates/phoenix-durable-plugin" }
 phoenix-durable-api = { path = "crates/phoenix-durable-api" }
 anyhow = "1"
 async-trait = "0.1"
-axum = { version = "0.8", features = ["macros"] }
+axum = { version = "0.8", features = ["macros", "multipart"] }
 base64 = "0.22"
 boa_engine = { version = "0.22", default-features = false, features = ["fuzz"] }
 bytes = "1"

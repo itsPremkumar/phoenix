@@ -10,6 +10,7 @@
 //! handler can only decide *what* the tool does, never *whether* it may run.
 
 use std::future::Future;
+use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::sync::OnceLock;
 
@@ -45,6 +46,10 @@ pub struct HandlerRequest<'a> {
     pub cancellation: CancellationToken,
     /// Where the call came from. It decides how the capability is gated.
     pub origin: Origin,
+    /// Trusted request-scoped process variables, kept out of model arguments and transcripts.
+    pub environment_overrides: BTreeMap<String, String>,
+    /// Whether this trusted call should return the process ID immediately.
+    pub process_start_only: bool,
 }
 
 /// One built-in tool implementation.
@@ -512,9 +517,11 @@ async fn exec_command(request: HandlerRequest<'_>) -> ToolOutput {
         registry,
         arguments,
         invocation,
+        environment_overrides,
+        process_start_only,
         ..
     } = request;
-    registry.execute_exec_command(arguments, invocation).await
+    registry.execute_exec_command(arguments, invocation, environment_overrides, process_start_only).await
 }
 
 async fn write_stdin(request: HandlerRequest<'_>) -> ToolOutput {

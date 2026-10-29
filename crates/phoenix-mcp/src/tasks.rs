@@ -11,10 +11,43 @@ use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::Arc;
 use tokio::sync::RwLock;
+use phoenix_storage::McpTaskRow;
 
-// The service module was declared but never written (no file, no references). The
-// durable poller it was meant to hold is still pending; declaring it broke the build.
-// pub mod service;
+pub mod service;
+
+/// Observed terminal and non-terminal status of a Phoenix notification run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpTaskNotificationRun {
+    pub status: String,
+    pub error: Option<String>,
+}
+
+/// Admission result for a terminal MCP-task notification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum McpTaskNotificationDispatchError {
+    /// A permanent contract/authorization problem that cannot succeed on retry.
+    Permanent(String),
+    /// The service is temporarily unable to admit the Agent run.
+    Retryable(String),
+    /// Run capacity is temporarily exhausted; defer without spending an attempt.
+    Capacity(String),
+}
+
+/// Phoenix host adapter for launching and observing notification Agent runs.
+#[async_trait]
+pub trait McpTaskNotificationRuntime: Send + Sync {
+    async fn dispatch(
+        &self,
+        task: &McpTaskRow,
+        dispatch_attempt: u32,
+    ) -> Result<String, McpTaskNotificationDispatchError>;
+
+    async fn observe(
+        &self,
+        owner_id: &str,
+        run_id: &str,
+    ) -> Result<Option<McpTaskNotificationRun>, String>;
+}
 
 /// Normalized task states surfaced to Phoenix clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,8 +200,8 @@ pub struct McpTaskSubmission {
 impl McpTaskSubmission {
     /// Validate the remote handle and initial state before persistence.
     pub fn validate(&self) -> Result<(), String> {
-        if self.remote_task_id.trim().is_empty() || self.remote_task_id.len() > 1024 {
-            return Err("MCP remote task id must contain 1 to 1024 bytes".into());
+        if self.remote_task_id.trim().is_empty() || self.remote_task_id.chars().count() > 255 {
+            return Err("MCP remote task id must contain 1 to 255 characters".into());
         }
         self.snapshot.validate()
     }
@@ -195,6 +228,20 @@ pub trait McpTaskDriver: Send + Sync {
     fn cancel_tool_name(&self) -> Option<String> {
         None
     }
+
+    /// Configured remote submit tool name, when the driver exposes one.
+    fn submit_tool_name(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Host-controlled caller for ordinary MCP task tools.
+///
+/// Phoenix supplies this through its normal MCP policy and metering path; task drivers must
+/// not create an alternate client path that bypasses those controls.
+#[async_trait]
+pub trait McpTaskToolCaller: Send + Sync {
+    async fn call_json(&self, server: &str, tool: &str, arguments: Value) -> Result<Value, String>;
 }
 
 /// Process-local registry of protocol-specific task drivers.
@@ -279,6 +326,7 @@ pub struct OrdinaryMcpTaskDriver {
     registry: Arc<super::McpRegistry>,
     server_name: String,
     tools: OrdinaryMcpTaskToolset,
+    caller: Option<Arc<dyn McpTaskToolCaller>>,
 }
 
 impl OrdinaryMcpTaskDriver {
@@ -300,10 +348,20 @@ impl OrdinaryMcpTaskDriver {
             registry,
             server_name,
             tools,
+            caller: None,
         })
     }
 
+    /// Route task tools through the host's trust, spend and audit controls.
+    pub fn with_caller(mut self, caller: Arc<dyn McpTaskToolCaller>) -> Self {
+        self.caller = Some(caller);
+        self
+    }
+
     async fn call_json(&self, tool: &str, arguments: Value) -> Result<Value, String> {
+        if let Some(caller) = self.caller.as_ref() {
+            return caller.call_json(&self.server_name, tool, arguments).await;
+        }
         let response = self
             .registry
             .call(&self.server_name, tool, arguments)
@@ -423,6 +481,10 @@ impl FromStr for McpTaskStatus {
 
 #[async_trait]
 impl McpTaskDriver for OrdinaryMcpTaskDriver {
+    fn submit_tool_name(&self) -> Option<String> {
+        Some(self.tools.submit_tool.clone())
+    }
+
     fn poll_tool_name(&self) -> Option<String> {
         Some(self.tools.status_tool.clone())
     }

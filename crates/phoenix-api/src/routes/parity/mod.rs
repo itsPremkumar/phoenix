@@ -271,6 +271,60 @@ pub(crate) async fn journal(
         .map_err(map_error)
 }
 
+/// Apply a capability mutation and append its event in one storage transaction.
+/// The transform is retried once after an optimistic-version conflict and must be
+/// a deterministic transformation of the loaded record body.
+pub(crate) async fn mutate_and_journal<F, E>(
+    ledger: &Arc<dyn CapabilityLedger>,
+    collection: &str,
+    id: &str,
+    next_state: Option<&str>,
+    allowed_states: Option<&[&str]>,
+    event_kind: &str,
+    mut event_body: E,
+    mut apply: F,
+) -> Result<LedgerRecord, Response>
+where
+    F: FnMut(&mut Value) -> Result<(), Response>,
+    E: FnMut() -> Value,
+{
+    for attempt in 0..2 {
+        let record = load(ledger, collection, id).await?;
+        if let Some(allowed) = allowed_states {
+            if !allowed.iter().any(|state| *state == record.state) {
+                return Err(conflict(format!(
+                    "`{id}` is in state `{}`; this operation requires one of: {}",
+                    record.state,
+                    allowed.join(", ")
+                )));
+            }
+        }
+        let mut body = record.body.clone();
+        apply(&mut body)?;
+        let state = next_state.unwrap_or(&record.state);
+        match ledger
+            .put_and_append_event(
+                collection,
+                id,
+                state,
+                body,
+                Some(record.version),
+                event_kind,
+                event_body(),
+            )
+            .await
+        {
+            Ok((updated, _event)) => return Ok(updated),
+            Err(PhoenixError::Invalid(message))
+                if message.starts_with("version_conflict") && attempt == 0 => continue,
+            Err(error) => return Err(map_error(error)),
+        }
+    }
+    Err(conflict(format!(
+        "`{id}` changed while it was being updated; retry the request"
+    )))
+}
+
 /// Clamp a `limit` query parameter.
 pub(crate) fn limit_from(raw: Option<&str>) -> usize {
     raw.and_then(|value| value.parse::<usize>().ok())

@@ -119,6 +119,7 @@ pub mod task_repository;
 pub mod tool_ledger;
 pub mod usage_repository;
 pub mod workflow_repository;
+pub mod war_room_repository;
 pub mod worktree;
 
 pub use agent_message_repository::SurrealAgentMessageRepository;
@@ -194,6 +195,7 @@ pub use task_repository::SurrealTaskRepository;
 pub use tool_ledger::SurrealToolLedgerRepository;
 pub use usage_repository::SurrealUsageRepository;
 pub use workflow_repository::SurrealWorkflowRepository;
+pub use war_room_repository::SurrealWarRoomRepository;
 pub use worktree::SurrealWorktreeRepository;
 
 /// The version of the engine this crate is written against.

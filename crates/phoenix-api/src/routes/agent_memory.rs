@@ -870,7 +870,7 @@ async fn consolidate(
 }
 
 /// The consolidation service, with a model conflict detector when one is configured.
-fn consolidation_service(
+pub(crate) fn consolidation_service(
     state: &AppState,
 ) -> Result<phoenix_memory::ConsolidationService, Response> {
     let service = memory_plugin_service(

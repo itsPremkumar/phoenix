@@ -10,9 +10,16 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::AppState;
+
+fn war_rooms(state: &AppState) -> std::sync::Arc<dyn phoenix_storage::WarRoomRepository> {
+    state
+        .war_room_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+}
 
 /// The war room routes.
 pub fn router() -> Router<AppState> {
@@ -64,7 +71,10 @@ async fn create_room(
     Json(body): Json<CreateRoomRequest>,
 ) -> Response {
     let policy = body.policy.unwrap_or_else(|| "any".to_string());
-    match state.store.create_war_room(&body.question, &policy).await {
+    match war_rooms(&state)
+        .create_war_room(&body.question, &policy)
+        .await
+    {
         Ok(room) => (StatusCode::CREATED, Json(json!({"data": room_json(&room)}))).into_response(),
         Err(error) => crate::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
     }
@@ -73,8 +83,7 @@ async fn create_room(
 /// The war rooms.
 async fn list_rooms(State(state): State<AppState>, Query(query): Query<RoomQuery>) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
-    match state
-        .store
+    match war_rooms(&state)
         .list_war_rooms(query.state.as_deref(), limit)
         .await
     {
@@ -88,14 +97,20 @@ async fn list_rooms(State(state): State<AppState>, Query(query): Query<RoomQuery
 
 /// One room with its contributions and the agreement.
 async fn read_room(State(state): State<AppState>, Path(room_id): Path<String>) -> Response {
-    let Some(room) = state.store.get_war_room(&room_id).await.ok().flatten() else {
-        return crate::api_error(StatusCode::NOT_FOUND, "war room not found");
+    let repository = war_rooms(&state);
+    let room = match repository.get_war_room(&room_id).await {
+        Ok(Some(room)) => room,
+        Ok(None) => return crate::api_error(StatusCode::NOT_FOUND, "war room not found"),
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+        }
     };
-    let contributions = state
-        .store
-        .list_war_contributions(&room_id, 1_000)
-        .await
-        .unwrap_or_default();
+    let contributions = match repository.list_war_contributions(&room_id, 1_000).await {
+        Ok(contributions) => contributions,
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+        }
+    };
     let supporting = contributions
         .iter()
         .filter(|contribution| contribution.stance == "supports")
@@ -129,8 +144,7 @@ async fn contribute(
     Path(room_id): Path<String>,
     Json(body): Json<ContributionRequest>,
 ) -> Response {
-    match state
-        .store
+    match war_rooms(&state)
         .add_war_contribution(&room_id, &body.author, &body.stance, &body.body)
         .await
     {
@@ -177,13 +191,11 @@ struct RoomTally {
 }
 
 /// The tally of one room's contributions.
-async fn tally(state: &AppState, room_id: &str) -> RoomTally {
-    let contributions = state
-        .store
+async fn tally(state: &AppState, room_id: &str) -> Result<RoomTally, phoenix_core::PhoenixError> {
+    let contributions = war_rooms(state)
         .list_war_contributions(room_id, 10_000)
-        .await
-        .unwrap_or_default();
-    RoomTally {
+        .await?;
+    Ok(RoomTally {
         supports: contributions
             .iter()
             .filter(|row| row.stance == "supports")
@@ -196,7 +208,7 @@ async fn tally(state: &AppState, room_id: &str) -> RoomTally {
             .iter()
             .filter(|row| row.stance == "unsure")
             .count() as i64,
-    }
+    })
 }
 
 /// Cross-run totals a dashboard needs.
@@ -204,7 +216,8 @@ async fn tally(state: &AppState, room_id: &str) -> RoomTally {
 /// Every figure is folded from the rooms and contributions that exist. A quantity Phoenix
 /// does not record is reported as absent with the reason, never as a plausible zero.
 async fn analytics(State(state): State<AppState>, Query(query): Query<RoomScopeQuery>) -> Response {
-    let rooms = match state.store.list_war_rooms(None, 500).await {
+    let repository = war_rooms(&state);
+    let rooms = match repository.list_war_rooms(None, 500).await {
         Ok(rooms) => rooms,
         Err(error) => {
             return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
@@ -219,7 +232,15 @@ async fn analytics(State(state): State<AppState>, Query(query): Query<RoomScopeQ
     for room in &rooms {
         *by_status.entry(room.state.clone()).or_insert(0) += 1;
         *by_policy.entry(room.policy.clone()).or_insert(0) += 1;
-        let counters = tally(&state, &room.id).await;
+        let counters = match tally(&state, &room.id).await {
+            Ok(counters) => counters,
+            Err(error) => {
+                return crate::api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &error.public_message(),
+                );
+            }
+        };
         agreeing_members += counters.supports;
         undecided_members += counters.unsure;
         if counters.opposes > 0 {
@@ -318,11 +339,12 @@ async fn evaluate_room(
             "topic must be at least 2 characters",
         );
     }
-    let rooms = state
-        .store
-        .list_war_rooms(None, 200)
-        .await
-        .unwrap_or_default();
+    let rooms = match war_rooms(&state).list_war_rooms(None, 200).await {
+        Ok(rooms) => rooms,
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+        }
+    };
     let recent: Vec<(String, f64)> = rooms
         .iter()
         .filter_map(|room| {
@@ -354,15 +376,23 @@ async fn transcript(
     Path(room_id): Path<String>,
     Query(query): Query<RoomScopeQuery>,
 ) -> Response {
-    let Some(room) = state.store.get_war_room(&room_id).await.ok().flatten() else {
-        return crate::api_error(StatusCode::NOT_FOUND, format!("no war room {room_id:?}"));
+    let repository = war_rooms(&state);
+    let room = match repository.get_war_room(&room_id).await {
+        Ok(Some(room)) => room,
+        Ok(None) => {
+            return crate::api_error(StatusCode::NOT_FOUND, format!("no war room {room_id:?}"));
+        }
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+        }
     };
     let limit = query.limit.unwrap_or(500).clamp(1, 5_000);
-    let contributions = state
-        .store
-        .list_war_contributions(&room_id, 10_000)
-        .await
-        .unwrap_or_default();
+    let contributions = match repository.list_war_contributions(&room_id, 10_000).await {
+        Ok(contributions) => contributions,
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+        }
+    };
     // The transcript is gap-free when every contribution carries this room's identifier and
     // the rounds never move backwards. The check is reported, not assumed.
     let mut gap_free = true;

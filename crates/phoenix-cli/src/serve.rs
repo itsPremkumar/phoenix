@@ -45,6 +45,21 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         }
         DatabaseEngine::Sqlite => EngineRepos::Sqlite(Arc::new(store.clone())),
     };
+    if let EngineRepos::Surreal(repositories) = &repos {
+        let (legacy_rooms, legacy_contributions) = store.export_legacy_war_rooms().await?;
+        if !legacy_rooms.is_empty() || !legacy_contributions.is_empty() {
+            let imported = repositories
+                .war_rooms
+                .import_legacy(&legacy_rooms, &legacy_contributions)
+                .await?;
+            tracing::info!(
+                rooms = legacy_rooms.len(),
+                contributions = legacy_contributions.len(),
+                imported,
+                "copied legacy SQLite war-room data into primary SurrealDB without deleting the source"
+            );
+        }
+    }
     let memory_repository: Arc<dyn phoenix_storage::MemoryRepository> = repos.memory();
     let task_repository: Arc<dyn phoenix_storage::TaskRepository> = repos.tasks();
     let run_repository: Arc<dyn phoenix_storage::RunRepository> = repos.runs();
@@ -349,6 +364,47 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         Some(search) => tools.with_session_search_repository(search),
         None => tools,
     };
+    let (tools, mcp_task_service) = if config.tools.mcp_tasks.enabled {
+        if !matches!(repos, EngineRepos::Surreal(_)) {
+            return Err("tools.mcp_tasks.enabled requires SurrealDB as the primary database".into());
+        }
+        let caller: Arc<dyn phoenix_mcp::tasks::McpTaskToolCaller> = Arc::new(tools.clone());
+        let drivers = phoenix_mcp::tasks::McpTaskDriverRegistry::new();
+        let mut configured = 0usize;
+        for server in config.tools.mcp_servers.iter().filter(|server| server.enabled) {
+            let Some(task_tools) = server.task_tools.clone() else {
+                continue;
+            };
+            let driver = phoenix_mcp::tasks::OrdinaryMcpTaskDriver::new(
+                tools.mcp_registry(),
+                server.id.clone(),
+                task_tools,
+            )
+            .map_err(anyhow::Error::msg)?
+            .with_caller(caller.clone());
+            drivers
+                .register(server.id.clone(), Arc::new(driver))
+                .await
+                .map_err(anyhow::Error::msg)?;
+            configured += 1;
+        }
+        if configured == 0 {
+            return Err("tools.mcp_tasks.enabled requires at least one enabled MCP server with task_tools configured".into());
+        }
+        let repository = repos.mcp_tasks();
+        let service = Arc::new(phoenix_mcp::tasks::service::McpTaskService::new(
+            repository,
+            drivers,
+            (&config.tools.mcp_tasks).into(),
+        )
+        .map_err(anyhow::Error::msg)?);
+        let tools = tools
+            .with_runtime_service(service.clone())
+            .map_err(std::io::Error::other)?;
+        (tools, Some(service))
+    } else {
+        (tools, None)
+    };
     // The stateful-agent service is resolved from this host's plugin lifecycle on both
     // database paths. The plugin uses the primary SurrealDB connection where available; an
     // explicit plugin disable removes the feature from this host composition.
@@ -379,6 +435,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         "Phoenix local workspace listening"
     );
     let cancellation = tokio_util::sync::CancellationToken::new();
+    let mcp_task_worker = mcp_task_service
+        .as_ref()
+        .map(|service| service.clone().start(cancellation.clone()));
     let task_lease_recovery_worker = if config.database.engine == DatabaseEngine::Surreal {
         let repository = task_repository.clone();
         let shutdown = cancellation.clone();
@@ -651,6 +710,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             .map(|harness| phoenix_durable_api::DurableState::new(harness)),
         ..Default::default()
     };
+    extras.mcp_task_worker_available = mcp_task_service.is_some();
     let plugin_health_checker = plugin_host.health_checker();
     extras.plugin_health_checker = Some(match tools.external_plugin_health_checker() {
         Some(external) => plugin_health_checker.merge(external),
@@ -794,6 +854,11 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(worker) = task_lease_recovery_worker {
         if let Err(error) = worker.await {
             tracing::error!(%error, "task lease recovery worker panicked");
+        }
+    }
+    if let Some(worker) = mcp_task_worker {
+        if let Err(error) = worker.await {
+            tracing::error!(%error, "MCP task worker panicked");
         }
     }
     if let Some(worker) = subagent_worker {
@@ -1288,6 +1353,20 @@ impl EngineRepos {
         }
     }
 
+    fn mcp_tasks(&self) -> Arc<dyn phoenix_storage::McpTaskRepository> {
+        match self {
+            Self::Sqlite(store) => store.clone(),
+            Self::Surreal(repos) => repos.mcp_tasks.clone(),
+        }
+    }
+
+    fn war_rooms(&self) -> Arc<dyn phoenix_storage::WarRoomRepository> {
+        match self {
+            Self::Sqlite(store) => store.clone(),
+            Self::Surreal(repos) => repos.war_rooms.clone(),
+        }
+    }
+
     fn swarms(&self) -> Arc<dyn phoenix_storage::SwarmRepository> {
         match self {
             Self::Sqlite(store) => store.clone(),
@@ -1373,6 +1452,7 @@ impl EngineRepos {
             Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.mcp_tasks.clone(),
         });
+        extras.war_room_repository = Some(self.war_rooms());
         extras.swarm_repository = Some(match self {
             Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.swarms.clone(),
@@ -1405,6 +1485,9 @@ impl EngineRepos {
                 extras.health_repository = Some(store.clone());
             }
             Self::Surreal(repos) => {
+                // The Alpha-parity capability ledger: one durable, owner-scoped store for
+                // every capability route added for frontend parity.
+                extras.capability_ledger = Some(repos.capability_ledger.clone());
                 extras.conversation_repository = Some(repos.conversations.clone());
                 extras.context_window_repository = Some(repos.context_windows.clone());
                 extras.agent_message_repository = Some(repos.agent_messages.clone());

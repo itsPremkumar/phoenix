@@ -88,11 +88,23 @@ pub(crate) fn diagnostic_error(state: &AppState, error: PhoenixError) -> Respons
         PhoenixError::Provider { .. } | PhoenixError::Timeout(_) => StatusCode::BAD_GATEWAY,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
-    (
+    let mut response = (
         status,
         Json(json!({"detail":diagnostic.message, "diagnostic":diagnostic})),
     )
-        .into_response()
+        .into_response();
+    if let PhoenixError::RateLimited {
+        provider,
+        retry_after_ms,
+    } = error
+        && provider == "gateway_run_capacity_exhausted"
+    {
+        let retry_after_seconds = retry_after_ms.saturating_add(999) / 1_000;
+        if let Ok(value) = axum::http::HeaderValue::from_str(&retry_after_seconds.to_string()) {
+            response.headers_mut().insert(header::RETRY_AFTER, value);
+        }
+    }
+    response
 }
 
 #[derive(Deserialize)]

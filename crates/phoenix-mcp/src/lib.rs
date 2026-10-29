@@ -71,6 +71,9 @@ pub struct McpServerConfig {
     /// fails closed with the fix named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trust: Option<String>,
+    /// Optional ordinary-tool task protocol for durable submit/status/cancel handling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_tools: Option<tasks::OrdinaryMcpTaskToolset>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -791,6 +794,7 @@ mod tests {
             cost_unit: None,
             events: None,
             trust: None,
+            task_tools: None,
         };
         // A server that cannot start has no catalog, and the failure is reported.
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -839,7 +843,7 @@ mod tests {
                 cost_unit: None,
                 events: None,
                 trust: None,
-                trust: None,
+                task_tools: None,
             })
             .await;
 

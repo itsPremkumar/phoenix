@@ -3,6 +3,8 @@
 //! A project owns a constitution, decisions, locks, handoffs, conflicts, checkpoints,
 //! epistemic claims, approvals, a crew, a journal and trajectories.
 
+use std::collections::BTreeMap;
+
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -12,6 +14,7 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use phoenix_storage::{
     ProjectApprovalRow, ProjectCheckpointRow, ProjectClaimRow, ProjectConflictRow, ProjectCrewRow,
@@ -797,14 +800,88 @@ async fn project_memory(
     let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let memories = state
-        .memory
-        .list("workspace", 100)
+    let decisions = match list_project_rows::<ProjectDecisionRow>(
+        &state,
+        &principal,
+        "decisions",
+        &project.id,
+    )
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+    let locks = match list_project_rows::<ProjectLockRow>(&state, &principal, "locks", &project.id)
         .await
-        .unwrap_or_default();
+    {
+        Ok(rows) => rows,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+    let events = match list_project_rows::<ProjectEventRow>(&state, &principal, "events", &project.id)
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+
+    let scope = project_memory_scope(&principal, &project.id);
+    let memories = match state.memory.list_all(&scope, 100).await {
+        Ok(rows) => rows,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    };
+    let mut ordered_decisions = decisions;
+    ordered_decisions.sort_by(|left, right| left.created_at.cmp(&right.created_at));
+    let recent_decisions: Vec<Value> = ordered_decisions
+        .iter()
+        .rev()
+        .take(3)
+        .map(decision_json)
+        .collect();
+    let active_locks: Vec<String> = locks
+        .iter()
+        .filter(|lock| lock.state == "held" && lock.released_at.is_none())
+        .map(|lock| format!("{} (by {})", lock.resource, lock.holder))
+        .collect();
+    let open_questions: Vec<Value> = ordered_decisions
+        .iter()
+        .filter(|decision| {
+            matches!(decision.state.as_str(), "proposed" | "open" | "pending")
+        })
+        .map(decision_json)
+        .collect();
+    let mut member_briefs = BTreeMap::new();
+    for event in events {
+        if let (Some(actor), Some(message)) = (event.actor, event.message) {
+            if !message.trim().is_empty() {
+                member_briefs.insert(actor, message);
+            }
+        }
+    }
+    let constitution = serde_json::from_str::<Value>(&project.constitution)
+        .ok()
+        .and_then(|value| value.get("markdown").and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or_else(|| project.constitution.clone());
+    let constitution_hash = if constitution.is_empty() {
+        "none".to_owned()
+    } else {
+        hex::encode(Sha256::digest(constitution.as_bytes()))[..16].to_owned()
+    };
     Json(json!({
         "project_id": project.id,
-        "scope": "workspace",
+        "goal": project.description,
+        "phase": project.phase,
+        "recent_decisions": recent_decisions,
+        "active_locks": active_locks,
+        "constitution_hash": constitution_hash,
+        // Phoenix has no project transcript repository on this route. Do not turn
+        // project event records into a fabricated conversation transcript.
+        "transcript_digest": Value::Null,
+        "open_questions": open_questions,
+        "member_briefs": member_briefs,
+        // The project API has no durable mention queue yet.
+        "pending_mentions": {},
+        "updated_at": project.updated_at.unwrap_or(project.created_at),
+        "scope": scope,
         "items": memories.len(),
     }))
     .into_response()
@@ -818,19 +895,45 @@ async fn compact_memory(
     let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let memories = state
-        .memory
-        .list("workspace", 500)
+    let scope = project_memory_scope(&principal, &project.id);
+    let memories = match state.memory.list_all(&scope, 500).await {
+        Ok(rows) => rows,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    };
+    let service = match super::agent_memory::consolidation_service(&state) {
+        Ok(service) => service,
+        Err(response) => return response,
+    };
+    let proposal = match service.plan(&scope).await {
+        Ok(proposal) => proposal,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    };
+    let report = match service
+        .apply(&proposal.id, Some("project memory compact request"))
         .await
-        .unwrap_or_default();
-    let expired = state.memory.prune_expired().await.unwrap_or(0);
+    {
+        Ok(report) => report,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    };
     Json(json!({
         "project_id": project.id,
+        "scope": scope,
         "considered": memories.len(),
-        "pruned": expired,
-        "compacted": true,
+        "pruned": report.expired,
+        "promoted": report.promoted,
+        "superseded": report.superseded,
+        "linked": report.linked,
+        "skipped": report.skipped,
+        "proposal_id": proposal.id,
+        "compacted": report.expired + report.promoted,
+        "memory_consolidated": true,
+        "transcript_compaction": false,
     }))
     .into_response()
+}
+
+pub(crate) fn project_memory_scope(principal: &Principal, project_id: &str) -> String {
+    format!("project:{}:{project_id}", memory_owner_for_principal(principal))
 }
 
 async fn get_constitution(
@@ -1976,6 +2079,9 @@ async fn set_archived(
     let Ok(Some(project)) = repository.get_project(project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
+    if project.archived_at.is_some() == archived {
+        return Json(json!({"id": project.id, "archived": archived})).into_response();
+    }
     match repository.set_project_archived(&project.id, archived).await {
         Ok(true) => Json(json!({"id": project.id, "archived": archived})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "project not found"),
@@ -1983,7 +2089,7 @@ async fn set_archived(
     }
 }
 
-async fn resolve(
+pub(crate) async fn resolve(
     state: &AppState,
     principal: &Principal,
     project_id: &str,

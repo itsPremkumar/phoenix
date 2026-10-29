@@ -1828,6 +1828,11 @@ impl ToolRegistry {
         rx
     }
 
+    /// Return the shared MCP client registry for lifecycle-managed task adapters.
+    pub fn mcp_registry(&self) -> std::sync::Arc<phoenix_mcp::McpRegistry> {
+        self.mcp.clone()
+    }
+
     /// Call an MCP tool through its server.
     pub async fn call_mcp_tool(&self, name: &str, arguments: &Value) -> Result<String, String> {
         self.call_mcp_tool_with_context(name, arguments, InvocationContext::default())
@@ -1847,7 +1852,33 @@ impl ToolRegistry {
             .begin_file_write(context.thread_id, context.run_id, "**", "external", name)
             .await
             .map_err(|error| error.public_message())?;
-        let result = self.call_mcp_tool_untracked(name, arguments).await;
+        let result = if let Some(service) =
+            self.runtime_service::<phoenix_mcp::tasks::service::McpTaskService>()
+        {
+            let thread_id = context.thread_id.as_ref().map(ToString::to_string);
+            let run_id = context.run_id.as_ref().map(ToString::to_string);
+            match service
+                .submit_configured_tool(
+                    name,
+                    context.owner_id.as_deref(),
+                    thread_id.as_deref(),
+                    run_id.as_deref(),
+                    context.call_id.as_deref(),
+                    arguments.clone(),
+                )
+                .await
+            {
+                Ok(Some(task)) => Ok(serde_json::json!({
+                    "task_id": task.id,
+                    "status": task.status,
+                    "task_name": task.task_name,
+                }).to_string()),
+                Ok(None) => self.call_mcp_tool_untracked(name, arguments).await,
+                Err(error) => Err(error),
+            }
+        } else {
+            self.call_mcp_tool_untracked(name, arguments).await
+        };
         if result.is_err() {
             // A remote error does not prove that no side effect occurred. Keep the
             // reservation active so local writes remain blocked until lease expiry.
@@ -1875,6 +1906,20 @@ impl ToolRegistry {
         name: &str,
         arguments: &Value,
     ) -> Result<String, String> {
+        let result = self.call_mcp_tool_response_untracked(name, arguments).await?;
+        Ok(result
+            .content
+            .iter()
+            .map(|content| content.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"))
+    }
+
+    async fn call_mcp_tool_response_untracked(
+        &self,
+        name: &str,
+        arguments: &Value,
+    ) -> Result<phoenix_mcp::CallToolResult, String> {
         let mut parts = name.splitn(3, '.');
         let prefix = parts.next().unwrap_or_default();
         let server = parts.next().unwrap_or_default();
@@ -1945,17 +1990,16 @@ impl ToolRegistry {
                 return Err(error.to_string());
             }
         };
-        let mut text = String::new();
-        for content in &result.content {
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            text.push_str(&content.text);
-        }
         if result.is_error {
+            let text = result
+                .content
+                .iter()
+                .map(|content| content.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
             return Err(text);
         }
-        Ok(text)
+        Ok(result)
     }
 
     /// Run the configured hooks for an event. Failures are returned as warnings; they never
@@ -2173,6 +2217,13 @@ impl ToolRegistry {
         // plugin's id, so two plugins cannot claim the same name.
         specs.extend(self.external_tool_specs());
         specs
+    }
+
+    /// Whether a tool is registered, regardless of the current caller's policy visibility.
+    /// Route composition uses this to distinguish an absent executor from a policy-denied one;
+    /// execution authorization still happens in [`Self::invoke`].
+    pub fn is_registered(&self, name: &str) -> bool {
+        self.find_spec(name).is_some()
     }
 
     /// Find a tool's spec, including the external plugins' tools.
@@ -2467,6 +2518,13 @@ impl ToolRegistry {
         }
         validate_tool_arguments(&spec.input_schema, arguments, 0)
     }
+
+    /// Terminate one process started by `exec_command` while retaining its final output
+    /// session data for any readers that still hold the session identifier.
+    pub async fn terminate_exec_session(&self, session_id: u32) -> bool {
+        self.unified_exec.terminate(session_id).await
+    }
+
     /// Execute one unapproved invocation and return just its recorded output.
     ///
     /// This is the compatibility path for callers that do not need the full typed outcome
@@ -2523,11 +2581,14 @@ impl ToolRegistry {
             owner_id,
             origin,
             mode,
+            environment_overrides,
+            process_start_only,
         } = invocation;
         let context = InvocationContext {
             thread_id,
             run_id,
             owner_id,
+            call_id: Some(call_id.clone()),
         };
         let Some(spec) = self.find_spec(&tool) else {
             let reason = "tool is not registered".to_string();
@@ -2620,6 +2681,8 @@ impl ToolRegistry {
                         context,
                         cancellation.clone(),
                         origin,
+                        environment_overrides,
+                        process_start_only,
                     )
                     .await
                 }
@@ -2682,6 +2745,8 @@ impl ToolRegistry {
         context: InvocationContext,
         cancellation: CancellationToken,
         origin: Origin,
+        environment_overrides: std::collections::BTreeMap<String, String>,
+        process_start_only: bool,
     ) -> ToolOutput {
         if !arguments.is_object() {
             return ToolOutput::error("arguments must be a JSON object");
@@ -2700,6 +2765,8 @@ impl ToolRegistry {
                     invocation: context,
                     cancellation,
                     origin,
+                    environment_overrides,
+                    process_start_only,
                 })
                 .await;
         }
@@ -2732,7 +2799,7 @@ impl ToolRegistry {
             "capability" => self.execute_capability(arguments).await,
             "mixture" => self.execute_mixture(arguments).await,
             "shell_exec" => self.execute_shell(arguments, context).await,
-            "exec_command" => self.execute_exec_command(arguments, context).await,
+            "exec_command" => self.execute_exec_command(arguments, context, environment_overrides, process_start_only).await,
             "write_stdin" => self.execute_write_stdin(arguments).await,
             "request_permissions" => execute_request_permissions(arguments),
             other if other.contains('.') && self.is_external_tool(other) => {
@@ -5885,6 +5952,8 @@ impl ToolRegistry {
         &self,
         arguments: &Value,
         context: InvocationContext,
+        environment_overrides: std::collections::BTreeMap<String, String>,
+        process_start_only: bool,
     ) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -5949,7 +6018,7 @@ impl ToolRegistry {
                 _ => return ToolOutput::error("`max_output_tokens` must be a positive integer"),
             },
         };
-        let (wrapped_program, wrapped_args, env) = match &self.sandbox {
+        let (wrapped_program, wrapped_args, mut env) = match &self.sandbox {
             None => (program.to_string(), args, shell_environment()),
             Some(runtime) => match runtime.wrap(program, &args) {
                 Ok((wrapped_program, wrapped_args, mut sandbox_env)) => {
@@ -5964,6 +6033,21 @@ impl ToolRegistry {
                 }
             },
         };
+        if environment_overrides.len() > 64 {
+            return ToolOutput::error("at most 64 process environment overrides are accepted");
+        }
+        let mut total_env_bytes = 0usize;
+        for (key, value) in environment_overrides {
+            if !valid_process_env_name(&key) || value.len() > 16 * 1024 || value.contains('\0') {
+                return ToolOutput::error("process environment names must be identifiers and values must be NUL-free and at most 16 KiB");
+            }
+            total_env_bytes = total_env_bytes.saturating_add(key.len()).saturating_add(value.len());
+            if total_env_bytes > 128 * 1024 {
+                return ToolOutput::error("process environment overrides exceed 128 KiB");
+            }
+            env.retain(|(existing, _)| !existing.eq_ignore_ascii_case(&key));
+            env.push((key, value));
+        }
         let request = phoenix_unified_exec::SpawnRequest {
             program: wrapped_program,
             args: wrapped_args,
@@ -5979,7 +6063,12 @@ impl ToolRegistry {
             Ok(intent_id) => intent_id,
             Err(error) => return ToolOutput::error(format!("shell session blocked: {error}")),
         };
-        match self.unified_exec.exec_command(request, yield_time_ms).await {
+        let started = if process_start_only {
+            self.unified_exec.start_command(request).await
+        } else {
+            self.unified_exec.exec_command(request, yield_time_ms).await
+        };
+        match started {
             Ok(poll) if poll.running => {
                 if let Some(intent_id) = intent_id {
                     self.shell_write_intents
@@ -6081,6 +6170,36 @@ impl ToolRegistry {
             }
             Err(error) => ToolOutput::error(error.to_string()),
         }
+    }
+}
+
+fn valid_process_env_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|first| first == '_' || first.is_ascii_alphabetic())
+        && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
+}
+
+#[async_trait::async_trait]
+impl phoenix_mcp::tasks::McpTaskToolCaller for ToolRegistry {
+    async fn call_json(
+        &self,
+        server: &str,
+        tool: &str,
+        arguments: Value,
+    ) -> Result<Value, String> {
+        let name = format!("mcp.{server}.{tool}");
+        let result = self.call_mcp_tool_response_untracked(&name, &arguments).await?;
+        if let Some(value) = result.structured_content {
+            return Ok(value);
+        }
+        let text = result
+            .content
+            .iter()
+            .find(|content| content.content_type == "text")
+            .map(|content| content.text.as_str())
+            .ok_or_else(|| format!("MCP task tool `{name}` returned no JSON result"))?;
+        serde_json::from_str(text)
+            .map_err(|error| format!("MCP task tool `{name}` did not return JSON: {error}"))
     }
 }
 

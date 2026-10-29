@@ -65,17 +65,18 @@ side effects, persistence, and response meaning are preserved.
 | Groups, teams, workforce and company operations | SurrealDB workforce/group repositories, `phoenix-swarm`, Phoenix groups/workforce/teams API | Partial; compare ownership, claim/reclaim, task transitions, and telemetry semantics before bridging |
 | Schedules and automations | `phoenix-scheduler`, `phoenix-cron`, `phoenix-automations` | Existing Phoenix automation routes are bridged for scheduled-task basics; blueprint operations need parity review |
 | Workflows | `phoenix-durable-*`, `phoenix-recipes`, Phoenix workflow API | Durable Phoenix workflow API exists; Alpha dynamic workflow and lifecycle contracts need comparison |
-| APEX/autonomy sessions | `phoenix-orchestrator`, `phoenix-proactive`, `phoenix-supervisor`, Phoenix autopilot/APEX routes | Not equivalent yet: Phoenix has a separate APEX evaluator and goal autopilot; Alpha's session, policy, acceptance, dispatch, and steering lifecycle is not a path alias |
-| Completion contracts and gates | Existing task/goal contracts, approvals, verification, checkpoints | No equivalent complete Completion Engine surface; implement as a Rust capability with SurrealDB state before enabling its UI |
+| APEX/autonomy sessions | `phoenix-orchestrator`, `phoenix-proactive`, `phoenix-supervisor`, `phoenix-api::routes::apex`, shared SurrealDB capability ledger | Session, goal, approval, steering, acceptance, cycle, and run-dispatch routes are implemented with owner-scoped durable records. A stale `starting` dispatch with no durable run is fenced as an unknown outcome after 60 seconds and journalled atomically; it is never automatically retried. Admins may explicitly replan after acknowledging possible side effects, and that acknowledgement is retained in history. Alpha lifecycle semantics remain partial: there is no continuously running APEX executive loop, several policy/invariant sites are reported unavailable, and runtime-wide policy enforcement remains incomplete. Source is unverified |
+| Completion contracts and gates | `phoenix-api::routes::parity::completion`, shared SurrealDB capability ledger | A durable scope/contract/task/gate/dispatch/finalization API is implemented. Finalization is gated by task verification and gate approval; Alpha check integrations, host dispatch execution, and some recovery/reconciliation behavior remain partial. Source is unverified |
 | Harness Lab / self-improvement | `phoenix-harness`, `phoenix-learning`, `phoenix-evolution`, `phoenix-skill-evolution` | Related capabilities exist, but Alpha's run/candidate/promotion lifecycle is not the same API |
-| Commands | `phoenix-brain::CommandCatalog` and CLI command registry | Phoenix catalog list/category/search and prompt-backed execution are exposed. Alpha's approval-aware command dispatcher, auto-trigger, phase transitions, system handlers, and handler inventory are not ported |
+| Commands | `phoenix-brain::CommandCatalog` and CLI command registry | Phoenix catalog list/category/search and prompt-backed execution are exposed. Auto-trigger currently ports Alpha's detection contract only; intent-specific handlers, approval-aware dispatch, Alpha lifecycle phase dispatch, system handlers, and handler inventory remain incomplete |
 | Policy engine and approval requests | `phoenix-api::routes::policy`, primary-datastore `kv` | Route behavior implemented and exercised against the configured datastore in the API test harness. It is not yet wired into the shared runtime policy enforcement for every side effect |
 | Unified execution mode and cognitive plan mode | `phoenix-api::routes::plan_mode` | Ported: durable `work|code.normal|plan` mode with read-back verification, the eight-dimension evaluation, gated dispatch, and the plan gap interview. Verification commands and non-direct dispatch subsystems remain unported (see below) |
-| War room operator surface | `phoenix-api::routes::war_rooms`, `phoenix-storage::war_rooms` | Endpoints exist, but persistence currently uses SQLite `Store` instead of the required primary SurrealDB repository. Contribution/quorum behavior also needs comparison with Alpha. Not parity complete |
+| War room operator surface | `phoenix-api::routes::war_rooms`, `phoenix-storage::war_rooms`, `phoenix-storage-surrealdb::war_room_repository` | Routes now use the injected repository; SurrealDB is the primary runtime repository when selected, with an idempotent legacy SQLite copy that preserves the source. Quorum and storage errors are handled. Ownership remains installation-local and full Alpha strategy/dispatch behavior remains unported. Source is not build-verified; not parity complete |
 | Run feedback | `phoenix-api::routes::threads`, conversation repository | Ported: one-rating-per-run upsert, run-scoped delete, and the run-scoped read `GET /api/runs/{run_id}/feedback` |
 | Provider credentials and model discovery | `phoenix-models`, `phoenix-secrets`, configuration loader | Configured model listing and live per-provider discovery are implemented; Alpha's provider catalog and credential-management UI are not equivalent |
+| Multimodal speech, OCR and image generation | `phoenix-tools::audio`, `phoenix-tools::vision`, `phoenix-models::ImageRequest`, `/api/multimodal/*` | Configured OpenAI-compatible TTS/STT use bounded audio clients; OCR accepts bounded frontend multipart images and calls Phoenix's configured vision model; image generation calls the configured Phoenix image model and returns Alpha's URL/base64 response shape. Owner-scoped execution state and journal events use the SurrealDB capability ledger; history list/detail/event routes are available. Only metadata, text/prompt lengths and result sizes are persisted, not uploaded media or generated payloads. Capability reporting is configuration-only and never probes providers. Alpha's local Whisper/RapidOCR/Tesseract fallback chains and realtime voice remain unported. Source-only and unverified |
 | Channels, notifications and peer connectivity | `phoenix-channels`, `phoenix-a2a`, Phoenix peer routes | Partial; each external provider needs capability and secret handling verified |
-| Durable MCP tasks | `phoenix-mcp::tasks` defines normalized task states, validated snapshots, driver contracts/registry, and an adapter for configured submit/status/cancel MCP tools. `phoenix-storage::McpTaskRepository` has a fail-closed SQLite compatibility implementation and a SurrealDB adapter/schema; `phoenix-api::routes::mcp_tasks` exposes authenticated owner-scoped list/detail/cancel-request routes. | Partial only. Submission is not yet connected to the agent tool dispatch; no polling/cancellation worker invokes the remote status/cancel tools, and no notification delivery or frontend contract test verifies parity. SurrealDB route persistence requires injecting `SurrealRepositories::mcp_tasks`. Do not count as functional parity yet. |
+| Durable MCP tasks | `phoenix-mcp::tasks` defines normalized states, request validation, ordinary submit/status/cancel tool drivers, a leased retrying worker, and service settings. `phoenix-tools` intercepts only explicitly configured submit tools after normal tool authorization, stamps authenticated owner/thread/run/call identity, and routes remote calls through MCP trust and spend controls. Phoenix startup composes the worker only with SurrealDB and enabled server task contracts; authenticated owner-scoped list/detail/cancel-request routes use the same SurrealDB repository. Terminal task changes and already-terminal submissions write a stable owner-scoped inbox notice atomically; an Agent adapter dispatches and observes a deterministic thread-bound notification run with retry/dead-letter handling. `[server].max_in_flight_runs` now bounds accepted run starts; capacity refusals are recognized and deferred without consuming the delivery retry budget. | Partial and unverified. Source implementation now includes the Alpha-style Agent notification lifecycle, bounded retry, durable exponential capacity backoff, and stable run identity across observation cycles. SurrealDB integration coverage was added but neither compiled nor run; deployment behavior and restart recovery remain unverified. The SQLite compatibility repository fails closed; enabling the worker with SQLite is rejected at startup. |
 | Arena, capability mesh and enterprise panels | `phoenix-harness`, `phoenix-evals`, `phoenix-orchestrator`, Phoenix APEX/enterprise routes | Related evaluators exist; Alpha routes with different lifecycle or persistence remain gaps |
 
 ## Frontend route audit baseline
@@ -89,28 +90,61 @@ the checker does not prove runtime behavior. Keep that distinction in reports.
 
 Examples of confirmed contract gaps or non-equivalent APIs:
 
-- Alpha's `/api/apex/sessions`, goals, approvals, mode, policy, and per-session
-  cycle/dispatch/replan/steer/acceptance operations have no equivalent lifecycle
-  in Phoenix's `/api/apex/status`, `/cycle`, `/estop`, `/contract`, and
-  `/locks`.
-- Alpha's `/api/completion/*` scope, dispatch, verification, approval, recovery,
-  and finalization API is not covered by Phoenix's project completion check.
+- Alpha's APEX lifecycle has a durable Phoenix counterpart under
+  `/api/apex/sessions/*`, `/api/apex/goals/*`, and `/api/apex/approvals`; it is
+  not equivalent to Alpha's continuously supervised executive and policy
+  enforcement. Phoenix dispatches through its normal AgentRunner, but automatic
+  recovery of a process crash between claiming a dispatch and recording its run
+  remains a gap.
+- Alpha's `/api/completion/*` scope lifecycle has a dedicated Phoenix state
+  machine in `routes/parity/completion.rs`, rather than only the project
+  completion check. Check execution integrations, confirmed host dispatch, and
+  restart reconciliation need parity work and verification before calling it
+  fully equivalent.
 - Alpha's thread-scoped `/api/threads/{thread_id}/subagent-batches/*` lifecycle
   differs from Phoenix's older `/api/subagents/batches/*` SQLite compatibility
   surface. Phoenix now has owner-scoped thread routes backed by the SurrealDB
   capability ledger, with run dispatch, control, retry, export, and a process-local
   worker. This is only a partial port: Alpha creates native subagent batches through
   its agent tool runtime, while Phoenix currently adds an HTTP creation route that
-  starts ordinary child runs. Its fixed concurrency, lease recovery, event/record
-  atomicity, response details, and cross-process worker coordination still need
-  implementation or verification. Do not treat route registration as behavior parity.
+  starts ordinary child runs. The capability ledger persists record updates and
+  journal events transactionally with optimistic version checks, so those storage
+  guarantees are present. Remaining gaps include the hard-coded per-batch concurrency
+  policy, Alpha's native named-subagent executor and tool-origin idempotency, automatic
+  retry/lease recovery, and a continuously supervised scheduler: Phoenix currently
+  starts one process-local worker when a batch is created or observed. Transient
+  HTTP/storage failures retry with capped backoff while that process remains alive;
+  permanent missing/authorization errors terminate the worker. There is no startup
+  scan to rediscover active batches until an owner lists or reads them. Operator retry
+  resets the attempt counter while retaining Phoenix's prior-attempt audit details.
+  List and item routes reject limits outside Alpha's 1–100 and 1–500 ranges, and JSONL
+  exports use a batch-specific filename after validating header-safe ID characters.
+  Thread lists query an owner-scoped SurrealDB `thread_id` projection before applying
+  the requested limit, so batches in unrelated threads cannot crowd the page out.
+  Migration `0076` backfills that projection from the canonical JSON payload and its
+  down migration removes only the projection and index.
+  These contract and storage improvements do not establish execution parity. Do not
+  treat route registration as behavior parity.
 - Phoenix command search/categories use its actual merged `CommandCatalog`.
   Prompt-backed entries execute via the persisted AgentRunner turn after
   authentication, `Threads:Execute`, and owner-scoped thread validation.
   Review-gated entries return conflict; system entries without a registered
-  Rust handler return not implemented. Alpha command handlers, autotrigger,
-  phase transitions, and autonomous lifecycle dispatch remain unavailable;
-  Phoenix does not report a native command entry as if it had Alpha's handler.
+  Rust handler return not implemented. `/api/commands/auto-trigger` now accepts
+  Alpha's request/response contract and applies its nine default lifecycle intent
+  rules. `/api/commands/lifecycle-rules` now lists those trigger rules and keeps
+  Phoenix's legacy state transitions under a separate `state_transitions` field.
+  Explicit slash commands use Phoenix's normal command executor;
+  natural-language matches with `auto_execute=true` now dispatch their selected
+  command plus the original prompt through that same executor. The result is
+  explicit when a catalog entry has no Rust handler, and thread authorization is
+  still enforced by the regular execution path. Alpha's handler registry and
+  exact intent-specific effects remain partial, so autonomous execution is not
+  parity complete. `/api/commands/phase-transition` now accepts
+  Alpha's `phase`/`details`/`context` contract and dispatches the selected default
+  command through Phoenix's permission-checked command path; absent handlers and
+  dispatch failures are reported explicitly. The previous Phoenix `from`/`to`
+  state-transition request remains supported as a compatibility path. This code
+  is source-only and remains unverified because compilation and tests have not run.
 - Alpha's harness-lab bundles/candidates/promotions and Phoenix's harness
   run/lesson records have overlapping vocabulary but different behavior.
 
@@ -225,11 +259,15 @@ backend used the configured embedded SurrealDB datastore.
   project's test runner), and a paradigm whose Phoenix execution subsystem is
   not wired runs as one labelled single-agent fallback with
   `details.degraded = true` instead of claiming the subsystem ran.
-- War room operator surface: **partial and currently SQLite-backed** in
-  `crates/phoenix-api/src/routes/war_rooms.rs`. Although mounted, room CRUD and
-  contribution paths call legacy SQLite `Store` methods. No SurrealDB repository
-  exists in `SurrealRepositories` for this family. The simplified quorum
-  behavior also remains to be verified against Alpha.
+- War room operator surface: **partially ported** in
+  `crates/phoenix-api/src/routes/war_rooms.rs`. Runtime reads and writes use the
+  SurrealDB repository when SurrealDB is configured. Existing SQLite rooms and
+  contributions are copied idempotently on startup and left in place. The new
+  SurrealDB records are installation-local (`owner_id = "local"`), so per-user
+  access control and Alpha's complete strategy/dispatch orchestration are not
+  implemented. Reverting to SQLite will not include records created after the
+  copy; back up both stores before changing engines. No automatic reverse export
+  exists. This code has not been compiled or integration-tested.
 - Run feedback: **route implementation present** in `crates/phoenix-api/src/routes/threads.rs` (3
   routes: `PUT`/`DELETE` on a run's feedback and `GET /api/runs/{run_id}/feedback`).
 - Additional frontend API coverage: thread-scoped run-message pages now validate
@@ -242,16 +280,21 @@ backend used the configured embedded SurrealDB datastore.
   intentionally not durable. Group-link reordering validates the complete link
   set and writes the new positions in a transaction for both SQLite compatibility
   and SurrealDB primary storage.
-- Supervision fleet: **not implemented**. The route in
-  `crates/phoenix-api/src/routes/supervision.rs` reports an unobserved fleet,
-  but Phoenix has no heartbeat intake, lease tracking, or watchdog worker.
+- Supervision fleet: **partially ported** in
+  `crates/phoenix-api/src/routes/supervision.rs`. Owner-scoped SurrealDB heartbeat records,
+  lease evaluation, three-beat frozen-progress detection, anomaly reads, and recovery-request
+  audit records are present. Recent beats are bounded in each worker snapshot; registration,
+  anomaly changes and recovery requests are journalled. Phoenix does not ship an out-of-band worker process, restart
+  runner, checkpoint replacement mechanism, or parent-child worker registry; recovery and
+  adoption routes therefore report requests/no-op outcomes honestly. Source-only, unverified.
 - Route syntax inventory (2026-10-28): `node scripts/alpha_frontend_gap.mjs`
   finds 962 Alpha method/path rows and 1,138 Phoenix registrations; 330 Alpha
   rows lack an exact method/path registration, and 68 pending rows share a
   path prefix referenced by the frontend. These are syntax counts only. The ledger uses `registered`
   to distinguish route presence from verified behavior, auth, response
   contract, SurrealDB persistence, and lifecycle integration.
-- Verification for this pass: `cargo check -p phoenix-api` is clean; the new
+- Historical verification from an earlier source snapshot (not the current worktree):
+  `cargo check -p phoenix-api` was clean; the then-current tests passed
   tests pass (`routes::policy`, `routes::plan_mode`, `routes::supervision`, the
   router-collision test, and an end-to-end test that exercises the policy,
   approval and execution-mode HTTP round trip against a real store);
@@ -337,8 +380,8 @@ the execution record, including what was *not* run, is
 [`ALPHA_PARITY_VERIFICATION.md`](ALPHA_PARITY_VERIFICATION.md).
 
 All capabilities added for this pass persist through one durable, owner-scoped contract
-(`phoenix-storage::capability_ledger`, SurrealDB tables `capability_record` /
-`capability_event`) rather than a second store. Architecture, schema, reversible
+(`phoenix-storage::capability_ledger`, SurrealDB tables `capability_doc` /
+`capability_doc_event`) rather than a second store. Architecture, schema, reversible
 migrations, recovery procedure and the Windows build/run/debug recipe are in
 [`CAPABILITY_LEDGER.md`](CAPABILITY_LEDGER.md).
 
@@ -347,7 +390,8 @@ migrations, recovery procedure and the Windows build/run/debug recipe are in
 | Capability | Route module | Notes |
 |---|---|---|
 | Completion scopes: contract, tasks, gates, dispatches, finalization | `routes/parity/completion.rs` | guarded state machine; finalization refuses while a gate or task is open |
-| Project autonomy: perpetual loop, meta-compiler, self-config, RSI, AVO | `routes/parity/projects.rs` | durable state + history; **state-only** for compile/infer/RSI generation |
+| Project autonomy: perpetual loop, meta-compiler, self-config, RSI, AVO | `routes/parity/projects.rs` | durable state + history; perpetual goal creation now matches Alpha's goal object, enforces title/description/priority bounds, verifies the owner-scoped project, and atomically writes the goal plus event to the SurrealDB capability ledger. Status returns the frontend telemetry, active/all goals, discovered task projection and latest consolidation; heartbeat returns Alpha's fields and explicitly reports no task execution or continuous supervision. Heartbeat state and audit event now commit atomically under a `running` state guard. Empty-body discovery projects open project goals into distinct durable candidate task objects with `source_goal_id`, idempotently, and adds candidate IDs to the active perpetual goal's subtasks; it does not mutate the source project goal or invent Alpha's hardcoded synthetic engineering tasks. Project goals have no priority field, so candidates use neutral priority 5. Perpetual consolidation, meta-compiler revisions/benchmarks/promotions/rollback, self-config infer/tune, RSI cycles and AVO iterations use atomic record-plus-event writes; an empty discovery scan appends its scan event without mutating the record. Compile/infer/RSI generation remain state-only, and the perpetual lifecycle is not a continuously supervised loop. API tests are authored but not run |
+| Project shared memory | `routes/projects.rs`, `routes/agent_memory.rs`, `phoenix-memory::ConsolidationService` | `GET /api/projects/{id}/memory` now projects owner-scoped project state, recent decisions, held locks, constitution hash, actor briefs, and project-scope memory count from Phoenix's durable project records. `POST .../memory/compact` plans and applies the mounted consolidation plugin within the owner+project memory scope; it no longer prunes workspace-wide records or hides persistence errors. Phoenix has no project transcript store or mention queue: transcript digest and transcript compaction remain unavailable and the response marks transcript compaction false. Written, not compiled or tested |
 | Harness: bundles, candidates, promotions, active pointer, run controls | `routes/parity/harness.rs` | promotion moves the active pointer and keeps rollback history |
 | `/api/scheduled-tasks` | `routes/parity/scheduled.rs` | compatibility over the existing durable `ScheduledJobRepository`; trigger claims the occurrence instead of duplicating it |
 | Company board/attendance/KPIs, arena | `routes/parity/office.rs` | board moves journalled; arena snapshots profiles at run start |
@@ -359,16 +403,18 @@ migrations, recovery procedure and the Windows build/run/debug recipe are in
 | Mission lifecycle: detail, guarded transitions, threads, artifacts, observations, acceptance of record | `routes/parity/missions_ext.rs` | completion requires every acceptance criterion to be met |
 | Evolution: candidates, benchmark-gated promotion, rollback, update intent | `routes/parity/evolution_ext.rs` | gate requires a recorded benchmark; update lifecycle is recorded, not executed |
 | Company operations: org pause/resume, digest, work discovery, production line, kanban sync, channels, attendance pulse/heal/roll-call | `routes/parity/company_ops.rs` | extends the same board/attendance records `office.rs` serves; `check-and-heal` really drops stale presence |
+| Alpha goal contracts: owner-wide listing, objective creation/detail, versioned plan creation/approval, attempt creation/transitions | `routes/parity/goals_ext.rs`, `routes/parity/surfaces.rs` | Alpha response shapes and strict request fields; owner-scoped SurrealDB ledger; `runs` RBAC enforced and PATs rejected; native per-goal acceptance contracts remain available via `?goal_id=`. API test authored, not run |
+| `/api/jobs` background command jobs | `routes/parity/surfaces.rs`, `background_jobs.rs`, `phoenix-tools::ToolRegistry` | writes owner-scoped SurrealDB state and events, requires a human admin session for submission, enforces `security.allow_shell=true`, a supported `security.process_sandbox` mode, and `tools.shell_allowlist`, bounds both queued and concurrent work, invokes the existing managed process tools, and supports owner-scoped cancellation; process start returns a managed session ID immediately so cancellation can terminate an active child. Supports literal argv arrays and restricted quoted strings. Explicit env overrides stay in memory and are redacted from captured output. The dispatcher orders queued jobs `critical`, `high`, `normal`, then `low`, preserving FIFO within each priority. **Written, uncompiled, unverified; restart recovery and separate stdout/stderr remain incomplete** |
 
 ### Partial — route serves, behaviour does not
 
 | Capability | Gap |
 |---|---|
-| Multimodal OCR/STT/TTS/image/voice | requests persist as `queued` with `executor: "unconfigured"`; no provider is wired and no worker claims them |
+| Multimodal realtime voice | request remains unconfigured; no streaming voice session worker is wired. STT requires an explicitly configured OpenAI-compatible endpoint; OCR requires `tools.vision=true` and `tools.vision_model`; image generation requires `tools.image_generation=true` and `tools.image_model`. Alpha's local Whisper/RapidOCR/Tesseract fallback chains are not ported |
 | Model discovery / free probe / local health | records the request; no outbound probing |
 | Mission, evolution-ledger, peer-event, scenario and anomaly lists | durable read surfaces; the producers that would append to them (engines, peers, supervisor) are not wired to these collections |
-| `/api/goals/contracts` | requires `goal_id`; no global contract list exists on this backend |
 | `/api/apex/{id}` | alias of `/api/apex/sessions/{id}` (same handler, same ledger record) |
+| Background jobs | execution is in-process and queued work is bounded to 32 jobs per configured concurrent run slot; the queue is not recovered after server restart. The priority dispatcher orders jobs waiting for active slots by `critical`, `high`, `normal`, then `low`, with FIFO ties. A job already admitted to an active slot is not preempted. The UI's single command string is tokenized to literal argv and shell operators/substitution are rejected; Alpha's literal argv-array form is supported. Explicit env overrides are passed outside tool JSON/transcripts, are not stored in SurrealDB, and are redacted from captured output. Captured stdout/stderr share an 800 KiB budget because the managed tool contract does not expose separate streams. Windows process polling has a minimum tool yield, so short timeout precision needs runtime verification |
 
 ### Not verified
 

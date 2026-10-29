@@ -2003,6 +2003,12 @@ impl Config {
                 message: "must not be empty when configured".into(),
             });
         }
+        if !(1..=4_096).contains(&self.server.max_in_flight_runs) {
+            errs.push(ValidationError {
+                path: "server.max_in_flight_runs".into(),
+                message: "must be between 1 and 4096".into(),
+            });
+        }
         if !(1..=128).contains(&self.orchestrator.max_concurrency) {
             errs.push(ValidationError {
                 path: "orchestrator.max_concurrency".into(),
@@ -2178,6 +2184,20 @@ impl Config {
                     message: error,
                 });
             }
+            if let Some(task_tools) = server.task_tools.as_ref() {
+                if let Err(error) = task_tools.validate() {
+                    errs.push(ValidationError {
+                        path: format!("tools.mcp_servers.{}.task_tools", server.id),
+                        message: error,
+                    });
+                }
+            }
+        }
+        if let Err(error) = self.tools.mcp_tasks.validate() {
+            errs.push(ValidationError {
+                path: "tools.mcp_tasks".into(),
+                message: error,
+            });
         }
         for root in &self.security.workspace_roots {
             if !root.is_dir() {
@@ -2356,6 +2376,9 @@ pub struct ServerConfig {
     pub bind: String,
     #[serde(default = "default_port")]
     pub port: u16,
+    /// Maximum number of accepted Agent runs executing in this Phoenix process.
+    #[serde(default = "default_max_in_flight_runs")]
+    pub max_in_flight_runs: usize,
     /// Optional HTTP bearer token. Prefer `env:NAME` or `file:/path` over a literal.
     #[serde(
         default,
@@ -4153,12 +4176,16 @@ fn default_bind() -> String {
 fn default_port() -> u16 {
     8181
 }
+fn default_max_in_flight_runs() -> usize {
+    128
+}
 
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
             bind: default_bind(),
             port: default_port(),
+            max_in_flight_runs: default_max_in_flight_runs(),
             api_token: None,
             cors_origins: Vec::new(),
         }
@@ -4415,6 +4442,9 @@ pub struct ToolsConfig {
     /// `mcp.<server>.<tool>`.
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
+    /// Durable lifecycle for MCP servers that declare ordinary submit/status/cancel tools.
+    #[serde(default)]
+    pub mcp_tasks: phoenix_mcp::tasks::service::McpTaskServiceSettings,
     /// Hooks executed around tool calls and turns.
     #[serde(default)]
     pub hooks: Vec<HookConfig>,
@@ -4629,6 +4659,7 @@ impl Default for ToolsConfig {
             shell_allowlist: Vec::new(),
             custom_tools_dir: None,
             mcp_servers: Vec::new(),
+            mcp_tasks: phoenix_mcp::tasks::service::McpTaskServiceSettings::default(),
             hooks: Vec::new(),
             web_search: false,
             web_search_backend: default_web_search_backend(),
@@ -6729,6 +6760,7 @@ mod tests {
         assert_eq!(config.server.bind, "127.0.0.1");
         assert_eq!(config.server.port, defaults.server.port);
         assert_eq!(config.server.port, 8181);
+        assert_eq!(config.server.max_in_flight_runs, 128);
         assert_eq!(config.database.url, defaults.database.url);
         assert_eq!(config.database.url, "phoenix.db");
         assert_eq!(
@@ -6761,6 +6793,7 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(config.server.port, empty_sections.server.port);
+        assert_eq!(config.server.max_in_flight_runs, empty_sections.server.max_in_flight_runs);
         assert_eq!(
             config.tools.default_timeout_ms,
             empty_sections.tools.default_timeout_ms
@@ -6778,6 +6811,21 @@ mod tests {
             config.python.startup_timeout_ms,
             empty_sections.python.startup_timeout_ms
         );
+    }
+
+    #[test]
+    fn run_admission_limit_must_be_bounded() {
+        let mut config = Config::default();
+        config.server.max_in_flight_runs = 0;
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "server.max_in_flight_runs"));
+        config.server.max_in_flight_runs = 4_097;
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "server.max_in_flight_runs"));
     }
 
     #[test]

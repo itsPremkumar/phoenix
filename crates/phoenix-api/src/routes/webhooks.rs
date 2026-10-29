@@ -18,6 +18,7 @@ use axum::{Json, Router};
 use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
 use sha2::Sha256;
+use uuid::Uuid;
 
 use crate::AppState;
 
@@ -30,6 +31,8 @@ pub fn router() -> Router<AppState> {
 const SIGNATURE_HEADER: &str = "x-hub-signature-256";
 /// The header that names the event.
 const EVENT_HEADER: &str = "x-github-event";
+/// GitHub's stable delivery identifier, used to make retries idempotent.
+const DELIVERY_HEADER: &str = "x-github-delivery";
 
 /// Verify the payload's signature.
 ///
@@ -194,6 +197,16 @@ async fn github_webhook(
     let Some(prompt) = prompt_for(&event, &payload) else {
         return Json(json!({"accepted": true, "event": event, "started": false})).into_response();
     };
+    let delivery_id = headers
+        .get(DELIVERY_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| Uuid::parse_str(value.trim()).ok());
+    let Some(delivery_id) = delivery_id else {
+        return crate::api_error(
+            StatusCode::BAD_REQUEST,
+            "the GitHub delivery header must contain a valid UUID",
+        );
+    };
     let workspace = state
         .config
         .webhooks
@@ -201,30 +214,60 @@ async fn github_webhook(
         .clone()
         .or_else(|| state.config.security.workspace_roots.first().cloned());
     let title = format!("GitHub {event}");
-    let thread_id = phoenix_core::ThreadId::new();
-    if let Err(error) = state
-        .store
-        .create_thread(
-            thread_id,
-            Some(title.as_str()),
-            workspace
+    let thread_id = phoenix_core::ThreadId::from_uuid(delivery_id);
+    let run_id = phoenix_core::RunId::from_uuid(delivery_id);
+    let conversations = state
+        .conversation_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+    match conversations.get_thread(thread_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            let workspace = workspace
                 .as_ref()
-                .map(|path| path.to_string_lossy().to_string())
-                .as_deref(),
-        )
+                .map(|path| path.to_string_lossy().to_string());
+            if let Err(create_error) = conversations
+                .create_thread(thread_id, Some(title.as_str()), workspace.as_deref())
+                .await
+            {
+                // A concurrent retry may have won the unique-ID race. Accept it only if
+                // the durable row can now be read; otherwise return the storage failure.
+                match conversations.get_thread(thread_id).await {
+                    Ok(Some(_)) => {}
+                    Ok(None) | Err(_) => {
+                        return crate::phoenix_error(create_error);
+                    }
+                }
+            }
+        }
+        Err(error) => return crate::phoenix_error(error),
+    }
+    // Persist and start through the normal run lifecycle. If capacity is full, GitHub
+    // receives 429 and can retry this same delivery ID without creating duplicate work.
+    let started = match state
+        .agent
+        .start_api_run(run_id, thread_id, prompt, None)
         .await
     {
-        return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+        Ok(started) => started,
+        Err(phoenix_core::PhoenixError::RateLimited {
+            provider,
+            retry_after_ms,
+        }) if provider == "gateway_run_capacity_exhausted" => {
+            let retry_after = retry_after_ms.saturating_add(999) / 1_000;
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(axum::http::header::RETRY_AFTER, retry_after.to_string())],
+                Json(json!({"detail":"Phoenix is at its active run limit; retry this delivery."})),
+            )
+                .into_response();
+        }
+        Err(error) => return crate::phoenix_error(error),
     }
-    // The turn runs in the background: the webhook answers as soon as the work is queued.
-    let agent = state.agent.clone();
-    tokio::spawn(async move {
-        let _ = agent.execute_turn(thread_id, &prompt).await;
-    });
     Json(json!({
         "accepted": true,
         "event": event,
-        "started": true,
+        "started": started,
         "thread_id": thread_id.to_string(),
     }))
     .into_response()

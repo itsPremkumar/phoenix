@@ -134,6 +134,8 @@ pub enum Action {
     Delete,
     /// Invoke the resource (run a task, trigger a workflow, call a tool).
     Execute,
+    /// Cancel an in-flight operation without granting broader write or delete access.
+    Cancel,
     /// Administer the resource family, including granting access to it.
     Admin,
 }
@@ -146,6 +148,7 @@ impl Action {
         Action::Write,
         Action::Delete,
         Action::Execute,
+        Action::Cancel,
         Action::Admin,
     ];
 
@@ -157,6 +160,7 @@ impl Action {
             Action::Write => "write",
             Action::Delete => "delete",
             Action::Execute => "execute",
+            Action::Cancel => "cancel",
             Action::Admin => "admin",
         }
     }
@@ -363,6 +367,7 @@ impl RbacPolicy {
                     Action::Write,
                     Action::Delete,
                     Action::Execute,
+                    Action::Cancel,
                 ]
                 .into_iter()
                 .map(move |action| Permission::new(resource, action))
@@ -491,6 +496,15 @@ mod tests {
             &operator,
             Permission::new(Resource::Settings, Action::Write)
         ));
+    }
+
+    #[test]
+    fn run_cancellation_is_a_distinct_operator_permission() {
+        let policy = RbacPolicy::default_policy();
+        let operator = principal_with(&[Role::Operator]);
+        let cancel = "runs:cancel".parse::<Permission>().unwrap();
+        assert_eq!(cancel, Permission::new(Resource::Runs, Action::Cancel));
+        assert!(policy.allows(&operator, cancel));
     }
 
     #[test]

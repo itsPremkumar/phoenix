@@ -943,6 +943,22 @@ impl SessionManager {
             .await
     }
 
+    /// Start a managed command and return its session ID without waiting for initial output.
+    /// Background supervisors use this so cancellation can target the child immediately.
+    pub async fn start_command(&self, request: SpawnRequest) -> Result<PollOutput, ExecError> {
+        let started = Instant::now();
+        let session = self.spawn(request).await?;
+        Ok(PollOutput {
+            session_id: session.id,
+            output: Vec::new(),
+            omitted_bytes: 0,
+            original_bytes: 0,
+            wall_time: started.elapsed(),
+            exit_code: None,
+            running: true,
+        })
+    }
+
     /// Write to an existing session and wait up to the clamped yield for output.
     pub async fn write_stdin(
         &self,
@@ -1277,6 +1293,17 @@ mod tests {
         assert!(!interrupted.running);
         let final_poll = manager.write_stdin(session_id, "", 5_000).await.unwrap();
         assert!(!final_poll.running);
+    }
+
+    #[tokio::test]
+    async fn start_command_returns_a_cancellable_session_before_waiting_for_output() {
+        let manager = SessionManager::deterministic();
+        let started = manager.start_command(sleeper_request(20)).await.unwrap();
+        assert!(started.running);
+        assert_eq!(started.session_id, 1000);
+        assert!(started.output.is_empty());
+        assert_eq!(manager.len(), 1);
+        assert!(manager.terminate(started.session_id).await);
     }
 
     #[tokio::test]

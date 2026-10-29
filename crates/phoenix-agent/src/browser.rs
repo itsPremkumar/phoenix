@@ -21,6 +21,14 @@ impl AgentRunner {
                 "content must be non-empty and at most 64 KiB".into(),
             ));
         }
+        if let Some(existing) = self.runs().get_run(run_id).await? {
+            if existing.thread_id == thread_id.to_string() && existing.input == content {
+                return Ok(false);
+            }
+            return Err(phoenix_core::PhoenixError::Invalid(
+                "run id is already bound to a different thread or input".into(),
+            ));
+        }
         if self.conversations().get_thread(thread_id).await?.is_none() {
             return Err(PhoenixError::NotFound {
                 entity: "thread",
@@ -47,12 +55,21 @@ impl AgentRunner {
                 descriptor.provider
             )));
         }
+        let run_permit = self
+            .run_admission
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| phoenix_core::PhoenixError::RateLimited {
+                provider: "gateway_run_capacity_exhausted".into(),
+                retry_after_ms: 1_000,
+            })?;
         self.runs()
             .create_run_with_parent(run_id, thread_id, &content, None)
             .await?;
         let mut runner = self.clone();
         runner.config.default_model = Some(model_id);
         tokio::spawn(async move {
+            let _run_permit = run_permit;
             if let Err(error) = runner
                 .execute_turn_inner(
                     thread_id,
@@ -109,6 +126,14 @@ impl AgentRunner {
         }
         let streaming = descriptor.kind != phoenix_core::ProviderKind::Gemini
             && descriptor.capabilities.streaming != phoenix_core::CapabilityState::Unsupported;
+        let run_permit = self
+            .run_admission
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| phoenix_core::PhoenixError::RateLimited {
+                provider: "gateway_run_capacity_exhausted".into(),
+                retry_after_ms: 1_000,
+            })?;
         if !self
             .store
             .prepare_browser_run(run_id, thread_id, &content, &model_id)
@@ -127,6 +152,7 @@ impl AgentRunner {
                 .await;
         });
         tokio::spawn(async move {
+            let _run_permit = run_permit;
             if !streaming {
                 let _ = tx
                     .send(AgentStreamEvent::Started {
@@ -170,6 +196,14 @@ impl AgentRunner {
     /// Continue an already decided exact call in the background, on the same run and model.
     /// The normal consume transaction still fences the actual tool execution.
     pub async fn resume_browser_approval(&self, approval_id: ApprovalId) -> Result<(RunId, bool)> {
+        let run_permit = self
+            .run_admission
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| PhoenixError::RateLimited {
+                provider: "gateway_run_capacity_exhausted".into(),
+                retry_after_ms: 1_000,
+            })?;
         let (run_id, claimed) = self.store.prepare_browser_resume(approval_id).await?;
         if !claimed {
             return Ok((run_id, false));
@@ -199,6 +233,7 @@ impl AgentRunner {
         });
         let runner = self.clone();
         tokio::spawn(async move {
+            let _run_permit = run_permit;
             let result = runner
                 .resume_approved_call_inner(approval_id, streaming.then(|| tx.clone()))
                 .await;

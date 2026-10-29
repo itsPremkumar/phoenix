@@ -29,7 +29,14 @@ impl PublicDiagnostic {
         };
         // Gateways use the same HTTP status for distinct limits. Preserve the distinction:
         // changing a local key cap cannot replenish an upstream provider's shared pool.
-        let (code, remediation, retryable) = if lower.contains("budget pool quota") {
+        let run_capacity_refusal = matches!(
+            error,
+            PhoenixError::RateLimited { provider, .. }
+                if provider == "gateway_run_capacity_exhausted"
+        );
+        let (code, remediation, retryable) = if run_capacity_refusal {
+            ("gateway_run_capacity_exhausted", "Wait for an Agent run slot to become available, then retry. Phoenix did not start this run.", true)
+        } else if lower.contains("budget pool quota") {
             ("provider_pool_exhausted", "The provider's shared budget pool is exhausted. Select another configured model or ask the provider to restore capacity; changing your API-key quota will not replenish it.", false)
         } else if lower.contains("token quota is not enough")
             || lower.contains("pre_consume_token_quota_failed")
@@ -126,5 +133,17 @@ mod tests {
         assert!(!diagnostic.message.contains(key));
         assert_eq!(diagnostic.code, "provider_auth");
         assert!(!diagnostic.retryable);
+    }
+
+    #[test]
+    fn phoenix_run_capacity_has_a_distinct_retryable_contract() {
+        let error = PhoenixError::RateLimited {
+            provider: "gateway_run_capacity_exhausted".into(),
+            retry_after_ms: 1_000,
+        };
+        let diagnostic = PublicDiagnostic::from_error(&error, &Redactor::new());
+        assert_eq!(diagnostic.code, "gateway_run_capacity_exhausted");
+        assert_eq!(diagnostic.retry_after_ms, Some(1_000));
+        assert!(diagnostic.retryable);
     }
 }

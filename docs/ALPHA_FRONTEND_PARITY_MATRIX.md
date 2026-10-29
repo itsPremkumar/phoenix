@@ -239,7 +239,7 @@ response and repeated in the limitations section.
 | 28 | `/api/bots/{}/smoke` | present | post |
 | 29 | `/api/bots/departments` | present | get |
 | 30 | `/api/bots/events` | present | get |
-| 31 | `/api/bots/handoff` | present | post — added by `parity/surfaces.rs` |
+| 31 | `/api/bots/handoff` | present | post — `parity/surfaces.rs`; now accepts the frontend/Alpha structured task package, validates both bot profiles and recipient dispatch state, and persists the package with its journal event in the owner-scoped SurrealDB ledger. Source-only; unverified. |
 | 32 | `/api/bots/health/overview` | present | get |
 | 33 | `/api/bots/kill-switch` | present | get |
 | 34 | `/api/bots/route-task` | present | post — added by `parity/surfaces.rs` |
@@ -370,7 +370,7 @@ response and repeated in the limitations section.
 | 159 | `/api/memory/cognitive/working` | present | get |
 | 160 | `/api/memory/facts` | present | get |
 | 161 | `/api/memory/prospective` | present | get |
-| 162 | `/api/memory/prospective/{}/{}` | present | post — added by `parity/surfaces.rs` |
+| 162 | `/api/memory/prospective/{}/{}` | present | post — explicit `/complete` and `/cancel` handlers in `routes/memory.rs`; owner-scoped memory repository resolves the actual intention |
 | 163 | `/api/memory/reload` | present | post |
 | 164 | `/api/memory/status` | present | get |
 | 165 | `/api/missions` | present | get — added by `parity/surfaces.rs` |

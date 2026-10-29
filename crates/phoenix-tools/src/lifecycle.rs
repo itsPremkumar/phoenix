@@ -7,6 +7,7 @@
 //! cancellation therefore travel in one record.
 
 use std::time::Instant;
+use std::collections::BTreeMap;
 
 use phoenix_apply_patch::AppliedPatch;
 use phoenix_core::{ToolDecision, ToolOutput};
@@ -64,6 +65,11 @@ pub struct ToolInvocation {
     /// policy only asked about, and it may refuse what the policy allowed. It may never
     /// approve what the policy refused.
     pub mode: phoenix_trust::SessionMode,
+    /// Trusted process environment overrides supplied by an authenticated host-job API caller.
+    /// Kept out of the tool argument payload so secrets do not enter model transcripts.
+    pub environment_overrides: BTreeMap<String, String>,
+    /// Return a managed process session immediately instead of waiting for initial output.
+    pub process_start_only: bool,
 }
 
 /// The context an invocation runs in.
@@ -78,6 +84,8 @@ pub struct InvocationContext {
     pub run_id: Option<phoenix_core::RunId>,
     /// Trusted authenticated owner for owner-scoped durable capabilities.
     pub owner_id: Option<String>,
+    /// Provider call id used to correlate an external task submission.
+    pub call_id: Option<String>,
 }
 
 impl ToolInvocation {
@@ -98,6 +106,8 @@ impl ToolInvocation {
             // A call that does not say which mode it runs under runs under the
             // conservative one: every gated call waits for a human.
             mode: phoenix_trust::SessionMode::Default,
+            environment_overrides: BTreeMap::new(),
+            process_start_only: false,
         }
     }
 
@@ -137,6 +147,18 @@ impl ToolInvocation {
 
     pub fn with_cancellation(mut self, cancellation: CancellationToken) -> Self {
         self.cancellation = cancellation;
+        self
+    }
+
+    /// Attach request-scoped process variables outside the JSON tool arguments and transcript.
+    pub fn with_environment_overrides(mut self, environment: BTreeMap<String, String>) -> Self {
+        self.environment_overrides = environment;
+        self
+    }
+
+    /// Start a managed child and return its session handle immediately.
+    pub fn with_process_start_only(mut self, start_only: bool) -> Self {
+        self.process_start_only = start_only;
         self
     }
 }

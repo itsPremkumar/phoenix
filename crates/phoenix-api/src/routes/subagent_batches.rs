@@ -6,7 +6,7 @@
 //! also drives bounded progress without a second database or a pretend worker.
 
 use axum::extract::{Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -74,6 +74,28 @@ struct BatchQuery {
 
 fn default_limit() -> usize {
     20
+}
+
+fn valid_batch_limit(limit: usize) -> bool {
+    (1..=100).contains(&limit)
+}
+
+fn valid_item_page(limit: usize) -> bool {
+    (1..=500).contains(&limit)
+}
+
+/// Keep user-controlled path segments out of response headers. Phoenix-generated
+/// batch ids use only this alphabet; malformed legacy ids receive a fixed name.
+fn export_filename(id: &str) -> String {
+    if !id.is_empty()
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        format!("{id}-results.jsonl")
+    } else {
+        "batch-results.jsonl".to_owned()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -152,6 +174,15 @@ fn now_seconds() -> f64 {
     chrono::Utc::now().timestamp_millis() as f64 / 1000.0
 }
 
+fn retryable_worker_error(response: &Response) -> bool {
+    let status = response.status();
+    status.is_server_error()
+        || matches!(
+            status,
+            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS | StatusCode::CONFLICT
+        )
+}
+
 fn batch_id() -> String {
     crate::routes::parity::new_id("batch")
 }
@@ -178,6 +209,34 @@ fn update_item(body: &mut Value, id: &str, update: impl FnOnce(&mut Value)) -> b
         return false;
     };
     update(item);
+    true
+}
+
+fn reset_failed_item_for_retry(item: &mut Value) -> bool {
+    if item.get("status").and_then(Value::as_str) != Some("failed") {
+        return false;
+    }
+    let attempt = json!({
+        "run_id": item.get("run_id"),
+        "child_thread_id": item.get("child_thread_id"),
+        "error": item.get("error"),
+        "ended_at": item.get("ended_at"),
+    });
+    if !item.get("attempts").is_some_and(Value::is_array) {
+        item["attempts"] = json!([]);
+    }
+    if let Some(attempts) = item.get_mut("attempts").and_then(Value::as_array_mut) {
+        attempts.push(attempt);
+    }
+    item["status"] = json!("pending");
+    item["attempt_count"] = json!(0);
+    item["error"] = Value::Null;
+    item["result"] = Value::Null;
+    item["run_id"] = Value::Null;
+    item["child_thread_id"] = Value::Null;
+    item["started_at"] = Value::Null;
+    item["leased_at"] = Value::Null;
+    item["ended_at"] = Value::Null;
     true
 }
 
@@ -559,12 +618,13 @@ fn spawn_batch_worker(state: AppState, principal: Principal, thread_id: ThreadId
         loop {
             let record = match read_owned_batch(&state, &principal, &thread_id, &id).await {
                 Ok((_, record)) => record,
-                Err(_) => {
+                Err(response) => {
                     failures = failures.saturating_add(1);
-                    tracing::warn!(batch_id = %id, failures, "subagent batch worker could not read its durable record");
-                    if failures >= 8 {
+                    if !retryable_worker_error(&response) {
+                        tracing::error!(batch_id = %id, status = %response.status(), "subagent batch worker stopped after a permanent record-read error");
                         break;
                     }
+                    tracing::warn!(batch_id = %id, failures, status = %response.status(), "subagent batch worker will retry a transient record-read error");
                     tokio::time::sleep(backoff).await;
                     backoff = (backoff * 2).min(Duration::from_secs(30));
                     continue;
@@ -591,12 +651,13 @@ fn spawn_batch_worker(state: AppState, principal: Principal, thread_id: ThreadId
                         break;
                     }
                 }
-                Err(_) => {
+                Err(response) => {
                     failures = failures.saturating_add(1);
-                    tracing::warn!(batch_id = %id, failures, "subagent batch worker could not reconcile or dispatch work");
-                    if failures >= 8 {
+                    if !retryable_worker_error(&response) {
+                        tracing::error!(batch_id = %id, failures, status = %response.status(), "subagent batch worker stopped after a permanent reconcile or dispatch error");
                         break;
                     }
+                    tracing::warn!(batch_id = %id, failures, status = %response.status(), "subagent batch worker will retry a transient reconcile or dispatch error");
                     tokio::time::sleep(backoff).await;
                     backoff = (backoff * 2).min(Duration::from_secs(30));
                     continue;
@@ -624,19 +685,26 @@ async fn list_batches(
         Ok(id) => id,
         Err(response) => return response,
     };
+    if !valid_batch_limit(query.limit) {
+        return crate::api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "limit must be between 1 and 100",
+        );
+    }
     let ledger = match ledger_for(&state, &principal) {
         Ok(value) => value,
         Err(response) => return response,
     };
-    let rows = match ledger.list(BATCHES, None, 500).await {
+    let thread_key = thread_id.to_string();
+    let rows = match ledger
+        .list_by_thread_id(BATCHES, &thread_key, query.limit)
+        .await
+    {
         Ok(rows) => rows,
         Err(error) => return crate::routes::parity::map_error(error),
     };
-    let limit = query.limit.clamp(1, 100);
     let batches: Vec<Value> = rows
         .into_iter()
-        .filter(|row| row.body.get("thread_id").and_then(Value::as_str).is_some_and(|value| value == thread_id.to_string()))
-        .take(limit)
         .map(|row| {
             let status = row
                 .body
@@ -808,8 +876,12 @@ async fn list_items(
             "unknown batch item status",
         );
     }
-    let offset = query.offset.min(MAX_BATCH_ITEMS);
-    let limit = query.limit.clamp(1, 500);
+    if !valid_item_page(query.limit) {
+        return crate::api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "limit must be between 1 and 500",
+        );
+    }
     let items: Vec<Value> = get_items(&record.body)
         .into_iter()
         .filter(|item| {
@@ -818,8 +890,8 @@ async fn list_items(
                 .as_deref()
                 .is_none_or(|status| item.get("status").and_then(Value::as_str) == Some(status))
         })
-        .skip(offset)
-        .take(limit)
+        .skip(query.offset)
+        .take(query.limit)
         .map(|mut item| {
             item.as_object_mut().map(|o| o.remove("prompt"));
             item
@@ -1011,23 +1083,7 @@ async fn retry_item(
     let mut body = record.body.clone();
     let mut was_failed = false;
     update_item(&mut body, &task_id, |item| {
-        was_failed = item.get("status").and_then(Value::as_str) == Some("failed");
-        if was_failed {
-            let attempt = json!({"run_id": item.get("run_id"), "child_thread_id": item.get("child_thread_id"), "error": item.get("error"), "ended_at": item.get("ended_at")});
-            if !item.get("attempts").is_some_and(Value::is_array) {
-                item["attempts"] = json!([]);
-            }
-            item["attempts"]
-                .as_array_mut()
-                .map(|attempts| attempts.push(attempt));
-            item["status"] = json!("pending");
-            item["error"] = Value::Null;
-            item["result"] = Value::Null;
-            item["run_id"] = Value::Null;
-            item["child_thread_id"] = Value::Null;
-            item["started_at"] = Value::Null;
-            item["ended_at"] = Value::Null;
-        }
+        was_failed = reset_failed_item_for_retry(item);
     });
     if !was_failed {
         return crate::api_error(StatusCode::CONFLICT, "only a failed item can be retried");
@@ -1089,15 +1145,94 @@ async fn export_results(
     } else {
         format!("{lines}\n")
     };
-    (
-        [
-            (header::CONTENT_TYPE, "application/x-ndjson"),
-            (
-                header::CONTENT_DISPOSITION,
-                "attachment; filename=\"batch-results.jsonl\"",
-            ),
-        ],
-        body,
-    )
-        .into_response()
+    let disposition = format!("attachment; filename=\"{}\"", export_filename(&id));
+    let content_disposition = match HeaderValue::from_str(&disposition) {
+        Ok(value) => value,
+        Err(_) => {
+            return crate::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not construct a safe subagent batch export header",
+            );
+        }
+    };
+    let mut response = body.into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/x-ndjson"),
+    );
+    response
+        .headers_mut()
+        .insert(header::CONTENT_DISPOSITION, content_disposition);
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        export_filename, reset_failed_item_for_retry, retryable_worker_error, valid_batch_limit,
+        valid_item_page,
+    };
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    use serde_json::{json, Value};
+
+    #[test]
+    fn batch_list_limit_matches_alpha_bounds() {
+        assert!(!valid_batch_limit(0));
+        assert!(valid_batch_limit(1));
+        assert!(valid_batch_limit(20));
+        assert!(valid_batch_limit(100));
+        assert!(!valid_batch_limit(101));
+    }
+
+    #[test]
+    fn batch_item_pagination_rejects_out_of_range_values() {
+        assert!(valid_item_page(1));
+        assert!(valid_item_page(500));
+        assert!(!valid_item_page(0));
+        assert!(!valid_item_page(501));
+    }
+
+    #[test]
+    fn result_filename_uses_batch_id_only_for_safe_header_characters() {
+        assert_eq!(
+            export_filename("batch_123-abc"),
+            "batch_123-abc-results.jsonl"
+        );
+        assert_eq!(export_filename("bad\"\r\nvalue"), "batch-results.jsonl");
+    }
+
+    #[test]
+    fn manual_retry_resets_attempt_budget_and_retains_previous_attempt_details() {
+        let mut item = json!({
+            "status": "failed",
+            "attempt_count": 3,
+            "run_id": "run-old",
+            "child_thread_id": "thread-old",
+            "error": "provider failed",
+            "result": "partial output",
+            "started_at": 10.0,
+            "leased_at": 9.0,
+            "ended_at": 11.0,
+        });
+
+        assert!(reset_failed_item_for_retry(&mut item));
+        assert_eq!(item["status"], "pending");
+        assert_eq!(item["attempt_count"], 0);
+        assert_eq!(item["run_id"], Value::Null);
+        assert_eq!(item["child_thread_id"], Value::Null);
+        assert_eq!(item["leased_at"], Value::Null);
+        assert_eq!(item["attempts"][0]["run_id"], "run-old");
+        assert_eq!(item["attempts"][0]["error"], "provider failed");
+    }
+
+    #[test]
+    fn batch_worker_retries_transient_errors_but_stops_for_permanent_ones() {
+        assert!(retryable_worker_error(
+            &StatusCode::SERVICE_UNAVAILABLE.into_response()
+        ));
+        assert!(retryable_worker_error(&StatusCode::CONFLICT.into_response()));
+        assert!(!retryable_worker_error(&StatusCode::NOT_FOUND.into_response()));
+        assert!(!retryable_worker_error(&StatusCode::FORBIDDEN.into_response()));
+    }
 }

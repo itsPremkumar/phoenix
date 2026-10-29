@@ -6,16 +6,17 @@
 //! * **Company** - one durable board record per installation (columns and cards) plus an
 //!   attendance record. Cards move through a guarded column set; every move is journalled,
 //!   so `/kanban/events` is the board's real history rather than a re-derived guess.
-//! * **Multimodal** - OCR, speech-to-text, text-to-speech, image generation and voice are
-//!   *requests* here. A request is persisted as `queued` with `executor: unconfigured`
-//!   until a provider is wired. The routes never fabricate a transcript or an image; the
-//!   capability report says exactly that.
+//! * **Multimodal** - configured OpenAI-compatible TTS and STT execute through the shared
+//!   bounded Phoenix audio client. OCR uses the existing guarded vision-model client when it
+//!   is enabled and configured; image generation uses the configured Phoenix image model.
+//!   Realtime voice remains explicitly unconfigured until its streaming provider is wired.
 //! * **Arena** - profiles and runs for comparative evaluation. Starting a run snapshots
 //!   the profiles it compares, so later profile edits cannot rewrite a historical result.
 
 use std::collections::BTreeMap;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
+use axum::http::{header, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 
@@ -36,6 +37,10 @@ const BOARD_ID: &str = "board";
 const ATTENDANCE: &str = "company_attendance";
 const ATTENDANCE_ID: &str = "attendance";
 const MULTIMODAL: &str = "multimodal_request";
+const MAX_STT_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
+const MAX_STT_REQUEST_BYTES: usize = 26 * 1024 * 1024;
+const MAX_OCR_REQUEST_BYTES: usize = 9 * 1024 * 1024;
+const MAX_IMAGE_PROMPT_CHARS: usize = 4_000;
 const ARENA_CONFIG: &str = "arena_config";
 const ARENA_CONFIG_ID: &str = "config";
 const ARENA_PROFILE: &str = "arena_profile";
@@ -60,10 +65,25 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/company/kanban/events", get(board_events))
         .route("/api/multimodal/capabilities", get(multimodal_capabilities))
-        .route("/api/multimodal/ocr", post(queue_ocr))
-        .route("/api/multimodal/stt", post(queue_stt))
+        .route(
+            "/api/multimodal/ocr",
+            post(queue_ocr).layer(DefaultBodyLimit::max(MAX_OCR_REQUEST_BYTES)),
+        )
+        .route(
+            "/api/multimodal/stt",
+            post(queue_stt).layer(DefaultBodyLimit::max(MAX_STT_REQUEST_BYTES)),
+        )
         .route("/api/multimodal/tts", post(queue_tts))
         .route("/api/multimodal/image-gen", post(queue_image))
+        .route("/api/multimodal/requests", get(list_multimodal_requests))
+        .route(
+            "/api/multimodal/requests/{request_id}",
+            get(get_multimodal_request),
+        )
+        .route(
+            "/api/multimodal/requests/{request_id}/events",
+            get(list_multimodal_request_events),
+        )
         .route("/api/multimodal/voice", get(voice_status))
         .route("/api/arena/config", get(arena_config).put(update_arena_config))
         .route("/api/arena/profiles", get(list_profiles).post(create_profile))
@@ -372,96 +392,1031 @@ async fn board_events(State(state): State<AppState>, principal: Principal) -> Re
     }
 }
 
-fn multimodal_report(kind: &str) -> Value {
-    json!({
-        "kind": kind,
-        "requests": true,
-        "executor": "unconfigured",
-        "detail": "Phoenix persists the request and its lifecycle; no model provider is wired for this modality yet.",
+fn valid_http_endpoint(endpoint: Option<&str>) -> bool {
+    endpoint.is_some_and(|endpoint| {
+        url::Url::parse(endpoint.trim()).is_ok_and(|url| {
+            matches!(url.scheme(), "https" | "http") && url.host_str().is_some()
+        })
     })
+}
+
+fn configured_tts(state: &AppState) -> bool {
+    state.config.tools.tts && valid_http_endpoint(state.config.tools.tts_endpoint.as_deref())
+}
+
+fn configured_stt(state: &AppState) -> bool {
+    state.config.tools.stt && valid_http_endpoint(state.config.tools.stt_endpoint.as_deref())
+}
+
+fn configured_ocr(state: &AppState) -> bool {
+    state.config.tools.vision && vision_model_id(state).is_some()
+}
+
+fn vision_model_id(state: &AppState) -> Option<&str> {
+    state
+        .config
+        .tools
+        .vision_model
+        .as_deref()
+        .or(state.config.default_model.as_deref())
+        .filter(|model| !model.trim().is_empty())
+}
+
+fn configured_image_generation(state: &AppState) -> bool {
+    state.config.tools.image_generation
+        && state
+            .config
+            .tools
+            .image_model
+            .as_deref()
+            .is_some_and(|model| !model.trim().is_empty())
+}
+
+fn valid_image_size(size: &str) -> bool {
+    let Some((width, height)) = size.split_once('x') else {
+        return false;
+    };
+    if width.is_empty()
+        || height.is_empty()
+        || width.len() > 4
+        || height.len() > 4
+        || !width.bytes().all(|byte| byte.is_ascii_digit())
+        || !height.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return false;
+    }
+    matches!(width.parse::<u32>(), Ok(value) if (64..=4096).contains(&value))
+        && matches!(height.parse::<u32>(), Ok(value) if (64..=4096).contains(&value))
+}
+
+fn ocr_media_type(suffix: &str) -> Option<&'static str> {
+    match suffix {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        _ => None,
+    }
+}
+
+fn stt_media_type(suffix: &str) -> Option<&'static str> {
+    match suffix {
+        "wav" => Some("audio/wav"),
+        "mp3" => Some("audio/mpeg"),
+        "m4a" => Some("audio/mp4"),
+        "ogg" => Some("audio/ogg"),
+        "flac" => Some("audio/flac"),
+        "opus" => Some("audio/opus"),
+        "webm" => Some("audio/webm"),
+        _ => None,
+    }
+}
+
+fn valid_tts_voice(voice: &str) -> bool {
+    !voice.is_empty()
+        && voice.len() <= 64
+        && voice
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+fn supported_tts_engine(engine: &str) -> bool {
+    matches!(engine, "phoenix_openai_compatible" | "openai_compatible")
+}
+
+async fn begin_multimodal_execution(
+    state: &AppState,
+    principal: &Principal,
+    kind: &str,
+    input: Value,
+) -> Result<phoenix_storage::capability_ledger::LedgerRecord, Response> {
+    let ledger = ledger_for(state, principal)?;
+    let request_id = new_id(kind);
+    let now = crate::routes::iso_now();
+    let body = json!({
+        "id": request_id,
+        "kind": kind,
+        "input": input,
+        "state": "running",
+        "executor": "phoenix_configured_provider",
+        "created_at": now,
+    });
+    ledger
+        .put_and_append_event(
+            MULTIMODAL,
+            &request_id,
+            "running",
+            body,
+            Some(0),
+            "execution_started",
+            json!({"kind": kind}),
+        )
+        .await
+        .map(|(record, _)| record)
+        .map_err(map_error)
+}
+
+async fn finish_multimodal_execution(
+    state: &AppState,
+    principal: &Principal,
+    record: &phoenix_storage::capability_ledger::LedgerRecord,
+    status: &str,
+    result: Value,
+) -> Result<(), Response> {
+    let ledger = ledger_for(state, principal)?;
+    let mut body = record.body.clone();
+    body["state"] = json!(status);
+    body["result"] = result.clone();
+    body["completed_at"] = json!(crate::routes::iso_now());
+    ledger
+        .put_and_append_event(
+            &record.collection,
+            &record.record_id,
+            status,
+            body,
+            Some(record.version),
+            if status == "succeeded" {
+                "execution_succeeded"
+            } else {
+                "execution_failed"
+            },
+            result,
+        )
+        .await
+        .map(|_| ())
+        .map_err(map_error)
+}
+
+async fn fail_multimodal_provider(
+    state: &AppState,
+    principal: &Principal,
+    record: &phoenix_storage::capability_ledger::LedgerRecord,
+    capability: &str,
+    engine: &str,
+    message: &str,
+) -> Response {
+    if let Err(response) = finish_multimodal_execution(
+        state,
+        principal,
+        record,
+        "failed",
+        json!({"error": "provider_request_failed"}),
+    )
+    .await
+    {
+        return response;
+    }
+    multimodal_provider_failure(capability, engine, message)
 }
 
 async fn multimodal_capabilities(
     State(state): State<AppState>,
     principal: Principal,
 ) -> Response {
-    if let Err(response) = ledger_for(&state, &principal) {
+    if let Err(response) = crate::routes::browser::require_permission(
+        &state,
+        &principal,
+        phoenix_identity::Resource::Runs,
+        phoenix_identity::Action::Read,
+    ) {
         return response;
     }
+    let tts_configured = configured_tts(&state);
+    let stt_configured = configured_stt(&state);
+    let ocr_configured = configured_ocr(&state);
+    let ocr = json!({
+        "kind": "ocr",
+        "capability": "ocr",
+        "tier": "T1",
+        "engine": "phoenix_vision_model",
+        "status": if ocr_configured { "available" } else { "not_configured" },
+        "requests": true,
+        "executor": if ocr_configured { "configured_vision_model" } else { "unconfigured" },
+        "detail": if ocr_configured {
+            "Image text extraction uses the configured vision model; provider reachability is not probed."
+        } else {
+            "Enable tools.vision and configure tools.vision_model to enable image text extraction."
+        },
+    });
+    let stt = json!({
+        "kind": "stt",
+        "capability": "stt",
+        "tier": "T1",
+        "engine": "phoenix_openai_compatible",
+        "status": if stt_configured { "available" } else { "not_configured" },
+        "requests": true,
+        "executor": if stt_configured { "configured_endpoint" } else { "unconfigured" },
+        "detail": if stt_configured {
+            "A configured OpenAI-compatible endpoint is available; endpoint reachability is not probed."
+        } else {
+            "Configure tools.stt=true and tools.stt_endpoint to enable transcription."
+        },
+    });
+    let tts = json!({
+        "kind": "tts",
+        "capability": "tts",
+        "tier": "T1",
+        "engine": "phoenix_openai_compatible",
+        "status": if tts_configured { "available" } else { "not_configured" },
+        "requests": true,
+        "executor": if tts_configured { "configured_endpoint" } else { "unconfigured" },
+        "detail": if tts_configured {
+            "A configured OpenAI-compatible endpoint is available; endpoint reachability is not probed."
+        } else {
+            "Configure tools.tts=true and tools.tts_endpoint to enable speech synthesis."
+        },
+    });
+    let image_gen_configured = configured_image_generation(&state);
+    let image_gen = json!({
+        "kind": "image_gen",
+        "capability": "image_gen",
+        "tier": "T1",
+        "engine": "phoenix_image_model",
+        "status": if image_gen_configured { "available" } else { "not_configured" },
+        "requests": true,
+        "executor": if image_gen_configured { "configured_image_model" } else { "unconfigured" },
+        "detail": if image_gen_configured {
+            "Image generation uses the configured Phoenix image model; provider reachability is not probed."
+        } else {
+            "Enable tools.image_generation and configure tools.image_model to enable image generation."
+        },
+    });
+    let voice = json!({
+        "kind": "voice",
+        "capability": "voice",
+        "tier": "T3",
+        "engine": "unconfigured",
+        "status": "not_configured",
+        "requests": true,
+        "executor": "unconfigured",
+        "enabled": tts_configured || stt_configured,
+        "tts": {
+            "autoplay": null,
+            "voice": state.config.tools.tts_voice,
+        },
+        "stt": {
+            "model_size": state.config.tools.stt_model,
+            "language": null,
+        },
+        "detail": "Capability status reflects configuration only; provider reachability is not probed.",
+    });
+    let mut rows = vec![
+        ocr.clone(),
+        stt.clone(),
+        image_gen.clone(),
+        voice.clone(),
+    ];
+    rows.push(tts.clone());
     ok(json!({
-        "ocr": multimodal_report("ocr"),
-        "stt": multimodal_report("stt"),
-        "tts": multimodal_report("tts"),
-        "image_gen": multimodal_report("image_gen"),
-        "voice": multimodal_report("voice"),
+        "rows": rows,
+        "ocr": ocr,
+        "stt": stt,
+        "tts": tts,
+        "image_gen": image_gen,
+        "voice": voice,
+        "note": "Phoenix reports configured providers without making an outbound probe.",
     }))
 }
-
-async fn enqueue(kind: &'static str, state: AppState, principal: Principal, body: Value) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
-    let request_id = new_id(kind);
-    let request = json!({
-        "id": request_id,
-        "kind": kind,
-        "input": body,
-        "state": "queued",
-        "executor": "unconfigured",
-        "created_at": crate::routes::iso_now(),
-    });
-    match ledger.put(MULTIMODAL, &request_id, "queued", request, Some(0)).await {
-        Ok(record) => {
-            let _ = journal(&ledger, MULTIMODAL, &request_id, "request_queued",
-                json!({"kind": kind})).await;
-            (
-                axum::http::StatusCode::ACCEPTED,
-                Json(json!({
-                    "request_id": request_id,
-                    "state": "queued",
-                    "executor": "unconfigured",
-                    "detail": "no provider is wired for this modality; the request is durable and will not be executed",
-                    "record": record_json(&record),
-                })),
-            )
-                .into_response()
-        }
-        Err(error) => map_error(error),
-    }
-}
-
 
 async fn queue_ocr(
     State(state): State<AppState>,
     principal: Principal,
-    Json(body): Json<Value>,
+    mut multipart: Multipart,
 ) -> Response {
-    enqueue("ocr", state, principal, body).await
+    if let Err(response) = crate::routes::browser::require_permission(
+        &state,
+        &principal,
+        phoenix_identity::Resource::Runs,
+        phoenix_identity::Action::Create,
+    ) {
+        return response;
+    }
+    let mut upload: Option<(&'static str, Vec<u8>)> = None;
+    loop {
+        let field = match multipart.next_field().await {
+            Ok(Some(field)) => field,
+            Ok(None) => break,
+            Err(_) => {
+                return crate::api_error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "invalid multipart image upload",
+                );
+            }
+        };
+        if field.name().unwrap_or_default() != "image" {
+            continue;
+        }
+        if upload.is_some() {
+            return crate::api_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "exactly one image file is supported",
+            );
+        }
+        let filename = field.file_name().unwrap_or_default().to_owned();
+        let suffix = filename
+            .rsplit_once('.')
+            .map(|(_, suffix)| suffix.to_ascii_lowercase())
+            .unwrap_or_default();
+        let Some(media_type) = ocr_media_type(&suffix) else {
+            return crate::api_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unsupported image type; supported: png, jpg, jpeg, webp, bmp, gif",
+            );
+        };
+        let bytes = match field.bytes().await {
+            Ok(bytes) if !bytes.is_empty() => bytes,
+            Ok(_) => {
+                return crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, "image upload is empty");
+            }
+            Err(_) => {
+                return crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid image upload");
+            }
+        };
+        if bytes.len() > phoenix_tools::vision::MAX_VISION_IMAGE_BYTES {
+            return crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, "image exceeds 8 MiB");
+        }
+        upload = Some((media_type, bytes.to_vec()));
+    }
+    let Some((media_type, bytes)) = upload else {
+        return crate::api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "multipart field 'image' is required",
+        );
+    };
+    if !configured_ocr(&state) {
+        return multimodal_unavailable(
+            "ocr",
+            "enable tools.vision and configure tools.vision_model to enable image text extraction",
+        );
+    }
+    let model = vision_model_id(&state);
+    let Some(model) = model else {
+        return multimodal_unavailable("ocr", "no vision model is configured");
+    };
+    let execution = match begin_multimodal_execution(
+        &state,
+        &principal,
+        "ocr",
+        json!({"media_type": media_type, "image_bytes": bytes.len()}),
+    )
+    .await
+    {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    let prompt = "Extract all visible text from this image exactly. Preserve line breaks and reading order. If no text is visible, say that no text is visible.";
+    let text = match phoenix_tools::vision::analyze(&state.models, model, media_type, &bytes, prompt)
+        .await
+    {
+        Ok(text) => text,
+        Err(_) => {
+            tracing::warn!("configured OCR vision model did not return text");
+            return fail_multimodal_provider(
+                &state,
+                &principal,
+                &execution,
+                "ocr",
+                "phoenix_vision_model",
+                "the configured vision provider did not return extracted text",
+            )
+            .await;
+        }
+    };
+    if let Err(response) = finish_multimodal_execution(
+        &state,
+        &principal,
+        &execution,
+        "succeeded",
+        json!({"engine": "phoenix_vision_model", "text_characters": text.chars().count()}),
+    )
+    .await
+    {
+        return response;
+    }
+    ok(json!({
+        "ok": true,
+        "request_id": execution.record_id,
+        "text": text,
+        "engine": "phoenix_vision_model",
+        "tier": "T1",
+        "attempts": [],
+        "note": "Text extraction used the configured Phoenix vision model.",
+    }))
 }
 
 async fn queue_stt(
     State(state): State<AppState>,
     principal: Principal,
-    Json(body): Json<Value>,
+    mut multipart: Multipart,
 ) -> Response {
-    enqueue("stt", state, principal, body).await
+    if let Err(response) = crate::routes::browser::require_permission(
+        &state,
+        &principal,
+        phoenix_identity::Resource::Runs,
+        phoenix_identity::Action::Create,
+    ) {
+        return response;
+    }
+    if !configured_stt(&state) {
+        return multimodal_unavailable(
+            "stt",
+            "configure tools.stt=true and tools.stt_endpoint to enable transcription",
+        );
+    }
+
+    let mut upload: Option<(String, &'static str, Vec<u8>)> = None;
+    loop {
+        let field = match multipart.next_field().await {
+            Ok(Some(field)) => field,
+            Ok(None) => break,
+            Err(_) => {
+                return crate::api_error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "invalid multipart audio upload",
+                );
+            }
+        };
+        let name = field.name().unwrap_or_default().to_owned();
+        if name != "audio" {
+            continue;
+        }
+        if upload.is_some() {
+            return crate::api_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "exactly one audio file is supported",
+            );
+        }
+        let filename = field.file_name().unwrap_or_default().to_owned();
+        let suffix = filename
+            .rsplit_once('.')
+            .map(|(_, suffix)| suffix.to_ascii_lowercase())
+            .unwrap_or_default();
+        let Some(media_type) = stt_media_type(&suffix) else {
+            return crate::api_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unsupported audio type; supported: wav, mp3, m4a, ogg, flac, opus, webm",
+            );
+        };
+        let bytes = match field.bytes().await {
+            Ok(bytes) if !bytes.is_empty() => bytes,
+            Ok(_) => {
+                return crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, "audio upload is empty");
+            }
+            Err(_) => {
+                return crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid audio upload");
+            }
+        };
+        if bytes.len() > MAX_STT_UPLOAD_BYTES {
+            return crate::api_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "audio file exceeds 25 MiB",
+            );
+        }
+        upload = Some((suffix, media_type, bytes.to_vec()));
+    }
+    let Some((suffix, media_type, bytes)) = upload else {
+        return crate::api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "multipart field 'audio' is required",
+        );
+    };
+    let execution = match begin_multimodal_execution(
+        &state,
+        &principal,
+        "stt",
+        json!({"suffix": suffix, "media_type": media_type, "audio_bytes": bytes.len()}),
+    )
+    .await
+    {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    let audio_config = phoenix_tools::audio::AudioConfig {
+        stt_endpoint: state.config.tools.stt_endpoint.clone(),
+        stt_model: state.config.tools.stt_model.clone(),
+        stt_api_key: state
+            .config
+            .tools
+            .stt_api_key
+            .as_ref()
+            .filter(|secret| !secret.is_empty())
+            .map(|secret| secret.expose().to_owned()),
+        ..phoenix_tools::audio::AudioConfig::default()
+    };
+    let transcript = match phoenix_tools::audio::transcribe(
+        &audio_config,
+        &format!("audio.{suffix}"),
+        media_type,
+        &bytes,
+        None,
+        None,
+    )
+    .await
+    {
+        Ok(transcript) => transcript,
+        Err(_) => {
+            tracing::warn!("configured STT provider did not return a transcript");
+            return fail_multimodal_provider(
+                &state,
+                &principal,
+                &execution,
+                "stt",
+                "phoenix_openai_compatible",
+                "the configured transcription provider did not produce a transcript",
+            )
+            .await;
+        }
+    };
+    if let Err(response) = finish_multimodal_execution(
+        &state,
+        &principal,
+        &execution,
+        "succeeded",
+        json!({"engine": "phoenix_openai_compatible", "transcript_characters": transcript.chars().count()}),
+    )
+    .await
+    {
+        return response;
+    }
+    ok(json!({
+        "ok": true,
+        "request_id": execution.record_id,
+        "text": transcript,
+        "language": Value::Null,
+        "engine": "phoenix_openai_compatible",
+        "tier": "T1",
+        "attempts": [],
+        "note": "Transcription used the configured OpenAI-compatible endpoint.",
+    }))
 }
 
 async fn queue_tts(
     State(state): State<AppState>,
     principal: Principal,
-    Json(body): Json<Value>,
+    Json(body): Json<TtsRequest>,
 ) -> Response {
-    enqueue("tts", state, principal, body).await
+    if let Err(response) = crate::routes::browser::require_permission(
+        &state,
+        &principal,
+        phoenix_identity::Resource::Runs,
+        phoenix_identity::Action::Create,
+    ) {
+        return response;
+    }
+    let text = body.text.trim();
+    if text.is_empty() {
+        return crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, "text is required");
+    }
+    if text.chars().count() > 4_000 {
+        return crate::api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "text exceeds 4000 characters",
+        );
+    }
+    if let Some(voice) = body.voice.as_deref() {
+        if !valid_tts_voice(voice) {
+            return crate::api_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "voice must contain 1 to 64 ASCII letters, digits, underscores, or hyphens",
+            );
+        }
+    }
+    if body
+        .engine
+        .as_deref()
+        .is_some_and(|engine| !supported_tts_engine(engine))
+    {
+        return crate::api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "the requested speech engine is not the configured Phoenix provider",
+        );
+    }
+    if !configured_tts(&state) {
+        return multimodal_unavailable(
+            "tts",
+            "configure tools.tts=true and tools.tts_endpoint to enable speech synthesis",
+        );
+    }
+    let execution = match begin_multimodal_execution(
+        &state,
+        &principal,
+        "tts",
+        json!({"text_characters": text.chars().count(), "voice": body.voice.as_deref()}),
+    )
+    .await
+    {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+
+    let audio_config = phoenix_tools::audio::AudioConfig {
+        tts_endpoint: state.config.tools.tts_endpoint.clone(),
+        tts_model: state.config.tools.tts_model.clone(),
+        tts_voice: state.config.tools.tts_voice.clone(),
+        tts_api_key: state
+            .config
+            .tools
+            .tts_api_key
+            .as_ref()
+            .filter(|secret| !secret.is_empty())
+            .map(|secret| secret.expose().to_owned()),
+        ..phoenix_tools::audio::AudioConfig::default()
+    };
+    let audio = match phoenix_tools::audio::synthesize(&audio_config, text, body.voice.as_deref())
+        .await
+    {
+        Ok(audio) => audio,
+        Err(_) => {
+            tracing::warn!("configured TTS provider did not return audio");
+            return fail_multimodal_provider(
+                &state,
+                &principal,
+                &execution,
+                "tts",
+                "phoenix_openai_compatible",
+                "the configured speech provider did not produce audio",
+            )
+            .await;
+        }
+    };
+    if let Err(response) = finish_multimodal_execution(
+        &state,
+        &principal,
+        &execution,
+        "succeeded",
+        json!({"engine": "phoenix_openai_compatible", "audio_bytes": audio.len()}),
+    )
+    .await
+    {
+        return response;
+    }
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("audio/wav")),
+            (
+                HeaderName::from_static("x-alpha-engine"),
+                HeaderValue::from_static("phoenix_openai_compatible"),
+            ),
+            (
+                HeaderName::from_static("x-alpha-tier"),
+                HeaderValue::from_static("T1"),
+            ),
+        ],
+        audio,
+    )
+        .into_response()
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TtsRequest {
+    text: String,
+    voice: Option<String>,
+    engine: Option<String>,
+}
+
+fn multimodal_unavailable(capability: &str, message: &str) -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "detail": {
+                "error": "multimodal_unavailable",
+                "capability": capability,
+                "attempts": [],
+                "message": message,
+            }
+        })),
+    )
+        .into_response()
+}
+
+fn multimodal_provider_failure(capability: &str, engine: &str, message: &str) -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "detail": {
+                "error": "multimodal_unavailable",
+                "capability": capability,
+                "attempts": [{
+                    "tier": "T1",
+                    "engine": engine,
+                    "error": "provider_request_failed",
+                    "detail": message,
+                    "retryable": null,
+                }],
+                "message": message,
+            }
+        })),
+    )
+        .into_response()
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct MultimodalHistoryQuery {
+    limit: Option<usize>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct MultimodalEventsQuery {
+    after: Option<u64>,
+    limit: Option<usize>,
+}
+
+async fn list_multimodal_requests(
+    State(state): State<AppState>,
+    principal: Principal,
+    Query(query): Query<MultimodalHistoryQuery>,
+) -> Response {
+    if let Err(response) = crate::routes::browser::require_permission(
+        &state,
+        &principal,
+        phoenix_identity::Resource::Runs,
+        phoenix_identity::Action::Read,
+    ) {
+        return response;
+    }
+    let limit = query.limit.unwrap_or(50);
+    if !(1..=200).contains(&limit) {
+        return crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, "limit must be from 1 to 200");
+    }
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    match ledger.list(MULTIMODAL, None, limit).await {
+        Ok(records) => {
+            let requests: Vec<Value> = records.iter().map(record_json).collect();
+            ok(json!({"requests": requests, "count": requests.len()}))
+        }
+        Err(error) => map_error(error),
+    }
+}
+
+async fn get_multimodal_request(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(request_id): Path<String>,
+) -> Response {
+    if let Err(response) = crate::routes::browser::require_permission(
+        &state,
+        &principal,
+        phoenix_identity::Resource::Runs,
+        phoenix_identity::Action::Read,
+    ) {
+        return response;
+    }
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    match ledger.get(MULTIMODAL, &request_id).await {
+        Ok(Some(record)) => ok(record_json(&record)),
+        Ok(None) => not_found("multimodal request"),
+        Err(error) => map_error(error),
+    }
+}
+
+async fn list_multimodal_request_events(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(request_id): Path<String>,
+    Query(query): Query<MultimodalEventsQuery>,
+) -> Response {
+    if let Err(response) = crate::routes::browser::require_permission(
+        &state,
+        &principal,
+        phoenix_identity::Resource::Runs,
+        phoenix_identity::Action::Read,
+    ) {
+        return response;
+    }
+    let limit = query.limit.unwrap_or(50);
+    if !(1..=200).contains(&limit) {
+        return crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, "limit must be from 1 to 200");
+    }
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    match ledger
+        .events(MULTIMODAL, &request_id, query.after.unwrap_or(0), limit)
+        .await
+    {
+        Ok(events) => {
+            let rows: Vec<Value> = events.iter().map(super::event_json).collect();
+            ok(json!({"events": rows, "count": rows.len()}))
+        }
+        Err(error) => map_error(error),
+    }
+}
+
+#[cfg(test)]
+mod multimodal_contract_tests {
+    use super::{
+        ocr_media_type, stt_media_type, supported_tts_engine, valid_http_endpoint,
+        valid_image_size, valid_tts_voice,
+    };
+
+    #[test]
+    fn tts_voice_ids_cannot_become_paths_or_headers() {
+        assert!(valid_tts_voice("en_US-ryan"));
+        assert!(valid_tts_voice("voice1"));
+        assert!(!valid_tts_voice(""));
+        assert!(!valid_tts_voice("../voice"));
+        assert!(!valid_tts_voice("voice name"));
+        assert!(!valid_tts_voice(&"v".repeat(65)));
+    }
+
+    #[test]
+    fn tts_engine_hint_must_match_a_real_configured_provider_kind() {
+        assert!(supported_tts_engine("phoenix_openai_compatible"));
+        assert!(supported_tts_engine("openai_compatible"));
+        assert!(!supported_tts_engine("kokoro"));
+        assert!(!supported_tts_engine("unknown"));
+    }
+
+    #[test]
+    fn configured_multimodal_endpoints_must_be_absolute_http_urls() {
+        assert!(valid_http_endpoint(Some("https://speech.example/v1/audio")));
+        assert!(valid_http_endpoint(Some("http://127.0.0.1:8080/transcribe")));
+        assert!(!valid_http_endpoint(None));
+        assert!(!valid_http_endpoint(Some("file:///tmp/audio")));
+        assert!(!valid_http_endpoint(Some("/v1/audio")));
+    }
+
+    #[test]
+    fn stt_upload_suffixes_have_a_fixed_media_type_allowlist() {
+        assert_eq!(stt_media_type("webm"), Some("audio/webm"));
+        assert_eq!(stt_media_type("m4a"), Some("audio/mp4"));
+        assert_eq!(stt_media_type("exe"), None);
+    }
+
+    #[test]
+    fn ocr_upload_suffixes_have_a_fixed_media_type_allowlist() {
+        assert_eq!(ocr_media_type("png"), Some("image/png"));
+        assert_eq!(ocr_media_type("jpeg"), Some("image/jpeg"));
+        assert_eq!(ocr_media_type("gif"), Some("image/gif"));
+        assert_eq!(ocr_media_type("svg"), None);
+    }
+
+    #[test]
+    fn image_generation_size_is_bounded_and_unambiguous() {
+        assert!(valid_image_size("512x512"));
+        assert!(valid_image_size("4096x64"));
+        assert!(!valid_image_size("512"));
+        assert!(!valid_image_size("1x512"));
+        assert!(!valid_image_size("512x50000"));
+        assert!(!valid_image_size("512x512/../../secret"));
+    }
 }
 
 async fn queue_image(
     State(state): State<AppState>,
     principal: Principal,
-    Json(body): Json<Value>,
+    Json(body): Json<ImageGenerationRequest>,
 ) -> Response {
-    enqueue("image_gen", state, principal, body).await
+    if let Err(response) = crate::routes::browser::require_permission(
+        &state,
+        &principal,
+        phoenix_identity::Resource::Runs,
+        phoenix_identity::Action::Create,
+    ) {
+        return response;
+    }
+    let prompt = body.prompt.trim();
+    if prompt.is_empty() {
+        return crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, "prompt is required");
+    }
+    if prompt.chars().count() > MAX_IMAGE_PROMPT_CHARS {
+        return crate::api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "prompt exceeds 4000 characters",
+        );
+    }
+    if let Some(size) = body.size.as_deref() {
+        if !valid_image_size(size) {
+            return crate::api_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "size must be WIDTHxHEIGHT with each dimension from 64 to 4096",
+            );
+        }
+    }
+    if !configured_image_generation(&state) {
+        return multimodal_unavailable(
+            "image_gen",
+            "enable tools.image_generation and configure tools.image_model to enable image generation",
+        );
+    }
+    let model = state
+        .config
+        .tools
+        .image_model
+        .as_deref()
+        .filter(|model| !model.trim().is_empty());
+    let Some(model) = model else {
+        return multimodal_unavailable("image_gen", "no image model is configured");
+    };
+    let execution = match begin_multimodal_execution(
+        &state,
+        &principal,
+        "image_gen",
+        json!({"prompt_characters": prompt.chars().count(), "size": body.size.as_deref()}),
+    )
+    .await
+    {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    let mut request = phoenix_models::ImageRequest::new(model, prompt);
+    request.size = body.size;
+    let generated = match state.models.generate_images(model, &request).await {
+        Ok(generated) => generated,
+        Err(_) => {
+            tracing::warn!("configured image model did not return a generated image");
+            return fail_multimodal_provider(
+                &state,
+                &principal,
+                &execution,
+                "image_gen",
+                "phoenix_image_model",
+                "the configured image provider did not generate an image",
+            )
+            .await;
+        }
+    };
+    let Some(image) = generated.images.first() else {
+        return fail_multimodal_provider(
+            &state,
+            &principal,
+            &execution,
+            "image_gen",
+            "phoenix_image_model",
+            "the configured image provider returned no image",
+        )
+        .await;
+    };
+    if let Some(b64) = image.data_base64.as_deref().filter(|data| !data.is_empty()) {
+        if let Err(response) = finish_multimodal_execution(
+            &state,
+            &principal,
+            &execution,
+            "succeeded",
+            json!({"engine": "phoenix_image_model", "format": "base64", "characters": b64.len()}),
+        )
+        .await
+        {
+            return response;
+        }
+        return ok(json!({
+            "ok": true,
+            "request_id": execution.record_id,
+            "b64": b64,
+            "engine": "phoenix_image_model",
+            "tier": "T1",
+            "attempts": [],
+            "note": "Image generation used the configured Phoenix image model.",
+        }));
+    }
+    if let Some(url) = image.url.as_deref().filter(|url| !url.is_empty()) {
+        if let Err(response) = finish_multimodal_execution(
+            &state,
+            &principal,
+            &execution,
+            "succeeded",
+            json!({"engine": "phoenix_image_model", "format": "url"}),
+        )
+        .await
+        {
+            return response;
+        }
+        return ok(json!({
+            "ok": true,
+            "request_id": execution.record_id,
+            "url": url,
+            "engine": "phoenix_image_model",
+            "tier": "T1",
+            "attempts": [],
+            "note": "Image generation used the configured Phoenix image model.",
+        }));
+    }
+    fail_multimodal_provider(
+        &state,
+        &principal,
+        &execution,
+        "image_gen",
+        "phoenix_image_model",
+        "the configured image provider returned neither a URL nor base64 image data",
+    )
+    .await
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageGenerationRequest {
+    prompt: String,
+    size: Option<String>,
 }
 
 async fn voice_status(State(state): State<AppState>, principal: Principal) -> Response {

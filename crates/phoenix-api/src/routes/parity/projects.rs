@@ -9,9 +9,12 @@
 //! consolidation, every compiled revision with its benchmark and activation history,
 //! every inference and tuning, every RSI cycle and every AVO iteration - all in the
 //! capability ledger, one record per project per capability, journalled per change.
+//! Perpetual consolidation also runs the configured Phoenix memory consolidation
+//! plugin over the owner-scoped project memory scope.
 //!
 //! What is *not* claimed: these routes do not run a model to generate a bundle, an
-//! inference or an RSI proposal. They own the planning state and its provenance.
+//! inference or an RSI proposal, and the perpetual lifecycle is not a supervised
+//! background loop. They own the planning state and its provenance.
 //! Execution belongs to the engines (`phoenix-evolution`, `phoenix-brain`,
 //! `phoenix-learning`); until a route is wired to one, the parity ledger marks the
 //! capability "state-only" rather than "functional".
@@ -32,7 +35,7 @@ use phoenix_identity::Principal;
 use phoenix_storage::capability_ledger::{CapabilityLedger, LedgerRecord};
 
 use super::{
-    bad, conflict, created, journal, ledger_for, load, map_error, mutate, mutate_with_state, new_id, ok,
+    bad, conflict, created, journal, ledger_for, load, map_error, mutate, mutate_and_journal, mutate_with_state, new_id, ok,
     record_json, record_with_events_json, required_str,
 };
 use crate::AppState;
@@ -162,6 +165,8 @@ fn push(body: &mut Value, key: &str, entry: Value) {
 }
 
 fn perpetual_initial(project_id: &str) -> Value {
+    let now = crate::routes::iso_now();
+    let default_goal_id = new_id("goal");
     json!({
         "project_id": project_id,
         "interval_seconds": 900,
@@ -169,9 +174,21 @@ fn perpetual_initial(project_id: &str) -> Value {
         "stopped_at": Value::Null,
         "heartbeat_at": Value::Null,
         "heartbeats": 0,
-        "goals": [],
+        "active_goal_id": default_goal_id,
+        "goals": [{
+            "goal_id": default_goal_id,
+            "title": "Continuous World-Class System Evolution & Self-Healing",
+            "description": "Autonomous goal pursuit: discover tasks, benchmark architectures, and heal regressions perpetually.",
+            "priority": 1,
+            "status": "active",
+            "progress_percent": 0.0,
+            "subtasks": [],
+            "created_at": now,
+            "updated_at": now,
+        }],
         "discoveries": [],
         "consolidations": [],
+        "stagnation_incidents": [],
     })
 }
 
@@ -180,6 +197,9 @@ async fn perpetual_status(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
+    if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
+        return response;
+    }
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -194,15 +214,135 @@ async fn perpetual_status(
     .await
     {
         Ok(record) => {
-            let mut value = record_json(&record);
-            value["running"] = json!(record.state == "running");
-            value["discoveries"] = json!(entries(&record, "discoveries").len());
-            value["consolidations"] = json!(entries(&record, "consolidations").len());
-            value["goals"] = json!(entries(&record, "goals").len());
-            ok(value)
+            let goals: Vec<Value> = entries(&record, "goals")
+                .iter()
+                .map(perpetual_goal_contract)
+                .collect();
+            let active_goal_id = record
+                .body
+                .get("active_goal_id")
+                .and_then(Value::as_str);
+            let active_goal = goals
+                .iter()
+                .find(|goal| goal.get("goal_id").and_then(Value::as_str) == active_goal_id)
+                .cloned()
+                .or_else(|| goals.last().cloned())
+                .unwrap_or(Value::Null);
+            let stored_discoveries = entries(&record, "discoveries");
+            let tasks: Vec<Value> = stored_discoveries
+                .iter()
+                .map(perpetual_task_contract)
+                .collect();
+            let all_incidents = entries(&record, "stagnation_incidents");
+            let incidents: Vec<Value> = all_incidents.iter().rev().take(5).cloned().collect();
+            let consolidations = entries(&record, "consolidations");
+            let task_count = stored_discoveries.len();
+            let completed_tasks = tasks
+                .iter()
+                .filter(|task| task.get("status").and_then(Value::as_str) == Some("completed"))
+                .count();
+            let completed_goal_tasks = tasks
+                .iter()
+                .filter(|task| {
+                    task.get("goal_id").and_then(Value::as_str) == active_goal_id
+                        && task.get("status").and_then(Value::as_str) == Some("completed")
+                })
+                .count();
+            let active_goal_task_count = tasks
+                .iter()
+                .filter(|task| task.get("goal_id").and_then(Value::as_str) == active_goal_id)
+                .count();
+            let computed_goal_progress = if active_goal_task_count == 0 {
+                active_goal.get("progress_percent").and_then(Value::as_f64).unwrap_or(0.0)
+            } else {
+                (completed_goal_tasks as f64 / active_goal_task_count as f64) * 100.0
+            };
+            let mut active_goal = active_goal;
+            if let Some(goal) = active_goal.as_object_mut() {
+                goal.insert("progress_percent".into(), json!(computed_goal_progress));
+            }
+            let state = match record.state.as_str() {
+                "running" => "running",
+                "paused" => "paused",
+                _ => "stopped",
+            };
+            let heartbeat_at = record.body.get("heartbeat_at").cloned().unwrap_or(Value::Null);
+            let last_heartbeat_at = if heartbeat_at.is_null() {
+                record.body.get("started_at").cloned().unwrap_or(Value::Null)
+            } else {
+                heartbeat_at
+            };
+            ok(json!({
+                "project_id": project_id,
+                "state": state,
+                "running": state == "running",
+                "telemetry": {
+                    "state": state,
+                    "heartbeat_count": record.body.get("heartbeats").and_then(Value::as_u64).unwrap_or(0),
+                    // There is no supervised process lifetime to measure. Zero is
+                    // deliberate; it is not estimated from a persisted start time.
+                    "uptime_seconds": 0.0,
+                    "active_goals_count": goals.iter().filter(|goal| goal.get("status").and_then(Value::as_str) == Some("active")).count(),
+                    "total_tasks_discovered": task_count,
+                    "tasks_completed_count": completed_tasks,
+                    "stagnation_incidents_recovered": all_incidents.iter().filter(|incident| incident.get("resolved").and_then(Value::as_bool) == Some(true)).count(),
+                    "consolidation_cycles_completed": consolidations.len(),
+                    "last_heartbeat_at": last_heartbeat_at,
+                },
+                "active_goal": active_goal,
+                "all_goals": goals,
+                "tasks": tasks,
+                "stagnation_incidents": incidents,
+                "latest_consolidation": consolidations.last().cloned().unwrap_or(Value::Null),
+                "execution_mode": "operator_triggered",
+                "continuous_supervision": false,
+                "task_executor_available": false,
+            }))
         }
         Err(response) => response,
     }
+}
+
+fn perpetual_goal_contract(goal: &Value) -> Value {
+    let goal_id = goal
+        .get("goal_id")
+        .or_else(|| goal.get("id"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let created_at = goal
+        .get("created_at")
+        .or_else(|| goal.get("added_at"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    json!({
+        "goal_id": goal_id,
+        "title": goal.get("title").cloned().unwrap_or(Value::Null),
+        "description": goal.get("description").cloned().unwrap_or(json!("")),
+        "priority": goal.get("priority").cloned().unwrap_or(json!(1)),
+        "status": goal.get("status").or_else(|| goal.get("state")).cloned().unwrap_or(json!("active")),
+        "progress_percent": goal.get("progress_percent").cloned().unwrap_or(json!(0.0)),
+        "subtasks": goal.get("subtasks").cloned().unwrap_or(json!([])),
+        "created_at": created_at,
+        "updated_at": goal.get("updated_at").cloned().or_else(|| goal.get("created_at").cloned()).unwrap_or(Value::Null),
+    })
+}
+
+fn perpetual_task_contract(task: &Value) -> Value {
+    let task_id = task
+        .get("task_id")
+        .or_else(|| task.get("id"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    json!({
+        "task_id": task_id,
+        "goal_id": task.get("goal_id").cloned().unwrap_or(Value::Null),
+        "title": task.get("title").or_else(|| task.get("note")).cloned().unwrap_or(Value::Null),
+        "source": task.get("source").cloned().unwrap_or(json!("operator")),
+        "status": task.get("status").or_else(|| task.get("state")).cloned().unwrap_or(json!("discovered")),
+        "priority": task.get("priority").cloned().unwrap_or(json!(5)),
+        "details": task.get("details").cloned().unwrap_or_else(|| json!({"note": task.get("note").cloned().unwrap_or(Value::Null)})),
+        "created_at": task.get("created_at").or_else(|| task.get("at")).cloned().unwrap_or(Value::Null),
+    })
 }
 
 async fn perpetual_start(
@@ -211,27 +351,34 @@ async fn perpetual_start(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
+    if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
+        return response;
+    }
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let interval = body
-        .get("interval_seconds")
-        .and_then(Value::as_i64)
-        .unwrap_or(900);
-    if interval < 30 {
-        return bad("`interval_seconds` must be at least 30");
-    }
-    let goals: Vec<String> = body
-        .get("goals")
-        .and_then(Value::as_array)
-        .map(|goals| {
-            goals
-                .iter()
-                .filter_map(|goal| goal.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default();
+    let interval = match body.get("interval_seconds") {
+        None | Some(Value::Null) => 900,
+        Some(value) => match value.as_i64().filter(|interval| (30..=86_400).contains(interval)) {
+            Some(interval) => interval,
+            None => return bad("`interval_seconds` must be an integer from 30 through 86400"),
+        },
+    };
+    let goals: Vec<String> = match body.get("goals") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(goals)) => {
+            let mut parsed = Vec::with_capacity(goals.len());
+            for goal in goals {
+                match goal.as_str().map(str::trim).filter(|goal| !goal.is_empty()) {
+                    Some(goal) if goal.chars().count() <= 300 => parsed.push(goal.to_owned()),
+                    _ => return bad("each `goals` item must be a non-empty string of at most 300 characters"),
+                }
+            }
+            parsed
+        }
+        Some(_) => return bad("`goals` must be an array of non-empty strings"),
+    };
     if let Err(response) = load_or_init(
         &ledger,
         PERPETUAL,
@@ -243,27 +390,47 @@ async fn perpetual_start(
     {
         return response;
     }
-    let current = match load(&ledger, PERPETUAL, &project_id).await {
-        Ok(current) => current,
-        Err(response) => return response,
-    };
-    if current.state == "running" {
-        return conflict("the perpetual loop is already running");
-    }
-    let started = match mutate_with_state(
+    let mut started_goal_ids = Vec::new();
+    let started = match mutate_and_journal(
         &ledger,
         PERPETUAL,
         &project_id,
         Some("running"),
+        Some(&["stopped", "paused"]),
+        "perpetual_started",
+        || json!({"interval_seconds": interval, "goals": goals, "goal_ids": started_goal_ids}),
         |value| {
+            started_goal_ids.clear();
             value["started_at"] = json!(crate::routes::iso_now());
             value["stopped_at"] = Value::Null;
             value["heartbeat_at"] = json!(crate::routes::iso_now());
-            value["heartbeats"] = json!(1);
+            if value.get("heartbeats").and_then(Value::as_u64).unwrap_or(0) == 0 {
+                value["heartbeats"] = json!(1);
+            }
             value["interval_seconds"] = json!(interval);
             if !goals.is_empty() {
-                let merged: Vec<Value> = goals.iter().map(|goal| json!({"title": goal, "state": "active"})).collect();
-                value["goals"] = json!(merged);
+                let mut new_goals = Vec::with_capacity(goals.len());
+                for title in &goals {
+                    let goal_id = new_id("goal");
+                    started_goal_ids.push(goal_id.clone());
+                    new_goals.push(json!({
+                        "goal_id": goal_id,
+                        "title": title,
+                        "description": "",
+                        "priority": 1,
+                        "status": "active",
+                        "progress_percent": 0.0,
+                        "subtasks": [],
+                        "created_at": crate::routes::iso_now(),
+                        "updated_at": crate::routes::iso_now(),
+                    }));
+                }
+                for goal in new_goals {
+                    push(value, "goals", goal);
+                }
+                if let Some(active_goal_id) = started_goal_ids.last() {
+                    value["active_goal_id"] = json!(active_goal_id);
+                }
             }
             Ok(())
         },
@@ -273,12 +440,7 @@ async fn perpetual_start(
         Ok(started) => started,
         Err(response) => return response,
     };
-    match journal(&ledger, PERPETUAL, &project_id, "perpetual_started",
-        json!({"interval_seconds": interval, "goals": goals})).await
-    {
-        Ok(result) => ok(record_with_events_json(&result)),
-        Err(response) => response,
-    }
+    ok(json!({"project_id": project_id, "state": started.state}))
 }
 
 async fn perpetual_stop(
@@ -287,31 +449,39 @@ async fn perpetual_stop(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
+    if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
+        return response;
+    }
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let reason = body.get("reason").and_then(Value::as_str).unwrap_or("operator request").to_owned();
-    let current = match load(&ledger, PERPETUAL, &project_id).await {
-        Ok(current) => current,
-        Err(response) => return response,
+    let reason = match body.get("reason") {
+        None | Some(Value::Null) => "operator request".to_owned(),
+        Some(Value::String(reason)) if !reason.trim().is_empty() && reason.chars().count() <= 500 => reason.trim().to_owned(),
+        Some(Value::String(_)) => return bad("`reason` must contain 1 through 500 characters"),
+        Some(_) => return bad("`reason` must be a string"),
     };
-    if current.state != "running" {
-        return conflict("the perpetual loop is not running");
-    }
-    if let Err(response) = mutate_with_state(&ledger, PERPETUAL, &project_id, Some("stopped"), |value| {
-        value["stopped_at"] = json!(crate::routes::iso_now());
-        value["stop_reason"] = json!(reason);
-        Ok(())
-    })
+    let stopped = match mutate_and_journal(
+        &ledger,
+        PERPETUAL,
+        &project_id,
+        Some("stopped"),
+        Some(&["running"]),
+        "perpetual_stopped",
+        || json!({"reason": reason}),
+        |value| {
+            value["stopped_at"] = json!(crate::routes::iso_now());
+            value["stop_reason"] = json!(reason);
+            Ok(())
+        },
+    )
     .await
     {
-        return response;
-    }
-    match journal(&ledger, PERPETUAL, &project_id, "perpetual_stopped", json!({"reason": reason})).await {
-        Ok(result) => ok(record_with_events_json(&result)),
-        Err(response) => response,
-    }
+        Ok(stopped) => stopped,
+        Err(response) => return response,
+    };
+    ok(json!({"project_id": project_id, "state": stopped.state}))
 }
 
 async fn perpetual_heartbeat(
@@ -320,36 +490,74 @@ async fn perpetual_heartbeat(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
+    if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
+        return response;
+    }
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
     let note = body.get("note").and_then(Value::as_str).map(str::to_owned);
-    let current = match load(&ledger, PERPETUAL, &project_id).await {
-        Ok(current) => current,
-        Err(response) => return response,
-    };
-    if current.state != "running" {
-        return conflict("heartbeat requires a running perpetual loop; start it first");
+    if body.get("note").is_some() && note.is_none() {
+        return bad("`note` must be a string when supplied");
+    }
+    if let Some(note) = &note {
+        if note.trim().is_empty() || note.chars().count() > 2000 {
+            return bad("`note` must contain 1 through 2000 characters");
+        }
     }
     let mut beats = 0i64;
-    let updated = match mutate(&ledger, PERPETUAL, &project_id, |value| {
-        beats = value.get("heartbeats").and_then(Value::as_i64).unwrap_or(0) + 1;
-        value["heartbeats"] = json!(beats);
-        value["heartbeat_at"] = json!(crate::routes::iso_now());
-        if let Some(note) = &note {
-            push(value, "heartbeat_notes", json!({"note": note, "at": crate::routes::iso_now()}));
-        }
-        Ok(())
-    })
+    let updated = match mutate_and_journal(
+        &ledger,
+        PERPETUAL,
+        &project_id,
+        None,
+        Some(&["running"]),
+        "perpetual_heartbeat",
+        || json!({"beats": beats, "note": note}),
+        |value| {
+            beats = value.get("heartbeats").and_then(Value::as_i64).unwrap_or(0) + 1;
+            value["heartbeats"] = json!(beats);
+            value["heartbeat_at"] = json!(crate::routes::iso_now());
+            if let Some(note) = &note {
+                push(value, "heartbeat_notes", json!({"note": note, "at": crate::routes::iso_now()}));
+            }
+            Ok(())
+        },
+    )
     .await
     {
         Ok(updated) => updated,
         Err(response) => return response,
     };
-    let _ = journal(&ledger, PERPETUAL, &project_id, "perpetual_heartbeat",
-        json!({"beats": beats, "note": note})).await;
-    ok(record_json(&updated))
+    let active_goal_id = updated
+        .body
+        .get("active_goal_id")
+        .and_then(Value::as_str);
+    let goal_progress = entries(&updated, "goals")
+        .iter()
+        .find(|goal| {
+            goal.get("goal_id")
+                .or_else(|| goal.get("id"))
+                .and_then(Value::as_str)
+                == active_goal_id
+        })
+        .and_then(|goal| goal.get("progress_percent"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    ok(json!({
+        "project_id": project_id,
+        "heartbeat": beats,
+        "state": updated.state,
+        "advanced_task": Value::Null,
+        "execution_note": "No task executor is configured; this heartbeat did not execute or complete tasks.",
+        "stagnation_incident": Value::Null,
+        "consolidation_report": Value::Null,
+        "goal_progress_percent": goal_progress,
+        "timestamp": updated.body.get("heartbeat_at").cloned().unwrap_or(Value::Null),
+        "continuous_supervision": false,
+        "task_executor_available": false,
+    }))
 }
 async fn perpetual_discover(
     State(state): State<AppState>,
@@ -357,42 +565,204 @@ async fn perpetual_discover(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
+    if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
+        return response;
+    }
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let note = match required_str(&body, "note") {
-        Ok(note) => note,
-        Err(response) => return response,
+    let manual_note = match body.get("note") {
+        Some(Value::String(note)) if !note.trim().is_empty() => Some(note.trim().to_owned()),
+        Some(Value::String(_)) => return bad("`note` must not be empty when supplied"),
+        Some(_) => return bad("`note` must be a string when supplied"),
+        None | Some(Value::Null) => None,
     };
-    let source = body.get("source").and_then(Value::as_str).unwrap_or("operator").to_owned();
-    let current = match load(&ledger, PERPETUAL, &project_id).await {
+    let source = if manual_note.is_some() {
+        body.get("source")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|source| !source.is_empty())
+            .unwrap_or("operator")
+            .to_owned()
+    } else {
+        "project_goal".to_owned()
+    };
+    if let Err(response) = load_or_init(
+        &ledger,
+        PERPETUAL,
+        &project_id,
+        "stopped",
+        perpetual_initial(&project_id),
+    )
+    .await
+    {
+        return response;
+    }
+    let project_repository = state
+        .project_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&super::owner(&principal));
+    let candidates: Vec<Value> = if let Some(note) = manual_note {
+        vec![json!({
+            "task_id": new_id("task"),
+            "title": note,
+            "source": body.get("source").and_then(Value::as_str).unwrap_or("operator"),
+            "status": "discovered",
+            "priority": body.get("priority").and_then(Value::as_u64).filter(|priority| (1..=10).contains(priority)).unwrap_or(5),
+            "details": {"note": note},
+            "created_at": crate::routes::iso_now(),
+        })]
+    } else {
+        let goals = match project_repository.list_domain_rows("goals", &project_id).await {
+            Ok(goals) => goals,
+            Err(error) => return map_error(error),
+        };
+        let current_goal_id = match load(&ledger, PERPETUAL, &project_id).await {
+            Ok(record) => record.body.get("active_goal_id").cloned().unwrap_or_else(|| json!(project_id)),
+            Err(response) => return response,
+        };
+        goals
+            .into_iter()
+            .filter_map(|goal| {
+                let state = goal.get("state").and_then(Value::as_str).unwrap_or("open");
+                if matches!(state, "completed" | "archived" | "cancelled" | "done") {
+                    return None;
+                }
+                let id = goal.get("id")?.as_str()?;
+                let title = goal.get("title")?.as_str()?.trim();
+                if title.is_empty() {
+                    return None;
+                }
+                Some(json!({
+                    // Keep the discovered task a separate durable object. The
+                    // project goal remains its source and is never rewritten.
+                    "task_id": new_id("task"),
+                    "source_goal_id": id,
+                    "goal_id": current_goal_id,
+                    "title": title,
+                    "source": "project_goal",
+                    "status": "discovered",
+                    // Project goals have no priority field. The current endpoint
+                    // therefore uses the neutral queue priority without mutating
+                    // or misrepresenting the source goal.
+                    "priority": 5,
+                    "details": {
+                        "project_goal_id": id,
+                        "project_goal_state": state,
+                        "description": goal.get("description").cloned().unwrap_or(Value::Null),
+                    },
+                    "created_at": goal.get("created_at").cloned().unwrap_or_else(|| json!(crate::routes::iso_now())),
+                }))
+            })
+            .collect()
+    };
+    let mut current = match load(&ledger, PERPETUAL, &project_id).await {
         Ok(current) => current,
         Err(response) => return response,
     };
-    if current.state != "running" {
-        return conflict("discovery requires a running perpetual loop");
+    for attempt in 0..2 {
+        let existing = entries(&current, "discoveries");
+        let known_ids: std::collections::HashSet<String> = existing
+            .iter()
+            .filter_map(|task| task.get("source_goal_id").or_else(|| task.get("task_id")).or_else(|| task.get("id")))
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        let discovered: Vec<Value> = candidates
+            .iter()
+            .filter(|task| {
+                let id = task
+                    .get("source_goal_id")
+                    .or_else(|| task.get("task_id"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if task.get("source_goal_id").is_some() {
+                    !known_ids.contains(id)
+                } else {
+                    let title = task.get("title").and_then(Value::as_str).unwrap_or_default();
+                    !known_ids.contains(id)
+                        && !existing.iter().any(|stored| {
+                            stored.get("source_goal_id").is_none()
+                                && stored.get("title").or_else(|| stored.get("note"))
+                                    == Some(&Value::String(title.to_owned()))
+                        })
+                }
+            })
+            .cloned()
+            .collect();
+        if discovered.is_empty() {
+            if let Err(error) = ledger
+                .append_event(
+                    PERPETUAL,
+                    &project_id,
+                    "perpetual_discovery_scanned",
+                    json!({"source": source, "discovered_count": 0}),
+                )
+                .await
+            {
+                return map_error(error);
+            }
+            return ok(json!({"discovered_count": 0, "tasks": [], "source": source}));
+        }
+        let mut updated_body = current.body.clone();
+        for task in &discovered {
+            push(&mut updated_body, "discoveries", task.clone());
+            if task.get("source_goal_id").is_some() {
+                let active_goal_id = task.get("goal_id").cloned().unwrap_or(Value::Null);
+                if let Some(goal) = updated_body
+                    .get_mut("goals")
+                    .and_then(Value::as_array_mut)
+                    .and_then(|goals| goals.iter_mut().find(|goal| {
+                        goal.get("goal_id").or_else(|| goal.get("id")) == Some(&active_goal_id)
+                    }))
+                {
+                    let task_id = task.get("task_id").cloned().unwrap_or(Value::Null);
+                    let subtasks = goal.get_mut("subtasks");
+                    if !subtasks.and_then(Value::as_array).is_some_and(|items| items.contains(&task_id)) {
+                        if !goal.get("subtasks").is_some_and(Value::is_array) {
+                            goal["subtasks"] = json!([]);
+                        }
+                        goal["subtasks"].as_array_mut().expect("subtasks initialized").push(task_id);
+                    }
+                    goal["updated_at"] = json!(crate::routes::iso_now());
+                }
+            }
+        }
+        updated_body["last_discovery_at"] = json!(crate::routes::iso_now());
+        match ledger
+            .put_and_append_event(
+                PERPETUAL,
+                &project_id,
+                &current.state,
+                updated_body,
+                Some(current.version),
+                "perpetual_discovery",
+                json!({"source": source, "discovered_count": discovered.len()}),
+            )
+            .await
+        {
+            Ok((_updated, _event)) => {
+                return ok(json!({
+                    "discovered_count": discovered.len(),
+                    "tasks": discovered,
+                    "source": source,
+                }));
+            }
+            Err(phoenix_core::PhoenixError::Invalid(message))
+                if message.starts_with("version_conflict") && attempt == 0 =>
+            {
+                current = match ledger.get(PERPETUAL, &project_id).await {
+                    Ok(Some(record)) => record,
+                    Ok(None) => return not_found(format!("perpetual project `{project_id}`")),
+                    Err(error) => return map_error(error),
+                };
+            }
+            Err(error) => return map_error(error),
+        }
     }
-    let discovery_id = new_id("disc");
-    let entry = json!({
-        "id": discovery_id,
-        "note": note,
-        "source": source,
-        "state": "open",
-        "at": crate::routes::iso_now(),
-    });
-    let updated = match mutate(&ledger, PERPETUAL, &project_id, |value| {
-        push(value, "discoveries", entry.clone());
-        Ok(())
-    })
-    .await
-    {
-        Ok(updated) => updated,
-        Err(response) => return response,
-    };
-    let _ = journal(&ledger, PERPETUAL, &project_id, "perpetual_discovery",
-        json!({"discovery_id": discovery_id, "source": source})).await;
-    ok(record_json(&updated))
+    conflict(format!("project discoveries for `{project_id}` changed concurrently; retry"))
 }
 
 async fn perpetual_consolidate(
@@ -401,11 +771,22 @@ async fn perpetual_consolidate(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
+    if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
+        return response;
+    }
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
     let note = body.get("note").and_then(Value::as_str).map(str::to_owned);
+    if body.get("note").is_some() && note.is_none() {
+        return bad("`note` must be a string when supplied");
+    }
+    if let Some(note) = &note {
+        if note.trim().is_empty() || note.chars().count() > 2000 {
+            return bad("`note` must contain 1 through 2000 characters");
+        }
+    }
     let current = match load(&ledger, PERPETUAL, &project_id).await {
         Ok(current) => current,
         Err(response) => return response,
@@ -413,39 +794,75 @@ async fn perpetual_consolidate(
     if current.state != "running" {
         return conflict("consolidation requires a running perpetual loop");
     }
-    let mut consolidated = 0usize;
-    let consolidation_id = new_id("cons");
-    let updated = match mutate(&ledger, PERPETUAL, &project_id, |value| {
-        if let Some(discoveries) = value.get_mut("discoveries").and_then(Value::as_array_mut) {
-            for discovery in discoveries {
-                if discovery.get("state").and_then(Value::as_str) == Some("open") {
-                    discovery["state"] = json!("consolidated");
-                    discovery["consolidated_at"] = json!(crate::routes::iso_now());
-                    consolidated += 1;
-                }
-            }
-        }
-        push(
-            value,
-            "consolidations",
-            json!({
-                "id": consolidation_id,
-                "note": note,
-                "discoveries": consolidated,
-                "at": crate::routes::iso_now(),
-            }),
-        );
-        Ok(())
-    })
-    .await
-    {
-        Ok(updated) => updated,
+    let scope = crate::routes::projects::project_memory_scope(&principal, &project_id);
+    let service = match crate::routes::agent_memory::consolidation_service(&state) {
+        Ok(service) => service,
         Err(response) => return response,
     };
-    let _ = journal(&ledger, PERPETUAL, &project_id, "perpetual_consolidation",
-        json!({"consolidation_id": consolidation_id, "discoveries": consolidated})).await;
+    let proposal = match service.plan(&scope).await {
+        Ok(proposal) => proposal,
+        Err(error) => return map_error(error),
+    };
+    let memory_report = match service
+        .apply(&proposal.id, Some("perpetual project consolidation"))
+        .await
+    {
+        Ok(report) => report,
+        Err(error) => return map_error(error),
+    };
+    let mut consolidated = 0usize;
+    let consolidation_id = new_id("cons");
+    let mut updated_body = current.body.clone();
+    if let Some(discoveries) = updated_body.get_mut("discoveries").and_then(Value::as_array_mut) {
+        for discovery in discoveries {
+            if discovery.get("state").and_then(Value::as_str) == Some("open") {
+                discovery["state"] = json!("consolidated");
+                discovery["consolidated_at"] = json!(crate::routes::iso_now());
+                consolidated += 1;
+            }
+        }
+    }
+    push(
+        &mut updated_body,
+        "consolidations",
+        json!({
+            "id": consolidation_id,
+            "note": note,
+            "discoveries": consolidated,
+            "at": crate::routes::iso_now(),
+        }),
+    );
+    let updated = match ledger.put_and_append_event(
+        PERPETUAL,
+        &project_id,
+        &current.state,
+        updated_body,
+        Some(current.version),
+        "perpetual_consolidation",
+        json!({
+            "consolidation_id": consolidation_id,
+            "discoveries": consolidated,
+            "memory_scope": scope,
+            "memory_proposal_id": proposal.id,
+            "memory_promoted": memory_report.promoted,
+            "memory_expired": memory_report.expired,
+            "memory_linked": memory_report.linked,
+        }),
+    ).await {
+        Ok((updated, _event)) => updated,
+        Err(error) => return map_error(error),
+    };
     let mut value = record_json(&updated);
     value["consolidated"] = json!(consolidated);
+    value["memory_consolidation"] = json!({
+        "scope": scope,
+        "proposal_id": proposal.id,
+        "promoted": memory_report.promoted,
+        "expired": memory_report.expired,
+        "superseded": memory_report.superseded,
+        "linked": memory_report.linked,
+        "skipped": memory_report.skipped,
+    });
     ok(value)
 }
 
@@ -454,6 +871,9 @@ async fn perpetual_goals(
     principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
+    if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
+        return response;
+    }
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -502,29 +922,43 @@ async fn meta_compile(
     }
     let bundle = body.get("bundle").cloned().unwrap_or(Value::Null);
     let label = body.get("label").and_then(Value::as_str).map(str::to_owned);
-    let mut revision = 0i64;
-    let updated = match mutate_with_state(&ledger, META, &project_id, Some("compiled"), |value| {
-        revision = value.get("next_revision").and_then(Value::as_i64).unwrap_or(1);
-        value["next_revision"] = json!(revision + 1);
-        push(
-            value,
-            "revisions",
-            json!({
-                "revision": revision,
-                "label": label,
-                "bundle": bundle,
-                "state": "compiled",
-                "compiled_at": crate::routes::iso_now(),
-            }),
-        );
-        Ok(())
-    })
-    .await
-    {
-        Ok(updated) => updated,
+    let mut current = match load(&ledger, META, &project_id).await {
+        Ok(record) => record,
         Err(response) => return response,
     };
-    let _ = journal(&ledger, META, &project_id, "meta_compiled", json!({"revision": revision})).await;
+    let mut revision = 0i64;
+    let mut updated = None;
+    for attempt in 0..2 {
+        let mut body = current.body.clone();
+        revision = body.get("next_revision").and_then(Value::as_i64).unwrap_or(1);
+        body["next_revision"] = json!(revision + 1);
+        push(&mut body, "revisions", json!({
+            "revision": revision,
+            "label": label,
+            "bundle": bundle,
+            "state": "compiled",
+            "compiled_at": crate::routes::iso_now(),
+        }));
+        match ledger.put_and_append_event(
+            META, &project_id, "compiled", body, Some(current.version),
+            "meta_compiled", json!({"revision": revision}),
+        ).await {
+            Ok((record, _)) => { updated = Some(record); break; }
+            Err(phoenix_core::PhoenixError::Invalid(message))
+                if message.starts_with("version_conflict") && attempt == 0 => {
+                    current = match ledger.get(META, &project_id).await {
+                        Ok(Some(record)) => record,
+                        Ok(None) => return not_found(format!("meta compiler project `{project_id}`")),
+                        Err(error) => return map_error(error),
+                    };
+                }
+            Err(error) => return map_error(error),
+        }
+    }
+    let updated = match updated {
+        Some(record) => record,
+        None => return conflict(format!("meta compiler project `{project_id}` changed concurrently; retry")),
+    };
     let mut value = record_json(&updated);
     value["compiled_revision"] = json!(revision);
     ok(value)
@@ -586,26 +1020,42 @@ async fn meta_benchmark(
     if !known {
         return bad(format!("revision {revision} has not been compiled"));
     }
-    let updated = match mutate(&ledger, META, &project_id, |value| {
-        push(
-            value,
-            "benchmarks",
-            json!({
-                "revision": revision,
-                "score": score,
-                "detail": body.get("detail").cloned().unwrap_or(Value::Null),
-                "at": crate::routes::iso_now(),
-            }),
-        );
-        Ok(())
-    })
-    .await
-    {
-        Ok(updated) => updated,
-        Err(response) => return response,
+    let mut updated = None;
+    for attempt in 0..2 {
+        let current = match ledger.get(META, &project_id).await {
+            Ok(Some(record)) => record,
+            Ok(None) => return not_found(format!("meta compiler project `{project_id}`")),
+            Err(error) => return map_error(error),
+        };
+        let still_known = current.body.get("revisions").and_then(Value::as_array)
+            .is_some_and(|revisions| revisions.iter().any(|entry| {
+                entry.get("revision").and_then(Value::as_i64) == Some(revision)
+            }));
+        if !still_known {
+            return bad(format!("revision {revision} has not been compiled"));
+        }
+        let mut body = current.body.clone();
+        let detail = body.get("detail").cloned().unwrap_or(Value::Null);
+        push(&mut body, "benchmarks", json!({
+            "revision": revision,
+            "score": score,
+            "detail": detail,
+            "at": crate::routes::iso_now(),
+        }));
+        match ledger.put_and_append_event(
+            META, &project_id, &current.state, body, Some(current.version),
+            "meta_benchmarked", json!({"revision": revision, "score": score}),
+        ).await {
+            Ok((record, _)) => { updated = Some(record); break; }
+            Err(phoenix_core::PhoenixError::Invalid(message))
+                if message.starts_with("version_conflict") && attempt == 0 => continue,
+            Err(error) => return map_error(error),
+        }
+    }
+    let updated = match updated {
+        Some(record) => record,
+        None => return conflict(format!("meta compiler project `{project_id}` changed concurrently; retry")),
     };
-    let _ = journal(&ledger, META, &project_id, "meta_benchmarked",
-        json!({"revision": revision, "score": score})).await;
     ok(record_json(&updated))
 }
 
@@ -640,21 +1090,40 @@ async fn meta_hotswap(
     if !benchmarked {
         return conflict("hotswap requires a benchmark for the target revision");
     }
-    let updated = match mutate(&ledger, META, &project_id, |value| {
-        value["active_revision"] = json!(revision);
-        push(
-            value,
-            "hotswaps",
-            json!({"revision": revision, "at": crate::routes::iso_now()}),
-        );
-        Ok(())
-    })
-    .await
-    {
-        Ok(updated) => updated,
-        Err(response) => return response,
+    let mut updated = None;
+    for attempt in 0..2 {
+        let current = match ledger.get(META, &project_id).await {
+            Ok(Some(record)) => record,
+            Ok(None) => return not_found(format!("meta compiler project `{project_id}`")),
+            Err(error) => return map_error(error),
+        };
+        let still_benchmarked = current.body.get("benchmarks").and_then(Value::as_array)
+            .is_some_and(|items| items.iter().any(|entry| entry.get("revision").and_then(Value::as_i64) == Some(revision)));
+        let still_compiled = current.body.get("revisions").and_then(Value::as_array)
+            .is_some_and(|items| items.iter().any(|entry| entry.get("revision").and_then(Value::as_i64) == Some(revision)));
+        if !still_compiled {
+            return bad(format!("revision {revision} has not been compiled"));
+        }
+        if !still_benchmarked {
+            return conflict("hotswap requires a benchmark for the target revision");
+        }
+        let mut body = current.body.clone();
+        body["active_revision"] = json!(revision);
+        push(&mut body, "hotswaps", json!({"revision": revision, "at": crate::routes::iso_now()}));
+        match ledger.put_and_append_event(
+            META, &project_id, &current.state, body, Some(current.version),
+            "meta_hotswapped", json!({"revision": revision}),
+        ).await {
+            Ok((record, _)) => { updated = Some(record); break; }
+            Err(phoenix_core::PhoenixError::Invalid(message))
+                if message.starts_with("version_conflict") && attempt == 0 => continue,
+            Err(error) => return map_error(error),
+        }
+    }
+    let updated = match updated {
+        Some(record) => record,
+        None => return conflict(format!("meta compiler project `{project_id}` changed concurrently; retry")),
     };
-    let _ = journal(&ledger, META, &project_id, "meta_hotswapped", json!({"revision": revision})).await;
     ok(record_json(&updated))
 }
 
@@ -689,21 +1158,39 @@ async fn meta_rollback(
     if !known {
         return bad(format!("revision {target} has never been compiled"));
     }
-    let updated = match mutate(&ledger, META, &project_id, |value| {
-        value["active_revision"] = json!(target);
-        push(
-            value,
-            "hotswaps",
-            json!({"revision": target, "rollback": true, "at": crate::routes::iso_now()}),
-        );
-        Ok(())
-    })
-    .await
-    {
-        Ok(updated) => updated,
-        Err(response) => return response,
+    let mut updated = None;
+    for attempt in 0..2 {
+        let current = match ledger.get(META, &project_id).await {
+            Ok(Some(record)) => record,
+            Ok(None) => return not_found(format!("meta compiler project `{project_id}`")),
+            Err(error) => return map_error(error),
+        };
+        let still_known = current.body.get("revisions").and_then(Value::as_array)
+            .is_some_and(|items| items.iter().any(|entry| entry.get("revision").and_then(Value::as_i64) == Some(target)));
+        if !still_known {
+            return bad(format!("revision {target} has never been compiled"));
+        }
+        let mut body = current.body.clone();
+        body["active_revision"] = json!(target);
+        push(&mut body, "hotswaps", json!({
+            "revision": target,
+            "rollback": true,
+            "at": crate::routes::iso_now(),
+        }));
+        match ledger.put_and_append_event(
+            META, &project_id, &current.state, body, Some(current.version),
+            "meta_rolled_back", json!({"revision": target}),
+        ).await {
+            Ok((record, _)) => { updated = Some(record); break; }
+            Err(phoenix_core::PhoenixError::Invalid(message))
+                if message.starts_with("version_conflict") && attempt == 0 => continue,
+            Err(error) => return map_error(error),
+        }
+    }
+    let updated = match updated {
+        Some(record) => record,
+        None => return conflict(format!("meta compiler project `{project_id}` changed concurrently; retry")),
     };
-    let _ = journal(&ledger, META, &project_id, "meta_rolled_back", json!({"revision": target})).await;
     ok(record_json(&updated))
 }
 fn self_config_initial(project_id: &str) -> Value {
@@ -777,7 +1264,15 @@ async fn self_config_infer(
     {
         return response;
     }
-    let updated = match mutate(&ledger, SELF_CONFIG, &project_id, |value| {
+    let updated = match mutate_and_journal(
+        &ledger,
+        SELF_CONFIG,
+        &project_id,
+        None,
+        None,
+        "self_config_inference",
+        || json!({"inference_id": inference_id}),
+        |value| {
         push(
             value,
             "inferences",
@@ -790,14 +1285,10 @@ async fn self_config_infer(
             }),
         );
         Ok(())
-    })
-    .await
-    {
+    }).await {
         Ok(updated) => updated,
         Err(response) => return response,
     };
-    let _ = journal(&ledger, SELF_CONFIG, &project_id, "self_config_inference",
-        json!({"inference_id": inference_id})).await;
     let mut value = record_json(&updated);
     value["inference_id"] = json!(inference_id);
     ok(value)
@@ -834,7 +1325,15 @@ async fn self_config_tune(
         return response;
     }
     let mut applied_version = 0i64;
-    let updated = match mutate_with_state(&ledger, SELF_CONFIG, &project_id, Some("tuned"), |current| {
+    let updated = match mutate_and_journal(
+        &ledger,
+        SELF_CONFIG,
+        &project_id,
+        Some("tuned"),
+        None,
+        "self_config_tuned",
+        || json!({"key": key, "version": applied_version}),
+        |current| {
         applied_version = current.get("tune_version").and_then(Value::as_i64).unwrap_or(0) + 1;
         current["tune_version"] = json!(applied_version);
         if !current.get("profile").map(Value::is_object).unwrap_or(false) {
@@ -853,14 +1352,10 @@ async fn self_config_tune(
             }),
         );
         Ok(())
-    })
-    .await
-    {
+    }).await {
         Ok(updated) => updated,
         Err(response) => return response,
     };
-    let _ = journal(&ledger, SELF_CONFIG, &project_id, "self_config_tuned",
-        json!({"key": key, "version": applied_version})).await;
     let mut value = record_json(&updated);
     value["tune_version"] = json!(applied_version);
     ok(value)
@@ -886,7 +1381,15 @@ async fn rsi_cycle(
         return response;
     }
     let mut step = 0i64;
-    let updated = match mutate(&ledger, RSI, &project_id, |value| {
+    let updated = match mutate_and_journal(
+        &ledger,
+        RSI,
+        &project_id,
+        None,
+        None,
+        "rsi_cycle",
+        || json!({"step": step, "metric": metric}),
+        |value| {
         step = value.get("next_step").and_then(Value::as_i64).unwrap_or(1);
         value["next_step"] = json!(step + 1);
         push(
@@ -901,20 +1404,25 @@ async fn rsi_cycle(
             }),
         );
         Ok(())
-    })
-    .await
-    {
+    }).await {
         Ok(updated) => updated,
         Err(response) => return response,
     };
-    let _ = journal(&ledger, RSI, &project_id, "rsi_cycle", json!({"step": step, "metric": metric})).await;
     let mut value = record_json(&updated);
     value["step"] = json!(step);
     ok(value)
 }
 
 fn avo_initial(project_id: &str) -> Value {
-    json!({"project_id": project_id, "iterations": [], "next_iteration": 1, "best_score": Value::Null})
+    json!({
+        "project_id": project_id,
+        "iterations": [],
+        "versions": [],
+        "attempts": [],
+        "next_iteration": 1,
+        "head_id": Value::Null,
+        "best_score": Value::Null,
+    })
 }
 
 async fn avo_iterate(
@@ -923,56 +1431,120 @@ async fn avo_iterate(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
+    if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
+        return response;
+    }
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let objective = body.get("objective").and_then(Value::as_str).map(str::to_owned);
-    let score = body.get("score").and_then(Value::as_f64);
-    let mutation = body.get("mutation").cloned().unwrap_or(Value::Null);
+    let hypothesis = match body.get("hypothesis").and_then(Value::as_str) {
+        Some(value) if value.chars().count() <= 500 => value.to_owned(),
+        Some(_) => return bad("`hypothesis` must be at most 500 characters"),
+        None => return bad("`hypothesis` is required and must be a string"),
+    };
+    let modification = match body.get("modification").and_then(Value::as_str) {
+        Some(value) if value.chars().count() <= 500 => value.to_owned(),
+        Some(_) => return bad("`modification` must be at most 500 characters"),
+        None => return bad("`modification` is required and must be a string"),
+    };
+    let correctness = match body.get("correctness").and_then(Value::as_bool) {
+        Some(value) => value,
+        None => return bad("`correctness` is required and must be a boolean"),
+    };
+    let performance_score = match body.get("performance_score").and_then(Value::as_f64) {
+        Some(value) if (0.0..=1.0).contains(&value) => value,
+        Some(_) => return bad("`performance_score` must be between 0 and 1"),
+        None => return bad("`performance_score` is required and must be numeric"),
+    };
+    let quality_score = match body.get("quality_score").and_then(Value::as_f64) {
+        Some(value) if (0.0..=1.0).contains(&value) => value,
+        Some(_) => return bad("`quality_score` must be between 0 and 1"),
+        None => return bad("`quality_score` is required and must be numeric"),
+    };
+    let parent_id = match body.get("parent_id") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) if !value.trim().is_empty() && value.len() <= 200 => Some(value.trim().to_owned()),
+        Some(Value::String(_)) => return bad("`parent_id` must be a non-empty string of at most 200 bytes"),
+        Some(_) => return bad("`parent_id` must be a string when supplied"),
+    };
     if let Err(response) = load_or_init(&ledger, AVO, &project_id, "idle", avo_initial(&project_id)).await {
         return response;
     }
     let mut iteration = 0i64;
-    let mut improved = false;
-    let updated = match mutate(&ledger, AVO, &project_id, |value| {
+    let version_id = new_id("v");
+    let mut composite_score = if correctness {
+        ((0.5 + 0.3 * performance_score + 0.2 * quality_score) * 10_000.0).round() / 10_000.0
+    } else {
+        0.0
+    };
+    let mut committed = false;
+    let updated = match mutate_and_journal(
+        &ledger,
+        AVO,
+        &project_id,
+        None,
+        None,
+        "avo_iteration",
+        || json!({"iteration": iteration, "version_id": version_id, "committed": committed, "composite_score": composite_score}),
+        |value| {
         iteration = value.get("next_iteration").and_then(Value::as_i64).unwrap_or(1);
         value["next_iteration"] = json!(iteration + 1);
         let best = value.get("best_score").and_then(Value::as_f64);
-        improved = match (score, best) {
-            (Some(score), Some(best)) => score > best,
-            (Some(_), None) => true,
-            _ => false,
-        };
-        if improved {
-            if let Some(score) = score {
-                value["best_score"] = json!(score);
+        committed = correctness && best.is_none_or(|best| composite_score + 1e-12 >= best);
+        if !correctness { composite_score = 0.0; }
+        let candidate = json!({
+            "version_id": version_id,
+            "parent_id": parent_id,
+            "hypothesis": hypothesis,
+            "modification": modification,
+            "correctness": correctness,
+            "performance_score": performance_score,
+            "quality_score": quality_score,
+            "composite_score": composite_score,
+            "created_at": crate::routes::iso_now(),
+            "committed": committed,
+            "rejection_reason": if !correctness { json!("correctness_failure") } else if !committed { json!("score_regression") } else { Value::Null },
+        });
+        push(value, "attempts", candidate.clone());
+        push(value, "iterations", json!({"iteration": iteration, "candidate": candidate, "at": crate::routes::iso_now()}));
+        if committed {
+            push(value, "versions", candidate);
+            let current_head = value.get("head_id").and_then(Value::as_str).map(str::to_owned);
+            if current_head.is_none() || best.is_none_or(|best| composite_score > best) {
+                value["head_id"] = json!(version_id);
             }
+            value["best_score"] = json!(best.map_or(composite_score, |best| best.max(composite_score)));
         }
-        push(
-            value,
-            "iterations",
-            json!({
-                "iteration": iteration,
-                "objective": objective,
-                "score": score,
-                "mutation": mutation,
-                "improved": improved,
-                "at": crate::routes::iso_now(),
-            }),
-        );
         Ok(())
-    })
-    .await
-    {
+    }).await {
         Ok(updated) => updated,
         Err(response) => return response,
     };
-    let _ = journal(&ledger, AVO, &project_id, "avo_iteration",
-        json!({"iteration": iteration, "score": score, "improved": improved})).await;
     let mut value = record_json(&updated);
+    let versions = entries(&updated, "versions");
+    let pareto_frontier_size = versions.iter().filter(|candidate| {
+        let candidate_performance = candidate.get("performance_score").and_then(Value::as_f64).unwrap_or(0.0);
+        let candidate_quality = candidate.get("quality_score").and_then(Value::as_f64).unwrap_or(0.0);
+        !versions.iter().any(|other| {
+            let other_performance = other.get("performance_score").and_then(Value::as_f64).unwrap_or(0.0);
+            let other_quality = other.get("quality_score").and_then(Value::as_f64).unwrap_or(0.0);
+            other_performance >= candidate_performance && other_quality >= candidate_quality
+                && (other_performance > candidate_performance || other_quality > candidate_quality)
+        })
+    }).count();
     value["iteration"] = json!(iteration);
-    value["improved"] = json!(improved);
+    value["version_id"] = json!(version_id);
+    value["committed"] = json!(committed);
+    value["composite_score"] = json!(composite_score);
+    value["current_head"] = updated.body.get("head_id").cloned().unwrap_or(Value::Null);
+    value["stagnation_detected"] = json!(false);
+    value["diagnostic"] = json!({"status": "not_run", "reason": "Phoenix has no AVO supervisor wired to this endpoint"});
+    value["active_directive"] = Value::Null;
+    value["pareto_frontier_size"] = json!(pareto_frontier_size);
+    value["improved"] = json!(committed);
+    value["evaluation_executor_available"] = json!(false);
+    value["evaluation_note"] = json!("Scores and correctness are caller-supplied measurements; Phoenix applied the recorded commit gate but did not execute candidate evaluation.");
     ok(value)
 }
 async fn rsi_status(
@@ -1020,12 +1592,28 @@ async fn avo_lineage(
     match load_or_init(&ledger, AVO, &project_id, "idle", avo_initial(&project_id)).await {
         Ok(record) => {
             let iterations = entries(&record, "iterations");
+            let versions = entries(&record, "versions");
+            let pareto_frontier: Vec<Value> = versions.iter().filter(|candidate| {
+                let performance = candidate.get("performance_score").and_then(Value::as_f64).unwrap_or(0.0);
+                let quality = candidate.get("quality_score").and_then(Value::as_f64).unwrap_or(0.0);
+                !versions.iter().any(|other| {
+                    let other_performance = other.get("performance_score").and_then(Value::as_f64).unwrap_or(0.0);
+                    let other_quality = other.get("quality_score").and_then(Value::as_f64).unwrap_or(0.0);
+                    other_performance >= performance && other_quality >= quality
+                        && (other_performance > performance || other_quality > quality)
+                })
+            }).cloned().collect();
             let improving = iterations
                 .iter()
-                .filter(|iteration| iteration.get("improved").and_then(Value::as_bool) == Some(true))
+                .filter(|iteration| iteration.get("candidate").and_then(|candidate| candidate.get("committed")).and_then(Value::as_bool) == Some(true)
+                    || iteration.get("improved").and_then(Value::as_bool) == Some(true))
                 .count();
             ok(json!({
                 "project_id": project_id,
+                "head_id": record.body.get("head_id").cloned().unwrap_or(Value::Null),
+                "versions": versions,
+                "pareto_frontier": pareto_frontier,
+                "supervisor_status": {"state": "not_configured", "available": false},
                 "iterations": iterations,
                 "count": iterations.len(),
                 "improving": improving,
@@ -1042,13 +1630,30 @@ async fn add_perpetual_goal(
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
+    if let Err(response) = crate::routes::projects::resolve(&state, &principal, &project_id).await {
+        return response;
+    }
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let title = match required_str(&body, "title") {
-        Ok(title) => title,
-        Err(response) => return response,
+    let title = match body.get("title").and_then(Value::as_str) {
+        Some(title) if (3..=300).contains(&title.trim().chars().count()) => title.trim().to_owned(),
+        Some(_) => return bad("title must contain 3 to 300 characters"),
+        None => return bad("`title` is required and must be a string"),
+    };
+    let description = match body.get("description") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(description)) if description.chars().count() <= 2000 => description.clone(),
+        Some(Value::String(_)) => return bad("description must be at most 2000 characters"),
+        Some(_) => return bad("description must be a string"),
+    };
+    let priority = match body.get("priority") {
+        None => 1,
+        Some(value) => match value.as_u64().filter(|priority| (1..=10).contains(priority)) {
+            Some(priority) => priority as u8,
+            None => return bad("priority must be an integer from 1 through 10"),
+        },
     };
     if let Err(response) = load_or_init(
         &ledger,
@@ -1062,22 +1667,50 @@ async fn add_perpetual_goal(
         return response;
     }
     let goal_id = new_id("goal");
-    match mutate(&ledger, PERPETUAL, &project_id, |current| {
-        push(
-            current,
-            "goals",
-            json!({"id": goal_id, "title": title, "state": "active", "added_at": crate::routes::iso_now()}),
-        );
-        Ok(())
-    })
-    .await
-    {
-        Ok(record) => {
-            let _ = journal(&ledger, PERPETUAL, &project_id, "perpetual_goal_added",
-                json!({"goal_id": goal_id})).await;
-            let goals = entries(&record, "goals");
-            created(json!({"goal_id": goal_id, "goals": goals}))
+    let now = crate::routes::iso_now();
+    let goal = json!({
+        "goal_id": goal_id,
+        "title": title,
+        "description": description,
+        "priority": priority,
+        "status": "active",
+        "progress_percent": 0.0,
+        "subtasks": [],
+        "created_at": now,
+        "updated_at": now,
+    });
+    let mut current = match load(&ledger, PERPETUAL, &project_id).await {
+        Ok(record) => record,
+        Err(response) => return response,
+    };
+    for attempt in 0..2 {
+        let mut updated_body = current.body.clone();
+        push(&mut updated_body, "goals", goal.clone());
+        updated_body["active_goal_id"] = json!(goal_id);
+        match ledger
+            .put_and_append_event(
+                PERPETUAL,
+                &project_id,
+                &current.state,
+                updated_body,
+                Some(current.version),
+                "perpetual_goal_added",
+                json!({"goal_id": goal_id, "priority": priority}),
+            )
+            .await
+        {
+            Ok((_record, _event)) => return created(goal),
+            Err(phoenix_core::PhoenixError::Invalid(message))
+                if message.starts_with("version_conflict") && attempt == 0 =>
+            {
+                current = match ledger.get(PERPETUAL, &project_id).await {
+                    Ok(Some(record)) => record,
+                    Ok(None) => return not_found(format!("perpetual project `{project_id}`")),
+                    Err(error) => return map_error(error),
+                };
+            }
+            Err(error) => return map_error(error),
         }
-        Err(response) => response,
     }
+    conflict(format!("perpetual goals for `{project_id}` changed concurrently; retry"))
 }

@@ -40,6 +40,10 @@ const APEX_SESSIONS: &str = "apex_session";
 const APEX_MODES: &str = "apex_mode";
 const APEX_GOALS: &str = "apex_goal";
 const APEX_APPROVALS: &str = "apex_approval";
+/// A claimed APEX dispatch that has not created a durable run for this long is
+/// treated as an unknown admission outcome. It is fenced for operator review;
+/// Phoenix must not guess whether starting it again would duplicate work.
+const APEX_STARTING_DISPATCH_STALE_SECONDS: i64 = 60;
 const ENTERPRISE_RFCS: &str = "enterprise_rfc";
 const ENTERPRISE_TREASURY: &str = "enterprise_treasury";
 const ENTERPRISE_RUNTIME: &str = "enterprise_runtime";
@@ -1790,18 +1794,36 @@ async fn reconcile_apex_run(
     if !matches!(dispatch_state, Some("running" | "starting" | "awaiting_approval")) {
         return Ok(record);
     }
-    let Some(raw_run_id) = record.body.get("run_id").and_then(Value::as_str) else {
-        return Ok(record);
-    };
-    let Ok(run_id) = raw_run_id.parse::<RunId>() else {
-        return Ok(record);
-    };
     let Some(repository) = state.run_repository.as_ref() else {
         return Ok(record);
     };
+    let Some(raw_run_id) = record.body.get("run_id").and_then(Value::as_str) else {
+        if dispatch_state == Some("starting")
+            && starting_dispatch_is_stale(&record, chrono::Utc::now().timestamp())
+        {
+            return fence_unknown_apex_dispatch(ledger, record).await;
+        }
+        return Ok(record);
+    };
+    let Ok(run_id) = raw_run_id.parse::<RunId>() else {
+        if dispatch_state == Some("starting")
+            && starting_dispatch_is_stale(&record, chrono::Utc::now().timestamp())
+        {
+            return fence_unknown_apex_dispatch(ledger, record).await;
+        }
+        return Ok(record);
+    };
     let runs = repository.scoped_to(&record.owner_id);
-    let run = runs.get_run(run_id).await.map_err(crate::routes::parity::map_error)?;
+    let run = match runs.get_run(run_id).await {
+        Ok(run) => run,
+        Err(error) => return Err(crate::routes::parity::map_error(error)),
+    };
     let Some(run) = run else {
+        if dispatch_state == Some("starting")
+            && starting_dispatch_is_stale(&record, chrono::Utc::now().timestamp())
+        {
+            return fence_unknown_apex_dispatch(ledger, record).await;
+        }
         return Ok(record);
     };
     if record.body.get("thread_id").and_then(Value::as_str) != Some(run.thread_id.as_str()) {
@@ -1897,6 +1919,69 @@ async fn reconcile_apex_run(
                 .map_err(crate::routes::parity::map_error)?
                 .ok_or_else(|| crate::routes::parity::not_found(format!("APEX session `{}`", record.record_id)))
         }
+        Err(error) => Err(crate::routes::parity::map_error(error)),
+    }
+}
+
+fn starting_dispatch_is_stale(
+    record: &phoenix_storage::capability_ledger::LedgerRecord,
+    now: i64,
+) -> bool {
+    let Some(updated_at) = record.body.get("updated_at").and_then(Value::as_i64) else {
+        return false;
+    };
+    now.saturating_sub(updated_at)
+        >= APEX_STARTING_DISPATCH_STALE_SECONDS
+}
+
+async fn fence_unknown_apex_dispatch(
+    ledger: &std::sync::Arc<dyn CapabilityLedger>,
+    record: phoenix_storage::capability_ledger::LedgerRecord,
+) -> Result<phoenix_storage::capability_ledger::LedgerRecord, Response> {
+    let mut body = record.body.clone();
+    // Keep the session active so the existing explicit operator replan path
+    // remains available; the dispatch projection is failed and fenced.
+    body["dispatch_state"] = json!("failed");
+    body["run_status"] = json!("unknown");
+    body["blocked_reason"] = json!(
+        "dispatch admission remained in starting without a durable run; outcome is unknown, so Phoenix fenced automatic retry to prevent duplicate work"
+    );
+    body["dispatch_recovery"] = json!({
+        "outcome": "unknown",
+        "recovery_required": true,
+        "automatic_retry": false,
+        "detected_at": chrono::Utc::now().timestamp(),
+    });
+    body["updated_at"] = json!(chrono::Utc::now().timestamp());
+    match ledger
+        .put_and_append_event(
+            APEX_SESSIONS,
+            &record.record_id,
+            &record.state,
+            body,
+            Some(record.version),
+            "dispatch_admission_outcome_unknown",
+            json!({
+                "run_id": record.body.get("run_id"),
+                "automatic_retry": false,
+                "detected_at": chrono::Utc::now().timestamp(),
+            }),
+        )
+        .await
+    {
+        Ok((updated, _event)) => {
+            Ok(updated)
+        }
+        Err(error) if error.to_string().contains("version_conflict") => ledger
+            .get(APEX_SESSIONS, &record.record_id)
+            .await
+            .map_err(crate::routes::parity::map_error)?
+            .ok_or_else(|| {
+                crate::routes::parity::not_found(format!(
+                    "APEX session `{}`",
+                    record.record_id
+                ))
+            }),
         Err(error) => Err(crate::routes::parity::map_error(error)),
     }
 }
@@ -2232,28 +2317,42 @@ async fn replan_session(
     if !record.body.get("acceptance").is_none_or(Value::is_null) {
         return crate::api_error(StatusCode::CONFLICT, "a session with acceptance evidence cannot be replanned");
     }
-    let Some(raw_run_id) = record.body.get("run_id").and_then(Value::as_str).filter(|value| !value.is_empty()) else {
-        return crate::api_error(StatusCode::CONFLICT, "failed dispatch has no linked durable run; create a fresh session if its outcome is unknown");
+    let unknown_admission = record.body.get("dispatch_recovery")
+        .and_then(|recovery| recovery.get("outcome"))
+        .and_then(Value::as_str) == Some("unknown")
+        && record.body.get("dispatch_recovery")
+            .and_then(|recovery| recovery.get("recovery_required"))
+            .and_then(Value::as_bool) == Some(true);
+    let (previous_run_id, previous_run_status) = if unknown_admission {
+        // The request's explicit acknowledgement is the operator's decision to
+        // proceed despite uncertainty; it is not evidence that no side effect
+        // occurred, and the audit keeps that distinction visible.
+        (record.body.get("run_id").cloned().unwrap_or(json!("")), "unknown".to_owned())
+    } else {
+        let Some(raw_run_id) = record.body.get("run_id").and_then(Value::as_str).filter(|value| !value.is_empty()) else {
+            return crate::api_error(StatusCode::CONFLICT, "failed dispatch has no linked durable run; create a fresh session if its outcome is unknown");
+        };
+        let run_id = match raw_run_id.parse::<RunId>() {
+            Ok(id) => id,
+            Err(_) => return crate::api_error(StatusCode::CONFLICT, "linked run id is invalid; cannot safely replan"),
+        };
+        let Some(repository) = state.run_repository.as_ref() else {
+            return crate::api_error(StatusCode::SERVICE_UNAVAILABLE, "durable run repository is unavailable; failure cannot be verified");
+        };
+        let runs = repository.scoped_to(&crate::memory_owner_for_principal(&principal));
+        let run = match runs.get_run(run_id).await {
+            Ok(Some(run)) => run,
+            Ok(None) => return crate::api_error(StatusCode::SERVICE_UNAVAILABLE, "linked durable run is unavailable; failure cannot be verified"),
+            Err(error) => return crate::api_error(StatusCode::SERVICE_UNAVAILABLE, error.public_message()),
+        };
+        if record.body.get("thread_id").and_then(Value::as_str) != Some(run.thread_id.as_str()) {
+            return crate::api_error(StatusCode::CONFLICT, "linked run belongs to a different thread");
+        }
+        if !matches!(run.state.as_str(), "failed" | "cancelled") {
+            return crate::api_error(StatusCode::CONFLICT, format!("linked run is `{}`; replan requires a terminal failed run", run.state));
+        }
+        (json!(run_id), run.state)
     };
-    let run_id = match raw_run_id.parse::<RunId>() {
-        Ok(id) => id,
-        Err(_) => return crate::api_error(StatusCode::CONFLICT, "linked run id is invalid; cannot safely replan"),
-    };
-    let Some(repository) = state.run_repository.as_ref() else {
-        return crate::api_error(StatusCode::SERVICE_UNAVAILABLE, "durable run repository is unavailable; failure cannot be verified");
-    };
-    let runs = repository.scoped_to(&crate::memory_owner_for_principal(&principal));
-    let run = match runs.get_run(run_id).await {
-        Ok(Some(run)) => run,
-        Ok(None) => return crate::api_error(StatusCode::SERVICE_UNAVAILABLE, "linked durable run is unavailable; failure cannot be verified"),
-        Err(error) => return crate::api_error(StatusCode::SERVICE_UNAVAILABLE, error.public_message()),
-    };
-    if record.body.get("thread_id").and_then(Value::as_str) != Some(run.thread_id.as_str()) {
-        return crate::api_error(StatusCode::CONFLICT, "linked run belongs to a different thread");
-    }
-    if !matches!(run.state.as_str(), "failed" | "cancelled") {
-        return crate::api_error(StatusCode::CONFLICT, format!("linked run is `{}`; replan requires a terminal failed run", run.state));
-    }
     let mut updated_body = record.body.clone();
     let contract_budget = record.body.get("contract_snapshot").and_then(|v| v.get("budget"));
     let max_replans = contract_budget.and_then(|v| v.get("max_replans")).and_then(Value::as_u64);
@@ -2265,7 +2364,13 @@ async fn replan_session(
     usage.insert("replans".to_owned(), json!(replans.saturating_add(1)));
     updated_body["usage"] = Value::Object(usage);
     let mut history = updated_body.get("dispatch_history").and_then(Value::as_array).cloned().unwrap_or_default();
-    history.push(json!({"run_id": run_id, "run_status": run.state, "replan_reason": reason, "recorded_at": chrono::Utc::now().timestamp()}));
+    history.push(json!({
+        "run_id": previous_run_id.clone(),
+        "run_status": previous_run_status.clone(),
+        "replan_reason": reason,
+        "operator_acknowledged_unknown_side_effects": unknown_admission,
+        "recorded_at": chrono::Utc::now().timestamp(),
+    }));
     updated_body["dispatch_history"] = json!(history);
     let mut constraints = updated_body.get("mission_constraints").and_then(Value::as_array).cloned().unwrap_or_default();
     constraints.push(json!({"constraint_id": crate::routes::parity::new_id("constraint"), "instruction": format!("Recovery constraint after failed run: {reason}"), "priority": "high", "source": "operator_replan", "created_at": chrono::Utc::now().timestamp()}));
@@ -2273,12 +2378,29 @@ async fn replan_session(
     updated_body["run_id"] = json!("");
     updated_body["run_status"] = Value::Null;
     updated_body["dispatch_state"] = json!("idle");
+    if unknown_admission {
+        updated_body["dispatch_recovery"]["recovery_required"] = json!(false);
+        updated_body["dispatch_recovery"]["acknowledged_at"] = json!(chrono::Utc::now().timestamp());
+        updated_body["dispatch_recovery"]["acknowledged_by"] = json!(crate::memory_owner_for_principal(&principal));
+    }
     updated_body["blocked_reason"] = json!("");
     updated_body["updated_at"] = json!(chrono::Utc::now().timestamp());
-    match ledger.put(APEX_SESSIONS, &session_id, "active", updated_body, Some(record.version)).await {
-        Ok(updated) => {
-            let journal_warning = ledger.append_event(APEX_SESSIONS, &session_id, "operator_replan_recorded", json!({"previous_run_id": run_id, "reason": reason})).await.err().map(|error| error.to_string());
-            Json(json!({"replanned": true, "session": apex_session_json(&updated), "note": "operator replan recorded; the supervisor may dispatch a new generation", "journal_warning": journal_warning})).into_response()
+    match ledger.put_and_append_event(
+        APEX_SESSIONS,
+        &session_id,
+        "active",
+        updated_body,
+        Some(record.version),
+        "operator_replan_recorded",
+        json!({
+                "previous_run_id": previous_run_id,
+                "previous_run_status": previous_run_status,
+                "unknown_admission_acknowledged": unknown_admission,
+                "reason": reason,
+            }),
+    ).await {
+        Ok((updated, _event)) => {
+            Json(json!({"replanned": true, "session": apex_session_json(&updated), "note": "operator replan recorded; the supervisor may dispatch a new generation", "journal_warning": null})).into_response()
         }
         Err(error) => crate::routes::parity::map_error(error),
     }
@@ -3043,4 +3165,35 @@ async fn disable_apex_mode(
     Json(body): Json<ApexModeRequest>,
 ) -> Response {
     change_apex_mode(state, principal, body, false).await
+}
+
+#[cfg(test)]
+mod dispatch_recovery_tests {
+    use super::starting_dispatch_is_stale;
+    use phoenix_storage::capability_ledger::LedgerRecord;
+    use serde_json::json;
+
+    fn starting_record(updated_at: i64) -> LedgerRecord {
+        LedgerRecord {
+            collection: "apex_session".into(),
+            record_id: "apex-test".into(),
+            owner_id: "owner-test".into(),
+            state: "active".into(),
+            version: 1,
+            body: json!({"dispatch_state": "starting", "updated_at": updated_at}),
+            created_at: String::new(),
+            updated_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn only_stale_starting_dispatches_are_fenced() {
+        let now = 10_000;
+        assert!(!starting_dispatch_is_stale(&starting_record(now - 59), now));
+        assert!(starting_dispatch_is_stale(&starting_record(now - 60), now));
+        assert!(!starting_dispatch_is_stale(&starting_record(now + 10), now));
+        let mut missing_timestamp = starting_record(now - 100);
+        missing_timestamp.body.as_object_mut().unwrap().remove("updated_at");
+        assert!(!starting_dispatch_is_stale(&missing_timestamp, now));
+    }
 }

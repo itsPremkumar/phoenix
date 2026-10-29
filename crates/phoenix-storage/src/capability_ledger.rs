@@ -193,6 +193,26 @@ pub trait CapabilityLedger: Send + Sync {
         limit: usize,
     ) -> Result<Vec<LedgerRecord>>;
 
+    /// List records for one thread without scanning or truncating records from
+    /// other threads. Adapters should query this field at storage level when
+    /// possible. The fallback preserves compatibility with simpler adapters.
+    async fn list_by_thread_id(
+        &self,
+        collection: &str,
+        thread_id: &str,
+        limit: usize,
+    ) -> Result<Vec<LedgerRecord>> {
+        let records = self.list(collection, None, MAX_LIST_LIMIT).await?;
+        Ok(records
+            .into_iter()
+            .filter(|record| {
+                record.body.get("thread_id").and_then(serde_json::Value::as_str)
+                    == Some(thread_id)
+            })
+            .take(clamp_limit(Some(limit)))
+            .collect())
+    }
+
     /// Delete a record. Returns whether it existed.
     async fn delete(&self, collection: &str, record_id: &str) -> Result<bool>;
 

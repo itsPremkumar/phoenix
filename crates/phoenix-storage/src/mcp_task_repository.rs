@@ -12,7 +12,10 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct McpTaskRow {
     pub id: String,
+    pub owner_id: String,
     pub thread_id: String,
+    pub run_id: Option<String>,
+    pub tool_call_id: Option<String>,
     pub server_id: String,
     pub driver_name: String,
     pub remote_task_id: String,
@@ -39,6 +42,12 @@ pub struct McpTaskRow {
     pub notification_status: String,
     pub notification_error: Option<String>,
     pub notification_attempt_count: u32,
+    pub notification_run_id: Option<String>,
+    pub notification_next_at: Option<String>,
+    pub notification_lease_owner: Option<String>,
+    pub notification_lease_expires_at: Option<String>,
+    pub notification_dispatch_attempt: u32,
+    pub notification_capacity_wait_count: u32,
     pub lease_owner: Option<String>,
     pub lease_expires_at: Option<String>,
     pub completed_at: Option<String>,
@@ -51,6 +60,7 @@ impl McpTaskRow {
     pub fn validate(&self) -> Result<()> {
         for (field, value, max) in [
             ("task id", self.id.as_str(), 128),
+            ("owner id", self.owner_id.as_str(), 256),
             ("thread id", self.thread_id.as_str(), 128),
             ("MCP server id", self.server_id.as_str(), 128),
             ("MCP driver name", self.driver_name.as_str(), 128),
@@ -68,6 +78,19 @@ impl McpTaskRow {
             "submitted" | "working" | "input_required" | "completed" | "failed" | "cancelled"
         ) {
             return Err(PhoenixError::Invalid("unsupported MCP task status".into()));
+        }
+        if self
+            .run_id
+            .as_ref()
+            .is_some_and(|value| value.trim().is_empty() || value.len() > 128)
+            || self
+                .tool_call_id
+                .as_ref()
+                .is_some_and(|value| value.trim().is_empty() || value.len() > 256)
+        {
+            return Err(PhoenixError::Invalid(
+                "invalid MCP task execution correlation".into(),
+            ));
         }
         if self
             .cancel_tool
@@ -99,6 +122,14 @@ impl McpTaskRow {
                 .notification_error
                 .as_ref()
                 .is_some_and(|value| value.len() > 4_000)
+            || self.notification_run_id.as_ref().is_some_and(|value| value.trim().is_empty() || value.len() > 128)
+            || self.notification_lease_owner.as_ref().is_some_and(|value| value.trim().is_empty() || value.len() > 256)
+            || serde_json::from_str::<serde_json::Value>(&self.driver_data_json)
+                .map_or(true, |value| !value.is_object())
+            || !matches!(
+                self.notification_status.as_str(),
+                "none" | "pending" | "dispatched" | "delivered" | "failed"
+            )
         {
             return Err(PhoenixError::Invalid(
                 "MCP task payload exceeds its allowed size".into(),
@@ -113,6 +144,9 @@ impl McpTaskRow {
 pub trait McpTaskRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn McpTaskRepository>;
 
+    /// Internal worker inventory; callers must scope each returned owner before access.
+    async fn list_worker_owners(&self) -> Result<Vec<String>>;
+
     async fn insert(&self, task: &McpTaskRow) -> Result<()>;
     async fn get(&self, thread_id: &str, task_id: &str) -> Result<Option<McpTaskRow>>;
     async fn list(&self, thread_id: &str, limit: usize) -> Result<Vec<McpTaskRow>>;
@@ -126,6 +160,92 @@ pub trait McpTaskRepository: Send + Sync {
     ) -> Result<bool>;
     async fn request_cancel(&self, thread_id: &str, task_id: &str) -> Result<bool>;
     async fn list_pollable(&self, limit: usize) -> Result<Vec<McpTaskRow>>;
+
+    /// Lease terminal task notifications for Agent-run delivery or run observation.
+    async fn claim_notification_work(
+        &self,
+        now: &str,
+        lease_owner: &str,
+        lease_expires_at: &str,
+        limit: usize,
+    ) -> Result<Vec<McpTaskRow>> {
+        let _ = (now, lease_owner, lease_expires_at, limit);
+        Err(PhoenixError::Unavailable("MCP notification delivery requires the SurrealDB repository".into()))
+    }
+
+    async fn mark_notification_dispatched(
+        &self,
+        task_id: &str,
+        lease_owner: &str,
+        run_id: &str,
+        next_notification_at: &str,
+        dispatched_at: &str,
+    ) -> Result<bool> {
+        let _ = (task_id, lease_owner, run_id, next_notification_at, dispatched_at);
+        Err(PhoenixError::Unavailable("MCP notification delivery requires the SurrealDB repository".into()))
+    }
+
+    async fn finish_notification_run(
+        &self,
+        task_id: &str,
+        lease_owner: &str,
+        delivered: bool,
+        next_notification_at: Option<&str>,
+        error: Option<&str>,
+        observed_at: &str,
+    ) -> Result<bool> {
+        let _ = (task_id, lease_owner, delivered, next_notification_at, error, observed_at);
+        Err(PhoenixError::Unavailable("MCP notification delivery requires the SurrealDB repository".into()))
+    }
+
+    /// Release the observation lease while preserving the dispatched run identity.
+    async fn defer_notification_run(
+        &self,
+        task_id: &str,
+        lease_owner: &str,
+        next_notification_at: &str,
+        observed_at: &str,
+    ) -> Result<bool> {
+        let _ = (task_id, lease_owner, next_notification_at, observed_at);
+        Err(PhoenixError::Unavailable("MCP notification delivery requires the SurrealDB repository".into()))
+    }
+
+    async fn release_notification_claim(
+        &self,
+        task_id: &str,
+        lease_owner: &str,
+        next_notification_at: &str,
+        error: Option<&str>,
+        count_failure: bool,
+    ) -> Result<bool> {
+        let _ = (task_id, lease_owner, next_notification_at, error, count_failure);
+        Err(PhoenixError::Unavailable("MCP notification delivery requires the SurrealDB repository".into()))
+    }
+
+    /// Defer an Agent-run admission refusal without consuming a delivery attempt.
+    async fn defer_notification_capacity(
+        &self,
+        task_id: &str,
+        lease_owner: &str,
+        next_notification_at: &str,
+        error: &str,
+        deferred_at: &str,
+    ) -> Result<bool> {
+        let _ = (task_id, lease_owner, next_notification_at, error, deferred_at);
+        Err(PhoenixError::Unavailable("MCP notification delivery requires the SurrealDB repository".into()))
+    }
+
+    async fn dead_letter_notification(
+        &self,
+        task_id: &str,
+        lease_owner: &str,
+        error: &str,
+        count_failure: bool,
+        dead_lettered_at: &str,
+    ) -> Result<bool> {
+        let _ = (task_id, lease_owner, error, count_failure, dead_lettered_at);
+        Err(PhoenixError::Unavailable("MCP notification delivery requires the SurrealDB repository".into()))
+    }
 
     /// Atomically claim due task rows for one poller. The lease owner fences updates.
     async fn claim_due_tasks(
@@ -197,6 +317,10 @@ pub trait McpTaskRepository: Send + Sync {
 impl McpTaskRepository for crate::Store {
     fn scoped_to(&self, _owner_id: &str) -> Arc<dyn McpTaskRepository> {
         Arc::new(self.clone())
+    }
+
+    async fn list_worker_owners(&self) -> Result<Vec<String>> {
+        Err(Self::unsupported())
     }
 
     async fn insert(&self, _task: &McpTaskRow) -> Result<()> {

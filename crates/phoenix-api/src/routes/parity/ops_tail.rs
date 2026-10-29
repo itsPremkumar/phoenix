@@ -34,9 +34,6 @@ use crate::AppState;
 const HEARTBEAT: &str = "supervision_heartbeat";
 const ADOPTION: &str = "supervision_adoption";
 const RECOVERY: &str = "supervision_recovery";
-const COMPOSITION: &str = "capability_composition";
-const ROUTING: &str = "capability_routing";
-const TEAM: &str = "capability_team";
 const DELIBERATION: &str = "deliberation";
 const PREDICTION: &str = "rsi_prediction";
 const EXECUTIVE: &str = "enterprise_executive";
@@ -50,9 +47,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/supervision/observation", get(observation))
         .route("/api/supervision/adopt", post(adopt))
         .route("/api/supervision/recover", post(recover))
-        .route("/api/capability-mesh/compose", post(compose))
-        .route("/api/capability-mesh/route", post(route_task))
-        .route("/api/capability-mesh/team", post(form_team))
+
         .route("/api/deliberation/run", post(run_deliberation))
         .route("/api/deliberation/evaluate", post(evaluate_deliberation))
         .route("/api/rsi/predictive/status", get(predictive_status))
@@ -169,187 +164,9 @@ async fn recover(State(state): State<AppState>, principal: Principal, Json(body)
     }
 }
 
-async fn compose(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
-    let capabilities: Vec<String> = body
-        .get("capabilities")
-        .and_then(Value::as_array)
-        .map(|rows| rows.iter().filter_map(|row| row.as_str().map(str::to_owned)).collect())
-        .unwrap_or_default();
-    if capabilities.is_empty() {
-        return bad("`capabilities` must list at least one capability");
-    }
-    let profiles = match ledger.list("capability_profile", None, 200).await {
-        Ok(profiles) => profiles,
-        Err(error) => return map_error(error),
-    };
-    let mut chosen = Vec::new();
-    for capability in &capabilities {
-        let best = profiles
-            .iter()
-            .filter(|profile| {
-                profile
-                    .body
-                    .get("strengths")
-                    .and_then(Value::as_array)
-                    .map(|strengths| strengths.iter().any(|s| s.as_str() == Some(capability.as_str())))
-                    .unwrap_or(false)
-            })
-            .max_by_key(|profile| {
-                profile.body.get("priority").and_then(Value::as_u64).unwrap_or(0)
-            });
-        match best {
-            Some(profile) => chosen.push(json!({"capability": capability, "profile": profile.record_id})),
-            None => chosen.push(json!({"capability": capability, "profile": Value::Null})),
-        }
-    }
-    let missing: Vec<&String> = capabilities
-        .iter()
-        .filter(|capability| {
-            !chosen.iter().any(|entry| {
-                entry.get("capability").and_then(Value::as_str) == Some(capability.as_str())
-                    && !entry.get("profile").map(Value::is_null).unwrap_or(true)
-            })
-        })
-        .collect();
-    let id = new_id("compose");
-    let record = json!({
-        "capabilities": capabilities,
-        "assignments": chosen,
-        "missing": missing,
-        "composed_at": crate::routes::iso_now(),
-    });
-    match ledger.put(COMPOSITION, &id, "composed", record, Some(0)).await {
-        Ok(record) => created(record_json(&record)),
-        Err(error) => map_error(error),
-    }
-}
 
-fn overlap(profile: &Value, capabilities: &[String]) -> usize {
-    profile
-        .get("strengths")
-        .and_then(Value::as_array)
-        .map(|strengths| {
-            strengths
-                .iter()
-                .filter(|strength| {
-                    strength
-                        .as_str()
-                        .map(|value| capabilities.iter().any(|capability| capability == value))
-                        .unwrap_or(false)
-                })
-                .count()
-        })
-        .unwrap_or(0)
-}
 
-async fn route_task(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
-    let task = match required_str(&body, "task") {
-        Ok(task) => task,
-        Err(response) => return response,
-    };
-    let capabilities: Vec<String> = body
-        .get("capabilities")
-        .and_then(Value::as_array)
-        .map(|rows| rows.iter().filter_map(|row| row.as_str().map(str::to_owned)).collect())
-        .unwrap_or_default();
-    if capabilities.is_empty() {
-        return bad("`capabilities` must list at least one capability");
-    }
-    let profiles = match ledger.list("capability_profile", None, 200).await {
-        Ok(profiles) => profiles,
-        Err(error) => return map_error(error),
-    };
-    if profiles.is_empty() {
-        return conflict("no capability profiles are recorded, so nothing can be matched");
-    }
-    let mut ranked: Vec<(String, usize, u64)> = profiles
-        .iter()
-        .map(|profile| {
-            (
-                profile.record_id.clone(),
-                overlap(&profile.body, &capabilities),
-                profile.body.get("priority").and_then(Value::as_u64).unwrap_or(0),
-            )
-        })
-        .collect();
-    ranked.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.cmp(&a.2)));
-    let candidates: Vec<Value> = ranked
-        .iter()
-        .map(|(profile, matched, priority)| {
-            json!({"profile": profile, "matched": matched, "priority": priority})
-        })
-        .collect();
-    let chosen = ranked.first().filter(|(_, matched, _)| *matched > 0).map(|(profile, _, _)| profile.clone());
-    let id = new_id("route");
-    let record = json!({
-        "task": task,
-        "capabilities": capabilities,
-        "chosen": chosen,
-        "candidates": candidates,
-        "routed_at": crate::routes::iso_now(),
-    });
-    match ledger.put(ROUTING, &id, "routed", record, Some(0)).await {
-        Ok(record) => {
-            let _ = journal(&ledger, ROUTING, &id, "task_routed",
-                json!({"chosen": record.body["chosen"]})).await;
-            created(record_json(&record))
-        }
-        Err(error) => map_error(error),
-    }
-}
 
-async fn form_team(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
-        Ok(ledger) => ledger,
-        Err(response) => return response,
-    };
-    let task = match required_str(&body, "task") {
-        Ok(task) => task,
-        Err(response) => return response,
-    };
-    let size = body.get("size").and_then(Value::as_u64).unwrap_or(3).clamp(1, 8) as usize;
-    let capabilities: Vec<String> = body
-        .get("capabilities")
-        .and_then(Value::as_array)
-        .map(|rows| rows.iter().filter_map(|row| row.as_str().map(str::to_owned)).collect())
-        .unwrap_or_default();
-    let profiles = match ledger.list("capability_profile", None, 200).await {
-        Ok(profiles) => profiles,
-        Err(error) => return map_error(error),
-    };
-    if profiles.is_empty() {
-        return conflict("no capability profiles are recorded, so no team can be formed");
-    }
-    let mut ranked: Vec<(String, usize)> = profiles
-        .iter()
-        .map(|profile| (profile.record_id.clone(), overlap(&profile.body, &capabilities)))
-        .collect();
-    ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let members: Vec<Value> = ranked
-        .into_iter()
-        .take(size)
-        .map(|(profile, matched)| json!({"profile": profile, "matched": matched}))
-        .collect();
-    let id = new_id("team");
-    let record = json!({
-        "task": task,
-        "capabilities": capabilities,
-        "members": members,
-        "formed_at": crate::routes::iso_now(),
-    });
-    match ledger.put(TEAM, &id, "formed", record, Some(0)).await {
-        Ok(record) => created(record_json(&record)),
-        Err(error) => map_error(error),
-    }
-}
 
 async fn run_deliberation(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
     let ledger = match ledger_for(&state, &principal) {

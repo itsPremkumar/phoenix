@@ -1767,6 +1767,8 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE mcp_task TYPE string;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE mcp_task TYPE string;
     DEFINE FIELD IF NOT EXISTS thread_id ON TABLE mcp_task TYPE string;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE mcp_task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS tool_call_id ON TABLE mcp_task TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS server_id ON TABLE mcp_task TYPE string;
     DEFINE FIELD IF NOT EXISTS driver_name ON TABLE mcp_task TYPE string;
     DEFINE FIELD IF NOT EXISTS remote_task_id ON TABLE mcp_task TYPE string;
@@ -1793,6 +1795,14 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS notification_status ON TABLE mcp_task TYPE string DEFAULT 'none';
     DEFINE FIELD IF NOT EXISTS notification_error ON TABLE mcp_task TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS notification_attempt_count ON TABLE mcp_task TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS notification_run_id ON TABLE mcp_task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS notification_next_at ON TABLE mcp_task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS notification_lease_owner ON TABLE mcp_task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS notification_lease_expires_at ON TABLE mcp_task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS notification_dispatch_attempt ON TABLE mcp_task TYPE int DEFAULT 0;
+    UPDATE mcp_task SET notification_dispatch_attempt = 0 WHERE notification_dispatch_attempt = NONE;
+    DEFINE FIELD IF NOT EXISTS notification_capacity_wait_count ON TABLE mcp_task TYPE int DEFAULT 0;
+    UPDATE mcp_task SET notification_capacity_wait_count = 0 WHERE notification_capacity_wait_count = NONE;
     DEFINE FIELD IF NOT EXISTS lease_owner ON TABLE mcp_task TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS lease_expires_at ON TABLE mcp_task TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS completed_at ON TABLE mcp_task TYPE option<string>;
@@ -1801,7 +1811,34 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS mcp_task_owner_thread ON TABLE mcp_task FIELDS owner_id, thread_id, created_at;
     DEFINE INDEX IF NOT EXISTS mcp_task_owner_record ON TABLE mcp_task FIELDS owner_id, record_id UNIQUE;
     DEFINE INDEX IF NOT EXISTS mcp_task_poll_scan ON TABLE mcp_task FIELDS status, updated_at;
+    DEFINE INDEX IF NOT EXISTS mcp_task_poll_due ON TABLE mcp_task FIELDS status, next_poll_at;
     DEFINE INDEX IF NOT EXISTS mcp_task_cancel_scan ON TABLE mcp_task FIELDS cancel_requested, next_cancel_at;
+    DEFINE INDEX IF NOT EXISTS mcp_task_notification_due ON TABLE mcp_task FIELDS status, notification_status, notification_next_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS war_room SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE war_room TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE war_room TYPE string;
+    DEFINE FIELD IF NOT EXISTS question ON TABLE war_room TYPE string;
+    DEFINE FIELD IF NOT EXISTS policy ON TABLE war_room TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE war_room TYPE string;
+    DEFINE FIELD IF NOT EXISTS rounds ON TABLE war_room TYPE int;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE war_room TYPE string;
+    DEFINE FIELD IF NOT EXISTS closed_at ON TABLE war_room TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS war_room_owner_record ON TABLE war_room FIELDS owner_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS war_room_owner_state ON TABLE war_room FIELDS owner_id, state, created_at;
+
+    DEFINE TABLE IF NOT EXISTS war_room_contribution SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE war_room_contribution TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE war_room_contribution TYPE string;
+    DEFINE FIELD IF NOT EXISTS room_id ON TABLE war_room_contribution TYPE string;
+    DEFINE FIELD IF NOT EXISTS round ON TABLE war_room_contribution TYPE int;
+    DEFINE FIELD IF NOT EXISTS author ON TABLE war_room_contribution TYPE string;
+    DEFINE FIELD IF NOT EXISTS stance ON TABLE war_room_contribution TYPE string;
+    DEFINE FIELD IF NOT EXISTS body ON TABLE war_room_contribution TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE war_room_contribution TYPE string;
+    DEFINE INDEX IF NOT EXISTS war_room_contribution_owner_record ON TABLE war_room_contribution FIELDS owner_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS war_room_contribution_room_round ON TABLE war_room_contribution FIELDS owner_id, room_id, round, created_at;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS task_event SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
@@ -4036,27 +4073,30 @@ const ARTIFACT_SCHEMA: &[&str] = &[r#"
     // The durable home of every capability added for Alpha frontend parity.
     // `body_json` is deliberately opaque: the ledger guarantees durability,
     // ordering and owner isolation, while each capability owns its payload shape.
-    DEFINE TABLE IF NOT EXISTS capability_record SCHEMAFULL CHANGEFEED 30d;
-    DEFINE FIELD IF NOT EXISTS collection ON TABLE capability_record TYPE string;
-    DEFINE FIELD IF NOT EXISTS record_id ON TABLE capability_record TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE capability_record TYPE string;
-    DEFINE FIELD IF NOT EXISTS state ON TABLE capability_record TYPE string;
-    DEFINE FIELD IF NOT EXISTS version ON TABLE capability_record TYPE int;
-    DEFINE FIELD IF NOT EXISTS body_json ON TABLE capability_record TYPE string;
-    DEFINE FIELD IF NOT EXISTS created_at ON TABLE capability_record TYPE datetime;
-    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE capability_record TYPE datetime;
-    DEFINE INDEX IF NOT EXISTS capability_record_owner ON TABLE capability_record FIELDS owner_id, collection, record_id UNIQUE;
-    DEFINE INDEX IF NOT EXISTS capability_record_state ON TABLE capability_record FIELDS owner_id, collection, state;
+    DEFINE TABLE IF NOT EXISTS capability_doc SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS collection ON TABLE capability_doc TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE capability_doc TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE capability_doc TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE capability_doc TYPE string;
+    DEFINE FIELD IF NOT EXISTS version ON TABLE capability_doc TYPE int;
+    DEFINE FIELD IF NOT EXISTS body_json ON TABLE capability_doc TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE capability_doc TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE capability_doc TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE capability_doc TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS capability_doc_owner ON TABLE capability_doc FIELDS owner_id, collection, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS capability_doc_state ON TABLE capability_doc FIELDS owner_id, collection, state;
+    DEFINE INDEX IF NOT EXISTS capability_doc_thread ON TABLE capability_doc FIELDS owner_id, collection, thread_id, updated_at;
+    UPDATE capability_doc SET thread_id = encoding::json::decode(body_json).thread_id WHERE collection = 'thread_subagent_batch' AND thread_id = NONE;
 
-    DEFINE TABLE IF NOT EXISTS capability_event SCHEMAFULL CHANGEFEED 30d;
-    DEFINE FIELD IF NOT EXISTS event_id ON TABLE capability_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS collection ON TABLE capability_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS record_id ON TABLE capability_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE capability_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS seq ON TABLE capability_event TYPE int;
-    DEFINE FIELD IF NOT EXISTS kind ON TABLE capability_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS body_json ON TABLE capability_event TYPE string;
-    DEFINE FIELD IF NOT EXISTS at ON TABLE capability_event TYPE datetime;
-    DEFINE INDEX IF NOT EXISTS capability_event_event ON TABLE capability_event FIELDS event_id UNIQUE;
-    DEFINE INDEX IF NOT EXISTS capability_event_seq ON TABLE capability_event FIELDS owner_id, collection, record_id, seq UNIQUE;
+    DEFINE TABLE IF NOT EXISTS capability_doc_event SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS event_id ON TABLE capability_doc_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS collection ON TABLE capability_doc_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE capability_doc_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE capability_doc_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE capability_doc_event TYPE int;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE capability_doc_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS body_json ON TABLE capability_doc_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS at ON TABLE capability_doc_event TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS capability_doc_event_event ON TABLE capability_doc_event FIELDS event_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS capability_doc_event_seq ON TABLE capability_doc_event FIELDS owner_id, collection, record_id, seq UNIQUE;
 "#];

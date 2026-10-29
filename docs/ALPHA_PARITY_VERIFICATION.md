@@ -112,6 +112,60 @@ channel status type in `channel_connections`.
 | `collection_and_id_validation_rejects_unsafe_names` | unsafe collection/id rejected |
 | `reversible_migration_drops_and_restores_the_schema` | down removes data, up restores a usable unique-indexed schema |
 
+`crates/phoenix-api/tests/alpha_goal_contracts.rs` adds an API-level flow against the
+in-memory SurrealDB capability ledger: reject unknown request fields, create/list/detail a
+contract, version and approve plans, reject draft and repeated approvals, create an attempt,
+advance it through `running` and `succeeded`, and reject illegal transitions. This test is
+authored but has not been run.
+
+`crates/phoenix-api/src/routes/commands.rs` now includes unit cases for lifecycle
+command selection, negated verification requests, and phase-hint selection. They are
+authored but have not been run. Explicit slash input dispatches through the same command
+handler as `/api/commands/execute`; natural-language matches still report the missing
+intent-specific handler and execute no work. No runtime result is claimed here.
+
+`crates/phoenix-api/src/routes/subagent_batches.rs` now validates Alpha's 1–100 batch
+list and 1–500 item page limits instead of silently clamping them, and emits the
+batch-specific JSONL download filename while rejecting unsafe ID characters in the
+header. Manual retries now reset the per-attempt counter, matching Alpha, and retain
+the prior run/error as Phoenix audit history. Focused unit cases for these contracts
+were authored; they have not been run. The ledger provides transactional
+record-plus-event writes and version checks, but the documented native subagent
+runtime, automatic lease recovery, and supervised scheduler parity gaps remain.
+
+`crates/phoenix-api/src/routes/parity/office.rs` now routes configured TTS calls to
+`phoenix-tools::audio::synthesize`, returns binary WAV plus Alpha-compatible engine/tier
+headers, validates the request and voice ID, and reports TTS configuration in the frontend's
+capability matrix without probing provider reachability. Unconfigured providers return a
+structured 503, and provider failures include one redacted attempt record. Validation unit
+cases were authored but not run. No build or endpoint request was performed.
+
+The same routes now handle Alpha's multipart `audio` STT upload through the bounded shared
+audio client when `tools.stt` and a valid HTTP(S) `tools.stt_endpoint` are configured. It
+accepts Alpha's WAV/MP3/M4A/OGG/FLAC/OPUS/WEBM suffix set, bounds the request and file sizes,
+and returns `{ok,text,language,engine,tier,attempts,note}` for the frontend. Unconfigured or
+failed providers return a structured 503. Alpha's local Whisper fallback chain is still not
+ported. OCR now accepts Alpha's multipart `image` field with its supported image suffixes and
+calls the existing Phoenix vision client using `tools.vision=true` and `tools.vision_model`
+(or the configured default model); it
+returns the Alpha OCR result shape or a structured 503 without fabricating text. Phoenix's
+vision client imposes an 8 MiB image limit, lower than Alpha's 15 MiB endpoint limit. Endpoint,
+suffix, and media-type validation cases were authored but not run; no build or endpoint request
+was performed for these changes. Image generation now validates the Alpha JSON request, uses
+the configured Phoenix image-generation model, and returns Alpha's `b64` or `url` shape; it
+returns a structured 503 if generation is disabled, fails, or returns no usable image. Prompt
+size and dimensions are validated. Unit cases for dimension validation were authored but not run.
+Each multimodal provider call now creates an owner-scoped `running` capability-ledger record
+and journal event before making the outbound call, then records `succeeded` or `failed` with a
+second event. The new `GET /api/multimodal/requests`, `GET /api/multimodal/requests/{id}`,
+and `GET /api/multimodal/requests/{id}/events` routes read that history through the same
+SurrealDB ledger and enforce `runs:read`. They store
+media sizes, text/prompt lengths, and result metadata rather than media bytes, transcripts,
+image payloads, or raw provider errors. No schema migration is needed beyond the existing
+reversible capability-ledger migration. A storage integration case for lifecycle events and
+owner isolation was authored but not run. A process interruption after the `running` record
+can leave it in that state; automatic stale-execution recovery is not implemented.
+
 Command once verification is authorized:
 
 ```powershell
@@ -119,6 +173,34 @@ cargo test -p phoenix-storage-surrealdb --test capability_ledger
 ```
 
 No test result is claimed here.
+
+## Source-only work since the recorded checks
+
+Subsequent code-first edits add the durable MCP task lifecycle, SurrealDB task
+repository and migrations, owner-scoped API routes, worker startup wiring, atomic
+terminal inbox notices, and thread-bound Agent notification dispatch with observation,
+bounded retries, capacity deferral and dead-lettering. An observation deferral now keeps
+the run ID so the worker resumes observing the same Agent run. Source-level integration
+cases cover terminal transitions, cancellation, dispatch-state persistence, and already-
+terminal task inserts. The run-start path now has a configured process-wide admission
+limit (`server.max_in_flight_runs`), reports a distinct retryable capacity diagnostic, and
+lets MCP notification delivery persist capped exponential capacity waits without spending
+the notification failure budget. A pure backoff unit case and a SurrealDB capacity-wait
+integration case were added. The APEX dispatch recovery changes and additional route
+parity work are also newer than the checks above.
+
+Run admission was extended to direct `execute_turn` callers, closing the prior gap for
+channels, commands, recipes, and automations. The GitHub webhook now derives stable thread
+and run IDs from `X-GitHub-Delivery`, persists through the configured conversation/run
+lifecycle, and returns a retryable 429 before acknowledging when capacity is exhausted.
+Source coverage now includes duplicate-delivery behavior. These changes remain source-only
+and unverified; the status above must not be read as runtime confirmation.
+
+These edits have **not** been compiled or executed. The preceding check results do not
+cover them and must not be used as evidence that these additions build or work at runtime.
+The next verification pass must compile the touched workspace crates, apply the SurrealDB
+migrations against a disposable database, run the focused repository/API tests, then
+verify frontend calls against the live Phoenix server.
 
 ---
 
@@ -306,7 +388,7 @@ do; they are the remaining functional gap:
 
 | Surface | Behaviour |
 |---|---|
-| multimodal OCR/STT/TTS/image/voice | request persisted as `queued`, `executor: "unconfigured"` |
+| multimodal voice | request persisted as `queued`, `executor: "unconfigured"`; STT and TTS use configured OpenAI-compatible endpoints, OCR uses the configured Phoenix vision model, and image generation uses the configured Phoenix image model. Alpha's local engine fallback chains are not ported |
 | peer discovery, GitHub publish, remote pairing | request recorded, no network |
 | MCP cache reset | reports that no process-local cache exists |
 | channel connect/restart/removal | durable config with `applies_on_restart: true` |
@@ -328,3 +410,161 @@ do; they are the remaining functional gap:
 No `cargo build`, `cargo check`, `cargo test` or runtime probe has been run since the
 implementation-first instruction. Duplicate-route audit: **0** across 109 files / 813
 paths. Everything in this document is routing coverage; behaviour is unverified.
+---
+
+## 12. Build and runtime verification (executed)
+
+The instruction changed: the backend was compiled and run.
+
+### 12.1 Build
+
+```powershell
+cargo check -p phoenix-api                     # passed after the fixes below
+cargo build -p phoenix-cli --bin phoenix       # Finished dev profile in 8m 40s (cold)
+```
+
+`doctor` reports the engine as `surrealkv://phoenix.surrealdb`, namespace/database
+`phoenix/phoenix`, server `127.0.0.1:8181`, authentication disabled (local operator mode).
+
+### 12.2 Pre-existing compile failures that had to be repaired
+
+The tree did **not** compile at HEAD. Each of these blocked the build and was fixed
+minimally, without changing behaviour:
+
+| Site | Error | Repair |
+|---|---|---|
+| `phoenix-storage/src/mcp_task_repository.rs` | `impl Store` with no `Store` in scope (13 errors) | `impl crate::Store` |
+| `phoenix-mcp/src/tasks.rs` | `pub mod service;` with no file and no references | declaration commented out with a note |
+| `phoenix-storage-surrealdb/src/runtime.rs` | `SurrealRepositories` initializer missing `mcp_tasks` | field added to `scoped_to` |
+| `phoenix-tools/src/lib.rs` (3 sites) | `context` moved then reused | clone at the move sites |
+| `phoenix-api/src/routes/apex.rs` | `BTreeSet` not imported | import added |
+| `phoenix-api/src/routes/enterprise_pipeline.rs` (2) | borrow of `failed_body` held across a move | status read into an owned `String` first |
+| `phoenix-api/src/routes/parity/completion.rs` | `Option<&String>::as_deref()` yields `&String` | `status.map(String::as_str)` |
+| `phoenix-api/src/routes/subagent_batches.rs` (2) | `ThreadId::as_str` does not exist | `is_some_and(\|v\| v == thread_id.to_string())` |
+| `phoenix-api/src/routes/mcp_tasks.rs` | moved `row.error` out of a shared reference | `as_ref().map(...)` |
+
+### 12.3 Defects found only by running it
+
+1. **Duplicate routes (6).** axum panics at router build on an overlapping method route.
+   Four were mine (`GET /api/harness/runs`, `POST /api/workflows/{id}/plans`,
+   `POST/DELETE /api/workflows/triggers`, `POST /api/capability-mesh/{compose,route,team}`,
+   `POST /api/threads/{id}/runs/{id}/cancel`), two were pre-existing overlapping path
+   pairs that are legal because their methods are disjoint. My static checker missed the
+   aliased handlers (`post_route(...)`), so it now accepts method-name suffixes too.
+2. **Table collision.** `capability_record` already belonged to the capability mesh
+   (`bot_name`, `capability`, `status`, `score`, `samples`). Every ledger insert failed
+   with `Couldn't coerce value for field 'bot_name': Expected string but found NONE`.
+   The ledger tables are now `capability_doc` and `capability_doc_event` - schema,
+   adapter and migrations renamed; the mesh tables were not touched.
+3. **Silent journal failure.** `math::max(seq)` returns SurrealDB's `number` union, which
+   decodes to neither `i64` nor `f64` (`Expected int/float, got number`), and casting
+   `-Infinity` (the empty-set result of `GROUP ALL`) to `int` fails. Every journal write
+   was therefore dropped, and callers using `let _ = journal(...)` never noticed. The
+   query is now `SELECT VALUE seq ... ORDER BY seq DESC LIMIT 1`.
+4. **The ledger was never wired into the serve path.** Every capability route answered
+   `503` with `{"stable":false,...}` because `Extras::capability_ledger` was `None`.
+   `SurrealRepositories` now carries `capability_ledger`, and `serve.rs` passes it into
+   `Extras`.
+
+### 12.4 Runtime results (server on 127.0.0.1:8181)
+
+Verified end-to-end against the running binary, with real writes to SurrealDB:
+
+| Surface | Evidence |
+|---|---|
+| Probes | `GET /health` 200, `GET /health/ready` 200, `GET /api/health` 200 |
+| Ledger health | `GET /api/completion/health` → `{"backend":"surrealdb","durable":true}` |
+| Completion lifecycle | create 201 → contract 200 → **start 200** → task 201 → verify 200 → finalize 200 (`complete:true`), journal shows 3 events; a finalize before verification returns 200 with `blockers:[tasks_unverified]` |
+| Project autonomy | perpetual start/heartbeat/discover/consolidate/status/**stop** 200; `rsi/cycle` 200 → `rsi/status` 200 (`best_metric:0.42`); meta-compiler compile 200 → lineage 200 |
+| Harness | bundle create 201, status counts the bundle |
+| Arena | run create 201, pairings 200 (2 for 2 rounds), card 200, winner 200 (`"winner":"p1"`), estimate 200 |
+| Company | bootstrap 201 then 409 (idempotent), kanban card 201, status 200 with `by_column` |
+| Missions / peers / sentinel | mission 201 + list 200; conversation 201 + transcripts 200; sentinel run 201, analytics 200 |
+| Intelligence | state 200 (24 collections), health 200, journal 200, difficulty 200 (`hard`, ratio 0.375) |
+| Guards | `POST /api/commands/phase-transition` 201 for a legal transition, **409** for an illegal one; contract without `goal_id` 400; contract for a nonexistent goal **404** `goal ... not found` (referential integrity) |
+| Aliases | `GET /api/gateway/api/commands` 200 (real handlers); `GET /api/gateway/enterprise/hierarchy` **307** to `/api/enterprise/hierarchy` |
+| Fail-closed | `GET /api/models/free/catalog` 503, `POST /api/compat/openai/chat/completions` 503 (by design) |
+
+### 12.5 Still unverified
+
+* The happy path of a goal contract could not be exercised: the contract repository
+  requires an existing goal, and no goal-creation path was driven in this run. Creation
+  against a missing goal is verified (404).
+* Streaming surfaces (`/api/threads/{id}/runs/stream`, SSE) were not exercised.
+* The frontend was not run against this server; payload shapes are verified by hand only
+  for the endpoints in the table above.
+* At the time of the recorded runtime pass, multimodal operations only queued intent. The
+  current source now executes configured TTS/STT/OCR/image-generation providers and journals
+  their lifecycle in SurrealDB, but those changes have not been compiled or runtime-verified.
+  Channel connect, OAuth, update lifecycle, browser navigate, and skills distill still record
+  intent without performing their external operation.
+### 12.6 Ledger contract tests (executed)
+
+```powershell
+cargo test -p phoenix-storage-surrealdb --test capability_ledger
+```
+
+```
+running 6 tests
+test put_get_and_list_round_trip ... ok
+test reversible_migration_drops_and_restores_the_schema ... ok
+test stale_version_is_rejected ... ok
+test collection_and_id_validation_rejects_unsafe_names ... ok
+test journal_sequence_is_monotonic_per_record ... ok
+test owners_cannot_see_each_others_records ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored
+```
+
+One test needed correction, and it is worth recording why: it asserted that a read
+after the down migration returns `None`. After `REMOVE TABLE` SurrealDB *errors* on a
+read of the missing table, so the assertion was wrong, not the code. It now asserts the
+stronger property - the record is never returned - which holds for both outcomes.
+
+## 13. Supervision source pass (not yet verified)
+
+`crates/phoenix-api/src/routes/supervision.rs` now accepts authenticated worker heartbeats,
+persists owner-scoped worker snapshots through the SurrealDB capability ledger, detects frozen
+progress across three consecutive beats, and evaluates
+leases in fleet/anomaly reads. The frontend's flat fleet map and reserved observation keys
+are retained. `/observation`, `/anomalies`, `/recover`, and `/adopt` are also mounted; recovery
+requests are durable but explicitly report that no process restart, hot replacement, task
+handoff, or parent-child orphan adoption occurred. Worker identity keys are SHA-256-derived;
+only a bounded heartbeat window and bounded anomaly/recovery history are retained per worker.
+Routine beats update the worker snapshot without an append-only journal event; registration,
+new anomaly detection and recovery transitions emit events.
+Pure validation, freeze-detection, and lease-status test cases were authored but not run.
+No new schema migration was needed because these records use the existing reversible,
+owner-scoped capability-ledger tables. This source has not been compiled or runtime-tested.
+
+## 14. Post-check source changes (not yet verified)
+
+The supervision source was tightened so frozen-progress detection does not span task
+changes, a returning heartbeat resolves stale lease incidents, and a recovery request alone
+does not resolve an anomaly.
+
+`crates/phoenix-api/src/routes/apex.rs` now fences a `starting` dispatch that has no
+durable run after 60 seconds. Its dispatch is marked failed with `run_status: unknown`,
+`recovery_required: true`, and `automatic_retry: false`, atomically with its audit event
+in the SurrealDB ledger. The session remains active with a failed dispatch projection so
+the existing administrator replan route can be used; that route now accepts this case only
+after the administrator acknowledges possible external side effects, records the unknown
+outcome in dispatch history, and clears the recovery-required flag. This prevents automatic
+duplicate dispatch but cannot establish whether an external effect occurred. A deterministic
+stale-claim boundary unit test was added but not run. These changes have not been compiled,
+tested, or runtime-probed.
+
+The shared Bot Ops handoff request was compared with Alpha's `TaskHandoffRequest` and
+`execute_handoff` implementation. Phoenix now accepts the frontend fields (`task_id`,
+`from_bot`, `to_bot`, `objective`, optional context/artifact/criteria/notes), validates
+sender and recipient profiles and the recipient's dispatchable state, and persists the
+Alpha-shaped accepted package plus its journal event through the owner-scoped capability
+ledger. Administrator authorization is enforced when authentication is configured. This
+is source-only; neither the API test path nor SurrealDB transaction behavior has been run.
+
+The shared work-discovery matcher was also compared with Alpha's scoring function. Phoenix
+now validates the Alpha task/skill/department/limit inputs, ranks active and sleeping bots
+with the same bounded department/keyword/skill/reputation weights, reports stable reason
+strings, and returns `matches` plus the prior Phoenix `data` alias. The lookup now uses the
+configured bot repository and propagates storage failures instead of treating them as an
+empty roster. A SurrealDB-backed endpoint test source covers ranking, archived-profile
+exclusion, response compatibility, and invalid limits; it has not been executed.

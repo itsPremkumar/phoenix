@@ -4,5 +4,5 @@
 --
 -- Restore by re-writing records through the adapter (CapabilityLedger::put), never by
 -- a raw INSERT: a raw insert would bypass the version counter and the journal.
-SELECT * FROM capability_record;
-SELECT * FROM capability_event ORDER BY at ASC;
+SELECT * FROM capability_doc;
+SELECT * FROM capability_doc_event ORDER BY at ASC;

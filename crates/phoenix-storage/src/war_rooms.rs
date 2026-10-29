@@ -14,7 +14,18 @@
 //! is measured from what was recorded, not from a model's opinion.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{params, Row};
+use rusqlite::{Row, params};
+
+#[async_trait::async_trait]
+pub trait WarRoomRepository: Send + Sync {
+    async fn create_war_room(&self, question: &str, policy: &str) -> Result<WarRoom>;
+    async fn get_war_room(&self, id: &str) -> Result<Option<WarRoom>>;
+    async fn list_war_rooms(&self, state_filter: Option<&str>, limit: usize) -> Result<Vec<WarRoom>>;
+    async fn list_war_contributions(&self, room_id: &str, limit: usize) -> Result<Vec<WarContribution>>;
+    async fn add_war_contribution(&self, room_id: &str, author: &str, stance: &str, body: &str) -> Result<(WarContribution, Option<WarRoom>, bool)>;
+    async fn close_war_room(&self, id: &str) -> Result<WarRoom>;
+    async fn import_legacy(&self, rooms: &[WarRoom], contributions: &[WarContribution]) -> Result<usize>;
+}
 
 /// A war room.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +93,34 @@ fn contribution_row(row: &Row<'_>) -> rusqlite::Result<WarContribution> {
 }
 
 impl crate::Store {
+    /// Export legacy war-room rows for a non-destructive copy into the primary database.
+    pub async fn export_legacy_war_rooms(&self) -> Result<(Vec<WarRoom>, Vec<WarContribution>)> {
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut room_statement = connection
+                    .prepare(&format!("SELECT {ROOM_COLUMNS} FROM war_rooms ORDER BY created_at, id"))
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rooms = room_statement
+                    .query_map([], room_row)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?
+                    .collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let mut contribution_statement = connection
+                    .prepare(&format!("SELECT {CONTRIBUTION_COLUMNS} FROM war_room_contributions ORDER BY room_id, round, created_at, id"))
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let contributions = contribution_statement
+                    .query_map([], contribution_row)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?
+                    .collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok((rooms, contributions))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
     /// Open a war room.
     pub async fn create_war_room(&self, question: &str, policy: &str) -> Result<WarRoom> {
         let question = question.trim();
@@ -303,7 +342,11 @@ impl crate::Store {
             body: body.to_string(),
             created_at,
         };
-        let agreed = quorum_met(&room.policy, &stance);
+        let current_round: Vec<&WarContribution> = contributions
+            .iter()
+            .filter(|contribution| contribution.round == round)
+            .collect();
+        let agreed = quorum_met(&room.policy, &current_round, stance);
         let room = if agreed {
             self.close_war_room(room_id).await?
         } else {
@@ -339,17 +382,48 @@ impl crate::Store {
     }
 }
 
+#[async_trait::async_trait]
+impl WarRoomRepository for crate::Store {
+    async fn create_war_room(&self, question: &str, policy: &str) -> Result<WarRoom> {
+        crate::Store::create_war_room(self, question, policy).await
+    }
+    async fn get_war_room(&self, id: &str) -> Result<Option<WarRoom>> {
+        crate::Store::get_war_room(self, id).await
+    }
+    async fn list_war_rooms(&self, state_filter: Option<&str>, limit: usize) -> Result<Vec<WarRoom>> {
+        crate::Store::list_war_rooms(self, state_filter, limit).await
+    }
+    async fn list_war_contributions(&self, room_id: &str, limit: usize) -> Result<Vec<WarContribution>> {
+        crate::Store::list_war_contributions(self, room_id, limit).await
+    }
+    async fn add_war_contribution(&self, room_id: &str, author: &str, stance: &str, body: &str) -> Result<(WarContribution, Option<WarRoom>, bool)> {
+        crate::Store::add_war_contribution(self, room_id, author, stance, body).await
+    }
+    async fn close_war_room(&self, id: &str) -> Result<WarRoom> {
+        crate::Store::close_war_room(self, id).await
+    }
+    async fn import_legacy(&self, _rooms: &[WarRoom], _contributions: &[WarContribution]) -> Result<usize> {
+        Err(PhoenixError::Unavailable("legacy war-room import is available only through SurrealDB".into()))
+    }
+}
+
 /// Whether a stance meets a quorum policy.
 ///
 /// The quorum is measured against the stance that just landed. `any` and `all` are
 /// absolute; `majority` and `supermajority` are checked against the contributions of the
 /// current round.
-fn quorum_met(policy: &str, stance: &str) -> bool {
+pub fn quorum_met(policy: &str, current_round: &[&WarContribution], new_stance: &str) -> bool {
+    let supporting = current_round
+        .iter()
+        .filter(|contribution| contribution.stance == "supports")
+        .count()
+        + usize::from(new_stance == "supports");
+    let total = current_round.len() + 1;
     match policy {
-        "all" => stance == "supports",
-        "any" => stance == "supports",
-        "majority" => stance == "supports",
-        "supermajority" => stance == "supports",
+        "any" => supporting > 0,
+        "majority" => supporting * 2 > total,
+        "supermajority" => supporting * 3 >= total * 2,
+        "all" => supporting == total,
         _ => false,
     }
 }
@@ -397,10 +471,12 @@ mod tests {
     async fn an_unknown_policy_is_refused() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("war.db")).unwrap();
-        assert!(store
-            .create_war_room("question", "unanimous")
-            .await
-            .is_err());
+        assert!(
+            store
+                .create_war_room("question", "unanimous")
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -408,9 +484,11 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("war.db")).unwrap();
         let room = store.create_war_room("question", "any").await.unwrap();
-        assert!(store
-            .add_war_contribution(&room.id, "a", "abstain", "body")
-            .await
-            .is_err());
+        assert!(
+            store
+                .add_war_contribution(&room.id, "a", "abstain", "body")
+                .await
+                .is_err()
+        );
     }
 }
