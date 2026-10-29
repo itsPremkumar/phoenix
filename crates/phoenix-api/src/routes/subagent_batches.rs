@@ -10,16 +10,19 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use phoenix_core::{RunId, ThreadId};
+use phoenix_core::{PhoenixError, RiskLevel, RunId, ThreadId, ToolOutput, ToolSpec};
 use phoenix_identity::{Action, Principal, Resource};
 use phoenix_storage::capability_ledger::{CapabilityLedger, LedgerRecord};
-use phoenix_storage::{ConversationRepository, RunRepository};
+use phoenix_storage::{BotRepository, ConversationRepository, RunRepository};
+use phoenix_plugins::{PhoenixTool, PhoenixToolContext};
+use phoenix_config::Config;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::str::FromStr;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
+use tokio::sync::Notify;
 
 use crate::AppState;
 
@@ -122,6 +125,46 @@ fn batch_submission_digest(
     Ok(hex::encode(sha2::Sha256::digest(payload)))
 }
 
+/// Version the specialist identity into new idempotency fingerprints. Keep the
+/// legacy digest available so retries of batches created before this field was
+/// fingerprinted remain idempotent when their stored profile matches.
+fn batch_submission_digest_with_profile(
+    thread_id: &str,
+    title: &str,
+    requested_max_concurrent: Option<usize>,
+    requested_max_live_items: Option<usize>,
+    subagent_type: Option<&str>,
+    items: &[CreateBatchItem],
+) -> Result<(String, String), serde_json::Error> {
+    use sha2::Digest;
+
+    let legacy = batch_submission_digest(
+        thread_id,
+        title,
+        requested_max_concurrent,
+        requested_max_live_items,
+        items,
+    )?;
+    let Some(profile) = subagent_type else {
+        return Ok((legacy.clone(), legacy));
+    };
+    let payload = serde_json::to_vec(&("profile-v1", &legacy, profile))?;
+    let current = hex::encode(sha2::Sha256::digest(payload));
+    Ok((current, legacy))
+}
+
+fn batch_submission_matches(
+    record: &LedgerRecord,
+    current_digest: &str,
+    legacy_digest: &str,
+    subagent_type: Option<&str>,
+) -> bool {
+    let stored_digest = record.body.get("submission_digest").and_then(Value::as_str);
+    stored_digest == Some(current_digest)
+        || (stored_digest == Some(legacy_digest)
+            && record.body.get("subagent_type").and_then(Value::as_str) == subagent_type)
+}
+
 /// Keep user-controlled path segments out of response headers. Phoenix-generated
 /// batch ids use only this alphabet; malformed legacy ids receive a fixed name.
 fn export_filename(id: &str) -> String {
@@ -190,6 +233,240 @@ struct CreateBatchItem {
     /// Phoenix reports these as unverified until an evidence evaluator is wired.
     #[serde(default)]
     acceptance_criteria: Vec<String>,
+}
+
+#[derive(Debug)]
+enum BatchSubmissionError {
+    Invalid(String),
+    Conflict(String),
+    Storage(PhoenixError),
+}
+
+async fn persist_batch_submission(
+    config: &Config,
+    ledger: &std::sync::Arc<dyn CapabilityLedger>,
+    owner_id: &str,
+    thread_id: &ThreadId,
+    input: CreateBatchRequest,
+) -> Result<LedgerRecord, BatchSubmissionError> {
+    let subagent_type = input.subagent_type.as_deref().map(str::trim).map(str::to_owned);
+    if subagent_type.as_deref().is_some_and(|name| name.is_empty() || name.len() > 128) {
+        return Err(BatchSubmissionError::Invalid("subagent_type must be a configured Phoenix bot name of at most 128 bytes".into()));
+    }
+    let title = input.title.trim();
+    let item_count = input.items.len();
+    if title.is_empty() || title.len() > 300 || item_count == 0 || item_count > MAX_BATCH_ITEMS {
+        return Err(BatchSubmissionError::Invalid("title must be non-empty (max 300 bytes) and batches may contain 1 to 100 items".into()));
+    }
+    if input.items.iter().any(|item| {
+        item.label.as_deref().is_some_and(|label| label.trim().is_empty() || label.len() > 300)
+            || item.prompt.trim().is_empty() || item.prompt.len() > 32 * 1024
+    }) || total_acceptance_bytes(&input.items) > MAX_BATCH_ACCEPTANCE_BYTES {
+        return Err(BatchSubmissionError::Invalid("each item needs a non-empty prompt (max 32 KiB); labels must be non-empty and at most 300 bytes; acceptance criteria are limited to 256 KiB per batch".into()));
+    }
+    let mut keys = HashSet::new();
+    if input.items.iter().any(|item| {
+        item.key.as_deref().is_some_and(|key| key.trim().is_empty() || key.len() > 128
+            || key.trim() != key || key.chars().any(char::is_control) || !keys.insert(key))
+            || !valid_acceptance_criteria(&item.acceptance_criteria)
+    }) {
+        return Err(BatchSubmissionError::Invalid("item keys must be unique and at most 128 bytes; acceptance criteria must be unique, non-empty values of at most 4,000 bytes (maximum 100)".into()));
+    }
+    let requested_concurrency = effective_requested_concurrency(input.max_concurrent, input.max_running_items)
+        .map_err(|()| BatchSubmissionError::Invalid("max_concurrent and max_running_items must agree when both are supplied".into()))?;
+    let max_concurrent = configured_batch_concurrency(config.delegation.max_concurrent_children, requested_concurrency)
+        .map_err(|maximum| BatchSubmissionError::Invalid(format!("max_concurrent must be between 1 and {maximum}")))?;
+    let max_live_items = effective_live_window(input.max_live_items, item_count)
+        .map_err(|maximum| BatchSubmissionError::Invalid(format!("max_live_items must be between 1 and {maximum}")))?;
+    let idempotency_key = input.idempotency_key.as_deref();
+    if idempotency_key.is_some_and(|key| key.is_empty() || key.len() > 512 || key.trim() != key || key.chars().any(char::is_control)) {
+        return Err(BatchSubmissionError::Invalid("idempotency_key must be 1 to 512 bytes with no surrounding whitespace or control characters".into()));
+    }
+    let thread_text = thread_id.to_string();
+    let digests = idempotency_key.map(|_| batch_submission_digest_with_profile(
+        &thread_text,
+        title,
+        requested_concurrency,
+        input.max_live_items,
+        subagent_type.as_deref(),
+        &input.items,
+    )).transpose().map_err(|error| {
+        BatchSubmissionError::Storage(PhoenixError::Internal(error.to_string()))
+    })?;
+    let digest = digests.as_ref().map(|(current, _)| current.as_str());
+    let id = idempotency_key.map(|key| keyed_batch_id(owner_id, &thread_text, key)).unwrap_or_else(batch_id);
+    if let Some((expected, legacy)) = digests.as_ref() {
+        match ledger.get(BATCHES, &id).await.map_err(BatchSubmissionError::Storage)? {
+            Some(existing) if batch_submission_matches(&existing, expected, legacy, subagent_type.as_deref()) => return Ok(existing),
+            Some(_) => return Err(BatchSubmissionError::Conflict("idempotency_key was already used for a different batch payload".into())),
+            None => {}
+        }
+    }
+    let now = now_seconds();
+    let items: Vec<Value> = input.items.into_iter().map(|item| {
+        let item_id = item_id();
+        let label = item.label.as_deref().map(str::trim).filter(|label| !label.is_empty())
+            .map(str::to_owned).or_else(|| item.key.clone()).unwrap_or_else(|| "Subagent task".into());
+        let acceptance = if item.acceptance_criteria.is_empty() { Value::Null } else {
+            json!({"status":"pending","evaluator":Value::Null,"reason":"No Phoenix batch acceptance evidence evaluator is configured.","evaluated_at":Value::Null})
+        };
+        json!({
+            "id": item_id.clone(), "key": item.key.unwrap_or_else(|| item_id.clone()),
+            "label": label, "prompt": item.prompt, "acceptance_criteria": item.acceptance_criteria,
+            "acceptance": acceptance, "status": "pending", "attempt_count": 0, "attempts": [],
+            "result": Value::Null, "result_preview": Value::Null, "result_truncated": false,
+            "error": Value::Null, "created_at": now, "started_at": Value::Null, "ended_at": Value::Null,
+            "run_id": Value::Null, "child_thread_id": Value::Null,
+        })
+    }).collect();
+    let mut body = json!({
+        "id": id, "thread_id": thread_text, "title": title, "subagent_type": subagent_type,
+        "max_concurrent": max_concurrent, "max_live_items": max_live_items,
+        "max_attempts": config.delegation.batch_max_attempts,
+        "status": "queued", "paused": false, "cancel_requested": false,
+        "items": items, "created_at": now, "updated_at": now,
+    });
+    if let Some(digest) = digest.as_deref() { body["submission_digest"] = json!(digest); }
+    match ledger.put_and_append_event(
+        BATCHES, &id, "queued", body, Some(0), "batch_created",
+        json!({"thread_id": thread_id, "item_count": item_count}),
+    ).await {
+        Ok((record, _)) => Ok(record),
+        Err(error) => {
+            if let Some((expected, legacy)) = digests.as_ref() {
+                if let Some(existing) = ledger.get(BATCHES, &id).await.map_err(BatchSubmissionError::Storage)? {
+                    if batch_submission_matches(&existing, expected, legacy, subagent_type.as_deref()) { return Ok(existing); }
+                    return Err(BatchSubmissionError::Conflict("idempotency_key was already used for a different batch payload".into()));
+                }
+            }
+            Err(BatchSubmissionError::Storage(error))
+        }
+    }
+}
+
+pub(crate) struct BatchTaskTool {
+    config: Config,
+    ledger: Option<std::sync::Arc<dyn CapabilityLedger>>,
+    conversations: Option<std::sync::Arc<dyn ConversationRepository>>,
+    bots: Option<std::sync::Arc<dyn BotRepository>>,
+    recovery_notify: std::sync::Arc<Notify>,
+}
+
+impl BatchTaskTool {
+    pub(crate) fn new(
+        config: Config,
+        ledger: Option<std::sync::Arc<dyn CapabilityLedger>>,
+        conversations: Option<std::sync::Arc<dyn ConversationRepository>>,
+        bots: Option<std::sync::Arc<dyn BotRepository>>,
+        recovery_notify: std::sync::Arc<Notify>,
+    ) -> Self {
+        Self { config, ledger, conversations, bots, recovery_notify }
+    }
+}
+
+#[async_trait::async_trait]
+impl PhoenixTool for BatchTaskTool {
+    fn plugin_id(&self) -> &str { "phoenix.agents.subagent_batches" }
+
+    fn spec(&self) -> ToolSpec {
+        ToolSpec::new(
+            "batch_task",
+            "Submit independent work items to Phoenix's durable SurrealDB subagent batch queue. Returns a batch id immediately; inspect progress through the thread batch API. Items should be independent and safe to retry.",
+            json!({
+                "type":"object","additionalProperties":false,
+                "properties":{
+                    "title":{"type":"string","minLength":1,"maxLength":300},
+                    "subagent_type":{"type":"string","minLength":1,"maxLength":128},
+                    "items":{"type":"array","minItems":1,"maxItems":100,"items":{
+                        "type":"object","additionalProperties":false,
+                        "properties":{
+                            "key":{"type":"string","minLength":1,"maxLength":128},
+                            "label":{"type":"string","minLength":1,"maxLength":300},
+                            "prompt":{"type":"string","minLength":1,"maxLength":32768},
+                            "acceptance_criteria":{"type":"array","maxItems":100,"items":{"type":"string","minLength":1,"maxLength":4000}}
+                        },"required":["key","prompt"]
+                    }},
+                    "max_live_items":{"type":"integer","minimum":1,"maximum":100},
+                    "max_running_items":{"type":"integer","minimum":1,"maximum":128}
+                },"required":["title","items","subagent_type"]
+            }),
+            RiskLevel::Mutating,
+        ).with_categories(&["agents","subagents","batching"]).with_idempotent(true)
+            .with_timeout_ms(30_000).with_max_output_bytes(16 * 1024)
+    }
+
+    async fn execute(&self, _arguments: &Value) -> ToolOutput {
+        ToolOutput::error("batch_task requires authenticated Phoenix invocation context")
+    }
+
+    async fn execute_with_context(&self, arguments: &Value, context: &PhoenixToolContext) -> ToolOutput {
+        let Some(owner_id) = context.owner_id.as_deref().filter(|value| !value.trim().is_empty()) else {
+            return ToolOutput::error("batch submission requires an authenticated owner");
+        };
+        let Some(thread_id) = context.thread_id.as_ref() else {
+            return ToolOutput::error("batch submission requires a parent thread");
+        };
+        let Some(call_id) = context.call_id.as_deref().filter(|value| !value.trim().is_empty()) else {
+            return ToolOutput::error("batch submission requires a provider call id for idempotency");
+        };
+        let Some(ledger) = self.ledger.as_ref() else {
+            return ToolOutput::error("durable subagent batches require SurrealDB capability storage");
+        };
+        let Some(conversations) = self.conversations.as_ref() else {
+            return ToolOutput::error("durable subagent batches require the conversation repository");
+        };
+        match conversations.scoped_to(owner_id).get_thread(thread_id.clone()).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return ToolOutput::error("the parent thread does not exist for this owner"),
+            Err(error) => return ToolOutput::error(format!("could not validate parent thread: {error}")),
+        }
+        let mut input: CreateBatchRequest = match serde_json::from_value(arguments.clone()) {
+            Ok(value) => value,
+            Err(error) => return ToolOutput::error(format!("batch arguments are invalid: {error}")),
+        };
+        let Some(name) = input.subagent_type.as_deref().map(str::trim).filter(|name| !name.is_empty()) else {
+            return ToolOutput::error("subagent_type must name an owner-scoped Phoenix bot profile");
+        };
+        let Some(bots) = self.bots.as_ref() else {
+            return ToolOutput::error("named subagent profiles are unavailable because bot storage is not configured");
+        };
+        match bots.scoped_to(owner_id).get_bot_by_name(name).await {
+            Ok(Some(bot)) if matches!(bot.state.as_str(), "active" | "sleeping") => {}
+            Ok(Some(_)) => return ToolOutput::error("the selected bot profile is unavailable"),
+            Ok(None) => return ToolOutput::error("the selected bot profile was not found for this owner"),
+            Err(error) => return ToolOutput::error(format!("could not validate bot profile: {error}")),
+        }
+        use sha2::Digest;
+        let idempotency_scope = context.run_id.as_ref().map(ToString::to_string)
+            .unwrap_or_else(|| thread_id.to_string());
+        let idempotency_payload = format!("{idempotency_scope}\0{call_id}");
+        input.idempotency_key = Some(format!(
+            "tool-{}",
+            hex::encode(sha2::Sha256::digest(idempotency_payload.as_bytes()))
+        ));
+        let scoped_ledger = ledger.scoped_to(owner_id);
+        match persist_batch_submission(
+            &self.config, &scoped_ledger, owner_id, thread_id, input,
+        ).await {
+            Ok(record) => {
+                self.recovery_notify.notify_one();
+                let summary = public_batch_summary(record.body);
+                let result = json!({
+                    "accepted":true,
+                    "batch_id":summary.get("id").cloned().unwrap_or(Value::Null),
+                    "status":summary.get("status").cloned().unwrap_or(Value::Null),
+                    "total_items":summary.get("total_items").cloned().unwrap_or(Value::Null),
+                    "counts":summary.get("counts").cloned().unwrap_or(Value::Null)
+                });
+                ToolOutput::ok(format!("Durable subagent batch {} accepted.", result["batch_id"]))
+                    .with_structured(result)
+            }
+            Err(BatchSubmissionError::Invalid(error) | BatchSubmissionError::Conflict(error)) =>
+                ToolOutput::error(error),
+            Err(BatchSubmissionError::Storage(error)) =>
+                ToolOutput::error(format!("batch submission could not be persisted: {error}")),
+        }
+    }
 }
 
 fn effective_live_window(requested: Option<usize>, item_count: usize) -> Result<usize, usize> {
@@ -1270,7 +1547,10 @@ pub(crate) fn start_recovery(state: AppState) {
                     offset = offset.saturating_add(page_len);
                 }
             }
-            tokio::time::sleep(Duration::from_secs(15)).await;
+            tokio::select! {
+                _ = state.subagent_batch_recovery_notify.notified() => {},
+                _ = tokio::time::sleep(Duration::from_secs(15)) => {},
+            }
         }
     });
 }
@@ -1341,12 +1621,13 @@ async fn create_batch(
         Ok(id) => id,
         Err(response) => return response,
     };
-    let subagent_type = input
-        .subagent_type
-        .as_deref()
-        .map(str::trim)
-        .map(str::to_owned);
-    if let Some(name) = subagent_type.as_deref() {
+    if state.run_repository.is_none() || state.conversation_repository.is_none() {
+        return crate::api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "run and conversation repositories are required to execute a subagent batch",
+        );
+    }
+    if let Some(name) = input.subagent_type.as_deref().map(str::trim) {
         if name.is_empty() || name.len() > 128 {
             return crate::api_error(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -1365,254 +1646,35 @@ async fn create_batch(
             return response;
         }
     }
-    let title = input.title.trim();
-    if title.is_empty()
-        || title.len() > 300
-        || input.items.is_empty()
-        || input.items.len() > MAX_BATCH_ITEMS
-    {
-        return crate::api_error(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "title must be non-empty (max 300 bytes) and batches may contain 1 to 100 items",
-        );
-    }
-    if input.items.iter().any(|item| {
-        item.label.as_deref().is_some_and(|label| {
-            label.trim().is_empty() || label.len() > 300
-        })
-            || item.prompt.trim().is_empty()
-            || item.prompt.len() > 32 * 1024
-    }) || total_acceptance_bytes(&input.items) > MAX_BATCH_ACCEPTANCE_BYTES
-    {
-        return crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, "each item needs a non-empty prompt (max 32 KiB); an optional label must be non-empty and at most 300 bytes; total acceptance criteria are limited to 256 KiB per batch");
-    }
-    if state.run_repository.is_none() || state.conversation_repository.is_none() {
-        return crate::api_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "run and conversation repositories are required to execute a subagent batch",
-        );
-    }
-    let item_count = input.items.len();
-    let mut stable_keys = HashSet::new();
-    if input.items.iter().any(|item| {
-        item.key.as_deref().is_some_and(|key| {
-            key.trim().is_empty()
-                || key.len() > 128
-                || key.trim() != key
-                || key.chars().any(char::is_control)
-                || !stable_keys.insert(key)
-        }) || !valid_acceptance_criteria(&item.acceptance_criteria)
-    }) {
-        return crate::api_error(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "item keys must be unique, non-empty values of at most 128 bytes; acceptance criteria must be unique, non-empty values of at most 4,000 bytes (maximum 100)",
-        );
-    }
-    let configured_concurrency = state.config.delegation.max_concurrent_children;
-    let requested_concurrency = match effective_requested_concurrency(
-        input.max_concurrent,
-        input.max_running_items,
-    ) {
-        Ok(value) => value,
-        Err(()) => {
-            return crate::api_error(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "max_concurrent and max_running_items must agree when both are supplied",
-            );
-        }
-    };
-    let max_concurrent =
-        match configured_batch_concurrency(configured_concurrency, requested_concurrency) {
-        Ok(value) => value,
-        Err(maximum) => {
-            return crate::api_error(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                format!("max_concurrent must be between 1 and {maximum}"),
-            );
-        }
-    };
-    let max_live_items = match effective_live_window(input.max_live_items, item_count) {
-        Ok(value) => value,
-        Err(maximum) => {
-            return crate::api_error(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                format!("max_live_items must be between 1 and {maximum}"),
-            );
-        }
-    };
-    let idempotency_key = input.idempotency_key.as_deref();
-    if idempotency_key.is_some_and(|key| {
-        key.is_empty()
-            || key.len() > 512
-            || key.trim() != key
-            || key.chars().any(char::is_control)
-    }) {
-        return crate::api_error(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "idempotency_key must be 1 to 512 bytes with no surrounding whitespace or control characters",
-        );
-    }
-    let thread_key = thread_id.to_string();
-    let owner_key = owner(&principal);
-    let submission_digest = if idempotency_key.is_some() {
-        match batch_submission_digest(
-            &thread_key,
-            title,
-            requested_concurrency,
-            input.max_live_items,
-            &input.items,
-        ) {
-            Ok(digest) => Some(digest),
-            Err(error) => {
-                return crate::api_error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("could not fingerprint batch submission: {error}"),
-                );
-            }
-        }
-    } else {
-        None
-    };
-    let id = idempotency_key
-        .map(|key| keyed_batch_id(&owner_key, &thread_key, key))
-        .unwrap_or_else(batch_id);
     let ledger = match ledger_for(&state, &principal) {
-        Ok(value) => value,
+        Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    if let Some(expected_digest) = submission_digest.as_deref() {
-        match ledger.get(BATCHES, &id).await {
-            Ok(Some(existing))
-                if existing.body.get("submission_digest").and_then(Value::as_str)
-                    == Some(expected_digest) =>
-            {
-                let status = existing
-                    .body
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                if !matches!(status, "completed" | "failed" | "cancelled" | "paused") {
-                    spawn_batch_worker(
-                        state,
-                        owner(&principal),
-                        thread_id,
-                        existing.record_id.clone(),
-                    );
-                }
-                return (StatusCode::CREATED, Json(public_batch_summary(existing.body))).into_response();
-            }
-            Ok(Some(_)) => {
-                return crate::api_error(
-                    StatusCode::CONFLICT,
-                    "idempotency_key was already used for a different batch payload",
-                );
-            }
-            Ok(None) => {}
-            Err(error) => return crate::routes::parity::map_error(error),
-        }
-    }
-    let now = now_seconds();
-    let items: Vec<Value> = input
-        .items
-        .into_iter()
-        .map(|item| {
-            let id = item_id();
-            let label = item
-                .label
-                .as_deref()
-                .map(str::trim)
-                .filter(|label| !label.is_empty())
-                .map(str::to_owned)
-                .or_else(|| item.key.clone())
-                .unwrap_or_else(|| "Subagent task".to_owned());
-            let acceptance = if item.acceptance_criteria.is_empty() {
-                Value::Null
-            } else {
-                json!({
-                    "status": "pending", "evaluator": Value::Null,
-                    "reason": "No Phoenix batch acceptance evidence evaluator is configured.",
-                    "evaluated_at": Value::Null
-                })
-            };
-            json!({
-                "id": id.clone(), "key": item.key.unwrap_or_else(|| id.clone()),
-                "label": label, "prompt": item.prompt,
-                "acceptance_criteria": item.acceptance_criteria,
-                "acceptance": acceptance,
-                "status": "pending", "attempt_count": 0, "result": Value::Null,
-                "result_preview": Value::Null, "result_truncated": false,
-                "error": Value::Null, "created_at": now, "started_at": Value::Null,
-                "ended_at": Value::Null, "run_id": Value::Null, "child_thread_id": Value::Null,
-            })
-        })
-        .collect();
-    let body = json!({
-        "id": id, "thread_id": thread_id.to_string(), "title": title,
-        "subagent_type": subagent_type,
-        "max_concurrent": max_concurrent,
-        "max_live_items": max_live_items,
-        "max_attempts": state.config.delegation.batch_max_attempts,
-        "status": "queued", "paused": false, "cancel_requested": false,
-        "items": items, "created_at": now, "updated_at": now,
-    });
-    let mut body = body;
-    if let Some(digest) = submission_digest.as_deref() {
-        body["submission_digest"] = json!(digest);
-    }
-    let (record, _) = match ledger
-        .put_and_append_event(
-            BATCHES,
-            &id,
-            "queued",
-            body,
-            Some(0),
-            "batch_created",
-            json!({"thread_id": thread_id, "item_count": item_count}),
-        )
-        .await
+    match persist_batch_submission(
+        &state.config,
+        &ledger,
+        &owner(&principal),
+        &thread_id,
+        input,
+    )
+    .await
     {
-        Ok(result) => result,
-        Err(error) => {
-            // A simultaneous replay can race the initial read and lose the
-            // expected-version-zero insert. Resolve that race by reading the
-            // owner-scoped record and checking its payload fingerprint.
-            if let Some(expected_digest) = submission_digest.as_deref() {
-                match ledger.get(BATCHES, &id).await {
-                    Ok(Some(existing))
-                        if existing.body.get("submission_digest").and_then(Value::as_str)
-                            == Some(expected_digest) =>
-                    {
-                        let status = existing
-                            .body
-                            .get("status")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        if !matches!(status, "completed" | "failed" | "cancelled" | "paused") {
-                            spawn_batch_worker(
-                                state,
-                                owner(&principal),
-                                thread_id,
-                                existing.record_id.clone(),
-                            );
-                        }
-                        return (StatusCode::CREATED, Json(public_batch_summary(existing.body))).into_response();
-                    }
-                    Ok(Some(_)) => {
-                        return crate::api_error(
-                            StatusCode::CONFLICT,
-                            "idempotency_key was already used for a different batch payload",
-                        );
-                    }
-                    Ok(None) | Err(_) => {}
-                }
+        Ok(record) => {
+            let batch_status = record.body.get("status").and_then(Value::as_str).unwrap_or_default();
+            if !matches!(batch_status, "completed" | "failed" | "cancelled" | "paused") {
+                spawn_batch_worker(state, owner(&principal), thread_id, record.record_id.clone());
             }
-            return crate::routes::parity::map_error(error);
+            (StatusCode::CREATED, Json(public_batch_summary(record.body))).into_response()
         }
-    };
-    spawn_batch_worker(state, owner(&principal), thread_id, id);
-    (StatusCode::CREATED, Json(public_batch_summary(record.body))).into_response()
+        Err(BatchSubmissionError::Invalid(error)) => {
+            crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, error)
+        }
+        Err(BatchSubmissionError::Conflict(error)) => {
+            crate::api_error(StatusCode::CONFLICT, error)
+        }
+        Err(BatchSubmissionError::Storage(error)) => crate::routes::parity::map_error(error),
+    }
 }
-
 async fn get_batch(
     State(state): State<AppState>,
     Path((raw_thread_id, id)): Path<(String, String)>,
@@ -1980,7 +2042,8 @@ async fn export_results(
 #[cfg(test)]
 mod tests {
     use super::{
-        batch_submission_digest, configured_batch_concurrency, effective_live_window,
+        batch_submission_digest, batch_submission_digest_with_profile,
+        batch_submission_matches, configured_batch_concurrency, effective_live_window,
         cancel_pending_item, effective_requested_concurrency, export_filename, keyed_batch_id,
         live_batch_item_ids, public_batch_item, public_batch_summary, reset_failed_item_for_retry,
         recover_expired_lease, retryable_worker_error, set_acceptance_outcome,
@@ -2164,6 +2227,59 @@ mod tests {
             original,
             batch_submission_digest("thread-a", "review", None, Some(1), &items).unwrap()
         );
+    }
+
+    #[test]
+    fn batch_submission_fingerprint_covers_named_profile_and_preserves_legacy_retries() {
+        let items = [CreateBatchItem {
+            key: Some("item-1".into()),
+            label: None,
+            prompt: "inspect the change".into(),
+            acceptance_criteria: vec![],
+        }];
+        let (review, legacy_review) = batch_submission_digest_with_profile(
+            "thread-a", "review", None, None, Some("reviewer"), &items,
+        ).unwrap();
+        let (research, _) = batch_submission_digest_with_profile(
+            "thread-a", "review", None, None, Some("researcher"), &items,
+        ).unwrap();
+        let (without_profile, legacy_without_profile) = batch_submission_digest_with_profile(
+            "thread-a", "review", None, None, None, &items,
+        ).unwrap();
+
+        assert_ne!(review, research);
+        assert_eq!(legacy_review, legacy_without_profile);
+        assert_eq!(without_profile, legacy_without_profile);
+    }
+
+    #[test]
+    fn batch_submission_replay_matches_legacy_fingerprint_only_for_same_profile() {
+        let items = [CreateBatchItem {
+            key: Some("item-1".into()),
+            label: None,
+            prompt: "inspect the change".into(),
+            acceptance_criteria: vec![],
+        }];
+        let (current, legacy) = batch_submission_digest_with_profile(
+            "thread-a", "review", None, None, Some("reviewer"), &items,
+        ).unwrap();
+        let existing = super::LedgerRecord {
+            collection: "thread_subagent_batch".into(),
+            record_id: "batch-a".into(),
+            owner_id: "owner-a".into(),
+            state: "queued".into(),
+            version: 1,
+            body: json!({"submission_digest":legacy,"subagent_type":"reviewer"}),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-01T00:00:00Z".into(),
+        };
+
+        assert!(batch_submission_matches(
+            &existing, &current, &legacy, Some("reviewer")
+        ));
+        assert!(!batch_submission_matches(
+            &existing, &current, &legacy, Some("researcher")
+        ));
     }
 
     #[test]

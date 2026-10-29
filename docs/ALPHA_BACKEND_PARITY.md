@@ -61,8 +61,8 @@ side effects, persistence, and response meaning are preserved.
 | Knowledge graph and retrieval | `phoenix-graphrag`, `phoenix-codegraph`, SurrealDB graph repositories | Existing capability; Alpha endpoint parity is partial |
 | Tools, sandbox, terminal and browser | `phoenix-tools`, `phoenix-sandbox`, `phoenix-environments`, `phoenix-unified-exec`, `phoenix-browser` | Existing capability; test each UI action and policy boundary |
 | MCP and extensions | `phoenix-mcp`, `phoenix-plugins`, `phoenix-extensions` | Core runtimes exist; Alpha configuration-management API parity is incomplete |
-| Subagents and swarms | `phoenix-subagents`, `phoenix-swarm`, `phoenix-orchestrator`; durable task/run repositories | Execution capabilities exist; Alpha batch/thread contract differs and current batch routes use the compatibility store |
-| Groups, teams, workforce and company operations | SurrealDB workforce/group repositories, `phoenix-swarm`, Phoenix groups/workforce/teams API | Partial; compare ownership, claim/reclaim, task transitions, and telemetry semantics before bridging |
+| Subagents and swarms | `phoenix-subagents`, `phoenix-swarm`, `phoenix-orchestrator`; durable task/run repositories and the SurrealDB capability ledger | Durable thread batch routes and the source-registered `batch_task` tool use the owner-scoped SurrealDB ledger; richer hierarchical execution, acceptance evidence evaluation, and full crash-window reconciliation remain partial |
+| Groups, teams, workforce and company operations | SurrealDB workforce/group repositories, `phoenix-swarm`, Phoenix groups/workforce/teams API | Partial; `phoenix-tools::bot_work_journal` now stores owner-scoped journal projections and immutable append events in the capability ledger, with secret/reasoning rejection and a paginated cross-journal blocker roll-up. Runtime verification and broader ownership, claim/reclaim, task transition, and telemetry parity remain open. |
 | Schedules and automations | `phoenix-scheduler`, `phoenix-cron`, `phoenix-automations` | Existing Phoenix automation routes are bridged for scheduled-task basics; blueprint operations need parity review |
 | Workflows | `phoenix-durable-*`, `phoenix-recipes`, Phoenix workflow API | Durable Phoenix workflow API exists; Alpha dynamic workflow and lifecycle contracts need comparison |
 | APEX/autonomy sessions | `phoenix-orchestrator`, `phoenix-proactive`, `phoenix-supervisor`, `phoenix-api::routes::apex`, shared SurrealDB capability ledger | Session, goal, approval, steering, acceptance, cycle, and run-dispatch routes are implemented with owner-scoped durable records. A stale `starting` dispatch with no durable run is fenced as an unknown outcome after 60 seconds and journalled atomically; it is never automatically retried. Admins may explicitly replan after acknowledging possible side effects, and that acknowledgement is retained in history. Alpha lifecycle semantics remain partial: there is no continuously running APEX executive loop, several policy/invariant sites are reported unavailable, and runtime-wide policy enforcement remains incomplete. Source is unverified |
@@ -163,9 +163,15 @@ Examples of confirmed contract gaps or non-equivalent APIs:
   differs from Phoenix's older `/api/subagents/batches/*` SQLite compatibility
   surface. Phoenix now has owner-scoped thread routes backed by the SurrealDB
   capability ledger, with run dispatch, control, retry, export, and a process-local
-  worker. This is only a partial port: Alpha creates native subagent batches through
-  its agent tool runtime, while Phoenix currently adds an HTTP creation route that
-  starts ordinary child runs. The capability ledger persists record updates and
+  worker. This remains a partial port. Phoenix now also registers a first-party
+  `batch_task` plugin tool on the normal agent ToolRegistry. It requires runtime-stamped
+  owner, thread, and provider call identity, validates the owner-scoped bot profile and
+  parent thread, persists through the same SurrealDB capability-ledger transaction as
+  the HTTP API, derives a stable idempotency key from run and call IDs, and wakes the
+  batch recovery loop after submission. New request fingerprints include specialist
+  identity while legacy fingerprints match only when the stored profile also matches.
+  These changes are source implemented but still require compilation and runtime
+  verification. The capability ledger persists record updates and
   journal events transactionally with optimistic version checks, so those storage
   guarantees are present. Batch concurrency now inherits the validated
   `delegation.max_concurrent_children` ceiling, accepts a lower per-batch limit,
@@ -189,15 +195,16 @@ Examples of confirmed contract gaps or non-equivalent APIs:
   Phoenix currently returns `unverified`
   after a successful run because it has no batch evidence evaluator; it never reports
   acceptance success without evaluation.
-  `PhoenixToolContext` now exposes authenticated owner/thread/run/call identity to context-aware
-  plugins, but there is not yet a first-party `batch_task` plugin that submits through this API.
+  `PhoenixToolContext` exposes authenticated owner/thread/run/call identity to context-aware
+  plugins, and the first-party tool now submits through the shared durable batch path.
   A supplied `subagent_type` now resolves against the caller's owner-scoped SurrealDB bot
   roster, rejects missing or unavailable profiles, wakes sleeping profiles through the
   lifecycle repository, and specializes each child run with the profile's identity, model,
   prompt focus, toolset restrictions, preset step ceiling, and restrictive budget. Host
   tools and permissions remain authoritative. The selected profile name is persisted on
-  the batch for subsequent worker dispatch. Alpha's richer hierarchical executor and
-  first-party tool-origin submission are still not ported.
+  the batch for subsequent worker dispatch. Alpha's richer hierarchical executor remains
+  unported; crash recovery across the claim-to-run-creation window also needs additional
+  reconciliation.
   Phoenix starts a process-local worker when a batch is created or observed, with a
   128-worker host cap, and a periodic startup recovery service scans SurrealDB's active
   batch states across owners through a dedicated internal, paginated ledger operation.

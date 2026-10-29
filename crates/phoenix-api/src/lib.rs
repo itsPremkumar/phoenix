@@ -196,6 +196,8 @@ pub struct AppState {
         std::sync::Arc<routes::parity::peer_discovery::PeerDiscoveryRuntime>,
     /// Bounded admission for explicitly enabled peer-originated agent turns.
     pub(crate) peer_agent_turn_admission: std::sync::Arc<tokio::sync::Mutex<usize>>,
+    /// Wake the durable batch recovery loop immediately after a tool submits work.
+    pub(crate) subagent_batch_recovery_notify: std::sync::Arc<tokio::sync::Notify>,
     /// Health checks for the selected primary database.
     pub(crate) health_repository:
         Option<std::sync::Arc<dyn phoenix_storage::StorageHealthRepository>>,
@@ -905,12 +907,28 @@ pub fn router_with_extras(
     plugin_statuses: Vec<PluginStatus>,
     mut extras: Extras,
 ) -> Router {
+    let subagent_batch_recovery_notify = std::sync::Arc::new(tokio::sync::Notify::new());
     let peer_agent_turn_capacity = config.peer_network.max_agent_turns_in_flight.clamp(1, 64);
     let background_job_capacity = config.server.max_in_flight_runs;
     let background_job_queue_capacity = background_job_capacity
         .saturating_mul(crate::routes::parity::surfaces::BACKGROUND_JOB_QUEUE_MULTIPLIER)
         .max(background_job_capacity);
     let plugin_routes = std::mem::take(&mut extras.plugin_routes);
+    tools
+        .register_plugin_tool(std::sync::Arc::new(routes::subagent_batches::BatchTaskTool::new(
+            config.clone(),
+            extras.capability_ledger.clone(),
+            extras.conversation_repository.clone(),
+            extras.bot_repository.clone(),
+            subagent_batch_recovery_notify.clone(),
+        )))
+        .unwrap_or_else(|error| panic!("failed to register the durable batch tool: {error}"));
+    tools
+        .register_plugin_tool(std::sync::Arc::new(phoenix_tools::bot_work_journal::BotWorkJournalTool::new(
+            extras.capability_ledger.clone(),
+            extras.bot_repository.clone(),
+        )))
+        .unwrap_or_else(|error| panic!("failed to register the SurrealDB bot journal tool: {error}"));
     if let Some(repository) = extras.session_search_repository.clone() {
         tools = tools.with_session_search_repository(repository);
     }
@@ -1396,6 +1414,7 @@ pub fn router_with_extras(
                 routes::parity::peer_discovery::PeerDiscoveryRuntime::default(),
             ),
             peer_agent_turn_admission: std::sync::Arc::new(tokio::sync::Mutex::new(0)),
+            subagent_batch_recovery_notify,
             health_repository: extras.health_repository,
             scorecard_repository: extras.scorecard_repository.clone(),
             artifact_repository: extras.artifact_repository.clone(),
