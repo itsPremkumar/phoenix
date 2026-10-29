@@ -45,10 +45,10 @@ pub(crate) fn ledger_for(
 }
 
 /// 503 for a capability whose durable backend is absent.
-pub(crate) fn unavailable(message: &str) -> Response {
+pub(crate) fn unavailable(message: impl AsRef<str>) -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
-        Json(json!({"error": message, "backend": "surrealdb", "durable": false})),
+        Json(json!({"error": message.as_ref(), "backend": "surrealdb", "durable": false})),
     )
         .into_response()
 }

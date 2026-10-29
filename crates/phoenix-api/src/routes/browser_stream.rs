@@ -231,7 +231,7 @@ async fn serve_browser_stream(
                             let _ = socket.send(Message::Text(json!({"type":"error","message":"control message exceeds 64 KiB"}).to_string().into())).await;
                             continue;
                         }
-                        let event: Value = match serde_json::from_str(&text) {
+                        let event: Value = match serde_json::from_str::<Value>(&text) {
                             Ok(event) if event.is_object() => event,
                             _ => {
                                 let _ = socket.send(Message::Text(json!({"type":"error","message":"control message must be a JSON object"}).to_string().into())).await;

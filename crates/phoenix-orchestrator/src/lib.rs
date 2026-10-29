@@ -405,6 +405,14 @@ impl AgentTaskExecutor {
                 soul: base_runner.bot_profile_soul(&bot)?,
                 toolsets: serde_json::from_str(&bot.toolsets)
                     .unwrap_or_else(|_| vec!["<invalid-toolsets>".into()]),
+                // `None` means "inherit the host's catalog"; the profile narrowing is only
+                // applied when the durable profile carries it.
+                allowed_subagents: None,
+                allowed_skills: None,
+                temperature: None,
+                max_output_tokens: None,
+                reasoning_effort: None,
+                thinking_enabled: None,
             };
             base_runner.specialize(Some(identity), bot.model.clone(), budget)
         } else {

@@ -2235,7 +2235,7 @@ async fn peer_websocket(
                 }
                 continue;
             }
-            let envelope: Value = match serde_json::from_str(&text) {
+            let envelope: Value = match serde_json::from_str::<Value>(&text) {
                 Ok(envelope) if envelope.is_object() => envelope,
                 _ => {
                     let error = json!({"type": "error", "detail": "peer envelope must be a JSON object"}).to_string();

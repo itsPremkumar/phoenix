@@ -1586,7 +1586,7 @@ async fn list_items(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if !matches!(status, "completed" | "failed" | "cancelled" | "paused") {
-        spawn_batch_worker(state, owner(&principal), thread_id, id.clone());
+        spawn_batch_worker(state.clone(), owner(&principal), thread_id, id.clone());
     }
     if query.status.as_deref().is_some_and(|status| {
         !matches!(

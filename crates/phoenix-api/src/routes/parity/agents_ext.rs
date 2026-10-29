@@ -74,7 +74,10 @@ fn bot_extension(bot: &BotRow) -> Option<Value> {
 }
 
 fn is_custom_agent(bot: &BotRow) -> bool {
+    // `as_ref` keeps the temporary `Value` alive for the whole expression; returning a
+    // reference into an owned temporary would escape the closure.
     bot_extension(bot)
+        .as_ref()
         .and_then(|value| value.get("managed_by"))
         .and_then(Value::as_str)
         == Some("alpha_agents_api")
@@ -486,7 +489,7 @@ async fn update_definition(
         Err(error) => return map_error(error),
     };
     let mut metadata: Value = match bot.metadata.as_deref() {
-        Some(value) => match serde_json::from_str(value) {
+        Some(value) => match serde_json::from_str::<Value>(value) {
             Ok(value) if value.is_object() => value,
             _ => return crate::api_error(axum::http::StatusCode::CONFLICT, "custom agent metadata is corrupt"),
         },

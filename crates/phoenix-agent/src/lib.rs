@@ -4214,12 +4214,17 @@ impl AgentRunner {
                     .await,
             ));
         }
-        if call.name == "skill"
-            && let Some(allowed) = self
-                .identity
+        // The workspace is edition 2021, where `&& let` chains are not available. The
+        // allowlist is cloned once per `skill` call so no borrow of `self` is held while
+        // the block resolves the call.
+        let skill_allowlist = if call.name == "skill" {
+            self.identity
                 .as_ref()
-                .and_then(|identity| identity.allowed_skills.as_ref())
-        {
+                .and_then(|identity| identity.allowed_skills.clone())
+        } else {
+            None
+        };
+        if let Some(allowed) = skill_allowlist {
             let requested = call
                 .arguments
                 .get("name")

@@ -698,3 +698,65 @@ survive, so `GET /api/mcp/config` lists them alongside name-keyed servers. They 
 (the update/delete routes cannot address them). Cleaning them needs a one-off
 `DELETE FROM mcp_server WHERE record_id LIKE 'mcp_%'` against the datastore, which was not
 run because it is destructive.
+---
+
+## 15. Tray icon, automatic start, and the stale-lock defect
+
+### 15.1 What was added
+
+| Piece | Location |
+|---|---|
+| `phoenix tray [--install|--uninstall|--status|--open|--quiet]` | `crates/phoenix-cli/src/tray.rs`, `cli.rs`, `main.rs` |
+| Notification-area host (WinForms `NotifyIcon`, live health, menu, drawn icon) | `crates/phoenix-cli/assets/tray.ps1` (embedded via `include_str!`) |
+| Autostart registration | `HKCU\...\Run\PhoenixTray` = `"<exe>" tray` |
+| Agent autostart | Task Scheduler task `com.phoenix.agent` (ONLOGON) |
+
+Documentation: `docs/WINDOWS_TRAY_AND_AUTOSTART.md`.
+
+### 15.2 Verified state
+
+```
+phoenix tray --status
+startup:  registered
+icon:     running
+server:   healthy (200)
+ui:       http://127.0.0.1:8181
+```
+
+* `schtasks /Query /TN com.phoenix.agent` → `Last Result: 267009` (0x41301, "task is
+  currently running") after `schtasks /Run`.
+* `GET /api/health` → `{"status":"ok","version":"0.1.0"}` with the agent started by the
+  task, not by this session.
+* Registry value present; tray host process alive and matched by `.phoenix/tray/tray.pid`.
+
+**Not verified:** the icon's visual presence in the notification area (needs a human at
+the screen) and behaviour across a real sign-out/sign-in.
+
+### 15.3 Defects found and fixed while building this
+
+1. **Stale supervisor lock blocked startup permanently.** `InstanceLock::acquire` treated
+   an existing lock file as proof of a running supervisor. A forced kill or a crash leaves
+   the file behind, so `phoenix service run` refused to start forever with
+   `the supervisor <pid> is already running (lock: ...)` - which is exactly what blocked
+   the scheduled task (exit code 1). The lock is now reclaimed when the recorded pid is
+   not alive (`crates/phoenix-supervisor/src/state.rs`).
+2. **Task Scheduler had no working directory.** The registered action ran in
+   `C:\Windows\System32`, where Phoenix cannot find `.phoenix` (config, datastore, logs).
+   Registration now pins the working directory and the config path, and the installed task
+   carries an explicit `WorkingDirectory` plus `ExecutionTimeLimit=PT0S`.
+3. **The tray's health probe reported a healthy server as "no response".** Two causes:
+   reading the whole response waited for a close a kept-alive connection never sends, and
+   a 1.5 s budget was too short for this server's cold first answer (measured 7.9 s on the
+   first `/api/health`, ~1 s afterwards). The probe now reads only the status line with a
+   10 s budget; the icon polls every 10 s.
+4. **A stale tray host kept the single-instance mutex**, so a newly launched tray exited
+   silently and `--status` reported "not running". Recovered by terminating the old host;
+   `--status` now matches the pid file against a live process.
+5. **`PhoenixError::Conflict` was used in `bot_repository.rs` but does not exist**; mapped
+   to `PhoenixError::Invalid` (a client-visible state conflict).
+
+### 15.4 Operational note
+
+The server's first request after a cold start measured **7.9 s**; steady state is about
+**1 s** for `/api/health`. That is slow for a health probe and is recorded here as a
+performance finding, not something this change altered.
