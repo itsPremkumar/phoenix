@@ -2,10 +2,10 @@ use std::io::IsTerminal;
 use std::path::Path;
 
 use clap::Parser;
-use codex_file_search::Cli;
-use codex_file_search::FileMatch;
-use codex_file_search::Reporter;
-use codex_file_search::run_main;
+use phoenix_file_search::Cli;
+use phoenix_file_search::FileMatch;
+use phoenix_file_search::Reporter;
+use phoenix_file_search::run_main;
 use serde_json::json;
 
 #[tokio::main]

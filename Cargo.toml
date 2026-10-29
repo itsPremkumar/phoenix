@@ -97,6 +97,17 @@ members = [
     "crates/phoenix-download-manager",
     "crates/phoenix-acp-macros",
     "crates/phoenix-roaming",
+    "crates/phoenix-tui-style",
+    "crates/phoenix-tui-render",
+    "crates/phoenix-tui-permissions",
+    "crates/phoenix-tui-session-picker",
+    "crates/phoenix-tui-usage-overlay",
+    "crates/phoenix-tui-visual-debug",
+    "crates/phoenix-message-types",
+    "crates/phoenix-agent-telemetry",
+    "crates/phoenix-agent-ai",
+    "crates/phoenix-model-catalog",
+    "crates/phoenix-agent-terminal-ui",
 ]
 
 [workspace.package]
@@ -211,6 +222,17 @@ phoenix-mcp-servers = { path = "crates/phoenix-mcp-servers" }
 phoenix-download-manager = { path = "crates/phoenix-download-manager" }
 phoenix-acp-macros = { path = "crates/phoenix-acp-macros" }
 phoenix-roaming = { path = "crates/phoenix-roaming" }
+phoenix-tui-style = { path = "crates/phoenix-tui-style" }
+phoenix-tui-render = { path = "crates/phoenix-tui-render" }
+phoenix-tui-permissions = { path = "crates/phoenix-tui-permissions" }
+phoenix-tui-session-picker = { path = "crates/phoenix-tui-session-picker" }
+phoenix-tui-usage-overlay = { path = "crates/phoenix-tui-usage-overlay" }
+phoenix-tui-visual-debug = { path = "crates/phoenix-tui-visual-debug" }
+phoenix-message-types = { path = "crates/phoenix-message-types" }
+phoenix-agent-telemetry = { path = "crates/phoenix-agent-telemetry" }
+phoenix-agent-ai = { path = "crates/phoenix-agent-ai" }
+phoenix-model-catalog = { path = "crates/phoenix-model-catalog" }
+phoenix-agent-terminal-ui = { path = "crates/phoenix-agent-terminal-ui" }
 aes-gcm = "0.10"
 anyhow = "1"
 async-trait = "0.1"

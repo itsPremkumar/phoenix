@@ -1,0 +1,25 @@
+[package]
+name = "phoenix-model-catalog"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Live model catalog: fetch, no-cold-start chain, transport pinning, Prime Inference."
+
+[dependencies]
+phoenix-agent-ai = { path = "../phoenix-agent-ai" }
+phoenix-agent-types = { path = "../phoenix-agent-types" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+tracing = { version = "0.1", features = ["attributes"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+
+[dev-dependencies]
+tempfile = "3"
+rcgen = { version = "0.14", default-features = false, features = ["pem", "aws_lc_rs"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net"] }
