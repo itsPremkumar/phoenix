@@ -14,6 +14,7 @@ pub mod code_mode;
 pub mod computer;
 pub mod computer_windows;
 pub mod deep_research;
+pub mod group_chat;
 pub mod handlers;
 pub mod kanban;
 pub mod lifecycle;

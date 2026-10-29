@@ -49,7 +49,16 @@ function pathsIn(source) {
     const raw = match[1].slice(1, -1);
     if (!raw.startsWith("/")) continue;
     const normalized = raw
-      .replace(/\$\{[^}]*\}/g, "{}")
+      // Query strings are often composed as template expressions, e.g.
+      // `/bots${suffix}` or `/projects/${id}/state${refresh ? "?refresh=true" : ""}`.
+      // Drop those expressions before route matching: the runtime path ends
+      // before `?`, so representing the suffix as `{}` invents a path segment.
+      .replace(/\$\{([^}]*)\}/g, (_expression, body) => {
+        const expression = body.trim();
+        if (/^(?:query|suffix)$/i.test(expression)) return "";
+        if (expression.includes("?") && /["']\?/.test(expression)) return "";
+        return "{}";
+      })
       .replace(/[?#].*$/, "")
       .replace(/\/+$/, "");
     if (!/^\/[A-Za-z0-9_\-./{}]*$/.test(normalized)) continue;
@@ -106,11 +115,31 @@ const routes = phoenixRoutes();
 const rules = relayRules();
 const translated = new Set(rules.map((rule) => rule.alpha));
 
+// A small number of clients intentionally put a finite action union in the
+// final path segment. Phoenix registers each action as a literal endpoint, so
+// a path-only matcher cannot compare `{}` with those literals. Keep these
+// alternatives explicit and grounded in the frontend's exported unions.
+const dynamicActionRoutes = new Map([
+  ["/memory/prospective/{}/{}", [
+    "/api/memory/prospective/{}/complete",
+    "/api/memory/prospective/{}/cancel",
+  ]],
+  ["/swarms/{}/{}", [
+    "/api/swarms/{}/pause",
+    "/api/swarms/{}/resume",
+    "/api/swarms/{}/cancel",
+    "/api/swarms/{}/step",
+    "/api/swarms/{}/run-async",
+  ]],
+]);
+
 const report = [];
 for (const [alpha, sources] of [...alphaPaths.entries()].sort()) {
   // A path the UI builds below the gateway base, as `apiUrl` resolves it.
   const resolved = alpha.startsWith("/api/") ? alpha : `/api${alpha}`;
-  const exact = [...routes].some((route) => routeMatches(route, resolved));
+  const alternatives = dynamicActionRoutes.get(resolved) ?? [];
+  const exact = [...routes].some((route) => routeMatches(route, resolved)) ||
+    alternatives.every((route) => routes.has(route));
   const rule = rules.find((entry) => {
     const ruleParts = entry.alpha.split("/").filter(Boolean);
     const pathParts = alpha.split("/").filter(Boolean);

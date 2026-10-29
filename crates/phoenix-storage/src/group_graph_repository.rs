@@ -18,6 +18,30 @@ pub trait GroupGraphRepository: Send + Sync {
         None
     }
 
+    /// Look up a group only when it belongs to the authenticated owner. Groups
+    /// created before owner scoping remain available to existing HTTP routes,
+    /// but are deliberately not exposed to owner-scoped agent tools.
+    async fn get_group_by_name_for_owner(
+        &self,
+        name: &str,
+        owner_id: &str,
+    ) -> Result<Option<GroupRow>> {
+        let Some(group) = self.get_group_by_name(name).await? else {
+            return Ok(None);
+        };
+        Ok((group.owner_id.as_deref() == Some(owner_id)).then_some(group))
+    }
+
+    /// List only groups belonging to the authenticated owner.
+    async fn list_groups_for_owner(&self, owner_id: &str, limit: usize) -> Result<Vec<GroupRow>> {
+        Ok(self
+            .list_groups(None, limit)
+            .await?
+            .into_iter()
+            .filter(|group| group.owner_id.as_deref() == Some(owner_id))
+            .collect())
+    }
+
     async fn insert_group(&self, group: &GroupRow) -> Result<()> {
         self.sqlite_store()
             .ok_or_else(|| {

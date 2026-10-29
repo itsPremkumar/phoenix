@@ -147,6 +147,7 @@ phoenix-durable-agent = { path = "crates/phoenix-durable-agent" }
 phoenix-durable-ext = { path = "crates/phoenix-durable-ext" }
 phoenix-durable-plugin = { path = "crates/phoenix-durable-plugin" }
 phoenix-durable-api = { path = "crates/phoenix-durable-api" }
+aes-gcm = "0.10"
 anyhow = "1"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros", "multipart", "ws"] }

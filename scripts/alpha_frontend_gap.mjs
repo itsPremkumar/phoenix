@@ -33,7 +33,11 @@ function hasWebSocketUpgrade(text, handler) {
   // The route's upgrade extractor and callback must both be present in the handler body.
   // Bound the scan so a different handler later in the same module cannot lend WS markers.
   const body = text.slice(bodyStart, bodyStart + 12_000);
-  return body.includes('WebSocketUpgrade') && body.includes('.on_upgrade(');
+  // Axum's extractor type belongs to the function signature, before the body;
+  // only `on_upgrade` belongs in the body. Including both sections avoids
+  // misreporting a real, authenticated WebSocket route as pending.
+  const signature = text.slice(declaration.index, bodyStart);
+  return signature.includes('WebSocketUpgrade') && body.includes('.on_upgrade(');
 }
 
 // --- Alpha routes -----------------------------------------------------------

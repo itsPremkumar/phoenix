@@ -250,6 +250,41 @@ impl SurrealGroupGraphRepository {
 
 #[async_trait]
 impl GroupGraphRepository for SurrealGroupGraphRepository {
+    async fn get_group_by_name_for_owner(
+        &self,
+        name: &str,
+        owner_id: &str,
+    ) -> Result<Option<GroupRow>> {
+        let rows: Vec<GroupRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM phoenix_group WHERE name = $name AND owner_id = $owner LIMIT 1;",
+                vec![
+                    ("name", crate::engine::value(name.to_owned())),
+                    ("owner", crate::engine::value(owner_id.to_owned())),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(rows.into_iter().next().map(GroupRecord::into_row))
+    }
+
+    async fn list_groups_for_owner(&self, owner_id: &str, limit: usize) -> Result<Vec<GroupRow>> {
+        let limit = limit.min(10_000) as i64;
+        let rows: Vec<GroupRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM phoenix_group WHERE owner_id = $owner ORDER BY created_at ASC LIMIT $limit;",
+                vec![
+                    ("owner", crate::engine::value(owner_id.to_owned())),
+                    ("limit", crate::engine::value(limit)),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(rows.into_iter().map(GroupRecord::into_row).collect())
+    }
+
     async fn get_group_by_name(&self, name: &str) -> Result<Option<GroupRow>> {
         let rows: Vec<GroupRecord> = self
             .engine

@@ -4,22 +4,27 @@
 //! webhook. The frontend additionally configures a channel provider at runtime, asks
 //! which providers exist, disconnects one, and restarts one.
 //!
-//! What is durable here: the per-provider runtime configuration (`channel_runtime`) and
-//! the connect/restart requests (`channel_action`). What is **not** claimed: that a live
-//! adapter reconnects. Phoenix's `ChannelManager` builds adapters from configuration at
-//! start, so a runtime-config change is marked `applies_on_restart: true` and a restart
-//! request is recorded for the supervisor. The response never says "connected" when all
-//! that happened is a recorded intent.
+//! What is durable here: owner-scoped runtime configuration (`channel_runtime`), with
+//! Telegram/Discord/Slack secret fields encrypted before entering SurrealDB, plus
+//! connect/restart intents (`channel_action`). This does **not** activate an adapter or
+//! create a provider account binding. Phoenix's `ChannelManager` is currently built at
+//! process start and no per-user adapter supervisor consumes these records. The API keeps
+//! saved-credential status separate from live adapter health.
 //!
-//! Secrets are refused at the boundary: a channel config carries `credential_ref`, never
-//! a token, and the webhook secret stays in the environment.
+//! AES-256-GCM encryption requires `PHOENIX_CREDENTIAL_KEY`, a base64-encoded 32-byte key
+//! held outside the database. Legacy `credential_ref` writes remain accepted for older
+//! clients; new frontend writes use `{ values }` and never receive plaintext on reads.
 
 use std::collections::BTreeMap;
 
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce};
 use axum::extract::{Path, State};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use base64::Engine as _;
 use serde_json::{json, Value};
 
 use phoenix_identity::Principal;
@@ -33,7 +38,8 @@ use crate::AppState;
 const RUNTIME: &str = "channel_runtime";
 const ACTION: &str = "channel_action";
 
-/// Provider kinds Phoenix can build an adapter for.
+/// Providers with Phoenix adapters or an existing first-party channel route.
+/// Alpha-only providers stay out of this catalog until Phoenix has a real adapter.
 const PROVIDERS: [(&str, &str); 5] = [
     ("telegram", "Telegram Bot API"),
     ("discord", "Discord bot gateway"),
@@ -41,6 +47,79 @@ const PROVIDERS: [(&str, &str); 5] = [
     ("webhook", "Signed inbound webhook"),
     ("email", "SMTP/IMAP transport"),
 ];
+
+const MASKED_SECRET: &str = "********";
+
+fn provider_fields(provider: &str) -> &'static [(&'static str, &'static str, bool, bool)] {
+    // (name, label, secret, required)
+    match provider {
+        "telegram" => &[("bot_token", "Bot token", true, true), ("bot_username", "Bot username", false, false)],
+        "discord" => &[("bot_token", "Bot token", true, true)],
+        "slack" => &[("bot_token", "Bot token", true, true), ("app_token", "App token", true, true)],
+        _ => &[],
+    }
+}
+
+/// Encrypt a provider secret with AES-256-GCM. The key is deliberately external to
+/// SurrealDB so a database backup alone cannot reveal credentials. Operators must set
+/// PHOENIX_CREDENTIAL_KEY to base64-encoded 32-byte key material and back it up separately.
+fn encrypt_channel_secret(secret: &str, owner_id: &str, provider: &str, field: &str) -> Result<Value, String> {
+    let key = std::env::var("PHOENIX_CREDENTIAL_KEY")
+        .map_err(|_| "PHOENIX_CREDENTIAL_KEY is required to save channel credentials".to_owned())?;
+    let key = base64::engine::general_purpose::STANDARD
+        .decode(key.trim())
+        .map_err(|_| "PHOENIX_CREDENTIAL_KEY must be base64-encoded 32-byte key material".to_owned())?;
+    let key: [u8; 32] = key
+        .try_into()
+        .map_err(|_| "PHOENIX_CREDENTIAL_KEY must decode to exactly 32 bytes".to_owned())?;
+    let cipher = Aes256Gcm::new_from_slice(&key)
+        .map_err(|_| "could not initialize the credential encryption key".to_owned())?;
+    let nonce = *uuid::Uuid::new_v4().as_bytes();
+    let aad = format!("phoenix-channel-credential:v1:{owner_id}:{provider}:{field}");
+    let ciphertext = cipher
+        .encrypt(
+            Nonce::from_slice(&nonce[..12]),
+            Payload { msg: secret.as_bytes(), aad: aad.as_bytes() },
+        )
+        .map_err(|_| "channel credential encryption failed".to_owned())?;
+    Ok(json!({
+        "algorithm": "aes-256-gcm",
+        "aad_version": 1,
+        "nonce": base64::engine::general_purpose::STANDARD.encode(&nonce[..12]),
+        "ciphertext": base64::engine::general_purpose::STANDARD.encode(ciphertext),
+    }))
+}
+
+fn credential_encryption_unavailable(message: impl AsRef<str>) -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "error": message.as_ref(),
+            "requirement": "PHOENIX_CREDENTIAL_KEY",
+            "category": "credential_encryption_unavailable",
+        })),
+    )
+        .into_response()
+}
+
+fn masked_provider_values(provider: &str, record: Option<&phoenix_storage::capability_ledger::LedgerRecord>) -> Value {
+    let mut values = serde_json::Map::new();
+    let body = record.map(|row| &row.body);
+    for (name, _, secret, _) in provider_fields(provider) {
+        if *secret {
+            if body.and_then(|body| body.get("encrypted_values")).and_then(|values| values.get(*name)).is_some() {
+                values.insert((*name).to_owned(), json!(MASKED_SECRET));
+            }
+        } else if let Some(value) = body
+            .and_then(|body| body.get("settings"))
+            .and_then(|settings| settings.get(*name))
+            .and_then(Value::as_str)
+        {
+            values.insert((*name).to_owned(), json!(value));
+        }
+    }
+    Value::Object(values)
+}
 
 /// The channel routes.
 pub fn router() -> Router<AppState> {
@@ -85,29 +164,47 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
     let providers: Vec<Value> = PROVIDERS
         .iter()
         .map(|(id, detail)| {
-            let config = configured
+            let record = configured.iter().find(|record| record.record_id == *id);
+            let state_configured = record.is_some_and(|record| record.state == "configured");
+            let fields = provider_fields(id);
+            let required_ready = fields
                 .iter()
-                .find(|record| record.record_id == *id)
-                .map(|record| {
-                    json!({
-                        "state": record.state,
-                        "credential_ref": record.body.get("credential_ref").cloned().unwrap_or(Value::Null),
-                        "updated_at": record.updated_at,
+                .filter(|(_, _, _, required)| *required)
+                .all(|(name, _, secret, _)| {
+                    record.is_some_and(|record| {
+                        if *secret {
+                            record.body.get("encrypted_values").and_then(|values| values.get(*name)).is_some()
+                        } else {
+                            record.body.get("settings").and_then(|settings| settings.get(*name)).and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty())
+                        }
                     })
                 });
+            let credential_fields: Vec<Value> = fields
+                .iter()
+                .map(|(name, label, secret, required)| json!({
+                    "name": name,
+                    "label": label,
+                    "type": if *secret { "password" } else { "text" },
+                    "required": required,
+                }))
+                .collect();
             json!({
-                "provider": id,
-                "detail": detail,
-                "configured": config,
+                "id": id,
+                "name": detail,
+                "description": detail,
+                "configured": state_configured && required_ready,
+                "credential_fields": credential_fields,
+                "credential_values": masked_provider_values(id, record),
                 "live": live.iter().any(|channel| channel == id),
             })
         })
         .collect();
     ok(json!({
+        "enabled": true,
         "providers": providers,
         "count": providers.len(),
         "live": live,
-        "note": "runtime configuration applies at the next start; a live entry means the manager currently holds an adapter",
+        "note": "configured means required credentials are stored; live means a Phoenix adapter is currently registered and healthy. Saving credentials does not connect an account.",
     }))
 }
 
@@ -138,6 +235,99 @@ async fn set_runtime_config(
     };
     if let Err(response) = reject_secrets(&body) {
         return response;
+    }
+    if let Some(values) = body.get("values").and_then(Value::as_object) {
+        let fields = provider_fields(&channel);
+        if fields.is_empty() {
+            return bad(format!("Phoenix does not have a credential configuration for `{channel}`"));
+        }
+        if values.values().any(|value| !value.is_string()) {
+            return bad("every configured channel credential value must be a string");
+        }
+        if let Some(unknown) = values.keys().find(|key| !fields.iter().any(|(name, _, _, _)| *name == key.as_str())) {
+            return bad(format!("`{unknown}` is not a configurable field for `{channel}`"));
+        }
+        let existing = match ledger.get(RUNTIME, &channel).await {
+            Ok(existing) => existing,
+            Err(error) => return map_error(error),
+        };
+        let mut encrypted_values = existing
+            .as_ref()
+            .and_then(|record| record.body.get("encrypted_values"))
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let mut settings = existing
+            .as_ref()
+            .and_then(|record| record.body.get("settings"))
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+
+        for (name, _, secret, required) in fields {
+            let submitted = values.get(*name).and_then(Value::as_str);
+            if *secret {
+                match submitted {
+                    Some(MASKED_SECRET) => {
+                        if !encrypted_values.contains_key(*name) && *required {
+                            return bad(format!("`{name}` cannot be reused because no saved credential exists"));
+                        }
+                    }
+                    Some(value) if !value.trim().is_empty() => match encrypt_channel_secret(value, &super::owner(&principal), &channel, name) {
+                        Ok(ciphertext) => {
+                            encrypted_values.insert((*name).to_owned(), ciphertext);
+                        }
+                        Err(error) => return credential_encryption_unavailable(error),
+                    },
+                    _ if *required && !encrypted_values.contains_key(*name) => {
+                        return bad(format!("`{name}` is required for `{channel}`"));
+                    }
+                    _ => {}
+                }
+            } else if let Some(value) = submitted {
+                if !value.trim().is_empty() {
+                    settings.insert((*name).to_owned(), json!(value.trim()));
+                } else if *required && !settings.contains_key(*name) {
+                    return bad(format!("`{name}` is required for `{channel}`"));
+                }
+            } else if *required && !settings.contains_key(*name) {
+                return bad(format!("`{name}` is required for `{channel}`"));
+            }
+        }
+
+        let record = json!({
+            "channel": channel,
+            "encrypted_values": Value::Object(encrypted_values.clone()),
+            "settings": Value::Object(settings.clone()),
+            "credential_ref": existing.as_ref().and_then(|record| record.body.get("credential_ref")).cloned().unwrap_or(Value::Null),
+            "updated_at": crate::routes::iso_now(),
+            "credential_storage": "aes-256-gcm",
+        });
+        match upsert_runtime(&ledger, &channel, record, "configured").await {
+            Ok(()) => {
+                let _ = journal(&ledger, RUNTIME, &channel, "runtime_config_set", json!({"credential_values_encrypted": true})).await;
+                let required_configured = fields
+                    .iter()
+                    .filter(|(_, _, _, required)| *required)
+                    .all(|(name, _, secret, _)| {
+                        if *secret {
+                            encrypted_values.contains_key(*name)
+                        } else {
+                            settings.get(*name).and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty())
+                        }
+                    });
+                created(json!({
+                    "provider": channel,
+                    "configured": required_configured,
+                    "connected": false,
+                    "applies_on_restart": true,
+                    "detail": "credentials are encrypted and stored in the owner-scoped SurrealDB ledger; saving them does not connect the provider or start an adapter",
+                }))
+            }
+            Err(response) => response,
+        }
+    } else if body.get("values").is_some() {
+        return bad("`values` must be an object containing provider credential fields");
     }
     let credential_ref = match body.get("credential_ref").and_then(Value::as_str) {
         Some(reference) if !reference.trim().is_empty() => reference.to_owned(),
