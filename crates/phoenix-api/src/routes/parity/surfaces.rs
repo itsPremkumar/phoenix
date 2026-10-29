@@ -58,7 +58,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/bots/handoff", post(bot_handoff))
         .route("/api/bots/route-task", post(bot_route_task))
         .route("/api/bots/working", get(bots_working))
-        .route("/api/channels/connections", get(channel_connections))
         .route("/api/jobs", get(list_jobs).post(create_job))
         .route("/api/jobs/{job_id}/cancel", post(cancel_job))
         .route("/api/missions", get(list_missions).post(create_mission))
@@ -354,20 +353,6 @@ async fn bots_working(State(state): State<AppState>, principal: Principal) -> Re
         "count": rows.len(),
         "source": "capability ledger (open handoffs and task routings)",
     }))
-}
-
-async fn channel_connections(State(state): State<AppState>, principal: Principal) -> Response {
-    let _ = principal;
-    let manager = state.channels.read().await;
-    let health = manager.health().await;
-    let mut rows = Vec::new();
-    for (id, status) in health {
-        rows.push(json!({
-            "channel_id": id,
-            "status": serde_json::to_value(&status).unwrap_or(Value::Null),
-        }));
-    }
-    ok(json!({"connections": rows, "count": rows.len()}))
 }
 
 async fn list_jobs(
@@ -1151,9 +1136,19 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
             "default_models": default_models,
         }));
     }
+    // Snapshot the catalog's provider ids before the loop: the loop body pushes
+    // into `rows`, so the filter cannot borrow it for the whole iteration.
+    let catalog_provider_ids: std::collections::BTreeSet<String> = rows
+        .iter()
+        .filter_map(|row| row.get("id").and_then(Value::as_str).map(str::to_owned))
+        .collect();
     for record in saved.iter().filter(|record| {
         record.body.get("configured").and_then(Value::as_bool).unwrap_or(record.state != "removed")
-            && !rows.iter().any(|row| row.get("id").and_then(Value::as_str) == record.body.get("provider").and_then(Value::as_str))
+            && record
+                .body
+                .get("provider")
+                .and_then(Value::as_str)
+                .is_none_or(|provider| !catalog_provider_ids.contains(provider))
     }) {
         let provider = record.body.get("provider").and_then(Value::as_str).unwrap_or(&record.record_id);
         let default_models: Vec<Value> = record
@@ -1684,10 +1679,16 @@ pub(super) async fn free_probe(
     let mut probes = serde_json::Map::new();
     let mut available_models = Vec::new();
     let mut errors = Vec::new();
-    let probe_results = futures_util::stream::iter(candidates.iter())
-        .map(|candidate| {
-            let agent = &state.agent;
-            let provider_id = candidate.id.clone();
+    let agent = state.agent.clone();
+    // Owned ids: the probe futures must not borrow the candidate list, or the
+    // closure stops being general enough for `buffer_unordered`.
+    let probe_ids: Vec<String> = candidates
+        .iter()
+        .map(|candidate| candidate.id.clone())
+        .collect();
+    let probe_results = futures_util::stream::iter(probe_ids)
+        .map(|provider_id| {
+            let agent = agent.clone();
             async move {
                 let discovery = tokio::time::timeout(
                     Duration::from_secs(10),

@@ -2601,7 +2601,7 @@ async fn apex_executive_cycle(
                 // Alpha requests an operator approval for every parked cycle
                 // except the replan limit and policy drift, which are the two
                 // refusals that already name their operator exit.
-                if !matches!(reason, "replan_limit_exhausted" | "policy_drift") {
+                if !matches!(reason.as_str(), "replan_limit_exhausted" | "policy_drift") {
                     let approval_id = crate::routes::parity::new_id("apexap");
                     let approval_body = json!({
                         "approval_id": approval_id,

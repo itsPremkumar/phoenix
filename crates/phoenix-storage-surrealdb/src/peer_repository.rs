@@ -41,7 +41,7 @@ fn encrypt_peer_bearer_with_key(
     token: &str,
     key: &[u8; 32],
 ) -> Result<String> {
-    let cipher = Aes256Gcm::new_from_slice(&key)
+    let cipher = Aes256Gcm::new_from_slice(key)
         .map_err(|_| PhoenixError::Internal("could not initialize peer bearer encryption".into()))?;
     let nonce = *uuid::Uuid::new_v4().as_bytes();
     let aad = format!("phoenix-peer-bearer:v1:{owner_id}:{peer_id}");
@@ -100,7 +100,7 @@ fn decrypt_peer_bearer_with_key(
     let ciphertext = base64::engine::general_purpose::STANDARD
         .decode(ciphertext)
         .map_err(|_| PhoenixError::Invalid("encrypted peer bearer ciphertext is invalid".into()))?;
-    let cipher = Aes256Gcm::new_from_slice(&key)
+    let cipher = Aes256Gcm::new_from_slice(key)
         .map_err(|_| PhoenixError::Internal("could not initialize peer bearer decryption".into()))?;
     let aad = format!("phoenix-peer-bearer:v1:{owner_id}:{peer_id}");
     let plaintext = cipher

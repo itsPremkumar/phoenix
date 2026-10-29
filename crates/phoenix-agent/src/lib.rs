@@ -108,7 +108,7 @@ fn apply_subagent_preset_limits(
         PhoenixError::Config(format!("subagent preset `{}` has an invalid budget: {error}", preset.id))
     })?;
     config.agent.budget = config.agent.budget.most_restrictive(preset_budget);
-    let preset_steps = preset.max_steps.clamp(1, 200) as usize;
+    let preset_steps = preset.max_steps.clamp(1, 200);
     config.agent.max_steps = config.agent.max_steps.min(preset_steps);
     Ok(())
 }

@@ -382,11 +382,9 @@ async fn deliver_websocket(
         tokio_tungstenite::tungstenite::http::HeaderValue::from_str(token)
             .map_err(|_| "the shared bearer is not a valid HTTP header value".to_string())?,
     );
-    let websocket_config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
-        max_message_size: Some(MAX_RESPONSE_BYTES),
-        max_frame_size: Some(MAX_RESPONSE_BYTES),
-        ..Default::default()
-    };
+    let websocket_config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(MAX_RESPONSE_BYTES))
+        .max_frame_size(Some(MAX_RESPONSE_BYTES));
     let (mut socket, _) = tokio::time::timeout(
         ATTEMPT_TIMEOUT,
         tokio_tungstenite::connect_async_with_config(request, Some(websocket_config), false),

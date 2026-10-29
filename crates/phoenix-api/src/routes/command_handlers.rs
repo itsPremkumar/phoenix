@@ -38,6 +38,7 @@
 //! record format here either; the real loop surfaces are the perpetual-project
 //! autonomy routes and the dispatched goal loops.
 
+use std::path::Path;
 use std::str::FromStr;
 use std::sync::OnceLock;
 
@@ -411,11 +412,8 @@ fn parse_skill_create_args(raw: &str) -> (String, String, Option<String>) {
         .replace(' ', "-");
     let rest = parts.next().unwrap_or_default().trim();
     if rest.is_empty() {
-        return (
-            name,
-            format!("Autonomous skill for {}", name.replace('-', " ")),
-            None,
-        );
+        let display = name.replace('-', " ");
+        return (name, format!("Autonomous skill for {display}"), None);
     }
     let description = match rest.strip_prefix("description:") {
         Some(description) => description.trim(),
@@ -426,25 +424,19 @@ fn parse_skill_create_args(raw: &str) -> (String, String, Option<String>) {
             if rest.to_ascii_lowercase().starts_with("description:") {
                 rest[12..].trim()
             } else {
-                return (
-                    name,
-                    String::new(),
-                    Some(format!(
-                        "unrecognised argument {rest:?}; the accepted form is '{name} [description: <text>]'"
-                    )),
+                let message = format!(
+                    "unrecognised argument {rest:?}; the accepted form is '{name} [description: <text>]'"
                 );
+                return (name, String::new(), Some(message));
             }
         }
     };
     if let Some(stray) = stray_option.captures(description) {
-        return (
-            name,
-            String::new(),
-            Some(format!(
-                "unrecognised option {:?}; the accepted form is '{name} description: <text>' (no other options are supported)",
-                stray.get(1).map(|m| m.as_str()).unwrap_or_default()
-            )),
+        let message = format!(
+            "unrecognised option {:?}; the accepted form is '{name} description: <text>' (no other options are supported)",
+            stray.get(1).map(|m| m.as_str()).unwrap_or_default()
         );
+        return (name, String::new(), Some(message));
     }
     if description.is_empty() {
         return (

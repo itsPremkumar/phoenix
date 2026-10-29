@@ -44,6 +44,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures_util::StreamExt;
 use phoenix_identity::{Action, Permission, Principal, Resource};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -667,11 +668,13 @@ async fn free_sync(
         Ok(state) => state,
         Err(response) => return response,
     };
-    let agent = &state.agent;
-    let probes = futures_util::stream::iter(gateways.iter())
-        .map(|(id, _)| {
+    let agent = state.agent.clone();
+    // Owned ids: the probe futures must not borrow `gateways`, which is read
+    // again for the response counts.
+    let gateway_ids: Vec<String> = gateways.iter().map(|(id, _)| id.clone()).collect();
+    let probes = futures_util::stream::iter(gateway_ids)
+        .map(|id| {
             let agent = agent.clone();
-            let id = id.clone();
             async move {
                 let discovery = tokio::time::timeout(
                     Duration::from_secs(12),
@@ -700,7 +703,7 @@ async fn free_sync(
                     .map(|model| model.id)
                     .collect::<Vec<_>>();
                 let ok = discovery.ok;
-                if let Some(error) = discovery.error.filter(|error| !ok) {
+                if let Some(error) = discovery.error.as_ref().filter(|_| !ok) {
                     errors.push(format!("{provider}: {error}"));
                 }
                 (ok, models, discovery.error.filter(|_| !ok))
@@ -709,7 +712,7 @@ async fn free_sync(
         if outcome.0 {
             discovered += 1;
         }
-        router.mark_discovery(&provider, outcome.0, outcome.1, outcome.2, checked_at);
+        router.mark_discovery(&provider, outcome.0, outcome.1, outcome.2, checked_at.clone());
     }
     let now_secs = chrono::Utc::now().timestamp();
     router.last_sync_at = Some(now_secs);

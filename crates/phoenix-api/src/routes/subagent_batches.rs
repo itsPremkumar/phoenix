@@ -944,8 +944,8 @@ fn evaluate_batch_acceptance_records(
     }
 
     let mut measured = Vec::new();
-    for (call_id, call) in calls {
-        let Some((request_name, requested_seq)) = requests.get(&call_id) else {
+    for (call_id, call) in &calls {
+        let Some((request_name, requested_seq)) = requests.get(call_id) else {
             continue;
         };
         if request_name != &call.name {
@@ -954,13 +954,13 @@ fn evaluate_batch_acceptance_records(
         let Some(canonical_name) = canonical_batch_file_tool(&call.name) else {
             continue;
         };
-        let Some((true, false, completed_seq)) = completions.get(&call_id).copied() else {
+        let Some((true, false, completed_seq)) = completions.get(call_id).copied() else {
             continue;
         };
         if completed_seq <= *requested_seq {
             return None;
         }
-        let (name, result) = tool_results.get(&call_id).cloned()?;
+        let (name, result) = tool_results.get(call_id).cloned()?;
         if name != call.name {
             return None;
         }
@@ -991,7 +991,7 @@ fn evaluate_batch_acceptance_records(
     let mut all_met = true;
     for criterion in criteria {
         let lowered = criterion.to_lowercase();
-        let (kind, path, expected) = if criterion == "Auto-detected project test suite passes." {
+        let (kind, path, expected) = if *criterion == "Auto-detected project test suite passes." {
             ("auto_test", None, None)
         } else if lowered.contains("file")
             && lowered.contains("read")

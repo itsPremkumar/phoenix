@@ -675,6 +675,23 @@ fn alpha_swarm_view_from(
     }
 }
 
+fn event_json(row: &WorkforceEventRow) -> Value {
+    let payload: Value = serde_json::from_str(&row.payload).unwrap_or(Value::Null);
+    json!({
+        "id": row.id,
+        "entity_kind": row.entity_kind,
+        "entity_id": row.entity_id,
+        "seq": row.seq,
+        "kind": row.kind,
+        "from_state": row.from_state,
+        "to_state": row.to_state,
+        "actor": row.actor,
+        "message": row.message,
+        "payload": payload,
+        "created_at": row.created_at,
+    })
+}
+
 /// One durable swarm event in Alpha's audit shape.
 ///
 /// `event_type`/`sequence`/`timestamp` are Alpha's names and `kind`/`seq`/
@@ -1818,7 +1835,7 @@ async fn create_alpha_swarm(
     } else {
         Vec::new()
     };
-    let estimate = phoenix_orchestrator::estimate_swarm_benefit(
+    let estimate = phoenix_orchestrator::swarm_benefit::estimate_swarm_benefit(
         objective,
         items_were_supplied.then_some(estimate_items.as_slice()),
     );
@@ -1943,6 +1960,31 @@ async fn create_alpha_swarm(
             &format!("swarm plan could not be persisted; recover or remove planning goal {goal_id}"),
         );
     }
+    let members = vec![(bot.id.clone(), None)];
+    let swarm = match state
+        .swarms()
+        .scoped_to(&owner)
+        .create_swarm(
+            goal_id,
+            strategy,
+            Some("Coordinator swarm"),
+            effective_concurrency,
+            budget.clone(),
+            None,
+            &members,
+            ACTOR,
+        )
+        .await
+    {
+        Ok(swarm) => swarm,
+        Err(error) => {
+            tracing::error!(goal_id = %goal_id, %error, "Alpha-compatible swarm creation failed after task-plan persistence");
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("swarm registration failed after task graph persistence for goal {goal_id}; preserve and recover that goal before retrying ({})", error.public_message()),
+            );
+        }
+    };
     // The admission record lands only after the whole goal/plan/swarm
     // registration succeeded, so a replayed key never binds a partially
     // created swarm. If the write below fails, the caller may retry without
@@ -1977,31 +2019,6 @@ async fn create_alpha_swarm(
             }
         }
     }
-    let members = vec![(bot.id.clone(), None)];
-    let swarm = match state
-        .swarms()
-        .scoped_to(&owner)
-        .create_swarm(
-            goal_id,
-            strategy,
-            Some("Coordinator swarm"),
-            effective_concurrency,
-            budget.clone(),
-            None,
-            &members,
-            ACTOR,
-        )
-        .await
-    {
-        Ok(swarm) => swarm,
-        Err(error) => {
-            tracing::error!(goal_id = %goal_id, %error, "Alpha-compatible swarm creation failed after task-plan persistence");
-            return api_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!("swarm registration failed after task graph persistence for goal {goal_id}; preserve and recover that goal before retrying ({})", error.public_message()),
-            );
-        }
-    };
     let task_count = task_specs.len();
     let projected_wall = estimate.estimated_parallel_seconds;
     let projected_serial = estimate.estimated_serial_seconds;
@@ -2405,11 +2422,11 @@ async fn list_swarms(
         .await
     {
         Ok(rows) => {
-            let projections = futures_util::stream::iter(rows.iter())
+            let projections = futures_util::stream::iter(rows)
                 .map(|row| {
                     let state = &state;
                     let principal = &principal;
-                    async move { alpha_swarm_projection(state, principal, row).await }
+                    async move { alpha_swarm_projection(state, principal, &row).await }
                 })
                 .buffered(8)
                 .collect::<Vec<_>>()

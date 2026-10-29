@@ -93,7 +93,7 @@ pub fn compute_dag_features(dependencies: &BTreeMap<String, Vec<String>>) -> Dag
     let mut level: BTreeMap<String, usize> = BTreeMap::new();
     let mut queue: VecDeque<String> = in_degree
         .iter()
-        .filter(|(_, degree)| *degree == 0)
+        .filter(|(_, degree)| **degree == 0)
         .map(|(key, _)| key.clone())
         .collect();
     for key in &queue {
@@ -145,6 +145,7 @@ pub fn compute_dag_features(dependencies: &BTreeMap<String, Vec<String>>) -> Dag
     let root_count = dependencies
         .iter()
         .filter(|(task_id, deps)| {
+            let task_id = *task_id;
             !deps.iter().any(|dep| known.contains(dep) && dep != task_id)
         })
         .count();
@@ -177,7 +178,7 @@ pub fn compute_dag_features(dependencies: &BTreeMap<String, Vec<String>>) -> Dag
                 .iter()
                 .filter(|dep| known.contains(*dep) && **dep != **task_id)
                 .count();
-            fan_in <= 1 && children.get(task_id).map(Vec::len).unwrap_or(0) <= 1
+            fan_in <= 1 && children.get(*task_id).map(Vec::len).unwrap_or(0) <= 1
         })
         .count();
     let chain_ratio = if task_count > 0 {

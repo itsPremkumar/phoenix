@@ -19,7 +19,9 @@ use serde_json::{json, Value};
 use std::str::FromStr;
 use std::sync::Arc;
 
+use crate::routes::parity::{conflict, map_error, not_found, ok};
 use crate::{api_error, memory_owner_for_principal, phoenix_error, AppState};
+use phoenix_identity::Principal;
 
 /// The workforce routes.
 pub fn router() -> Router<AppState> {
@@ -1974,9 +1976,10 @@ async fn swarm_consensus(
 ) -> Response {
     let owner = memory_owner_for_principal(&principal);
     let swarms = state.swarms().scoped_to(&owner);
-    let swarm = match swarms.get_swarm(&swarm_id).await.map_err(phoenix_error)? {
-        Some(swarm) => swarm,
-        None => return not_found(format!("swarm `{swarm_id}`")),
+    let swarm = match swarms.get_swarm(&swarm_id).await {
+        Ok(Some(swarm)) => swarm,
+        Ok(None) => return not_found(format!("swarm `{swarm_id}`")),
+        Err(error) => return phoenix_error(error),
     };
     let Ok(goal_id) = GoalId::from_str(&swarm.goal_id) else {
         return api_error(
@@ -1991,15 +1994,19 @@ async fn swarm_consensus(
     if body.votes.len() > 100 {
         return api_error(StatusCode::UNPROCESSABLE_ENTITY, "at most 100 votes are accepted per evaluation");
     }
-    let tasks = swarm_task_repo(&state, &owner)?;
-    let goal = match tasks.get_goal(goal_id).await.map_err(phoenix_error)? {
-        Some(goal) => goal,
-        None => {
+    let tasks = match swarm_task_repo(&state, &owner) {
+        Ok(tasks) => tasks,
+        Err(response) => return response,
+    };
+    let goal = match tasks.get_goal(goal_id).await {
+        Ok(Some(goal)) => goal,
+        Ok(None) => {
             return not_found(format!(
                 "the goal `{}` bound to swarm {}",
                 swarm.goal_id, swarm.id
             ))
         }
+        Err(error) => return phoenix_error(error),
     };
     let mut plan = swarm_plan_doc(&goal);
     if !swarm_plan_bool(&plan, "requires_consensus") {
@@ -2100,7 +2107,10 @@ async fn swarm_recovery_inventory(
     principal: Principal,
 ) -> Response {
     let owner = memory_owner_for_principal(&principal);
-    let tasks = swarm_task_repo(&state, &owner)?;
+    let tasks = match swarm_task_repo(&state, &owner) {
+        Ok(tasks) => tasks,
+        Err(response) => return response,
+    };
     let swarms = state.swarms().scoped_to(&owner);
     let goals = match tasks.list_goals(200).await {
         Ok(goals) => goals,
@@ -2159,10 +2169,14 @@ async fn swarm_recover(
     let Ok(goal_id) = GoalId::from_str(&goal_id) else {
         return api_error(StatusCode::BAD_REQUEST, "invalid goal id");
     };
-    let tasks = swarm_task_repo(&state, &owner)?;
-    let goal = match tasks.get_goal(goal_id).await.map_err(phoenix_error)? {
-        Some(goal) => goal,
-        None => return not_found(format!("goal `{goal_id}`")),
+    let tasks = match swarm_task_repo(&state, &owner) {
+        Ok(tasks) => tasks,
+        Err(response) => return response,
+    };
+    let goal = match tasks.get_goal(goal_id).await {
+        Ok(Some(goal)) => goal,
+        Ok(None) => return not_found(format!("goal `{goal_id}`")),
+        Err(error) => return phoenix_error(error),
     };
     if goal.state != phoenix_core::GoalState::Planning.as_str() {
         return conflict(format!(
@@ -2173,14 +2187,17 @@ async fn swarm_recover(
     let swarms = state.swarms().scoped_to(&owner);
     match body.action.as_str() {
         "register" => {
-            let rows = tasks.list_tasks_by_goal(goal_id).await.map_err(phoenix_error)?;
+            let rows = match tasks.list_tasks_by_goal(goal_id).await {
+                Ok(rows) => rows,
+                Err(error) => return phoenix_error(error),
+            };
             if rows.is_empty() {
                 return conflict("the planning goal carries no task graph; there is nothing to register a swarm from");
             }
-            let already = swarms
-                .list_swarms(Some(goal_id), None, 1)
-                .await
-                .map_err(phoenix_error)?;
+            let already = match swarms.list_swarms(Some(goal_id), None, 1).await {
+                Ok(already) => already,
+                Err(error) => return phoenix_error(error),
+            };
             if !already.is_empty() {
                 return conflict(format!(
                     "goal {goal_id} already has swarm `{}`; nothing to recover",
@@ -2203,7 +2220,7 @@ async fn swarm_recover(
                 .map_err(phoenix_error)
             {
                 Ok(swarm) => swarm,
-                Err(error) => return phoenix_error(error),
+                Err(response) => return response,
             };
             let _ = swarms
                 .record_swarm_task_checkpoint(
@@ -2227,10 +2244,10 @@ async fn swarm_recover(
         "discard" => {
             // Only a planning goal with no bound swarm may be dropped: the
             // task graph it carries was never dispatched.
-            let bound = swarms
-                .list_swarms(Some(goal_id), None, 1)
-                .await
-                .map_err(phoenix_error)?;
+            let bound = match swarms.list_swarms(Some(goal_id), None, 1).await {
+                Ok(bound) => bound,
+                Err(error) => return phoenix_error(error),
+            };
             if !bound.is_empty() {
                 return conflict(format!(
                     "goal {goal_id} has swarm `{}`; discard is refused because the graph is bound to live work",
@@ -2313,7 +2330,9 @@ struct SwarmExpansion {
     client_key: String,
     task_id: TaskId,
     row: TaskRow,
-    dependencies: Vec<TaskId>,
+    /// Dependency keys as the caller wrote them: either an existing task id or
+    /// the client key of another task in this same expansion.
+    dependencies: Vec<String>,
 }
 
 /// `POST /api/swarms/{swarm_id}/expand` — inject validated tasks into the
@@ -2332,7 +2351,7 @@ async fn swarm_expand_inner(
 ) -> Response {
     let owner = crate::memory_owner_for_principal(&principal);
     let swarms = state.swarms().scoped_to(&owner);
-    let swarm = match swarms.get_swarm(&swarm_id).await.map_err(phoenix_error) {
+    let swarm = match swarms.get_swarm(&swarm_id).await {
         Ok(Some(swarm)) => swarm,
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "swarm not found"),
         Err(error) => return phoenix_error(error),
@@ -2352,8 +2371,14 @@ async fn swarm_expand_inner(
             format!("swarm {} references an unparsable goal id {}", swarm.id, swarm.goal_id),
         );
     };
-    let tasks = swarm_task_repo(&state, &owner)?;
-    let (rows, deps) = swarm_task_graph(&tasks, goal_id).await?;
+    let tasks = match swarm_task_repo(&state, &owner) {
+        Ok(tasks) => tasks,
+        Err(response) => return response,
+    };
+    let (rows, deps) = match swarm_task_graph(&tasks, goal_id).await {
+        Ok(graph) => graph,
+        Err(response) => return response,
+    };
 
     // Alpha raises a validation error for an empty or malformed additions list
     // before anything else is examined.
@@ -2395,14 +2420,15 @@ async fn swarm_expand_inner(
         }
     }
     // Alpha's max_tasks budget, read from the goal's persisted budget.
-    let goal = match tasks.get_goal(goal_id).await.map_err(phoenix_error)? {
-        Some(goal) => goal,
-        None => {
+    let goal = match tasks.get_goal(goal_id).await {
+        Ok(Some(goal)) => goal,
+        Ok(None) => {
             return api_error(
                 StatusCode::NOT_FOUND,
                 format!("swarm {} is bound to goal {}, which no longer exists", swarm.id, swarm.goal_id),
             )
         }
+        Err(error) => return phoenix_error(error),
     };
     let max_tasks: Option<u32> = goal
         .budget
@@ -2826,11 +2852,18 @@ async fn swarm_events_stream(
             match repository.swarm_events(&swarm_id, 500).await {
                 Ok(mut events) => {
                     events.sort_by_key(|event| event.seq);
-                    for event in events.iter().filter(|event| event.seq > cursor) {
-                        cursor = event.seq;
+                    for event in events.iter() {
+                        // Compare against a copy: the loop body advances `cursor`,
+                        // so a filtering closure holding it would borrow for the
+                        // whole iteration.
+                        let sequence = event.seq;
+                        if sequence <= cursor {
+                            continue;
+                        }
+                        cursor = sequence;
                         yield Ok::<Event, std::convert::Infallible>(
                             Event::default()
-                                .id(cursor.to_string())
+                                .id(sequence.to_string())
                                 .event(event.kind.clone())
                                 .data(crate::workforce::alpha_swarm_event_json(event).to_string()),
                         );
@@ -3343,8 +3376,4 @@ fn bot_json(bot: &phoenix_storage::BotRow) -> Value {
         "max_concurrency": bot.max_concurrency,
         "created_at": bot.created_at,
     })
-}
-
-fn api_error(status: StatusCode, message: &str) -> Response {
-    (status, Json(json!({"error": message}))).into_response()
 }

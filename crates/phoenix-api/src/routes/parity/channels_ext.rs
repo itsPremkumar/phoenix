@@ -92,12 +92,13 @@ fn provider_fields(provider: &str) -> &'static [(&'static str, &'static str, boo
     }
 }
 
-fn provider_display(provider: &str) -> &'static str {
+fn provider_display(provider: &str) -> &str {
     PROVIDERS
         .iter()
-        .chain(PHOENIX_ONLY_PROVIDERS.iter())
+        .map(|(id, display, auth_mode)| (*id, *display, *auth_mode))
+        .chain(PHOENIX_ONLY_PROVIDERS.iter().map(|(id, display)| (*id, *display, "credential")))
         .find(|(id, _, _)| *id == provider)
-        .map(|(_, display, _)| *display)
+        .map(|(_, display, _)| display)
         .unwrap_or(provider)
 }
 
@@ -282,6 +283,7 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
     };
     let providers: Vec<Value> = PROVIDERS
         .iter()
+        .map(|(id, display, auth_mode)| (*id, *display, *auth_mode))
         .chain(PHOENIX_ONLY_PROVIDERS.iter().map(|(id, name)| (*id, *name, "credential")))
         .map(|(id, display, auth_mode)| {
             let record = configured.iter().find(|record| record.record_id == *id);
@@ -324,7 +326,7 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
             // is not configured.
             let connection = connections
                 .iter()
-                .filter(|row| row.body.get("provider").and_then(Value::as_str) == Some(*id))
+                .filter(|row| row.body.get("provider").and_then(Value::as_str) == Some(id))
                 .max_by(|left, right| left.created_at.cmp(&right.created_at));
             let connection_status = match connection {
                 Some(row) if configured || row.state != "connected" => row.state.clone(),
@@ -483,15 +485,15 @@ async fn set_runtime_config(
                             settings.get(*name).and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty())
                         }
                     });
-                created(json!({
+                return created(json!({
                     "provider": channel,
                     "configured": required_configured,
                     "connected": false,
                     "applies_on_restart": true,
                     "detail": "credentials are encrypted and stored in the owner-scoped SurrealDB ledger; saving them does not connect the provider or start an adapter",
-                }))
+                }));
             }
-            Err(response) => response,
+            Err(response) => return response,
         }
     } else if body.get("values").is_some() {
         return bad("`values` must be an object containing provider credential fields");
@@ -926,7 +928,10 @@ async fn activate_channel(
     let adapter: std::sync::Arc<dyn phoenix_channels::manager::ChannelAdapter> = match channel.as_str() {
         "feishu" => {
             let app_id = setting("app_id").unwrap_or_default();
-            let app_secret = decrypted("app_secret")?;
+            let app_secret = match decrypted("app_secret") {
+                Ok(value) => value,
+                Err(response) => return response,
+            };
             std::sync::Arc::new(phoenix_channels::relay::FeishuAdapter::new(app_id, app_secret))
         }
         "dingtalk" => {
@@ -939,21 +944,33 @@ async fn activate_channel(
             std::sync::Arc::new(phoenix_channels::relay::DingTalkAdapter::new(access_token, secret))
         }
         "wecom" => {
-            let key = decrypted("bot_secret")?;
+            let key = match decrypted("bot_secret") {
+                Ok(value) => value,
+                Err(response) => return response,
+            };
             std::sync::Arc::new(phoenix_channels::relay::WeComAdapter::new(key))
         }
         "wechat" => std::sync::Arc::new(phoenix_channels::relay::WeChatAdapter::new(true)),
         "buzz" => std::sync::Arc::new(phoenix_channels::relay::BuzzAdapter::new(true)),
         "telegram" => {
-            let token = decrypted("bot_token")?;
+            let token = match decrypted("bot_token") {
+                Ok(value) => value,
+                Err(response) => return response,
+            };
             std::sync::Arc::new(phoenix_channels::telegram::TelegramAdapter::new(token))
         }
         "discord" => {
-            let token = decrypted("bot_token")?;
+            let token = match decrypted("bot_token") {
+                Ok(value) => value,
+                Err(response) => return response,
+            };
             std::sync::Arc::new(phoenix_channels::discord_slack::DiscordAdapter::new(token, Vec::new()))
         }
         "slack" => {
-            let token = decrypted("bot_token")?;
+            let token = match decrypted("bot_token") {
+                Ok(value) => value,
+                Err(response) => return response,
+            };
             std::sync::Arc::new(phoenix_channels::discord_slack::SlackAdapter::new(token, Vec::new()))
         }
         other => {

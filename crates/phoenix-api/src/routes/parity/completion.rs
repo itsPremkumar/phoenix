@@ -3259,21 +3259,23 @@ async fn approve_gate(
         "reason": reason,
     });
     let record = match mutate(&ledger, COLLECTION, &scope_id, |current| {
-        let entry = find_child_mut(current, "gates", &gate)?;
-        entry["approval"] = approval.clone();
+        {
+            let entry = find_child_mut(current, "gates", &gate)?;
+            entry["approval"] = approval.clone();
+            // Legacy gates used `approved` as their pass state; keep that reading
+            // alive while Alpha reads the grant itself.
+            if engine::gate_status(entry) == "passed" || entry.get("state").and_then(Value::as_str) == Some("reviewed") {
+                entry["state"] = json!("approved");
+                entry["status"] = json!("passed");
+            }
+            entry["updated_at"] = json!(now);
+        }
         if !current.get("approvals").map(Value::is_object).unwrap_or(false) {
             current["approvals"] = json!({});
         }
         if let Some(approvals) = current.get_mut("approvals").and_then(Value::as_object_mut) {
             approvals.insert(gate.clone(), approval.clone());
         }
-        // Legacy gates used `approved` as their pass state; keep that reading
-        // alive while Alpha reads the grant itself.
-        if engine::gate_status(entry) == "passed" || entry.get("state").and_then(Value::as_str) == Some("reviewed") {
-            entry["state"] = json!("approved");
-            entry["status"] = json!("passed");
-        }
-        entry["updated_at"] = json!(now);
         Ok(())
     })
     .await

@@ -360,7 +360,7 @@ async fn execute_command(
     let mut prompt = command.prompt.trim().to_owned();
     if !arguments.is_empty() {
         prompt.push_str("\n\nOperator-provided command input:\n");
-        prompt.push_str(arguments);
+        prompt.push_str(&arguments);
     }
     let agent = state.agent.clone().with_memory_owner(&owner_id);
     match agent.execute_turn(thread_id, &prompt).await {

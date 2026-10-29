@@ -926,7 +926,7 @@ pub(crate) fn evaluate_freshness(
                         format!("declared input `{path}` is gone, so this evidence covers nothing"),
                     )
                 }
-                Some(current) if current != digest.as_str() => {
+                Some(current) if Some(current.as_str()) != digest.as_str() => {
                     return (
                         "stale".into(),
                         format!("declared input `{path}` changed after this evidence was recorded"),

@@ -37,9 +37,10 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
+use phoenix_core::{RunId, ThreadId};
 use phoenix_identity::Principal;
 use phoenix_storage::capability_ledger::{CapabilityLedger, LedgerRecord};
-use phoenix_storage::PeerRepository;
+use phoenix_storage::{PeerPairingRow, PeerRepository};
 
 use super::{
     bad, conflict, created, journal, ledger_for, limit_from, load, map_error, new_id, not_found,
@@ -1349,7 +1350,7 @@ async fn invite(
         None
     };
     let epoch = if query.include_secret {
-        match super::peer_invite::next_epoch(&ledger).await {
+        match super::peer_invite::next_epoch(ledger.as_ref()).await {
             Ok(epoch) => Some(epoch),
             Err(error) => return map_error(error),
         }
@@ -1575,7 +1576,7 @@ async fn set_auto_reply(
         Some(enabled) => enabled,
         None => return bad("`enabled` is required"),
     };
-    if enabled && !pairing.is_some_and(|pairing| pairing.state == "paired") {
+    if enabled && !pairing.as_ref().is_some_and(|pairing| pairing.state == "paired") {
         return conflict("auto-reply can only be enabled for an active paired peer");
     }
     if pairing.is_none() {
@@ -3056,7 +3057,7 @@ async fn remote_pair(
         // connection strings. Invalid codes continue through the normal invite
         // validator below and retain the existing bounded throttle response.
         if valid_code {
-            let already_consumed = match super::peer_invite::epoch_was_consumed(&throttle_ledger, epoch).await {
+            let already_consumed = match super::peer_invite::epoch_was_consumed(throttle_ledger.as_ref(), epoch).await {
                 Ok(consumed) => consumed,
                 Err(error) => {
                     tracing::error!(%error, "could not read durable peer invite replay state");
@@ -3071,7 +3072,7 @@ async fn remote_pair(
             let replayed = if already_consumed {
                 true
             } else if invite_is_current {
-                match super::peer_invite::consume_epoch(&throttle_ledger, epoch).await {
+                match super::peer_invite::consume_epoch(throttle_ledger.as_ref(), epoch).await {
                     Ok(consumed) => !consumed,
                     Err(error) => {
                         tracing::error!(%error, "durable peer invite replay guard failed");
