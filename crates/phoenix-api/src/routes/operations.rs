@@ -278,6 +278,67 @@ pub struct SubmitCredential {
     pub name: Option<String>,
 }
 
+/// Encrypt and persist one owner-scoped credential using the same vault contract as the
+/// public credential submission endpoint. The plaintext is never written to the ledger or
+/// returned to an API caller.
+pub(crate) async fn store_credential_secret(
+    ledger: &std::sync::Arc<dyn phoenix_storage::CapabilityLedger>,
+    owner_id: &str,
+    provider: &str,
+    name: &str,
+    secret: &str,
+) -> Result<String, Response> {
+    let provider = provider.trim().to_ascii_lowercase();
+    let name = name.trim().to_ascii_lowercase();
+    if !valid_credential_segment(&provider)
+        || !valid_credential_segment(&name)
+        || secret.trim().is_empty()
+        || secret.len() > 65_536
+    {
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "provider and name must be 1-64 ASCII letters, digits, dot, dash or underscore; the secret must be non-empty and at most 65536 bytes",
+        ));
+    }
+    let context_provider = format!("credential-vault:{provider}");
+    let encrypted = crate::routes::parity::channels_ext::encrypt_channel_secret(
+        secret,
+        owner_id,
+        &context_provider,
+        &name,
+    )
+    .map_err(|error| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "error": error,
+                "requirement": "PHOENIX_CREDENTIAL_KEY",
+                "category": "credential_encryption_unavailable",
+            })),
+        )
+            .into_response()
+    })?;
+    let credential_ref = format!("credref_{}", phoenix_core::MemoryId::new().simple());
+    ledger
+        .put_and_append_event(
+            "credential_vault",
+            &credential_ref,
+            "stored",
+            json!({
+                "provider": provider,
+                "name": name,
+                "encrypted_secret": encrypted,
+                "created_at": chrono::Utc::now().to_rfc3339(),
+            }),
+            Some(0),
+            "credential_stored",
+            json!({"provider": provider, "name": name}),
+        )
+        .await
+        .map_err(crate::routes::parity::map_error)?;
+    Ok(credential_ref)
+}
+
 /// Resolve an owner-scoped credential reference for an internal runtime consumer.
 /// This helper never returns the value through an HTTP response; callers should only
 /// expose it to the client that needs to construct an authenticated request.
@@ -1480,113 +1541,72 @@ async fn submit_credential(
 ) -> Response {
     let provider = body.provider.trim().to_ascii_lowercase();
     let name = body.name.as_deref().unwrap_or("api_key").trim().to_ascii_lowercase();
-    if !valid_credential_segment(&provider)
-        || !valid_credential_segment(&name)
-        || body.secret.trim().is_empty()
-        || body.secret.len() > 65_536
-    {
-        return api_error(
-            StatusCode::BAD_REQUEST,
-            "provider and name must be 1-64 ASCII letters, digits, dot, dash or underscore; the secret must be non-empty and at most 65536 bytes",
-        );
-    }
     let ledger = match crate::routes::parity::ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
     let owner_id = crate::memory_owner_for_principal(&principal);
-    let context_provider = format!("credential-vault:{provider}");
-    let encrypted = match crate::routes::parity::channels_ext::encrypt_channel_secret(
-        &body.secret,
+    let credential_ref = match store_credential_secret(
+        &ledger,
         &owner_id,
-        &context_provider,
+        &provider,
         &name,
-    ) {
-        Ok(encrypted) => encrypted,
-        Err(error) => {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({
-                    "error": error,
-                    "requirement": "PHOENIX_CREDENTIAL_KEY",
-                    "category": "credential_encryption_unavailable",
-                })),
-            )
-                .into_response()
-        }
-    };
-    let credential_ref = format!("credref_{}", phoenix_core::MemoryId::new().simple());
-    let record = json!({
-        "provider": provider,
-        "name": name,
-        "encrypted_secret": encrypted,
-        "created_at": chrono::Utc::now().to_rfc3339(),
-    });
-    match ledger
-        .put_and_append_event(
-            "credential_vault",
-            &credential_ref,
-            "stored",
-            record,
-            Some(0),
-            "credential_stored",
-            json!({"provider": provider, "name": name}),
-        )
-        .await
+        &body.secret,
+    )
+    .await
     {
-        Ok(_) => {
-            let mut request_updated = false;
-            match ledger.list(CREDENTIAL_REQUEST, Some("pending"), 500).await {
-                Ok(requests) => {
-                    if let Some(request) = requests.into_iter().find(|request| {
-                        request.body.get("provider").and_then(Value::as_str) == Some(provider.as_str())
-                            && request.body.get("name").and_then(Value::as_str) == Some(name.as_str())
-                    }) {
-                        let mut request_body = request.body.clone();
-                        request_body["credential_ref"] = json!(credential_ref);
-                        request_body["resolved_at"] = json!(chrono::Utc::now().to_rfc3339());
-                        request_updated = match ledger
-                            .put_and_append_event(
-                                CREDENTIAL_REQUEST,
-                                &request.record_id,
-                                "supplied",
-                                request_body,
-                                Some(request.version),
-                                "credential_supplied",
-                                json!({"credential_ref": credential_ref}),
-                            )
-                            .await
-                        {
-                            Ok(_) => true,
-                            Err(error) => {
-                                tracing::warn!(
-                                    request_id = %request.record_id,
-                                    credential_ref = %credential_ref,
-                                    error = %error,
-                                    "credential stored but matching request transition failed"
-                                );
-                                false
-                            }
-                        };
+        Ok(credential_ref) => credential_ref,
+        Err(response) => return response,
+    };
+    let mut request_updated = false;
+    match ledger.list(CREDENTIAL_REQUEST, Some("pending"), 500).await {
+        Ok(requests) => {
+            if let Some(request) = requests.into_iter().find(|request| {
+                request.body.get("provider").and_then(Value::as_str) == Some(provider.as_str())
+                    && request.body.get("name").and_then(Value::as_str) == Some(name.as_str())
+            }) {
+                let mut request_body = request.body.clone();
+                request_body["credential_ref"] = json!(credential_ref);
+                request_body["resolved_at"] = json!(chrono::Utc::now().to_rfc3339());
+                request_updated = match ledger
+                    .put_and_append_event(
+                        CREDENTIAL_REQUEST,
+                        &request.record_id,
+                        "supplied",
+                        request_body,
+                        Some(request.version),
+                        "credential_supplied",
+                        json!({"credential_ref": credential_ref}),
+                    )
+                    .await
+                {
+                    Ok(_) => true,
+                    Err(error) => {
+                        tracing::warn!(
+                            request_id = %request.record_id,
+                            credential_ref = %credential_ref,
+                            error = %error,
+                            "credential stored but matching request transition failed"
+                        );
+                        false
                     }
-                }
-                Err(error) => tracing::warn!(error = %error, "credential stored but pending request state could not be read"),
+                };
             }
-            (
-                StatusCode::CREATED,
-                Json(json!({
-                    "provider": provider,
-                    "name": name,
-                    "credential_ref": credential_ref,
-                    "stored": true,
-                    "storage": "surrealdb_encrypted",
-                    "request_updated": request_updated,
-                })),
-            )
-                .into_response()
         }
-        Err(error) => crate::routes::parity::map_error(error),
+        Err(error) => tracing::warn!(error = %error, "credential stored but pending request state could not be read"),
     }
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "provider": provider,
+            "name": name,
+            "credential_ref": credential_ref,
+            "stored": true,
+            "storage": "surrealdb_encrypted",
+            "request_updated": request_updated,
+        })),
+    )
+        .into_response()
 }
 
 async fn clear_credentials(State(state): State<AppState>, principal: Principal) -> Response {

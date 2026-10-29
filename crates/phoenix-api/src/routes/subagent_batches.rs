@@ -991,7 +991,9 @@ fn evaluate_batch_acceptance_records(
     let mut all_met = true;
     for criterion in criteria {
         let lowered = criterion.to_lowercase();
-        let (kind, path, expected) = if lowered.contains("file")
+        let (kind, path, expected) = if criterion == "Auto-detected project test suite passes." {
+            ("auto_test", None, None)
+        } else if lowered.contains("file")
             && lowered.contains("read")
             && lowered.contains("exact")
         {
@@ -1010,6 +1012,23 @@ fn evaluate_batch_acceptance_records(
         } else {
             return None;
         };
+
+        if kind == "auto_test" {
+            let (passed, evidence_text) = evaluate_auto_test_receipt(
+                &calls,
+                &requests,
+                &completions,
+                &tool_results,
+            )?;
+            all_met &= passed;
+            verdicts.push(json!({
+                "criterion": criterion,
+                "status": if passed { "met" } else { "not_met" },
+                "evidence": evidence_text,
+                "evidence_kind": "test_result",
+            }));
+            continue;
+        }
 
         let mut latest_write: std::collections::HashMap<&str, &BatchToolEvidence> =
             std::collections::HashMap::new();
@@ -1078,11 +1097,90 @@ fn evaluate_batch_acceptance_records(
     }
     Some(json!({
         "status": if all_met { "met" } else { "not_met" },
-        "evaluator": "phoenix_run_tool_readback_v1",
-        "reason": if all_met { "Every declared criterion has correlated successful file readback evidence." } else { "One or more declared criteria did not match the measured file readback." },
+        "evaluator": "phoenix_run_tool_evidence_v2",
+        "reason": if all_met { "Every declared criterion has correlated Phoenix tool evidence." } else { "One or more declared criteria did not match the measured Phoenix tool evidence." },
         "criteria": verdicts,
         "evaluated_at": now_seconds(),
     }))
+}
+
+/// Accept only the latest, unique Phoenix auto-test invocation and its persisted tool receipt.
+/// The receipt is produced after a detected fixed argv exits; arbitrary commands, timeouts,
+/// truncated output, missing exit codes and failed invocations cannot satisfy the criterion.
+fn evaluate_auto_test_receipt(
+    calls: &std::collections::HashMap<String, ToolCall>,
+    requests: &std::collections::HashMap<String, (String, i64)>,
+    completions: &std::collections::HashMap<String, (bool, bool, i64)>,
+    tool_results: &std::collections::HashMap<String, (String, String)>,
+) -> Option<(bool, String)> {
+    let mut candidates = calls
+        .iter()
+        .filter(|(_, call)| call.name == "auto_test_and_repair")
+        .map(|(call_id, call)| {
+            let (name, requested_seq) = requests.get(call_id)?;
+            if name != "auto_test_and_repair" {
+                return None;
+            }
+            Some((call_id.as_str(), call, *requested_seq))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let latest_seq = candidates.iter().map(|(_, _, seq)| *seq).max()?;
+    candidates.retain(|(_, _, seq)| *seq == latest_seq);
+    if candidates.len() != 1 {
+        return None;
+    }
+    let (call_id, call, requested_seq) = candidates.pop()?;
+    let args = call.arguments.as_object()?;
+    if args.keys().any(|key| !matches!(key.as_str(), "cwd" | "timeout_seconds")) {
+        return None;
+    }
+    if let Some(cwd) = args.get("cwd") {
+        if !cwd.as_str().is_some_and(|value| !value.trim().is_empty()) {
+            return None;
+        }
+    }
+    if let Some(timeout) = args.get("timeout_seconds") {
+        if !timeout.as_u64().is_some_and(|value| (1..=600).contains(&value)) {
+            return None;
+        }
+    }
+    let (succeeded, truncated, completed_seq) = completions.get(call_id).copied()?;
+    if !succeeded || truncated || completed_seq <= requested_seq {
+        return None;
+    }
+    let (tool_name, content) = tool_results.get(call_id)?;
+    if tool_name != "auto_test_and_repair" {
+        return None;
+    }
+    let receipt: Value = serde_json::from_str(content).ok()?;
+    if receipt.get("execution").and_then(Value::as_str) != Some("argv")
+        || receipt.get("timed_out").and_then(Value::as_bool) != Some(false)
+        || receipt.get("truncated").and_then(Value::as_bool) != Some(false)
+    {
+        return None;
+    }
+    let command = receipt.get("command")?.as_array()?;
+    if command.is_empty()
+        || !command
+            .iter()
+            .all(|part| part.as_str().is_some_and(|text| !text.is_empty()))
+    {
+        return None;
+    }
+    let exit_code = receipt.get("exit_code")?.as_i64()?;
+    let failure_count = receipt.get("failure_count")?.as_u64()?;
+    let ecosystem = receipt.get("ecosystem")?.as_str()?;
+    match receipt.get("status")?.as_str()? {
+        "passed" if succeeded && exit_code == 0 && failure_count == 0 => Some((
+            true,
+            format!("correlated {ecosystem} argv test receipt; exit_code=0; failure_count=0"),
+        )),
+        "failed" if exit_code != 0 && failure_count > 0 => Some((
+            false,
+            format!("correlated {ecosystem} argv test receipt; exit_code={exit_code}; failure_count={failure_count}"),
+        )),
+        _ => None,
+    }
 }
 
 fn reset_failed_item_for_retry(item: &mut Value) -> bool {
@@ -2386,7 +2484,7 @@ mod tests {
         cancel_pending_item, effective_requested_concurrency, export_filename, keyed_batch_id,
         live_batch_item_ids, public_batch_item, public_batch_summary, reset_failed_item_for_retry,
         recover_expired_lease, retryable_worker_error, set_acceptance_outcome,
-        evaluate_batch_acceptance_records,
+        evaluate_auto_test_receipt, evaluate_batch_acceptance_records,
         total_acceptance_bytes, valid_acceptance_criteria,
         truncate_chars, valid_batch_limit, valid_item_page, CreateBatchItem,
     };
@@ -2583,6 +2681,64 @@ mod tests {
             &messages,
             &events,
         ).is_none());
+    }
+
+    #[test]
+    fn auto_test_acceptance_requires_latest_correlated_complete_receipt() {
+        use phoenix_core::ToolCall;
+        use std::collections::HashMap;
+
+        let make_evidence = |arguments: Value, receipt: Value| {
+            let calls = HashMap::from([(
+                "test-1".to_owned(),
+                ToolCall {
+                    id: "test-1".into(),
+                    name: "auto_test_and_repair".into(),
+                    arguments,
+                },
+            )]);
+            let requests = HashMap::from([("test-1".to_owned(), ("auto_test_and_repair".into(), 4))]);
+            let completions = HashMap::from([("test-1".to_owned(), (true, false, 6))]);
+            let results = HashMap::from([("test-1".to_owned(), ("auto_test_and_repair".into(), receipt.to_string()))]);
+            (calls, requests, completions, results)
+        };
+        let passing = json!({
+            "status":"passed", "execution":"argv", "ecosystem":"rust_cargo",
+            "command":["cargo","test"], "exit_code":0, "failure_count":0,
+            "timed_out":false, "truncated":false
+        });
+        let evidence = make_evidence(json!({"timeout_seconds":60}), passing.clone());
+        assert_eq!(
+            evaluate_auto_test_receipt(&evidence.0, &evidence.1, &evidence.2, &evidence.3)
+                .unwrap()
+                .0,
+            true
+        );
+
+        let custom_command = make_evidence(json!({"test_command":"cargo test"}), passing);
+        assert!(evaluate_auto_test_receipt(
+            &custom_command.0,
+            &custom_command.1,
+            &custom_command.2,
+            &custom_command.3,
+        )
+        .is_none());
+
+        let truncated = make_evidence(
+            json!({}),
+            json!({
+                "status":"passed", "execution":"argv", "ecosystem":"rust_cargo",
+                "command":["cargo","test"], "exit_code":0, "failure_count":0,
+                "timed_out":false, "truncated":true
+            }),
+        );
+        assert!(evaluate_auto_test_receipt(
+            &truncated.0,
+            &truncated.1,
+            &truncated.2,
+            &truncated.3,
+        )
+        .is_none());
     }
 
     #[test]

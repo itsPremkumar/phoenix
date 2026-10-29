@@ -121,6 +121,9 @@ pub struct AppState {
     pub(crate) war_room_repository: Option<std::sync::Arc<dyn phoenix_storage::WarRoomRepository>>,
     /// True only when the durable MCP task poll/cancel worker is started.
     pub(crate) mcp_task_worker_available: bool,
+    /// True only when the host started the agent task worker that advances
+    /// durable swarm-assigned goal tasks.
+    pub(crate) task_worker_available: bool,
     /// Optional backend for bot profiles and operator-visible agent catalogs.
     pub(crate) bot_repository: Option<std::sync::Arc<dyn phoenix_storage::BotRepository>>,
     /// Optional owner-scoped backend for durable swarm lifecycle and membership.
@@ -606,6 +609,7 @@ pub fn router_with_automations(
             mcp_task_repository: None,
             war_room_repository: None,
             mcp_task_worker_available: false,
+            task_worker_available: false,
             goal_repository: None,
             goal_contract_repository: None,
             tool_ledger_repository: None,
@@ -712,6 +716,8 @@ pub struct Extras {
     pub war_room_repository: Option<std::sync::Arc<dyn phoenix_storage::WarRoomRepository>>,
     /// Host lifecycle reports whether the MCP task worker is running.
     pub mcp_task_worker_available: bool,
+    /// Host lifecycle reports whether the durable agent task worker is running.
+    pub task_worker_available: bool,
     /// Optional owner-scoped goal loop repository shared with agent turns.
     pub goal_repository: Option<std::sync::Arc<dyn phoenix_storage::GoalRepository>>,
     /// Optional owner-scoped goal contract and evidence repository.
@@ -1402,6 +1408,7 @@ pub fn router_with_extras(
             mcp_task_repository: extras.mcp_task_repository,
             war_room_repository: extras.war_room_repository,
             mcp_task_worker_available: extras.mcp_task_worker_available,
+            task_worker_available: extras.task_worker_available,
             swarm_repository: extras.swarm_repository,
             bot_repository: extras.bot_repository,
             agent_message_repository: extras.agent_message_repository,
@@ -1917,13 +1924,94 @@ async fn vitals(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn models(State(state): State<AppState>) -> Json<Value> {
-    let models = state.config.models.iter().map(|model| json!({
-        "id":model.id,"provider":model.provider,"model":model.model,"display_name":model.display_name,
-        "context_window":model.context_window,"max_output_tokens":model.max_output_tokens,
-        "capabilities":model.capabilities,"pricing":model.pricing,"tags":model.tags,
-    })).collect::<Vec<_>>();
-    Json(json!({"data":models,"default_model":state.config.default_model}))
+async fn models(State(state): State<AppState>, principal: Principal) -> Response {
+    if !state.auth.allows(
+        &principal,
+        phoenix_identity::Permission::new(
+            phoenix_identity::Resource::Models,
+            phoenix_identity::Action::Read,
+        ),
+    ) {
+        return api_error(StatusCode::FORBIDDEN, "model read permission is required");
+    }
+    let provider_categories = match state.config.model_catalog() {
+        Ok(catalog) => catalog
+            .into_iter()
+            .map(|provider| (provider.id, provider.category))
+            .collect::<std::collections::HashMap<_, _>>(),
+        Err(error) => return api_error(StatusCode::SERVICE_UNAVAILABLE, error),
+    };
+    let mut models = state.config.models.iter().map(|model| {
+        let category = provider_categories.get(&model.provider).map(String::as_str);
+        let capabilities = model.capabilities.as_ref();
+        let supports_vision = capabilities.and_then(|capabilities| match capabilities.image_input {
+            phoenix_core::CapabilityState::Supported => Some(true),
+            phoenix_core::CapabilityState::Unsupported => Some(false),
+            phoenix_core::CapabilityState::Unknown | phoenix_core::CapabilityState::NotVerified => None,
+        });
+        let supports_tools = capabilities.and_then(|capabilities| match capabilities.tool_calling {
+            phoenix_core::CapabilityState::Supported => Some(true),
+            phoenix_core::CapabilityState::Unsupported => Some(false),
+            phoenix_core::CapabilityState::Unknown | phoenix_core::CapabilityState::NotVerified => None,
+        });
+        let is_free = category.is_some_and(|category| {
+            matches!(category, "keyless_free" | "recurring_free" | "free_gateway" | "trial_credits")
+        }) || model.tags.iter().any(|tag| tag.eq_ignore_ascii_case("free"));
+        let input_price = (model.pricing.input_per_million.is_finite()
+            && model.pricing.input_per_million > 0.0)
+            .then_some(model.pricing.input_per_million)
+            .or_else(|| is_free.then_some(0.0));
+        let output_price = (model.pricing.output_per_million.is_finite()
+            && model.pricing.output_per_million > 0.0)
+            .then_some(model.pricing.output_per_million)
+            .or_else(|| is_free.then_some(0.0));
+        json!({
+            "id": model.id,
+            "name": model.id,
+            "provider": model.provider,
+            "model": model.model,
+            "display_name": if model.display_name.trim().is_empty() { &model.id } else { &model.display_name },
+            "description": Value::Null,
+            "supports_thinking": model.supports_thinking,
+            "supports_reasoning_effort": false,
+            "supports_tools": supports_tools,
+            "supports_vision": supports_vision,
+            "context_window": model.context_window,
+            "max_output_tokens": model.max_output_tokens,
+            "input_price_per_million": input_price,
+            "output_price_per_million": output_price,
+            "reasoning_efforts": [],
+            "default_reasoning_effort": Value::Null,
+            "is_free": is_free,
+            "quota_type": category,
+            "capabilities": model.capabilities,
+            "pricing": model.pricing,
+            "tags": model.tags,
+            "default": state.config.default_model.as_deref() == Some(model.id.as_str()),
+            "runtime_applied": state.models.registry().get(&model.id).is_some(),
+        })
+    }).collect::<Vec<_>>();
+    let saved_models = match saved_provider_models(&state, &principal).await {
+        Ok(models) => models,
+        Err(error) => return api_error(StatusCode::SERVICE_UNAVAILABLE, error.public_message()),
+    };
+    for model in saved_models {
+        let id = model.get("id").and_then(Value::as_str);
+        if !models.iter().any(|configured| configured.get("id").and_then(Value::as_str) == id) {
+            models.push(model);
+        }
+    }
+    Json(json!({
+        "models": models,
+        "data": models,
+        "default_model": state.config.default_model,
+        "reasoning_effort_levels": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+        "reasoning_effort_labels": {
+            "none": "None", "minimal": "Minimal", "low": "Low", "medium": "Medium",
+            "high": "High", "xhigh": "Extra High", "max": "Maximum"
+        }
+    }))
+    .into_response()
 }
 
 async fn model_detail(
@@ -1940,8 +2028,8 @@ async fn model_detail(
     ) {
         return api_error(StatusCode::FORBIDDEN, "model read permission is required");
     }
-    match state.config.models.iter().find(|model| model.id == model_id) {
-        Some(model) => Json(json!({
+    if let Some(model) = state.config.models.iter().find(|model| model.id == model_id) {
+        return Json(json!({
             "id": model.id,
             "provider": model.provider,
             "model": model.model,
@@ -1952,10 +2040,136 @@ async fn model_detail(
             "pricing": model.pricing,
             "tags": model.tags,
             "default": state.config.default_model.as_deref() == Some(model.id.as_str()),
-        }))
-        .into_response(),
+            "runtime_applied": state.models.registry().get(&model.id).is_some(),
+        })).into_response();
+    }
+    let saved_models = match saved_provider_models(&state, &principal).await {
+        Ok(models) => models,
+        Err(error) => return api_error(StatusCode::SERVICE_UNAVAILABLE, error.public_message()),
+    };
+    match saved_models.into_iter().find(|model| model.get("id").and_then(Value::as_str) == Some(model_id.as_str())) {
+        Some(model) => Json(model).into_response(),
         None => api_error(StatusCode::NOT_FOUND, "configured model not found"),
     }
+}
+
+/// Read model metadata saved through the shared provider settings UI. These records
+/// are owner-scoped in the capability ledger; runtime availability describes whether a
+/// supported adapter, endpoint, and owner/operator credential are available for a run.
+async fn saved_provider_models(
+    state: &AppState,
+    principal: &Principal,
+) -> phoenix_core::Result<Vec<Value>> {
+    let Some(ledger) = state.capability_ledger.as_ref() else {
+        return Ok(Vec::new());
+    };
+    let owner = memory_owner_for_principal(principal);
+    let owner_ledger = ledger.scoped_to(&owner);
+    let records = owner_ledger.list("model_provider", None, 200).await?;
+    let catalog = state.config.model_catalog().map_err(PhoenixError::Config)?;
+    let provider_categories = catalog
+        .iter()
+        .map(|provider| (provider.id.clone(), provider.category.clone()))
+        .collect::<std::collections::HashMap<_, _>>();
+    let profiles = state.config.provider_profiles();
+    let mut models = Vec::new();
+    for record in records {
+        if record.state == "removed"
+            || !record.body.get("configured").and_then(Value::as_bool).unwrap_or(true)
+        {
+            continue;
+        }
+        let Some(provider) = record.body.get("provider").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(ids) = record.body.get("models").and_then(Value::as_array) else {
+            continue;
+        };
+        let runtime_provider = state.config.providers.iter().find(|item| item.id == provider);
+        let profile = profiles.get(provider);
+        let catalog_entry = catalog.iter().find(|item| item.id == provider);
+        let adapter_supported = provider == "custom"
+            || profile.is_some()
+            || catalog_entry
+                .and_then(|entry| entry.default_use.as_deref())
+                .is_some_and(|adapter| adapter.contains("ChatOpenAI"));
+        let endpoint_configured = record.body.get("base_url").and_then(Value::as_str).is_some_and(|url| !url.trim().is_empty())
+            || profile.is_some_and(|profile| profile.base_url.as_deref().is_some_and(|url| !url.trim().is_empty()))
+            || catalog_entry.is_some_and(|entry| entry.base_url.as_deref().is_some_and(|url| !url.trim().is_empty()));
+        let key_from_environment = record.body.get("api_key_env").and_then(Value::as_str).into_iter()
+            .chain(catalog_entry
+            .and_then(|entry| entry.key_env.as_deref())
+            .into_iter())
+            .chain(profile.into_iter().flat_map(|profile| profile.env_vars.iter().map(String::as_str)))
+            .any(|name| std::env::var(name).is_ok_and(|value| !value.trim().is_empty()));
+        let vault_credential = if let Some(reference) = record.body.get("credential_ref").and_then(Value::as_str) {
+            match owner_ledger.get("credential_vault", reference).await? {
+                Some(credential) => credential.body.get("provider").and_then(Value::as_str) == Some(provider),
+                None => false,
+            }
+        } else {
+            false
+        };
+        let keyless = profile.is_some_and(|profile| profile.auth_type == phoenix_config::AuthType::None)
+            || provider_categories.get(provider).is_some_and(|category| category == "keyless_free");
+        let header_auth = record
+            .body
+            .get("header_names")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .any(|name| matches!(name.to_ascii_lowercase().as_str(), "authorization" | "x-api-key" | "api-key" | "x-auth-token"));
+        let credential_available = vault_credential
+            || header_auth
+            || runtime_provider.is_some_and(|item| !item.api_key.is_empty())
+            || key_from_environment
+            || keyless;
+        let runtime_available = adapter_supported && endpoint_configured && credential_available;
+        for raw_id in ids.iter().filter_map(Value::as_str) {
+            let model_id = raw_id.trim();
+            if model_id.is_empty() || model_id.len() > 256 {
+                continue;
+            }
+            let id = if provider == "custom" { model_id.to_owned() } else { format!("{provider}:{model_id}") };
+            let selected = record.body.get("model_id").and_then(Value::as_str) == Some(model_id);
+            let display_name = if selected {
+                record.body.get("display_name").and_then(Value::as_str).unwrap_or(model_id)
+            } else {
+                model_id
+            };
+            let category = provider_categories.get(provider).map(String::as_str).unwrap_or("custom");
+            let is_free = matches!(category, "keyless_free" | "recurring_free" | "free_gateway" | "trial_credits");
+            models.push(json!({
+                "id": id,
+                "name": id,
+                "provider": provider,
+                "model": model_id,
+                "display_name": display_name,
+                "description": Value::Null,
+                "supports_thinking": false,
+                "supports_reasoning_effort": false,
+                "supports_tools": Value::Null,
+                "supports_vision": Value::Null,
+                "context_window": Value::Null,
+                "max_output_tokens": Value::Null,
+                "input_price_per_million": Value::Null,
+                "output_price_per_million": Value::Null,
+                "reasoning_efforts": [],
+                "default_reasoning_effort": Value::Null,
+                "is_free": is_free,
+                "quota_type": category,
+                "capabilities": Value::Null,
+                "pricing": Value::Null,
+                "tags": [],
+                "default": false,
+                "runtime_applied": false,
+                "runtime_available": runtime_available,
+                "configuration_state": if runtime_available { "owner_scoped_per_run" } else { "provider_runtime_not_ready" },
+            }));
+        }
+    }
+    Ok(models)
 }
 
 async fn list_tools(State(state): State<AppState>) -> Json<Value> {
@@ -5472,6 +5686,7 @@ async fn agent_for_run(
 ) -> Result<AgentRunner, Response> {
     let owner = memory_owner_for_principal(principal);
     let mut agent = state.agent.clone().with_memory_owner(&owner);
+    let mut run_model = model.map(str::to_owned);
     let assistant_id = match assistant_id {
         Some(value) if value.trim().is_empty() => {
             return Err(api_error(StatusCode::BAD_REQUEST, "assistant_id must not be empty"));
@@ -5494,12 +5709,270 @@ async fn agent_for_run(
         let Some(bot) = bot else {
             return Err(api_error(StatusCode::NOT_FOUND, format!("unknown assistant `{reference}`")));
         };
+        if run_model.is_none() {
+            run_model = bot.model.clone();
+        }
         agent = agent.specialize_for_bot(&bot).map_err(phoenix_error)?;
     }
-    if let Some(model) = model {
+    if let Some(model) = run_model.as_deref() {
+        if state.config.resolve_model_id(model).is_none() {
+            let Some((config, models)) = saved_model_runtime(state, principal, model).await? else {
+                return Err(api_error(StatusCode::BAD_REQUEST, format!("unknown configured model `{model}`")));
+            };
+            agent = agent.with_model_runtime(config, models);
+        }
         agent = agent.with_model_override(model).map_err(phoenix_error)?;
     }
     Ok(agent)
+}
+
+/// Resolve an owner-saved model into a per-run router without changing shared server state.
+/// A dynamic endpoint must use a Phoenix adapter profile, a catalog-declared OpenAI-compatible
+/// adapter, or the explicit custom OpenAI-compatible provider; its DNS answers are pinned only
+/// after the shared egress policy accepts them.
+async fn saved_model_runtime(
+    state: &AppState,
+    principal: &Principal,
+    requested_model: &str,
+) -> Result<Option<(Config, ModelRouter)>, Response> {
+    let Some(ledger) = state.capability_ledger.as_ref() else {
+        return Ok(None);
+    };
+    let owner = memory_owner_for_principal(principal);
+    let owner_ledger = ledger.scoped_to(&owner);
+    let records = match owner_ledger.list("model_provider", None, 200).await {
+        Ok(records) => records,
+        Err(error) => return Err(routes::parity::map_error(error)),
+    };
+    for record in records {
+        if record.state == "removed"
+            || !record.body.get("configured").and_then(Value::as_bool).unwrap_or(true)
+        {
+            continue;
+        }
+        let Some(provider_id) = record.body.get("provider").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(model_ids) = record.body.get("models").and_then(Value::as_array) else {
+            continue;
+        };
+        let model_id = model_ids.iter().filter_map(Value::as_str).find(|model_id| {
+            let canonical = if provider_id == "custom" {
+                (*model_id).to_owned()
+            } else {
+                format!("{provider_id}:{model_id}")
+            };
+            canonical == requested_model
+        });
+        let Some(model_id) = model_id else {
+            continue;
+        };
+
+        let mut config = state.config.clone();
+        let mut pinned_endpoint = None;
+        let provider_index = if let Some(index) = config.providers.iter().position(|provider| provider.id == provider_id) {
+            if !config.providers[index].enabled {
+                return Err(api_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("provider `{provider_id}` is disabled by Phoenix runtime configuration"),
+                ));
+            }
+            index
+        } else {
+            let profiles = config.provider_profiles();
+            let profile = profiles.get(provider_id).cloned();
+            let catalog_entry = config
+                .model_catalog()
+                .map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, error))?
+                .into_iter()
+                .find(|entry| entry.id == provider_id);
+            let catalog_declares_openai_compat = catalog_entry
+                .as_ref()
+                .and_then(|entry| entry.default_use.as_deref())
+                .is_some_and(|adapter| adapter.contains("ChatOpenAI"));
+            if provider_id != "custom" && profile.is_none() && !catalog_declares_openai_compat {
+                return Err(api_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    format!("Phoenix has no supported provider adapter profile for `{provider_id}`"),
+                ));
+            }
+            let saved_base_url = record.body.get("base_url").and_then(Value::as_str).filter(|url| !url.trim().is_empty());
+            let base_url = saved_base_url
+                .map(str::to_owned)
+                .or_else(|| profile.as_ref().and_then(|profile| profile.base_url.clone()))
+                .or_else(|| catalog_entry.as_ref().and_then(|entry| entry.base_url.clone()))
+                .ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "saved provider has no runtime endpoint"))?;
+            let saved_kind = record.body.get("kind").and_then(Value::as_str).unwrap_or("remote");
+            if !matches!(saved_kind, "remote" | "local") {
+                return Err(api_error(StatusCode::SERVICE_UNAVAILABLE, "saved provider kind is invalid"));
+            }
+            let allow_local = saved_kind == "local"
+                || profile.as_ref().is_some_and(|profile| profile.auth_type == phoenix_config::AuthType::None);
+            let (hostname, addresses) = routes::parity::surfaces::resolve_provider_runtime_addresses(
+                &base_url,
+                allow_local,
+            )
+            .await
+            .map_err(|error| api_error(StatusCode::BAD_REQUEST, error))?;
+            let profile_name = profile.as_ref().map(|profile| profile.name.clone());
+            let kind = profile
+                .as_ref()
+                .map(|profile| profile.wire_api.kind())
+                .unwrap_or(phoenix_core::ProviderKind::OpenAiCompatible);
+            let wire_api = profile
+                .as_ref()
+                .map(|profile| match profile.wire_api {
+                    phoenix_config::ProfileWireApi::Responses => phoenix_config::WireApi::Responses,
+                    _ => phoenix_config::WireApi::ChatCompletions,
+                })
+                .unwrap_or_default();
+            config.providers.push(phoenix_config::ProviderConfig {
+                id: provider_id.to_owned(),
+                enabled: true,
+                kind,
+                wire_api,
+                profile: profile_name,
+                base_url,
+                ..phoenix_config::ProviderConfig::default()
+            });
+            pinned_endpoint = Some((hostname, addresses));
+            config.providers.len() - 1
+        };
+        let resolved_provider = config
+            .resolve_providers()
+            .map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, error))?
+            .into_iter()
+            .find(|provider| provider.id == provider_id)
+            .ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "configured provider could not be resolved"))?;
+        if pinned_endpoint.is_none() {
+            if let Some(saved_base_url) = record.body.get("base_url").and_then(Value::as_str) {
+            let saved = saved_base_url.trim_end_matches('/');
+            let configured = resolved_provider.base_url.trim_end_matches('/');
+            if !saved.is_empty() && saved != configured {
+                return Err(api_error(
+                    StatusCode::CONFLICT,
+                    "saved provider endpoint differs from the operator-enabled runtime endpoint",
+                ));
+            }
+            }
+        }
+
+        if let Some(credential_ref) = record.body.get("credential_ref").and_then(Value::as_str) {
+            let credential = match owner_ledger.get("credential_vault", credential_ref).await {
+                Ok(Some(credential)) => credential,
+                Ok(None) => return Err(api_error(StatusCode::SERVICE_UNAVAILABLE, "saved provider credential is missing")),
+                Err(error) => return Err(routes::parity::map_error(error)),
+            };
+            if credential.body.get("provider").and_then(Value::as_str) != Some(provider_id) {
+                return Err(api_error(StatusCode::SERVICE_UNAVAILABLE, "saved provider credential does not match its provider"));
+            }
+            config.providers[provider_index].api_key = routes::operations::resolve_credential_ref(
+                state,
+                principal,
+                credential_ref,
+            )
+            .await?;
+        }
+        if let Some(env_name) = record.body.get("api_key_env").and_then(Value::as_str) {
+            let value = std::env::var(env_name)
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, format!("provider credential environment variable {} is unavailable", env_name)))?;
+            config.providers[provider_index].api_key = phoenix_security::Secret::new(value);
+        }
+        if let Some(headers_ref) = record.body.get("headers_ref").and_then(Value::as_str) {
+            let header_record = match owner_ledger.get("credential_vault", headers_ref).await {
+                Ok(Some(header_record)) => header_record,
+                Ok(None) => return Err(api_error(StatusCode::SERVICE_UNAVAILABLE, "saved provider headers are missing")),
+                Err(error) => return Err(routes::parity::map_error(error)),
+            };
+            if header_record.body.get("provider").and_then(Value::as_str) != Some(provider_id)
+                || header_record.body.get("name").and_then(Value::as_str) != Some("endpoint_headers")
+            {
+                return Err(api_error(StatusCode::SERVICE_UNAVAILABLE, "saved provider header reference is invalid"));
+            }
+            let encrypted_headers = routes::operations::resolve_credential_ref(state, principal, headers_ref).await?;
+            let value: Value = serde_json::from_str(encrypted_headers.expose())
+                .map_err(|_| api_error(StatusCode::SERVICE_UNAVAILABLE, "saved provider headers are not valid JSON"))?;
+            let headers = routes::parity::surfaces::validate_provider_headers(&value)
+                .map_err(|_| api_error(StatusCode::SERVICE_UNAVAILABLE, "saved provider headers failed validation"))?;
+            config.providers[provider_index].headers.extend(headers);
+        }
+        if config.providers[provider_index].api_key.is_empty() {
+            let profile = config.provider_profiles().get(provider_id).cloned();
+            let env_name = state
+                .config
+                .model_catalog()
+                .map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, error))?
+                .into_iter()
+                .find(|entry| entry.id == provider_id)
+                .and_then(|entry| entry.key_env)
+                .into_iter()
+                .chain(profile.into_iter().flat_map(|profile| profile.env_vars))
+                .find(|name| std::env::var(name).is_ok_and(|value| !value.trim().is_empty()));
+            if let Some(env_name) = env_name {
+                if let Ok(value) = std::env::var(env_name) {
+                    config.providers[provider_index].api_key = phoenix_security::Secret::new(value);
+                }
+            }
+        }
+        let profile = config
+            .provider_profiles()
+            .get(provider_id)
+            .cloned();
+        let keyless = profile.as_ref().is_some_and(|profile| profile.auth_type == phoenix_config::AuthType::None)
+            || state
+                .config
+                .model_catalog()
+                .map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, error))?
+                .iter()
+                .any(|entry| entry.id == provider_id && entry.category == "keyless_free");
+        let header_auth = config.providers[provider_index].headers.keys().any(|name| {
+            matches!(
+                name.to_ascii_lowercase().as_str(),
+                "authorization" | "x-api-key" | "api-key" | "x-auth-token"
+            )
+        });
+        if config.providers[provider_index].api_key.is_empty() && !keyless && !header_auth {
+            return Err(api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("provider `{provider_id}` has no usable API credential"),
+            ));
+        }
+
+        let runtime_model_id = if provider_id == "custom" {
+            model_id.to_owned()
+        } else {
+            format!("{provider_id}:{model_id}")
+        };
+        if !config.models.iter().any(|model| model.id == runtime_model_id) {
+            let display_name = if record.body.get("model_id").and_then(Value::as_str) == Some(model_id) {
+                record.body.get("display_name").and_then(Value::as_str).unwrap_or(model_id)
+            } else {
+                model_id
+            };
+            config.models.push(phoenix_config::ModelConfig {
+                id: runtime_model_id,
+                provider: provider_id.to_owned(),
+                model: model_id.to_owned(),
+                display_name: display_name.to_owned(),
+                ..phoenix_config::ModelConfig::default()
+            });
+        }
+        let router = if let Some((hostname, addresses)) = pinned_endpoint.as_ref() {
+            state.models.with_runtime_config_pinned(
+                &config,
+                provider_id,
+                hostname,
+                addresses,
+            )
+        } else {
+            state.models.with_runtime_config(&config)
+        }
+        .map_err(phoenix_error)?;
+        return Ok(Some((config, router)));
+    }
+    Ok(None)
 }
 
 /// Start a durable background run from the thread-scoped Alpha API surface.

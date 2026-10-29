@@ -78,6 +78,12 @@ pub struct ModelRouter {
     strict_capabilities: bool,
     /// The chain an auxiliary request walks.
     auxiliary: AuxiliaryRouter,
+    /// Capture is retained so request-scoped provider configuration can use the same
+    /// redaction and capture policy as adapters created during startup.
+    capture: Option<(
+        Arc<dyn crate::capture::CaptureSink>,
+        phoenix_security::redact::Redactor,
+    )>,
 }
 
 /// The result of querying one configured provider's live model catalog.
@@ -189,6 +195,7 @@ impl ModelRouter {
             phoenix_security::redact::Redactor,
         )>,
     ) -> PResult<Self> {
+        let retained_capture = capture.clone();
         // The provider profiles are resolved first: a provider that names a profile takes
         // its base URL and wire protocol from it.
         let resolved = config
@@ -248,6 +255,97 @@ impl ModelRouter {
                 free_only: config.auxiliary.free_only,
                 fallback_model: config.auxiliary.fallback_model.clone(),
             }),
+            capture: retained_capture,
+        })
+    }
+
+    /// Create a request-scoped router view using an updated configuration.
+    ///
+    /// Existing adapters, usage accounting, metrics, captures, breakers and auxiliary
+    /// routing are retained. Enabled adapters are rebuilt from the supplied configuration,
+    /// allowing an authenticated request to use an owner-resolved credential without
+    /// mutating the process-wide router.
+    pub fn with_runtime_config(
+        &self,
+        config: &phoenix_config::Config,
+    ) -> PResult<Self> {
+        self.with_runtime_config_and_pin(config, None)
+    }
+
+    /// Build a request-scoped router and pin one dynamic provider to egress-validated DNS
+    /// answers. The pinned client disables redirects so the request cannot escape that host.
+    pub fn with_runtime_config_pinned(
+        &self,
+        config: &phoenix_config::Config,
+        provider_id: &str,
+        hostname: &str,
+        addresses: &[std::net::SocketAddr],
+    ) -> PResult<Self> {
+        self.with_runtime_config_and_pin(config, Some((provider_id, hostname, addresses)))
+    }
+
+    fn with_runtime_config_and_pin(
+        &self,
+        config: &phoenix_config::Config,
+        pinned: Option<(&str, &str, &[std::net::SocketAddr])>,
+    ) -> PResult<Self> {
+        let resolved = config
+            .resolve_providers()
+            .map_err(PhoenixError::Config)?;
+        let mut providers = HashMap::new();
+        let mut breakers = HashMap::new();
+        for provider in resolved.iter().filter(|provider| provider.enabled) {
+            let adapter_config = AdapterConfig::from_parts(
+                provider.id.clone(),
+                provider.kind,
+                provider.wire_api,
+                provider.base_url.clone(),
+                provider.api_key.clone(),
+                provider.timeout_ms,
+                provider.max_retries,
+                provider.headers.clone(),
+            );
+            let mut adapter = match pinned {
+                Some((pinned_provider, hostname, addresses)) if pinned_provider == provider.id.as_str() => {
+                    ProviderAdapter::new_with_pinned_addresses(adapter_config, hostname, addresses)?
+                }
+                _ => ProviderAdapter::new(adapter_config)?,
+            };
+            if let Some((sink, base_redactor)) = self.capture.as_ref() {
+                let mut redactor = base_redactor.clone();
+                redactor.register_secret(provider.api_key.expose());
+                for value in provider.headers.values() {
+                    redactor.register_secret(value);
+                }
+                adapter = adapter.with_capture(sink.clone(), redactor);
+            }
+            let id = provider.id.clone();
+            providers.insert(
+                id.clone(),
+                ProviderEntry {
+                    adapter: Arc::new(adapter),
+                    retry: RetryPolicy::from_provider(provider),
+                },
+            );
+            breakers.insert(
+                id.clone(),
+                self.breakers
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| CircuitBreaker::new(3, Duration::from_secs(30))),
+            );
+        }
+        Ok(Self {
+            providers: Arc::new(providers),
+            registry: Arc::new(ModelRegistry::build(&config.models, &resolved)),
+            breakers: Arc::new(breakers),
+            usage_sink: self.usage_sink.clone(),
+            metrics: self.metrics.clone(),
+            default_model: config.default_model.clone(),
+            tier_selection: self.tier_selection.clone(),
+            strict_capabilities: config.agent.strict_capabilities,
+            auxiliary: self.auxiliary.clone(),
+            capture: self.capture.clone(),
         })
     }
 
@@ -288,6 +386,7 @@ impl ModelRouter {
             tier_selection: None,
             strict_capabilities: false,
             auxiliary: AuxiliaryRouter::new(AuxiliaryConfig::default()),
+            capture: None,
         }
     }
 
@@ -879,32 +978,26 @@ impl ModelRouter {
     /// unreachable provider.
     pub async fn discover_provider_models(&self) -> Vec<ProviderModelDiscovery> {
         let results = futures_util::future::join_all(self.providers.iter().map(|(provider, entry)| {
-            let provider = provider.clone();
-            let adapter = Arc::clone(&entry.adapter);
-            async move {
-                match adapter.list_models().await {
-                    Ok(models) => ProviderModelDiscovery {
-                        provider,
-                        ok: true,
-                        models,
-                        error: None,
-                    },
-                    Err(error) => {
-                        let (message, _) = phoenix_core::redact(&error.to_string());
-                        ProviderModelDiscovery {
-                            provider,
-                            ok: false,
-                            models: Vec::new(),
-                            error: Some(message),
-                        }
-                    }
-                }
-            }
+            discover_provider_catalog(provider.clone(), Arc::clone(&entry.adapter))
         }))
         .await;
         let mut results = results;
         results.sort_by(|left, right| left.provider.cmp(&right.provider));
         results
+    }
+
+    /// Discover one configured provider without probing unrelated providers. This is used by
+    /// permission-scoped diagnostics and avoids turning a single-provider request into an
+    /// outbound fan-out across every configured endpoint.
+    pub async fn discover_provider_models_for(
+        &self,
+        provider: &str,
+    ) -> Option<ProviderModelDiscovery> {
+        let entry = self.providers.get(provider)?;
+        Some(discover_provider_catalog(
+            provider.to_owned(),
+            Arc::clone(&entry.adapter),
+        ).await)
     }
 
     /// Embedding vectors for the given texts using the named model id.
@@ -935,6 +1028,29 @@ impl ModelRouter {
     /// problem from a provider problem without string matching.
     pub fn classify(error: &PhoenixError) -> ErrorClass {
         error.class()
+    }
+}
+
+async fn discover_provider_catalog(
+    provider: String,
+    adapter: Arc<dyn ChatProvider>,
+) -> ProviderModelDiscovery {
+    match adapter.list_models().await {
+        Ok(models) => ProviderModelDiscovery {
+            provider,
+            ok: true,
+            models,
+            error: None,
+        },
+        Err(error) => {
+            let (message, _) = phoenix_core::redact(&error.to_string());
+            ProviderModelDiscovery {
+                provider,
+                ok: false,
+                models: Vec::new(),
+                error: Some(message),
+            }
+        }
     }
 }
 
@@ -1311,5 +1427,24 @@ mod tests {
         assert!(matches!(error, PhoenixError::UnsupportedCapability { .. }));
         assert_eq!(provider.complete_calls.load(Ordering::SeqCst), 0);
         assert_eq!(ModelRouter::classify(&error), ErrorClass::Validation);
+    }
+
+    #[test]
+    fn runtime_configuration_is_request_scoped_and_keeps_the_original_registry_unchanged() {
+        let base = test_config();
+        let router = ModelRouter::build(&base, None, None).unwrap();
+        let mut request_config = base;
+        request_config.models.push(ModelConfig {
+            id: "echo:owner-model".into(),
+            provider: "echo".into(),
+            model: "owner-upstream-model".into(),
+            ..Default::default()
+        });
+
+        let request_router = router.with_runtime_config(&request_config).unwrap();
+
+        assert!(router.registry().get("echo:owner-model").is_none());
+        assert!(request_router.registry().get("echo:owner-model").is_some());
+        assert!(request_router.registry().get("m1").is_some());
     }
 }

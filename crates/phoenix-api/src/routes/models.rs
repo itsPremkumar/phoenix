@@ -62,7 +62,16 @@ async fn discover_models(
             return crate::api_error(StatusCode::CONFLICT, "configured provider is disabled");
         }
     }
-    let discovered = state.agent.discover_provider_models().await;
+    let discovered = if let Some(provider) = query.provider.as_deref() {
+        state
+            .agent
+            .discover_provider_models_for(provider)
+            .await
+            .into_iter()
+            .collect()
+    } else {
+        state.agent.discover_provider_models().await
+    };
     let providers = discovered
         .into_iter()
         .filter(|item| query.provider.as_deref().is_none_or(|provider| item.provider == provider))
@@ -95,7 +104,16 @@ async fn refresh_models(
             return crate::api_error(StatusCode::BAD_REQUEST, "enabled configured provider not found");
         }
     }
-    let discovered = state.agent.discover_provider_models().await;
+    let discovered = if let Some(provider) = body.provider.as_deref() {
+        state
+            .agent
+            .discover_provider_models_for(provider)
+            .await
+            .into_iter()
+            .collect()
+    } else {
+        state.agent.discover_provider_models().await
+    };
     let providers = discovered
         .into_iter()
         .filter(|item| body.provider.as_deref().is_none_or(|provider| item.provider == provider))

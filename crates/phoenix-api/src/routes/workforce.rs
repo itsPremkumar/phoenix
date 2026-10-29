@@ -1533,12 +1533,49 @@ async fn swarm_governor_status(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn swarm_evaluate(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
-    let swarms = state
-        .store
-        .list_swarms(None, None, 1000)
-        .await
-        .unwrap_or_default();
+async fn swarm_evaluate(
+    State(state): State<AppState>,
+    principal: crate::Principal,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Some(goal) = body.get("goal") {
+        let Some(goal) = goal.as_str().map(str::trim) else {
+            return api_error(StatusCode::BAD_REQUEST, "goal must be a string of 3..32000 bytes");
+        };
+        if !(3..=32_000).contains(&goal.len()) {
+            return api_error(StatusCode::BAD_REQUEST, "goal must be a string of 3..32000 bytes");
+        }
+        let items = match body.get("items") {
+            None | Some(Value::Null) => None,
+            Some(Value::Array(items)) if items.len() <= 1000 => {
+                let mut normalized = Vec::with_capacity(items.len());
+                for item in items {
+                    let Some(item) = item.as_str() else {
+                        return api_error(StatusCode::BAD_REQUEST, "items must contain only strings");
+                    };
+                    if item.len() > 32_000 {
+                        return api_error(StatusCode::BAD_REQUEST, "each item must be at most 32000 bytes");
+                    }
+                    normalized.push(item.to_owned());
+                }
+                Some(normalized)
+            }
+            Some(Value::Array(_)) => {
+                return api_error(StatusCode::BAD_REQUEST, "items may contain at most 1000 entries");
+            }
+            Some(_) => return api_error(StatusCode::BAD_REQUEST, "items must be an array of strings or null"),
+        };
+        let decision = phoenix_orchestrator::swarm_benefit::estimate_swarm_benefit(goal, items.as_deref());
+        return Json(json!(decision)).into_response();
+    }
+
+    // Preserve Phoenix's former status projection for clients that identify an
+    // existing swarm instead of asking Alpha's goal-feasibility question.
+    let owner = crate::memory_owner_for_principal(&principal);
+    let swarms = match state.swarms().scoped_to(&owner).list_swarms(None, None, 1000).await {
+        Ok(swarms) => swarms,
+        Err(error) => return crate::phoenix_error(error),
+    };
     let wanted = body.get("swarm_id").and_then(Value::as_str).unwrap_or("");
     let data = swarms
         .iter()

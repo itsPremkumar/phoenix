@@ -35,6 +35,7 @@ pub mod repair;
 pub mod rsi;
 pub mod rubric;
 pub mod supervision;
+pub mod swarm_benefit;
 pub mod transfer;
 
 pub use collaboration::{CollaborationError, CollaborationMode};

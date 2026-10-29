@@ -61,6 +61,9 @@ pub mod serde_optional_secret {
     }
 }
 
+/// Bundled Alpha-compatible catalog metadata for the shared provider settings UI.
+const BUILTIN_MODEL_CATALOG: &str = include_str!("../catalog/model_catalog.yaml");
+
 /// High-level Phoenix configuration.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Config {
@@ -70,6 +73,10 @@ pub struct Config {
     pub database: DatabaseConfig,
     #[serde(default)]
     pub providers: Vec<ProviderConfig>,
+    /// Frontend-facing provider catalog. Empty means use Phoenix's bundled public catalog.
+    /// The catalog contains metadata only; it does not register adapters or enable routing.
+    #[serde(default)]
+    pub model_catalog: Vec<ModelCatalogProvider>,
     #[serde(default)]
     pub models: Vec<ModelConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4437,6 +4444,43 @@ impl Config {
         registry
     }
 
+    /// Resolve the provider catalog shown by the shared settings frontend.
+    ///
+    /// An explicit operator catalog replaces the bundled Alpha-compatible metadata. The
+    /// catalog is presentation/configuration metadata only; runtime model routing continues
+    /// to use enabled `providers` and `models` until a provider is explicitly configured.
+    pub fn model_catalog(&self) -> Result<Vec<ModelCatalogProvider>, String> {
+        let entries = if self.model_catalog.is_empty() {
+            serde_yaml::from_str::<Vec<ModelCatalogProvider>>(BUILTIN_MODEL_CATALOG)
+                .map_err(|error| format!("the bundled model provider catalog is invalid: {error}"))?
+        } else {
+            self.model_catalog.clone()
+        };
+        let mut seen = std::collections::HashSet::new();
+        for entry in &entries {
+            if entry.id.trim().is_empty()
+                || entry.id.len() > 64
+                || !entry.id.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                })
+                || !seen.insert(entry.id.to_ascii_lowercase())
+            {
+                return Err(format!("invalid or duplicate provider catalog id `{}`", entry.id));
+            }
+            if entry.models.len() > 256
+                || entry.models.iter().any(|model| {
+                    model.id.trim().is_empty()
+                        || model.id.len() > 256
+                        || model.model_id.trim().is_empty()
+                        || model.model_id.len() > 256
+                })
+            {
+                return Err(format!("provider catalog `{}` has invalid model metadata", entry.id));
+            }
+        }
+        Ok(entries)
+    }
+
     /// Apply the provider profiles to the configured providers.
     ///
     /// A provider that names a profile takes its base URL and wire protocol from it, unless
@@ -4690,6 +4734,38 @@ impl WireApi {
             WireApi::Responses => "/v1/responses",
         }
     }
+}
+
+/// A provider entry shown in the shared frontend's model settings catalog.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelCatalogProvider {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    #[serde(default)]
+    pub key_env: Option<String>,
+    #[serde(default)]
+    pub portal_url: String,
+    #[serde(default)]
+    pub free_tier_note: String,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub default_use: Option<String>,
+    #[serde(default)]
+    pub models: Vec<ModelCatalogModel>,
+}
+
+/// A default model suggestion in a provider catalog entry.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelCatalogModel {
+    pub id: String,
+    pub name: String,
+    pub model_id: String,
+    #[serde(default)]
+    pub supports_thinking: bool,
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -7052,6 +7128,47 @@ pub struct ValidationError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_frontend_provider_catalog_defaults_to_alpha_metadata_and_allows_override() {
+        let config = Config::default();
+        let bundled = config.model_catalog().unwrap();
+        assert!(bundled.len() >= 15);
+        assert!(bundled.iter().any(|provider| provider.id == "openrouter"));
+        assert!(bundled.iter().any(|provider| provider.id == "custom"));
+
+        let mut configured = Config::default();
+        configured.model_catalog = vec![ModelCatalogProvider {
+            id: "private-gateway".into(),
+            name: "Private Gateway".into(),
+            category: "custom".into(),
+            key_env: None,
+            portal_url: String::new(),
+            free_tier_note: String::new(),
+            base_url: Some("https://gateway.example/v1".into()),
+            default_use: None,
+            models: Vec::new(),
+        }];
+        assert_eq!(configured.model_catalog().unwrap()[0].id, "private-gateway");
+    }
+
+    #[test]
+    fn shared_frontend_provider_catalog_rejects_duplicate_and_unbounded_entries() {
+        let mut config = Config::default();
+        let entry = ModelCatalogProvider {
+            id: "duplicate".into(),
+            name: "Duplicate".into(),
+            category: "custom".into(),
+            key_env: None,
+            portal_url: String::new(),
+            free_tier_note: String::new(),
+            base_url: None,
+            default_use: None,
+            models: Vec::new(),
+        };
+        config.model_catalog = vec![entry.clone(), entry];
+        assert!(config.model_catalog().is_err());
+    }
 
     #[test]
     fn peer_github_config_is_opt_in_and_rejects_unsafe_targets() {

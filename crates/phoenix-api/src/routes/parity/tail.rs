@@ -11,15 +11,16 @@
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use phoenix_core::ThreadId;
 use phoenix_identity::{Action, Principal, Resource};
-use phoenix_storage::{OwnedResource, Ownership};
+use phoenix_storage::{OwnedResource, Ownership, SwarmRepository};
 use phoenix_tools::{ApprovalState, Origin, ToolInvocation};
 
 use super::{
@@ -598,21 +599,127 @@ async fn oauth_callback(
     }
 }
 
-async fn free_catalog(State(state): State<AppState>, principal: Principal) -> Response {
+#[derive(Debug, Default, Deserialize)]
+struct FreeCatalogQuery {
+    refresh: Option<bool>,
+    probe: Option<bool>,
+}
+
+async fn free_catalog(
+    State(state): State<AppState>,
+    principal: Principal,
+    Query(query): Query<FreeCatalogQuery>,
+) -> Response {
+    if query.refresh.unwrap_or(false) || query.probe.unwrap_or(false) {
+        return super::surfaces::free_probe(State(state), principal, None).await;
+    }
+    if !state.auth.allows(
+        &principal,
+        phoenix_identity::Permission::new(
+            Resource::Models,
+            Action::Read,
+        ),
+    ) {
+        return crate::api_error(
+            axum::http::StatusCode::FORBIDDEN,
+            "model read permission is required",
+        );
+    }
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    match ledger.list("model_free_catalog", None, 200).await {
-        Ok(rows) if rows.is_empty() => unavailable(
-            "no free-model catalog has been recorded for this owner; Phoenix has no built-in catalog source",
-        ),
-        Ok(rows) => {
-            let models: Vec<Value> = rows.iter().map(record_json).collect();
-            ok(json!({"models": models, "count": models.len()}))
+    let configured = match state.config.resolve_providers() {
+        Ok(providers) => providers
+            .into_iter()
+            .filter(|provider| provider.enabled && provider.api_key.is_empty())
+            .collect::<Vec<_>>(),
+        Err(error) => {
+            return crate::api_error(axum::http::StatusCode::SERVICE_UNAVAILABLE, error)
         }
-        Err(error) => map_error(error),
+    };
+    let mut providers = std::collections::BTreeMap::<String, Value>::new();
+    for provider in &configured {
+        providers.insert(
+            provider.id.clone(),
+            json!({
+                "name": provider.id,
+                "healthy": Value::Null,
+                "eligible": false,
+                "discovery_ok": Value::Null,
+                "discovery_error": Value::Null,
+                "last_checked": Value::Null,
+                "last_success": Value::Null,
+                "last_error": Value::Null,
+                "consecutive_failures": Value::Null,
+                "cooldown_until": Value::Null,
+                "latency_ms": Value::Null,
+                "model_count": Value::Null,
+                "models": [],
+                "models_truncated": false,
+                "source_labels": [],
+            }),
+        );
     }
+
+    let probe_rows = match ledger.list("model_free_probe", None, 200).await {
+        Ok(rows) => rows,
+        Err(error) => return map_error(error),
+    };
+    let legacy_rows = match ledger.list("model_free_catalog", None, 200).await {
+        Ok(rows) => rows,
+        Err(error) => return map_error(error),
+    };
+    let configured_ids = configured
+        .iter()
+        .map(|provider| provider.id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    let mut latest = std::collections::HashMap::<String, (String, Value)>::new();
+    let mut updated_at: Option<String> = None;
+    for row in probe_rows.iter().chain(legacy_rows.iter()) {
+        let timestamp = row
+            .body
+            .get("at")
+            .and_then(Value::as_str)
+            .unwrap_or(&row.created_at)
+            .to_owned();
+        if updated_at.as_ref().is_none_or(|current| timestamp > *current) {
+            updated_at = Some(timestamp.clone());
+        }
+        let snapshot = row.body.get("catalog").unwrap_or(&row.body);
+        let Some(entries) = snapshot.get("providers").and_then(Value::as_array) else {
+            continue;
+        };
+        for entry in entries {
+            let Some(name) = entry.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            if !configured_ids.contains(name) {
+                continue;
+            }
+            let replace = latest
+                .get(name)
+                .is_none_or(|(seen_at, _)| timestamp > *seen_at);
+            if replace {
+                latest.insert(name.to_owned(), (timestamp.clone(), entry.clone()));
+            }
+        }
+    }
+    for (name, (_, entry)) in latest {
+        providers.insert(name, entry);
+    }
+    let providers = providers.into_values().collect::<Vec<_>>();
+    ok(json!({
+        "source": "phoenix-configured-keyless-providers",
+        "updated_at": updated_at,
+        "refreshed_at": updated_at,
+        "ttl_seconds": 300,
+        "selection_method": "Catalog discovery only; Phoenix does not infer chat health or route free-model calls through this catalog.",
+        "health_values": "true=observed chat success, false=observed chat failure, null=not measured",
+        "providers": providers,
+        "eligible_candidates": [],
+        "disclaimer": "Keyless provider discovery is not a promise of free pricing or availability. Do not send secrets to anonymous endpoints.",
+    }))
 }
 
 async fn side_effect_detail(
@@ -658,32 +765,178 @@ async fn run_swarm_async(
     State(state): State<AppState>,
     principal: Principal,
     Path(swarm_id): Path<String>,
-    Json(body): Json<Value>,
+    body: Option<Json<Value>>,
 ) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    if !state.task_worker_available {
+        return unavailable(
+            "the durable agent task worker is not running; enable orchestrator.enable_subagents before starting a swarm",
+        );
+    }
+    let body = body.map(|Json(body)| body).unwrap_or(Value::Null);
+    let owner_id = crate::memory_owner_for_principal(&principal);
+    let swarms = state.swarms().scoped_to(&owner_id);
+    let current = match swarms.get_swarm(&swarm_id).await {
+        Ok(Some(swarm)) => swarm,
+        Ok(None) => return not_found(format!("swarm `{swarm_id}`")),
+        Err(error) => return crate::phoenix_error(error),
+    };
+    if current.state == "running" {
+        return (
+            axum::http::StatusCode::ACCEPTED,
+            Json(json!({
+                "status": "started_async",
+                "swarm_id": current.id,
+                "request_id": Value::Null,
+                "already_running": true,
+                "state_only": false,
+                "swarm": current,
+            })),
+        )
+            .into_response();
+    }
     let id = new_id("swarmrun");
     let record = json!({
         "swarm_id": swarm_id,
         "objective": body.get("objective").cloned().unwrap_or(Value::Null),
-        "state_only": true,
-        "detail": "the async run request is durable; the swarm runtime starts and advances the run",
+        "execution": "phoenix_durable_task_worker",
         "requested_at": crate::routes::iso_now(),
     });
-    match ledger.put(SWARM_RUN, &id, "requested", record, Some(0)).await {
-        Ok(record) => (
+    let record = match ledger
+        .put_and_append_event(
+            SWARM_RUN,
+            &id,
+            "launching",
+            record,
+            Some(0),
+            "swarm_run_requested",
+            json!({"swarm_id": swarm_id}),
+        )
+        .await
+    {
+        Ok((record, _)) => record,
+        Err(error) => return map_error(error),
+    };
+    let (swarm, assigned_tasks) = match swarms.start_swarm(&swarm_id, "operator").await {
+        Ok(started) => started,
+        Err(error) => {
+            // Concurrent callers can both observe a planning swarm before the
+            // repository's state transition serializes them. Treat the loser as
+            // an idempotent success only when the durable row confirms it runs.
+            if let Ok(Some(swarm)) = swarms.get_swarm(&swarm_id).await {
+                if swarm.state == "running" {
+                    let already_running = json!({
+                        "swarm_id": swarm_id,
+                        "execution": "phoenix_durable_task_worker",
+                        "requested_at": record.body.get("requested_at").cloned().unwrap_or(Value::Null),
+                        "started_at": crate::routes::iso_now(),
+                    });
+                    let receipt = ledger
+                        .put_and_append_event(
+                            SWARM_RUN,
+                            &id,
+                            "already_running",
+                            already_running,
+                            Some(record.version),
+                            "swarm_run_already_running",
+                            json!({"swarm_id": swarm_id}),
+                        )
+                        .await;
+                    let mut response = json!({
+                        "status": "started_async",
+                        "request_id": id,
+                        "swarm_id": swarm.id,
+                        "already_running": true,
+                        "state_only": false,
+                        "swarm": swarm,
+                    });
+                    if receipt.is_err() {
+                        response["journal_error"] = json!("swarm is running, but this duplicate launch receipt could not be persisted");
+                    }
+                    return (
+                        axum::http::StatusCode::ACCEPTED,
+                        Json(response),
+                    )
+                        .into_response();
+                }
+            }
+            let failure = json!({
+                "swarm_id": swarm_id,
+                "execution": "phoenix_durable_task_worker",
+                "error": error.public_message(),
+                "requested_at": record.body.get("requested_at").cloned().unwrap_or(Value::Null),
+                "failed_at": crate::routes::iso_now(),
+            });
+            if let Err(persist_error) = ledger
+                .put_and_append_event(
+                    SWARM_RUN,
+                    &id,
+                    "launch_failed",
+                    failure,
+                    Some(record.version),
+                    "swarm_run_launch_failed",
+                    json!({"swarm_id": swarm_id}),
+                )
+                .await
+            {
+                tracing::error!(request_id = id, %persist_error, "failed to journal rejected swarm launch");
+            }
+            return crate::phoenix_error(error);
+        }
+    };
+    let started = json!({
+        "swarm_id": swarm_id,
+        "execution": "phoenix_durable_task_worker",
+        "assigned_tasks": assigned_tasks,
+        "requested_at": record.body.get("requested_at").cloned().unwrap_or(Value::Null),
+        "started_at": crate::routes::iso_now(),
+    });
+    match ledger
+        .put_and_append_event(
+            SWARM_RUN,
+            &id,
+            "started",
+            started,
+            Some(record.version),
+            "swarm_run_started",
+            json!({"swarm_id": swarm_id, "assigned_tasks": assigned_tasks}),
+        )
+        .await
+    {
+        Ok((record, _)) => (
             axum::http::StatusCode::ACCEPTED,
             Json(json!({
+                "status": "started_async",
                 "request_id": id,
-                "swarm_id": record.body["swarm_id"],
-                "state_only": true,
+                "swarm_id": swarm.id,
+                "already_running": false,
+                "state_only": false,
+                "assigned_tasks": assigned_tasks,
+                "swarm": swarm,
                 "record": record_json(&record),
             })),
         )
             .into_response(),
-        Err(error) => map_error(error),
+        Err(error) => {
+            tracing::error!(request_id = id, %error, "swarm started but launch journal update failed");
+            (
+                axum::http::StatusCode::ACCEPTED,
+                Json(json!({
+                    "status": "started_async",
+                    "request_id": id,
+                    "swarm_id": swarm.id,
+                    "already_running": false,
+                    "state_only": false,
+                    "assigned_tasks": assigned_tasks,
+                    "swarm": swarm,
+                    "journal_error": "swarm started, but its final launch receipt could not be persisted",
+                })),
+            )
+                .into_response()
+        }
     }
 }
 

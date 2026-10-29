@@ -607,10 +607,32 @@ pub struct AgentRunner {
 }
 
 impl AgentRunner {
+    /// Replace only this runner clone's model configuration and router.
+    ///
+    /// API request handlers use this after resolving owner-scoped provider credentials;
+    /// the shared server runner and concurrent requests remain unchanged.
+    pub fn with_model_runtime(
+        mut self,
+        config: Config,
+        models: ModelRouter,
+    ) -> Self {
+        self.config = config;
+        self.models = models;
+        self
+    }
+
     /// Query the live model catalog of each configured provider, retaining
     /// individual provider failures in the result.
     pub async fn discover_provider_models(&self) -> Vec<phoenix_models::ProviderModelDiscovery> {
         self.models.discover_provider_models().await
+    }
+
+    /// Query one configured provider's model catalog without contacting unrelated providers.
+    pub async fn discover_provider_models_for(
+        &self,
+        provider: &str,
+    ) -> Option<phoenix_models::ProviderModelDiscovery> {
+        self.models.discover_provider_models_for(provider).await
     }
 
     /// Run Phoenix's independent model panel and synthesize only from the

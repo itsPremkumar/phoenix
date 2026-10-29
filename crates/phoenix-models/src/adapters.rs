@@ -9,6 +9,7 @@
 //! (non-fabricated) error so callers fall back to completion rather than getting fake chunks.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -103,8 +104,37 @@ pub struct ProviderAdapter {
 
 impl ProviderAdapter {
     pub fn new(cfg: AdapterConfig) -> PResult<Self> {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_millis(cfg.timeout_ms.max(1)))
+        Self::build(cfg, None)
+    }
+
+    /// Construct an adapter whose hostname is pinned to addresses already checked by
+    /// Phoenix's egress policy. Redirects are disabled for this request-scoped client so
+    /// the upstream cannot redirect traffic outside the validated destination.
+    pub fn new_with_pinned_addresses(
+        cfg: AdapterConfig,
+        hostname: &str,
+        addresses: &[SocketAddr],
+    ) -> PResult<Self> {
+        if hostname.trim().is_empty() || addresses.is_empty() {
+            return Err(phoenix_core::PhoenixError::Invalid(
+                "pinned provider adapters require a hostname and at least one resolved address".into(),
+            ));
+        }
+        Self::build(cfg, Some((hostname.to_owned(), addresses.to_vec())))
+    }
+
+    fn build(
+        cfg: AdapterConfig,
+        pinned_addresses: Option<(String, Vec<SocketAddr>)>,
+    ) -> PResult<Self> {
+        let mut builder = reqwest::Client::builder()
+            .timeout(Duration::from_millis(cfg.timeout_ms.max(1)));
+        if let Some((hostname, addresses)) = pinned_addresses {
+            builder = builder
+                .redirect(reqwest::redirect::Policy::none())
+                .resolve_to_addrs(&hostname, &addresses);
+        }
+        let client = builder
             .build()
             .map_err(|e| phoenix_core::PhoenixError::provider(cfg.id.clone(), e.to_string()))?;
         Ok(Self {
@@ -224,11 +254,15 @@ impl ProviderAdapter {
         }
         match self.inner.kind {
             ProviderKind::Anthropic => {
-                headers.push(("x-api-key".into(), self.inner.api_key.expose().to_string()));
+                if !self.inner.headers.keys().any(|name| name.eq_ignore_ascii_case("x-api-key")) {
+                    headers.push(("x-api-key".into(), self.inner.api_key.expose().to_string()));
+                }
                 headers.push(("anthropic-version".into(), "2023-06-01".into()));
             }
             ProviderKind::OpenAiCompatible | ProviderKind::Ollama => {
-                if !self.inner.api_key.is_empty() {
+                if !self.inner.api_key.is_empty()
+                    && !self.inner.headers.keys().any(|name| name.eq_ignore_ascii_case("authorization"))
+                {
                     headers.push((
                         "Authorization".into(),
                         format!("Bearer {}", self.inner.api_key.expose()),
@@ -257,7 +291,12 @@ impl ProviderAdapter {
     fn endpoint(&self, path: &str) -> String {
         let base = self.inner.base_url.trim_end_matches('/');
         match self.inner.kind {
-            ProviderKind::Gemini => format!("{}{}?key={}", base, path, self.inner.api_key.expose()),
+            ProviderKind::Gemini
+                if !self.inner.api_key.is_empty()
+                    && !self.inner.headers.keys().any(|name| name.eq_ignore_ascii_case("x-goog-api-key")) =>
+            {
+                format!("{}{}?key={}", base, path, self.inner.api_key.expose())
+            }
             _ => format!("{}{}", base, path),
         }
     }
@@ -276,13 +315,17 @@ impl ProviderAdapter {
         let mut rb = self.inner.client.request(reqwest::Method::POST, &url);
         match self.inner.kind {
             ProviderKind::Anthropic => {
+                if !self.inner.headers.keys().any(|name| name.eq_ignore_ascii_case("x-api-key")) {
+                    rb = rb.header("x-api-key", self.inner.api_key.expose());
+                }
                 rb = rb
-                    .header("x-api-key", self.inner.api_key.expose())
                     .header("anthropic-version", "2023-06-01")
                     .header("anthropic-dangerous-direct-browser-access", "true");
             }
             ProviderKind::OpenAiCompatible | ProviderKind::Ollama => {
-                if !self.inner.api_key.is_empty() {
+                if !self.inner.api_key.is_empty()
+                    && !self.inner.headers.keys().any(|name| name.eq_ignore_ascii_case("authorization"))
+                {
                     rb = rb.header(
                         "Authorization",
                         format!("Bearer {}", self.inner.api_key.expose()),

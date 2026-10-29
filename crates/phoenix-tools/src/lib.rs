@@ -26,6 +26,7 @@ pub mod search;
 pub mod sessions;
 pub mod spill;
 pub mod syntax_guard;
+pub mod test_runner;
 pub mod tool_search;
 pub mod toolsets;
 pub mod url_policy;
@@ -748,7 +749,12 @@ fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
     }
     if config.shell_enabled() {
         let reason = "shell execution was explicitly enabled in [security] allow_shell with a bounded executable allowlist";
-        for tool in ["shell_exec", "exec_command", "write_stdin"] {
+        for tool in [
+            "shell_exec",
+            "exec_command",
+            "write_stdin",
+            "auto_test_and_repair",
+        ] {
             policy.rules.insert(
                 tool.to_string(),
                 Rule {
@@ -809,13 +815,16 @@ pub fn call_fingerprint(tool: &str, arguments: &Value) -> String {
 
 /// Whether a tool is a shell tool.
 pub fn is_shell_tool(name: &str) -> bool {
-    matches!(name, "shell_exec" | "exec_command" | "write_stdin")
+    matches!(
+        name,
+        "shell_exec" | "exec_command" | "write_stdin" | "auto_test_and_repair"
+    )
 }
 
 /// Whether a shell-tool call asks to run with escalated permissions.
 ///
-/// Phoenix has no OS sandbox backend yet, so escalation is a consent marker: the call requires
-/// an explicit operator (or auto-review) decision before it may run.
+/// Shell tools require an explicit operator-enabled process mode; escalation is a separate
+/// consent marker that requires an explicit operator (or auto-review) decision.
 pub fn requests_escalation(arguments: &Value) -> bool {
     arguments.get("sandbox_permissions").and_then(Value::as_str)
         == Some(SANDBOX_PERMISSION_REQUIRE_ESCALATED)
@@ -1609,6 +1618,7 @@ impl ToolRegistry {
             );
         }
         if jail.is_some() && !config.read_only && config.shell_enabled() {
+            specs.push(test_runner::spec());
             specs.push(
                 ToolSpec::new(
                     "shell_exec",
@@ -2477,13 +2487,30 @@ impl ToolRegistry {
                 reason: "restoring a checkpoint overwrites the working tree and needs an explicit approval".into(),
             };
         }
-        if !matches!(spec.name.as_str(), "shell_exec" | "exec_command") || self.rules.is_empty() {
+        if !matches!(
+            spec.name.as_str(),
+            "shell_exec" | "exec_command" | "auto_test_and_repair"
+        ) || self.rules.is_empty()
+        {
             return base;
         }
         if matches!(base, ToolDecision::Deny { .. }) {
             return base;
         }
-        let Some(command) = shell_command_words(arguments) else {
+        let command = if spec.name == "auto_test_and_repair" {
+            self.jail
+                .as_ref()
+                .and_then(|jail| shell_working_directory(jail, arguments).ok())
+                .and_then(|cwd| test_runner::detect(&cwd, &self.shell_allowlist))
+                .map(|detected| {
+                    std::iter::once(detected.program.to_owned())
+                        .chain(detected.args)
+                        .collect::<Vec<_>>()
+                })
+        } else {
+            shell_command_words(arguments)
+        };
+        let Some(command) = command else {
             return base;
         };
         let fallback = if matches!(base, ToolDecision::Allow) {
@@ -2831,6 +2858,7 @@ impl ToolRegistry {
             "code_index" => self.execute_code_index(arguments).await,
             "capability" => self.execute_capability(arguments).await,
             "mixture" => self.execute_mixture(arguments).await,
+            "auto_test_and_repair" => self.execute_auto_test_and_repair(arguments, context).await,
             "shell_exec" => self.execute_shell(arguments, context).await,
             "exec_command" => self.execute_exec_command(arguments, context, environment_overrides, process_start_only).await,
             "write_stdin" => self.execute_write_stdin(arguments).await,
@@ -6033,6 +6061,138 @@ impl ToolRegistry {
                 ToolOutput::error(format!("filesystem worker failed: {error}"))
             }
         }
+    }
+
+    async fn execute_auto_test_and_repair(
+        &self,
+        arguments: &Value,
+        context: InvocationContext,
+    ) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        if object.keys().any(|key| !matches!(key.as_str(), "cwd" | "timeout_seconds")) {
+            return ToolOutput::error("only `cwd` and `timeout_seconds` are accepted");
+        }
+        let timeout_seconds = match arguments.get("timeout_seconds") {
+            None => 60,
+            Some(value) => match value.as_u64().filter(|seconds| (1..=600).contains(seconds)) {
+                Some(seconds) => seconds,
+                None => return ToolOutput::error("`timeout_seconds` must be an integer from 1 to 600"),
+            },
+        };
+        // Remote environments currently return text without a verifiable exit code. Do not
+        // run tests there and then turn an unmeasured result into acceptance evidence.
+        if self.environment.is_some() {
+            return ToolOutput::error(
+                "automatic test verification is unavailable for remote environments because they do not provide a trusted exit-code receipt",
+            );
+        }
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        let cwd = match shell_working_directory(jail, arguments) {
+            Ok(cwd) => cwd,
+            Err(error) => return ToolOutput::error(error),
+        };
+        let Some(detected) = test_runner::detect(&cwd, &self.shell_allowlist) else {
+            return ToolOutput::ok(
+                serde_json::json!({
+                    "status":"skipped",
+                    "reason":"no_supported_allowlisted_test_harness_detected",
+                    "execution":"argv"
+                })
+                .to_string(),
+            );
+        };
+        let scope_path = shell_write_scope(jail, &cwd);
+        let intent_id = match self
+            .begin_file_write_intent(
+                context,
+                &scope_path,
+                "verification",
+                "auto_test_and_repair",
+            )
+            .await
+        {
+            Ok(intent_id) => intent_id,
+            Err(error) => {
+                return ToolOutput::error(format!("automatic test run blocked: {error}"));
+            }
+        };
+        let timeout = std::time::Duration::from_secs(timeout_seconds);
+        let process = run_allowlisted_command(
+            detected.program,
+            &detected.args,
+            &cwd,
+            SHELL_OUTPUT_BYTES,
+            timeout,
+            self.sandbox.as_deref(),
+        )
+        .await;
+        let succeeded = !process.is_error;
+        self.finish_file_write_intent(intent_id.as_deref(), succeeded)
+            .await;
+        let Some(measurement) = process.structured.as_ref() else {
+            return ToolOutput::error(format!(
+                "automatic test command could not produce an exit-code receipt: {}",
+                process.content
+            ));
+        };
+        if measurement.get("timed_out").and_then(Value::as_bool) == Some(true) {
+            return ToolOutput::error(format!(
+                "automatic test command timed out after {timeout_seconds} seconds; no acceptance receipt was issued"
+            ));
+        }
+        let exit_code = measurement.get("exit_code").and_then(Value::as_i64);
+        let Some(exit_code) = exit_code else {
+            return ToolOutput::error(
+                "automatic test command ended without a numeric exit code; no acceptance receipt was issued",
+            );
+        };
+        let truncated = measurement
+            .get("truncated")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let status = if truncated {
+            "incomplete"
+        } else if exit_code == 0 && succeeded {
+            "passed"
+        } else if exit_code != 0 {
+            "failed"
+        } else {
+            "incomplete"
+        };
+        let root_label = jail.display_relative(&cwd);
+        let stdout = measurement
+            .get("stdout")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let stderr = measurement
+            .get("stderr")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let receipt = serde_json::json!({
+            "status": status,
+            "execution": "argv",
+            "ecosystem": detected.ecosystem,
+            "command": std::iter::once(detected.program.to_owned()).chain(detected.args.clone()).collect::<Vec<_>>(),
+            "cwd": root_label,
+            "exit_code": exit_code,
+            "failure_count": if exit_code == 0 { 0 } else { 1 },
+            "timed_out": false,
+            "truncated": truncated,
+            "duration_ms": measurement.get("duration_ms").and_then(Value::as_u64),
+            "stdout": stdout,
+            "stderr": stderr,
+        });
+        let content = receipt.to_string();
+        let mut output = ToolOutput::ok(content).with_structured(receipt);
+        output.truncated = truncated;
+        if let Some(duration_ms) = measurement.get("duration_ms").and_then(Value::as_u64) {
+            output.duration_ms = duration_ms;
+        }
+        output
     }
 
     async fn execute_shell(&self, arguments: &Value, context: InvocationContext) -> ToolOutput {
