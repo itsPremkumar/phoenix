@@ -12,11 +12,12 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
-use phoenix_core::{BotState, Budget, GoalId, SwarmState, TaskId};
+use futures_util::StreamExt;
+use phoenix_core::{BotState, Budget, GoalId, GoalState, SwarmState, TaskId};
 use phoenix_identity::Principal;
 use phoenix_storage::{
-    AgentMessageRow, BotPatch, BotRow, SwarmBudget, SwarmRepository, SwarmStrategy, TaskRow,
-    WorkforceEventRow,
+    AgentMessageRow, BotPatch, BotRow, GoalRow, SwarmBudget, SwarmRepository, SwarmStrategy,
+    TaskRepository, TaskRow, WorkforceEventRow,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -182,6 +183,67 @@ fn swarm_json(row: &phoenix_storage::SwarmRow) -> Value {
         "started_at": row.started_at,
         "ended_at": row.ended_at,
     })
+}
+
+async fn alpha_swarm_projection(
+    state: &AppState,
+    principal: &Principal,
+    row: &phoenix_storage::SwarmRow,
+) -> phoenix_core::Result<Value> {
+    let owner = crate::memory_owner_for_principal(principal);
+    let tasks = state
+        .tasks()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&owner);
+    let mut projection = swarm_json(row);
+    projection["swarm_id"] = json!(row.id);
+    projection["status"] = json!(row.state);
+    let goal_id = GoalId::from_str(&row.goal_id)
+        .map_err(|error| phoenix_core::PhoenixError::Invalid(error.to_string()))?;
+    let goal = tasks
+        .get_goal(goal_id)
+        .await?
+        .ok_or_else(|| phoenix_core::PhoenixError::NotFound {
+            entity: "goal",
+            id: row.goal_id.clone(),
+        })?;
+    let objective = goal.description.as_deref().unwrap_or(&goal.title);
+    projection["goal"] = json!(objective);
+    projection["objective"] = json!(objective);
+    let persisted_mode = goal
+        .plan
+        .as_deref()
+        .and_then(|plan| serde_json::from_str::<Value>(plan).ok())
+        .and_then(|plan| plan.get("mode").and_then(Value::as_str).map(str::to_owned));
+    let mode = persisted_mode.unwrap_or_else(|| match row.strategy.as_str() {
+        "concurrent_workflow" => "parallel".into(),
+        "sequential_workflow" => "auto".into(),
+        _ => "auto".into(),
+    });
+    projection["mode"] = json!(mode);
+    let task_rows = tasks.list_tasks_by_goal(goal_id).await?;
+    let mut progress = serde_json::Map::new();
+    progress.insert("total".into(), json!(task_rows.len()));
+    for (field, states) in [
+        ("completed", &["completed"][..]),
+        ("running", &["running", "verifying"][..]),
+        ("pending", &["pending", "ready", "waiting_dependency", "retrying"][..]),
+        ("failed", &["failed", "blocked"][..]),
+        ("cancelled", &["cancelled", "skipped"][..]),
+    ] {
+        let count = task_rows
+            .iter()
+            .filter(|task| states.contains(&task.state.as_str()))
+            .count();
+        progress.insert(field.into(), json!(count));
+    }
+    projection["progress"] = Value::Object(progress);
+    projection["quality_score"] = Value::Null;
+    projection["terminal_reason"] = row
+        .terminal_reason
+        .as_ref()
+        .map_or(Value::Null, |reason| json!(reason));
+    Ok(projection)
 }
 
 fn message_json(row: &AgentMessageRow) -> Value {
@@ -914,7 +976,16 @@ struct SwarmMemberInput {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateSwarmRequest {
-    goal_id: String,
+    #[serde(default)]
+    goal_id: Option<String>,
+    #[serde(default)]
+    goal: Option<String>,
+    #[serde(default)]
+    objective: Option<String>,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    items: Option<Vec<String>>,
     #[serde(default)]
     strategy: SwarmStrategy,
     #[serde(default)]
@@ -922,10 +993,17 @@ struct CreateSwarmRequest {
     #[serde(default)]
     max_concurrency: Option<u32>,
     #[serde(default)]
-    budget: Option<SwarmBudget>,
+    budget: Option<Value>,
     #[serde(default)]
     plan_summary: Option<String>,
+    #[serde(default)]
     members: Vec<SwarmMemberInput>,
+    #[serde(default)]
+    auto_replan: bool,
+    #[serde(default)]
+    requires_consensus: bool,
+    #[serde(default)]
+    idempotency_key: Option<String>,
 }
 
 async fn create_swarm(
@@ -933,7 +1011,26 @@ async fn create_swarm(
     principal: Principal,
     Json(input): Json<CreateSwarmRequest>,
 ) -> Response {
-    let Ok(goal_id) = input.goal_id.parse::<GoalId>() else {
+    if input.goal_id.is_none() {
+        return create_alpha_swarm(state, principal, input).await;
+    }
+    if input.goal.is_some()
+        || input.objective.is_some()
+        || input.items.is_some()
+        || input.mode.is_some()
+        || input.auto_replan
+        || input.requires_consensus
+        || input.idempotency_key.is_some()
+    {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "use either the existing goal_id contract or the Alpha goal/items contract, not both",
+        );
+    }
+    let Some(raw_goal_id) = input.goal_id.as_deref() else {
+        return api_error(StatusCode::BAD_REQUEST, "goal_id is required");
+    };
+    let Ok(goal_id) = raw_goal_id.parse::<GoalId>() else {
         return api_error(StatusCode::BAD_REQUEST, "invalid goal id");
     };
     let members: Vec<(String, Option<String>)> = input
@@ -941,6 +1038,13 @@ async fn create_swarm(
         .into_iter()
         .map(|member| (member.bot_id, member.role))
         .collect();
+    let budget = match input.budget {
+        Some(value) => match alpha_swarm_budget(value) {
+            Ok(budget) => Some(budget),
+            Err(error) => return api_error(StatusCode::BAD_REQUEST, &error),
+        },
+        None => None,
+    };
     // The specification lint runs before the swarm is registered. In the default `warn`
     // mode the findings are reported and the swarm is registered; in `refuse` mode a plan
     // that could not succeed is refused rather than discovered to be unusable later.
@@ -955,7 +1059,7 @@ async fn create_swarm(
             input.strategy,
             input.name.as_deref(),
             input.max_concurrency.unwrap_or(1),
-            input.budget,
+            budget.clone(),
             input.plan_summary.as_deref(),
             &members,
             ACTOR,
@@ -977,6 +1081,330 @@ async fn create_swarm(
         }
         Err(error) => phoenix_error(error),
     }
+}
+
+/// Create an Alpha-shaped swarm from a goal and optional independent work items.
+///
+/// Phoenix stores executable work as an owner-scoped goal/task graph, then binds
+/// the swarm to that graph and a dispatchable bot. Only topologies the current
+/// Phoenix worker can execute are accepted; unsupported Alpha modes fail visibly.
+async fn create_alpha_swarm(
+    state: AppState,
+    principal: Principal,
+    input: CreateSwarmRequest,
+) -> Response {
+    if input.auto_replan
+        || input.requires_consensus
+        || input.idempotency_key.is_some()
+        || input.name.is_some()
+        || input.plan_summary.is_some()
+        || !input.members.is_empty()
+        || input.strategy != SwarmStrategy::GoalDag
+    {
+        return api_error(
+            StatusCode::NOT_IMPLEMENTED,
+            "Phoenix swarm auto_replan, consensus and idempotency-key semantics are not yet implemented",
+        );
+    }
+    let objective = match (input.goal.as_deref(), input.objective.as_deref()) {
+        (Some(goal), Some(objective)) if goal.trim() != objective.trim() => {
+            return api_error(StatusCode::BAD_REQUEST, "goal and objective must match");
+        }
+        (Some(goal), _) | (_, Some(goal)) => goal.trim(),
+        (None, None) => return api_error(StatusCode::BAD_REQUEST, "goal is required"),
+    };
+    if objective.len() < 3 || objective.len() > 16 * 1024 {
+        return api_error(StatusCode::BAD_REQUEST, "goal must contain 3..16384 bytes for Phoenix task persistence");
+    }
+    let mode = input.mode.as_deref().unwrap_or("auto").trim().to_ascii_lowercase();
+    let mode = if mode.is_empty() { "auto".to_owned() } else { mode };
+    let strategy = match mode.as_str() {
+        "auto" | "map_reduce" => SwarmStrategy::GoalDag,
+        "parallel" => SwarmStrategy::ConcurrentWorkflow,
+        "scatter_gather" | "hierarchical" | "debate" | "ensemble" | "coding_worktree"
+        | "read_fanout" | "critical_path_split" => {
+            return api_error(
+                StatusCode::NOT_IMPLEMENTED,
+                "this Alpha swarm topology has no equivalent Phoenix task-worker implementation yet",
+            );
+        }
+        _ => return api_error(StatusCode::BAD_REQUEST, "unknown swarm mode"),
+    };
+    let budget = match input.budget.clone() {
+        Some(value) => match alpha_swarm_budget(value) {
+            Ok(budget) => Some(budget),
+            Err(error) => return api_error(StatusCode::BAD_REQUEST, &error),
+        },
+        None => None,
+    };
+    let items_were_supplied = input.items.is_some();
+    let mut items = input.items.unwrap_or_default();
+    if items.len() > 64 {
+        return api_error(StatusCode::PAYLOAD_TOO_LARGE, "Phoenix task plans support at most 64 work items");
+    }
+    for item in &mut items {
+        *item = item.trim().to_owned();
+        if item.is_empty() || item.len() > 512 {
+            return api_error(StatusCode::BAD_REQUEST, "each work item must contain 1..512 bytes");
+        }
+    }
+    let map_reduce = mode == "map_reduce";
+    if (mode == "parallel" || map_reduce) && items.len() < 2 {
+        return api_error(StatusCode::BAD_REQUEST, "parallel and map_reduce modes require at least two explicit items");
+    }
+    let max_concurrency = input.max_concurrency.unwrap_or(8);
+    if max_concurrency > 16 {
+        return api_error(StatusCode::BAD_REQUEST, "Phoenix swarm concurrency is limited to 16");
+    }
+    let owner = crate::memory_owner_for_principal(&principal);
+    let bots = state.bots().scoped_to(&owner);
+    let dispatchable = match bots.list_bots(Some("active"), None, 64).await {
+        Ok(bots) => bots.into_iter().find(|bot| {
+            BotState::parse(&bot.state).is_some_and(|state| state.is_dispatchable())
+                && bot.paused_reason.is_none()
+        }),
+        Err(error) => return phoenix_error(error),
+    };
+    let Some(bot) = dispatchable else {
+        return api_error(StatusCode::CONFLICT, "create or activate a dispatchable bot before creating a swarm");
+    };
+
+    let mut task_specs = if items.is_empty() {
+        vec![("goal".to_owned(), "Execute coordinator swarm goal".to_owned(), Vec::<String>::new())]
+    } else {
+        items
+            .into_iter()
+            .enumerate()
+            .map(|(index, item)| (format!("item-{}", index + 1), item, Vec::new()))
+            .collect::<Vec<_>>()
+    };
+    if map_reduce {
+        let dependencies = task_specs.iter().map(|(key, _, _)| key.clone()).collect();
+        task_specs.push(("synthesis".into(), "Synthesize work item results".into(), dependencies));
+    }
+    if budget
+        .as_ref()
+        .and_then(|budget| budget.max_tasks)
+        .is_some_and(|limit| limit < task_specs.len() as u32)
+    {
+        return api_error(StatusCode::BAD_REQUEST, "budget.max_tasks is lower than the generated executable task count");
+    }
+    let effective_concurrency = if max_concurrency == 0 {
+        task_specs.len().min(16).max(1) as u32
+    } else {
+        max_concurrency.min(task_specs.len().max(1) as u32)
+    };
+    let estimate_items = if items_were_supplied {
+        task_specs
+            .iter()
+            .filter(|(key, _, _)| key != "synthesis")
+            .map(|(_, title, _)| title.clone())
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let estimate = phoenix_orchestrator::estimate_swarm_benefit(
+        objective,
+        items_were_supplied.then_some(estimate_items.as_slice()),
+    );
+    if budget
+        .as_ref()
+        .and_then(|budget| budget.run.max_wall_clock_secs)
+        .is_some_and(|limit| estimate.estimated_parallel_seconds > limit as f64)
+    {
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "the static pre-plan wall-time estimate exceeds the supplied wall-clock budget",
+        );
+    }
+    let goal_id = GoalId::new();
+    let now = chrono::Utc::now().to_rfc3339();
+    let goal = GoalRow {
+        id: goal_id.to_string(),
+        title: "Coordinator swarm goal".into(),
+        description: Some(objective.to_owned()),
+        state: GoalState::Planning.as_str().into(),
+        plan: None,
+        created_at: now.clone(),
+        updated_at: None,
+        completed_at: None,
+        budget: budget.as_ref().and_then(|value| serde_json::to_string(value).ok()),
+        result: None,
+    };
+    let tasks = state
+        .tasks()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&owner);
+    if let Err(error) = tasks.insert_goal(&goal).await {
+        return phoenix_error(error);
+    }
+    let mut ids = HashMap::new();
+    let mut task_rows = Vec::with_capacity(task_specs.len());
+    for (key, title, _) in &task_specs {
+        let id = TaskId::new();
+        ids.insert(key.clone(), id);
+        task_rows.push(TaskRow {
+            id: id.to_string(),
+            goal_id: goal_id.to_string(),
+            parent_id: None,
+            title: title.clone(),
+            description: if key == "goal" { Some(objective.to_owned()) } else { None },
+            role: Some("general".into()),
+            state: phoenix_core::TaskState::Pending.as_str().into(),
+            priority: 0,
+            acceptance: None,
+            result: None,
+            error: None,
+            attempts: 0,
+            max_attempts: 2,
+            model: None,
+            created_at: now.clone(),
+            updated_at: None,
+            started_at: None,
+            ended_at: None,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_micros: 0,
+            owner_agent: None,
+        });
+    }
+    let dependencies = task_specs
+        .iter()
+        .map(|(key, _, parents)| {
+            let task_id = ids[key];
+            let parents = parents.iter().map(|parent| ids[parent]).collect();
+            (task_id, parents)
+        })
+        .collect::<Vec<_>>();
+    let persisted_plan = json!({
+        "version": 1,
+        "summary": objective,
+        "tasks": task_specs.iter().map(|(key, title, depends_on)| json!({
+            "key": key,
+            "title": title,
+            "depends_on": depends_on,
+        })).collect::<Vec<_>>(),
+        "source": "alpha_compatible_swarm_request",
+        "mode": mode,
+    });
+    let plan_json = match serde_json::to_string(&persisted_plan) {
+        Ok(plan) => plan,
+        Err(_) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "could not encode swarm task plan"),
+    };
+    if let Err(error) = tasks
+        .apply_goal_task_plan(goal_id, plan_json, task_rows, dependencies, Vec::new())
+        .await
+    {
+        tracing::error!(goal_id = %goal_id, %error, "Alpha-compatible swarm task-plan persistence failed; planning goal retained for recovery");
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("swarm plan could not be persisted; recover or remove planning goal {goal_id}"),
+        );
+    }
+    let members = vec![(bot.id.clone(), None)];
+    let swarm = match state
+        .swarms()
+        .scoped_to(&owner)
+        .create_swarm(
+            goal_id,
+            strategy,
+            Some("Coordinator swarm"),
+            effective_concurrency,
+            budget.clone(),
+            None,
+            &members,
+            ACTOR,
+        )
+        .await
+    {
+        Ok(swarm) => swarm,
+        Err(error) => {
+            tracing::error!(goal_id = %goal_id, %error, "Alpha-compatible swarm creation failed after task-plan persistence");
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("swarm registration failed after task graph persistence for goal {goal_id}; preserve and recover that goal before retrying ({})", error.public_message()),
+            );
+        }
+    };
+    let task_count = task_specs.len();
+    let projected_wall = estimate.estimated_parallel_seconds;
+    let projected_serial = estimate.estimated_serial_seconds;
+    let wall_budget_seconds = budget
+        .as_ref()
+        .and_then(|budget| budget.run.max_wall_clock_secs);
+    let tool_budget_calls = budget
+        .as_ref()
+        .and_then(|budget| budget.run.max_tool_calls);
+    let wall_budget_exceeded = wall_budget_seconds
+        .map(|limit| projected_wall > limit as f64);
+    let cost_projection = json!({
+        "projected_tasks": task_count,
+        "projected_wall_seconds": projected_wall,
+        "projected_serial_seconds": projected_serial,
+        "estimated_speedup": estimate.estimated_speedup,
+        "wall_budget_seconds": wall_budget_seconds,
+        "wall_budget_exceeded": wall_budget_exceeded,
+        "tool_budget_calls": tool_budget_calls,
+        "projected_tokens": null,
+        "projected_tool_calls": null,
+        "max_concurrency": effective_concurrency,
+        "estimate_method": "phoenix_static_goal_heuristic",
+        "basis": "pre-plan heuristic only; token and tool projections are unmeasured",
+    });
+    let mut response = swarm_json(&swarm);
+    response["goal"] = json!(objective);
+    response["objective"] = json!(objective);
+    response["mode"] = json!(mode);
+    response["status"] = json!(swarm.state);
+    response["cost_projection"] = cost_projection;
+    response["task_plan_source"] = json!(if items_were_supplied { "user_supplied_items" } else { "single_goal_task" });
+    (StatusCode::CREATED, Json(response)).into_response()
+}
+
+fn alpha_swarm_budget(mut value: Value) -> Result<SwarmBudget, String> {
+    let Some(object) = value.as_object_mut() else {
+        return Err("budget must be an object".into());
+    };
+    let allowed = [
+        "max_tasks",
+        "max_tokens",
+        "max_total_tokens",
+        "max_input_tokens",
+        "max_output_tokens",
+        "max_tool_calls",
+        "max_wall_seconds",
+        "max_wall_clock_secs",
+        "max_cost_micros",
+        "max_steps",
+    ];
+    if let Some(unknown) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(format!("unsupported Phoenix swarm budget field `{unknown}`"));
+    }
+    if object.contains_key("max_replans") || object.contains_key("max_consecutive_failures") {
+        return Err("Phoenix does not yet persist Alpha max_replans or max_consecutive_failures limits".into());
+    }
+    for (alpha, phoenix) in [
+        ("max_tokens", "max_total_tokens"),
+    ] {
+        if let Some(limit) = object.remove(alpha) {
+            if object.contains_key(phoenix) {
+                return Err(format!("provide only one of `{alpha}` and `{phoenix}`"));
+            }
+            object.insert(phoenix.to_owned(), limit);
+        }
+    }
+    if let Some(limit) = object.remove("max_wall_seconds") {
+        if object.contains_key("max_wall_clock_secs") {
+            return Err("provide only one of `max_wall_seconds` and `max_wall_clock_secs`".into());
+        }
+        let seconds = limit
+            .as_f64()
+            .filter(|value| value.is_finite() && *value >= 0.0 && *value <= u64::MAX as f64)
+            .ok_or_else(|| "max_wall_seconds must be a non-negative finite number".to_owned())?;
+        object.insert("max_wall_clock_secs".into(), json!(seconds.ceil() as u64));
+    }
+    serde_json::from_value(value)
+        .map_err(|_| "budget contains an invalid or unsupported field".into())
 }
 
 /// The plan of a goal, in the shape the projection and the lint read it.
@@ -1272,7 +1700,23 @@ async fn list_swarms(
         .await
     {
         Ok(rows) => {
-            Json(json!({"data": rows.iter().map(swarm_json).collect::<Vec<_>>()})).into_response()
+            let projections = futures_util::stream::iter(rows.iter())
+                .map(|row| {
+                    let state = &state;
+                    let principal = &principal;
+                    async move { alpha_swarm_projection(state, principal, row).await }
+                })
+                .buffered(8)
+                .collect::<Vec<_>>()
+                .await;
+            let mut data = Vec::with_capacity(projections.len());
+            for projection in projections {
+                match projection {
+                    Ok(projection) => data.push(projection),
+                    Err(error) => return phoenix_error(error),
+                }
+            }
+            Json(json!({"data": data})).into_response()
         }
         Err(error) => phoenix_error(error),
     }
@@ -1320,7 +1764,10 @@ async fn get_swarm(
         }
     }
     Json(json!({
-        "data": swarm_json(&swarm),
+        "data": match alpha_swarm_projection(&state, &principal, &swarm).await {
+            Ok(projection) => projection,
+            Err(error) => return phoenix_error(error),
+        },
         "members": member_json,
         "tasks": {
             "total": tasks.len(),

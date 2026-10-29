@@ -18,7 +18,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use phoenix_core::PhoenixError;
-use phoenix_identity::Principal;
+use phoenix_identity::{Principal, Role};
 use phoenix_storage::capability_ledger::{
     CapabilityLedger, LedgerEvent, LedgerRecord, RecordWithEvents,
 };
@@ -42,6 +42,24 @@ pub(crate) fn ledger_for(
             "the durable capability ledger is not configured; select SurrealDB as the primary engine",
         )),
     }
+}
+
+/// MCP configuration changes the capabilities available to the shared agent
+/// runtime, so mirror Alpha's administrator gate for every MCP config read/write.
+/// Data remains partitioned through the authenticated principal until the
+/// installation-wide runtime config migration is implemented.
+pub(crate) fn mcp_ledger_for(
+    state: &AppState,
+    principal: &Principal,
+) -> Result<Arc<dyn CapabilityLedger>, Response> {
+    if !principal.has_role(Role::Owner) && !principal.has_role(Role::Admin) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "administrator role required for MCP configuration"})),
+        )
+            .into_response());
+    }
+    ledger_for(state, principal)
 }
 
 /// Validate references minted by the SurrealDB credential vault. Older configured

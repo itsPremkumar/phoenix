@@ -30,7 +30,7 @@ use phoenix_tools::{ApprovalState, Origin, ToolInvocation, ToolRegistry};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    bad, conflict, created, journal, ledger_for, limit_from, load, map_error, mutate, new_id, not_found,
+    bad, conflict, created, journal, ledger_for, limit_from, load, map_error, mcp_ledger_for, mutate, new_id, not_found,
     ok, record_json, required_str, unavailable, validate_credential_reference,
 };
 use crate::AppState;
@@ -667,7 +667,7 @@ async fn create_mission(
 }
 
 async fn mcp_config(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
+    let ledger = match mcp_ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
@@ -676,7 +676,19 @@ async fn mcp_config(State(state): State<AppState>, principal: Principal) -> Resp
         Err(error) => return map_error(error),
     };
     let rows: Vec<Value> = servers.iter().map(record_json).collect();
+    let mut mcp_servers = serde_json::Map::new();
+    for record in &servers {
+        let mut config = record.body.clone();
+        // The React client expects the name in the object key and reads `enabled`,
+        // `command`, `url` and optional `description` from each value.
+        if let Some(fields) = config.as_object_mut() {
+            fields.remove("name");
+            fields.remove("updated_at");
+        }
+        mcp_servers.insert(record.record_id.clone(), config);
+    }
     ok(json!({
+        "mcp_servers": mcp_servers,
         "config": {
             "servers": rows,
             "count": rows.len(),
@@ -686,7 +698,7 @@ async fn mcp_config(State(state): State<AppState>, principal: Principal) -> Resp
 }
 
 async fn list_mcp_servers(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
+    let ledger = match mcp_ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
@@ -704,24 +716,60 @@ async fn add_mcp_server(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
+    let ledger = match mcp_ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let name = match required_str(&body, "name") {
-        Ok(name) => name,
-        Err(response) => return response,
+    // The current frontend sends `{ mcp_servers: { [name]: { command, args } } }`.
+    // Keep accepting the older flat `{ name, command, ... }` API shape too.
+    let (name, config) = if let Some(servers) = body.get("mcp_servers").and_then(Value::as_object) {
+        if servers.len() != 1 {
+            return bad("`mcp_servers` must contain exactly one server for this endpoint");
+        }
+        let (name, config) = servers.iter().next().expect("length checked above");
+        let Some(config) = config.as_object() else {
+            return bad("each `mcp_servers` entry must be an object");
+        };
+        (name.trim().to_owned(), Value::Object(config.clone()))
+    } else {
+        let name = match required_str(&body, "name") {
+            Ok(name) => name,
+            Err(response) => return response,
+        };
+        (name, body.clone())
     };
-    if body.get("api_key").is_some()
-        || body.get("token").is_some()
-        || body.get("secret").is_some()
-        || body.get("password").is_some()
+    if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+        return bad("MCP server name must be 1–128 characters and contain no control characters");
+    }
+    if let Some(command) = config.get("command") {
+        if !command.is_null() && command.as_str().map(str::trim).filter(|s| !s.is_empty()).is_none() {
+            return bad("`command` must be a non-empty string when provided");
+        }
+    }
+    if let Some(args) = config.get("args") {
+        let Some(args) = args.as_array() else {
+            return bad("`args` must be an array of strings");
+        };
+        if args.len() > 128 || args.iter().any(|arg| arg.as_str().is_none()) {
+            return bad("`args` must contain at most 128 string values");
+        }
+    }
+    if let Some(enabled) = config.get("enabled") {
+        if !enabled.is_boolean() {
+            return bad("`enabled` must be a boolean");
+        }
+    }
+    if config.get("api_key").is_some()
+        || config.get("token").is_some()
+        || config.get("secret").is_some()
+        || config.get("password").is_some()
+        || config.get("access_token").is_some()
     {
         return bad(
             "do not send credentials here; submit them through /api/credentials/submit and reference the credential id",
         );
     }
-    if let Some(credential_ref) = body.get("credential_ref").and_then(Value::as_str) {
+    if let Some(credential_ref) = config.get("credential_ref").and_then(Value::as_str) {
         if let Err(response) = validate_credential_reference(&ledger, credential_ref).await {
             return response;
         }
@@ -729,15 +777,22 @@ async fn add_mcp_server(
     // The record id is the server name: `PUT /api/mcp/config/server` and
     // `DELETE /api/mcp/config/servers/{name}` address servers by name, so a generated
     // id here would make both of them 404 on a server this route had just created.
-    if let Ok(Some(_)) = ledger.get(MCP_SERVER, &name).await {
-        return conflict(format!("an MCP server named `{name}` already exists"));
+    match ledger.get(MCP_SERVER, &name).await {
+        Ok(Some(_)) => return conflict(format!("an MCP server named `{name}` already exists")),
+        Ok(None) => {}
+        Err(error) => return map_error(error),
     }
     let record = json!({
         "name": name,
-        "transport": body.get("transport").cloned().unwrap_or(json!("stdio")),
-        "command": body.get("command").cloned().unwrap_or(Value::Null),
-        "url": body.get("url").cloned().unwrap_or(Value::Null),
-        "credential_ref": body.get("credential_ref").cloned().unwrap_or(Value::Null),
+        "transport": config.get("transport").cloned().unwrap_or(json!("stdio")),
+        "command": config.get("command").cloned().unwrap_or(Value::Null),
+        "args": config.get("args").cloned().unwrap_or_else(|| json!([])),
+        "url": config.get("url").cloned().unwrap_or(Value::Null),
+        "description": config.get("description").cloned().unwrap_or(Value::Null),
+        "credential_ref": config.get("credential_ref").cloned().unwrap_or(Value::Null),
+        "enabled": config.get("enabled").cloned().unwrap_or(json!(true)),
+        "updated_at": crate::routes::iso_now(),
+        "created_at": crate::routes::iso_now(),
     });
     match ledger.put(MCP_SERVER, &name, "configured", record, Some(0)).await {
         Ok(record) => {

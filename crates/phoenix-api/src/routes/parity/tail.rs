@@ -18,9 +18,9 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use phoenix_core::ThreadId;
+use phoenix_core::{GoalId, GoalState, ThreadId};
 use phoenix_identity::{Action, Principal, Resource};
-use phoenix_storage::{OwnedResource, Ownership, SwarmRepository};
+use phoenix_storage::{OwnedResource, Ownership, SwarmRepository, TaskRepository};
 use phoenix_tools::{ApprovalState, Origin, ToolInvocation};
 
 use super::{
@@ -797,6 +797,34 @@ async fn run_swarm_async(
             })),
         )
             .into_response();
+    }
+    let goal_id = match current.goal_id.parse::<GoalId>() {
+        Ok(id) => id,
+        Err(_) => return crate::api_error(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "swarm has an invalid goal identifier"),
+    };
+    let tasks = state
+        .tasks()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&owner_id);
+    let goal = match tasks.get_goal(goal_id).await {
+        Ok(Some(goal)) => goal,
+        Ok(None) => return not_found(format!("goal `{goal_id}`")),
+        Err(error) => return crate::phoenix_error(error),
+    };
+    match GoalState::parse(&goal.state) {
+        Some(GoalState::Planning) => {
+            if let Err(error) = tasks.update_goal_state(goal_id, GoalState::Active).await {
+                match tasks.get_goal(goal_id).await {
+                    Ok(Some(current)) if current.state == GoalState::Active.as_str() => {}
+                    _ => return crate::phoenix_error(error),
+                }
+            }
+        }
+        Some(GoalState::Active) => {}
+        Some(state) => {
+            return conflict(format!("swarm goal is `{}` and cannot be started", state.as_str()));
+        }
+        None => return crate::api_error(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "swarm goal has an invalid state"),
     }
     let id = new_id("swarmrun");
     let record = json!({

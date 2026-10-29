@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStdin, Command};
+use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{oneshot, Mutex};
 
 #[derive(Debug, Error)]
@@ -256,6 +256,9 @@ impl PendingRequest {
 
 pub struct McpClient {
     config: McpServerConfig,
+    /// Kept alive for the lifetime of this client. Dropping a Child configured
+    /// with `kill_on_drop(true)` immediately terminates the MCP server.
+    child: Mutex<Child>,
     stdin: Arc<Mutex<Option<ChildStdin>>>,
     reader_handle: tokio::task::JoinHandle<()>,
     pending: Arc<Mutex<HashMap<Value, PendingRequest>>>,
@@ -355,6 +358,7 @@ impl McpClient {
 
         let client = Self {
             config,
+            child: Mutex::new(child),
             stdin: Arc::new(Mutex::new(Some(stdin))),
             reader_handle,
             pending,
@@ -533,6 +537,8 @@ impl McpClient {
             .take()
             .map(|tx| tx.send(()));
         self.reader_handle.abort();
+        self.stdin.lock().await.take();
+        let _ = self.child.lock().await.kill().await;
     }
 }
 
@@ -729,6 +735,27 @@ impl McpRegistry {
         for client in clients.values() {
             client.shutdown().await;
         }
+    }
+
+    /// Stop all live server sessions and drop every cached tool catalog.
+    ///
+    /// Server configurations remain registered, so the next tool lookup starts
+    /// a fresh client and requests a fresh catalog. The returned pair is the
+    /// number of stopped sessions and the number of cached server catalogs.
+    pub async fn reset_cached_sessions(&self) -> (usize, usize) {
+        let clients = std::mem::take(&mut *self.clients.lock().await);
+        let session_count = clients.len();
+        for client in clients.into_values() {
+            client.shutdown().await;
+        }
+        let catalog_count = {
+            let mut catalog = self.catalog.lock().await;
+            let count = catalog.len();
+            catalog.clear();
+            count
+        };
+        self.stale.lock().await.clear();
+        (session_count, catalog_count)
     }
 }
 

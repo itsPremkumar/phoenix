@@ -11,9 +11,9 @@
 //!   says `"replace": true` - an accidental PUT of one server must not silently remove
 //!   the rest. PATCH never deletes.
 //! * **Secrets are refused.** A server may carry `credential_ref`, never a token.
-//! * **Reset is recorded.** Phoenix has no process-local MCP tool cache to drop, so the
-//!   route records the request and says it had no cache to clear rather than pretending
-//!   it refreshed anything.
+//! * **Reset acts process-wide.** It is administrator-only, stops active MCP clients,
+//!   clears the registry's cached tool catalogs, and records a SurrealDB receipt. The next
+//!   lookup starts a fresh client and re-discovers tools.
 
 use axum::extract::{Path, State};
 use axum::response::Response;
@@ -25,7 +25,7 @@ use phoenix_identity::Principal;
 use phoenix_storage::capability_ledger::CapabilityLedger;
 
 use super::{
-    bad, created, journal, ledger_for, load, map_error, new_id, not_found, ok, record_json, required_str,
+    bad, journal, load, map_error, mcp_ledger_for, new_id, not_found, ok, record_json, required_str,
 };
 use crate::AppState;
 
@@ -64,6 +64,8 @@ fn server_record(server: &Value) -> Result<(String, Value), Response> {
         "name": name,
         "transport": server.get("transport").cloned().unwrap_or(json!("stdio")),
         "command": server.get("command").cloned().unwrap_or(Value::Null),
+        "args": server.get("args").cloned().unwrap_or_else(|| json!([])),
+        "description": server.get("description").cloned().unwrap_or(Value::Null),
         "url": server.get("url").cloned().unwrap_or(Value::Null),
         "credential_ref": server.get("credential_ref").cloned().unwrap_or(Value::Null),
         "enabled": server.get("enabled").cloned().unwrap_or(json!(true)),
@@ -90,6 +92,7 @@ async fn apply(
     ledger: &std::sync::Arc<dyn CapabilityLedger>,
     body: &Value,
     allow_delete: bool,
+    merge_existing: bool,
 ) -> Result<Value, Response> {
     let servers = match body.get("servers").and_then(Value::as_array) {
         Some(servers) => servers.clone(),
@@ -97,7 +100,20 @@ async fn apply(
     };
     let mut written = Vec::new();
     for server in &servers {
-        let (name, record) = server_record(server)?;
+        let (name, mut record) = server_record(server)?;
+        if merge_existing {
+            if let Some(existing) = ledger.get(SERVER, &name).await.map_err(map_error)? {
+                let mut merged = existing.body;
+                for field in ["transport", "command", "args", "description", "url", "credential_ref", "enabled"] {
+                    if let Some(value) = server.get(field) {
+                        merged[field] = value.clone();
+                    }
+                }
+                merged["name"] = json!(name);
+                merged["updated_at"] = json!(crate::routes::iso_now());
+                record = merged;
+            }
+        }
         if let Some(credential_ref) = record.get("credential_ref").and_then(Value::as_str) {
             super::validate_credential_reference(ledger, credential_ref).await?;
         }
@@ -129,12 +145,12 @@ async fn replace_config(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
+    let ledger = match mcp_ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
     let replace = body.get("replace").and_then(Value::as_bool).unwrap_or(false);
-    match apply(&ledger, &body, replace).await {
+    match apply(&ledger, &body, replace, false).await {
         Ok(result) => ok(json!({
             "replaced": replace,
             "result": result,
@@ -153,11 +169,49 @@ async fn patch_config(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
+    let ledger = match mcp_ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    match apply(&ledger, &body, false).await {
+    // The existing frontend toggles one server with
+    // `{ server_name, enabled }` (older UI builds send `{ name, enabled }`).
+    // Preserve the bulk `{ servers: [...] }` patch contract as well.
+    if body.get("servers").is_none() {
+        let name = body
+            .get("server_name")
+            .or_else(|| body.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        let Some(name) = name else {
+            return bad("expected `servers` array or a non-empty `server_name`/`name`");
+        };
+        let Some(enabled) = body.get("enabled").and_then(Value::as_bool) else {
+            return bad("`enabled` must be a boolean when toggling one server");
+        };
+        if let Err(response) = load(&ledger, SERVER, name).await {
+            return response;
+        }
+        let mut merged = match ledger.get(SERVER, name).await {
+            Ok(Some(record)) => record.body.clone(),
+            Ok(None) => return not_found(format!("MCP server `{name}`")),
+            Err(error) => return map_error(error),
+        };
+        merged["enabled"] = json!(enabled);
+        merged["updated_at"] = json!(crate::routes::iso_now());
+        return match upsert(&ledger, name, merged).await {
+            Ok(()) => {
+                let _ = journal(&ledger, SERVER, name, "server_enabled_changed", json!({"enabled": enabled})).await;
+                match ledger.get(SERVER, name).await {
+                    Ok(Some(record)) => ok(json!({"patched": true, "server": record_json(&record)})),
+                    Ok(None) => not_found(format!("MCP server `{name}`")),
+                    Err(error) => map_error(error),
+                }
+            }
+            Err(response) => response,
+        };
+    }
+    match apply(&ledger, &body, false, true).await {
         Ok(result) => ok(json!({"patched": true, "result": result})),
         Err(response) => response,
     }
@@ -168,7 +222,7 @@ async fn update_server(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
+    let ledger = match mcp_ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
@@ -187,7 +241,7 @@ async fn update_server(
     if let Err(response) = reject_secrets(&body) {
         return response;
     }
-    for key in ["transport", "command", "url", "credential_ref", "enabled"] {
+    for key in ["transport", "command", "args", "description", "url", "credential_ref", "enabled"] {
         if let Some(value) = body.get(key) {
             merged[key] = value.clone();
         }
@@ -217,7 +271,7 @@ async fn delete_server(
     principal: Principal,
     Path(server_name): Path<String>,
 ) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
+    let ledger = match mcp_ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
@@ -232,24 +286,54 @@ async fn delete_server(
 }
 
 async fn reset_cache(State(state): State<AppState>, principal: Principal) -> Response {
-    let ledger = match ledger_for(&state, &principal) {
+    let ledger = match mcp_ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
+    let (stopped_sessions, cleared_catalogs) = state.tools.mcp_registry().reset_cached_sessions().await;
     let id = new_id("mcpcache");
     let record = json!({
-        "state_only": true,
-        "cleared": false,
-        "detail": "Phoenix keeps no process-local MCP tool cache, so there was nothing to clear; the request is recorded",
+        "state_only": false,
+        "cleared": true,
+        "stopped_sessions": stopped_sessions,
+        "cleared_catalogs": cleared_catalogs,
+        "detail": "MCP sessions were stopped and cached tool catalogs cleared; the next lookup reconnects and discovers tools",
         "at": crate::routes::iso_now(),
     });
-    match ledger.put(CACHE, &id, "recorded", record, Some(0)).await {
-        Ok(_) => created(json!({
+    match ledger
+        .put_and_append_event(
+            CACHE,
+            &id,
+            "completed",
+            record,
+            Some(0),
+            "mcp_cache_reset",
+            json!({"stopped_sessions": stopped_sessions, "cleared_catalogs": cleared_catalogs}),
+        )
+        .await
+    {
+        Ok((record, _)) => ok(json!({
+            "success": true,
             "reset": true,
-            "cleared": false,
-            "state_only": true,
-            "detail": "no process-local MCP tool cache exists to clear",
+            "cleared": true,
+            "state_only": false,
+            "stopped_sessions": stopped_sessions,
+            "cleared_catalogs": cleared_catalogs,
+            "message": "MCP sessions and cached tools were reset; tools reload on next use.",
+            "record": record_json(&record),
         })),
-        Err(error) => map_error(error),
+        Err(error) => {
+            tracing::error!(request_id = id, %error, "MCP cache was reset but its durable receipt failed");
+            ok(json!({
+                "success": true,
+                "reset": true,
+                "cleared": true,
+                "state_only": false,
+                "stopped_sessions": stopped_sessions,
+                "cleared_catalogs": cleared_catalogs,
+                "message": "MCP sessions and cached tools were reset; the durable receipt could not be recorded.",
+                "journal_error": error.public_message(),
+            }))
+        }
     }
 }
