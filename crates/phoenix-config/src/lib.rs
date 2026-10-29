@@ -2214,6 +2214,12 @@ impl Config {
                 message: error,
             });
         }
+        if let Err(error) = self.tools.realtime_voice.validate() {
+            errs.push(ValidationError {
+                path: "tools.realtime_voice".into(),
+                message: error,
+            });
+        }
         for root in &self.security.workspace_roots {
             if !root.is_dir() {
                 errs.push(ValidationError {
@@ -4460,6 +4466,9 @@ pub struct ToolsConfig {
     /// Durable lifecycle for MCP servers that declare ordinary submit/status/cancel tools.
     #[serde(default)]
     pub mcp_tasks: phoenix_mcp::tasks::service::McpTaskServiceSettings,
+    /// Bounds and endpointing policy for the authenticated realtime voice socket.
+    #[serde(default)]
+    pub realtime_voice: RealtimeVoiceConfig,
     /// Hooks executed around tool calls and turns.
     #[serde(default)]
     pub hooks: Vec<HookConfig>,
@@ -4639,6 +4648,96 @@ pub struct ToolsConfig {
     #[serde(default)]
     pub computer_allowed_windows: Vec<String>,
 }
+
+/// Resource bounds and energy-endpointing settings for PCM voice streaming.
+///
+/// Wake-word detection remains a distinct optional capability; these settings do not claim
+/// to provide a wake-word model. Existing configurations receive conservative defaults.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RealtimeVoiceConfig {
+    /// Maximum concurrent WebSocket sessions on this Phoenix process.
+    #[serde(default = "default_voice_max_sessions")]
+    pub max_sessions: usize,
+    /// PCM sample rate advertised to the browser and required for incoming frames.
+    #[serde(default = "default_voice_sample_rate")]
+    pub sample_rate: u32,
+    /// Frame duration advertised to the browser and required for incoming frames.
+    #[serde(default = "default_voice_frame_ms")]
+    pub frame_ms: u32,
+    /// Maximum total PCM bytes accumulated for one utterance.
+    #[serde(default = "default_voice_max_utterance_bytes")]
+    pub max_utterance_bytes: usize,
+    /// Minimum PCM16 RMS for a frame to count as speech.
+    #[serde(default = "default_voice_energy_threshold")]
+    pub energy_threshold: u32,
+    /// Silence duration that closes an utterance after speech has started.
+    #[serde(default = "default_voice_endpoint_silence_ms")]
+    pub endpoint_silence_ms: u32,
+    /// Minimum voiced duration before endpointing can produce a transcript.
+    #[serde(default = "default_voice_min_speech_ms")]
+    pub min_speech_ms: u32,
+    /// Upper bound for an individual JSON WebSocket message.
+    #[serde(default = "default_voice_max_message_bytes")]
+    pub max_message_bytes: usize,
+}
+
+impl Default for RealtimeVoiceConfig {
+    fn default() -> Self {
+        Self {
+            max_sessions: default_voice_max_sessions(),
+            sample_rate: default_voice_sample_rate(),
+            frame_ms: default_voice_frame_ms(),
+            max_utterance_bytes: default_voice_max_utterance_bytes(),
+            energy_threshold: default_voice_energy_threshold(),
+            endpoint_silence_ms: default_voice_endpoint_silence_ms(),
+            min_speech_ms: default_voice_min_speech_ms(),
+            max_message_bytes: default_voice_max_message_bytes(),
+        }
+    }
+}
+
+impl RealtimeVoiceConfig {
+    /// Reject resource policies that could exceed protocol bounds or make endpointing unusable.
+    pub fn validate(&self) -> Result<(), String> {
+        if !(1..=256).contains(&self.max_sessions) {
+            return Err("max_sessions must be between 1 and 256".into());
+        }
+        if ![8_000, 16_000, 32_000, 48_000].contains(&self.sample_rate) {
+            return Err("sample_rate must be one of 8000, 16000, 32000, or 48000".into());
+        }
+        if ![10, 20, 30].contains(&self.frame_ms) {
+            return Err("frame_ms must be 10, 20, or 30".into());
+        }
+        if !(self.sample_rate as usize / 10 * 2..=self.sample_rate as usize * 2 * 60)
+            .contains(&self.max_utterance_bytes)
+        {
+            return Err("max_utterance_bytes must bound at least one frame and at most 60 seconds".into());
+        }
+        if self.energy_threshold > 32_767 {
+            return Err("energy_threshold must be between 0 and 32767".into());
+        }
+        if !(100..=5_000).contains(&self.endpoint_silence_ms) {
+            return Err("endpoint_silence_ms must be between 100 and 5000".into());
+        }
+        if !(50..=10_000).contains(&self.min_speech_ms) {
+            return Err("min_speech_ms must be between 50 and 10000".into());
+        }
+        if !(64 * 1024..=8 * 1024 * 1024).contains(&self.max_message_bytes) {
+            return Err("max_message_bytes must be between 65536 and 8388608".into());
+        }
+        Ok(())
+    }
+}
+
+const fn default_voice_max_sessions() -> usize { 16 }
+const fn default_voice_sample_rate() -> u32 { 16_000 }
+const fn default_voice_frame_ms() -> u32 { 20 }
+const fn default_voice_max_utterance_bytes() -> usize { 16_000 * 2 * 45 }
+const fn default_voice_energy_threshold() -> u32 { 500 }
+const fn default_voice_endpoint_silence_ms() -> u32 { 600 }
+const fn default_voice_min_speech_ms() -> u32 { 250 }
+const fn default_voice_max_message_bytes() -> usize { 4 * 1024 * 1024 }
 /// The webhook automations.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebhooksConfig {
@@ -4675,6 +4774,7 @@ impl Default for ToolsConfig {
             custom_tools_dir: None,
             mcp_servers: Vec::new(),
             mcp_tasks: phoenix_mcp::tasks::service::McpTaskServiceSettings::default(),
+            realtime_voice: RealtimeVoiceConfig::default(),
             hooks: Vec::new(),
             web_search: false,
             web_search_backend: default_web_search_backend(),

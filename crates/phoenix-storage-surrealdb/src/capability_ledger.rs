@@ -7,8 +7,11 @@
 //! * `capability_doc_event` - the append-only journal, sequenced per record.
 //!
 //! Both are `CHANGEFEED`, so an operator can replay exactly what a capability did
-//! during a run, and both are owner-scoped in every statement: a record cannot be
-//! read or written across owners even if an id is guessed.
+//! during a run. Normal reads and writes are owner-scoped in every statement: a
+//! record cannot be read or written across owners even if an id is guessed. The one
+//! privileged exception is the internal paginated lifecycle-recovery scan, which
+//! selects only a collection and state and must re-scope each returned row to its
+//! stored owner before performing work; it is never exposed through HTTP.
 //!
 //! The payload is stored as JSON text (`body_json`). The ledger owns *durability and
 //! ordering*, not the shape of each capability's payload; keeping the payload opaque

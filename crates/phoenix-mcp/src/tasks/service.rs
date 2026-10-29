@@ -43,6 +43,8 @@ pub struct McpTaskServiceSettings {
     pub lease_seconds: u64,
     pub max_concurrent_polls: usize,
     pub max_poll_backoff_seconds: u64,
+    /// Mark tracking degraded after this many consecutive remote poll failures.
+    pub tracking_degraded_after_errors: u32,
 }
 
 impl Default for McpTaskServiceSettings {
@@ -53,6 +55,7 @@ impl Default for McpTaskServiceSettings {
             lease_seconds: 30,
             max_concurrent_polls: 16,
             max_poll_backoff_seconds: 300,
+            tracking_degraded_after_errors: 3,
         }
     }
 }
@@ -72,6 +75,11 @@ impl McpTaskServiceSettings {
             || self.max_poll_backoff_seconds > 86_400
         {
             return Err("MCP task max_poll_backoff_seconds must be at least poll_interval_seconds and at most 86400".into());
+        }
+        if !(1..=100).contains(&self.tracking_degraded_after_errors) {
+            return Err(
+                "MCP task tracking_degraded_after_errors must be between 1 and 100".into(),
+            );
         }
         Ok(())
     }
@@ -945,7 +953,7 @@ fn capacity_backoff(
 
 #[cfg(test)]
 mod tests {
-    use super::capacity_backoff;
+    use super::{capacity_backoff, McpTaskServiceSettings};
     use std::time::Duration;
 
     #[test]
@@ -963,5 +971,21 @@ mod tests {
             capacity_backoff(poll, ceiling, 0, "retry_after_ms=120000").num_seconds(),
             60
         );
+    }
+
+    #[test]
+    fn tracking_degradation_threshold_matches_alpha_bounds_and_default() {
+        let mut settings = McpTaskServiceSettings::default();
+        assert_eq!(settings.tracking_degraded_after_errors, 3);
+        assert!(settings.validate().is_ok());
+
+        settings.tracking_degraded_after_errors = 1;
+        assert!(settings.validate().is_ok());
+        settings.tracking_degraded_after_errors = 100;
+        assert!(settings.validate().is_ok());
+        settings.tracking_degraded_after_errors = 0;
+        assert!(settings.validate().is_err());
+        settings.tracking_degraded_after_errors = 101;
+        assert!(settings.validate().is_err());
     }
 }

@@ -14,6 +14,8 @@ const DOWN: &str = include_str!("../../../migrations/surreal/0072_capability_led
 const UP: &str = include_str!("../../../migrations/surreal/0072_capability_ledger.up.surql");
 const THREAD_QUERY_DOWN: &str = include_str!("../../../migrations/surreal/0076_capability_thread_query.down.surql");
 const THREAD_QUERY_UP: &str = include_str!("../../../migrations/surreal/0076_capability_thread_query.up.surql");
+const RECOVERY_INDEX_DOWN: &str = include_str!("../../../migrations/surreal/0077_capability_recovery_index.down.surql");
+const RECOVERY_INDEX_UP: &str = include_str!("../../../migrations/surreal/0077_capability_recovery_index.up.surql");
 
 async fn ledger(owner: &str) -> SurrealCapabilityLedger {
     let engine = SurrealEngine::open_in_memory().await.expect("in-memory engine");
@@ -69,6 +71,37 @@ async fn thread_filtered_list_is_owner_scoped_and_filters_before_limit() {
         .expect("list owner b batches");
     assert_eq!(private.len(), 1);
     assert_eq!(private[0].record_id, "batch-private");
+}
+
+#[tokio::test]
+async fn recovery_scan_is_state_filtered_paginated_and_returns_owner_identity() {
+    let owner_a = ledger("owner-a").await;
+    let owner_b = owner_a.scoped_to("owner-b");
+    owner_a
+        .put("thread_subagent_batch", "batch-a", "queued", json!({"thread_id":"thread-a"}), Some(0))
+        .await
+        .expect("create owner a batch");
+    owner_b
+        .put("thread_subagent_batch", "batch-b", "queued", json!({"thread_id":"thread-b"}), Some(0))
+        .await
+        .expect("create owner b batch");
+    owner_b
+        .put("thread_subagent_batch", "batch-done", "completed", json!({"thread_id":"thread-c"}), Some(0))
+        .await
+        .expect("create completed batch");
+
+    let first = owner_a
+        .list_all_owners_for_recovery("thread_subagent_batch", "queued", 0, 1)
+        .await
+        .expect("first recovery page");
+    let second = owner_a
+        .list_all_owners_for_recovery("thread_subagent_batch", "queued", 1, 1)
+        .await
+        .expect("second recovery page");
+    assert_eq!(first.len(), 1);
+    assert_eq!(second.len(), 1);
+    assert_ne!(first[0].owner_id, second[0].owner_id);
+    assert!(first.iter().chain(second.iter()).all(|row| row.state == "queued"));
 }
 
 #[tokio::test]
@@ -247,4 +280,12 @@ fn thread_query_migration_is_additive_and_reversible_without_dropping_records() 
     assert!(THREAD_QUERY_DOWN.contains("REMOVE INDEX IF EXISTS capability_doc_thread"));
     assert!(THREAD_QUERY_DOWN.contains("REMOVE FIELD IF EXISTS thread_id"));
     assert!(!THREAD_QUERY_DOWN.contains("REMOVE TABLE"));
+}
+
+#[test]
+fn recovery_index_migration_is_additive_and_reversible() {
+    assert!(RECOVERY_INDEX_UP.contains("capability_doc_recovery"));
+    assert!(RECOVERY_INDEX_UP.contains("collection, state, updated_at"));
+    assert!(RECOVERY_INDEX_DOWN.contains("REMOVE INDEX IF EXISTS capability_doc_recovery"));
+    assert!(!RECOVERY_INDEX_DOWN.contains("REMOVE TABLE"));
 }

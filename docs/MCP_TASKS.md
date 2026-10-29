@@ -24,6 +24,7 @@ poll_interval_seconds = 5
 lease_seconds = 30
 max_concurrent_polls = 16
 max_poll_backoff_seconds = 300
+tracking_degraded_after_errors = 3
 
 [[tools.mcp_servers]]
 id = "research"
@@ -38,6 +39,9 @@ submit_tool = "start_research"
 status_tool = "get_task"
 cancel_tool = "cancel_task"
 ```
+
+`tracking_degraded_after_errors` controls when list/detail responses set
+`tracking_degraded`, matching Alpha's configurable 1–100 threshold (default 3).
 
 `submit_tool` receives the original tool arguments and must return JSON containing
 `task_id`. The status and cancel tools receive `{"task_id":"<remote id>"}` and must

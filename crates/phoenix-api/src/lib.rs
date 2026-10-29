@@ -1165,6 +1165,7 @@ pub fn router_with_extras(
         .nest("/api/gateway", routes::commands::router())
         .merge(routes::council::router())
         .merge(routes::parity::router())
+        .merge(routes::multimodal_voice::router())
         .merge(routes::company::router())
         .merge(routes::companies::router())
         .merge(routes::cron::router())
@@ -1234,8 +1235,8 @@ pub fn router_with_extras(
                     .await
                 }
             },
-        ))
-        .with_state(AppState {
+        ));
+    let app_state = AppState {
             store: store.clone(),
             background_job_dispatcher: background_jobs::BackgroundJobDispatcher::new(
                 std::sync::Arc::new(tokio::sync::Semaphore::new(background_job_capacity)),
@@ -1405,7 +1406,9 @@ pub fn router_with_extras(
             capture: extras.capture,
             letta: extras.letta,
             graph: extras.graph,
-        });
+        };
+    let app = app.with_state(app_state.clone());
+    routes::subagent_batches::start_recovery(app_state);
     // The durable agent harness mounts its own /api/durable/* surface.
     let mut plugin_routes = plugin_routes;
     if let Some(durable) = extras.durable {

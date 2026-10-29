@@ -140,17 +140,18 @@ Examples of confirmed contract gaps or non-equivalent APIs:
   tools and permissions remain authoritative. The selected profile name is persisted on
   the batch for subsequent worker dispatch. Alpha's richer hierarchical executor and
   first-party tool-origin submission are still not ported.
-  Phoenix currently
-  starts one process-local worker when a batch is created or observed. Transient
-  HTTP/storage failures retry with capped backoff while that process remains alive;
-  permanent missing/authorization errors terminate the worker. There is no startup
-  scan to rediscover active batches until an owner lists or reads them. Operator retry
+  Phoenix starts a process-local worker when a batch is created or observed, with a
+  128-worker host cap, and a periodic startup recovery service scans SurrealDB's active
+  batch states across owners through a dedicated internal, paginated ledger operation.
+  Each recovered worker immediately re-scopes reads and writes to the record owner. The
+  additive `0077_capability_recovery_index` migration accelerates that scan and can be reversed
+  without touching records. Transient HTTP/storage failures retry with capped backoff;
+  permanent missing/authorization errors terminate the worker. Operator retry
   resets the attempt counter while retaining prior result, acceptance, timing, and
   execution identifiers in the item attempt history. Cancelling a pending item now
   marks its acceptance state `not_evaluated` instead of leaving a stale `pending` verdict.
-  Remaining batch gaps include Alpha's native named-subagent executor, first-party tool
-  integration, file/test evidence evaluation, automatic retry/lease recovery, and a
-  continuously supervised startup-recovering scheduler.
+  Remaining batch gaps include Alpha's richer hierarchical executor, first-party tool
+  integration, file/test evidence evaluation, and Alpha's lease-expiry requeue semantics.
   List and item routes reject limits outside Alpha's 1–100 and 1–500 ranges, and JSONL
   exports use a batch-specific filename after validating header-safe ID characters.
   Thread lists query an owner-scoped SurrealDB `thread_id` projection before applying

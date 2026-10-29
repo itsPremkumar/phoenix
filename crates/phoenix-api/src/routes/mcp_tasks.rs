@@ -134,22 +134,29 @@ fn parse_json(raw: Option<String>) -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn list_item(row: &McpTaskRow) -> Value {
+fn tracking_degraded(consecutive_errors: u32, threshold: u32) -> bool {
+    consecutive_errors >= threshold
+}
+
+fn list_item(row: &McpTaskRow, degraded_threshold: u32) -> Value {
     json!({
         "task_id": row.id,
         "task_name": row.task_name,
         "run_id": row.run_id,
         "status": row.status,
         "error": row.error.as_ref().map(|error| error.chars().take(500).collect::<String>()),
-        "tracking_degraded": row.consecutive_poll_error_count >= 3,
+        "tracking_degraded": tracking_degraded(
+            row.consecutive_poll_error_count,
+            degraded_threshold,
+        ),
         "cancel_requested": row.cancel_requested,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     })
 }
 
-fn public_task(row: McpTaskRow) -> Value {
-    let mut item = list_item(&row);
+fn public_task(row: McpTaskRow, degraded_threshold: u32) -> Value {
+    let mut item = list_item(&row, degraded_threshold);
     if let Some(fields) = item.as_object_mut() {
         fields.insert("last_polled_at".into(), json!(row.last_polled_at));
         fields.insert("last_poll_error".into(), json!(row.last_poll_error.map(|e| e.chars().take(500).collect::<String>())));
@@ -203,11 +210,17 @@ async fn list_tasks(
         )
             .into_response();
     };
+    let degraded_threshold = state.config.tools.mcp_tasks.tracking_degraded_after_errors;
     match repository
         .list(&thread_id, query.limit.unwrap_or(50).clamp(1, 100))
         .await
     {
-        Ok(rows) => Json(Value::Array(rows.iter().map(list_item).collect())).into_response(),
+        Ok(rows) => Json(Value::Array(
+            rows.iter()
+                .map(|row| list_item(row, degraded_threshold))
+                .collect(),
+        ))
+        .into_response(),
         Err(error) => internal_error(error),
     }
 }
@@ -226,7 +239,11 @@ async fn get_task(
             .into_response();
     };
     match repository.get(&thread_id, &task_id).await {
-        Ok(Some(row)) => Json(public_task(row)).into_response(),
+        Ok(Some(row)) => Json(public_task(
+            row,
+            state.config.tools.mcp_tasks.tracking_degraded_after_errors,
+        ))
+        .into_response(),
         Ok(None) => (
             StatusCode::NOT_FOUND,
             Json(json!({"error": "MCP task not found"})),
@@ -258,7 +275,11 @@ async fn cancel_task(
     }
     match repository.request_cancel(&thread_id, &task_id).await {
         Ok(true) => match repository.get(&thread_id, &task_id).await {
-            Ok(Some(row)) => Json(public_task(row)).into_response(),
+            Ok(Some(row)) => Json(public_task(
+                row,
+                state.config.tools.mcp_tasks.tracking_degraded_after_errors,
+            ))
+            .into_response(),
             Ok(None) => (
                 StatusCode::NOT_FOUND,
                 Json(json!({"error": "MCP task not found"})),
@@ -272,5 +293,18 @@ async fn cancel_task(
         )
             .into_response(),
         Err(error) => internal_error(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tracking_degraded;
+
+    #[test]
+    fn tracking_degradation_uses_the_configured_threshold() {
+        assert!(!tracking_degraded(2, 3));
+        assert!(tracking_degraded(3, 3));
+        assert!(tracking_degraded(2, 2));
+        assert!(!tracking_degraded(1, 2));
     }
 }

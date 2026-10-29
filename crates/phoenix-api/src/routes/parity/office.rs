@@ -84,7 +84,6 @@ pub fn router() -> Router<AppState> {
             "/api/multimodal/requests/{request_id}/events",
             get(list_multimodal_request_events),
         )
-        .route("/api/multimodal/voice", get(voice_status))
         .route("/api/arena/config", get(arena_config).put(update_arena_config))
         .route("/api/arena/profiles", get(list_profiles).post(create_profile))
         .route("/api/arena/runs", get(list_runs))
@@ -1419,7 +1418,7 @@ struct ImageGenerationRequest {
     size: Option<String>,
 }
 
-async fn voice_status(State(state): State<AppState>, principal: Principal) -> Response {
+pub(crate) async fn voice_status(State(state): State<AppState>, principal: Principal) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,

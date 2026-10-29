@@ -4086,6 +4086,10 @@ const ARTIFACT_SCHEMA: &[&str] = &[r#"
     DEFINE INDEX IF NOT EXISTS capability_doc_owner ON TABLE capability_doc FIELDS owner_id, collection, record_id UNIQUE;
     DEFINE INDEX IF NOT EXISTS capability_doc_state ON TABLE capability_doc FIELDS owner_id, collection, state;
     DEFINE INDEX IF NOT EXISTS capability_doc_thread ON TABLE capability_doc FIELDS owner_id, collection, thread_id, updated_at;
+    // Internal lifecycle recovery scans across owners but only for a bounded
+    // collection/state page. This additive index is reversible with:
+    // REMOVE INDEX IF EXISTS capability_doc_recovery ON TABLE capability_doc;
+    DEFINE INDEX IF NOT EXISTS capability_doc_recovery ON TABLE capability_doc FIELDS collection, state, updated_at, owner_id, record_id;
     UPDATE capability_doc SET thread_id = encoding::json::decode(body_json).thread_id WHERE collection = 'thread_subagent_batch' AND thread_id = NONE;
 
     DEFINE TABLE IF NOT EXISTS capability_doc_event SCHEMAFULL CHANGEFEED 30d;

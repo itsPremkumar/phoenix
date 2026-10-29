@@ -27,6 +27,8 @@ const BATCHES: &str = "thread_subagent_batch";
 const MAX_BATCH_ITEMS: usize = 100;
 const MAX_BATCH_ACCEPTANCE_BYTES: usize = 256 * 1024;
 const MAX_CONCURRENT_ITEMS: usize = 2;
+const MAX_BATCH_WORKERS: usize = 128;
+const RECOVERY_PAGE_SIZE: usize = 200;
 const STALE_LEASE_SECONDS: f64 = 300.0;
 static ACTIVE_BATCH_WORKERS: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
@@ -1043,12 +1045,19 @@ async fn advance_batch(
 
 /// Run one supervised queue worker per owner/batch. Durable item leases and CAS
 /// versions coordinate the worker with requests and other Phoenix processes.
-fn spawn_batch_worker(state: AppState, principal: Principal, thread_id: ThreadId, id: String) {
-    let key = format!("{}\0{id}", owner(&principal));
+fn spawn_batch_worker(state: AppState, owner_id: String, thread_id: ThreadId, id: String) {
+    let key = format!("{owner_id}\0{id}");
     {
         let mut active = ACTIVE_BATCH_WORKERS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if active.contains(&key) {
+            return;
+        }
+        if active.len() >= MAX_BATCH_WORKERS {
+            tracing::warn!(batch_id = %id, limit = MAX_BATCH_WORKERS, "subagent batch worker capacity is full; durable recovery will retry admission");
+            return;
+        }
         if !active.insert(key.clone()) {
             return;
         }
@@ -1057,8 +1066,8 @@ fn spawn_batch_worker(state: AppState, principal: Principal, thread_id: ThreadId
         let mut failures = 0u8;
         let mut backoff = Duration::from_millis(250);
         loop {
-            let record = match read_owned_batch(&state, &principal, &thread_id, &id).await {
-                Ok((_, record)) => record,
+            let record = match read_batch_for_owner(&state, &owner_id, &thread_id, &id).await {
+                Ok(record) => record,
                 Err(response) => {
                     failures = failures.saturating_add(1);
                     if !retryable_worker_error(&response) {
@@ -1071,7 +1080,7 @@ fn spawn_batch_worker(state: AppState, principal: Principal, thread_id: ThreadId
                     continue;
                 }
             };
-            match advance_batch(&state, &principal, &thread_id, record).await {
+            match advance_batch(&state, &owner_id, &thread_id, record).await {
                 Ok(record) => {
                     failures = 0;
                     backoff = Duration::from_millis(250);
@@ -1110,6 +1119,83 @@ fn spawn_batch_worker(state: AppState, principal: Principal, thread_id: ThreadId
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&key);
+    });
+}
+
+/// Start periodic recovery for active batches after the API state is assembled.
+/// The cross-owner scan is an internal storage operation; each recovered worker is
+/// immediately narrowed to the owner recorded on its durable ledger row.
+pub(crate) fn start_recovery(state: AppState) {
+    let Some(ledger) = state.capability_ledger.clone() else {
+        tracing::warn!("subagent batch recovery is unavailable because SurrealDB capability storage is not configured");
+        return;
+    };
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        tracing::warn!("subagent batch recovery was not started because no async runtime is active");
+        return;
+    };
+    runtime.spawn(async move {
+        loop {
+            'recovery: for status in ["queued", "running", "cancelling", "paused"] {
+                let mut offset = 0usize;
+                loop {
+                    let page = match ledger
+                        .list_all_owners_for_recovery(
+                            BATCHES,
+                            status,
+                            offset,
+                            RECOVERY_PAGE_SIZE,
+                        )
+                        .await
+                    {
+                        Ok(page) => page,
+                        Err(error) => {
+                            tracing::warn!(%error, status, "subagent batch recovery scan failed; it will retry");
+                            break;
+                        }
+                    };
+                    let page_len = page.len();
+                    for record in page {
+                        if ACTIVE_BATCH_WORKERS
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .len()
+                            >= MAX_BATCH_WORKERS
+                        {
+                            break 'recovery;
+                        }
+                        let Some(thread) = record
+                            .body
+                            .get("thread_id")
+                            .and_then(Value::as_str)
+                            .and_then(|raw| ThreadId::from_str(raw).ok())
+                        else {
+                            tracing::error!(batch_id = %record.record_id, "active batch has an invalid thread id; recovery skipped it");
+                            continue;
+                        };
+                        let actual_status = record
+                            .body
+                            .get("status")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        if actual_status != status {
+                            continue;
+                        }
+                        spawn_batch_worker(
+                            state.clone(),
+                            record.owner_id,
+                            thread,
+                            record.record_id,
+                        );
+                    }
+                    if page_len < RECOVERY_PAGE_SIZE {
+                        break;
+                    }
+                    offset = offset.saturating_add(page_len);
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(15)).await;
+        }
     });
 }
 
@@ -1155,7 +1241,7 @@ async fn list_batches(
             if !matches!(status, "completed" | "failed" | "cancelled" | "paused") {
                 spawn_batch_worker(
                     state.clone(),
-                    principal.clone(),
+                    owner(&principal),
                     thread_id.clone(),
                     row.record_id.clone(),
                 );
@@ -1332,7 +1418,7 @@ async fn create_batch(
                 if !matches!(status, "completed" | "failed" | "cancelled" | "paused") {
                     spawn_batch_worker(
                         state,
-                        principal,
+                        owner(&principal),
                         thread_id,
                         existing.record_id.clone(),
                     );
@@ -1427,7 +1513,7 @@ async fn create_batch(
                         if !matches!(status, "completed" | "failed" | "cancelled" | "paused") {
                             spawn_batch_worker(
                                 state,
-                                principal,
+                                owner(&principal),
                                 thread_id,
                                 existing.record_id.clone(),
                             );
@@ -1446,7 +1532,7 @@ async fn create_batch(
             return crate::routes::parity::map_error(error);
         }
     };
-    spawn_batch_worker(state, principal, thread_id, id);
+    spawn_batch_worker(state, owner(&principal), thread_id, id);
     (StatusCode::CREATED, Json(public_batch_summary(record.body))).into_response()
 }
 
@@ -1472,7 +1558,7 @@ async fn get_batch(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if !matches!(status, "completed" | "failed" | "cancelled" | "paused") {
-        spawn_batch_worker(state, principal, thread_id, id.clone());
+        spawn_batch_worker(state, owner(&principal), thread_id, id.clone());
     }
     Json(public_batch_summary(record.body)).into_response()
 }
@@ -1500,7 +1586,7 @@ async fn list_items(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if !matches!(status, "completed" | "failed" | "cancelled" | "paused") {
-        spawn_batch_worker(state, principal, thread_id, id.clone());
+        spawn_batch_worker(state, owner(&principal), thread_id, id.clone());
     }
     if query.status.as_deref().is_some_and(|status| {
         !matches!(
@@ -1681,7 +1767,7 @@ async fn control_batch(
         Err(response) => return response,
     };
     if matches!(action, "pause" | "resume" | "cancel") {
-        spawn_batch_worker(state, principal, thread_id, id.clone());
+        spawn_batch_worker(state, owner(&principal), thread_id, id.clone());
         Json(public_batch_summary(updated.body)).into_response()
     } else {
         Json(public_batch_summary(updated.body)).into_response()
@@ -1750,7 +1836,7 @@ async fn retry_item(
         Ok(record) => record,
         Err(response) => return response,
     };
-    spawn_batch_worker(state, principal, thread_id, id);
+    spawn_batch_worker(state, owner(&principal), thread_id, id);
     Json(public_batch_summary(updated.body)).into_response()
 }
 
@@ -1776,7 +1862,7 @@ async fn export_results(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if !matches!(status, "completed" | "failed" | "cancelled" | "paused") {
-        spawn_batch_worker(state, principal, thread_id, id.clone());
+        spawn_batch_worker(state, owner(&principal), thread_id, id.clone());
     }
     let lines = get_items(&record.body)
         .into_iter()
