@@ -241,8 +241,27 @@ export async function fetchSystemVitals(): Promise<SystemVitals> {
       frequency_mhz: optNum(cpu.frequency_mhz ?? cpu.freq_mhz),
       min_frequency_mhz: optNum(cpu.min_frequency_mhz),
       max_frequency_mhz: optNum(cpu.max_frequency_mhz),
-      load: null,
-      per_core: [],
+      // The runtime reports load only where the OS actually measures it
+      // (null on Windows), and per-core readings come straight from the
+      // sampler; an absent array is "not reported", never "no cores".
+      load:
+        cpu.load && typeof cpu.load === "object"
+          ? {
+              one_minute: num((cpu.load as Rec).one_minute),
+              five_minutes: num((cpu.load as Rec).five_minutes),
+              fifteen_minutes: num((cpu.load as Rec).fifteen_minutes),
+            }
+          : null,
+      per_core: Array.isArray(cpu.per_core)
+        ? cpu.per_core.map((x, i) => {
+            const r = rec(x);
+            return {
+              core: num(r.core, i),
+              percent: num(r.percent),
+              frequency_mhz: optNum(r.frequency_mhz),
+            };
+          })
+        : [],
     },
     gpus: Array.isArray(d.gpus)
       ? d.gpus.map((x, i) => {

@@ -53,6 +53,13 @@ pub struct AppState {
     pub(crate) config: Config,
     pub(crate) agent: AgentRunner,
     pub(crate) tools: ToolRegistry,
+    /// The shared host-telemetry sampler behind the `/api/system/*` routes.
+    ///
+    /// One sampler serves every request, so the history ring buffer accumulates
+    /// across polls instead of restarting per call, and a burst of concurrent
+    /// reads reuses a pass younger than a second rather than re-enumerating the
+    /// process table once per read.
+    pub(crate) vitals_sampler: std::sync::Arc<tokio::sync::Mutex<phoenix_vitals::Sampler>>,
     pub(crate) plugin_statuses: Vec<PluginStatus>,
     /// Live health checker over the instances mounted by the plugin host, when supplied.
     pub(crate) plugin_health_checker: Option<phoenix_plugins::PluginHealthChecker>,
@@ -1396,6 +1403,9 @@ pub fn router_with_extras(
                 runner
             },
             tools,
+            vitals_sampler: std::sync::Arc::new(tokio::sync::Mutex::new(
+                phoenix_vitals::Sampler::new(),
+            )),
             plugin_statuses,
             plugin_health_checker: extras.plugin_health_checker,
             memory_plugin_available,

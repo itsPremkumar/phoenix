@@ -778,7 +778,13 @@ function VitalsBody({
             <DetailRow label="Operating system" value={[host.system.os, host.system.os_version].filter(Boolean).join(" ") || "not reported"} />
             <DetailRow label="Uptime" value={formatUptime(host.system.uptime_seconds)} />
             <DetailRow label="Health" value={host.health || "not reported"} />
-            <DetailRow label="Detailed telemetry" value={host.psutil_available ? "available (psutil)" : "not available on this host"} />
+            <DetailRow
+              label="Detailed telemetry"
+              // The wire field is still `psutil_available`, but the server now
+              // reads the OS counters directly (sysinfo), so claiming "psutil"
+              // here would name a source that is not involved.
+              value={host.psutil_available ? "available (host OS counters)" : "not available on this host"}
+            />
             <DetailRow label="Alpha version" value={`v${data.version}`} />
           </div>
         )}

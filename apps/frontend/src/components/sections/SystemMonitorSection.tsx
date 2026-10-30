@@ -269,7 +269,7 @@ export function SystemMonitorSection() {
             ? `Online${vitals.internet.rtt_ms !== null ? ` • ${vitals.internet.rtt_ms} ms` : ""}`
             : "Offline"}
         </Badge>
-        {!vitals.psutil_available && <Badge tone="amber">Limited readings (psutil missing)</Badge>}
+        {!vitals.psutil_available && <Badge tone="amber">Limited readings (host counters unavailable)</Badge>}
         <span className="ml-auto">
           <button
             type="button"
@@ -374,6 +374,50 @@ export function SystemMonitorSection() {
           }
         />
       </div>
+
+      {/* Per-core load — only when the host actually reported per-core
+          readings; an absent array is disclosed, never rendered as idle. */}
+      {vitals.cpu.per_core.length > 0 ? (
+        <div>
+          <h4 className="text-xs font-semibold flex items-center gap-1.5 mb-2">
+            <Activity className="size-3.5" />
+            Per-core load
+          </h4>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1.5">
+            {vitals.cpu.per_core.map((core) => (
+              <div key={core.core} className="flex items-center gap-2 text-[11px]">
+                <span className="tabular-nums text-muted-foreground w-8 shrink-0">
+                  core {core.core}
+                </span>
+                <div
+                  className="h-1.5 flex-1 rounded-full bg-muted overflow-hidden"
+                  role="progressbar"
+                  aria-valuenow={Math.round(core.percent)}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label={`Core ${core.core} usage ${core.percent.toFixed(1)} percent`}
+                >
+                  <div
+                    className={`h-full rounded-full ${ramTone(core.percent) === "red" ? "bg-red-500" : ramTone(core.percent) === "amber" ? "bg-amber-500" : "bg-emerald-500"}`}
+                    style={{ width: `${Math.min(100, Math.max(0, core.percent))}%` }}
+                  />
+                </div>
+                <span className="tabular-nums w-11 text-right">{core.percent.toFixed(1)}%</span>
+              </div>
+            ))}
+          </div>
+          {vitals.cpu.load ? (
+            <div className="mt-2 text-[11px] text-muted-foreground tabular-nums">
+              load avg {vitals.cpu.load.one_minute.toFixed(2)} / {vitals.cpu.load.five_minutes.toFixed(2)} /{" "}
+              {vitals.cpu.load.fifteen_minutes.toFixed(2)} (1/5/15 min)
+            </div>
+          ) : (
+            <div className="mt-2 text-[11px] text-muted-foreground">
+              host load average not reported by this OS
+            </div>
+          )}
+        </div>
+      ) : null}
 
       {/* Top processes — distinguish (a) failed fetch, (b) host unsupported
           (backend degraded flag), (c) measured empty, never conflating them. */}

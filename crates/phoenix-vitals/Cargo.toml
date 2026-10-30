@@ -10,4 +10,4 @@ license.workspace = true
 phoenix-core.workspace = true
 chrono.workspace = true
 serde.workspace = true
-sysinfo.workspace = true
+sysinfo = { workspace = true, features = ["network"] }
