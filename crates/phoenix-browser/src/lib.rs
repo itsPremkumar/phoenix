@@ -48,7 +48,11 @@ pub mod setup;
 
 pub use engine::{CdpDiscovery, Engine, LaunchedEngine, LaunchSpec, ObscuraVariant, SetupError};
 pub use session::{BrowserSession, PageHandle};
-pub use setup::{fetch_release, select_asset, Release, ReleaseAsset, OBSCURA_DEFAULT_VERSION, OBSCURA_REPO};
+pub use setup::{
+    fetch_release, select_asset, CfTChannel, CfTDownload, CfTManifest, Release, ReleaseAsset,
+    LIGHTPANDA_DEFAULT_VERSION, LIGHTPANDA_REPO, OBSCURA_DEFAULT_VERSION, OBSCURA_REPO,
+    CHROME_FOR_TESTING_MANIFEST,
+};
 
 /// The default port the DevTools endpoint listens on.
 pub const DEFAULT_DEBUG_PORT: u16 = 9222;
@@ -102,14 +106,25 @@ pub struct BrowserConfig {
     /// The Obscura build variant (decides the downloaded asset).
     #[serde(default)]
     pub obscura_variant: ObscuraVariant,
-    /// Where Obscura is installed. Empty means the platform default.
+    /// The chrome-headless-shell version (`"latest"` resolves the Chrome for
+    /// Testing Stable channel).
+    #[serde(default = "default_headless_shell_version")]
+    pub headless_shell_version: String,
+    /// The Lightpanda release to use.
+    #[serde(default = "default_lightpanda_version")]
+    pub lightpanda_version: String,
+    /// A remote CDP WebSocket endpoint (hosted browser infrastructure). When
+    /// set, no engine is launched locally and the session connects there.
+    #[serde(default)]
+    pub remote_endpoint: String,
+    /// Where engines are installed. Empty means the platform default.
     #[serde(default)]
     pub install_dir: String,
-    /// Download Obscura automatically when it is not installed.
+    /// Download engines automatically when they are not installed.
     #[serde(default = "default_allow_download")]
     pub allow_download: bool,
     /// The path to the browser binary. Empty means auto-detect
-    /// (the Obscura install path, or a Chromium binary on the `PATH`).
+    /// (the engine install path, or a Chromium binary on the `PATH`).
     pub binary: String,
     /// Run without a visible window.
     pub headless: bool,
@@ -125,6 +140,14 @@ fn default_obscura_version() -> String {
     OBSCURA_DEFAULT_VERSION.to_owned()
 }
 
+fn default_headless_shell_version() -> String {
+    "latest".to_owned()
+}
+
+fn default_lightpanda_version() -> String {
+    LIGHTPANDA_DEFAULT_VERSION.to_owned()
+}
+
 fn default_allow_download() -> bool {
     true
 }
@@ -135,6 +158,9 @@ impl Default for BrowserConfig {
             engine: Engine::Auto,
             obscura_version: default_obscura_version(),
             obscura_variant: ObscuraVariant::default(),
+            headless_shell_version: default_headless_shell_version(),
+            lightpanda_version: default_lightpanda_version(),
+            remote_endpoint: String::new(),
             install_dir: String::new(),
             allow_download: true,
             binary: String::new(),

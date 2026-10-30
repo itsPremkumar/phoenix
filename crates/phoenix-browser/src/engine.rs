@@ -62,8 +62,14 @@ pub enum Engine {
     Obscura,
     /// A Chromium-family browser (Chrome, Edge, Brave, ...).
     Chromium,
+    /// chrome-headless-shell — Google's official stripped Chromium with full
+    /// CDP coverage (network interception, PDF, screencast, Input events).
+    HeadlessShell,
     /// Lightpanda — CDP-compatible headless engine for AI agents.
     Lightpanda,
+    /// A remote CDP endpoint (hosted browser infrastructure); nothing is
+    /// launched locally.
+    Remote,
     /// Use Chromium when Obscura cannot be resolved, Obscura otherwise.
     /// This is what [`BrowserConfig::default`] asks for.
     Auto,
@@ -74,7 +80,9 @@ impl Engine {
         match self {
             Self::Obscura => "obscura",
             Self::Chromium => "chromium",
+            Self::HeadlessShell => "chrome-headless-shell",
             Self::Lightpanda => "lightpanda",
+            Self::Remote => "remote",
             Self::Auto => "auto",
         }
     }
@@ -83,7 +91,11 @@ impl Engine {
         match value.trim().to_lowercase().as_str() {
             "obscura" => Some(Self::Obscura),
             "chromium" | "chrome" | "edge" | "brave" => Some(Self::Chromium),
+            "chrome-headless-shell" | "headless-shell" | "headless_shell" => {
+                Some(Self::HeadlessShell)
+            }
             "lightpanda" => Some(Self::Lightpanda),
+            "remote" => Some(Self::Remote),
             "auto" => Some(Self::Auto),
             _ => None,
         }
@@ -121,10 +133,12 @@ impl ObscuraVariant {
 #[derive(Debug, Clone)]
 pub enum CdpDiscovery {
     /// HTTP discovery: `http://127.0.0.1:{port}/json/version` answers with a
-    /// `webSocketDebuggerUrl` (Chromium).
+    /// `webSocketDebuggerUrl` (Chromium, chrome-headless-shell).
     Http { port: u16 },
-    /// A stable browser-level WebSocket URL (Obscura).
+    /// A stable browser-level WebSocket URL (Obscura, Lightpanda).
     WebSocket { url: String },
+    /// A remote CDP endpoint (hosted browser infrastructure) — used verbatim.
+    Remote { url: String },
 }
 
 /// Everything needed to launch an engine.
@@ -139,7 +153,17 @@ pub struct LaunchSpec {
     /// The Obscura build variant (decides the downloaded asset).
     #[serde(default)]
     pub obscura_variant: ObscuraVariant,
-    /// Where Obscura is installed. Empty means the platform default.
+    /// The chrome-headless-shell version (`"latest"` resolves the CfT Stable).
+    #[serde(default = "default_headless_shell_version")]
+    pub headless_shell_version: String,
+    /// The Lightpanda release tag (`"latest"` allowed).
+    #[serde(default = "default_lightpanda_version")]
+    pub lightpanda_version: String,
+    /// When set, no engine is launched: the session connects to this remote
+    /// CDP WebSocket URL (hosted browser infrastructure) instead.
+    #[serde(default)]
+    pub remote_endpoint: String,
+    /// Where engines are installed. Empty means the platform default.
     #[serde(default)]
     pub install_dir: String,
     /// Download Obscura when it is not installed. When false, only an already
@@ -157,6 +181,14 @@ fn default_obscura_version() -> String {
     OBSCURA_VERSION_DEFAULT.to_owned()
 }
 
+fn default_headless_shell_version() -> String {
+    "latest".to_owned()
+}
+
+fn default_lightpanda_version() -> String {
+    crate::setup::LIGHTPANDA_DEFAULT_VERSION.to_owned()
+}
+
 fn default_true() -> bool {
     true
 }
@@ -167,6 +199,9 @@ impl Default for LaunchSpec {
             engine: Engine::Auto,
             obscura_version: default_obscura_version(),
             obscura_variant: ObscuraVariant::default(),
+            headless_shell_version: default_headless_shell_version(),
+            lightpanda_version: default_lightpanda_version(),
+            remote_endpoint: String::new(),
             install_dir: String::new(),
             allow_download: true,
             allow_private_network: false,
@@ -174,27 +209,30 @@ impl Default for LaunchSpec {
     }
 }
 
-/// A running engine process; the child is killed when this is dropped.
+/// A running engine; the child process is killed when this is dropped. A
+/// [`CdpDiscovery::Remote`] engine has no local child.
 pub struct LaunchedEngine {
     /// The engine that actually launched (after `Auto` resolution).
     pub engine: Engine,
     /// How to reach the DevTools endpoint.
     pub discovery: CdpDiscovery,
-    child: tokio::process::Child,
+    child: Option<tokio::process::Child>,
     /// Chromium's temporary profile directory, removed on drop.
     profile_dir: Option<PathBuf>,
 }
 
 impl LaunchedEngine {
-    /// The engine process id, when still running.
-    pub fn pid(&self) -> Option<u32> {
-        self.child.id()
+    /// The engine process id, when a local process is running.
+    pub fn pid(&mut self) -> Option<u32> {
+        self.child.as_mut().and_then(|child| child.id())
     }
 }
 
 impl Drop for LaunchedEngine {
     fn drop(&mut self) {
-        let _ = self.child.start_kill();
+        if let Some(child) = self.child.as_mut() {
+            let _ = child.start_kill();
+        }
         if let Some(profile_dir) = self.profile_dir.take() {
             let _ = std::fs::remove_dir_all(profile_dir);
         }
@@ -234,19 +272,31 @@ pub async fn resolve_obscura_binary(spec: &LaunchSpec) -> Result<PathBuf, SetupE
 /// answers.
 ///
 /// `Engine::Auto` prefers Obscura and falls back to Chromium when Obscura
-/// cannot be resolved (missing binary, downloads disabled).
+/// cannot be resolved (missing binary, downloads disabled). A non-empty
+/// `remote_endpoint` short-circuits everything: no local engine is started and
+/// the session connects to the remote CDP URL instead.
 pub async fn launch(
     spec: &LaunchSpec,
     debug_port: u16,
     headless: bool,
 ) -> Result<LaunchedEngine, BrowserError> {
+    if !spec.remote_endpoint.trim().is_empty() {
+        return Ok(LaunchedEngine {
+            engine: Engine::Remote,
+            discovery: CdpDiscovery::Remote {
+                url: spec.remote_endpoint.trim().to_owned(),
+            },
+            child: None,
+            profile_dir: None,
+        });
+    }
     match spec.engine {
         Engine::Obscura => launch_obscura(spec, debug_port).await,
         Engine::Chromium => launch_chromium(debug_port, headless).await,
-        Engine::Lightpanda => Err(BrowserError::Launch(
-            "the lightpanda engine is selectable but its launcher is not wired yet; \
-             start `lightpanda serve --port` yourself and connect via Browser::new"
-                .into(),
+        Engine::HeadlessShell => launch_headless_shell(spec, debug_port).await,
+        Engine::Lightpanda => launch_lightpanda(spec, debug_port).await,
+        Engine::Remote => Err(BrowserError::Launch(
+            "the remote engine needs a remote_endpoint URL in the spec".into(),
         )),
         Engine::Auto => match launch_obscura(spec, debug_port).await {
             Ok(launched) => Ok(launched),
@@ -285,7 +335,7 @@ pub async fn launch_obscura(spec: &LaunchSpec, debug_port: u16) -> Result<Launch
     Ok(LaunchedEngine {
         engine: Engine::Obscura,
         discovery,
-        child,
+        child: Some(child),
         profile_dir: None,
     })
 }
@@ -297,6 +347,82 @@ pub async fn launch_chromium(debug_port: u16, headless: bool) -> Result<Launched
     let Some(binary) = config.detect_binary() else {
         return Err(BrowserError::NotAvailable);
     };
+    launch_chromium_process(binary, Engine::Chromium, debug_port, headless).await
+}
+
+/// Launch chrome-headless-shell (auto-downloaded from Chrome for Testing) and
+/// wait for its HTTP DevTools discovery endpoint.
+pub async fn launch_headless_shell(spec: &LaunchSpec, debug_port: u16) -> Result<LaunchedEngine, BrowserError> {
+    let install_dir = engine_install_dir(&spec.install_dir, || {
+        crate::setup::headless_shell_install_dir()
+    });
+    let version = std::env::var("PHOENIX_CHROME_HEADLESS_SHELL_VERSION")
+        .unwrap_or_else(|_| spec.headless_shell_version.clone());
+    let binary = crate::setup::ensure_chrome_headless_shell(&install_dir, &version)
+        .await
+        .map_err(BrowserError::from)?;
+    // chrome-headless-shell is headless by construction; the flag is accepted
+    // and harmless.
+    launch_chromium_process(binary, Engine::HeadlessShell, debug_port, true).await
+}
+
+/// Launch `lightpanda serve` (auto-downloaded from its releases) and wait for
+/// its CDP WebSocket. Lightpanda publishes no Windows builds; there the
+/// resolver can only succeed through `PHOENIX_LIGHTPANDA_BIN`.
+pub async fn launch_lightpanda(spec: &LaunchSpec, debug_port: u16) -> Result<LaunchedEngine, BrowserError> {
+    let install_dir = engine_install_dir(&spec.install_dir, || {
+        crate::setup::lightpanda_install_dir()
+    });
+    let version = std::env::var("PHOENIX_LIGHTPANDA_VERSION")
+        .unwrap_or_else(|_| spec.lightpanda_version.clone());
+    let binary = crate::setup::ensure_lightpanda(&install_dir, &version)
+        .await
+        .map_err(BrowserError::from)?;
+    let mut command = tokio::process::Command::new(&binary);
+    command
+        .arg("serve")
+        .arg("--host")
+        .arg("127.0.0.1")
+        .arg("--port")
+        .arg(debug_port.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let child = command
+        .spawn()
+        .map_err(|error| BrowserError::Launch(format!("spawning {}: {error}", binary.display())))?;
+    let discovery = CdpDiscovery::WebSocket {
+        url: format!("ws://127.0.0.1:{debug_port}"),
+    };
+    wait_for_websocket(&discovery).await?;
+    Ok(LaunchedEngine {
+        engine: Engine::Lightpanda,
+        discovery,
+        child: Some(child),
+        profile_dir: None,
+    })
+}
+
+/// Resolve an engine's install directory: the explicit spec override, else the
+/// per-engine platform default.
+fn engine_install_dir(override_dir: &str, default_dir: impl FnOnce() -> PathBuf) -> PathBuf {
+    if override_dir.trim().is_empty() {
+        default_dir()
+    } else {
+        PathBuf::from(override_dir.trim())
+    }
+}
+
+/// Launch a Chromium-protocol binary with a fresh disposable profile and wait
+/// for its HTTP DevTools discovery endpoint (Chromium and
+/// chrome-headless-shell share this path).
+async fn launch_chromium_process(
+    binary: PathBuf,
+    engine: Engine,
+    debug_port: u16,
+    headless: bool,
+) -> Result<LaunchedEngine, BrowserError> {
     let profile_dir = std::env::temp_dir().join(format!(
         "phoenix-browser-profile-{}",
         crate::generate_profile_id()
@@ -325,9 +451,9 @@ pub async fn launch_chromium(debug_port: u16, headless: bool) -> Result<Launched
     let discovery = CdpDiscovery::Http { port: debug_port };
     wait_for_http(discovery.clone()).await?;
     Ok(LaunchedEngine {
-        engine: Engine::Chromium,
+        engine,
         discovery,
-        child,
+        child: Some(child),
         profile_dir: Some(profile_dir),
     })
 }
@@ -397,9 +523,60 @@ mod tests {
     fn engine_parsing() {
         assert_eq!(Engine::parse("Obscura"), Some(Engine::Obscura));
         assert_eq!(Engine::parse("chrome"), Some(Engine::Chromium));
+        assert_eq!(
+            Engine::parse("chrome-headless-shell"),
+            Some(Engine::HeadlessShell)
+        );
+        assert_eq!(Engine::parse("headless-shell"), Some(Engine::HeadlessShell));
         assert_eq!(Engine::parse("lightpanda"), Some(Engine::Lightpanda));
+        assert_eq!(Engine::parse("remote"), Some(Engine::Remote));
         assert_eq!(Engine::parse("auto"), Some(Engine::Auto));
         assert_eq!(Engine::parse("firefox"), None);
+    }
+
+    #[test]
+    fn a_remote_endpoint_launches_nothing_local() {
+        let spec = LaunchSpec {
+            remote_endpoint: "wss://browser.example/cdp".into(),
+            ..LaunchSpec::default()
+        };
+        // launch() is async but the remote path never probes; run it inline.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let launched = rt
+            .block_on(launch(&spec, 9333, true))
+            .expect("remote launch");
+        assert_eq!(launched.engine, Engine::Remote);
+        match &launched.discovery {
+            CdpDiscovery::Remote { url } => {
+                assert_eq!(url, "wss://browser.example/cdp")
+            }
+            other => panic!("expected remote discovery, got {other:?}"),
+        }
+    }
+
+    /// Live check for the CDP-complete engine: download chrome-headless-shell
+    /// from Chrome for Testing, launch it, drive a page, shut down. Run with
+    /// `cargo test -p phoenix-browser -- --ignored`.
+    #[tokio::test]
+    #[ignore = "downloads chrome-headless-shell (~15 MB) and launches it"]
+    async fn headless_shell_download_launch_and_drive() {
+        let config = BrowserConfig {
+            engine: Engine::HeadlessShell,
+            ..BrowserConfig::default()
+        };
+        let session = BrowserSession::launch(config).await.expect("launch headless shell");
+        assert_eq!(session.engine, Engine::HeadlessShell);
+        let page = session
+            .new_page("data:text/html,<h1 id=hi>hello cdp-complete</h1>")
+            .await
+            .expect("new page");
+        assert!(session.wait_for(&page, "#hi", 5_000).await.expect("wait_for"));
+        let text = session.find(&page, "h1").await.expect("find");
+        assert!(text.iter().any(|t| t.contains("hello cdp-complete")));
+        session.shutdown().await;
     }
 
     /// Live end-to-end check: download Obscura if missing, launch it, open a

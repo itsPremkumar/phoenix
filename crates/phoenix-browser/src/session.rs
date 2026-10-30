@@ -46,13 +46,17 @@ pub struct BrowserSession {
 }
 
 impl BrowserSession {
-    /// Full setup: resolve the engine (downloading Obscura when missing),
-    /// start it, wait for readiness, and connect.
+    /// Full setup: resolve the engine (downloading it when missing), start it,
+    /// wait for readiness, and connect. A configured `remote_endpoint`
+    /// short-circuits the local launch entirely.
     pub async fn launch(config: BrowserConfig) -> Result<Self, BrowserError> {
         let spec = LaunchSpec {
             engine: config.engine,
             obscura_version: config.obscura_version.clone(),
             obscura_variant: config.obscura_variant,
+            headless_shell_version: config.headless_shell_version.clone(),
+            lightpanda_version: config.lightpanda_version.clone(),
+            remote_endpoint: config.remote_endpoint.clone(),
             install_dir: config.install_dir.clone(),
             allow_download: config.allow_download,
             allow_private_network: false,
@@ -61,6 +65,7 @@ impl BrowserSession {
         let ws_url = match &launched.discovery {
             CdpDiscovery::WebSocket { url } => url.clone(),
             CdpDiscovery::Http { port } => http_websocket_url(*port, config.command_timeout_ms).await?,
+            CdpDiscovery::Remote { url } => url.clone(),
         };
         Self::connect(config, ws_url, launched.engine)
             .await
