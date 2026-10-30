@@ -1192,6 +1192,9 @@ pub fn router_with_extras(
             axum::routing::post(stream_message),
         )
         .merge(routes::auth::router())
+        .merge(routes::policy::router())
+        .merge(routes::plan_mode::router())
+        .merge(routes::supervision::router())
         .merge(routes::proactive::router())
         .merge(routes::a2a::router())
         .merge(routes::brain::router())
@@ -3770,6 +3773,14 @@ async fn resolve_owner(state: &AppState, principal: &Principal) -> Option<String
     }
     match state.auth.identity().list_users().await {
         Ok(users) if users.len() == 1 => Some(users[0].id.to_string()),
+        // A single-operator installation that has never created an account still
+        // has exactly one workspace, and every local record already lives under
+        // it. Refusing this mode left the proactive inbox unreachable on a
+        // default install: the surface answered 403 while every other route
+        // worked from the same local operator.
+        Ok(users) if users.is_empty() && !state.auth.is_enabled() => {
+            Some(memory_owner_for_principal(principal))
+        }
         _ => None,
     }
 }

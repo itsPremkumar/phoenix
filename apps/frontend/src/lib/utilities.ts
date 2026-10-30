@@ -86,8 +86,10 @@ export interface RecoveryRun {
 }
 
 export async function fetchTools(): Promise<ToolSpec[]> {
-  const payload = await get<{ data?: ToolSpec[] }>("/tools");
-  return payload?.data ?? [];
+  // The relay serves this route in the shared contract's envelope (`{tools}`),
+  // not the runtime's own (`{data}`); read both so a direct runtime read works too.
+  const payload = await get<{ data?: ToolSpec[]; tools?: ToolSpec[] }>("/tools");
+  return payload?.tools ?? payload?.data ?? [];
 }
 
 export async function fetchToolsets(): Promise<{ known: Toolset[]; active: Toolset[] }> {

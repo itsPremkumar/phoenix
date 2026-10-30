@@ -110,18 +110,18 @@ export type WorkspaceView =
   // `unionIds()` in `workspace-nav.test.mjs` reads every quoted token between
   // `export type WorkspaceView` and the first semicolon, so a comment quoting
   // an id reports it as a duplicate union member.)
-  | "completion"
-  | "mods"
   // The proactive agenda: evidence-backed proposals, the signal inbox that feeds
-  // them, and the notification policy that decides what is announced. It sits
-  // above the repair-loop entry below because that entry and the two after it
-  // are pinned as a contiguous, terminal run. (No quoted ids in this comment:
-  // `unionIds()` reads every quoted token up to the first semicolon.)
+  // them, and the notification policy that decides what is announced. Both ids sit
+  // above the completion entry because that entry, the mod kernel entry and the
+  // repair-loop triple below are pinned as one contiguous, terminal run.
+  // (No quoted ids in this comment: `unionIds()` reads every quoted token up to
+  // the first semicolon.)
   | "proactive"
   // The utility surfaces the retired HTML console carried: the tool catalogue,
-  // cross-session search, the learning graph and interrupted-run recovery. It
-  // sits above the pinned repair-loop run for the same reason as the entry above.
+  // cross-session search, the learning graph and interrupted-run recovery.
   | "utilities"
+  | "completion"
+  | "mods"
   | "sentinel"
   | "effects"
   | "reliability";

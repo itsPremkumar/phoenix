@@ -179,6 +179,15 @@ export const RULES: RouteRule[] = [
   },
 
   /* ── Schedules ──────────────────────────────────────────────────────── */
+  // Static paths under a placeholder prefix must be declared before the
+  // `{id}` rule: matching is by specificity (see `matchRule`), and without an
+  // entry here the only match for `/scheduled-tasks/blueprints` would be
+  // `/scheduled-tasks/{id}`, which rewrites it to `/automations/blueprints` and
+  // answers 404 for a route the runtime serves.
+  {
+    alpha: "/scheduled-tasks/blueprints",
+    methods: ["GET"],
+  },
   {
     alpha: "/scheduled-tasks",
     methods: ["GET"],
@@ -247,12 +256,24 @@ export const RULES: RouteRule[] = [
 /** Find the rule that answers a request, if there is one. */
 export function matchRule(method: string, path: string): MatchedRule | null {
   const upper = method.toUpperCase();
+  // The most specific pattern wins: a literal route beats a placeholder one
+  // regardless of declaration order. Declaration order alone let
+  // `/scheduled-tasks/{id}` swallow `/scheduled-tasks/blueprints`, forwarding it
+  // to `/automations/blueprints` and answering 404 for a route the runtime serves.
+  let best: MatchedRule | null = null;
+  let bestCost = Number.POSITIVE_INFINITY;
   for (const rule of RULES) {
     if (!rule.methods.includes(upper)) continue;
     const params = matchPattern(rule.alpha, path);
-    if (params) return { rule, params };
+    if (!params) continue;
+    const cost = segments(rule.alpha).filter(isPlaceholder).length;
+    if (cost < bestCost) {
+      best = { rule, params };
+      bestCost = cost;
+      if (cost === 0) break;
+    }
   }
-  return null;
+  return best;
 }
 
 /** The runtime path a rule forwards to, with its placeholders filled in. */

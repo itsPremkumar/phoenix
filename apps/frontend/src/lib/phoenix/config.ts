@@ -78,5 +78,12 @@ export function pickResponseHeaders(source: Headers): Headers {
     const value = source.get(name);
     if (value) headers.set(name, value);
   }
+  // A session *is* a cookie. Dropping `set-cookie` made login answer "session"
+  // and then leave the browser unauthenticated on the very next request, which
+  // reads as a broken login rather than a missing header. `getSetCookie` keeps
+  // multiple cookies distinct; `get` would fold them into one comma-joined value
+  // the browser cannot parse.
+  const cookies = typeof source.getSetCookie === "function" ? source.getSetCookie() : [];
+  for (const cookie of cookies) headers.append("set-cookie", cookie);
   return headers;
 }

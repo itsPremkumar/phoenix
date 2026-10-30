@@ -55,8 +55,17 @@ function toProject(p: Record<string, unknown>): Project {
 export async function listProjects(): Promise<Project[]> {
   const data = await get<unknown>("/projects");
   if (Array.isArray(data)) return data.map((project) => toProject(project as Record<string, unknown>));
-  if (data && typeof data === "object" && Array.isArray((data as Record<string, unknown>).projects)) {
-    return ((data as Record<string, unknown>).projects as Array<Record<string, unknown>>).map(toProject);
+  if (data && typeof data === "object") {
+    // Three envelopes reach this function: the contract's `{projects}`, the
+    // runtime's own `{data: [...]}`, and a bare array. Reading only the first two
+    // made every page render "The server returned an unreadable project list"
+    // against a runtime that had answered `{data: []}` successfully.
+    const envelope = data as Record<string, unknown>;
+    for (const key of ["projects", "data"] as const) {
+      if (Array.isArray(envelope[key])) {
+        return (envelope[key] as Array<Record<string, unknown>>).map(toProject);
+      }
+    }
   }
   throw new Error("The server returned an unreadable project list.");
 }

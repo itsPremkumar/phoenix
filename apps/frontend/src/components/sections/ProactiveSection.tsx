@@ -441,6 +441,8 @@ export function ProactiveSection() {
               Last updated {when(preferences.updated_at)}
             </p>
           </>
+        ) : !loaded ? (
+          <p className="text-xs text-muted-foreground">Reading the notification policy…</p>
         ) : (
           !resourceErrors["notification policy"] && (
             <p className="text-xs text-muted-foreground">

@@ -88,7 +88,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/models/local/health", get(local_health))
         .route("/api/peer-network/events", get(peer_events))
         .route("/api/subagents/scenarios", get(list_scenarios))
-        .route("/api/supervision/anomalies", get(list_anomalies))
+        // `/api/supervision/anomalies` comes from `routes/supervision.rs`, which
+        // is mounted as a whole module. Registering it here as well made the
+        // router panic at startup on a duplicate method route.
 
         .route(
             "/api/threads/{thread_id}/runs/{run_id}/artifacts/archive",
@@ -2311,7 +2313,11 @@ async fn get_job(
 fn job_permission(state: &AppState, principal: &Principal, action: Action) -> bool {
     // Host processes are a human operator capability. In auth-enabled deployments they require
     // a browser session plus the explicit run permission; a PAT or service token is insufficient.
-    let human_session = principal.kind == PrincipalKind::Session;
+    // A single-operator installation has no session to hold: there the local operator *is* the
+    // human, and without this the whole jobs surface answered 403 on a default install while
+    // every other route worked from the same principal.
+    let human_session = principal.kind == PrincipalKind::Session
+        || (!state.auth.is_enabled() && principal.kind == PrincipalKind::Service);
     let permission = !state.auth.is_enabled()
         || state.auth.allows(principal, Permission::new(Resource::Runs, action));
     let admin_submission = action != Action::Create

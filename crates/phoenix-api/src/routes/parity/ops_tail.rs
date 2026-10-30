@@ -43,10 +43,10 @@ const DISCOVERY: &str = "enterprise_discovery";
 /// The operational tail routes.
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/supervision/heartbeat", post(heartbeat))
-        .route("/api/supervision/observation", get(observation))
-        .route("/api/supervision/adopt", post(adopt))
-        .route("/api/supervision/recover", post(recover))
+        // The supervision routes come from `routes/supervision.rs`, which is
+        // mounted as a whole module. Registering heartbeat, observation, adopt
+        // and recover here as well made the router panic at startup on
+        // duplicate method routes.
 
         .route("/api/deliberation/run", post(run_deliberation))
         .route("/api/deliberation/evaluate", post(evaluate_deliberation))

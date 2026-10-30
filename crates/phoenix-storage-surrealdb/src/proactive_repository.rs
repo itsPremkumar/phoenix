@@ -3571,9 +3571,13 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
                 .transaction(move |transaction| {
                     Box::pin(async move {
                         let mut response = transaction
-                            .query("SELECT * FROM $id WHERE status = 'leased' AND lease_token = $token LIMIT 1;")
+                            // `token` is a protected variable in SurrealDB 3.x; binding it makes
+                            // the server reject the statement ("'token' is a protected variable
+                            // and cannot be set"), which failed every inbox pass. The field name
+                            // stays `lease_token`; only the bound name changes.
+                            .query("SELECT * FROM $id WHERE status = 'leased' AND lease_token = $lease_token LIMIT 1;")
                             .bind(("id", value(claim.id.clone())))
-                            .bind(("token", value(token)))
+                            .bind(("lease_token", value(token)))
                             .await
                             .map_err(|error| SurrealError::Query(error.to_string()))?
                             .check()
