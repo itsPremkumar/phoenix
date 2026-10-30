@@ -6923,6 +6923,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-swarms"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "futures-util",
+ "parking_lot",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-models",
+ "rand 0.8.8",
+ "regex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "surrealdb",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-tcp-tunnel"
 version = "0.1.0"
 dependencies = [
