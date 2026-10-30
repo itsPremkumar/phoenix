@@ -1,8 +1,12 @@
 # ADR-007: The browser frontend is React + TypeScript against the Rust API
 
-- Status: accepted
+- Status: **superseded** (2026-10-30) — the React application this ADR scoped in `apps/web`
+  has been retired. The Next.js application in `apps/frontend` is now the only browser
+  frontend, and the runtime serves no HTML: `GET /` redirects to it. The reasoning below is
+  kept as the record of why a real React frontend was adopted at all; the "Decision" section's
+  `apps/web-ui/` path and "the Rust binary serves the built assets" are no longer true.
 - Date: 2026-10-19
-- Scope: `apps/web`
+- Scope: `apps/web` (historical)
 
 ## Context
 

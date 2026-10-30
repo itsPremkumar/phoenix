@@ -12,7 +12,7 @@ use axum::{
     middleware::{self, Next},
     response::{
         sse::{Event, KeepAlive},
-        Html, IntoResponse, Response, Sse,
+        IntoResponse, Response, Sse,
     },
     routing::get,
     Json, Router,
@@ -1038,8 +1038,7 @@ pub fn router_with_extras(
             require_memory_plugin,
         ));
     let app = Router::new()
-        .route("/", get(index))
-        .route("/assets/{*path}", get(web_asset))
+        .route("/", get(frontend_redirect))
         .route("/api/health", get(health))
         // Alpha also exposes the probes at the root; same handler, no second implementation.
         .route("/health", get(health))
@@ -1755,72 +1754,30 @@ fn parse_cookies(headers: &HeaderMap) -> BTreeMap<String, String> {
     cookies
 }
 
-/// The fallback page, embedded at compile time.
+/// The address the operator UI listens on.
 ///
-/// The built bundle is served from disk at run time, so a rebuild of the frontend does not
-/// need a rebuild of the server. This embedded page is what a checkout that has never run
-/// the frontend build serves: a page that says how to build it, rather than a 404.
-const EMBEDDED_INDEX: &str = include_str!("../../../apps/web/fallback.html");
-
-/// The directory the built browser application lives in.
-fn web_root() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("apps")
-        .join("web")
-        .join("dist")
+/// The runtime serves no frontend of its own. The Next.js application in
+/// `apps/frontend` is the only one, and it reaches this process through its own
+/// `/api` relay, so `GET /` points the browser at it rather than rendering a
+/// second console that would have to be kept in step with the real one.
+fn frontend_url() -> String {
+    std::env::var("PHOENIX_FRONTEND_URL")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:3000".to_string())
 }
 
-/// Serve the browser application.
+/// Send `/` to the operator UI.
 ///
-/// The built `index.html` is preferred; the embedded copy is the fallback.
-async fn index() -> Response {
-    let path = web_root().join("index.html");
-    let body = match tokio::fs::read_to_string(&path).await {
-        Ok(body) => body,
-        Err(_) => EMBEDDED_INDEX.to_string(),
-    };
-    Html(body).into_response()
-}
-
-/// Serve one file from the built browser application.
-///
-/// The path is resolved inside the application's `assets` directory, so a request cannot
-/// walk out of it: a served path is joined to the root and the result must still be inside
-/// it. A path that escapes is a 404, not a 403 — the caller learns nothing about the
-/// filesystem.
-async fn web_asset(Path(relative): Path<String>) -> Response {
-    let root = web_root().join("assets");
-    let candidate = root.join(&relative);
-    let Ok(canonical_root) = root.canonicalize() else {
-        return api_error(
-            StatusCode::NOT_FOUND,
-            "the browser application is not built",
-        );
-    };
-    let Ok(canonical) = candidate.canonicalize() else {
-        return api_error(StatusCode::NOT_FOUND, "not found");
-    };
-    if !canonical.starts_with(&canonical_root) {
-        return api_error(StatusCode::NOT_FOUND, "not found");
-    }
-    let Ok(bytes) = tokio::fs::read(&canonical).await else {
-        return api_error(StatusCode::NOT_FOUND, "not found");
-    };
-    let content_type = match canonical.extension().and_then(|value| value.to_str()) {
-        Some("html") => "text/html; charset=utf-8",
-        Some("js") | Some("mjs") => "text/javascript; charset=utf-8",
-        Some("css") => "text/css; charset=utf-8",
-        Some("json") | Some("map") => "application/json",
-        Some("svg") => "image/svg+xml",
-        Some("png") => "image/png",
-        Some("jpg") | Some("jpeg") => "image/jpeg",
-        Some("ico") => "image/x-icon",
-        Some("woff2") => "font/woff2",
-        _ => "application/octet-stream",
-    };
-    ([(axum::http::header::CONTENT_TYPE, content_type)], bytes).into_response()
+/// A redirect, not a page: the runtime is an API, and the one frontend is the
+/// Next.js app. `Location` is the whole answer the caller needs.
+async fn frontend_redirect() -> Response {
+    (
+        StatusCode::TEMPORARY_REDIRECT,
+        [(axum::http::header::LOCATION, frontend_url())],
+    )
+        .into_response()
 }
 
 async fn health(State(state): State<AppState>) -> Response {

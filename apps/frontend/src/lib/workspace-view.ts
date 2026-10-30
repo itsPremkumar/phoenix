@@ -50,6 +50,15 @@ export const WORKSPACE_VIEW_IDS = [
   // The intelligence control plane: `?view=intelligence` must resolve like
   // every other id, so this list stays a sibling of the `WorkspaceView` union.
   "intelligence",
+  // The proactive agenda: proposals, the signal inbox and the notification
+  // policy. Declared for the same reason as the ids around it: without this
+  // entry the view falls back to the chat surface while the nav offers a tab
+  // that appears to go nowhere.
+  "proactive",
+  // The utility surfaces: tool catalogue, cross-session search, learning graph
+  // and interrupted-run recovery. Declared here so the view resolves from a URL
+  // like every other id.
+  "utilities",
   // The Sentinel repair loop's own surface: signals, repairs, reverts,
   // per-kind verdicts and the human handoffs it could not close. Declared
   // before `reliability` for the same reason as the two above — `reliability`

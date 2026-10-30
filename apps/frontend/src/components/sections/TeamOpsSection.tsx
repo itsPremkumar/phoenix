@@ -172,7 +172,7 @@ function WorkerFleetPanel(props: { fleet: WorkerFleet | null; error: string | nu
           <div className="overflow-y-auto rounded-lg border border-border/50" style={{ height: Math.min(viewportHeight, visible.length * rowHeight) }} onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}>
             <div style={{ height: visible.length * rowHeight, position: "relative" }}>
               {slice.map((worker, index) => {
-                const tone = worker.liveness === "online" ? "green" : worker.liveness === "stale" ? "orange" : "gray";
+                const tone = worker.liveness === "online" ? "green" : worker.liveness === "stale" ? "amber" : "gray";
                 return (
                   <div key={worker.id || `${worker.name}-${start + index}`} className="absolute inset-x-0 flex items-center gap-3 border-b border-border/40 px-3 py-2" style={{ top: (start + index) * rowHeight, height: rowHeight }}>
                     <div className={`size-2 shrink-0 rounded-full ${worker.liveness === "online" ? "bg-emerald-500" : worker.liveness === "stale" ? "bg-amber-500" : "bg-muted-foreground"}`} />

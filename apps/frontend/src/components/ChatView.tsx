@@ -443,6 +443,20 @@ const SentinelSection = dynamic(
     })),
   { loading: () => <SectionFallback /> },
 );
+const ProactiveSection = dynamic(
+  () =>
+    import("@/components/sections/ProactiveSection").then((m) => ({
+      default: m.ProactiveSection,
+    })),
+  { loading: () => <SectionFallback /> },
+);
+const UtilitiesSection = dynamic(
+  () =>
+    import("@/components/sections/UtilitiesSection").then((m) => ({
+      default: m.UtilitiesSection,
+    })),
+  { loading: () => <SectionFallback /> },
+);
 const ProtocolsSection = dynamic(
   () =>
     import("@/components/sections/ProtocolsSection").then((m) => ({
@@ -3772,6 +3786,14 @@ export default function ChatView({
             ) : view === "harness-lab" ? (
               <Suspense fallback={<SectionFallback />}>
                 <HarnessLabSection />
+              </Suspense>
+            ) : view === "utilities" ? (
+              <Suspense fallback={<SectionFallback />}>
+                <UtilitiesSection />
+              </Suspense>
+            ) : view === "proactive" ? (
+              <Suspense fallback={<SectionFallback />}>
+                <ProactiveSection />
               </Suspense>
             ) : view === "supervisor" ? (
               <Suspense fallback={<SectionFallback />}>

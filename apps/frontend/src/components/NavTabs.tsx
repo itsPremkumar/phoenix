@@ -41,6 +41,7 @@ import {
   ClipboardCheck,
   Route,
   FlaskConical,
+  Lightbulb,
 } from "lucide-react";
 
 // Every member of this union is one quarter of the four-place wiring rule: a
@@ -111,6 +112,16 @@ export type WorkspaceView =
   // an id reports it as a duplicate union member.)
   | "completion"
   | "mods"
+  // The proactive agenda: evidence-backed proposals, the signal inbox that feeds
+  // them, and the notification policy that decides what is announced. It sits
+  // above the repair-loop entry below because that entry and the two after it
+  // are pinned as a contiguous, terminal run. (No quoted ids in this comment:
+  // `unionIds()` reads every quoted token up to the first semicolon.)
+  | "proactive"
+  // The utility surfaces the retired HTML console carried: the tool catalogue,
+  // cross-session search, the learning graph and interrupted-run recovery. It
+  // sits above the pinned repair-loop run for the same reason as the entry above.
+  | "utilities"
   | "sentinel"
   | "effects"
   | "reliability";
@@ -156,6 +167,8 @@ export const WORKSPACE_TABS: WorkspaceTabItem[] = [
   { id: "memory", label: "Memory", icon: <Brain className="size-3.5" />, blurb: "What the agent remembers", category: "operations" },
   { id: "agents", label: "Agents", icon: <Sparkles className="size-3.5" />, blurb: "Custom personas", category: "operations" },
   { id: "workflows", label: "Workflows", icon: <Workflow className="size-3.5" />, blurb: "Dynamic flows, goals, checkpoints & jobs", category: "operations" },
+  { id: "proactive", label: "Proactive", icon: <Lightbulb className="size-3.5" />, blurb: "Evidence-backed proposals, the signal inbox & notification policy", category: "operations" },
+  { id: "utilities", label: "Utilities", icon: <LayoutGrid className="size-3.5" />, blurb: "Tool catalogue, cross-session search, learning graph & interrupted-run recovery", category: "operations" },
   { id: "execution-modes", label: "Execution modes", icon: <Route className="size-3.5" />, blurb: "Arena, council, tier and orchestration modes - and which values the Gateway actually reports", category: "operations" },
   { id: "forge", label: "Forge", icon: <Hammer className="size-3.5" />, blurb: "Skill workshop, evolution, policy & benchmarks", category: "operations" },
 

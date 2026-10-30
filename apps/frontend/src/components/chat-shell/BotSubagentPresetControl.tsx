@@ -82,6 +82,11 @@ export function BotSubagentPresetControl({ botId }: { botId: string }) {
     }
   };
 
+  // The select's value and the "unavailable plugin" row both read the
+  // selection, and the `.some()`/`.find()` callbacks cannot narrow it: read it
+  // once, narrowed, so the render is type-safe without casting.
+  const selectedPreset = view.selection.state === "ok" ? view.selection.value : null;
+
   return (
     <section className="rounded-xl border border-border/60 bg-muted/20 p-3 space-y-2" aria-labelledby="bot-preset-title">
       <div>
@@ -111,7 +116,7 @@ export function BotSubagentPresetControl({ botId }: { botId: string }) {
             <span className="text-[10px] font-medium">Preset</span>
             <select
               className="w-full rounded-lg border border-border/70 bg-card px-2.5 py-2 text-xs"
-              value={view.selection.value ?? ""}
+              value={selectedPreset ?? ""}
               disabled={busy || view.catalog.state !== "ok"}
               onChange={(event) => {
                 setView((current) => ({
@@ -122,10 +127,10 @@ export function BotSubagentPresetControl({ botId }: { botId: string }) {
               }}
             >
               <option value="">No preset</option>
-              {view.selection.value &&
+              {selectedPreset &&
                 (view.catalog.state !== "ok" ||
-                  !view.catalog.value.some((preset) => preset.id === view.selection.value)) && (
-                <option value={view.selection.value}>{view.selection.value} · unavailable plugin</option>
+                  !view.catalog.value.some((preset) => preset.id === selectedPreset)) && (
+                <option value={selectedPreset}>{selectedPreset} · unavailable plugin</option>
                 )}
               {(view.catalog.state === "ok" ? view.catalog.value : []).map((preset) => (
                 <option key={preset.id} value={preset.id}>
@@ -134,9 +139,9 @@ export function BotSubagentPresetControl({ botId }: { botId: string }) {
               ))}
             </select>
           </label>
-          {view.selection.value && view.catalog.state === "ok" && (
+          {selectedPreset && view.catalog.state === "ok" && (
             <p className="text-[10px] text-muted-foreground">
-              {view.catalog.value.find((preset) => preset.id === view.selection.value)?.description}
+              {view.catalog.value.find((preset) => preset.id === selectedPreset)?.description}
             </p>
           )}
           <div className="flex items-center gap-2">
