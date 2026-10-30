@@ -579,6 +579,48 @@ mod tests {
         session.shutdown().await;
     }
 
+    /// Live internet smoke test: the engine fetches a real page from the open
+    /// web and extracts its current content — the foundation of live data and
+    /// deep research. Run with `cargo test -p phoenix-browser -- --ignored`.
+    #[tokio::test]
+    #[ignore = "requires live internet access"]
+    async fn live_internet_fetch_and_extract() {
+        let session = BrowserSession::launch(BrowserConfig::default())
+            .await
+            .expect("launch default engine (obscura)");
+        let mut page = session.new_page("https://example.com").await.expect("open page");
+        assert!(
+            session.wait_for(&page, "body", 15_000).await.expect("wait_for"),
+            "the live page never rendered"
+        );
+        let content = session.content(&page).await.expect("extract live content");
+        assert!(
+            content.contains("documentation examples"),
+            "unexpected live content: {content:?}"
+        );
+        // The page title is the second live signal.
+        let title = session
+            .pages()
+            .await
+            .expect("list pages")
+            .into_iter()
+            .find(|open| open.target_id == page.target_id)
+            .map(|open| open.title)
+            .unwrap_or_default();
+        assert!(title.contains("Example Domain"), "unexpected title: {title:?}");
+        // Re-navigate on the same session — real research reads many pages.
+        let title = session
+            .evaluate(
+                &page,
+                "fetch('https://example.com').then(r => r.text()).then(t => t.length)",
+            )
+            .await
+            .expect("in-page fetch");
+        assert!(title.get("value").is_some(), "in-page fetch returned {title:?}");
+        let _ = session.navigate(&mut page, "https://www.iana.org/help/example-domains").await;
+        session.shutdown().await;
+    }
+
     /// Live end-to-end check: download Obscura if missing, launch it, open a
     /// page, evaluate JavaScript, shut down. Network + release assets required;
     /// run with `cargo test -p phoenix-browser -- --ignored`.
