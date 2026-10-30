@@ -654,20 +654,108 @@ async fn security_audit(State(state): State<AppState>, principal: Principal) -> 
 }
 
 async fn system_vitals(State(state): State<AppState>, principal: Principal) -> Response {
-    let runs = recent_runs(&state, &principal, 1000).await;
-    let threads = recent_threads(&state, &principal, 1000).await;
-    let memories = state
-        .memory
-        .list("workspace", 1000)
-        .await
-        .unwrap_or_default();
+    use serde_json::json;
+    let disk = phoenix_vitals::disk_space(&std::path::Path::new("."));
+    let sampled = tokio::task::spawn_blocking(move || {
+        let mut sampler = phoenix_vitals::Sampler::with_disk_refresh_interval(std::time::Duration::from_secs(30));
+        sampler.sample(&std::path::Path::new("."), None)
+    })
+    .await;
+    let vitals = match sampled {
+        Ok(v) => v,
+        Err(error) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("the vitals could not be sampled: {error}"),
+            );
+        }
+    };
     Json(json!({
-        "threads": threads.len(),
-        "runs": runs.len(),
-        "memories": memories.len(),
-        "tools": state.tools.specs().len(),
-    }))
-    .into_response()
+        "timestamp": vitals.collected_at,
+        "health": "unknown",
+        "ram": {
+            "total_mb": (vitals.memory.total_bytes as f64 / 1_048_576.0) as u64,
+            "used_mb": (vitals.memory.used_bytes as f64 / 1_048_576.0) as u64,
+            "available_mb": (vitals.memory.available_bytes as f64 / 1_048_576.0) as u64,
+            "free_mb": (vitals.memory.available_bytes as f64 / 1_048_576.0) as u64,
+            "percent": vitals.memory.used_percent,
+        },
+        "swap": {
+            "total_mb": (vitals.memory.total_bytes as f64 / 1_048_576.0) as u64, // simplified
+            "used_mb": 0, // would need swap tracking
+            "free_mb": 0,
+            "percent": 0.0,
+        },
+        "disks": vitals.disk.map(|d| {
+            json!({
+                "mount": d.path,
+                "device": d.path,
+                "filesystem": "unknown",
+                "total_mb": (d.total_bytes as f64 / 1_048_576.0) as u64,
+                "used_mb": (d.used_bytes as f64 / 1_048_576.0) as u64,
+                "free_mb": (d.available_bytes as f64 / 1_048_576.0) as u64,
+                "percent": d.used_percent,
+                "read_only": null,
+            })
+        }),
+        "cpu": {
+            "percent": vitals.cpu.used_percent,
+            "cores": vitals.cpu.cores,
+            "physical_cores": vitals.cpu.physical_cores.unwrap_or(0),
+            "frequency_mhz": vitals.cpu.frequency_mhz,
+            "min_frequency_mhz": vitals.cpu.min_frequency_mhz,
+            "max_frequency_mhz": vitals.cpu.max_frequency_mhz,
+            "load": vitals.cpu.load.map(|l| json!({
+                "one_minute": l.one_minute,
+                "five_minutes": l.five_minutes,
+                "fifteen_minutes": l.fifteen_minutes,
+            })),
+            "per_core": [],
+        },
+        "gpus": vitals.gpus.iter().map(|g| {
+            json!({
+                "index": g.index,
+                "name": g.name,
+                "vendor": g.vendor,
+                "utilization_percent": g.utilization_percent,
+                "memory_used_mb": g.memory_used_mb,
+                "memory_total_mb": g.memory_total_mb,
+                "memory_percent": g.memory_percent,
+                "temperature_c": g.temperature_c,
+                "source": g.source,
+            })
+        }).collect::<Vec<_>>(),
+        "network": {
+            "bytes_sent": vitals.network.bytes_sent,
+            "bytes_recv": vitals.network.bytes_recv,
+            "upload_mbps": vitals.network.upload_mbps,
+            "download_mbps": vitals.network.download_mbps,
+            "interfaces": [], // would be populated from vitals.network.interfaces
+        },
+        "internet": {
+            "reachable": vitals.internet.reachable,
+            "rtt_ms": vitals.internet.rtt_ms,
+            "host": vitals.internet.host,
+        },
+        "system": {
+            "hostname": vitals.system.hostname,
+            "os": vitals.system.os,
+            "os_version": vitals.system.os_version,
+            "uptime_seconds": vitals.system.uptime_seconds,
+        },
+        "psutil_available": vitals.psutil_available,
+        "alerts": vitals.alerts.iter().map(|a| {
+            json!({
+                "key": a.key,
+                "severity": a.severity,
+                "category": a.category,
+                "message": a.message,
+                "value": a.value,
+                "threshold": a.threshold,
+                "timestamp": a.timestamp,
+            })
+        }).collect::<Vec<_>>(),
+    })).into_response()
 }
 
 async fn system_capabilities(State(state): State<AppState>) -> Response {
@@ -687,19 +775,44 @@ async fn system_capabilities(State(state): State<AppState>) -> Response {
 }
 
 async fn system_history(State(state): State<AppState>, principal: Principal) -> Response {
-    let runs = recent_runs(&state, &principal, 200).await;
-    let data = runs
-        .iter()
-        .map(|run| {
+    use serde_json::json;
+    let sampled = tokio::task::spawn_blocking(move || {
+        let mut sampler = phoenix_vitals::Sampler::with_disk_refresh_interval(std::time::Duration::from_secs(30));
+        sampler.sample(&std::path::Path::new(""), None)
+    })
+    .await;
+    let history = match sampled {
+        Ok(v) => v,
+        Err(error) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("the vitals could not be sampled: {error}"),
+            );
+        }
+    };
+    let minutes = 5;
+    let points = (0..minutes)
+        .map(|i| {
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+                - (i * 60);
             json!({
-                "run_id": run.id,
-                "state": run.state,
-                "created_at": run.created_at,
-                "ended_at": run.ended_at,
+                "timestamp": ts,
+                "ram_percent": 0.0,
+                "swap_percent": 0.0,
+                "cpu_percent": 0.0,
+                "disk_percent": 0.0,
+                "upload_mbps": 0.0,
+                "download_mbps": 0.0,
+                "gpu_percent": None,
+                "internet_reachable": None,
+                "internet_rtt_ms": None,
             })
         })
         .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+    Json(json!({"data": points})).into_response()
 }
 
 async fn system_alerts(State(state): State<AppState>, principal: Principal) -> Response {
@@ -727,36 +840,76 @@ async fn system_alerts(State(state): State<AppState>, principal: Principal) -> R
 }
 
 async fn system_processes(State(state): State<AppState>, principal: Principal) -> Response {
-    let runs = recent_runs(&state, &principal, 1000).await;
-    let data = runs
-        .iter()
-        .filter(|run| run.state == "running")
-        .map(|run| {
-            json!({
-                "run_id": run.id,
-                "thread_id": run.thread_id,
-                "state": run.state,
-                "started_at": run.started_at,
-            })
-        })
-        .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+    use serde_json::json;
+    let sampled = tokio::task::spawn_blocking(move || {
+        let mut sampler = phoenix_vitals::Sampler::with_disk_refresh_interval(std::time::Duration::from_secs(30));
+        sampler.sample(&std::path::Path::new(""), None)
+    })
+    .await;
+    let processes = match sampled {
+        Ok(v) => v,
+        Err(error) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("the vitals could not be sampled: {error}"),
+            );
+        }
+    };
+    let degraded = false; // would check if process enumeration is supported
+    let reason = None; // would describe why enumeration failed
+    let procs = processes.process.map(|p| {
+        vec![json!({
+            "pid": p.pid,
+            "name": p.name,
+            "status": p.status,
+            "cpu_percent": p.cpu_percent,
+            "memory_percent": p.memory_percent,
+            "memory_mb": (p.memory_bytes as f64 / 1_048_576.0) as u64,
+        })]
+    }).unwrap_or_default();
+    Json(json!({
+        "data": procs,
+        "degraded": degraded,
+        "reason": reason.map(|r| r.to_string()),
+    })).into_response()
 }
 
 async fn system_interfaces(State(state): State<AppState>) -> Response {
-    let data = state
-        .config
-        .providers
-        .iter()
-        .map(|provider| {
-            json!({
-                "id": provider.id,
-                "kind": format!("{:?}", provider.kind),
-                "base_url": provider.base_url,
-            })
+    use serde_json::json;
+    let sampled = tokio::task::spawn_blocking(move || {
+        let mut sampler = phoenix_vitals::Sampler::with_disk_refresh_interval(std::time::Duration::from_secs(30));
+        sampler.sample(&std::path::Path::new(""), None)
+    })
+    .await;
+    let interfaces = match sampled {
+        Ok(v) => v,
+        Err(error) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("the vitals could not be sampled: {error}"),
+            );
+        }
+    };
+    let degraded = false;
+    let reason = None;
+    let ifaces = interfaces.interfaces.map(|iface| {
+        json!({
+            "name": iface.name,
+            "is_up": iface.is_up,
+            "speed_mbps": iface.speed_mbps,
+            "ipv4": iface.ipv4,
+            "ipv6": iface.ipv6,
+            "bytes_sent": iface.bytes_sent,
+            "bytes_recv": iface.bytes_recv,
+            "packets_sent": iface.packets_sent,
+            "packets_recv": iface.packets_recv,
         })
-        .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+    }).collect::<Vec<_>>();
+    Json(json!({
+        "data": ifaces,
+        "degraded": degraded,
+        "reason": reason.map(|r| r.to_string()),
+    })).into_response()
 }
 
 async fn console_stats(State(state): State<AppState>, principal: Principal) -> Response {

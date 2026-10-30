@@ -314,62 +314,42 @@ impl AutomationRepository for SurrealAutomationRepository {
     async fn claim_due_automations(&self, now: &str, limit: usize) -> Result<Vec<AutomationRow>> {
         let now = Self::datetime(now).map_err(Self::storage_error)?;
         let limit = limit.clamp(1, 64) as i64;
-        for attempt in 0..4 {
-            let engine = self.engine.clone();
-            let attempt_now = now.clone();
-            let result = engine
-                .transaction(move |transaction| {
-                Box::pin(async move {
-                    let mut response = transaction
-                        .query(
-                            "SELECT * FROM automation WHERE enabled = true AND next_run_at != NONE AND next_run_at <= $now \
-                             ORDER BY next_run_at ASC, record_id ASC LIMIT $limit;",
-                        )
-                        .bind(("now", value(attempt_now.clone())))
-                        .bind(("limit", value(limit)))
-                        .await
-                        .map_err(|error| SurrealError::Query(error.to_string()))?
-                        .check()
-                        .map_err(|error| SurrealError::Query(error.to_string()))?;
-                    let due: Vec<AutomationRecord> = response
-                        .take(0)
-                        .map_err(|error| SurrealError::Query(error.to_string()))?;
-                    let mut claimed = Vec::with_capacity(due.len());
-                    for job in due {
-                        let mut response = transaction
-                            .query(
-                                "UPDATE $id SET next_run_at = NONE \
-                                 WHERE enabled = true AND next_run_at != NONE AND next_run_at <= $now RETURN BEFORE;",
-                            )
-                            .bind(("id", value(job.id.clone())))
-                            .bind(("now", value(attempt_now.clone())))
-                            .await
-                            .map_err(|error| SurrealError::Query(error.to_string()))?
-                            .check()
-                            .map_err(|error| SurrealError::Query(error.to_string()))?;
-                        let rows: Vec<AutomationRecord> = response
-                            .take(0)
-                            .map_err(|error| SurrealError::Query(error.to_string()))?;
-                        claimed.extend(rows);
-                    }
-                    Ok(claimed.into_iter().map(Self::automation_row).collect())
-                })
-            })
-                .await;
-            match result {
-                Ok(claimed) => return Ok(claimed),
-                Err(error)
-                    if attempt < 3 && error.to_string().to_lowercase().contains("conflict") =>
-                {
-                    // Snapshot-isolated schedulers may select the same due record.
-                    // The first writer commits; retrying makes the losing scheduler
-                    // observe the cleared due timestamp and return no duplicate work.
-                    tokio::task::yield_now().await;
-                }
-                Err(error) => return Err(Self::storage_error(error)),
-            }
+        // Claim without an interactive transaction. The embedded SurrealDB engine
+        // serialises writers itself, and holding a transaction open across the
+        // scheduler's own read-modify-write blocked every other query on the
+        // datastore until the process was restarted. The claim is still atomic per
+        // job: the conditional `UPDATE ... RETURN BEFORE` returns a row only to the
+        // caller that actually cleared the due timestamp, so two schedulers cannot
+        // both run the same occurrence.
+        let due: Vec<AutomationRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM automation WHERE enabled = true AND next_run_at != NONE AND next_run_at <= $now \
+                 ORDER BY next_run_at ASC, record_id ASC LIMIT $limit;",
+                vec![
+                    ("now", value(now.clone())),
+                    ("limit", value(limit)),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        let mut claimed = Vec::with_capacity(due.len());
+        for job in due {
+            let rows: Vec<AutomationRecord> = self
+                .engine
+                .query_with(
+                    "UPDATE $id SET next_run_at = NONE \
+                     WHERE enabled = true AND next_run_at != NONE AND next_run_at <= $now RETURN BEFORE;",
+                    vec![
+                        ("id", value(job.id.clone())),
+                        ("now", value(now.clone())),
+                    ],
+                )
+                .await
+                .map_err(Self::storage_error)?;
+            claimed.extend(rows.into_iter().map(Self::automation_row));
         }
-        unreachable!("the bounded transaction retry loop always returns")
+        Ok(claimed)
     }
 
     async fn insert_automation_run(&self, run: &AutomationRunRow) -> Result<()> {
