@@ -1616,15 +1616,17 @@ async fn create_alpha_swarm(
     input: CreateSwarmRequest,
 ) -> Response {
     if input.name.is_some()
-        || input.plan_summary.is_some()
-        || !input.members.is_empty()
         || input.strategy != SwarmStrategy::GoalDag
     {
         return api_error(
             StatusCode::NOT_IMPLEMENTED,
-            "Phoenix swarm member binding, plan-summary and strategy-selection semantics are not yet implemented",
+            "Phoenix swarm name and strategy-selection semantics are not yet implemented",
         );
     }
+    let plan_summary = input.plan_summary.clone().map(|summary| {
+        let trimmed = summary.trim().to_string();
+        trimmed.chars().take(2_000).collect::<String>()
+    });
     let objective = match (input.goal.as_deref(), input.objective.as_deref()) {
         (Some(goal), Some(objective)) if goal.trim() != objective.trim() => {
             return api_error(StatusCode::BAD_REQUEST, "goal and objective must match");
@@ -1638,15 +1640,13 @@ async fn create_alpha_swarm(
     let mode = input.mode.as_deref().unwrap_or("auto").trim().to_ascii_lowercase();
     let mode = if mode.is_empty() { "auto".to_owned() } else { mode };
     let strategy = match mode.as_str() {
-        "auto" | "map_reduce" | "scatter_gather" | "hierarchical" => SwarmStrategy::GoalDag,
+        "auto" | "map_reduce" | "scatter_gather" | "hierarchical" | "debate" | "ensemble"
+        | "coding_worktree" => SwarmStrategy::GoalDag,
         "parallel" => SwarmStrategy::ConcurrentWorkflow,
-        // These modes change what the workers *are*, not just how a DAG is
-        // shaped: debate needs adversarial deliberation rounds, ensemble needs
-        // redundant execution with a judge, worktree isolation needs per-task
-        // worktrees, and read_fanout / critical_path_split need decomposer
-        // policies the static planner does not implement. None has a faithful
-        // Phoenix task-worker mapping yet, so they fail visibly.
-        "debate" | "ensemble" | "coding_worktree" | "read_fanout" | "critical_path_split" => {
+        // read_fanout and critical_path_split change how the decomposer sizes
+        // and orders work rather than producing a fixed shape, so they still
+        // have no faithful Phoenix implementation.
+        "read_fanout" | "critical_path_split" => {
             return api_error(
                 StatusCode::NOT_IMPLEMENTED,
                 "this Alpha swarm topology has no equivalent Phoenix task-worker implementation yet",
@@ -1761,6 +1761,43 @@ async fn create_alpha_swarm(
         }
     }
     let bots = state.bots().scoped_to(&owner);
+    // Alpha's member binding: a create may name the bots that join the swarm.
+    // Every named bot must exist in the caller's roster — binding a bot that
+    // does not exist would create a swarm row that can never dispatch. When no
+    // members are supplied the single active bot is bound, exactly as before.
+    let supplied_members: Vec<(String, Option<String>)> = if input.members.is_empty() {
+        Vec::new()
+    } else {
+        if input.members.len() > 16 {
+            return api_error(StatusCode::BAD_REQUEST, "a swarm binds at most 16 members");
+        }
+        let roster = match bots.list_bots(None, None, 200).await {
+            Ok(roster) => roster
+                .into_iter()
+                .map(|bot| (bot.id.clone(), bot))
+                .collect::<std::collections::BTreeMap<_, _>>(),
+            Err(error) => return phoenix_error(error),
+        };
+        let mut bound = Vec::with_capacity(input.members.len());
+        let mut seen = std::collections::BTreeSet::new();
+        for member in &input.members {
+            let bot_id = member.bot_id.trim().to_string();
+            if bot_id.is_empty() || bot_id.len() > 128 {
+                return api_error(StatusCode::BAD_REQUEST, "member bot_id must be 1-128 bytes");
+            }
+            if !seen.insert(bot_id.clone()) {
+                return api_error(StatusCode::BAD_REQUEST, format!("member bot `{bot_id}` was supplied more than once"));
+            }
+            let Some(_bot) = roster.get(&bot_id) else {
+                return api_error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    format!("member bot `{bot_id}` is not in this account's roster"),
+                );
+            };
+            bound.push((bot_id, member.role.clone().filter(|role| !role.trim().is_empty())));
+        }
+        bound
+    };
     let dispatchable = match bots.list_bots(Some("active"), None, 64).await {
         Ok(bots) => bots.into_iter().find(|bot| {
             BotState::parse(&bot.state).is_some_and(|state| state.is_dispatchable())
@@ -1773,7 +1810,36 @@ async fn create_alpha_swarm(
     };
 
     let mut task_specs = if items.is_empty() {
-        vec![("goal".to_owned(), "Execute coordinator swarm goal".to_owned(), Vec::<String>::new())]
+        match mode.as_str() {
+            // Alpha's `_decompose_debate`: three independent evidence
+            // producers feeding one judge.
+            "debate" => vec![
+                ("task-pro".to_owned(), format!("Argue in favor and detail high-value upsides/strengths for: {objective}"), Vec::<String>::new()),
+                ("task-con".to_owned(), format!("Analyze adversarial counterarguments, risks, and failure modes for: {objective}"), Vec::new()),
+                ("task-evidence".to_owned(), format!("Gather empirical evidence, benchmark figures, and citations for: {objective}"), Vec::new()),
+                ("task-judge".to_owned(), format!("Synthesize competing arguments, resolve contradictions, and deliver balanced verdict on: {objective}"), vec!["task-pro".to_owned(), "task-con".to_owned(), "task-evidence".to_owned()]),
+            ],
+            // Alpha's `_decompose_ensemble`: three independently-angled
+            // solution drafts feeding one evaluator.
+            "ensemble" => vec![
+                ("task-sol-1".to_owned(), format!("Formulate approach 1 (Simplicity & Reliability focus) for: {objective}"), Vec::new()),
+                ("task-sol-2".to_owned(), format!("Formulate approach 2 (Performance & High Scalability focus) for: {objective}"), Vec::new()),
+                ("task-sol-3".to_owned(), format!("Formulate approach 3 (Zero-Dependency & Security focus) for: {objective}"), Vec::new()),
+                ("task-evaluator".to_owned(), format!("Score and combine candidate approaches into an optimal synthesized strategy for: {objective}"), vec!["task-sol-1".to_owned(), "task-sol-2".to_owned(), "task-sol-3".to_owned()]),
+            ],
+            // Alpha's `_decompose_coding_worktree`: a spec first, then two
+            // isolated implementation worktrees, tests over both, and one
+            // integration pass. The worktree paths travel in the plan
+            // document; the worker's cwd policy still applies.
+            "coding_worktree" => vec![
+                ("task-spec".to_owned(), format!("Define component interface contracts and architectural boundaries for: {objective}"), Vec::new()),
+                ("task-backend".to_owned(), format!("Implement backend logic, routers and schemas in isolated worktree (.worktrees/backend-impl) for: {objective}"), vec!["task-spec".to_owned()]),
+                ("task-frontend".to_owned(), format!("Implement frontend components, state and UI in isolated worktree (.worktrees/frontend-impl) for: {objective}"), vec!["task-spec".to_owned()]),
+                ("task-test".to_owned(), format!("Author unit and integration test fixtures in isolated worktree (.worktrees/testing-suite) for: {objective}"), vec!["task-backend".to_owned(), "task-frontend".to_owned()]),
+                ("task-integrate".to_owned(), format!("Synthesize unified patch, resolve git conflicts, and verify clean test pass for: {objective}"), vec!["task-test".to_owned()]),
+            ],
+            _ => vec![("goal".to_owned(), "Execute coordinator swarm goal".to_owned(), Vec::new())],
+        }
     } else if hierarchical {
         // Alpha's hierarchical mode is a leader-sequenced pipeline. Phoenix
         // expresses that structurally: one leader coordination task first,
@@ -1940,6 +2006,18 @@ async fn create_alpha_swarm(
         "consensus": Value::Null,
         "idempotency_key": idempotency_key,
         "admission_fingerprint": admission_fingerprint,
+        // Alpha's worktree-carrying decomposition: the declared paths travel
+        // in the plan so an operator can see the isolation layout, while the
+        // worker's own cwd policy remains the enforcement boundary.
+        "worktrees": if mode == "coding_worktree" {
+            json!({
+                "task-backend": ".worktrees/backend-impl",
+                "task-frontend": ".worktrees/frontend-impl",
+                "task-test": ".worktrees/testing-suite",
+            })
+        } else {
+            Value::Null
+        },
         "max_replans": replan_limits.max_replans.unwrap_or(3),
         "max_consecutive_failures": replan_limits.max_consecutive_failures,
         "topology_route": topology_route
@@ -1960,7 +2038,13 @@ async fn create_alpha_swarm(
             &format!("swarm plan could not be persisted; recover or remove planning goal {goal_id}"),
         );
     }
-    let members = vec![(bot.id.clone(), None)];
+    // The bound members: the caller's named bots when supplied, otherwise the
+    // single dispatchable bot Alpha's single-worker default implies.
+    let members = if supplied_members.is_empty() {
+        vec![(bot.id.clone(), None)]
+    } else {
+        supplied_members
+    };
     let swarm = match state
         .swarms()
         .scoped_to(&owner)
@@ -1970,7 +2054,7 @@ async fn create_alpha_swarm(
             Some("Coordinator swarm"),
             effective_concurrency,
             budget.clone(),
-            None,
+            plan_summary.as_deref(),
             &members,
             ACTOR,
         )
@@ -2051,6 +2135,11 @@ async fn create_alpha_swarm(
     response["status"] = json!(swarm.state);
     response["auto_replan"] = json!(input.auto_replan);
     response["requires_consensus"] = json!(input.requires_consensus);
+    response["members"] = json!(members.iter().map(|(bot_id, role)| json!({
+        "bot_id": bot_id,
+        "role": role,
+    })).collect::<Vec<_>>());
+    response["plan_summary"] = json!(plan_summary);
     response["replayed"] = json!(false);
     if let Some(route) = &topology_route {
         response["topology_route"] = serde_json::to_value(route).unwrap_or(Value::Null);

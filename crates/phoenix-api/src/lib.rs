@@ -1271,6 +1271,7 @@ pub fn router_with_extras(
         .merge(routes::usage::router())
         .merge(routes::operations::router())
         .merge(routes::workforce::router())
+        .merge(routes::workforce_restart_recovery::router())
         .merge(routes::evolution::router())
         .merge(routes::evolution_adaptive::router())
         .merge(routes::harness::router())

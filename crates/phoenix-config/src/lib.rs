@@ -4938,6 +4938,11 @@ pub struct ToolsConfig {
     /// The `[[models]]` id used to inspect images. Defaults to the configured default model.
     #[serde(default)]
     pub vision_model: Option<String>,
+    /// The system OCR binary used by the local OCR fallback tier (Alpha's
+    /// Tesseract engine). Defaults to `tesseract` resolved from PATH; an
+    /// explicit path or `""` (which disables the engine) overrides it.
+    #[serde(default)]
+    pub ocr_tesseract_binary: Option<String>,
     /// Whether the `text_to_speech` tool is available. Off by default: it sends text to a
     /// provider.
     #[serde(default)]
@@ -5318,6 +5323,7 @@ impl Default for ToolsConfig {
             image_model: None,
             vision: false,
             vision_model: None,
+            ocr_tesseract_binary: None,
             tts: false,
             tts_endpoint: None,
             tts_model: default_tts_model(),

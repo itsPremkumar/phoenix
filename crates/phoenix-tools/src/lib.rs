@@ -30,6 +30,7 @@ pub mod syntax_guard;
 pub mod test_runner;
 pub mod tool_search;
 pub mod toolsets;
+pub mod ocr;
 pub mod url_policy;
 pub mod utility;
 pub mod vision;

@@ -85,6 +85,7 @@ pub mod war_rooms;
 pub mod webhooks;
 pub mod workflows;
 pub mod workforce;
+pub mod workforce_restart_recovery;
 pub mod world;
 
 use crate::AppState;

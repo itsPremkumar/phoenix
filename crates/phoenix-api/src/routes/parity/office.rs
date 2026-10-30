@@ -743,16 +743,6 @@ async fn queue_ocr(
             "multipart field 'image' is required",
         );
     };
-    if !configured_ocr(&state) {
-        return multimodal_unavailable(
-            "ocr",
-            "enable tools.vision and configure tools.vision_model to enable image text extraction",
-        );
-    }
-    let model = vision_model_id(&state);
-    let Some(model) = model else {
-        return multimodal_unavailable("ocr", "no vision model is configured");
-    };
     let execution = match begin_multimodal_execution(
         &state,
         &principal,
@@ -764,44 +754,152 @@ async fn queue_ocr(
         Ok(record) => record,
         Err(response) => return response,
     };
-    let prompt = "Extract all visible text from this image exactly. Preserve line breaks and reading order. If no text is visible, say that no text is visible.";
-    let text = match phoenix_tools::vision::analyze(&state.models, model, media_type, &bytes, prompt)
-        .await
-    {
-        Ok(text) => text,
-        Err(_) => {
-            tracing::warn!("configured OCR vision model did not return text");
-            return fail_multimodal_provider(
-                &state,
-                &principal,
-                &execution,
-                "ocr",
-                "phoenix_vision_model",
-                "the configured vision provider did not return extracted text",
-            )
-            .await;
+    let mut attempts: Vec<Value> = Vec::new();
+
+    // T1: the configured vision model.
+    if configured_ocr(&state) {
+        let Some(model) = vision_model_id(&state) else {
+            return multimodal_unavailable("ocr", "no vision model is configured");
+        };
+        let prompt = "Extract all visible text from this image exactly. Preserve line breaks and reading order. If no text is visible, say that no text is visible.";
+        match phoenix_tools::vision::analyze(&state.models, model, media_type, &bytes, prompt).await
+        {
+            Ok(text) => {
+                attempts.push(json!({
+                    "tier": "T1", "engine": "phoenix_vision_model", "error": "",
+                    "detail": "served by the configured vision model", "retryable": null,
+                }));
+                if let Err(response) = finish_multimodal_execution(
+                    &state,
+                    &principal,
+                    &execution,
+                    "succeeded",
+                    json!({"engine": "phoenix_vision_model", "text_characters": text.chars().count()}),
+                )
+                .await
+                {
+                    return response;
+                }
+                ok(json!({
+                    "ok": true,
+                    "request_id": execution.record_id,
+                    "text": text,
+                    "engine": "phoenix_vision_model",
+                    "tier": "T1",
+                    "attempts": attempts,
+                    "note": "Text extraction used the configured Phoenix vision model.",
+                }))
+            }
+            Err(_) => {
+                tracing::warn!("configured OCR vision model did not return text; advancing to the local tier");
+                attempts.push(json!({
+                    "tier": "T1", "engine": "phoenix_vision_model", "error": "VisionModelNoText",
+                    "detail": "the configured vision provider did not return extracted text",
+                    "retryable": true,
+                }));
+                // A failed T1 attempt is recorded but does not end the walk or
+                // the execution record: Alpha's chain advances across tiers on
+                // both retryable and deterministic failures, and the execution
+                // takes its final state from the tier that answered last.
+                ocr_local_tier(&state, &principal, &execution, &bytes, attempts).await
+            }
         }
-    };
-    if let Err(response) = finish_multimodal_execution(
-        &state,
-        &principal,
-        &execution,
-        "succeeded",
-        json!({"engine": "phoenix_vision_model", "text_characters": text.chars().count()}),
-    )
-    .await
-    {
-        return response;
+    } else {
+        attempts.push(json!({
+            "tier": "T1", "engine": "phoenix_vision_model", "error": "not_configured",
+            "detail": "enable tools.vision and configure tools.vision_model to enable image text extraction",
+            "retryable": null,
+        }));
+        ocr_local_tier(&state, &principal, &execution, &bytes, attempts).await
     }
-    ok(json!({
-        "ok": true,
-        "request_id": execution.record_id,
-        "text": text,
-        "engine": "phoenix_vision_model",
-        "tier": "T1",
-        "attempts": [],
-        "note": "Text extraction used the configured Phoenix vision model.",
-    }))
+}
+
+/// The T2/T3 tail of the OCR chain: no keyless OCR provider ships (an honest
+/// skip row, Alpha's reason), then the local engines — RapidOCR recorded as
+/// the in-process skip it is, and the system tesseract binary as the real
+/// transport. Success or exhaustion both finish the execution record with the
+/// attempt walk.
+async fn ocr_local_tier(
+    state: &AppState,
+    principal: &Principal,
+    execution: &phoenix_storage::capability_ledger::LedgerRecord,
+    bytes: &[u8],
+    mut attempts: Vec<Value>,
+) -> Response {
+    // T2: no keyless OCR provider ships with Phoenix (Alpha's reason).
+    attempts.push(json!({
+        "tier": "T2", "engine": "(none)", "error": "skipped_no_provider",
+        "detail": "no keyless OCR provider ships with Phoenix",
+        "retryable": null,
+    }));
+    // T3: the local engines.
+    let config = phoenix_tools::ocr::LocalOcrConfig {
+        tesseract_binary: state.config.tools.ocr_tesseract_binary.clone(),
+    };
+    let image = bytes.to_vec();
+    let outcome = tokio::task::spawn_blocking(move || {
+        phoenix_tools::ocr::ocr_local_production(&config, &image)
+    })
+    .await
+    .unwrap_or_else(|error| {
+        phoenix_tools::ocr::LocalOcrOutcome::Exhausted {
+            rows: vec![phoenix_tools::ocr::attempt_row(
+                "T3",
+                "tesseract",
+                "EngineError",
+                &format!("the local OCR tier could not run: {error}"),
+                Some(false),
+            )],
+        }
+    });
+    attempts.extend(outcome.rows().iter().cloned());
+    match &outcome {
+        phoenix_tools::ocr::LocalOcrOutcome::Extracted { text, engine, .. } => {
+            if let Err(response) = finish_multimodal_execution(
+                state,
+                principal,
+                execution,
+                "succeeded",
+                json!({"engine": engine, "text_characters": text.chars().count()}),
+            )
+            .await
+            {
+                return response;
+            }
+            ok(json!({
+                "ok": true,
+                "request_id": execution.record_id,
+                "text": text,
+                "engine": engine,
+                "tier": "T3",
+                "attempts": attempts,
+                "note": format!("Text extraction used the local {engine} engine after the configured tier could not serve."),
+            }))
+        }
+        _ => {
+            let reason = match outcome {
+                phoenix_tools::ocr::LocalOcrOutcome::NotInstalled { .. } => {
+                    "no local OCR engine is installed; install tesseract or configure tools.vision to enable extraction".to_string()
+                }
+                _ => "every OCR engine failed or produced no text; see the attempt walk".to_string(),
+            };
+            if let Err(response) = finish_multimodal_execution(
+                state,
+                principal,
+                execution,
+                "failed",
+                json!({"reason": reason}),
+            )
+            .await
+            {
+                return response;
+            }
+            crate::api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("OCR could not extract text: {reason}"),
+            )
+        }
+    }
 }
 
 async fn queue_stt(
