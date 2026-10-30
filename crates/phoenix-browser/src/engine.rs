@@ -1,0 +1,433 @@
+//! Browser engine selection and launch.
+//!
+//! The default engine is **Obscura** — a single-binary headless browser with
+//! real V8 JavaScript and a full CDP WebSocket server, small enough (~30 MB
+//! resident) that every swarm agent can own an isolated browser. Chromium
+//! remains available (and is the automatic fallback when Obscura is not
+//! installed and downloads are disabled), and Lightpanda is selectable.
+//!
+//! Both engines speak the Chrome DevTools Protocol; they differ only in how
+//! their DevTools endpoint is discovered:
+//! * Chromium serves the HTTP discovery endpoints (`/json/version`,
+//!   `/json/list`) and a browser WebSocket at a per-launch UUID path.
+//! * Obscura serves a stable browser WebSocket at
+//!   `ws://127.0.0.1:{port}/devtools/browser` and no HTTP discovery, so page
+//!   enumeration goes through `Target.getTargets` (see [`crate::session`]).
+//!
+//! # Containment
+//!
+//! The same rules as the manual path apply: a fresh, disposable state, no
+//! inherited credentials, and the caller is expected to run the process under
+//! the OS sandbox. Obscura's SSRF guard stays on unless explicitly lifted.
+
+use std::path::PathBuf;
+use std::process::Stdio;
+
+use serde::{Deserialize, Serialize};
+
+use crate::BrowserError;
+
+/// The pinned Obscura release used when nothing else is specified.
+pub const OBSCURA_VERSION_DEFAULT: &str = crate::setup::OBSCURA_DEFAULT_VERSION;
+
+/// Why engine setup or launch failed.
+#[derive(Debug, thiserror::Error)]
+pub enum SetupError {
+    #[error("obscura is not installed and downloads are disabled (expected at {expected:?})")]
+    NotInstalled { expected: PathBuf },
+    #[error("PHOENIX_OBSCURA_BIN points at a missing file: {0:?}")]
+    BinaryOverrideMissing(PathBuf),
+    #[error("no release asset matched this platform: wanted {wanted}; available: {available}")]
+    AssetNotFound { wanted: String, available: String },
+    #[error("the downloaded archive was malformed: {0}")]
+    ArchiveLayout(String),
+    #[error("network error during setup: {0}")]
+    Network(String),
+    #[error("io error during setup: {0}")]
+    Io(String),
+}
+
+impl From<SetupError> for BrowserError {
+    fn from(error: SetupError) -> Self {
+        BrowserError::Launch(error.to_string())
+    }
+}
+
+/// The browser engine to launch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Engine {
+    /// Obscura — the Rust single-binary headless browser (default).
+    #[default]
+    Obscura,
+    /// A Chromium-family browser (Chrome, Edge, Brave, ...).
+    Chromium,
+    /// Lightpanda — CDP-compatible headless engine for AI agents.
+    Lightpanda,
+    /// Use Chromium when Obscura cannot be resolved, Obscura otherwise.
+    /// This is what [`BrowserConfig::default`] asks for.
+    Auto,
+}
+
+impl Engine {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Obscura => "obscura",
+            Self::Chromium => "chromium",
+            Self::Lightpanda => "lightpanda",
+            Self::Auto => "auto",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_lowercase().as_str() {
+            "obscura" => Some(Self::Obscura),
+            "chromium" | "chrome" | "edge" | "brave" => Some(Self::Chromium),
+            "lightpanda" => Some(Self::Lightpanda),
+            "auto" => Some(Self::Auto),
+            _ => None,
+        }
+    }
+}
+
+/// The Obscura build variant. These map onto the release asset suffixes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ObscuraVariant {
+    /// Rendering + standard networking.
+    #[default]
+    Full,
+    /// No rendering (lighter: JS, CDP and data extraction only).
+    NoRender,
+    /// Rendering + stealth transport (fingerprint randomization, tracker blocking).
+    Stealth,
+    /// No rendering + stealth transport.
+    NoRenderStealth,
+}
+
+impl ObscuraVariant {
+    /// The asset-name suffix for this variant (`""` for [`ObscuraVariant::Full`]).
+    pub fn asset_suffix(&self) -> &'static str {
+        match self {
+            Self::Full => "",
+            Self::NoRender => "no-render",
+            Self::Stealth => "stealth",
+            Self::NoRenderStealth => "no-render-stealth",
+        }
+    }
+}
+
+/// How the DevTools endpoint of a launched engine is discovered.
+#[derive(Debug, Clone)]
+pub enum CdpDiscovery {
+    /// HTTP discovery: `http://127.0.0.1:{port}/json/version` answers with a
+    /// `webSocketDebuggerUrl` (Chromium).
+    Http { port: u16 },
+    /// A stable browser-level WebSocket URL (Obscura).
+    WebSocket { url: String },
+}
+
+/// Everything needed to launch an engine.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LaunchSpec {
+    /// The engine to launch.
+    #[serde(default)]
+    pub engine: Engine,
+    /// The Obscura release tag (`"latest"` allowed).
+    #[serde(default = "default_obscura_version")]
+    pub obscura_version: String,
+    /// The Obscura build variant (decides the downloaded asset).
+    #[serde(default)]
+    pub obscura_variant: ObscuraVariant,
+    /// Where Obscura is installed. Empty means the platform default.
+    #[serde(default)]
+    pub install_dir: String,
+    /// Download Obscura when it is not installed. When false, only an already
+    /// installed binary (or `PHOENIX_OBSCURA_BIN`) is used.
+    #[serde(default = "default_true")]
+    pub allow_download: bool,
+    /// Lift Obscura's localhost/private-network (SSRF) guard. The client-side
+    /// `allowed_hosts` policy still applies, so this only matters when the
+    /// allowlist deliberately includes private hosts.
+    #[serde(default)]
+    pub allow_private_network: bool,
+}
+
+fn default_obscura_version() -> String {
+    OBSCURA_VERSION_DEFAULT.to_owned()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for LaunchSpec {
+    fn default() -> Self {
+        Self {
+            engine: Engine::Auto,
+            obscura_version: default_obscura_version(),
+            obscura_variant: ObscuraVariant::default(),
+            install_dir: String::new(),
+            allow_download: true,
+            allow_private_network: false,
+        }
+    }
+}
+
+/// A running engine process; the child is killed when this is dropped.
+pub struct LaunchedEngine {
+    /// The engine that actually launched (after `Auto` resolution).
+    pub engine: Engine,
+    /// How to reach the DevTools endpoint.
+    pub discovery: CdpDiscovery,
+    child: tokio::process::Child,
+    /// Chromium's temporary profile directory, removed on drop.
+    profile_dir: Option<PathBuf>,
+}
+
+impl LaunchedEngine {
+    /// The engine process id, when still running.
+    pub fn pid(&self) -> Option<u32> {
+        self.child.id()
+    }
+}
+
+impl Drop for LaunchedEngine {
+    fn drop(&mut self) {
+        let _ = self.child.start_kill();
+        if let Some(profile_dir) = self.profile_dir.take() {
+            let _ = std::fs::remove_dir_all(profile_dir);
+        }
+    }
+}
+
+/// Resolve the Obscura binary: installed, downloaded, or overridden.
+pub async fn resolve_obscura_binary(spec: &LaunchSpec) -> Result<PathBuf, SetupError> {
+    let install_dir = if spec.install_dir.trim().is_empty() {
+        crate::setup::default_install_dir()
+    } else {
+        PathBuf::from(spec.install_dir.trim())
+    };
+    if spec.allow_download {
+        crate::setup::ensure_obscura(&install_dir, &spec.obscura_version, spec.obscura_variant)
+            .await
+    } else {
+        let version = std::env::var("PHOENIX_OBSCURA_VERSION")
+            .unwrap_or_else(|_| spec.obscura_version.clone());
+        let binary = crate::setup::installed_binary(&install_dir, &version);
+        if binary.is_file() {
+            Ok(binary)
+        } else if let Ok(path) = std::env::var("PHOENIX_OBSCURA_BIN") {
+            let path = PathBuf::from(path);
+            if path.is_file() {
+                Ok(path)
+            } else {
+                Err(SetupError::BinaryOverrideMissing(path))
+            }
+        } else {
+            Err(SetupError::NotInstalled { expected: binary })
+        }
+    }
+}
+
+/// Launch the engine named by the spec and wait until its DevTools endpoint
+/// answers.
+///
+/// `Engine::Auto` prefers Obscura and falls back to Chromium when Obscura
+/// cannot be resolved (missing binary, downloads disabled).
+pub async fn launch(
+    spec: &LaunchSpec,
+    debug_port: u16,
+    headless: bool,
+) -> Result<LaunchedEngine, BrowserError> {
+    match spec.engine {
+        Engine::Obscura => launch_obscura(spec, debug_port).await,
+        Engine::Chromium => launch_chromium(debug_port, headless).await,
+        Engine::Lightpanda => Err(BrowserError::Launch(
+            "the lightpanda engine is selectable but its launcher is not wired yet; \
+             start `lightpanda serve --port` yourself and connect via Browser::new"
+                .into(),
+        )),
+        Engine::Auto => match launch_obscura(spec, debug_port).await {
+            Ok(launched) => Ok(launched),
+            Err(error) => {
+                tracing::warn!(error = %error, "obscura launch failed; falling back to chromium");
+                launch_chromium(debug_port, headless).await
+            }
+        },
+    }
+}
+
+/// Launch `obscura serve --port {port}` and wait for its CDP WebSocket.
+pub async fn launch_obscura(spec: &LaunchSpec, debug_port: u16) -> Result<LaunchedEngine, BrowserError> {
+    let binary = resolve_obscura_binary(spec)
+        .await
+        .map_err(BrowserError::from)?;
+    let mut command = tokio::process::Command::new(&binary);
+    command
+        .arg("serve")
+        .arg("--port")
+        .arg(debug_port.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    if spec.allow_private_network {
+        command.arg("--allow-private-network");
+    }
+    let child = command
+        .spawn()
+        .map_err(|error| BrowserError::Launch(format!("spawning {}: {error}", binary.display())))?;
+    let discovery = CdpDiscovery::WebSocket {
+        url: format!("ws://127.0.0.1:{debug_port}/devtools/browser"),
+    };
+    wait_for_websocket(&discovery).await?;
+    Ok(LaunchedEngine {
+        engine: Engine::Obscura,
+        discovery,
+        child,
+        profile_dir: None,
+    })
+}
+
+/// Launch a Chromium-family browser with a fresh disposable profile and wait
+/// for its HTTP DevTools discovery endpoint.
+pub async fn launch_chromium(debug_port: u16, headless: bool) -> Result<LaunchedEngine, BrowserError> {
+    let config = crate::BrowserConfig::default();
+    let Some(binary) = config.detect_binary() else {
+        return Err(BrowserError::NotAvailable);
+    };
+    let profile_dir = std::env::temp_dir().join(format!(
+        "phoenix-browser-profile-{}",
+        crate::generate_profile_id()
+    ));
+    std::fs::create_dir_all(&profile_dir)
+        .map_err(|error| BrowserError::Launch(error.to_string()))?;
+    let mut command = tokio::process::Command::new(&binary);
+    command
+        .arg(format!("--remote-debugging-port={debug_port}"))
+        .arg(format!("--user-data-dir={}", profile_dir.display()))
+        .arg("--no-first-run")
+        .arg("--no-default-browser-check")
+        .arg("--disable-background-networking");
+    if headless {
+        command.arg("--headless=new");
+    }
+    command
+        .arg("about:blank")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let child = command
+        .spawn()
+        .map_err(|error| BrowserError::Launch(format!("spawning {}: {error}", binary.display())))?;
+    let discovery = CdpDiscovery::Http { port: debug_port };
+    wait_for_http(discovery.clone()).await?;
+    Ok(LaunchedEngine {
+        engine: Engine::Chromium,
+        discovery,
+        child,
+        profile_dir: Some(profile_dir),
+    })
+}
+
+/// Poll until the browser-level WebSocket accepts a connection.
+async fn wait_for_websocket(discovery: &CdpDiscovery) -> Result<(), BrowserError> {
+    let CdpDiscovery::WebSocket { url } = discovery else {
+        return Ok(());
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+    let mut last_error = String::new();
+    while tokio::time::Instant::now() < deadline {
+        match tokio_tungstenite::connect_async(url).await {
+            Ok((socket, _)) => {
+                // Ready — close the probe; the real session reconnects.
+                let mut socket = socket;
+                let _ = futures_util::SinkExt::close(&mut socket).await;
+                return Ok(());
+            }
+            Err(error) => last_error = error.to_string(),
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
+    Err(BrowserError::Launch(format!(
+        "the engine's CDP endpoint never became ready: {last_error}"
+    )))
+}
+
+/// Poll until the HTTP discovery endpoint answers (Chromium).
+async fn wait_for_http(discovery: CdpDiscovery) -> Result<(), BrowserError> {
+    let CdpDiscovery::Http { port } = discovery else {
+        return Ok(());
+    };
+    let url = format!("http://127.0.0.1:{port}/json/version");
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+    let client = reqwest::Client::new();
+    let mut last_error = String::new();
+    while tokio::time::Instant::now() < deadline {
+        match client.get(&url).send().await {
+            Ok(response) if response.status().is_success() => return Ok(()),
+            Ok(response) => last_error = format!("status {}", response.status()),
+            Err(error) => last_error = error.to_string(),
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
+    Err(BrowserError::Launch(format!(
+        "the browser's DevTools endpoint never became ready: {last_error}"
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BrowserConfig, BrowserSession};
+
+    #[test]
+    fn obscura_is_the_default_engine() {
+        assert_eq!(Engine::default(), Engine::Obscura);
+        assert_eq!(LaunchSpec::default().engine, Engine::Auto);
+        // Auto resolves to Obscura first by construction; the default spec
+        // downloads it when missing.
+        assert!(LaunchSpec::default().allow_download);
+        assert_eq!(LaunchSpec::default().obscura_version, "v0.2.5");
+    }
+
+    #[test]
+    fn engine_parsing() {
+        assert_eq!(Engine::parse("Obscura"), Some(Engine::Obscura));
+        assert_eq!(Engine::parse("chrome"), Some(Engine::Chromium));
+        assert_eq!(Engine::parse("lightpanda"), Some(Engine::Lightpanda));
+        assert_eq!(Engine::parse("auto"), Some(Engine::Auto));
+        assert_eq!(Engine::parse("firefox"), None);
+    }
+
+    /// Live end-to-end check: download Obscura if missing, launch it, open a
+    /// page, evaluate JavaScript, shut down. Network + release assets required;
+    /// run with `cargo test -p phoenix-browser -- --ignored`.
+    #[tokio::test]
+    #[ignore = "downloads a ~70 MB release and launches a real browser"]
+    async fn obscura_download_launch_and_drive() {
+        let session = BrowserSession::launch(BrowserConfig::default())
+            .await
+            .expect("launch obscura");
+        assert_eq!(session.engine, Engine::Obscura);
+        let mut page = session
+            .new_page("data:text/html,<h1 id=hi>hello obscura</h1>")
+            .await
+            .expect("new page");
+        let found = session
+            .wait_for(&page, "#hi", 5_000)
+            .await
+            .expect("wait_for");
+        assert!(found);
+        let text = session.find(&page, "h1").await.expect("find");
+        assert!(text.iter().any(|t| t.contains("hello obscura")));
+        let navigated = session
+            .navigate(&mut page, "data:text/html,<title>p2</title>")
+            .await
+            .expect("navigate");
+        assert!(navigated.starts_with("data:"));
+        session.shutdown().await;
+    }
+}

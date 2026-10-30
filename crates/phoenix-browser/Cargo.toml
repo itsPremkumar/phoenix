@@ -1,6 +1,6 @@
 [package]
 name = "phoenix-browser"
-description = "Browser automation over the Chrome DevTools Protocol"
+description = "Browser automation over the Chrome DevTools Protocol (Obscura default engine, Chromium fallback)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,3 +18,15 @@ tracing.workspace = true
 reqwest.workspace = true
 futures-util.workspace = true
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
+zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
+tar = { version = "0.4.46", optional = true }
+flate2 = { version = "1.1.10", optional = true }
+
+[features]
+default = ["download"]
+## Automatic engine download and install (Obscura release fetch + archive extraction).
+download = ["dep:zip", "dep:tar", "dep:flate2"]
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
