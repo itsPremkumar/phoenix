@@ -108,6 +108,18 @@ members = [
     "crates/phoenix-agent-ai",
     "crates/phoenix-model-catalog",
     "crates/phoenix-agent-terminal-ui",
+    "crates/phoenix-http-client",
+    "crates/phoenix-core-plugin-common",
+    "crates/phoenix-direct-tool-timing",
+    "crates/phoenix-build-info",
+    "crates/phoenix-install-context",
+    "crates/phoenix-utils-absolute-path",
+    "crates/phoenix-utils-rustls-provider",
+    "crates/phoenix-utils-critical-path",
+    "crates/phoenix-utils-home-dir",
+    "crates/phoenix-attachment-store",
+    "crates/phoenix-agent-graph-store",
+    "crates/phoenix-message-history",
 ]
 
 [workspace.package]
@@ -233,6 +245,18 @@ phoenix-agent-telemetry = { path = "crates/phoenix-agent-telemetry" }
 phoenix-agent-ai = { path = "crates/phoenix-agent-ai" }
 phoenix-model-catalog = { path = "crates/phoenix-model-catalog" }
 phoenix-agent-terminal-ui = { path = "crates/phoenix-agent-terminal-ui" }
+phoenix-http-client = { path = "crates/phoenix-http-client" }
+phoenix-core-plugin-common = { path = "crates/phoenix-core-plugin-common" }
+phoenix-direct-tool-timing = { path = "crates/phoenix-direct-tool-timing" }
+phoenix-build-info = { path = "crates/phoenix-build-info" }
+phoenix-install-context = { path = "crates/phoenix-install-context" }
+phoenix-utils-absolute-path = { path = "crates/phoenix-utils-absolute-path" }
+phoenix-utils-rustls-provider = { path = "crates/phoenix-utils-rustls-provider" }
+phoenix-utils-critical-path = { path = "crates/phoenix-utils-critical-path" }
+phoenix-utils-home-dir = { path = "crates/phoenix-utils-home-dir" }
+phoenix-attachment-store = { path = "crates/phoenix-attachment-store" }
+phoenix-agent-graph-store = { path = "crates/phoenix-agent-graph-store" }
+phoenix-message-history = { path = "crates/phoenix-message-history" }
 aes-gcm = "0.10"
 anyhow = "1"
 async-trait = "0.1"

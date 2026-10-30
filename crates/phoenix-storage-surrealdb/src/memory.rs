@@ -375,7 +375,6 @@ fn procedural_row(record: ProceduralRecord) -> phoenix_storage::ProceduralRow {
         failure_count: record.failure_count,
         created_at: record.created_at.to_string(),
         updated_at: record.updated_at.map(|time| time.to_string()),
-        superseded_by: record.superseded_by,
     }
 }
 

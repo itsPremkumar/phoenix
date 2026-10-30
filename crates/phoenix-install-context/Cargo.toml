@@ -1,0 +1,16 @@
+[package]
+name = "phoenix-install-context"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Installation context discovery (ported from codex-rs)"
+
+[dependencies]
+phoenix-utils-absolute-path = { path = "../phoenix-utils-absolute-path" }
+semver = { version = "1", features = ["serde"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+phoenix-utils-home-dir = { path = "../phoenix-utils-home-dir" }
+
+[lib]
+doctest = false

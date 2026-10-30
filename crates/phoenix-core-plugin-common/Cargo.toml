@@ -1,0 +1,16 @@
+[package]
+name = "phoenix-core-plugin-common"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Shared plugin contract types (ported from codex-rs core-plugin-common)"
+
+[dependencies]
+phoenix-utils-absolute-path = { path = "../phoenix-utils-absolute-path" }
+semver = "1"
+serde = { workspace = true, features = ["derive"] }
+thiserror = { workspace = true }
+serde_json = { workspace = true }
+
+[lib]
+doctest = false

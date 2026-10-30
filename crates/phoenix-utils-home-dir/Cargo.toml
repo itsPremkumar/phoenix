@@ -1,0 +1,16 @@
+[package]
+name = "phoenix-utils-home-dir"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Home directory resolution (vendored from codex-rs utils)"
+
+[dependencies]
+dirs = "6"
+phoenix-utils-absolute-path = { path = "../phoenix-utils-absolute-path" }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lib]
+doctest = false

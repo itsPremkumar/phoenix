@@ -1,0 +1,18 @@
+[package]
+name = "phoenix-build-info"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Build metadata for the running installation (ported from codex-rs)"
+
+[dependencies]
+phoenix-install-context = { path = "../phoenix-install-context" }
+semver = { version = "1", features = ["serde"] }
+serde = { workspace = true, features = ["derive"] }
+sha2 = { workspace = true }
+
+[lib]
+doctest = false
+
+[dev-dependencies]
+serde_json = { workspace = true }

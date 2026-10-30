@@ -1,0 +1,9 @@
+[package]
+name = "phoenix-utils-critical-path"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Critical-path tracking for multi-stage work (vendored from codex-rs utils)"
+
+[lib]
+doctest = false
