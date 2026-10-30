@@ -1,0 +1,51 @@
+[package]
+name = "phoenix-workflow-js"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Dynamic Workflow runtime: sandboxed rquickjs scripts that dispatch Phoenix subagents"
+
+# Port of the Codewhale `workflow-js` crate. The JS engine is rquickjs (the
+# engine the source VM is written against; the AsyncRuntime/Ctx integration
+# is engine-specific, so it was kept rather than migrated to the workspace's
+# boa_engine). The CODEWHALE_WORKFLOW_JS_* tuning env vars keep their source
+# names for behavioral parity.
+
+[dependencies]
+async-trait = "0.1.89"
+# Users: this crate and the extension host; keep the graph on one
+# jsonschema/jsonschema-regex/referencing/fancy-regex stack.
+jsonschema = { version = "0.57", default-features = false }
+# NOT "parallel": the Workflow VM stays single-threaded and bridges to the
+# multi-thread engine over channels.
+rquickjs = { version = "0.14", features = ["futures"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+thiserror = "2.0"
+tokio = { version = "1.50.0", features = ["fs", "io-util", "io-std", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+
+# rquickjs does not ship pre-generated bindings for Android. Generate them
+# against the NDK sysroot so the advertised Termux/Android release target can
+# compile instead of trying to include a nonexistent bindings file.
+[target.'cfg(target_os = "android")'.dependencies]
+rquickjs = { version = "0.14", features = ["futures", "bindgen"] }
+
+# rquickjs does not ship pre-generated bindings for FreeBSD. Generate them
+# at build time so the crate compiles there instead of trying to include a
+# nonexistent bindings file.
+[target.'cfg(target_os = "freebsd")'.dependencies]
+rquickjs = { version = "0.14", features = ["futures", "bindgen"] }
+
+# rquickjs does not ship pre-generated bindings for NetBSD. Generate them
+# at build time so the crate compiles there instead of trying to include a
+# nonexistent bindings file.
+[target.'cfg(target_os = "netbsd")'.dependencies]
+rquickjs = { version = "0.14", features = ["futures", "bindgen"] }
+
+# rquickjs does not ship pre-generated bindings for OpenHarmony. Generate them
+# against the native SDK sysroot configured by the release scripts.
+[target.'cfg(target_env = "ohos")'.dependencies]
+rquickjs = { version = "0.14", features = ["futures", "bindgen"] }
+
+[dev-dependencies]
+serde_json = "1.0.149"

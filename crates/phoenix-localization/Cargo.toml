@@ -1,0 +1,24 @@
+[package]
+name = "phoenix-localization"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Localization registry for Phoenix's user-facing strings."
+
+# Port of the Codewhale `localization` crate, including the `locales/*.json`
+# catalogs (verbatim). The upstream build-support build dependency was
+# inlined into `build.rs` (three rerun-if-env-changed directives).
+# Locale keys and product strings keep their source vocabulary for
+# behavioral parity with the ported catalogs.
+
+[dependencies]
+rust-i18n = "4.1.0"
+unicode-segmentation = "1.12"
+unicode-width = "0.2"
+
+[build-dependencies]
+rust-i18n-support = { version = "=4.2.4", features = ["codegen"] }
+
+[dev-dependencies]
+serde_json = { version = "1.0.149", features = ["preserve_order", "raw_value"] }
+ratatui = { version = "=0.30.2", features = ["unstable-rendered-line-info"] }

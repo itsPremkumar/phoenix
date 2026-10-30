@@ -120,6 +120,15 @@ members = [
     "crates/phoenix-attachment-store",
     "crates/phoenix-agent-graph-store",
     "crates/phoenix-message-history",
+    "crates/phoenix-workflow",
+    "crates/phoenix-workflow-js",
+    "crates/phoenix-lane",
+    "crates/phoenix-palette",
+    "crates/phoenix-localization",
+    "crates/phoenix-notify",
+    "crates/phoenix-rag",
+    "crates/phoenix-rig-agent",
+    "crates/phoenix-json-repair",
 ]
 
 [workspace.package]
@@ -257,6 +266,15 @@ phoenix-utils-home-dir = { path = "crates/phoenix-utils-home-dir" }
 phoenix-attachment-store = { path = "crates/phoenix-attachment-store" }
 phoenix-agent-graph-store = { path = "crates/phoenix-agent-graph-store" }
 phoenix-message-history = { path = "crates/phoenix-message-history" }
+phoenix-workflow = { path = "crates/phoenix-workflow" }
+phoenix-workflow-js = { path = "crates/phoenix-workflow-js" }
+phoenix-lane = { path = "crates/phoenix-lane" }
+phoenix-palette = { path = "crates/phoenix-palette" }
+phoenix-localization = { path = "crates/phoenix-localization" }
+phoenix-notify = { path = "crates/phoenix-notify" }
+phoenix-rag = { path = "crates/phoenix-rag" }
+phoenix-rig-agent = { path = "crates/phoenix-rig-agent" }
+phoenix-json-repair = { path = "crates/phoenix-json-repair" }
 aes-gcm = "0.10"
 anyhow = "1"
 async-trait = "0.1"
