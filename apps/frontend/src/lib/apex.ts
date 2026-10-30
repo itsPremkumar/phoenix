@@ -660,6 +660,30 @@ export async function runApexCycle(
   );
 }
 
+/** One executive sweep result, per swept session. */
+export interface ApexSweepResult {
+  session_id: string;
+  decision: {
+    action: string;
+    reason: string;
+    blocked: boolean;
+  };
+  state_after: string;
+  changed: boolean;
+}
+
+/**
+ * `POST /apex/executive/sweep` — one bounded executive pass over every active
+ * session. There is no internal background loop; a scheduled job calling this
+ * is what makes the executive continuous.
+ */
+export async function sweepApexExecutive(): Promise<{
+  swept: number;
+  results: ApexSweepResult[];
+}> {
+  return send(`/apex/executive/sweep`, "POST", {}, 180000);
+}
+
 /** `POST /apex/sessions/{id}/steer`. A mission constraint, never a prompt rewrite. */
 export async function steerApexSession(
   sessionId: string,

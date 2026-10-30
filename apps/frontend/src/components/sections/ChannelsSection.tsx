@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { channelStatus, restartChannel, listProviders, listConnections, connectProvider, disconnectConnection, saveChannelRuntimeConfig, larkStatus, type ChannelProviderCatalog, type ChannelProvider } from "@/lib/channels";
+import { channelStatus, restartChannel, listProviders, listConnections, connectProvider, disconnectConnection, activateChannel, saveChannelRuntimeConfig, larkStatus, type ChannelProviderCatalog, type ChannelProvider } from "@/lib/channels";
 import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { RefreshCw, Plug, PlugZap, Unplug } from "lucide-react";
@@ -49,6 +49,21 @@ export function ChannelsSection() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const isBusy = (key: string) => busyAction !== null;
   const busyKey = (action: string, id: string) => `${action}:${id}`;
+
+  const onActivate = async (providerId: string) => {
+    if (busyAction) return;
+    setBusyAction(busyKey("activate", providerId));
+    try {
+      const res = await activateChannel(providerId);
+      const health = typeof res.health === "string" ? res.health : "unknown";
+      flash(res.health === "unavailable" ? "Adapter registered but unhealthy — check the credentials." : `Adapter live (health: ${health}). Delivery starts immediately.`);
+      await load();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   const onConnect = async (providerId: string) => {
     if (busyAction) return;
@@ -225,6 +240,11 @@ export function ChannelsSection() {
                         <PlugZap className="size-3.5" />{" "}
                         {busyAction === busyKey("connect", p.id) ? "Connecting…" : p.configured ? "Reconnect" : "Connect"}
                       </Btn>
+                      {p.configured ? (
+                        <Btn variant="ghost" onClick={() => void onActivate(p.id)} disabled={isBusy(busyKey("activate", p.id))}>
+                          {busyAction === busyKey("activate", p.id) ? "Activating…" : "Activate now"}
+                        </Btn>
+                      ) : null}
                       {p.credentialFields.length > 0 && (
                         <button
                           type="button"

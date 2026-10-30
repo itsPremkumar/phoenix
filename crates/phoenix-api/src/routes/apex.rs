@@ -2027,6 +2027,42 @@ async fn dispatch_session(
         Ok(record) => record,
         Err(response) => return response,
     };
+    // Runtime policy enforcement: the operator's policy engine is consulted
+    // before the run is admitted. A deny refuses the dispatch; an approval
+    // verdict proceeds but is carried on the claimed session body and the
+    // response, because APEX's own approval gate is the operator flow for
+    // this dispatch. The owner is computed here so every later admission step
+    // shares one scope.
+    let owner = crate::memory_owner_for_principal(&principal);
+    let policy_verdict = {
+        let actor = record.body.get("profile").and_then(Value::as_str).unwrap_or("off");
+        let verdict = crate::routes::policy::admission_verdict(
+            &state,
+            &owner,
+            "apex.session.dispatch",
+            actor,
+            session_id,
+        )
+        .await
+        .map_err(|error| crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error))?;
+        let word = verdict
+            .get("verdict")
+            .and_then(Value::as_str)
+            .unwrap_or("approval")
+            .to_string();
+        if word == "deny" {
+            let reason = verdict
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("operator policy");
+            return crate::api_error(
+                StatusCode::FORBIDDEN,
+                format!("the operator policy engine denied this dispatch: {reason}"),
+            )
+            .into_response();
+        }
+        Some(word)
+    };
     let dispatch_state = record.body.get("dispatch_state").and_then(Value::as_str).unwrap_or("idle");
     if let Some(raw_run_id) = record.body.get("run_id").and_then(Value::as_str).filter(|value| !value.is_empty()) {
         if matches!(dispatch_state, "running" | "awaiting_verification" | "awaiting_approval" | "completed") {
@@ -2064,7 +2100,6 @@ async fn dispatch_session(
     let Some(repository) = state.conversation_repository.as_ref() else {
         return crate::api_error(StatusCode::SERVICE_UNAVAILABLE, "the configured conversation repository is unavailable; APEX dispatch was not started");
     };
-    let owner = crate::memory_owner_for_principal(&principal);
     let conversations = repository.scoped_to(&owner);
     let thread_id = match record.body.get("thread_id").and_then(Value::as_str).unwrap_or_default().parse::<ThreadId>() {
         Ok(id) => id,

@@ -36,6 +36,7 @@ import { listSwarms, swarmDetails, swarmMetrics, hasRefreshableSwarms, isTermina
 import { subscribeSwarmEvents } from "@/lib/swarm-events";
 import { swarmRunRows, swarmRecoveryBanner, type SwarmRunRow, type SwarmRecoveryBanner } from "@/lib/swarm-run-board";
 import { pick } from "@/lib/http";
+import { SwarmOpsStrip } from "@/components/swarm-ops/SwarmOpsStrip";
 import {
   swarmStructureView,
   swarmTelemetryView,
@@ -307,6 +308,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId }: SwarmRunBoardProps) {
 
             {expandedId === row.id && (
               <div className="mt-2 space-y-2 border-t border-border/40 pt-2">
+                <SwarmOpsStrip swarmId={row.id} />
                 {expanded?.mode && (
                   <p className="text-[10px] text-muted-foreground">
                     Topology: <span className="font-mono">{expanded.mode.mode}</span> · {expanded.mode.note}

@@ -188,6 +188,20 @@ pub fn classify(action: &str, actor: &str, project_id: &str, policies: &[PolicyR
     })
 }
 
+/// The runtime admission verdict for one action: the operator policies first,
+/// then the built-in fail-closed table — the same evaluation the HTTP route
+/// serves, exposed so dispatch sites can enforce it before side effects.
+pub(crate) async fn admission_verdict(
+    state: &AppState,
+    owner: &str,
+    action: &str,
+    actor: &str,
+    project_id: &str,
+) -> Result<Value, String> {
+    let policies = read_policies(state, owner).await?;
+    Ok(classify(action, actor, project_id, &policies))
+}
+
 /// Match a shell-style glob (`*`, `?`, `[abc]`, `[!abc]`) against a whole string.
 fn glob_match(pattern: &str, text: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();

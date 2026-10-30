@@ -131,6 +131,12 @@ migration story and API/runtime tests are complete.
 
 ## Frontend route audit baseline
 
+Every backend family written in this session now has a named frontend surface and
+client; the per-family wiring map (component, client module, routes called, and
+what stays outside the browser by design) is in
+[`FRONTEND_SURFACE_WIRING.md`](FRONTEND_SURFACE_WIRING.md). All of it is
+source-only: no frontend build was run.
+
 The source-only route inventory was refreshed on 2026-10-29 with
 `node scripts/alpha_frontend_gap.mjs --write-ledger`: 962 Alpha method/path pairs,
 1,452 Phoenix route registrations and 962 direct or explicitly mapped Alpha route

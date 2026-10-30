@@ -38,6 +38,7 @@ import {
   type ApexStatus,
   type ApexSessionList,
   runApexCycle,
+  sweepApexExecutive,
   setApexControl,
   setApexMode,
   steerApexSession,
@@ -1534,6 +1535,25 @@ export function ApexSection() {
     }
   };
 
+  const sweepExecutive = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const report = await sweepApexExecutive();
+      const advanced = report.results.filter((result) => result.changed).length;
+      setNotice(
+        `Executive sweep: ${report.swept} session(s) processed, ${advanced} changed. See the session list for each decision.`,
+      );
+      setStatus(await fetchApexStatus({}));
+      setReloadKey((key) => key + 1);
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : String(exc));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const createAndDispatch = async () => {
     if (busy || !objective.trim()) return;
     const acceptance_criteria = criteriaText
@@ -1662,6 +1682,9 @@ export function ApexSection() {
           </label>
           <Btn onClick={runCycle} disabled={busy}>
             {busy ? "Running…" : "Run one cycle"}
+          </Btn>
+          <Btn onClick={sweepExecutive} disabled={busy}>
+            {busy ? "Sweeping…" : "Sweep all sessions"}
           </Btn>
           <Btn onClick={refresh}>Refresh</Btn>
         </>

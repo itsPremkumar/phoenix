@@ -39,6 +39,7 @@ import { AlertTriangle, ChevronDown, ChevronRight, RefreshCw } from "lucide-reac
 import { placeFloatingPanel } from "@/lib/workspace-menu-geometry";
 import { relTime } from "@/lib/time";
 import type { FreeProviderHealth } from "@/lib/freeModels";
+import { fetchFreeRouter, syncFreeCatalog, type FreeRouterView } from "@/lib/free-router";
 // The shared derivation, not `ChatView` — the menu is rendered *by* ChatView, so
 // importing the tone helpers back out of it would make the cycle load-bearing.
 import { FREE_TONE_DOT, freeCatalogTone, type FreeCatalogTone } from "@/lib/freeCatalogTone";
@@ -94,6 +95,12 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
     setPortalReady(true);
   }, []);
 
+  // Read the router state when the panel opens, so the candidates line is a
+  // measurement taken at open time rather than a cached claim.
+  useEffect(() => {
+    if (open) void readRouter();
+  }, [open, readRouter]);
+
   const close = useCallback(() => {
     setOpen(false);
     setPanel(null);
@@ -148,6 +155,33 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
   }, [open, placePanel]);
 
   const summary = freeCatalogSummary(providers);
+
+  // The durable free-router state: ranked eligible candidates under the
+  // current cooldowns, read live when the panel opens and after every sync.
+  // A sync or a chat attempt changes what the next open sees, so this is a
+  // measured view, not a decoration.
+  const [routerView, setRouterView] = useState<FreeRouterView | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const readRouter = useCallback(async () => {
+    try {
+      setRouterView(await fetchFreeRouter());
+    } catch {
+      setRouterView(null);
+    }
+  }, []);
+  const onSync = useCallback(async () => {
+    setSyncing(true);
+    setSyncError(null);
+    try {
+      await syncFreeCatalog();
+      await readRouter();
+    } catch (e) {
+      setSyncError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSyncing(false);
+    }
+  }, [readRouter]);
 
   // Health decides the *filter*, never the tone: `freeCatalogTone` is the single
   // derivation, imported so the dot in the panel and the dot on the trigger can
@@ -243,6 +277,41 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
                 <RefreshCw className={`size-3 ${refreshing ? "animate-spin" : ""}`} aria-hidden="true" />
                 {refreshing ? "Re-probing providers…" : "Re-probe live"}
               </button>
+
+              {/* The daily sync the autonomy loop would drive: forced
+                  discovery plus the durable sync stamp. Candidates below are
+                  re-read from the router after it lands. */}
+              <button
+                type="button"
+                onClick={onSync}
+                disabled={syncing}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-border/70 bg-muted/40 px-2 py-1.5 text-[11px] font-medium text-foreground hover:bg-muted/70 transition-colors disabled:opacity-50"
+              >
+                <CalendarClock className={`size-3 ${syncing ? "animate-pulse" : ""}`} aria-hidden="true" />
+                {syncing ? "Syncing catalog…" : "Sync daily now"}
+              </button>
+              {syncError ? (
+                <p className="text-[11px] text-red-600">Sync failed: {syncError}</p>
+              ) : null}
+              {routerView ? (
+                <div className="rounded-lg border border-border/70 bg-muted/30 px-2 py-1.5 text-[11px]">
+                  <p className="font-medium text-foreground">
+                    Router: {routerView.eligible_candidates.length} eligible candidate(s)
+                    {routerView.due_for_sync ? " · daily sync due" : ""}
+                  </p>
+                  {routerView.unavailable_reason ? (
+                    <p className="text-muted-foreground">{routerView.unavailable_reason}</p>
+                  ) : (
+                    <ul className="mt-1 space-y-0.5 text-muted-foreground">
+                      {routerView.eligible_candidates.slice(0, 5).map((c) => (
+                        <li key={`${c.provider}:${c.model}`} className="font-mono">
+                          free:{c.provider}:{c.model}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ) : null}
 
               {providers.length > 1 ? (
                 <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground select-none cursor-pointer">

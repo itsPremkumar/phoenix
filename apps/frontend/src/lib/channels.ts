@@ -176,6 +176,24 @@ export async function connectProvider(provider: string): Promise<Record<string, 
   return send<Record<string, unknown>>(`/channels/${encodeURIComponent(provider)}/connect`, "POST", {});
 }
 
+/** Build and register the live adapter from the stored credentials, no restart. */
+export async function activateChannel(provider: string): Promise<Record<string, unknown>> {
+  return send<Record<string, unknown>>(`/channels/${encodeURIComponent(provider)}/activate`, "POST", {});
+}
+
+/** Redeem a binding code into a durable channel connection (the adapter-side seam). */
+export async function redeemBinding(
+  provider: string,
+  code: string,
+  externalAccountId: string,
+): Promise<Record<string, unknown>> {
+  return send<Record<string, unknown>>(
+    `/channels/${encodeURIComponent(provider)}/redeem`,
+    "POST",
+    { code, external_account_id: externalAccountId },
+  );
+}
+
 export async function disconnectConnection(connectionId: string): Promise<void> {
   // Backend: DELETE /api/channels/connections/{connection_id} (204)
   await send(`/channels/connections/${encodeURIComponent(connectionId)}`, "DELETE");
