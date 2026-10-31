@@ -6,23 +6,33 @@
 //!
 //! # The protocol
 //!
-//! Chrome exposes the DevTools Protocol over a WebSocket. The client sends a JSON command
+//! A browser exposes the DevTools Protocol. The client sends a JSON command
 //! — `{"id": 1, "method": "Page.navigate", "params": {...}}` — and the browser answers
 //! with a result, plus a stream of events the client may ignore.
 //!
 //! # Which browser
 //!
-//! **Chromium only.** Chrome, Edge, Brave, Opera and the other Chromium browsers all
-//! speak the protocol. Firefox does not, and pretending otherwise would produce a tool
-//! that fails at the first click. A browser that is not Chromium is reported as
-//! unavailable rather than attempted.
+//! **Obscura by default** — a single-binary headless browser with real V8
+//! JavaScript and a full CDP WebSocket server, light enough (~30 MB resident)
+//! that every agent can own an isolated browser. On first use it is downloaded
+//! automatically from its GitHub releases (feature `download`) and cached in
+//! the Phoenix data directory. **Chromium** (Chrome, Edge, Brave and the other
+//! Chromium browsers) remains fully supported and is the automatic fallback
+//! when Obscura is unavailable. Firefox does not speak the protocol, and
+//! pretending otherwise would produce a tool that fails at the first click.
+//!
+//! Two clients are provided: [`Browser`] drives a browser you started yourself
+//! through the HTTP discovery endpoints (Chromium), while [`BrowserSession`]
+//! does the whole job — resolve the engine, launch it, and drive pages over a
+//! persistent browser-level CDP connection, which is what Obscura requires.
 //!
 //! # Containment
 //!
 //! A browser is a full-privilege surface: it holds the user's cookies, their session and
-//! their file access. The browser is therefore started with a **fresh profile** in a
-//! temporary directory, so it starts with no credentials, and the caller is expected to
-//! run it under the OS sandbox. The profile is removed when the browser closes.
+//! their file access. A launched browser therefore runs with a **fresh profile** in a
+//! temporary directory (Chromium) or Obscura's isolated per-session state, so it starts
+//! with no credentials, and the caller is expected to run it under the OS sandbox. The
+//! profile is removed when the browser closes, and the engine process is killed on drop.
 
 use std::path::PathBuf;
 
@@ -31,6 +41,18 @@ use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::Message;
 
 use futures_util::{SinkExt, StreamExt};
+
+pub mod engine;
+pub mod session;
+pub mod setup;
+
+pub use engine::{CdpDiscovery, Engine, LaunchedEngine, LaunchSpec, ObscuraVariant, SetupError};
+pub use session::{BrowserSession, PageHandle};
+pub use setup::{
+    fetch_release, select_asset, CfTChannel, CfTDownload, CfTManifest, Release, ReleaseAsset,
+    LIGHTPANDA_DEFAULT_VERSION, LIGHTPANDA_REPO, OBSCURA_DEFAULT_VERSION, OBSCURA_REPO,
+    CHROME_FOR_TESTING_MANIFEST,
+};
 
 /// The default port the DevTools endpoint listens on.
 pub const DEFAULT_DEBUG_PORT: u16 = 9222;
@@ -75,7 +97,34 @@ pub const CHROMIUM_BINARIES: &[&str] = &[
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BrowserConfig {
-    /// The path to the browser binary. Empty means auto-detect.
+    /// The browser engine. `Auto` prefers Obscura and falls back to Chromium.
+    #[serde(default)]
+    pub engine: Engine,
+    /// The Obscura release to use (`"latest"` follows HEAD).
+    #[serde(default = "default_obscura_version")]
+    pub obscura_version: String,
+    /// The Obscura build variant (decides the downloaded asset).
+    #[serde(default)]
+    pub obscura_variant: ObscuraVariant,
+    /// The chrome-headless-shell version (`"latest"` resolves the Chrome for
+    /// Testing Stable channel).
+    #[serde(default = "default_headless_shell_version")]
+    pub headless_shell_version: String,
+    /// The Lightpanda release to use.
+    #[serde(default = "default_lightpanda_version")]
+    pub lightpanda_version: String,
+    /// A remote CDP WebSocket endpoint (hosted browser infrastructure). When
+    /// set, no engine is launched locally and the session connects there.
+    #[serde(default)]
+    pub remote_endpoint: String,
+    /// Where engines are installed. Empty means the platform default.
+    #[serde(default)]
+    pub install_dir: String,
+    /// Download engines automatically when they are not installed.
+    #[serde(default = "default_allow_download")]
+    pub allow_download: bool,
+    /// The path to the browser binary. Empty means auto-detect
+    /// (the engine install path, or a Chromium binary on the `PATH`).
     pub binary: String,
     /// Run without a visible window.
     pub headless: bool,
@@ -87,9 +136,33 @@ pub struct BrowserConfig {
     pub allowed_hosts: Vec<String>,
 }
 
+fn default_obscura_version() -> String {
+    OBSCURA_DEFAULT_VERSION.to_owned()
+}
+
+fn default_headless_shell_version() -> String {
+    "latest".to_owned()
+}
+
+fn default_lightpanda_version() -> String {
+    LIGHTPANDA_DEFAULT_VERSION.to_owned()
+}
+
+fn default_allow_download() -> bool {
+    true
+}
+
 impl Default for BrowserConfig {
     fn default() -> Self {
         Self {
+            engine: Engine::Auto,
+            obscura_version: default_obscura_version(),
+            obscura_variant: ObscuraVariant::default(),
+            headless_shell_version: default_headless_shell_version(),
+            lightpanda_version: default_lightpanda_version(),
+            remote_endpoint: String::new(),
+            install_dir: String::new(),
+            allow_download: true,
             binary: String::new(),
             headless: true,
             debug_port: DEFAULT_DEBUG_PORT,
@@ -100,7 +173,8 @@ impl Default for BrowserConfig {
 }
 
 impl BrowserConfig {
-    /// The browser binary, when it can be found.
+    /// The Chromium-family browser binary, when it can be found
+    /// (used by the Chromium engine; Obscura resolves its own binary).
     pub fn detect_binary(&self) -> Option<PathBuf> {
         if !self.binary.trim().is_empty() {
             let path = PathBuf::from(self.binary.trim());
@@ -128,6 +202,25 @@ impl BrowserConfig {
                 host == allowed
             }
         })
+    }
+
+    /// Enforce the URL policy: hostless `data:`/`about:` documents carry no
+    /// network host and are always allowed; everything else must carry a host
+    /// that passes the allowlist.
+    pub fn check_url(&self, url: &str) -> Result<(), BrowserError> {
+        let lowered = url.to_ascii_lowercase();
+        if lowered.starts_with("data:") || lowered.starts_with("about:") {
+            return Ok(());
+        }
+        let host = host_of(url).ok_or_else(|| {
+            BrowserError::Protocol(format!("{url:?} is not an absolute URL"))
+        })?;
+        if !self.allows_host(&host) {
+            return Err(BrowserError::Protocol(format!(
+                "the host {host:?} is not on the allowed list"
+            )));
+        }
+        Ok(())
     }
 }
 
@@ -315,13 +408,7 @@ impl Browser {
 
     /// Navigate a page and return where it ended up.
     pub async fn navigate(&self, target_id: &str, url: &str) -> Result<String, BrowserError> {
-        let host = host_of(url)
-            .ok_or_else(|| BrowserError::Protocol(format!("{url:?} is not an absolute URL")))?;
-        if !self.config.allows_host(&host) {
-            return Err(BrowserError::Protocol(format!(
-                "the host {host:?} is not on the allowed list"
-            )));
-        }
+        self.config.check_url(url)?;
         self.command(target_id, "Page.navigate", json!({"url": url}))
             .await?;
         Ok(url.to_string())
@@ -480,6 +567,16 @@ pub fn host_of(url: &str) -> Option<String> {
     } else {
         Some(host.to_ascii_lowercase())
     }
+}
+
+/// A unique per-launch identifier for Chromium's temporary profile directory.
+pub fn generate_profile_id() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    format!("{}-{nanos:x}", std::process::id())
 }
 
 #[cfg(test)]
