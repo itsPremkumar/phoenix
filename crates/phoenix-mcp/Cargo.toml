@@ -19,3 +19,4 @@ tracing.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 uuid.workspace = true
+phoenix-storage = { path = "../phoenix-storage" }
