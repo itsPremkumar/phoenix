@@ -9,7 +9,6 @@ license.workspace = true
 [dependencies]
 phoenix-core.workspace = true
 phoenix-config.workspace = true
-phoenix-storage.workspace = true
 phoenix-vitals.workspace = true
 chrono.workspace = true
 rand.workspace = true

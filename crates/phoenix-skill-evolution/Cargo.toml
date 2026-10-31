@@ -13,7 +13,6 @@ phoenix-config.workspace = true
 phoenix-core.workspace = true
 phoenix-models.workspace = true
 phoenix-skills.workspace = true
-phoenix-storage.workspace = true
 phoenix-tools.workspace = true
 async-trait.workspace = true
 hex.workspace = true

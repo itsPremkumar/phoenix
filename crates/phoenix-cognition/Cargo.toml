@@ -12,7 +12,6 @@ phoenix-core.workspace = true
 phoenix-memory.workspace = true
 phoenix-models.workspace = true
 phoenix-plugins.workspace = true
-phoenix-storage-surrealdb.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 serde.workspace = true

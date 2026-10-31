@@ -19,7 +19,6 @@ tokio.workspace = true
 tracing.workspace = true
 
 # Keep SurrealDB optional for the subagent repository adapter as that durable path is added.
-# Runtime ownership and engine creation remain with phoenix-storage-surrealdb.
 surrealdb = { version = "3.3.4", optional = true, default-features = false, features = [
     "kv-surrealkv",
     "kv-mem",

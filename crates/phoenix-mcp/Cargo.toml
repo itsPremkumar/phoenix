@@ -8,7 +8,6 @@ license.workspace = true
 
 [dependencies]
 phoenix-core.workspace = true
-phoenix-storage.workspace = true
 async-trait.workspace = true
 parking_lot.workspace = true
 serde.workspace = true

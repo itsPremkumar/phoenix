@@ -9,7 +9,6 @@ license.workspace = true
 [dependencies]
 phoenix-config.workspace = true
 phoenix-core.workspace = true
-phoenix-storage.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 serde.workspace = true

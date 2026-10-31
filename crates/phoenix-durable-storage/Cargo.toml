@@ -20,7 +20,6 @@ uuid.workspace = true
 # SurrealDB is the only persistent engine (ADR-012). `kv-surrealkv` is the
 # embedded pure-Rust file store (production default); `kv-mem` serves tests;
 # `protocol-ws` reaches a remote server. Same engine family and rules as
-# `phoenix-storage-surrealdb`.
 surrealdb = { version = "3.3.4", default-features = false, features = [
     "kv-surrealkv",
     "kv-mem",

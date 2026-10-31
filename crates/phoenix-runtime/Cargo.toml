@@ -17,7 +17,6 @@ phoenix-observability.workspace = true
 phoenix-python.workspace = true
 phoenix-security.workspace = true
 phoenix-skills.workspace = true
-phoenix-storage.workspace = true
 phoenix-tools.workspace = true
 chrono.workspace = true
 serde.workspace = true

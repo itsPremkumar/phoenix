@@ -38,7 +38,6 @@ phoenix-research.workspace = true
 phoenix-runtime.workspace = true
 phoenix-sandbox.workspace = true
 phoenix-security.workspace = true
-phoenix-storage.workspace = true
 phoenix-swarm.workspace = true
 phoenix-trust.workspace = true
 phoenix-tools.workspace = true
@@ -74,7 +73,6 @@ mdns-sd.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
-phoenix-storage-surrealdb.workspace = true
 phoenix-durable-api.workspace = true
 surrealdb = { version = "3.3.4", default-features = false, features = ["kv-surrealkv", "kv-mem", "protocol-ws", "rustls", "parse", "cjk"] }
 tempfile.workspace = true

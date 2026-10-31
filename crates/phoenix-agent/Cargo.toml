@@ -20,7 +20,6 @@ phoenix-pipeline.workspace = true
 phoenix-recipes.workspace = true
 phoenix-runtime.workspace = true
 phoenix-security.workspace = true
-phoenix-storage.workspace = true
 phoenix-tools.workspace = true
 phoenix-learning.workspace = true
 phoenix-letta.workspace = true
@@ -44,6 +43,5 @@ uuid.workspace = true
 
 [dev-dependencies]
 phoenix-execpolicy.workspace = true
-phoenix-storage-surrealdb.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

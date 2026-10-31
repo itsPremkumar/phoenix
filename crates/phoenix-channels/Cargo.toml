@@ -12,7 +12,6 @@ base64.workspace = true
 chrono.workspace = true
 hmac.workspace = true
 phoenix-core.workspace = true
-phoenix-storage.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

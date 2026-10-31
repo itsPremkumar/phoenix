@@ -1,5 +1,4 @@
 [package]
-name = "phoenix-storage-surrealdb"
 description = "The SurrealDB backend for Phoenix: the primary durable store"
 version.workspace = true
 edition.workspace = true
@@ -14,7 +13,6 @@ phoenix-core.workspace = true
 phoenix-identity.workspace = true
 phoenix-config.workspace = true
 phoenix-memory.workspace = true
-phoenix-storage.workspace = true
 chrono.workspace = true
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 rusqlite.workspace = true
