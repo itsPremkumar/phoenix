@@ -1,4 +1,4 @@
-import { apiFetch, apiUrl } from "./api-client";
+import { apiFetch } from "./api-client";
 import { enqueueSpeech, isSpeechCancellation } from "./speech";
 import { synthesizeSpeech, transcribeUpload, MultimodalError } from "./multimodal";
 import type { CapabilitiesReport } from "./multimodal";
@@ -503,11 +503,16 @@ function concatFloat32(chunks: Float32Array[]): Float32Array {
 }
 
 function voiceWsUrl(): string {
-  const base = apiUrl("/api/multimodal/voice");
-  if (/^https?:\/\//.test(base)) return base.replace(/^http/, "ws");
-  const origin =
-    typeof location !== "undefined" ? `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}` : "ws://localhost:3000";
-  return `${origin}${base}`;
+  // A WebSocket upgrade cannot travel through a Next.js route handler, so the
+  // voice transport addresses the Phoenix runtime directly instead of the
+  // `/api/*` relay. The listener stays on loopback and the runtime's own Origin
+  // gate admits only the configured UI origins, so this does not widen what a
+  // remote page can reach. `NEXT_PUBLIC_PHOENIX_WS_URL` points it elsewhere for
+  // a non-default port or a remote runtime.
+  const configured = (process.env.NEXT_PUBLIC_PHOENIX_WS_URL || "ws://127.0.0.1:8181")
+    .trim()
+    .replace(/\/+$/, "");
+  return `${configured}/api/multimodal/voice`;
 }
 
 // ---------------------------------------------------------------------------
@@ -557,6 +562,17 @@ export class VoiceSession {
   private suppressStaleConversationEvents = false;
   private droppedAudioFrames = 0;
   private outboxOverflowReported = false;
+  /**
+   * Bounds the WebSocket handshake.
+   *
+   * Without it a stalled upgrade (a busy runtime, a proxy that black-holes the
+   * port) left the UI on "checking voice engines…" forever with no reason to
+   * show and no socket to retry: `connect()` short-circuits on a non-null
+   * `ws`, so even Reset re-attached to the dead handle. A bounded attempt
+   * reports the failure and leaves a clean socket for the next try.
+   */
+  private connectTimer: ReturnType<typeof setTimeout> | null = null;
+  private static readonly CONNECT_TIMEOUT_MS = 8_000;
 
   constructor(handlers: VoiceSessionHandlers = {}) {
     this.handlers = handlers;
@@ -603,7 +619,19 @@ export class VoiceSession {
       return;
     }
     this.ws = ws;
+    this.clearConnectTimer();
+    this.connectTimer = setTimeout(() => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      try {
+        ws.close();
+      } catch {
+        // Already gone; the dispatch below is the observable outcome.
+      }
+      this.dispatch({ type: "ws_closed", reason: "connection timed out" });
+    }, VoiceSession.CONNECT_TIMEOUT_MS);
     ws.onopen = () => {
+      this.clearConnectTimer();
       const queued = this.outbox.splice(0);
       // Control messages are ordered before audio. If the socket is already
       // congested, stale audio is discarded rather than allowed to grow an
@@ -629,6 +657,7 @@ export class VoiceSession {
     };
     ws.onclose = (event) => {
       if (this.ws === ws) this.ws = null;
+      this.clearConnectTimer();
       this.outbox = [];
       this.teardownMic();
       this.modeValue = "idle";
@@ -646,6 +675,7 @@ export class VoiceSession {
   }
 
   close(): void {
+    this.clearConnectTimer();
     const ws = this.ws;
     if (this.modeValue === "conversation" && ws && this.isSocketOpen()) {
       try {
@@ -689,8 +719,32 @@ export class VoiceSession {
     this.outbox = [];
     this.droppedAudioFrames = 0;
     this.outboxOverflowReported = false;
+    // Drop the old handle first. `connect()` refuses to dial while `ws` is
+    // non-null, so resetting a session whose handshake never completed used to
+    // keep the same dead socket and report nothing.
+    const stale = this.ws;
+    this.ws = null;
+    this.clearConnectTimer();
+    if (stale) {
+      stale.onopen = null;
+      stale.onmessage = null;
+      stale.onerror = null;
+      stale.onclose = null;
+      try {
+        stale.close();
+      } catch {
+        // Already gone.
+      }
+    }
     this.dispatch({ type: "reset" });
     this.connect();
+  }
+
+  private clearConnectTimer(): void {
+    if (this.connectTimer !== null) {
+      clearTimeout(this.connectTimer);
+      this.connectTimer = null;
+    }
   }
 
   /** SPEAKING-state hooks for playback driven outside the session (autoplay `speak`). */

@@ -1078,30 +1078,37 @@ pub struct ExportQuery {
     pub format: Option<String>,
 }
 
-async fn network_waits(
-    State(state): State<AppState>,
-    principal: Principal,
-    Path(raw_id): Path<String>,
-) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
-        Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
-    };
-    let repository = state
-        .run_repository
-        .clone()
-        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
-        .scoped_to(&memory_owner_for_principal(&principal));
-    let runs = repository
-        .list_runs_for_thread(id, 200)
-        .await
-        .unwrap_or_default();
-    let data = runs
-        .iter()
-        .filter(|run| run.state == "waiting")
-        .map(|run| json!({"run_id": run.id, "state": run.state}))
-        .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+/// The per-thread network-outage timeline.
+///
+/// Phoenix never parks a run on a connectivity loss, so there is no park to
+/// record: the answer is `reported: true` with an empty timeline, which the
+/// operator UI renders as nothing at all. This is deliberately different from
+/// `reported: false` ("this process keeps no timeline"), which prints an
+/// unavailable bubble for every conversation. The live link reading itself is
+/// served by `GET /api/ops/network`.
+async fn network_waits(Path(raw_id): Path<String>) -> Response {
+    if ThreadId::from_str(&raw_id).is_err() {
+        return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
+    }
+    // Deliberately no database read. The answer is a property of the runtime
+    // (it never parks a run on a connectivity loss), and the UI polls one of
+    // these per open chat every five seconds: a store round-trip on that cadence
+    // would queue behind the transcript reads it is displayed beside.
+    Json(json!({
+        "reported": true,
+        "reason": "",
+        "detail": "Phoenix does not park runs on a connectivity loss, so this thread has no network-outage timeline; GET /api/ops/network reports the live link.",
+        "connectivity": {},
+        // The runtime never gives up on a network wait it did not create.
+        "bounded": false,
+        "max_attempts": Value::Null,
+        "waits": [],
+        "open_wait": Value::Null,
+        "wait_seconds": Value::Null,
+        "total_waits": 0,
+        "returned_waits": 0,
+    }))
+    .into_response()
 }
 
 async fn list_scheduled_tasks(

@@ -396,12 +396,59 @@ pub struct PolishInput {
     pub text: String,
 }
 
+/// The last observed database health: `-1` unknown, `0` failed, `1` healthy.
+///
+/// The embedded SurrealDB engine runs every query through one datastore actor,
+/// so an awaited health check queues behind every transcript read in flight. The
+/// operator UI probes this route on a timer and after a visibility change; when
+/// the probe queues behind a busy store it times out and the UI reports the
+/// backend as disconnected even though it is serving. This value is therefore
+/// refreshed in the background and read without waiting.
+static DATABASE_HEALTH: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(-1);
+/// Epoch milliseconds of the last refresh start, so refreshes cannot pile up.
+static DATABASE_HEALTH_REFRESH_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 async fn ops_status(State(state): State<AppState>) -> Response {
-    let health = state.database_health().await.is_ok();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0);
+    let last = DATABASE_HEALTH_REFRESH_MS.load(std::sync::atomic::Ordering::Relaxed);
+    // One refresh per two seconds at most; the compare-exchange claims it so a
+    // burst of probes schedules one check rather than one per request.
+    if now.saturating_sub(last) >= 2_000
+        && DATABASE_HEALTH_REFRESH_MS
+            .compare_exchange(
+                last,
+                now,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Relaxed,
+            )
+            .is_ok()
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let healthy = state.database_health().await.is_ok();
+            DATABASE_HEALTH.store(
+                if healthy { 1 } else { 0 },
+                std::sync::atomic::Ordering::Release,
+            );
+        });
+    }
+    let observed = DATABASE_HEALTH.load(std::sync::atomic::Ordering::Acquire);
     Json(json!({
-        "status": if health { "ok" } else { "degraded" },
+        "status": match observed {
+            1 => "ok",
+            0 => "degraded",
+            // Not measured yet. This is a third state, never a healthy guess.
+            _ => "unknown",
+        },
         "version": phoenix_core::VERSION,
-        "database": health,
+        "database": match observed {
+            1 => Value::Bool(true),
+            0 => Value::Bool(false),
+            _ => Value::Null,
+        },
     }))
     .into_response()
 }
@@ -595,37 +642,165 @@ async fn ops_context_windows(State(state): State<AppState>) -> Response {
     Json(json!({"data": models})).into_response()
 }
 
-async fn ops_network(State(state): State<AppState>) -> Response {
-    let mut providers = Vec::new();
-    for provider in &state.config.providers {
-        providers.push(json!({
-            "id": provider.id,
-            "kind": format!("{:?}", provider.kind),
-            "base_url": provider.base_url,
-            "enabled": provider.enabled,
-        }));
-    }
-    Json(json!({"data": providers})).into_response()
-}
+/// The endpoints a connectivity reading probes.
+///
+/// Well-known anycast resolvers addressed by literal IP, so a reading never
+/// depends on DNS working — the thing being measured must not be a prerequisite
+/// for measuring it. The port is 53/TCP, the same mechanism the host monitor
+/// uses, and it is a TCP connect only: no request, no payload, no provider quota.
+const CONNECTIVITY_TARGETS: [(&str, &str, u16); 3] = [
+    ("cloudflare-dns", "1.1.1.1", 53),
+    ("google-dns", "8.8.8.8", 53),
+    ("quad9-dns", "9.9.9.9", 53),
+];
 
-async fn ops_network_recheck(State(state): State<AppState>) -> Response {
-    let mut checked = 0usize;
-    let mut reachable = 0usize;
-    for provider in &state.config.providers {
-        if !provider.enabled {
-            continue;
-        }
-        checked += 1;
-        // The recheck reports reachability of the configured endpoint without sending a
-        // request that would consume the provider's quota.
-        let url = provider.base_url.as_str();
-        if !url.is_empty() {
-            if url.starts_with("http://127.0.0.1") || url.starts_with("https://") {
-                reachable += 1;
+/// One TCP connect probe's bound. A target that has not answered in this window
+/// is unreachable *now*; waiting longer would make the reading useless.
+const CONNECTIVITY_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Probe the link and build the connectivity reading the operator UI reads.
+///
+/// The shape is the durable-runtime connectivity contract: a four-state reading
+/// (`online`/`degraded`/`offline`/`unknown`) with per-endpoint round-trips and
+/// whether a network operation may be attempted. The probe runs on a blocking
+/// thread because `connect_timeout` is a blocking call.
+///
+/// `recheck` marks an operator-triggered measurement. The reading is the same
+/// measurement either way; the flag only reports that the probe was asked for
+/// rather than read from a schedule, so the UI never has to guess what it saw.
+async fn connectivity_payload(recheck: bool) -> Value {
+    let probed = tokio::task::spawn_blocking(|| {
+        let mut targets = Vec::new();
+        let mut latencies: Vec<f64> = Vec::new();
+        for (name, host, port) in CONNECTIVITY_TARGETS {
+            // Every target is a static literal, so this parse cannot fail; a
+            // failure would be a programming error rather than a link state.
+            let Ok(target) = format!("{host}:{port}").parse::<std::net::SocketAddr>() else {
+                targets.push(json!({
+                    "name": name,
+                    "reachable": false,
+                    "latency_ms": null,
+                    "failure_kind": "unprobeable",
+                    "detail": "the probe target is not a valid address",
+                }));
+                continue;
+            };
+            let started = std::time::Instant::now();
+            match std::net::TcpStream::connect_timeout(&target, CONNECTIVITY_PROBE_TIMEOUT) {
+                Ok(_) => {
+                    let ms = started.elapsed().as_secs_f64() * 1000.0;
+                    let rounded = (ms * 10.0).round() / 10.0;
+                    latencies.push(rounded);
+                    targets.push(json!({
+                        "name": name,
+                        "reachable": true,
+                        "latency_ms": rounded,
+                        "failure_kind": "",
+                        "detail": "",
+                    }));
+                }
+                Err(error) => {
+                    let kind = match error.kind() {
+                        std::io::ErrorKind::TimedOut => "timeout",
+                        std::io::ErrorKind::ConnectionRefused => "connection_refused",
+                        std::io::ErrorKind::PermissionDenied => "permission_denied",
+                        _ => "unreachable",
+                    };
+                    targets.push(json!({
+                        "name": name,
+                        "reachable": false,
+                        "latency_ms": null,
+                        "failure_kind": kind,
+                        "detail": "the TCP connect did not complete",
+                    }));
+                }
             }
         }
+        (targets, latencies)
+    })
+    .await;
+
+    let (targets, latencies) = match probed {
+        Ok(value) => value,
+        Err(_) => (Vec::new(), Vec::new()),
+    };
+    let probed_targets = targets.len();
+
+    // A probe that produced no row at all could not run, and that is `unknown` —
+    // never `offline`, because a broken probe is not a dead link.
+    let (state, state_detail) = match (targets.is_empty(), latencies.is_empty()) {
+        (true, _) => (
+            "unknown",
+            "The connectivity probe did not run, so the link is unknown rather than down.",
+        ),
+        (false, true) => (
+            "offline",
+            "No configured endpoint accepted a TCP connection, so the link is down.",
+        ),
+        (false, false) if latencies.len() < probed_targets => (
+            "degraded",
+            "Some endpoints answered and some did not, so a network operation is still attempted.",
+        ),
+        _ => (
+            "online",
+            "Every configured endpoint accepted a TCP connection.",
+        ),
+    };
+    let latency_ms = if latencies.is_empty() {
+        None
+    } else {
+        let mean = latencies.iter().sum::<f64>() / latencies.len() as f64;
+        Some((mean * 10.0).round() / 10.0)
+    };
+
+    let mut payload = json!({
+        "reported": true,
+        "reason": "",
+        "state": state,
+        "state_detail": state_detail,
+        // Not knowing is not knowing the link is down: only a confirmed outage
+        // forbids attempting a network operation.
+        "allows_network_attempt": state != "offline",
+        "latency_ms": latency_ms,
+        "monitoring": true,
+        "observed_age_seconds": 0,
+        "targets": targets,
+        "retry": {
+            "automatic": false,
+            "retrying": false,
+            "next_probe_seconds": Value::Null,
+            "poll_interval_seconds": Value::Null,
+            "backoff_max_seconds": Value::Null,
+        },
+        // The runtime parks work in the durable store, so the park plane is
+        // durable; there is no separate session registry to report.
+        "parked_durability": "durable",
+        "parked_sessions": Value::Null,
+        "recheck": Value::Null,
+        "notes": [
+            "Each target is a TCP connect to a literal IP on port 53: no DNS, no HTTP request and no payload, so this measures the route and not any provider's health.",
+            "The reading is taken per request and is not cached; observed_age_seconds is 0 because the sample is this request.",
+        ],
+    });
+    if recheck {
+        payload["recheck"] = json!({
+            "performed": true,
+            "reason": "",
+            "detail": "A fresh measurement was taken for this request.",
+            "changed": Value::Null,
+            "consecutive_agreeing": 1,
+            "confirmations_required": 1,
+        });
     }
-    Json(json!({"checked": checked, "configured": reachable})).into_response()
+    payload
+}
+
+async fn ops_network() -> Response {
+    Json(connectivity_payload(false).await).into_response()
+}
+
+async fn ops_network_recheck() -> Response {
+    Json(connectivity_payload(true).await).into_response()
 }
 
 async fn security_audit(State(state): State<AppState>, principal: Principal) -> Response {
