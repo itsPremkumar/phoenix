@@ -6793,8 +6793,6 @@ dependencies = [
  "anyhow",
  "phoenix-core",
  "phoenix-identity",
- "serde",
- "serde_json",
  "surrealdb",
  "tokio",
 ]

@@ -1,0 +1,263 @@
+﻿[workspace]
+resolver = "2"
+members = [
+    "crates/phoenix-core",
+    "crates/phoenix-arch-tests",
+    "crates/phoenix-trust",
+    "crates/phoenix-config",
+    "crates/phoenix-cron",
+    "crates/phoenix-channels",
+    "crates/phoenix-codegraph",
+    "crates/phoenix-documents",
+    "crates/phoenix-voice",
+    "crates/phoenix-browser",
+    "crates/phoenix-decisions",
+    "crates/phoenix-epistemic",
+    "crates/phoenix-brain",
+    "crates/phoenix-evolution",
+    "crates/phoenix-extensions",
+    "crates/phoenix-events",
+    "crates/phoenix-skill-evolution",
+    "crates/phoenix-identity",
+    "crates/phoenix-security",
+    "crates/phoenix-observability",
+    "crates/phoenix-models",
+    "crates/phoenix-memory",
+    "crates/phoenix-pipeline",
+    "crates/phoenix-apply-patch",
+    "crates/phoenix-execpolicy",
+    "crates/phoenix-unified-exec",
+    "crates/phoenix-sandbox",
+    "crates/phoenix-code-mode",
+    "crates/phoenix-tools",
+    "crates/phoenix-skills",
+    "crates/phoenix-office",
+    "crates/phoenix-learning",
+    "crates/phoenix-plugins",
+    "crates/phoenix-mcp",
+    "crates/phoenix-hooks",
+    "crates/phoenix-python",
+    "crates/phoenix-a2a",
+    "crates/phoenix-acp",
+    "crates/phoenix-runtime",
+    "crates/phoenix-scheduler",
+    "crates/phoenix-environments",
+    "crates/phoenix-evals",
+    "crates/phoenix-gateway",
+    "crates/phoenix-agent",
+    "crates/phoenix-checkpoint",
+    "crates/phoenix-contracts",
+    "crates/phoenix-orchestrator",
+    "crates/phoenix-recipes",
+    "crates/phoenix-research",
+    "crates/phoenix-web",
+    "crates/phoenix-automations",
+    "crates/phoenix-secrets",
+    "crates/phoenix-api",
+    "crates/phoenix-cli",
+    "crates/phoenix-harness",
+    "crates/phoenix-turso-bench",
+    "crates/phoenix-graphrag",
+    "crates/phoenix-letta",
+    "crates/phoenix-vitals",
+    "crates/phoenix-supervisor",
+    "crates/phoenix-swarm",
+    "crates/phoenix-subagents",
+    "crates/phoenix-agent-runtime",
+    "crates/phoenix-agent-types",
+    "crates/phoenix-ansi-escape",
+    "crates/phoenix-async-utils",
+    "crates/phoenix-bwrap",
+    "crates/phoenix-collaboration-mode-templates",
+    "crates/phoenix-command-analysis",
+    "crates/phoenix-diagnostics",
+    "crates/phoenix-experimental-api-macros",
+    "crates/phoenix-file-search",
+    "crates/phoenix-file-watcher",
+    "crates/phoenix-keyring-store",
+    "crates/phoenix-mcp-guidance",
+    "crates/phoenix-otel-trace-websocket",
+    "crates/phoenix-process-hardening",
+    "crates/phoenix-sanitization",
+    "crates/phoenix-tcp-tunnel",
+    "crates/phoenix-terminal-detection",
+    "crates/phoenix-terminal-tool-display",
+    "crates/phoenix-terminal-workspace",
+    "crates/phoenix-update-core",
+    "crates/phoenix-usage-types",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "MIT"
+repository = "https://github.com/itsPremkumar/phoenix"
+authors = ["Phoenix Contributors"]
+
+[workspace.dependencies]
+phoenix-code-mode = { path = "crates/phoenix-code-mode" }
+phoenix-core = { path = "crates/phoenix-core" }
+phoenix-arch-tests = { path = "crates/phoenix-arch-tests" }
+phoenix-trust = { path = "crates/phoenix-trust" }
+phoenix-config = { path = "crates/phoenix-config" }
+phoenix-cron = { path = "crates/phoenix-cron" }
+phoenix-channels = { path = "crates/phoenix-channels" }
+phoenix-codegraph = { path = "crates/phoenix-codegraph" }
+phoenix-documents = { path = "crates/phoenix-documents" }
+phoenix-voice = { path = "crates/phoenix-voice" }
+phoenix-browser = { path = "crates/phoenix-browser" }
+phoenix-decisions = { path = "crates/phoenix-decisions" }
+phoenix-epistemic = { path = "crates/phoenix-epistemic" }
+phoenix-brain = { path = "crates/phoenix-brain" }
+phoenix-evolution = { path = "crates/phoenix-evolution" }
+phoenix-extensions = { path = "crates/phoenix-extensions" }
+phoenix-events = { path = "crates/phoenix-events" }
+phoenix-skill-evolution = { path = "crates/phoenix-skill-evolution" }
+phoenix-identity = { path = "crates/phoenix-identity" }
+phoenix-security = { path = "crates/phoenix-security" }
+phoenix-subagents = { path = "crates/phoenix-subagents" }
+phoenix-observability = { path = "crates/phoenix-observability" }
+phoenix-models = { path = "crates/phoenix-models" }
+phoenix-memory = { path = "crates/phoenix-memory" }
+phoenix-pipeline = { path = "crates/phoenix-pipeline" }
+phoenix-apply-patch = { path = "crates/phoenix-apply-patch" }
+phoenix-execpolicy = { path = "crates/phoenix-execpolicy" }
+phoenix-unified-exec = { path = "crates/phoenix-unified-exec" }
+phoenix-sandbox = { path = "crates/phoenix-sandbox" }
+phoenix-tools = { path = "crates/phoenix-tools" }
+phoenix-skills = { path = "crates/phoenix-skills" }
+phoenix-office = { path = "crates/phoenix-office" }
+phoenix-learning = { path = "crates/phoenix-learning" }
+phoenix-scheduler = { path = "crates/phoenix-scheduler" }
+phoenix-environments = { path = "crates/phoenix-environments" }
+phoenix-evals = { path = "crates/phoenix-evals" }
+phoenix-gateway = { path = "crates/phoenix-gateway" }
+phoenix-plugins = { path = "crates/phoenix-plugins" }
+phoenix-mcp = { path = "crates/phoenix-mcp" }
+phoenix-hooks = { path = "crates/phoenix-hooks" }
+phoenix-python = { path = "crates/phoenix-python" }
+phoenix-a2a = { path = "crates/phoenix-a2a" }
+phoenix-acp = { path = "crates/phoenix-acp" }
+phoenix-runtime = { path = "crates/phoenix-runtime" }
+phoenix-agent = { path = "crates/phoenix-agent" }
+phoenix-cognition = { path = "crates/phoenix-cognition" }
+phoenix-checkpoint = { path = "crates/phoenix-checkpoint" }
+phoenix-contracts = { path = "crates/phoenix-contracts" }
+phoenix-research = { path = "crates/phoenix-research" }
+phoenix-web = { path = "crates/phoenix-web" }
+phoenix-orchestrator = { path = "crates/phoenix-orchestrator" }
+phoenix-recipes = { path = "crates/phoenix-recipes" }
+phoenix-automations = { path = "crates/phoenix-automations" }
+phoenix-secrets = { path = "crates/phoenix-secrets" }
+phoenix-api = { path = "crates/phoenix-api" }
+phoenix-harness = { path = "crates/phoenix-harness" }
+phoenix-turso-bench = { path = "crates/phoenix-turso-bench" }
+phoenix-graphrag = { path = "crates/phoenix-graphrag" }
+phoenix-letta = { path = "crates/phoenix-letta" }
+phoenix-vitals = { path = "crates/phoenix-vitals" }
+phoenix-supervisor = { path = "crates/phoenix-supervisor" }
+phoenix-swarm = { path = "crates/phoenix-swarm" }
+phoenix-durable-core = { path = "crates/phoenix-durable-core" }
+phoenix-durable-storage = { path = "crates/phoenix-durable-storage" }
+phoenix-durable-env = { path = "crates/phoenix-durable-env" }
+phoenix-durable-agent = { path = "crates/phoenix-durable-agent" }
+phoenix-durable-ext = { path = "crates/phoenix-durable-ext" }
+phoenix-durable-plugin = { path = "crates/phoenix-durable-plugin" }
+phoenix-durable-api = { path = "crates/phoenix-durable-api" }
+phoenix-agent-runtime = { path = "crates/phoenix-agent-runtime" }
+phoenix-agent-types = { path = "crates/phoenix-agent-types" }
+phoenix-ansi-escape = { path = "crates/phoenix-ansi-escape" }
+phoenix-async-utils = { path = "crates/phoenix-async-utils" }
+phoenix-bwrap = { path = "crates/phoenix-bwrap" }
+phoenix-collaboration-mode-templates = { path = "crates/phoenix-collaboration-mode-templates" }
+phoenix-command-analysis = { path = "crates/phoenix-command-analysis" }
+phoenix-diagnostics = { path = "crates/phoenix-diagnostics" }
+phoenix-experimental-api-macros = { path = "crates/phoenix-experimental-api-macros" }
+phoenix-file-search = { path = "crates/phoenix-file-search" }
+phoenix-file-watcher = { path = "crates/phoenix-file-watcher" }
+phoenix-keyring-store = { path = "crates/phoenix-keyring-store" }
+phoenix-mcp-guidance = { path = "crates/phoenix-mcp-guidance" }
+phoenix-otel-trace-websocket = { path = "crates/phoenix-otel-trace-websocket" }
+phoenix-process-hardening = { path = "crates/phoenix-process-hardening" }
+phoenix-sanitization = { path = "crates/phoenix-sanitization" }
+phoenix-tcp-tunnel = { path = "crates/phoenix-tcp-tunnel" }
+phoenix-terminal-detection = { path = "crates/phoenix-terminal-detection" }
+phoenix-terminal-tool-display = { path = "crates/phoenix-terminal-tool-display" }
+phoenix-terminal-workspace = { path = "crates/phoenix-terminal-workspace" }
+phoenix-update-core = { path = "crates/phoenix-update-core" }
+phoenix-usage-types = { path = "crates/phoenix-usage-types" }
+aes-gcm = "0.10"
+anyhow = "1"
+async-trait = "0.1"
+axum = { version = "0.8", features = ["macros", "multipart", "ws"] }
+base64 = "0.22"
+boa_engine = { version = "0.22", default-features = false, features = ["fuzz"] }
+bytes = "1"
+cap-std = "4.0.3"
+cap-fs-ext = "4.0.3"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+clap_complete = "4.6"
+futures-util = "0.3"
+hex = "0.4"
+hmac = "0.12"
+mdns-sd = "0.21.6"
+http = "1"
+parking_lot = "0.12"
+portable-pty = "0.9"
+rand = "0.8"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "gzip", "native-tls"] }
+async-stream = "0.3"
+rusqlite = { version = "0.32", features = ["bundled", "chrono", "serde_json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2.6"
+sha1 = "0.10"
+sha2 = "0.10"
+tempfile = "3"
+surrealdb = { version = "3.3.4", default-features = false, features = ["kv-surrealkv", "kv-mem", "protocol-ws", "rustls", "parse", "cjk"] }
+thiserror = "2"
+sysinfo = { version = "0.33", default-features = false, features = ["disk", "multithread", "system"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "process", "signal", "net", "io-util", "io-std"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+toml = "0.8"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["trace", "cors", "limit", "catch-panic"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
+url = "2"
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+walkdir = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = "symbols"
+
+# `surrealdb-engine-local` is a thin adapter around the engine that does the real
+# work. At `opt-level = 3` its codegen peaks at roughly 2 GB of LLVM memory, which a
+# small developer machine cannot supply — the failure is
+# `rustc-LLVM ERROR: out of memory`, not a compile error. Optimizing the adapter buys
+# nothing measurable, because the hot code lives in `surrealdb-core`, which keeps the
+# full release settings. Building just the adapter unoptimized keeps the build within
+# reach of a 6 GB machine.
+[profile.release.package.surrealdb-engine-local]
+opt-level = 0
+
+# The `surrealdb` facade crate re-exports the engine and adds the query builder. Its
+# own code is small, but it is generic over every query path, so optimizing it also
+# peaks in the gigabytes. The engine below it stays optimized.
+[profile.release.package.surrealdb]
+opt-level = 0
+
+[profile.dev]
+opt-level = 0
+debug = 1
+
+
