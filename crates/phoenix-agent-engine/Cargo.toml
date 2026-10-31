@@ -1,0 +1,36 @@
+[package]
+name = "phoenix-agent-engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The Phoenix agent loop"
+
+[dependencies]
+anyhow = "1"
+tokio = { version = "1", features = ["macros", "sync", "rt", "time"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+async-trait = "0.1"
+phoenix-provider-types = { version = "0.1.0", path = "../phoenix-provider-types", default-features = false }
+rmcp = { version = "3", features = ["server"] }
+uuid = { version = "1", features = ["v4"] }
+serde_json = "1"
+futures = "0.3"
+tracing = "0.1"
+tracing-futures = "0.2"
+serde = { version = "1", features = ["derive"] }
+regex = { version = "1", features = ["unicode-perl"] }
+phoenix-sdk-types = { version = "0.1.0", path = "../phoenix-sdk-types", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rmcp = { version = "3", features = ["local"] }
+
+[dev-dependencies]
+schemars = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+js-sys = "0.3.105"
+wasm-bindgen-futures = "0.4.78"
+wasm-bindgen-test = "0.3.78"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+serde_yaml = "0.9"

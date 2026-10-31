@@ -1,0 +1,58 @@
+[package]
+name = "phoenix-agent-ai"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Provider APIs, model registry, and streaming for Phoenix Agent."
+
+[dependencies]
+phoenix-agent-types = { path = "../phoenix-agent-types" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+thiserror = "2"
+futures = "0.3"
+tracing = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "net", "process", "io-util"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+# `http2` enables ALPN-negotiated HTTP/2 for providers whose TS transport
+# speaks it (bedrock); every other provider stays pinned to HTTP/1.1 via the
+# shared client's `http1_only()`.
+reqwest = { version = "0.13", default-features = false, features = [
+    "json",
+    "rustls",
+    "gzip",
+    "http2",
+] }
+# h2/bytes: the bedrock cleartext transport speaks h2c prior-knowledge HTTP/2
+# directly (the TS default transport — the AWS SDK's NodeHttp2Handler — is
+# http2 there).
+h2 = { version = "0.4", features = ["stream"] }
+bytes = "1"
+regex = "1"
+rand = "0.8"
+base64 = "0.22"
+sha2 = "0.10"
+hmac = "0.12"
+hex = "0.4"
+url = "2"
+# aws-lc-rs (not ring) keeps a single rustls CryptoProvider in the graph:
+# reqwest 0.13's `rustls` feature selects aws-lc-rs, and rustls panics at
+# runtime when two providers are enabled without an explicit default.
+rustls = { version = "0.23", default-features = false, features = [
+    "aws-lc-rs",
+    "std",
+    "tls12",
+] }
+rustls-native-certs = "0.8"
+webpki-roots = "1"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
+http = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "net", "process", "io-util", "test-util"] }
+# Wire tests only: the WS handshake accept key (SHA-1 of key + GUID).
+sha1 = "0.10"
+tempfile = "3"
+rcgen = { version = "0.14", default-features = false, features = ["pem", "aws_lc_rs"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }

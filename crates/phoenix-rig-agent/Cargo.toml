@@ -1,0 +1,39 @@
+[package]
+name = "phoenix-rig-agent"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "Rig agent framework integration for Phoenix: agents, tools, SurrealDB session logging and vector storage."
+
+[dependencies]
+# Rig, from crates.io. 0.46.0-rc.1 has no per-provider features: every provider
+# in `rig_core::providers` compiles unconditionally, and `reqwest` selects the
+# bundled HTTP transport (`OpenAIConfig::connect`, `AnthropicConfig::connect`).
+rig-core = { version = "0.46.0-rc.1", default-features = false, features = [
+    "derive",
+    "reqwest",
+    "rustls",
+] }
+# Rig's classic agent runtime (`AgentBuilder`, `Agent`).
+rig-agent = "0.46.0-rc.1"
+# The bundled reqwest transport behind `rig_core::http_client::DynHttpClient`.
+rig-reqwest = "0.46.0-rc.1"
+# SurrealDB vector store for rig.
+rig-surrealdb = "0.46.0-rc.1"
+# Phoenix's SurrealDB engine and its workspace SDK feature set.
+surrealdb = { workspace = true }
+phoenix-storage-surrealdb = { path = "../phoenix-storage-surrealdb" }
+phoenix-file-search = { path = "../phoenix-file-search" }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+# Rig's deterministic mock models, so the vector-store test needs no API key.
+rig-core = { version = "0.46.0-rc.1", features = ["test-utils"] }
+tempfile = { workspace = true }

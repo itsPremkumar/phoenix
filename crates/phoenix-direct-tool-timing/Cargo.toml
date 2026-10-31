@@ -1,0 +1,12 @@
+[package]
+name = "phoenix-direct-tool-timing"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Direct tool-call timing instrumentation (ported from codex-rs)"
+
+[dependencies]
+phoenix-utils-critical-path = { path = "../phoenix-utils-critical-path" }
+
+[lib]
+doctest = false

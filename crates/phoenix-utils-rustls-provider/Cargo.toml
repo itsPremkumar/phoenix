@@ -1,0 +1,13 @@
+[package]
+name = "phoenix-utils-rustls-provider"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Process-wide rustls crypto provider installation (vendored from codex-rs utils)"
+
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
+
+[lib]
+test = false
+doctest = false

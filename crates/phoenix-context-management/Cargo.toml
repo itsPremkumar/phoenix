@@ -1,0 +1,25 @@
+[package]
+name = "phoenix-context-management"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Conversation compaction for Phoenix"
+
+[features]
+default = []
+rustls-tls = []
+native-tls = []
+
+[dependencies]
+phoenix-provider-types = { version = "0.1.0", path = "../phoenix-provider-types", default-features = false }
+anyhow = "1"
+async-trait = "0.1"
+include_dir = "0.7"
+minijinja = { version = "2.18", default-features = false, features = ["loader", "multi_template", "serde"] }
+rmcp = "3"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

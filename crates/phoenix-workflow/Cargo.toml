@@ -1,0 +1,20 @@
+[package]
+name = "phoenix-workflow"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Typed Workflow IR and validation for Phoenix"
+
+# Port of the Codewhale `workflow` crate. The upstream protocol-crate
+# dependency was shimmed locally in `src/protocol_shim.rs` (fleet authority
+# types only); see that module's docs.
+
+[dependencies]
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+sha2 = "0.11"
+thiserror = "2.0"
+toml = "1.0.6"
+
+[dev-dependencies]
+tempfile = "3.27"

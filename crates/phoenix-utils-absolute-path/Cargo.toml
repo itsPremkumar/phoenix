@@ -1,0 +1,20 @@
+[package]
+name = "phoenix-utils-absolute-path"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Absolute path type with serde/schemars support (vendored from codex-rs utils)"
+
+[dependencies]
+dirs = "6"
+dunce = "1"
+schemars = "1"
+serde = { workspace = true, features = ["derive"] }
+ts-rs = { version = "11", features = ["serde-json-impl", "no-serde-warnings"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+
+[lib]
+doctest = false

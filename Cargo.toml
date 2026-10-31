@@ -86,6 +86,48 @@ members = [
     "crates/phoenix-terminal-workspace",
     "crates/phoenix-update-core",
     "crates/phoenix-usage-types",
+    "crates/phoenix-provider-types",
+    "crates/phoenix-providers",
+    "crates/phoenix-context-management",
+    "crates/phoenix-agent-engine",
+    "crates/phoenix-agent-sdk",
+    "crates/phoenix-sdk-types",
+    "crates/phoenix-mcp-servers",
+    "crates/phoenix-download-manager",
+    "crates/phoenix-acp-macros",
+    "crates/phoenix-roaming",
+    "crates/phoenix-tui-style",
+    "crates/phoenix-tui-render",
+    "crates/phoenix-tui-permissions",
+    "crates/phoenix-tui-session-picker",
+    "crates/phoenix-tui-usage-overlay",
+    "crates/phoenix-tui-visual-debug",
+    "crates/phoenix-message-types",
+    "crates/phoenix-agent-telemetry",
+    "crates/phoenix-agent-ai",
+    "crates/phoenix-model-catalog",
+    "crates/phoenix-agent-terminal-ui",
+    "crates/phoenix-http-client",
+    "crates/phoenix-core-plugin-common",
+    "crates/phoenix-direct-tool-timing",
+    "crates/phoenix-build-info",
+    "crates/phoenix-install-context",
+    "crates/phoenix-utils-absolute-path",
+    "crates/phoenix-utils-rustls-provider",
+    "crates/phoenix-utils-critical-path",
+    "crates/phoenix-utils-home-dir",
+    "crates/phoenix-attachment-store",
+    "crates/phoenix-agent-graph-store",
+    "crates/phoenix-message-history",
+    "crates/phoenix-workflow",
+    "crates/phoenix-workflow-js",
+    "crates/phoenix-lane",
+    "crates/phoenix-palette",
+    "crates/phoenix-localization",
+    "crates/phoenix-notify",
+    "crates/phoenix-rag",
+    "crates/phoenix-rig-agent",
+    "crates/phoenix-json-repair",
 ]
 
 [workspace.package]
@@ -189,6 +231,48 @@ phoenix-terminal-tool-display = { path = "crates/phoenix-terminal-tool-display" 
 phoenix-terminal-workspace = { path = "crates/phoenix-terminal-workspace" }
 phoenix-update-core = { path = "crates/phoenix-update-core" }
 phoenix-usage-types = { path = "crates/phoenix-usage-types" }
+phoenix-provider-types = { path = "crates/phoenix-provider-types" }
+phoenix-providers = { path = "crates/phoenix-providers" }
+phoenix-context-management = { path = "crates/phoenix-context-management" }
+phoenix-agent-engine = { path = "crates/phoenix-agent-engine" }
+phoenix-agent-sdk = { path = "crates/phoenix-agent-sdk" }
+phoenix-sdk-types = { path = "crates/phoenix-sdk-types" }
+phoenix-mcp-servers = { path = "crates/phoenix-mcp-servers" }
+phoenix-download-manager = { path = "crates/phoenix-download-manager" }
+phoenix-acp-macros = { path = "crates/phoenix-acp-macros" }
+phoenix-roaming = { path = "crates/phoenix-roaming" }
+phoenix-tui-style = { path = "crates/phoenix-tui-style" }
+phoenix-tui-render = { path = "crates/phoenix-tui-render" }
+phoenix-tui-permissions = { path = "crates/phoenix-tui-permissions" }
+phoenix-tui-session-picker = { path = "crates/phoenix-tui-session-picker" }
+phoenix-tui-usage-overlay = { path = "crates/phoenix-tui-usage-overlay" }
+phoenix-tui-visual-debug = { path = "crates/phoenix-tui-visual-debug" }
+phoenix-message-types = { path = "crates/phoenix-message-types" }
+phoenix-agent-telemetry = { path = "crates/phoenix-agent-telemetry" }
+phoenix-agent-ai = { path = "crates/phoenix-agent-ai" }
+phoenix-model-catalog = { path = "crates/phoenix-model-catalog" }
+phoenix-agent-terminal-ui = { path = "crates/phoenix-agent-terminal-ui" }
+phoenix-http-client = { path = "crates/phoenix-http-client" }
+phoenix-core-plugin-common = { path = "crates/phoenix-core-plugin-common" }
+phoenix-direct-tool-timing = { path = "crates/phoenix-direct-tool-timing" }
+phoenix-build-info = { path = "crates/phoenix-build-info" }
+phoenix-install-context = { path = "crates/phoenix-install-context" }
+phoenix-utils-absolute-path = { path = "crates/phoenix-utils-absolute-path" }
+phoenix-utils-rustls-provider = { path = "crates/phoenix-utils-rustls-provider" }
+phoenix-utils-critical-path = { path = "crates/phoenix-utils-critical-path" }
+phoenix-utils-home-dir = { path = "crates/phoenix-utils-home-dir" }
+phoenix-attachment-store = { path = "crates/phoenix-attachment-store" }
+phoenix-agent-graph-store = { path = "crates/phoenix-agent-graph-store" }
+phoenix-message-history = { path = "crates/phoenix-message-history" }
+phoenix-workflow = { path = "crates/phoenix-workflow" }
+phoenix-workflow-js = { path = "crates/phoenix-workflow-js" }
+phoenix-lane = { path = "crates/phoenix-lane" }
+phoenix-palette = { path = "crates/phoenix-palette" }
+phoenix-localization = { path = "crates/phoenix-localization" }
+phoenix-notify = { path = "crates/phoenix-notify" }
+phoenix-rag = { path = "crates/phoenix-rag" }
+phoenix-rig-agent = { path = "crates/phoenix-rig-agent" }
+phoenix-json-repair = { path = "crates/phoenix-json-repair" }
 aes-gcm = "0.10"
 anyhow = "1"
 async-trait = "0.1"

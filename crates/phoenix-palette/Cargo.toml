@@ -1,0 +1,29 @@
+[package]
+name = "phoenix-palette"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Colour tokens, themes, and contrast math for Phoenix's terminal UI."
+
+# Port of the Codewhale `palette` crate. The upstream config-crate dependency
+# (home-dir resolution only) is shimmed locally in `src/config_shim.rs`.
+
+# `ratatui` (default) enables the `Color` roles, themes, adaptation, contrast
+# math and terminal detection. Without it the crate is the renderer-free
+# core (RGB tuples, ThemeId, theme and hex normalizers) that the headless
+# runtime links: `phoenix-palette = { default-features = false }`.
+[features]
+default = ["ratatui"]
+ratatui = ["dep:ratatui"]
+
+[dependencies]
+ratatui = { version = "=0.30.2", features = ["unstable-rendered-line-info"], optional = true }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.149", features = ["preserve_order", "raw_value"] }
+dirs = "7.0.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3.27"

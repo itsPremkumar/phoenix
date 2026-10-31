@@ -1,0 +1,30 @@
+[package]
+name = "phoenix-rag"
+description = "Phoenix's RAG integration: the Swiftide indexing pipeline backed by the shared SurrealDB engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# Both swiftide crates are vendored (unmodified except for one Windows compile fix,
+# see `vendor/swiftide-core/src/node.rs`): upstream 0.33.0 imports a unix-only `OsStr`
+# extension and cannot compile on Windows. The vendored indexing crate's
+# `swiftide-core` dependency is pointed at the vendored copy, so no unpatched
+# registry copy enters the build.
+swiftide-core = { path = "vendor/swiftide-core", version = "0.33" }
+swiftide-indexing = { path = "vendor/swiftide-indexing", version = "0.33" }
+phoenix-storage-surrealdb = { path = "../phoenix-storage-surrealdb" }
+
+# The engine facade is used directly for the types the SDK's typed entry points
+# need: `RecordId`, the `SurrealValue` derive, and the native `Value`.
+surrealdb.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

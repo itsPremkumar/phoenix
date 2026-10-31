@@ -1,0 +1,12 @@
+[package]
+name = "phoenix-acp-macros"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+proc-macro = true
+
+[dependencies]
+quote = { version = "1.0.40", default-features = false }
+syn = { version = "3.0.3", default-features = false, features = ["full", "extra-traits"] }
