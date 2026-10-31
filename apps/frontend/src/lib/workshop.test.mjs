@@ -1,7 +1,7 @@
 // workshop.test.mjs — Skill Synthesis Workshop client (wave W-C).
 //
-// Pins the client to the REAL gateway contract in
-// backend/app/gateway/routers/skills_workshop.py: exact paths, exact method
+// Pins the preserved Gateway wire contract and active Rust API registrations:
+// exact paths, exact method
 // verbs, JSON bodies, envelope mapping, the API's own honesty labels
 // (validation_kind / moderation / reject_reason / notes) preserved verbatim,
 // and gateway failures rejecting instead of rendering as empty success.
@@ -9,9 +9,10 @@
 // Pure Node test (node --test): transpiles the TS modules and executes them
 // against a stubbed http layer — no server, no browser.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { assertRustRoutes, coreMount, parityMount } from "./test-support/rust-route-contract.mjs";
 
 const transpile = (file) =>
   ts.transpileModule(readFileSync(new URL(`./${file}`, import.meta.url), "utf8"), {
@@ -195,22 +196,17 @@ test("a gateway failure rejects instead of rendering an empty list (503)", async
   await assert.rejects(f.workshop.listWorkshopProposals(), (err) => err.status === 503);
 });
 
-// ── Contract pin: every consumed path must exist in the backend router ──────
-const ROUTER = new URL("../../../backend/app/gateway/routers/skills_workshop.py", import.meta.url);
-const ROUTE_DECORATORS = [
-  '@router.post("/distill"',
-  '@router.post("/publish"',
-  '@router.post("/evolution"',
-  '@router.get("/evolution"',
-  '@router.get("/evolution/{proposal_id}"',
-  '@router.post("/evolution/{proposal_id}/evaluate"',
-  '@router.post("/evolution/{proposal_id}/promote"',
-  '@router.post("/evolution/{proposal_id}/rollback"',
-];
-
-test("all 8 workshop routes exist in the backend router (contract pin)", { skip: !existsSync(ROUTER) }, () => {
-  const src = readFileSync(ROUTER, "utf8");
-  for (const decorator of ROUTE_DECORATORS) {
-    assert.ok(src.includes(decorator), `router is missing ${decorator}`);
-  }
+test("all 8 workshop routes are registered and composed by the Rust API", () => {
+  assertRustRoutes([
+    ["POST", "/api/skills/workshop/distill"],
+    ["POST", "/api/skills/workshop/publish"],
+    ["POST", "/api/skills/workshop/evolution"],
+    ["GET", "/api/skills/workshop/evolution"],
+    ["GET", "/api/skills/workshop/evolution/{proposal_id}"],
+    ["POST", "/api/skills/workshop/evolution/{proposal_id}/evaluate"],
+    ["POST", "/api/skills/workshop/evolution/{proposal_id}/promote"],
+    ["POST", "/api/skills/workshop/evolution/{proposal_id}/rollback"],
+  ], { files: ["routes/skills.rs", "routes/parity/tail.rs"], mounts: [
+    coreMount("routes::skills::router()"), coreMount("routes::parity::router()"), parityMount("tail::router()"),
+  ] });
 });

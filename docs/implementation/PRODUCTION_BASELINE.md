@@ -162,10 +162,33 @@ and matching input fingerprint `b33b29b03506448b5de9679e9dae46ffe7e3e21519431d0b
 These receipts bind the dirty working-tree content at baseline commit `f753f33`;
 they do not falsely represent it as the clean original commit.
 
-The four skipped frontend checks pin benchmark, workshop, policy, and evolution
-routes against absent relative paths to legacy Python router files. They remain
-missing coverage and need equivalents for the active Rust API; they are not four
-additional passes and must not be used as release evidence.
+At the first-batch checkpoint, four frontend checks pinned benchmark, workshop,
+policy, and evolution routes against absent relative paths to legacy Python router
+files. They were missing coverage, not four additional passes or release evidence;
+their current replacements are described below.
+
+### Follow-up baseline repairs
+
+- The isolated importer now resolves the existing embedding decoder through
+  `phoenix_storage_surrealdb::records::memory_records`. Its locked, single-job
+  manifest check passes. SQLite remains only in this separate conversion tool;
+  no import was run and this check does not verify conversion/recovery parity.
+- The four skipped pins were replaced with checks of literal path/method
+  registrations in the active Rust router functions and their composition into
+  the main/parity routers. Missing files, wrong methods, commented registrations,
+  and detached router contributions fail rather than skip.
+- The focused helper/client run passes 46 tests with no skips. Existing client
+  paths, payloads, errors, and response mappings are unchanged.
+- These are **source-contract pins**, not proof that a live handler authenticates
+  correctly, persists in SurrealDB, or satisfies the frontend response contract.
+  API behavioral tests and browser E2E remain required.
+- The full follow-up frontend run passes **3,278 tests in 198 suites, with zero
+  failures or skips**, plus 29 verification-tool checks. `pnpm typecheck` passes.
+  This is not a new production build or browser/live-backend certification.
+- Receipt `phoenix-verification-2026-10-31T18-01-27-204Z-2036bddb-4721-4790-8d90-3a31ec84e795`
+  binds the unchanged follow-up working-tree inputs at base commit `1866d85`, with
+  fingerprint `ba8ed8e63b7cd6212e2183f3ff0ab4bd0f133b4c37ef67eceb3b5eb4ceb75484`.
+  It still reports `production_ready: false`.
 
 The post-merge results were produced before the new recovery suite was discovered
 by Cargo; they must not be counted as a pass for that new suite.
@@ -176,8 +199,9 @@ by Cargo; they must not be counted as a pass for that new suite.
   a substitute for reference-based behavioral parity tests.
 - Independent feature schema/store ownership and complete versioned migrations
   remain outside the approved central architecture.
-- The isolated importer last failed on `crate::memory_records`; no conversion has
-  been run against user data.
+- The isolated importer compiles after its namespace repair, but conversion,
+  resumability, and populated-data verification remain separate gates. No
+  conversion has been run against user data.
 - Full package/consumer classification, lazy composition, API namespace/access
   enforcement, frontend runtime/E2E, and operational release gates remain open.
 - The actual production datastore still needs a fresh verified backup and an

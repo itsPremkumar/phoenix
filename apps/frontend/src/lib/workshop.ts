@@ -1,7 +1,7 @@
 import { get, send, asList, pick } from "./http";
 
-// Skill Synthesis Workshop client — real gateway surface only.
-// Router: backend/app/gateway/routers/skills_workshop.py (prefix /api/skills/workshop).
+// Workshop client: preserved Gateway wire contract, served through the Phoenix relay.
+// Rust routes: crates/phoenix-api/src/routes/skills.rs and routes/parity/tail.rs (/api/skills/workshop).
 
 /** Evidence reference record as normalized by _normalize_evidence ({"ref": ...} plus caller keys). */
 export interface WorkshopEvidence {

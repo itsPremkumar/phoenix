@@ -1,7 +1,7 @@
 import { get, send, asList, pick } from "./http";
 
-// Benchmark plane API client — real gateway surface only.
-// Router: backend/app/gateway/routers/benchmarks.py (prefix /api/benchmarks).
+// Benchmark client: preserved Gateway wire contract, served through the Phoenix relay.
+// Rust routes: crates/phoenix-api/src/routes/operations.rs (/api/benchmarks).
 
 /** Suite summary from BenchmarkRunner.list_suites(): {name, version, cases}. */
 export interface BenchmarkSuite {

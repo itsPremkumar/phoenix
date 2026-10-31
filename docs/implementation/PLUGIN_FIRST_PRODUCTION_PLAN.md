@@ -42,7 +42,7 @@ This is the practical execution order for the existing [DeepSeek-style architect
 | API contributions | Named plugin routers and namespace metadata exist | Actual path confinement and host-wide access enforcement need verification and migration |
 | Frontend | Existing app, relay, plugin inventory, tests, and build artifact exist | A frontend listener on port 3000 was not observed; current end-to-end operation is unverified |
 | Backend | A loopback listener was observed on port 8181 | Listening is not proof that every capability works |
-| Legacy importer | Isolated outside the production workspace | Its last check failed on the missing `crate::memory_records` namespace |
+| Legacy importer | Isolated outside the production workspace; locked check passes after canonical decoder namespace repair | Conversion, resumability, and populated-data validation remain unverified; no user-data import has run |
 
 Earlier successful tests and agent turns remain historical evidence. All release checks must be rerun against the final candidate. Post-merge scoped results and their limitations are recorded in [the baseline log](PRODUCTION_BASELINE.md); they do not certify the full system.
 

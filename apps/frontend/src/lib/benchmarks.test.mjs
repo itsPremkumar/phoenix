@@ -1,7 +1,7 @@
 // benchmarks.test.mjs — benchmark plane client (wave W-C).
 //
-// Pins the client to the REAL gateway contract in
-// backend/app/gateway/routers/benchmarks.py: exact paths, exact method verbs,
+// Pins the preserved Gateway wire contract and active Rust API registrations:
+// exact paths, exact method verbs,
 // JSON bodies, envelope mapping ({suites}/{results}), the runner's own
 // reported shapes (suite summary carries a CASE COUNT, not a case list;
 // results carry result_id/suite/case_id/passed/score/detail/duration_sec),
@@ -11,9 +11,10 @@
 // Pure Node test (node --test): transpiles the TS modules and executes them
 // against a stubbed http layer — no server, no browser.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { assertRustRoutes, coreMount } from "./test-support/rust-route-contract.mjs";
 
 const transpile = (file) =>
   ts.transpileModule(readFileSync(new URL(`./${file}`, import.meta.url), "utf8"), {
@@ -175,17 +176,11 @@ test("a gateway failure rejects instead of rendering an empty suite list", async
   await assert.rejects(f.benchmarks.listBenchmarkResults(), (err) => err.status === 503);
 });
 
-// ── Contract pin: every consumed path must exist in the backend router ──────
-const ROUTER = new URL("../../../backend/app/gateway/routers/benchmarks.py", import.meta.url);
-const ROUTE_DECORATORS = [
-  '@router.get("/suites"',
-  '@router.post("/suites/{name}/run"',
-  '@router.get("/results"',
-];
-
-test("all 3 benchmark routes exist in the backend router (contract pin)", { skip: !existsSync(ROUTER) }, () => {
-  const src = readFileSync(ROUTER, "utf8");
-  for (const decorator of ROUTE_DECORATORS) {
-    assert.ok(src.includes(decorator), `router is missing ${decorator}`);
-  }
+// Source registration/composition only; live backend behavior needs separate integration tests.
+test("all 3 benchmark routes are registered and composed by the Rust API", () => {
+  assertRustRoutes([
+    ["GET", "/api/benchmarks/suites"],
+    ["POST", "/api/benchmarks/suites/{name}/run"],
+    ["GET", "/api/benchmarks/results"],
+  ], { files: ["routes/operations.rs"], mounts: [coreMount("routes::operations::router()")] });
 });

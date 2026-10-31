@@ -865,7 +865,10 @@ async fn copy_memory_items(
                     "memory_items {record_id} has an embedding without its dimension"
                 ))
             })?;
-            let vector = crate::memory_records::decode_embedding(&bytes, dimension)
+            let vector = phoenix_storage_surrealdb::records::memory_records::decode_embedding(
+                &bytes,
+                dimension,
+            )
                 .ok_or_else(|| {
                     SurrealError::Backup(format!(
                         "memory_items {record_id} has an invalid {dimension}-dimension embedding"

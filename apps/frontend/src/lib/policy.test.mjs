@@ -1,7 +1,7 @@
 // policy.test.mjs — policy engine client (wave W-C).
 //
-// Pins the client to the REAL gateway contract in
-// backend/app/gateway/routers/policy.py: exact paths, exact method verbs,
+// Pins the preserved Gateway wire contract and active Rust API registrations:
+// exact paths, exact method verbs,
 // JSON bodies, envelope mapping ({policies}/{approvals,count}), the engine's
 // own verdict labels (allow|deny|approval + fail-closed "approval" reason)
 // preserved verbatim, and gateway failures rejecting instead of rendering as
@@ -10,9 +10,10 @@
 // Pure Node test (node --test): transpiles the TS modules and executes them
 // against a stubbed http layer — no server, no browser.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { assertRustRoutes, coreMount } from "./test-support/rust-route-contract.mjs";
 
 const transpile = (file) =>
   ts.transpileModule(readFileSync(new URL(`./${file}`, import.meta.url), "utf8"), {
@@ -239,21 +240,14 @@ test("a gateway failure rejects instead of rendering an empty approvals list (50
   );
 });
 
-// ── Contract pin: every consumed path must exist in the backend router ──────
-const ROUTER = new URL("../../../backend/app/gateway/routers/policy.py", import.meta.url);
-const ROUTE_DECORATORS = [
-  '@router.post("/evaluate"',
-  '@router.get("/policies"',
-  '@router.post("/policies"',
-  '@router.delete("/policies/{policy_id}"',
-  '@router.get("/approvals"',
-  '@router.post("/approvals"',
-  '@router.post("/approvals/{request_id}/decide"',
-];
-
-test("all 7 policy routes exist in the backend router (contract pin)", { skip: !existsSync(ROUTER) }, () => {
-  const src = readFileSync(ROUTER, "utf8");
-  for (const decorator of ROUTE_DECORATORS) {
-    assert.ok(src.includes(decorator), `router is missing ${decorator}`);
-  }
+test("all 7 policy routes are registered and composed by the Rust API", () => {
+  assertRustRoutes([
+    ["POST", "/api/policy/evaluate"],
+    ["GET", "/api/policy/policies"],
+    ["POST", "/api/policy/policies"],
+    ["DELETE", "/api/policy/policies/{policy_id}"],
+    ["GET", "/api/policy/approvals"],
+    ["POST", "/api/policy/approvals"],
+    ["POST", "/api/policy/approvals/{request_id}/decide"],
+  ], { files: ["routes/policy.rs"], mounts: [coreMount("routes::policy::router()")] });
 });

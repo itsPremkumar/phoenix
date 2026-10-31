@@ -1,7 +1,7 @@
 // evolution.test.mjs — bounded evolution API client (wave W-C).
 //
-// Pins the client to the REAL gateway contract in
-// backend/app/gateway/routers/evolution.py: exact paths, limit clamps
+// Pins the preserved Gateway wire contract and active Rust API registrations:
+// exact paths, limit clamps
 // (router clamps ledger to 500), identity/update-state honesty fields
 // ("unknown" commit + real note preserved), the autonomy-safety default on
 // gate (human_approved=false, autonomous_mode=false), and failures rejecting
@@ -10,9 +10,10 @@
 // Pure Node test (node --test): transpiles the TS modules and executes them
 // against a stubbed http layer — no server, no browser.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { assertRustRoutes, coreMount, parityMount } from "./test-support/rust-route-contract.mjs";
 
 const transpile = (file) =>
   ts.transpileModule(readFileSync(new URL(`./${file}`, import.meta.url), "utf8"), {
@@ -213,25 +214,20 @@ test("a gateway failure rejects instead of rendering an empty ledger", async () 
   await assert.rejects(f.evolution.getEvolutionUpdateState(), (err) => err.status === 503);
 });
 
-// ── Contract pin: every consumed path must exist in the backend router ──────
-const ROUTER = new URL("../../../backend/app/gateway/routers/evolution.py", import.meta.url);
-const ROUTE_DECORATORS = [
-  '@router.post("/candidates"',
-  '@router.post("/candidates/{candidate_id}/benchmark"',
-  '@router.post("/candidates/{candidate_id}/gate"',
-  '@router.post("/candidates/{candidate_id}/rollback"',
-  '@router.get("/ledger"',
-  '@router.get("/identity"',
-  '@router.post("/update-check"',
-  '@router.get("/update-state"',
-  '@router.post("/update-apply"',
-  '@router.post("/update-skip"',
-  '@router.post("/update-recover"',
-];
-
-test("all evolution routes exist in the backend router (contract pin)", { skip: !existsSync(ROUTER) }, () => {
-  const src = readFileSync(ROUTER, "utf8");
-  for (const decorator of ROUTE_DECORATORS) {
-    assert.ok(src.includes(decorator), `router is missing ${decorator}`);
-  }
+test("all evolution routes are registered and composed by the Rust API", () => {
+  assertRustRoutes([
+    ["POST", "/api/evolution/candidates"],
+    ["POST", "/api/evolution/candidates/{candidate_id}/benchmark"],
+    ["POST", "/api/evolution/candidates/{candidate_id}/gate"],
+    ["POST", "/api/evolution/candidates/{candidate_id}/rollback"],
+    ["GET", "/api/evolution/ledger"],
+    ["GET", "/api/evolution/identity"],
+    ["POST", "/api/evolution/update-check"],
+    ["GET", "/api/evolution/update-state"],
+    ["POST", "/api/evolution/update-apply"],
+    ["POST", "/api/evolution/update-skip"],
+    ["POST", "/api/evolution/update-recover"],
+  ], { files: ["routes/parity/evolution_ext.rs", "routes/parity/surfaces.rs"], mounts: [
+    coreMount("routes::parity::router()"), parityMount("evolution_ext::router()"), parityMount("surfaces::router()"),
+  ] });
 });

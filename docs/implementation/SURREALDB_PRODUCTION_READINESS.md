@@ -83,8 +83,9 @@ rehearsal first. Engine downgrade compatibility is never assumed.
   234 schema table names, and no repeated table declarations. These counts are
   method paths/static candidates, not distinct feature counts or release proof.
 - The post-merge CLI check passes. The last configuration library run passed 73
-  tests; the isolated importer check failed on `crate::memory_records` and no import
-  was run. The four new isolated persistent restore tests pass as part of
+  tests; the isolated importer now compiles after redirecting its decoder to the
+  canonical storage-owned namespace, and no import was run. The four new isolated
+  persistent restore tests pass as part of
   [the production baseline batch](PRODUCTION_BASELINE.md), bringing the current
   storage suites to 47 tests. Existing independent
   feature stores and semantic/default/recovery gaps still need audit and migration;
