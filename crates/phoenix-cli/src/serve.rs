@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 use std::time::Duration;
-use std::{future::IntoFuture, net::ToSocketAddrs, path::PathBuf};
+use std::{future::IntoFuture, net::ToSocketAddrs};
 
 use crate::setup;
 use crate::usage;
@@ -26,40 +26,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("server.api_token must not be empty; remove it to disable authentication or provide a non-empty secret".into());
     }
-    let database = PathBuf::from(&config.database.url);
-    if let Some(parent) = database.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
+    if config.database.engine != DatabaseEngine::Surreal {
+        return Err("Phoenix's runtime requires database.engine = \"surreal\"; the SQLite fallback has been removed".into());
     }
-    let store = phoenix_storage::Store::new(&database)?;
-    // The engine decides where every durable seam persists. On SurrealDB the
-    // owner-scoped adapters share one opened engine and the SQLite file stays
-    // only as the embedded facade the router and the runner require; on SQLite
-    // the compatibility store serves every seam itself.
-    let repos = match config.database.engine {
-        DatabaseEngine::Surreal => {
-            let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)?;
-            let repositories =
-                phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
-            EngineRepos::Surreal(Arc::new(repositories))
-        }
-        DatabaseEngine::Sqlite => EngineRepos::Sqlite(Arc::new(store.clone())),
-    };
-    if let EngineRepos::Surreal(repositories) = &repos {
-        let (legacy_rooms, legacy_contributions) = store.export_legacy_war_rooms().await?;
-        if !legacy_rooms.is_empty() || !legacy_contributions.is_empty() {
-            let imported = repositories
-                .war_rooms
-                .import_legacy(&legacy_rooms, &legacy_contributions)
-                .await?;
-            tracing::info!(
-                rooms = legacy_rooms.len(),
-                contributions = legacy_contributions.len(),
-                imported,
-                "copied legacy SQLite war-room data into primary SurrealDB without deleting the source"
-            );
-        }
-    }
+    let surreal =
+        phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)?;
+    let database = surreal.database.clone();
+    let repositories =
+        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+    let store = repositories.store_for_owner("local");
+    let repos = EngineRepos::Surreal(Arc::new(repositories));
     let memory_repository: Arc<dyn phoenix_storage::MemoryRepository> = repos.memory();
     let task_repository: Arc<dyn phoenix_storage::TaskRepository> = repos.tasks();
     let run_repository: Arc<dyn phoenix_storage::RunRepository> = repos.runs();
@@ -105,8 +81,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(&address).await?;
     // The model router reports one usage observation per provider request; the sink folds each
     // into durable run accounting.
-    let usage_sink = Arc::new(usage::StoreUsageSink::with_repository(
+    let usage_sink = Arc::new(usage::StoreUsageSink::with_repositories(
         usage_repository.clone(),
+        store.repositories().ownership.clone(),
     ));
     // The provider capture is opt-in and always redacted.
     let capture = phoenix_models::build_capture(&config);
@@ -126,13 +103,17 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             .get(phoenix_graphrag::GraphPlugin::ID)
             .is_some_and(|activation| !activation.enabled)
     {
-        return Err("graph.enabled is true but phoenix.knowledge.graph is explicitly disabled".into());
+        return Err(
+            "graph.enabled is true but phoenix.knowledge.graph is explicitly disabled".into(),
+        );
     }
     // Construct the optional graph capability once, before plugin composition, so its
     // lifecycle-managed service and API routes share the same engine and datastore handle.
     let graph_engine = if config.graph.enabled {
         let engine = build_graph_engine(&config, &repos).await.map_err(|error| {
-            anyhow::anyhow!("graph.enabled is true but the graph engine could not be opened: {error}")
+            anyhow::anyhow!(
+                "graph.enabled is true but the graph engine could not be opened: {error}"
+            )
         })?;
         Some(engine)
     } else {
@@ -235,11 +216,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             .get(phoenix_letta::LettaPlugin::ID)
             .is_none_or(|activation| activation.enabled);
         if config.letta.enabled && letta_plugin_enabled {
-            if let Some(service) = phoenix_letta::service_from_shared_db(
-                &config,
-                repositories.engine.db().clone(),
-            )
-            .await?
+            if let Some(service) =
+                phoenix_letta::service_from_shared_db(&config, repositories.engine.db().clone())
+                    .await?
             {
                 host_plugins.push(Arc::new(phoenix_letta::LettaPlugin::new(service)));
             }
@@ -259,7 +238,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 config.memory.type_retrieval_enabled.clone(),
             )?
             .with_embedder(Some(phoenix_memory::embedder_for(&config)));
-            host_plugins.extend(phoenix_cognition::CognitionPlugin::builtin_plugins(cognition)?);
+            host_plugins.extend(phoenix_cognition::CognitionPlugin::builtin_plugins(
+                cognition,
+            )?);
         }
     }
     let durable_plugin = if config
@@ -273,21 +254,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             .get("phoenix.durable")
             .map(|activation| activation.settings.clone())
             .unwrap_or_default();
-        let settings =
-            phoenix_durable_plugin::DurablePluginSettings::from_value(&settings_value).map_err(
-                |error| {
-                    anyhow::anyhow!(
-                        "phoenix.durable is enabled but its settings are invalid: {error}"
-                    )
-                },
-            )?;
+        let settings = phoenix_durable_plugin::DurablePluginSettings::from_value(&settings_value)
+            .map_err(|error| {
+            anyhow::anyhow!("phoenix.durable is enabled but its settings are invalid: {error}")
+        })?;
         let default_model = models.default_model().unwrap_or_default().to_string();
-        let model_client: Arc<dyn phoenix_durable_agent::model::ModelClient> = Arc::new(
-            phoenix_durable_agent::model::PhoenixModelsClient::new(
+        let model_client: Arc<dyn phoenix_durable_agent::model::ModelClient> =
+            Arc::new(phoenix_durable_agent::model::PhoenixModelsClient::new(
                 Arc::new(models.clone()),
                 default_model,
-            ),
-        );
+            ));
         let plugin = Arc::new(phoenix_durable_plugin::DurablePlugin::new(
             settings,
             Some(model_client),
@@ -311,12 +287,18 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     "memory.cognition.enabled is true but no cognition service was configured"
                 )
             })?;
-        host_plugins.extend(phoenix_cognition::CognitionPlugin::builtin_plugins(service)?);
+        host_plugins.extend(phoenix_cognition::CognitionPlugin::builtin_plugins(
+            service,
+        )?);
     }
-    let (tools, mut plugin_host, plugin_statuses) =
-        setup::build_tooling_with(&config, store.clone(), /*ignore_rules*/ false, host_plugins)
-            .await
-            .map_err(|error| error.to_string())?;
+    let (tools, mut plugin_host, plugin_statuses) = setup::build_tooling_with(
+        &config,
+        store.clone(),
+        /*ignore_rules*/ false,
+        host_plugins,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
     let graph = if config.graph.enabled {
         let service = plugin_host.service::<phoenix_graphrag::GraphEngine>(
             phoenix_graphrag::GraphPlugin::SERVICE,
@@ -335,9 +317,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .get(phoenix_memory::MemoryPlugin::ID)
         .is_none_or(|activation| activation.enabled)
         .then(|| {
-            plugin_host.service::<phoenix_memory::MemoryService>(
-                phoenix_memory::MemoryPlugin::SERVICE,
-            )
+            plugin_host
+                .service::<phoenix_memory::MemoryService>(phoenix_memory::MemoryPlugin::SERVICE)
         })
         .transpose()?;
     let bot_repository = plugin_host
@@ -366,12 +347,19 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     };
     let (tools, mcp_task_service) = if config.tools.mcp_tasks.enabled {
         if !matches!(repos, EngineRepos::Surreal(_)) {
-            return Err("tools.mcp_tasks.enabled requires SurrealDB as the primary database".into());
+            return Err(
+                "tools.mcp_tasks.enabled requires SurrealDB as the primary database".into(),
+            );
         }
         let caller: Arc<dyn phoenix_mcp::tasks::McpTaskToolCaller> = Arc::new(tools.clone());
         let drivers = phoenix_mcp::tasks::McpTaskDriverRegistry::new();
         let mut configured = 0usize;
-        for server in config.tools.mcp_servers.iter().filter(|server| server.enabled) {
+        for server in config
+            .tools
+            .mcp_servers
+            .iter()
+            .filter(|server| server.enabled)
+        {
             let Some(task_tools) = server.task_tools.clone() else {
                 continue;
             };
@@ -392,12 +380,14 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             return Err("tools.mcp_tasks.enabled requires at least one enabled MCP server with task_tools configured".into());
         }
         let repository = repos.mcp_tasks();
-        let service = Arc::new(phoenix_mcp::tasks::service::McpTaskService::new(
-            repository,
-            drivers,
-            (&config.tools.mcp_tasks).into(),
-        )
-        .map_err(anyhow::Error::msg)?);
+        let service = Arc::new(
+            phoenix_mcp::tasks::service::McpTaskService::new(
+                repository,
+                drivers,
+                (&config.tools.mcp_tasks).into(),
+            )
+            .map_err(anyhow::Error::msg)?,
+        );
         let tools = tools
             .with_runtime_service(service.clone())
             .map_err(std::io::Error::other)?;
@@ -416,9 +406,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         None
     } else {
         Some(
-            (*plugin_host.service::<phoenix_letta::LettaService>(
-                phoenix_letta::LettaPlugin::SERVICE,
-            )?)
+            (*plugin_host
+                .service::<phoenix_letta::LettaService>(phoenix_letta::LettaPlugin::SERVICE)?)
             .clone(),
         )
     };
@@ -430,7 +419,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     }
     tracing::info!(
         %address,
-        database = %database.display(),
+        database = %database,
         engine = repos.engine_label(),
         "Phoenix local workspace listening"
     );
@@ -485,17 +474,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     if config.memory.consolidation_enabled {
         match plugin_host.service::<phoenix_memory::Sentinel>("phoenix.memory.repair") {
             Ok(service) => {
-                let memory = plugin_host
-                    .service::<phoenix_memory::MemoryService>(phoenix_memory::MemoryPlugin::SERVICE)?;
+                let memory = plugin_host.service::<phoenix_memory::MemoryService>(
+                    phoenix_memory::MemoryPlugin::SERVICE,
+                )?;
                 let memory = memory
                     .as_ref()
                     .clone()
                     .with_retention_days(0)
                     .with_embedder(phoenix_memory::embedder_for(&config));
-                let sentinel = phoenix_memory::MemoryServiceBinding::bind_memory(
-                    service.as_ref(),
-                    memory,
-                );
+                let sentinel =
+                    phoenix_memory::MemoryServiceBinding::bind_memory(service.as_ref(), memory);
                 spawn_memory_sentinel(&config, sentinel, cancellation.clone());
             }
             Err(error) => tracing::warn!(
@@ -611,10 +599,12 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             if verification_recipes.is_empty() {
                 Arc::new(phoenix_orchestrator::acceptance::NoEvidenceCollector)
             } else {
-                Arc::new(phoenix_orchestrator::acceptance::CommandRecipeCollector::new(
-                    verification_root,
-                    verification_recipes,
-                )?)
+                Arc::new(
+                    phoenix_orchestrator::acceptance::CommandRecipeCollector::new(
+                        verification_root,
+                        verification_recipes,
+                    )?,
+                )
             };
         let verifier = phoenix_orchestrator::acceptance::AcceptanceTaskVerifier::new(
             evidence_collector,
@@ -726,9 +716,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             .get(phoenix_swarm::SwarmPlugin::ID)
             .is_none_or(|activation| activation.enabled)
     {
-        match plugin_host.service::<phoenix_swarm::SwarmStoreService>(
-            phoenix_swarm::SwarmPlugin::STORE_SERVICE,
-        ) {
+        match plugin_host
+            .service::<phoenix_swarm::SwarmStoreService>(phoenix_swarm::SwarmPlugin::STORE_SERVICE)
+        {
             Ok(service) => match (
                 std::env::var("PHOENIX_SWARM_OPERATOR_TOKEN"),
                 std::env::var("PHOENIX_SWARM_IDENTITY_SECRET"),
@@ -772,7 +762,10 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     extras.register_plugin_routes(routes).map_err(|error| {
                         std::io::Error::new(std::io::ErrorKind::InvalidInput, error)
                     })?;
-                    tracing::info!(plugin = phoenix_swarm::SwarmPlugin::ID, "mounted the Swarm API contribution");
+                    tracing::info!(
+                        plugin = phoenix_swarm::SwarmPlugin::ID,
+                        "mounted the Swarm API contribution"
+                    );
                 }
                 (Err(std::env::VarError::NotPresent), _) => {
                     tracing::warn!(
@@ -1305,7 +1298,9 @@ impl EngineRepos {
         }
     }
 
-    fn provider_diagnostics(&self) -> Option<Arc<dyn phoenix_storage::ProviderDiagnosticsRepository>> {
+    fn provider_diagnostics(
+        &self,
+    ) -> Option<Arc<dyn phoenix_storage::ProviderDiagnosticsRepository>> {
         match self {
             Self::Sqlite(_) => None,
             Self::Surreal(repos) => Some(repos.provider_diagnostics.clone()),

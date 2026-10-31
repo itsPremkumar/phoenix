@@ -4,20 +4,14 @@
 //! who is moving an installation, or recovering from a bad migration, needs the
 //! threads, the runs, the approvals and the workforce too.
 //!
-//! The SQLite backup is a snapshot taken with `VACUUM INTO`, which is safe while the
-//! database is open in WAL mode, plus a manifest with a checksum. The SurrealDB backup
-//! is the engine's own export, also beside a checksummed manifest. Both restores refuse
-//! a backup whose snapshot does not match its manifest.
+//! The SurrealDB backup is the engine's own export beside a checksummed manifest.
+//! Restore refuses a snapshot that does not match its manifest. The removed
+//! SQLite engine is not a backup or restore fallback.
 
 use anyhow::{Context, Result};
 use phoenix_config::{Config, ConfigError, DatabaseEngine};
 use phoenix_storage_surrealdb::{SurrealConfig, SurrealEndpoint, SurrealEngine};
 use std::path::{Path, PathBuf};
-
-/// The database the SQLite configuration points at.
-fn database_path(config: &Config) -> PathBuf {
-    PathBuf::from(&config.database.url)
-}
 
 /// The SurrealDB connection the configuration points at.
 fn surreal_config(config: &Config) -> Result<SurrealConfig> {
@@ -33,28 +27,11 @@ pub async fn run_backup(path: String) -> Result<()> {
 /// Back up the engine selected by `config`.
 pub(crate) async fn backup_with_config(config: &Config, target: &Path) -> Result<()> {
     match config.database.engine {
-        DatabaseEngine::Sqlite => backup_sqlite(config, target).await,
+        DatabaseEngine::Sqlite => Err(anyhow::anyhow!(
+            "backup requires SurrealDB; the SQLite engine has been removed"
+        )),
         DatabaseEngine::Surreal => backup_surreal(config, target).await,
     }
-}
-
-async fn backup_sqlite(config: &Config, target: &Path) -> Result<()> {
-    let database = database_path(config);
-    let manifest = phoenix_storage::backup::backup_database(&database, target)
-        .await
-        .map_err(anyhow::Error::from)?;
-    println!(
-        "backed up `{}` ({} bytes, schema version {}) to `{}`",
-        database.display(),
-        manifest.bytes,
-        manifest.schema_version,
-        phoenix_storage::backup::snapshot_path(target).display()
-    );
-    println!(
-        "manifest: {}",
-        phoenix_storage::backup::manifest_path(target).display()
-    );
-    Ok(())
 }
 
 async fn backup_surreal(config: &Config, target: &Path) -> Result<()> {
@@ -109,29 +86,11 @@ fn load_config() -> Result<Config> {
 /// Restore the engine selected by `config`.
 pub(crate) async fn restore_with_config(config: &Config, backup: &Path) -> Result<()> {
     match config.database.engine {
-        DatabaseEngine::Sqlite => restore_sqlite(config, backup),
+        DatabaseEngine::Sqlite => Err(anyhow::anyhow!(
+            "restore requires SurrealDB; the SQLite engine has been removed"
+        )),
         DatabaseEngine::Surreal => restore_surreal(config, backup).await,
     }
-}
-
-fn restore_sqlite(config: &Config, backup: &Path) -> Result<()> {
-    let database = database_path(config);
-    let manifest = phoenix_storage::backup::restore_database(backup, &database)
-        .map_err(anyhow::Error::from)?;
-    println!(
-        "restored `{}` from `{}` ({} bytes, schema version {})",
-        database.display(),
-        backup.display(),
-        manifest.bytes,
-        manifest.schema_version
-    );
-    if !database.exists() {
-        return Err(anyhow::anyhow!(
-            "the restored database `{}` is missing",
-            database.display()
-        ));
-    }
-    Ok(())
 }
 
 async fn restore_surreal(config: &Config, backup: &Path) -> Result<()> {
@@ -169,13 +128,10 @@ pub fn describe(path: String) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&manifest)?);
         return Ok(());
     }
-    let manifest_path = phoenix_storage::backup::manifest_path(&backup);
-    let raw = std::fs::read_to_string(&manifest_path)
-        .with_context(|| format!("cannot read `{}`", manifest_path.display()))?;
-    let manifest: phoenix_storage::BackupManifest = serde_json::from_str(&raw)
-        .with_context(|| format!("`{}` is not a backup manifest", manifest_path.display()))?;
-    println!("{}", serde_json::to_string_pretty(&manifest)?);
-    Ok(())
+    Err(anyhow::anyhow!(
+        "no SurrealDB backup manifest found in `{}`",
+        backup.display()
+    ))
 }
 
 #[cfg(test)]
@@ -210,6 +166,11 @@ mod tests {
                 owner_id: "local-user".to_string(),
                 title: Some("backup verification".to_string()),
                 workspace: Some("default".to_string()),
+                mode: "chat".to_string(),
+                session_name: None,
+                forked_from: None,
+                forked_at_message_id: None,
+                history_seq: 0,
                 created_at: Datetime::now(),
                 updated_at: Datetime::now(),
             })
@@ -227,8 +188,8 @@ mod tests {
         assert!(backup_path
             .join(phoenix_storage_surrealdb::backup::MANIFEST_NAME)
             .is_file());
-        assert!(!phoenix_storage::backup::snapshot_path(&backup_path).exists());
-        assert!(!phoenix_storage::backup::manifest_path(&backup_path).exists());
+        assert!(!backup_path.with_extension("db").exists());
+        assert!(!backup_path.with_extension("json").exists());
 
         drop(source_engine);
         // On Windows, the file lock isn't released synchronously. The SurrealKV

@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use phoenix_core::{MemoryId, PhoenixError, Result};
 use phoenix_security::Redactor;
-use phoenix_storage::{MemoryRepository, MemoryRow, PendingMemoryProposalRow, Store};
+use phoenix_storage::{MemoryRepository, MemoryRow, PendingMemoryProposalRow};
 use serde::{Deserialize, Serialize};
 
 use crate::content_hash;
@@ -508,7 +508,7 @@ fn validate_type_switches(policies: BTreeMap<String, bool>) -> Result<BTreeMap<S
 }
 
 impl MemoryService {
-    pub fn new(store: Arc<Store>) -> Self {
+    pub fn new(store: Arc<dyn MemoryRepository>) -> Self {
         Self::with_repository(store)
     }
 

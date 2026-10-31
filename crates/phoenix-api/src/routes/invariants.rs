@@ -46,31 +46,6 @@ fn registry(state: &AppState) -> InvariantRegistry {
         },
     ));
 
-    // A migration is identified by its name, so two migrations with one name would
-    // mean the second never ran.
-    registry.register(InvariantCheck::new(
-        "storage.migrations.distinct",
-        "every migration has its own name",
-        || {
-            let names = phoenix_storage::store::migration_names();
-            let mut seen = std::collections::BTreeSet::new();
-            let mut duplicated = Vec::new();
-            for name in names {
-                if !seen.insert(name) {
-                    duplicated.push(name.to_string());
-                }
-            }
-            if duplicated.is_empty() {
-                Ok(())
-            } else {
-                Err(format!(
-                    "the migrations {} share a name",
-                    duplicated.join(", ")
-                ))
-            }
-        },
-    ));
-
     // Two tools with one name would make the registry's choice of which one to run
     // depend on the order they were registered in. The names are taken now, because a
     // check outlives the request that asked for it.
@@ -104,7 +79,21 @@ fn registry(state: &AppState) -> InvariantRegistry {
 
 /// Run the invariants.
 async fn run_invariants(State(state): State<AppState>) -> Response {
-    let report = registry(&state).check_all();
+    let mut checks = registry(&state);
+    let health = if state.config.database.engine != phoenix_config::DatabaseEngine::Surreal {
+        Err("the runtime requires SurrealDB; there is no SQLite fallback".to_string())
+    } else {
+        state
+            .database_health()
+            .await
+            .map_err(|error| error.public_message().to_string())
+    };
+    checks.register(InvariantCheck::new(
+        "storage.primary.ready",
+        "the selected SurrealDB database answers and has its engine marker",
+        move || health.clone(),
+    ));
+    let report = checks.check_all();
     let status = if report.healthy {
         StatusCode::OK
     } else {

@@ -15,38 +15,38 @@ use std::sync::Arc;
 use phoenix_storage::{
     AgentMessageRepository, ApprovalRepository, ArtifactRepository, AssessmentRepository,
     AssistantRepository, AuditReadRepository, AutomationRepository, BotConfigRepository,
-    BotRepository, CapabilityRepository, CompanyOsRepository, ContextWindowRepository,
-    ConversationRepository, CronRepository, CrossSessionRepository, EstopRepository,
-    EvolutionRepository, ExpertRepository, FileIntentRepository, GoalContractRepository,
-    CapabilityLedger, GoalRepository, GroupGraphRepository, IdentityRepository, LearningRepository,
-    ManagedSubagentRepository, McpTaskRepository, MemoryRepository, ModRepository, NotificationRepository,
-    OperationsRepository, OvernightRunRepository, OwnershipRepository, PeerRepository,
-    PlanEvolutionRepository, ProactiveCandidateRepository, ProjectRepository,
-    ProviderDiagnosticsRepository, RepairRepository, RoutingRepository, RunRecoveryRepository,
-    RunRepository, ScheduledJobRepository, ScopeRepository, ScorecardRepository,
-    SessionSearchRepository, SessionSnapshotRepository, SkillRepository, StorageHealthRepository,
-    SwarmRepository, TaskRepository, ToolLedgerRepository, UsageRepository, WorkflowRepository,
-    WarRoomRepository, WorktreeRepository,
+    BotRepository, CapabilityLedger, CapabilityRepository, CompanyOsRepository,
+    ContextWindowRepository, ConversationRepository, CronRepository, CrossSessionRepository,
+    EstopRepository, EvolutionRepository, ExpertRepository, FileIntentRepository,
+    GoalContractRepository, GoalRepository, GroupGraphRepository, IdentityRepository,
+    LearningRepository, ManagedSubagentRepository, McpTaskRepository, MemoryRepository,
+    ModRepository, NotificationRepository, OperationsRepository, OvernightRunRepository,
+    OwnershipRepository, PeerRepository, PlanEvolutionRepository, ProactiveCandidateRepository,
+    ProjectRepository, ProviderDiagnosticsRepository, RepairRepository, RoutingRepository,
+    RunRecoveryRepository, RunRepository, ScheduledJobRepository, ScopeRepository,
+    ScorecardRepository, SessionSearchRepository, SessionSnapshotRepository, SkillRepository,
+    StorageHealthRepository, SwarmRepository, TaskRepository, ToolLedgerRepository,
+    UsageRepository, WarRoomRepository, WorkflowRepository, WorktreeRepository,
 };
 
 use crate::{
     SurrealAgentMessageRepository, SurrealApprovalRepository, SurrealArtifactRepository,
     SurrealAssessmentRepository, SurrealAssistantRepository, SurrealAuditRepository,
     SurrealAutomationRepository, SurrealBotConfigRepository, SurrealBotRepository,
-    SurrealCapabilityLedger, SurrealCapabilityRepository, SurrealCompanyOsRepository, SurrealConfig,
-    SurrealContextWindowRepository, SurrealConversationRepository, SurrealCoreStore,
+    SurrealCapabilityLedger, SurrealCapabilityRepository, SurrealCompanyOsRepository,
+    SurrealConfig, SurrealContextWindowRepository, SurrealConversationRepository, SurrealCoreStore,
     SurrealCronRepository, SurrealCrossSessionRepository, SurrealEngine, SurrealEstopRepository,
     SurrealEvolutionRepository, SurrealExpertRepository, SurrealFileIntentRepository,
     SurrealGoalContractRepository, SurrealGoalRepository, SurrealGroupGraphRepository,
     SurrealIdentityRepository, SurrealLearningRepository, SurrealManagedSubagentRepository,
-    SurrealMemoryStore, SurrealModRepository, SurrealNotificationRepository,
-    SurrealOperationsRepository, SurrealOvernightRunRepository, SurrealPeerRepository,
-    SurrealPlanEvolutionRepository, SurrealProactiveCandidateRepository, SurrealProjectRepository,
-    SurrealProviderDiagnosticsRepository, SurrealRepairRepository, SurrealResult,
-    SurrealRoutingRepository, SurrealRunRecoveryRepository, SurrealRunRepository,
+    SurrealMcpTaskRepository, SurrealMemoryStore, SurrealModRepository,
+    SurrealNotificationRepository, SurrealOperationsRepository, SurrealOvernightRunRepository,
+    SurrealPeerRepository, SurrealPlanEvolutionRepository, SurrealProactiveCandidateRepository,
+    SurrealProjectRepository, SurrealProviderDiagnosticsRepository, SurrealRepairRepository,
+    SurrealResult, SurrealRoutingRepository, SurrealRunRecoveryRepository, SurrealRunRepository,
     SurrealScheduledJobRepository, SurrealScopeRepository, SurrealScorecardRepository,
     SurrealSessionSearchRepository, SurrealSessionSnapshotRepository, SurrealSkillRepository,
-    SurrealMcpTaskRepository, SurrealSwarmRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
+    SurrealSwarmRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
     SurrealUsageRepository, SurrealWarRoomRepository, SurrealWorkflowRepository,
     SurrealWorktreeRepository,
 };
@@ -177,6 +177,78 @@ pub struct SurrealRepositories {
 }
 
 impl SurrealRepositories {
+    /// Compatibility callers use the same engine-backed adapters as typed services.
+    /// This does not open a second connection or create a fallback datastore.
+    pub fn storage_contracts(&self) -> phoenix_storage::Repositories {
+        phoenix_storage::Repositories {
+            agent_messages: self.agent_messages.clone(),
+            approvals: self.approvals.clone(),
+            artifacts: self.artifacts.clone(),
+            assessments: self.assessments.clone(),
+            assistants: self.assistants.clone(),
+            audit: self.audit.clone(),
+            automations: self.automations.clone(),
+            bot_config: self.bot_config.clone(),
+            bots: self.bots.clone(),
+            capability_ledger: self.capability_ledger.clone(),
+            capabilities: self.capabilities.clone(),
+            company_os: self.company_os.clone(),
+            context_windows: self.context_windows.clone(),
+            conversations: self.conversations.clone(),
+            cron: self.cron.clone(),
+            cross_session: self.cross_session.clone(),
+            estops: self.estops.clone(),
+            evolution: self.evolution.clone(),
+            experts: self.experts.clone(),
+            file_intents: self.file_intents.clone(),
+            goal_contracts: self.goal_contracts.clone(),
+            goals: self.goals.clone(),
+            group_graph: self.group_graph.clone(),
+            identity: self.identity.clone(),
+            learning: self.learning.clone(),
+            managed_subagents: self.managed_subagents.clone(),
+            mcp_tasks: self.mcp_tasks.clone(),
+            memory: self.memory.clone(),
+            mods: self.mods.clone(),
+            notifications: self.notifications.clone(),
+            operations: self.operations.clone(),
+            overnight_runs: self.overnight_runs.clone(),
+            ownership: self.ownership.clone(),
+            peers: self.peers.clone(),
+            plan_evolution: self.plan_evolution.clone(),
+            proactive_candidates: self.proactive_candidates.clone(),
+            projects: self.projects.clone(),
+            provider_diagnostics: self.provider_diagnostics.clone(),
+            repair: self.repair.clone(),
+            routing: self.routing.clone(),
+            run_recovery: self.run_recovery.clone(),
+            runs: self.runs.clone(),
+            scheduled_jobs: self.scheduled_jobs.clone(),
+            scopes: self.scopes.clone(),
+            scorecards: self.scorecards.clone(),
+            session_search: self.session_search.clone(),
+            session_snapshots: self.session_snapshots.clone(),
+            skills: self.skills.clone(),
+            health: self.health.clone(),
+            swarms: self.swarms.clone(),
+            tasks: self.tasks.clone(),
+            tool_ledger: self.tool_ledger.clone(),
+            usage: self.usage.clone(),
+            war_rooms: self.war_rooms.clone(),
+            workflows: self.workflows.clone(),
+            worktrees: self.worktrees.clone(),
+        }
+    }
+
+    /// Rebind every owner-aware adapter before constructing a facade.
+    pub fn store_for_owner(&self, owner_id: &str) -> phoenix_storage::Store {
+        let repositories = self.scoped_to(owner_id);
+        phoenix_storage::Store::from_repositories_for_owner(
+            repositories.storage_contracts(),
+            owner_id,
+        )
+    }
+
     /// Open the configured database, apply its schema, and bind owner-aware adapters.
     pub async fn open(config: &SurrealConfig, owner_id: impl Into<String>) -> SurrealResult<Self> {
         let engine = SurrealEngine::open(config).await?;
@@ -233,7 +305,10 @@ impl SurrealRepositories {
                 owner_id.clone(),
             )),
             tasks: Arc::new(SurrealTaskRepository::new(core.clone(), owner_id.clone())),
-            mcp_tasks: Arc::new(SurrealMcpTaskRepository::new(engine.clone(), owner_id.clone())),
+            mcp_tasks: Arc::new(SurrealMcpTaskRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
             war_rooms: Arc::new(SurrealWarRoomRepository::new(engine.clone())),
             capability_ledger: Arc::new(SurrealCapabilityLedger::new(
                 engine.clone(),

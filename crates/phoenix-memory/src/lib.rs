@@ -27,7 +27,7 @@
 
 use std::sync::Arc;
 
-use phoenix_storage::{MemoryRepository, Store};
+use phoenix_storage::MemoryRepository;
 use serde::{Deserialize, Serialize};
 
 #[path = "operations/backup.rs"]
@@ -145,7 +145,7 @@ pub struct MemoryConfig {
 }
 
 /// Convenience constructor used by the runtime to wire memory to a store.
-pub fn memory_service(store: Arc<Store>) -> MemoryService {
+pub fn memory_service(store: Arc<dyn MemoryRepository>) -> MemoryService {
     MemoryService::new(store)
 }
 
@@ -165,7 +165,7 @@ pub struct AgentMemory {
 
 impl AgentMemory {
     /// Build the subsystem over a store.
-    pub fn new(store: Arc<Store>) -> Self {
+    pub fn new(store: Arc<dyn MemoryRepository>) -> Self {
         AgentMemory {
             service: MemoryService::new(store),
         }
@@ -180,7 +180,7 @@ impl AgentMemory {
 
     /// Build the subsystem with the default retention and a local embedder, so hybrid
     /// retrieval works without any provider configuration.
-    pub fn with_defaults(store: Arc<Store>, retention_days: u64) -> Self {
+    pub fn with_defaults(store: Arc<dyn MemoryRepository>, retention_days: u64) -> Self {
         AgentMemory {
             service: MemoryService::new(store)
                 .with_retention_days(retention_days)

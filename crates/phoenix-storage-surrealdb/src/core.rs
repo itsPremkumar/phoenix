@@ -2902,7 +2902,8 @@ impl SurrealCoreStore {
                         visited.push(key);
                         let mut response = transaction
                             .query(
-                                "UPDATE $run SET tokens_in = tokens_in + $tokens_in, \
+                                "UPDATE $run SET model = IF $is_leaf AND $ok AND model = NONE THEN $model ELSE model END, \
+                                 tokens_in = tokens_in + $tokens_in, \
                                  tokens_out = tokens_out + $tokens_out, \
                                  cost_micros = cost_micros + $cost_micros, \
                                  steps = steps + $steps, updated_at = time::now() \
@@ -2910,6 +2911,9 @@ impl SurrealCoreStore {
                             )
                             .bind(("run", value(current.clone())))
                             .bind(("owner", value(owner_id.clone())))
+                            .bind(("is_leaf", value(visited.len() == 1)))
+                            .bind(("ok", value(record.ok)))
+                            .bind(("model", value(record.model.clone())))
                             .bind(("tokens_in", value(record.input_tokens.max(0))))
                             .bind(("tokens_out", value(record.output_tokens.max(0))))
                             .bind(("cost_micros", value(record.cost_micros.max(0))))

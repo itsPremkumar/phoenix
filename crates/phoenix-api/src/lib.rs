@@ -2350,8 +2350,17 @@ async fn run_evals(State(state): State<AppState>) -> Json<Value> {
         .collect();
     let tool_search = phoenix_evals::toolsearch::check(&catalogue, &visible, &deferred);
 
-    // The session-search harness: the index and its triggers must be in place.
-    let search = phoenix_evals::search::check(&session_index_facts(&state).await);
+    // SQLite's FTS5 table/trigger diagnostic does not describe SurrealDB's native
+    // FULLTEXT index. Do not fabricate legacy index facts to make it look healthy.
+    let search = json!({
+        "available": false,
+        "engine": "surreal",
+        "checks": [{
+            "name": "native session index diagnostic",
+            "ok": false,
+            "detail": "The legacy FTS5 diagnostic has been removed; a native SurrealDB index diagnostic is not yet implemented. Session search itself uses the SurrealDB repository."
+        }]
+    });
 
     // The provider harness: the fallback decisions must match the table.
     let provider =
@@ -2376,11 +2385,6 @@ async fn run_evals(State(state): State<AppState>) -> Json<Value> {
             "cost_micros": totals.cost_micros,
         })).unwrap_or(Value::Null),
     }))
-}
-
-/// The facts the session-search harness needs about the live index.
-async fn session_index_facts(state: &AppState) -> phoenix_storage::search::IndexFacts {
-    state.store.session_index_facts().await
 }
 
 /// The learning graph: the skills and memories the agent has accumulated, and how they
@@ -3311,7 +3315,7 @@ async fn get_run(
         .as_ref()
         .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)))
         .unwrap_or_else(|| {
-            std::sync::Arc::new(state.store.clone())
+            state.store.repositories().runs
                 .scoped_to(&memory_owner_for_principal(&principal))
         });
     match repository.get_run(id).await {
@@ -3491,7 +3495,7 @@ async fn stream_run_events(
         .as_ref()
         .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)))
         .unwrap_or_else(|| {
-            std::sync::Arc::new(state.store.clone())
+            state.store.repositories().runs
                 .scoped_to(&memory_owner_for_principal(&principal))
         });
     match repository.get_run(id).await {

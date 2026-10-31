@@ -131,8 +131,8 @@ impl CrossSessionRepository for SurrealCrossSessionRepository {
         let id = peer.id.clone();
         let now = chrono::Utc::now().to_rfc3339();
         let rows = self.core.engine().query_with::<PeerRecord>(
-            "UPSERT type::record('session_peer', $id) SET record_id = $id, session_id = $session, name = $name, working_directory = $directory, machine_id = $machine, mode = $mode, status = $status, inbox_bound = $bound, last_seen_at = $now, created_at = created_at ?? $now RETURN AFTER;",
-            vec![("id", value(id)), ("session", value(peer.session_id.clone())), ("name", value(peer.name.clone())), ("directory", crate::engine::optional(peer.working_directory.clone())), ("machine", value(peer.machine_id.clone())), ("mode", value(peer.mode.clone())), ("status", value(peer.status.clone())), ("bound", value(peer.inbox_bound)), ("now", value(now))],
+            "UPSERT type::record('session_peer', $id) SET record_id = $id, session_id = $session_key, name = $name, working_directory = $directory, machine_id = $machine, mode = $mode, status = $status, inbox_bound = $bound, last_seen_at = $now, created_at = created_at ?? $now RETURN AFTER;",
+            vec![("id", value(id)), ("session_key", value(peer.session_id.clone())), ("name", value(peer.name.clone())), ("directory", crate::engine::optional(peer.working_directory.clone())), ("machine", value(peer.machine_id.clone())), ("mode", value(peer.mode.clone())), ("status", value(peer.status.clone())), ("bound", value(peer.inbox_bound)), ("now", value(now))],
         ).await.map_err(Self::err)?;
         if rows.is_empty() {
             return Err(PhoenixError::Storage(
@@ -220,10 +220,10 @@ impl CrossSessionRepository for SurrealCrossSessionRepository {
         session: &str,
         limit: usize,
     ) -> Result<Vec<SessionMessageRow>> {
-        self.messages("SELECT * FROM session_message WHERE to_session_id = $session ORDER BY created_at DESC LIMIT $limit;", vec![("session", value(session.to_string())), ("limit", value(limit.min(500) as i64))]).await
+        self.messages("SELECT * FROM session_message WHERE to_session_id = $session_key ORDER BY created_at DESC LIMIT $limit;", vec![("session_key", value(session.to_string())), ("limit", value(limit.min(500) as i64))]).await
     }
     async fn list_unread_session_messages(&self, session: &str) -> Result<Vec<SessionMessageRow>> {
-        self.messages("SELECT * FROM session_message WHERE to_session_id = $session AND status = 'delivered' ORDER BY created_at ASC;", vec![("session", value(session.to_string()))]).await
+        self.messages("SELECT * FROM session_message WHERE to_session_id = $session_key AND status = 'delivered' ORDER BY created_at ASC;", vec![("session_key", value(session.to_string()))]).await
     }
     async fn set_session_message_status(
         &self,
@@ -243,7 +243,7 @@ impl CrossSessionRepository for SurrealCrossSessionRepository {
         Ok(rows.len())
     }
     async fn count_held_session_messages(&self, session: &str) -> Result<i64> {
-        let rows = self.core.engine().query_with::<CountRecord>("SELECT count() AS count FROM session_message WHERE to_session_id = $session AND status = 'held' GROUP ALL;", vec![("session", value(session.to_string()))]).await.map_err(Self::err)?;
+        let rows = self.core.engine().query_with::<CountRecord>("SELECT count() AS count FROM session_message WHERE to_session_id = $session_key AND status = 'held' GROUP ALL;", vec![("session_key", value(session.to_string()))]).await.map_err(Self::err)?;
         Ok(rows.first().map(|r| r.count).unwrap_or(0))
     }
 }

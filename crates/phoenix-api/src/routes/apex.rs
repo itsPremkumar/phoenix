@@ -3777,29 +3777,16 @@ async fn run_apex_invariants(State(state): State<AppState>) -> Response {
         },
     ));
 
-    // A migration is identified by its name, so two migrations with one name would
-    // mean the second never ran.
+    // Probe the selected primary engine rather than the removed SQLite migration list.
+    let health = if state.config.database.engine != phoenix_config::DatabaseEngine::Surreal {
+        Err("the runtime requires SurrealDB; there is no SQLite fallback".to_string())
+    } else {
+        state.database_health().await.map_err(|error| error.public_message().to_string())
+    };
     registry.register(phoenix_core::invariants::InvariantCheck::new(
-        "storage.migrations.distinct",
-        "every migration has its own name",
-        || {
-            let names = phoenix_storage::store::migration_names();
-            let mut seen = std::collections::BTreeSet::new();
-            let mut duplicated = Vec::new();
-            for name in names {
-                if !seen.insert(name) {
-                    duplicated.push(name.to_string());
-                }
-            }
-            if duplicated.is_empty() {
-                Ok(())
-            } else {
-                Err(format!(
-                    "the migrations {} share a name",
-                    duplicated.join(", ")
-                ))
-            }
-        },
+        "storage.primary.ready",
+        "the selected SurrealDB database answers and has its engine marker",
+        move || health.clone(),
     ));
 
     // Two tools with one name would make the registry's choice of which one to run

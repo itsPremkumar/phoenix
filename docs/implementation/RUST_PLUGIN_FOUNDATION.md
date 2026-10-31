@@ -95,6 +95,15 @@ load Rust code from disk or enable an uninstalled capability.
 - MCP task repository methods now have the async, owner-scoped signatures used
   by their callers and primary adapter.
 - MCP task run/call/cancel fields retain optionality; worker counters use `u32`.
+- Recovered backend-neutral row types and async repository contracts from the
+  parent of the storage deletion, without restoring SQLite implementations or schema.
+- Memory constructors accept shared repository trait objects. The memory and
+  existing SurrealDB adapter crates now compile.
+- A temporary `Store` compatibility facade delegates to the existing primary
+  adapters; unported legacy operations return `Unavailable`, not fake persistence.
+- The serve path opens one SurrealDB composition and rejects SQLite runtime
+  selection. It no longer opens a legacy SQLite file or auto-imports war rooms.
+- Repaired missing bundled skill assets; their five focused tests pass.
 - Active process-plugin inventory reports discovered tools, fixing an existing
   failing test, rather than relying on an optional stale manifest list.
 
@@ -109,11 +118,18 @@ load Rust code from disk or enable an uninstalled capability.
 | Runnable profile example | Printed `Hello from a Rust plugin` |
 | Alternate linked provider example | Printed `Hola` |
 | Read-only composition inspection example | Produced the planned order/layers without constructing factories |
-| Full CLI check | Blocked in `phoenix-memory`: 286 errors from incomplete storage interfaces/types and resulting trait-bound failures |
+| Memory and SurrealDB compilation | Passed in the latest full-build attempt |
+| Bundled skill catalogue tests | 5 passed |
+| Real SurrealDB facade tests | 2 passed: shared conversation/memory persistence, owner isolation, fail-closed legacy constructor |
+| Full CLI check/build | Passed: `cargo check` and `cargo build -p phoenix-cli --locked --offline -j 2` |
+| Fresh runtime startup/AI smoke | Ready on port 8182; a real turn returned `PHOENIX_OK` and persisted both messages. Accounting/inbox fixes are being reverified before production switch |
 
-The 147 focused tests are not a workspace-wide or production-readiness claim.
-Existing unrelated lint warnings remain. No real database migration, restore,
-model request, application server, or installed external plugin was run.
+The SDK/host's 139 tests were rerun and pass after these repairs. The additional
+four configuration and four MCP contract tests belong to the earlier foundation
+verification; this is not a workspace-wide or production-readiness claim.
+Existing unrelated lint warnings remain. A fresh application server and real model
+request have now run against isolated SurrealDB data. Production restart, backup,
+restore, and migration evidence remain separate gates; external plugins were not installed.
 
 ## Try the working foundation
 
@@ -133,15 +149,15 @@ The example requires no credentials, model, database, network, or installed pack
 
 ## Remaining gates
 
-1. **Storage baseline:** rebuild the real memory/storage repository contracts and
-   row types. Missing examples include `MemoryRow`, `MemoryRecordFilter`,
-   `MemoryRecordPatch`, `MemoryConflictRow`, `PendingMemoryProposalRow`, and `Tier`.
-   The current `MemoryRepository` also lacks its full async/scoped interface and
-   Send/Sync contract. Do not remove host safety bounds or create fake adapters
-   merely to make the binary compile.
-2. **Primary application parity:** the current `Store` is still a partial key/value
-   trait, not the concrete compatibility surface expected by many callers. A
-   Surreal-only server and all repository-backed routes remain unverified.
+1. **Storage verification:** contracts, memory/SurrealDB compilation, and the
+   two real facade persistence/isolation tests pass. The full runtime smoke and
+   restart/recovery checks are still outstanding. Keep `Send + Sync` and
+   fail-closed behavior intact.
+2. **Primary application parity:** the temporary compatibility facade is not a
+   completed port. Remove legacy `Store` dependencies through direct injection
+   of the existing SurrealDB repositories into agent/API/worker services. Keep
+   low-level domain types database-independent. Unported features must remain
+   explicitly unavailable; no SQLite fallback is permitted.
 3. **Capability conversion:** models, the default agent driver, context/history,
    orchestration, and application surfaces are not all lazy provider plugins yet.
 4. **Versioned/scoped runtime:** v1 plugin-ID dependencies are supported; full

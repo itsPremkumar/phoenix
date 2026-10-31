@@ -11,67 +11,63 @@
 use std::path::PathBuf;
 
 use crate::trust::SkillTrustPolicy;
-use crate::{Skill, SkillError, SkillSource};
+#[cfg(test)]
+use crate::SkillError;
+use crate::{Skill, SkillSource};
 
 /// The bundled skill catalogue: `(name, manifest text)`.
 const BUNDLED: &[(&str, &str)] = &[
-    ("coding", include_str!("../../../skills/coding/SKILL.md")),
-    ("commit", include_str!("../../../skills/commit/SKILL.md")),
+    ("coding", include_str!("../bundled/coding/SKILL.md")),
+    ("commit", include_str!("../bundled/commit/SKILL.md")),
     (
         "commitment-digest",
-        include_str!("../../../skills/commitment-digest/SKILL.md"),
+        include_str!("../bundled/commitment-digest/SKILL.md"),
     ),
     (
         "commitment-triage",
-        include_str!("../../../skills/commitment-triage/SKILL.md"),
+        include_str!("../bundled/commitment-triage/SKILL.md"),
     ),
     (
         "decision-capture",
-        include_str!("../../../skills/decision-capture/SKILL.md"),
+        include_str!("../bundled/decision-capture/SKILL.md"),
     ),
-    (
-        "delegation",
-        include_str!("../../../skills/delegation/SKILL.md"),
-    ),
+    ("delegation", include_str!("../bundled/delegation/SKILL.md")),
     (
         "delegation-tracker",
-        include_str!("../../../skills/delegation-tracker/SKILL.md"),
+        include_str!("../bundled/delegation-tracker/SKILL.md"),
     ),
     (
         "idea-parking",
-        include_str!("../../../skills/idea-parking/SKILL.md"),
+        include_str!("../bundled/idea-parking/SKILL.md"),
     ),
     (
         "office-bootstrap",
-        include_str!("../../../skills/office-bootstrap/SKILL.md"),
+        include_str!("../bundled/office-bootstrap/SKILL.md"),
     ),
     (
         "product-prioritization",
-        include_str!("../../../skills/product-prioritization/SKILL.md"),
+        include_str!("../bundled/product-prioritization/SKILL.md"),
     ),
-    (
-        "qa-review",
-        include_str!("../../../skills/qa-review/SKILL.md"),
-    ),
+    ("qa-review", include_str!("../bundled/qa-review/SKILL.md")),
     (
         "review-checklist",
-        include_str!("../../../skills/review-checklist/SKILL.md"),
+        include_str!("../bundled/review-checklist/SKILL.md"),
     ),
     (
         "review-readiness",
-        include_str!("../../../skills/review-readiness/SKILL.md"),
+        include_str!("../bundled/review-readiness/SKILL.md"),
     ),
     (
         "routine-advisor",
-        include_str!("../../../skills/routine-advisor/SKILL.md"),
+        include_str!("../bundled/routine-advisor/SKILL.md"),
     ),
     (
         "security-review",
-        include_str!("../../../skills/security-review/SKILL.md"),
+        include_str!("../bundled/security-review/SKILL.md"),
     ),
     (
         "tech-debt-tracker",
-        include_str!("../../../skills/tech-debt-tracker/SKILL.md"),
+        include_str!("../bundled/tech-debt-tracker/SKILL.md"),
     ),
 ];
 

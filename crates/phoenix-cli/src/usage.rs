@@ -6,22 +6,27 @@
 
 use async_trait::async_trait;
 use phoenix_models::{UsageRecord as ProviderUsage, UsageSink};
-use phoenix_storage::{Store, UsageRecord, UsageRepository};
+use phoenix_storage::{OwnedResource, OwnershipRepository, Store, UsageRecord, UsageRepository};
 use std::sync::Arc;
 
 pub struct StoreUsageSink {
     usage: Arc<dyn UsageRepository>,
+    ownership: Arc<dyn OwnershipRepository>,
 }
 
 impl StoreUsageSink {
     pub fn new(store: Store) -> Self {
         Self {
-            usage: Arc::new(store),
+            usage: store.repositories().usage.clone(),
+            ownership: store.repositories().ownership.clone(),
         }
     }
 
-    pub fn with_repository(usage: Arc<dyn UsageRepository>) -> Self {
-        Self { usage }
+    pub fn with_repositories(
+        usage: Arc<dyn UsageRepository>,
+        ownership: Arc<dyn OwnershipRepository>,
+    ) -> Self {
+        Self { usage, ownership }
     }
 }
 
@@ -45,9 +50,34 @@ impl UsageSink for StoreUsageSink {
             ok: rec.ok,
             error_kind: rec.error_kind,
         };
+        // Requests may belong to different authenticated owners even though the router
+        // is installation-scoped. Rebind to the authoritative run owner; the adapter's
+        // transaction still fences the write against that owner.
+        let usage = if let Some(run_id) = record.run_id.as_deref() {
+            match self
+                .ownership
+                .resource_owner(OwnedResource::Runs, run_id)
+                .await
+            {
+                Ok(Some(owner)) if !owner.trim().is_empty() => self.usage.scoped_to(&owner),
+                Ok(_) => {
+                    tracing::warn!(
+                        run_id,
+                        "provider usage has no owning run; accounting was not written"
+                    );
+                    return;
+                }
+                Err(error) => {
+                    tracing::warn!(run_id, %error, "could not resolve provider-usage owner");
+                    return;
+                }
+            }
+        } else {
+            self.usage.clone()
+        };
         // One observation equals one model call attributed to the run; failed calls count as a
         // step but contribute no tokens or cost.
-        if let Err(error) = self.usage.apply_provider_usage(&record, 1).await {
+        if let Err(error) = usage.apply_provider_usage(&record, 1).await {
             tracing::warn!(%error, "failed to persist provider usage");
         }
     }
@@ -61,14 +91,22 @@ mod tests {
 
     #[tokio::test]
     async fn sink_persists_observations_and_folds_them_into_the_run() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::new(&directory.path().join("usage.db")).unwrap();
+        let repositories =
+            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("installation")
+                .await
+                .unwrap();
+        let store = repositories.store_for_owner("user-owner");
         let thread = ThreadId::new();
         store.create_thread(thread, None, None).await.unwrap();
         let run = RunId::new();
-        store.create_run(run, thread, "measure").await.unwrap();
+        store
+            .repositories()
+            .runs
+            .create_run_with_parent(run, thread, "measure", None)
+            .await
+            .unwrap();
 
-        let sink = StoreUsageSink::new(store.clone());
+        let sink = StoreUsageSink::with_repositories(repositories.usage, repositories.ownership);
         sink.record(ProviderUsage {
             provider: "openai".into(),
             model: "gpt-4o".into(),
@@ -103,6 +141,7 @@ mod tests {
         assert_eq!(row.tokens_out, 250);
         assert_eq!(row.cost_micros, 12_500);
         assert_eq!(row.steps, 2);
+        assert_eq!(row.model.as_deref(), Some("gpt-4o"));
 
         let totals = store.usage_totals(Some(run.to_string())).await.unwrap();
         assert_eq!(totals.requests, 2);
