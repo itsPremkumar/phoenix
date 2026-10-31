@@ -55,7 +55,7 @@ test("thread and message APIs walk every server page", () => {
   assert.match(history, /while \(true\)/);
 
   const titleSearch = read("./threads-ext.ts");
-  assert.match(titleSearch, /pageSize = 500/);
+  assert.match(titleSearch, /pageSize = 200/);
   assert.match(titleSearch, /offset \+= page\.length/);
   // Every page walk needs a non-advancing guard, or a server that ignores
   // `offset` loops forever.

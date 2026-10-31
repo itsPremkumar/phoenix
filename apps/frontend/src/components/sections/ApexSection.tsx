@@ -1542,7 +1542,7 @@ export function ApexSection() {
     try {
       const report = await sweepApexExecutive();
       const advanced = report.results.filter((result) => result.changed).length;
-      setNotice(
+      setDispatchNotice(
         `Executive sweep: ${report.swept} session(s) processed, ${advanced} changed. See the session list for each decision.`,
       );
       setStatus(await fetchApexStatus({}));

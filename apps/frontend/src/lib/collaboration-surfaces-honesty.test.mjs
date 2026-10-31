@@ -1070,7 +1070,7 @@ test("every Team Ops read is inside an allSettled or its own try, so no list is 
   // 500 blanked the group and swarm lists too.
   assert.match(
     body,
-    /Promise\.allSettled\(\[listGroups\(\), listSwarms\(\), listJobs\(\)\]\)/,
+    /Promise\.allSettled\(\[listGroups\(\), listWorkers\(\), listSwarms\(\), listJobs\(\)\]\)/,
     "the groups/swarms/jobs reads must settle independently, so one failure cannot discard the rest",
   );
   assert.match(

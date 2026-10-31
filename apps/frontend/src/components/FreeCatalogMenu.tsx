@@ -35,7 +35,7 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
+import { AlertTriangle, CalendarClock, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { placeFloatingPanel } from "@/lib/workspace-menu-geometry";
 import { relTime } from "@/lib/time";
 import type { FreeProviderHealth } from "@/lib/freeModels";

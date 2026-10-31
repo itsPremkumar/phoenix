@@ -769,7 +769,7 @@ export async function fetchCommands(category?: string, coreOnly?: boolean): Prom
     if (coreOnly) params.append("core_only", "true");
     const res = await apiFetch(`/api/commands?${params.toString()}`);
     const data = await res.json();
-    const rows = Array.isArray(data.commands) ? data.commands : [];
+    const rows: unknown[] = Array.isArray(data.commands) ? data.commands : [];
     return rows
       .map((row: unknown) => toSlashCommandInfo((row ?? {}) as Record<string, unknown>))
       .filter((row): row is SlashCommandInfo => row !== null);
@@ -788,7 +788,7 @@ export async function searchCommands(q: string): Promise<SlashCommandInfo[]> {
   try {
     const res = await apiFetch(`/api/commands/search?q=${encodeURIComponent(q)}`);
     const data = await res.json();
-    const rows = Array.isArray(data.commands) ? data.commands : [];
+    const rows: unknown[] = Array.isArray(data.commands) ? data.commands : [];
     return rows
       .map((row: unknown) => toSlashCommandInfo((row ?? {}) as Record<string, unknown>))
       .filter((row): row is SlashCommandInfo => row !== null);

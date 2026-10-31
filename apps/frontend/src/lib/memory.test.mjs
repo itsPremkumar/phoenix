@@ -375,6 +375,10 @@ test("consolidation and reconciliation map the runtime's measured counters", asy
   });
   assert.deepEqual(await memory.triggerBeliefReconciliation(), {
     scope: "workspace",
+    reconciled_count: null,
+    conflicts_detected_count: null,
+    conflicts_truncated: null,
+    details: [],
     expired_working: 1,
     cleared_working: 3,
     cancelled_intentions: 2,
