@@ -19,5 +19,6 @@ tokio = { workspace = true, features = ["fs", "io-util", "rt"] }
 tracing = { workspace = true, features = ["log"] }
 
 [dev-dependencies]
+pretty_assertions = "1"
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

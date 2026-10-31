@@ -1,0 +1,392 @@
+//! Recovery rehearsals use only disposable datastores, never the operator's database.
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use phoenix_core::{EventId, MessageId, RunId, RunState, ThreadId};
+use phoenix_storage_surrealdb::backup::{
+    restore_backup, verify_backup, write_backup, BackupManifest, MANIFEST_NAME, MANIFEST_VERSION,
+    SNAPSHOT_NAME,
+};
+use phoenix_storage_surrealdb::{
+    EventRow, MemoryRow, MessageRow, SurrealConfig, SurrealEndpoint, SurrealEngine,
+    SurrealRepositories, UsageRecord,
+};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+fn configuration(path: &Path) -> SurrealConfig {
+    SurrealConfig {
+        endpoint: SurrealEndpoint::Local {
+            path: path.to_path_buf(),
+        },
+        namespace: "backup_rehearsal".into(),
+        database: "isolated_fixture".into(),
+        ..SurrealConfig::default()
+    }
+}
+
+fn canonical(value: Value) -> Value {
+    match value {
+        Value::Object(object) => {
+            let ordered: BTreeMap<_, _> = object
+                .into_iter()
+                .map(|(key, value)| (key, canonical(value)))
+                .collect();
+            Value::Object(ordered.into_iter().collect())
+        }
+        Value::Array(values) => Value::Array(values.into_iter().map(canonical).collect()),
+        other => other,
+    }
+}
+
+async fn query_value(engine: &SurrealEngine, statement: &str) -> Value {
+    let value: surrealdb::types::Value = engine
+        .db()
+        .query(statement)
+        .await
+        .unwrap()
+        .check()
+        .unwrap()
+        .take(0)
+        .unwrap();
+    canonical(value.into_json_value())
+}
+
+/// Compare every table's ordered records, not just the engine marker or row counts.
+async fn logical_snapshot(engine: &SurrealEngine) -> Value {
+    let schema = query_value(engine, "INFO FOR DB;").await;
+    let table_names = schema["tables"].as_object().unwrap();
+    let mut tables = BTreeMap::new();
+    for name in table_names.keys() {
+        let records: surrealdb::types::Value = engine
+            .db()
+            .query("SELECT * FROM type::table($table) ORDER BY id;")
+            .bind(("table", name.clone()))
+            .await
+            .unwrap()
+            .check()
+            .unwrap()
+            .take(0)
+            .unwrap();
+        tables.insert(name.clone(), canonical(records.into_json_value()));
+    }
+    let indexes = json!({
+        "thread": query_value(engine, "INFO FOR TABLE thread;").await,
+        "run_event": query_value(engine, "INFO FOR TABLE run_event;").await,
+        "memory_item": query_value(engine, "INFO FOR TABLE memory_item;").await,
+    });
+    canonical(json!({ "schema": schema, "tables": tables, "table_details": indexes }))
+}
+
+fn digest(value: &Value) -> String {
+    format!("{:x}", Sha256::digest(serde_json::to_vec(value).unwrap()))
+}
+
+struct Fixture {
+    root: tempfile::TempDir,
+    source_config: SurrealConfig,
+    repositories: SurrealRepositories,
+    thread: ThreadId,
+    run: RunId,
+    child: RunId,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let root = tempfile::Builder::new()
+            .prefix("phoenix-restore-rehearsal-")
+            .tempdir()
+            .unwrap();
+        let source_config = configuration(&root.path().join("source data"));
+        let repositories = SurrealRepositories::open(&source_config, "alice")
+            .await
+            .unwrap();
+        let thread = ThreadId::new();
+        repositories
+            .conversations
+            .create_thread(thread, Some("recovery: café / 中文"), Some("fixture"))
+            .await
+            .unwrap();
+        let run = RunId::new();
+        repositories
+            .runs
+            .create_run_with_parent(run, thread, "restore this exact input", None)
+            .await
+            .unwrap();
+        repositories
+            .runs
+            .transition_state(run, RunState::Ready, None)
+            .await
+            .unwrap();
+        repositories
+            .runs
+            .transition_state(run, RunState::Running, None)
+            .await
+            .unwrap();
+        let child = RunId::new();
+        repositories
+            .runs
+            .create_run_with_parent(child, thread, "child input", Some(run))
+            .await
+            .unwrap();
+        repositories
+            .runs
+            .append_event(&event(run, "before export"))
+            .await
+            .unwrap();
+        let usage = UsageRecord {
+            id: "backup_fixture_usage".into(),
+            ts: chrono::Utc::now().to_rfc3339(),
+            provider: "fixture".into(),
+            model: "scripted-no-network".into(),
+            run_id: Some(run.to_string()),
+            input_tokens: 120,
+            output_tokens: 30,
+            cached: Some(10),
+            reasoning: None,
+            cost_micros: 150,
+            latency_ms: 2,
+            ok: true,
+            error_kind: None,
+        };
+        repositories
+            .usage
+            .apply_provider_usage(&usage, 1)
+            .await
+            .unwrap();
+        let alice = repositories.store_for_owner("alice");
+        alice
+            .insert_message(&MessageRow {
+                id: MessageId::new().to_string(),
+                thread_id: thread.to_string(),
+                role: "user".into(),
+                parts: json!([{ "type": "text", "text": "bytes survive: café, 中文, 🦁" }])
+                    .to_string(),
+                tool_calls: None,
+                tool_call_id: None,
+                name: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                run_id: Some(run.to_string()),
+            })
+            .await
+            .unwrap();
+        for owner in ["alice", "bob"] {
+            let store = repositories.store_for_owner(owner);
+            let memory = MemoryRow::new(
+                format!("backup_{owner}_memory"),
+                "semantic",
+                "project",
+                format!("private fixture for {owner}"),
+            );
+            store
+                .insert_memory_record(&memory, &memory.content)
+                .await
+                .unwrap();
+        }
+        Self {
+            root,
+            source_config,
+            repositories,
+            thread,
+            run,
+            child,
+        }
+    }
+
+    fn backup_directory(&self) -> PathBuf {
+        self.root.path().join("verified backup")
+    }
+}
+
+fn event(run: RunId, message: &str) -> EventRow {
+    EventRow {
+        id: EventId::new().to_string(),
+        run_id: run.to_string(),
+        seq: 0,
+        kind: "recovery.fixture".into(),
+        severity: "info".into(),
+        message: message.into(),
+        payload: json!({ "note": message }).to_string(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+    }
+}
+
+#[tokio::test]
+async fn persistent_restore_preserves_all_tables_schema_lineage_usage_and_owner_fences() {
+    let fixture = Fixture::new().await;
+    let before = logical_snapshot(&fixture.repositories.engine).await;
+    // State transitions also append events; preserve the real cursor, not an assumed fixture count.
+    let cursor_before = fixture
+        .repositories
+        .runs
+        .latest_event_seq(fixture.run)
+        .await
+        .unwrap();
+    assert!(cursor_before > 0);
+    let directory = fixture.backup_directory();
+    let backup = write_backup(&fixture.repositories.engine, &directory)
+        .await
+        .unwrap();
+    let verified = verify_backup(&directory).unwrap();
+    assert_eq!(
+        (backup.bytes, &backup.digest),
+        (verified.bytes, &verified.digest)
+    );
+    let manifest: BackupManifest =
+        serde_json::from_slice(&std::fs::read(&backup.manifest).unwrap()).unwrap();
+    assert_eq!(manifest.namespace, fixture.source_config.namespace);
+    assert_eq!(manifest.database, fixture.source_config.database);
+    assert_eq!(
+        manifest.schema_revision,
+        phoenix_storage_surrealdb::schema::SCHEMA_REVISION
+    );
+
+    let target = configuration(&fixture.root.path().join("restored data"));
+    let restored_engine = restore_backup(&directory, &target).await.unwrap();
+    let after = logical_snapshot(&restored_engine).await;
+    assert_eq!(digest(&before), digest(&after));
+    assert_eq!(before, after);
+    assert_eq!(before, logical_snapshot(&fixture.repositories.engine).await);
+
+    // Use the returned handle; do not race SurrealKV's asynchronous lock release on Windows.
+    let restored = SurrealRepositories::from_engine(restored_engine, "alice");
+    let run = restored.runs.get_run(fixture.run).await.unwrap().unwrap();
+    assert_eq!(
+        (run.tokens_in, run.tokens_out, run.cost_micros),
+        (120, 30, 150)
+    );
+    assert_eq!(run.model.as_deref(), Some("scripted-no-network"));
+    let child = restored.runs.get_run(fixture.child).await.unwrap().unwrap();
+    assert_eq!(
+        child.parent_run_id.as_deref(),
+        Some(fixture.run.to_string().as_str())
+    );
+    assert_eq!(child.thread_id, fixture.thread.to_string());
+    let bob = restored.store_for_owner("bob");
+    assert!(bob.get_thread(fixture.thread).await.unwrap().is_none());
+    assert!(bob
+        .get_memory("backup_alice_memory")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(bob.get_memory("backup_bob_memory").await.unwrap().is_some());
+    assert!(restored
+        .store_for_owner("alice")
+        .get_memory("backup_bob_memory")
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        restored.runs.latest_event_seq(fixture.run).await.unwrap(),
+        cursor_before
+    );
+    assert_eq!(
+        restored
+            .runs
+            .append_event(&event(fixture.run, "after restore"))
+            .await
+            .unwrap(),
+        cursor_before + 1
+    );
+    assert_eq!(
+        fixture
+            .repositories
+            .runs
+            .latest_event_seq(fixture.run)
+            .await
+            .unwrap(),
+        cursor_before
+    );
+}
+
+#[tokio::test]
+async fn a_corrupt_export_is_refused_before_creating_a_restore_target() {
+    let fixture = Fixture::new().await;
+    let directory = fixture.backup_directory();
+    let backup = write_backup(&fixture.repositories.engine, &directory)
+        .await
+        .unwrap();
+    let corrupt = fixture.root.path().join("corrupt copy");
+    std::fs::create_dir(&corrupt).unwrap();
+    std::fs::copy(&backup.snapshot, corrupt.join(SNAPSHOT_NAME)).unwrap();
+    std::fs::copy(&backup.manifest, corrupt.join(MANIFEST_NAME)).unwrap();
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(corrupt.join(SNAPSHOT_NAME))
+        .unwrap()
+        .write_all(b"corruption")
+        .unwrap();
+    let target_path = fixture.root.path().join("must not be created");
+    assert!(restore_backup(&corrupt, &configuration(&target_path))
+        .await
+        .is_err());
+    assert!(!target_path.exists());
+    assert_eq!(verify_backup(&directory).unwrap().digest, backup.digest);
+    assert!(fixture
+        .repositories
+        .runs
+        .get_run(fixture.run)
+        .await
+        .unwrap()
+        .is_some());
+}
+
+#[tokio::test]
+async fn a_valid_backup_cannot_overwrite_the_source_or_an_existing_empty_target() {
+    let fixture = Fixture::new().await;
+    let directory = fixture.backup_directory();
+    write_backup(&fixture.repositories.engine, &directory)
+        .await
+        .unwrap();
+    let before = logical_snapshot(&fixture.repositories.engine).await;
+    assert!(restore_backup(&directory, &fixture.source_config)
+        .await
+        .is_err());
+    assert_eq!(before, logical_snapshot(&fixture.repositories.engine).await);
+    let empty = fixture.root.path().join("existing empty directory");
+    std::fs::create_dir(&empty).unwrap();
+    assert!(restore_backup(&directory, &configuration(&empty))
+        .await
+        .is_err());
+    assert_eq!(std::fs::read_dir(&empty).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn a_checksummed_invalid_dump_leaves_an_isolated_non_reusable_destination() {
+    let root = tempfile::Builder::new()
+        .prefix("phoenix-invalid-restore-")
+        .tempdir()
+        .unwrap();
+    let directory = root.path().join("invalid dump");
+    std::fs::create_dir(&directory).unwrap();
+    let data = b"this is not a SurrealDB export;";
+    std::fs::write(directory.join(SNAPSHOT_NAME), data).unwrap();
+    let manifest = BackupManifest {
+        version: MANIFEST_VERSION,
+        snapshot: SNAPSHOT_NAME.into(),
+        namespace: "backup_rehearsal".into(),
+        database: "isolated_fixture".into(),
+        schema_revision: phoenix_storage_surrealdb::schema::SCHEMA_REVISION,
+        bytes: data.len() as u64,
+        checksum: format!("{:x}", Sha256::digest(data)),
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    std::fs::write(
+        directory.join(MANIFEST_NAME),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+    verify_backup(&directory).unwrap();
+    let target_path = root.path().join("quarantined destination");
+    let target = configuration(&target_path);
+    assert!(restore_backup(&directory, &target).await.is_err());
+    assert!(target_path.exists());
+    let second = restore_backup(&directory, &target)
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(second.contains("nonexistent directory"), "{second}");
+}

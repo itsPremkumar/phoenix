@@ -66,7 +66,7 @@ rehearsal first. Engine downgrade compatibility is never assumed.
 
 ## Verification log
 
-- 42 storage tests pass: 29 library tests, 6 reference-based execution parity
+- 43 post-merge storage tests pass: 29 library tests, 7 reference-based execution parity
   tests, 4 retained MCP contract tests, and 3 facade/accounting/isolation tests.
 - The parser/architecture checks pass. They establish one storage package, no
   reverse application-service dependencies, one memory-proposal payload type,
@@ -79,12 +79,16 @@ rehearsal first. Engine downgrade compatibility is never assumed.
 - Legacy conversion code is isolated in `tools/phoenix-legacy-import`, outside
   the production workspace. It has not been run against user data. The unused
   alternate-engine benchmark was removed after confirming no callers or changes.
-- Current inventory: 194 explicit facade gaps, 76 candidate caller matches,
+- Current inventory: 194 explicit facade gaps, 77 candidate caller matches,
   234 schema table names, and no repeated table declarations. These counts are
   method paths/static candidates, not distinct feature counts or release proof.
-- Final post-cleanup CLI/configuration/importer checks are running. Existing
-  independent feature stores and semantic/default/recovery gaps still need audit
-  and migration; central-crate consolidation is not complete application parity.
+- The post-merge CLI check passes. The last configuration library run passed 73
+  tests; the isolated importer check failed on `crate::memory_records` and no import
+  was run. The four new isolated persistent restore tests pass as part of
+  [the production baseline batch](PRODUCTION_BASELINE.md), bringing the current
+  storage suites to 47 tests. Existing independent
+  feature stores and semantic/default/recovery gaps still need audit and migration;
+  central-crate consolidation is not complete application parity.
 
 No live datastore, retained source database, or backup was deleted or migrated
 during this milestone. Runtime deployment and frontend/tray E2E remain separate

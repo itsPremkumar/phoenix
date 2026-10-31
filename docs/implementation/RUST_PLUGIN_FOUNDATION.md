@@ -138,7 +138,7 @@ From the repository root:
 ```powershell
 cargo test -p phoenix-plugin-sdk -p phoenix-plugins --locked --offline
 cargo test -p phoenix-config --test plugin_composition --locked --offline
-cargo test -p phoenix-storage --test mcp_task_contract --locked --offline
+cargo test -p phoenix-storage-surrealdb --test mcp_task_contract --locked --offline
 
 cargo run -p phoenix-plugins --example profile --locked --offline
 cargo run -p phoenix-plugins --example profile --locked --offline -- --inspect

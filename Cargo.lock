@@ -8867,6 +8867,7 @@ name = "phoenix-message-history"
 version = "0.1.0"
 dependencies = [
  "memchr",
+ "pretty_assertions",
  "serde",
  "serde_json",
  "tempfile",
