@@ -10,6 +10,7 @@ license.workspace = true
 async-trait.workspace = true
 futures-util.workspace = true
 phoenix-core.workspace = true
+phoenix-plugin-sdk.workspace = true
 phoenix-security.workspace = true
 phoenix-unified-exec.workspace = true
 reqwest.workspace = true
@@ -20,6 +21,7 @@ sha2.workspace = true
 hex.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 tracing.workspace = true
 url.workspace = true
 

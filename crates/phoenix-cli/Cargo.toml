@@ -11,6 +11,8 @@ name = "phoenix"
 path = "src/main.rs"
 
 [dependencies]
+phoenix-storage.workspace = true
+phoenix-storage-surrealdb.workspace = true
 axum.workspace = true
 tracing-subscriber.workspace = true
 async-trait.workspace = true

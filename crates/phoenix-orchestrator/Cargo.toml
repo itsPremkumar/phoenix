@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+phoenix-storage.workspace = true
 async-trait.workspace = true
 phoenix-agent.workspace = true
 phoenix-core.workspace = true

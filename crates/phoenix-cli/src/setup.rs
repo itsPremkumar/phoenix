@@ -1052,8 +1052,25 @@ pub async fn build_tooling_with(
             tracing::warn!(plugin = %id, "durable-style plugin has no config entry; skipping");
         }
     }
+    // Keep the mandatory audit capability outside profile-authored disable patches.
+    linked_plugins.require(phoenix_storage::AuditRecorder::PLUGIN_ID)?;
+    // Preserve the existing explicit operator priority, including normalized built-in grants.
+    let operator_config = config
+        .plugins
+        .keys()
+        .filter_map(|id| {
+            plugin_config
+                .get(id)
+                .map(|activation| (id.clone(), activation.clone()))
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
     linked_plugins
-        .mount_with_config(&mut plugin_host, &plugin_config)
+        .mount_composition(
+            &mut plugin_host,
+            &plugin_config,
+            &operator_config,
+            &config.plugin_composition,
+        )
         .await?;
     // Resolve memory back from its active plugin registration so tool composition consumes the
     // same hosted service instance and cannot drift into an unregistered parallel service.

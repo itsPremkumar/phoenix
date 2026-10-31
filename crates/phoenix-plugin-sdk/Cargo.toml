@@ -1,0 +1,18 @@
+[package]
+name = "phoenix-plugin-sdk"
+description = "Lightweight contracts for Phoenix's linked Rust plugins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+phoenix-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+toml.workspace = true

@@ -13,7 +13,7 @@ use serde_json::Value as JsonValue;
 use phoenix_core::{Budget, Capabilities, FallbackMode, Pricing, ProcessSandboxMode, ProviderKind};
 use phoenix_hooks::HookConfig;
 use phoenix_mcp::McpServerConfig;
-use phoenix_plugins::PluginActivation;
+use phoenix_plugin_sdk::{PluginActivation, PluginComposition};
 use phoenix_security::Secret;
 
 pub mod profile;
@@ -173,6 +173,10 @@ pub struct Config {
     /// linked; this configuration never loads arbitrary files from disk.
     #[serde(default)]
     pub plugins: BTreeMap<String, PluginActivation>,
+    /// Optional declarative layers over the linked/declarative plugin set.
+    /// No arbitrary code loading or permission grants are accepted in these patches.
+    #[serde(default)]
+    pub plugin_composition: PluginComposition,
     /// Operator-defined toolsets. A toolset names a group of tools so the model can be given
     /// a narrow view of the catalogue.
     #[serde(default)]
@@ -1886,6 +1890,12 @@ impl Config {
     /// Validate cross-section references and security-critical settings.
     pub fn validate(&self) -> Vec<ValidationError> {
         let mut errs = Vec::new();
+        if let Err(error) = self.plugin_composition.validate() {
+            errs.push(ValidationError {
+                path: "plugin_composition".into(),
+                message: error.to_string(),
+            });
+        }
         errs.extend(self.peer_network.github.validate());
         errs.extend(self.peer_network.pairing_throttle.validate());
         if self.peer_network.max_agent_turns_in_flight == 0

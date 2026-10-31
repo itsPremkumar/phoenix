@@ -5,8 +5,10 @@ edition = "2021"
 license = "MIT"
 
 [dependencies]
+async-trait.workspace = true
 phoenix-core = { path = "../phoenix-core" }
 phoenix-identity = { path = "../phoenix-identity" }
 anyhow = "1"
-surrealdb = { version = "3.3.4", features = ["kv-surrealkv", "kv-mem", "protocol-ws", "rustls", "parse", "cjk"] }
+# Contracts must not pull a concrete engine into configuration/MCP consumers.
+# The primary engine belongs to phoenix-storage-surrealdb.
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

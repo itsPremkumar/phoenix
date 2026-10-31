@@ -10,26 +10,38 @@
 
 pub mod capability_registry;
 pub mod catalog;
+pub mod composition;
+pub mod factory;
 pub mod host;
 pub mod manifest;
+mod scope;
+mod scoped_context;
+
+pub use composition::{
+    CompiledComposition, CompositionInspection, PluginBundle, PluginComposition, PluginPatch,
+    PluginProfile,
+};
+pub use factory::FactoryPlugin;
+pub use scope::PluginHostLimits;
+use scope::{bounded_callback, PluginScope};
+use scoped_context::{ActivationGuard, ScopedContext};
 
 pub use catalog::{
-    CATALOG_FILE, Catalog, CatalogError, VerifiedCatalogPlugin, default_catalog_path, load_catalog,
+    default_catalog_path, load_catalog, Catalog, CatalogError, VerifiedCatalogPlugin, CATALOG_FILE,
 };
 // The capability registry has its own error type. It is reached through the module path so
 // that the crate root's `RegistryError` stays the declarative package registry's.
 pub use capability_registry::{CapabilityRegistry, Provider};
 pub use host::{
-    CALL_TIMEOUT, ExternalPluginHost, HOST_PROTOCOL_VERSION, HostError, HostedPlugin, HostedTool,
-    MAX_HOSTED_TOOL_OUTPUT_BYTES, MAX_HOSTED_TOOLS, MAX_PLUGIN_STDERR_CHUNK_BYTES,
-    MAX_PROTOCOL_FRAME_BYTES, PluginTransport, StdioTransport,
-    default_plugin_directory,
+    default_plugin_directory, ExternalPluginHost, HostError, HostedPlugin, HostedTool,
+    PluginTransport, StdioTransport, CALL_TIMEOUT, HOST_PROTOCOL_VERSION, MAX_HOSTED_TOOLS,
+    MAX_HOSTED_TOOL_OUTPUT_BYTES, MAX_PLUGIN_STDERR_CHUNK_BYTES, MAX_PROTOCOL_FRAME_BYTES,
 };
 pub use manifest::{
-    CatalogEntry, ExternalPluginManifest, ExternalTool, KNOWN_PERMISSIONS, MANIFEST_FILE,
-    ManifestError, PluginDiscoveryIssue, SUPPORTED_API_VERSION as EXTERNAL_API_VERSION,
     check_pin, discover, discover_report, hash_directory, load_manifest,
-    validate_manifest as validate_external_manifest,
+    validate_manifest as validate_external_manifest, CatalogEntry, ExternalPluginManifest,
+    ExternalTool, ManifestError, PluginDiscoveryIssue, KNOWN_PERMISSIONS, MANIFEST_FILE,
+    SUPPORTED_API_VERSION as EXTERNAL_API_VERSION,
 };
 
 use std::{
@@ -39,9 +51,15 @@ use std::{
 };
 
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use thiserror::Error;
+
+pub use phoenix_plugin_sdk::{
+    is_valid_plugin_id, plan_activation, risk_level, validate_manifest, validate_service_name,
+    validate_tool_spec, Cleanup, ContextBackend, ErasedService, PhoenixPlugin, PhoenixTool,
+    PhoenixToolContext, PluginActivation, PluginCategory, PluginContext, PluginError,
+    PluginFactory, PluginHealth, PluginManifest, PluginState, PluginStatus, PluginTask, ServiceKey,
+    PLUGIN_API_VERSION,
+};
 
 pub mod declarative;
 pub mod registry;
@@ -51,87 +69,6 @@ pub use registry::{
     DeclarativeTool, InstalledPackage, PackageManifest, Registry, RegistryError, RegistryState,
     ToolKind,
 };
-
-pub const PLUGIN_API_VERSION: u32 = 1;
-
-/// Stable capability family used to organize plugins in inventories and operator surfaces.
-/// This is metadata only: it does not grant permissions or change plugin execution policy.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PluginCategory {
-    pub category: String,
-    pub subcategory: String,
-}
-
-impl PluginCategory {
-    pub fn new(category: impl Into<String>, subcategory: impl Into<String>) -> Self {
-        Self {
-            category: category.into(),
-            subcategory: subcategory.into(),
-        }
-    }
-}
-
-/// Parse a risk class name into its typed form.
-pub fn risk_level(value: &str) -> Option<phoenix_core::RiskLevel> {
-    match value {
-        "read_only" => Some(phoenix_core::RiskLevel::ReadOnly),
-        "mutating" => Some(phoenix_core::RiskLevel::Mutating),
-        "destructive" => Some(phoenix_core::RiskLevel::Destructive),
-        "external" => Some(phoenix_core::RiskLevel::External),
-        "privileged" => Some(phoenix_core::RiskLevel::Privileged),
-        _ => None,
-    }
-}
-
-#[async_trait]
-pub trait PhoenixTool: Send + Sync {
-    fn plugin_id(&self) -> &str;
-    fn spec(&self) -> phoenix_core::ToolSpec;
-    async fn execute(&self, arguments: &Value) -> phoenix_core::ToolOutput;
-
-    /// Execute with authenticated invocation metadata supplied by Phoenix's tool runtime.
-    /// Existing plugins remain source-compatible; context-aware plugins can override this
-    /// method to bind durable work to its trusted owner, thread, run, and provider call.
-    async fn execute_with_context(
-        &self,
-        arguments: &Value,
-        _context: &PhoenixToolContext,
-    ) -> phoenix_core::ToolOutput {
-        self.execute(arguments).await
-    }
-}
-
-/// Trusted runtime context for a plugin tool call. These values come from the agent runtime,
-/// not from model-controlled JSON arguments.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PhoenixToolContext {
-    /// Authenticated owner chosen by the API/runtime.
-    pub owner_id: Option<String>,
-    /// Parent conversation, when the call belongs to a thread.
-    pub thread_id: Option<phoenix_core::ThreadId>,
-    /// Parent run, when the call belongs to an agent execution.
-    pub run_id: Option<phoenix_core::RunId>,
-    /// Provider call identifier used for correlation and idempotency.
-    pub call_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PluginManifest {
-    /// Stable reverse-domain or namespaced ID, for example `phoenix.tools.filesystem`.
-    pub id: String,
-    pub version: String,
-    pub api_version: u32,
-    /// Optional, additive taxonomy metadata. Older manifests remain valid.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub category: Option<PluginCategory>,
-    #[serde(default)]
-    pub dependencies: Vec<String>,
-    #[serde(default)]
-    pub capabilities: Vec<String>,
-    #[serde(default)]
-    pub requested_permissions: BTreeSet<String>,
-}
 
 /// A reusable plugin adapter for a domain service that already has a concrete implementation.
 ///
@@ -162,8 +99,12 @@ where
         validate_service_name(&service_name)?;
         let mut manifest = PluginManifest::new(id, version);
         manifest.category = Some(PluginCategory::new(category, subcategory));
-        manifest.capabilities.push(format!("service.{service_name}"));
-        manifest.requested_permissions.insert("services.register".into());
+        manifest
+            .capabilities
+            .push(format!("service.{service_name}"));
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
         Ok(Self {
             manifest,
             service_name,
@@ -212,67 +153,8 @@ where
     }
 }
 
-impl PluginManifest {
-    pub fn new(id: impl Into<String>, version: impl Into<String>) -> Self {
-        Self {
-            id: id.into(),
-            version: version.into(),
-            api_version: PLUGIN_API_VERSION,
-            category: None,
-            dependencies: Vec::new(),
-            capabilities: Vec::new(),
-            requested_permissions: BTreeSet::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct PluginActivation {
-    pub enabled: bool,
-    pub order: i32,
-    pub grants: BTreeSet<String>,
-    pub accessible_services: BTreeSet<String>,
-    pub settings: Value,
-}
-
-impl Default for PluginActivation {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            order: 0,
-            grants: BTreeSet::new(),
-            accessible_services: BTreeSet::new(),
-            settings: Value::Object(Default::default()),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct PluginStatus {
-    pub id: String,
-    pub version: String,
-    pub category: Option<PluginCategory>,
-    pub dependencies: Vec<String>,
-    pub capabilities: Vec<String>,
-    pub requested_permissions: Vec<String>,
-    pub granted_permissions: Vec<String>,
-    pub state: PluginState,
-    pub failure_reason: Option<String>,
-}
-
-/// Point-in-time health of one active plugin. Health failures are reported to operators; they do
-/// not silently unmount a capability or change its grants. Recovery policy stays with the host.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PluginHealth {
-    pub id: String,
-    pub healthy: bool,
-    pub message: Option<String>,
-}
-
 /// Default maximum time allowed for one plugin health check.
-pub const DEFAULT_PLUGIN_HEALTH_TIMEOUT: std::time::Duration =
-    std::time::Duration::from_secs(5);
+pub const DEFAULT_PLUGIN_HEALTH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// A reusable view over the active plugin instances for health endpoints and operators.
 ///
@@ -351,10 +233,7 @@ impl PluginHealthChecker {
                     Ok(Err(_)) => PluginHealth {
                         id,
                         healthy: false,
-                        message: Some(format!(
-                            "health check exceeded {} ms",
-                            timeout.as_millis()
-                        )),
+                        message: Some(format!("health check exceeded {} ms", timeout.as_millis())),
                     },
                     Err(_) => PluginHealth {
                         id,
@@ -365,248 +244,57 @@ impl PluginHealthChecker {
             }
         });
         let mut health = futures_util::future::join_all(checks).await;
-        let external_checks = self.external_transports.iter().map(|(plugin_id, transport)| {
-            let id = plugin_id.clone();
-            let transport = transport.clone();
-            async move {
-                let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    transport.health_check(&id)
-                }));
-                match check {
-                    Ok(Ok(())) => PluginHealth {
-                        id,
-                        healthy: true,
-                        message: None,
-                    },
-                    Ok(Err(error)) => PluginHealth {
-                        id,
-                        healthy: false,
-                        message: Some(error.to_string()),
-                    },
-                    Err(_) => PluginHealth {
-                        id,
-                        healthy: false,
-                        message: Some("health check panicked".into()),
-                    },
+        let external_checks = self
+            .external_transports
+            .iter()
+            .map(|(plugin_id, transport)| {
+                let id = plugin_id.clone();
+                let transport = transport.clone();
+                async move {
+                    let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        transport.health_check(&id)
+                    }));
+                    match check {
+                        Ok(Ok(())) => PluginHealth {
+                            id,
+                            healthy: true,
+                            message: None,
+                        },
+                        Ok(Err(error)) => PluginHealth {
+                            id,
+                            healthy: false,
+                            message: Some(error.to_string()),
+                        },
+                        Err(_) => PluginHealth {
+                            id,
+                            healthy: false,
+                            message: Some("health check panicked".into()),
+                        },
+                    }
                 }
-            }
-        });
+            });
         health.extend(futures_util::future::join_all(external_checks).await);
         health
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PluginState {
-    Active,
-    Disabled,
-    Failed,
-    Stopped,
-}
-
-#[derive(Debug, Error)]
-pub enum PluginError {
-    #[error("invalid plugin manifest: {0}")]
-    InvalidManifest(String),
-    #[error("plugin health-check timeout must be greater than zero")]
-    InvalidHealthTimeout,
-    #[error("duplicate plugin ID `{0}`")]
-    DuplicatePlugin(String),
-    #[error("configuration refers to unavailable plugin `{0}`")]
-    UnknownPluginConfiguration(String),
-    #[error("plugin `{plugin}` depends on unavailable or disabled plugin `{dependency}`")]
-    MissingDependency { plugin: String, dependency: String },
-    #[error("plugin dependency cycle includes `{0}`")]
-    DependencyCycle(String),
-    #[error("plugin `{plugin}` requested ungranted permission `{permission}`")]
-    PermissionDenied { plugin: String, permission: String },
-    #[error("plugin `{plugin}` cannot access service `{service}` without an explicit grant")]
-    ServiceAccessDenied { plugin: String, service: String },
-    #[error("service `{service}` is already registered by `{owner}`")]
-    DuplicateService { service: String, owner: String },
-    #[error("tool `{0}` is already registered")]
-    DuplicateTool(String),
-    #[error("service `{service}` does not exist")]
-    MissingService { service: String },
-    #[error("service `{service}` has a different concrete type")]
-    ServiceTypeMismatch { service: String },
-    #[error("plugin `{plugin}` activation failed: {message}")]
-    Activation { plugin: String, message: String },
-    #[error("plugin `{plugin}` shutdown failed: {message}")]
-    Shutdown { plugin: String, message: String },
-}
-
-#[async_trait]
-pub trait PhoenixPlugin: Send + Sync {
-    fn manifest(&self) -> PluginManifest;
-
-    /// Validate plugin-owned settings before activation can cause side effects.
-    fn validate_settings(&self, _settings: &Value) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// Register services and hooks only. Heavy work belongs behind bounded, lazy operations.
-    async fn activate(&self, context: PluginContext) -> Result<(), String>;
-
-    /// Report plugin-local health without changing activation state or execution permissions.
-    async fn health_check(&self) -> Result<(), String> {
-        Ok(())
-    }
-
-    async fn deactivate(&self) -> Result<(), String> {
-        Ok(())
-    }
-}
-
-type ErasedService = Arc<dyn Any + Send + Sync>;
-type ServiceKey = (String, TypeId);
+type ServiceStoreKey = (String, TypeId);
+type ToolStore = HashMap<String, (String, Arc<dyn PhoenixTool>)>;
 
 #[derive(Default)]
 struct ServiceStore {
-    values: HashMap<ServiceKey, (String, ErasedService)>,
-}
-
-/// Plugin-scoped registration access. Each registration is attributed to its owner and removed
-/// automatically when startup rolls back or the host shuts down.
-#[derive(Clone)]
-pub struct PluginContext {
-    owner: String,
-    grants: Arc<BTreeSet<String>>,
-    accessible_services: Arc<BTreeSet<String>>,
-    settings: Arc<Value>,
-    services: Arc<RwLock<ServiceStore>>,
-    tools: Arc<RwLock<HashMap<String, (String, Arc<dyn PhoenixTool>)>>>,
-}
-
-impl PluginContext {
-    pub fn plugin_id(&self) -> &str {
-        &self.owner
-    }
-
-    pub fn has_permission(&self, permission: &str) -> bool {
-        self.grants.contains(permission)
-    }
-
-    /// Opaque, validated operator settings for this plugin. The plugin owns interpretation and
-    /// should deserialize into its own versioned settings type before performing side effects.
-    pub fn settings(&self) -> &Value {
-        &self.settings
-    }
-
-    pub fn register_service<T: Any + Send + Sync>(
-        &self,
-        name: impl Into<String>,
-        service: Arc<T>,
-    ) -> Result<(), PluginError> {
-        if !self.has_permission("services.register") {
-            return Err(PluginError::PermissionDenied {
-                plugin: self.owner.clone(),
-                permission: "services.register".into(),
-            });
-        }
-        let name = name.into();
-        validate_service_name(&name)?;
-        let key = (name.clone(), TypeId::of::<T>());
-        let mut store = self.services.write().unwrap_or_else(|e| e.into_inner());
-        if let Some((owner, _)) = store.values.get(&key) {
-            return Err(PluginError::DuplicateService {
-                service: name,
-                owner: owner.clone(),
-            });
-        }
-        store.values.insert(key, (self.owner.clone(), service));
-        Ok(())
-    }
-
-    pub fn register_tool(&self, tool: Arc<dyn PhoenixTool>) -> Result<(), PluginError> {
-        if !self.has_permission("tools.register") {
-            return Err(PluginError::PermissionDenied {
-                plugin: self.owner.clone(),
-                permission: "tools.register".into(),
-            });
-        }
-        let spec = tool.spec();
-        validate_tool_spec(&spec)?;
-        if tool.plugin_id() != self.owner {
-            return Err(PluginError::InvalidManifest(format!(
-                "tool `{}` claims owner `{}` but was registered by `{}`",
-                spec.name,
-                tool.plugin_id(),
-                self.owner
-            )));
-        }
-        let mut tools = self.tools.write().unwrap_or_else(|e| e.into_inner());
-        if tools.contains_key(&spec.name) {
-            return Err(PluginError::DuplicateTool(spec.name));
-        }
-        tools.insert(spec.name, (self.owner.clone(), tool));
-        Ok(())
-    }
-
-    /// Build a context for a test, with no services and the given grants.
-    #[doc(hidden)]
-    pub fn for_test(owner: impl Into<String>, grants: BTreeSet<String>) -> Self {
-        Self {
-            owner: owner.into(),
-            grants: Arc::new(grants),
-            accessible_services: Arc::new(BTreeSet::new()),
-            settings: Arc::new(Value::Object(Default::default())),
-            services: Arc::new(RwLock::new(ServiceStore::default())),
-            tools: Arc::new(RwLock::new(HashMap::new())),
-        }
-    }
-
-    /// The names of the tools registered through this context.
-    #[doc(hidden)]
-    pub fn tool_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self
-            .tools
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .keys()
-            .cloned()
-            .collect();
-        names.sort();
-        names
-    }
-
-    pub fn service<T: Any + Send + Sync>(&self, name: &str) -> Result<Arc<T>, PluginError> {
-        if !self.accessible_services.contains(name) {
-            return Err(PluginError::ServiceAccessDenied {
-                plugin: self.owner.clone(),
-                service: name.into(),
-            });
-        }
-        let store = self.services.read().unwrap_or_else(|e| e.into_inner());
-        let Some((_, service)) = store.values.get(&(name.into(), TypeId::of::<T>())) else {
-            let exists = store
-                .values
-                .keys()
-                .any(|(registered, _)| registered == name);
-            return Err(if exists {
-                PluginError::ServiceTypeMismatch {
-                    service: name.into(),
-                }
-            } else {
-                PluginError::MissingService {
-                    service: name.into(),
-                }
-            });
-        };
-        Arc::downcast::<T>(service.clone()).map_err(|_| PluginError::ServiceTypeMismatch {
-            service: name.into(),
-        })
-    }
+    values: HashMap<ServiceStoreKey, (String, ErasedService)>,
 }
 
 /// Deterministic in-process plugin host. It validates all declarations before running any
 /// plugin code, then activates dependencies first and rolls back registrations on failure.
 pub struct PluginHost {
     services: Arc<RwLock<ServiceStore>>,
-    tools: Arc<RwLock<HashMap<String, (String, Arc<dyn PhoenixTool>)>>>,
+    tools: Arc<RwLock<ToolStore>>,
     active: Vec<ActivePlugin>,
+    pending: Option<ActivePlugin>,
     statuses: Vec<PluginStatus>,
+    limits: PluginHostLimits,
 }
 
 /// A validated composition unit for one application boundary (for example, an agent runtime,
@@ -617,6 +305,7 @@ pub struct PluginSet {
     plugins: Vec<Arc<dyn PhoenixPlugin>>,
     ids: BTreeSet<String>,
     activation: BTreeMap<String, PluginActivation>,
+    required: BTreeSet<String>,
 }
 
 impl PluginSet {
@@ -635,6 +324,62 @@ impl PluginSet {
         Ok(())
     }
 
+    pub fn register_factory(&mut self, factory: Arc<dyn PluginFactory>) -> Result<(), PluginError> {
+        self.register(Arc::new(FactoryPlugin::new(factory)?))
+    }
+
+    /// Host policy, not author metadata: profiles cannot disable these registrations.
+    pub fn require(&mut self, plugin_id: &str) -> Result<(), PluginError> {
+        if !self.ids.contains(plugin_id) {
+            return Err(PluginError::UnknownPluginConfiguration(plugin_id.into()));
+        }
+        self.required.insert(plugin_id.into());
+        Ok(())
+    }
+
+    fn check_required(
+        &self,
+        configuration: &BTreeMap<String, PluginActivation>,
+    ) -> Result<(), PluginError> {
+        for id in &self.required {
+            if configuration
+                .get(id)
+                .is_some_and(|activation| !activation.enabled)
+            {
+                return Err(PluginError::MissingDependency {
+                    plugin: "host.composition".into(),
+                    dependency: id.clone(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub fn compile_composition(
+        &self,
+        defaults: &BTreeMap<String, PluginActivation>,
+        operator: &BTreeMap<String, PluginActivation>,
+        composition: &PluginComposition,
+    ) -> Result<CompiledComposition, PluginError> {
+        let mut operator = operator.clone();
+        operator.extend(self.activation.clone());
+        let compiled =
+            composition::compile_composition(&self.manifests(), defaults, &operator, composition)?;
+        self.check_required(&compiled.activation)?;
+        Ok(compiled)
+    }
+
+    pub async fn mount_composition(
+        self,
+        host: &mut PluginHost,
+        defaults: &BTreeMap<String, PluginActivation>,
+        operator: &BTreeMap<String, PluginActivation>,
+        composition: &PluginComposition,
+    ) -> Result<(), PluginError> {
+        let compiled = self.compile_composition(defaults, operator, composition)?;
+        host.mount(self.plugins, &compiled.activation).await
+    }
+
     pub fn contains(&self, plugin_id: &str) -> bool {
         self.ids.contains(plugin_id)
     }
@@ -646,7 +391,9 @@ impl PluginSet {
         activation: PluginActivation,
     ) -> Result<(), PluginError> {
         if !self.ids.contains(plugin_id) {
-            return Err(PluginError::UnknownPluginConfiguration(plugin_id.to_owned()));
+            return Err(PluginError::UnknownPluginConfiguration(
+                plugin_id.to_owned(),
+            ));
         }
         self.activation.insert(plugin_id.to_owned(), activation);
         Ok(())
@@ -654,12 +401,16 @@ impl PluginSet {
 
     /// Inspect stable manifests before activation for diagnostics and operator inventory.
     pub fn manifests(&self) -> Vec<PluginManifest> {
-        self.plugins.iter().map(|plugin| plugin.manifest()).collect()
+        self.plugins
+            .iter()
+            .map(|plugin| plugin.manifest())
+            .collect()
     }
 
     /// Activate this complete composition through the host's normal dependency, permission,
     /// rollback and status logic.
     pub async fn mount(self, host: &mut PluginHost) -> Result<(), PluginError> {
+        self.check_required(&self.activation)?;
         host.mount(self.plugins, &self.activation).await
     }
 
@@ -672,6 +423,17 @@ impl PluginSet {
     ) -> Result<(), PluginError> {
         let mut activation = configuration.clone();
         activation.extend(self.activation);
+        for id in &self.required {
+            if activation
+                .get(id)
+                .is_some_and(|configuration| !configuration.enabled)
+            {
+                return Err(PluginError::MissingDependency {
+                    plugin: "host.composition".into(),
+                    dependency: id.clone(),
+                });
+            }
+        }
         host.mount(self.plugins, &activation).await
     }
 }
@@ -679,6 +441,19 @@ impl PluginSet {
 struct ActivePlugin {
     plugin: Arc<dyn PhoenixPlugin>,
     manifest: PluginManifest,
+    scope: Arc<PluginScope>,
+    backend: Arc<ScopedContext>,
+}
+
+impl Drop for ActivePlugin {
+    fn drop(&mut self) {
+        self.scope.discard();
+        scoped_context::remove_registrations(
+            &self.manifest.id,
+            &self.backend.services,
+            &self.backend.tools,
+        );
+    }
 }
 
 impl Default for PluginHost {
@@ -693,8 +468,17 @@ impl PluginHost {
             services: Arc::new(RwLock::new(ServiceStore::default())),
             tools: Arc::new(RwLock::new(HashMap::new())),
             active: Vec::new(),
+            pending: None,
             statuses: Vec::new(),
+            limits: PluginHostLimits::default(),
         }
+    }
+
+    pub fn with_limits(limits: PluginHostLimits) -> Result<Self, PluginError> {
+        limits.validate()?;
+        let mut host = Self::new();
+        host.limits = limits;
+        Ok(host)
     }
 
     pub async fn mount(
@@ -702,7 +486,7 @@ impl PluginHost {
         plugins: Vec<Arc<dyn PhoenixPlugin>>,
         config: &BTreeMap<String, PluginActivation>,
     ) -> Result<(), PluginError> {
-        if !self.active.is_empty() {
+        if !self.active.is_empty() || self.pending.is_some() {
             return Err(PluginError::InvalidManifest(
                 "plugin host is already mounted".into(),
             ));
@@ -747,7 +531,11 @@ impl PluginHost {
                 }
             }
         }
-        let order = activation_order(&declared, &enabled, config)?;
+        let manifests = declared
+            .values()
+            .map(|(_, manifest)| manifest.clone())
+            .collect::<Vec<_>>();
+        let order = plan_activation(&manifests, config)?;
         self.statuses = declared
             .iter()
             .map(|(id, (_, manifest))| PluginStatus {
@@ -756,11 +544,7 @@ impl PluginHost {
                 category: manifest.category.clone(),
                 dependencies: manifest.dependencies.clone(),
                 capabilities: manifest.capabilities.clone(),
-                requested_permissions: manifest
-                    .requested_permissions
-                    .iter()
-                    .cloned()
-                    .collect(),
+                requested_permissions: manifest.requested_permissions.iter().cloned().collect(),
                 granted_permissions: config
                     .get(id)
                     .map(|cfg| cfg.grants.iter().cloned().collect())
@@ -798,28 +582,49 @@ impl PluginHost {
 
         for id in order {
             let (plugin, manifest) = declared[&id].clone();
-            let activation = config.get(&id).cloned().unwrap_or_default();
-            let context = PluginContext {
+            let mut activation = config.get(&id).cloned().unwrap_or_default();
+            // Configuration can contain extra grants, but a plugin may use only what it declared.
+            activation
+                .grants
+                .retain(|permission| manifest.requested_permissions.contains(permission));
+            let scope = Arc::new(PluginScope::new(id.clone(), self.limits.clone()));
+            let backend = Arc::new(ScopedContext {
                 owner: id.clone(),
-                grants: Arc::new(activation.grants),
-                accessible_services: Arc::new(activation.accessible_services),
-                settings: Arc::new(activation.settings),
+                scope: scope.clone(),
                 services: self.services.clone(),
                 tools: self.tools.clone(),
+            });
+            let context = PluginContext::from_backend(id.clone(), activation, backend.clone());
+            self.pending = Some(ActivePlugin {
+                plugin: plugin.clone(),
+                manifest: manifest.clone(),
+                scope,
+                backend: backend.clone(),
+            });
+            let mut guard = ActivationGuard {
+                context: backend,
+                armed: true,
             };
-            if let Err(message) = plugin.activate(context).await {
-                self.remove_services(&id);
+            use futures_util::FutureExt;
+            let result = std::panic::AssertUnwindSafe(plugin.activate(context))
+                .catch_unwind()
+                .await
+                .unwrap_or_else(|_| Err("plugin activation panicked".into()));
+            guard.armed = false;
+            if let Err(message) = result {
                 let mut reported_message = message.clone();
-                if let Err(cleanup_error) = plugin.deactivate().await {
-                    tracing::error!(
-                        plugin = %id,
-                        activation_error = %message,
-                        cleanup_error = %cleanup_error,
-                        "plugin cleanup failed after activation error"
-                    );
-                    reported_message = format!(
+                if let Some(pending) = self.pending.take() {
+                    if let Some(cleanup_error) = self.stop_plugin(&pending).await {
+                        tracing::error!(
+                            plugin = %id,
+                            activation_error = %message,
+                            cleanup_error = %cleanup_error,
+                            "plugin cleanup failed after activation error"
+                        );
+                        reported_message = format!(
                         "{message}; cleanup after failed activation also failed: {cleanup_error}"
                     );
+                    }
                 }
                 if let Some(status) = self.statuses.iter_mut().find(|status| status.id == id) {
                     status.state = PluginState::Failed;
@@ -832,7 +637,9 @@ impl PluginHost {
                 });
             }
             self.statuses.iter_mut().find(|s| s.id == id).unwrap().state = PluginState::Active;
-            self.active.push(ActivePlugin { plugin, manifest });
+            if let Some(active) = self.pending.take() {
+                self.active.push(active);
+            }
         }
         Ok(())
     }
@@ -845,7 +652,10 @@ impl PluginHost {
     /// access must still go through `PluginContext::service`, which enforces the consumer's
     /// explicit `accessible_services` grant.
     pub fn service<T: Any + Send + Sync>(&self, name: &str) -> Result<Arc<T>, PluginError> {
-        let store = self.services.read().unwrap_or_else(|error| error.into_inner());
+        let store = self
+            .services
+            .read()
+            .unwrap_or_else(|error| error.into_inner());
         let Some((_, service)) = store.values.get(&(name.to_owned(), TypeId::of::<T>())) else {
             let exists = store
                 .values
@@ -896,9 +706,27 @@ impl PluginHost {
 
     pub async fn shutdown(&mut self) -> Result<(), PluginError> {
         let mut first_error = None;
+        if let Some(pending) = self.pending.take() {
+            let shutdown_failure = self.stop_plugin(&pending).await;
+            if let Some(message) = &shutdown_failure {
+                first_error = Some(PluginError::Shutdown {
+                    plugin: pending.manifest.id.clone(),
+                    message: message.clone(),
+                });
+            }
+            if let Some(status) = self
+                .statuses
+                .iter_mut()
+                .find(|status| status.id == pending.manifest.id)
+            {
+                status.state = PluginState::Stopped;
+                if let Some(message) = shutdown_failure {
+                    status.failure_reason = Some(format!("shutdown failed: {message}"));
+                }
+            }
+        }
         while let Some(active) = self.active.pop() {
-            self.remove_services(&active.manifest.id);
-            let shutdown_failure = active.plugin.deactivate().await.err();
+            let shutdown_failure = self.stop_plugin(&active).await;
             if let Some(message) = &shutdown_failure {
                 let error = PluginError::Shutdown {
                     plugin: active.manifest.id.clone(),
@@ -922,22 +750,30 @@ impl PluginHost {
         first_error.map_or(Ok(()), Err)
     }
 
+    async fn stop_plugin(&self, active: &ActivePlugin) -> Option<String> {
+        let deadline = tokio::time::Instant::now() + self.limits.shutdown_timeout;
+        active.scope.begin_shutdown();
+        // Dependency services remain available while consumers dispose their resources.
+        let mut errors = Vec::new();
+        if let Err(message) = bounded_callback(deadline, active.plugin.deactivate()).await {
+            errors.push(message);
+        }
+        errors.extend(active.scope.shutdown(deadline).await);
+        self.remove_services(&active.manifest.id);
+        if errors.is_empty() {
+            None
+        } else {
+            Some(errors.join("; "))
+        }
+    }
+
     fn remove_services(&self, owner: &str) {
-        self.services
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .values
-            .retain(|_, (registered_by, _)| registered_by != owner);
-        self.tools
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|_, (registered_by, _)| registered_by != owner);
+        scoped_context::remove_registrations(owner, &self.services, &self.tools);
     }
 
     async fn rollback(&mut self) {
         while let Some(active) = self.active.pop() {
-            self.remove_services(&active.manifest.id);
-            let shutdown_failure = active.plugin.deactivate().await.err();
+            let shutdown_failure = self.stop_plugin(&active).await;
             if let Some(message) = &shutdown_failure {
                 tracing::error!(
                     plugin = %active.manifest.id,
@@ -961,163 +797,13 @@ impl PluginHost {
     }
 }
 
-fn validate_manifest(manifest: &PluginManifest) -> Result<(), PluginError> {
-    if !is_valid_plugin_id(&manifest.id) {
-        return Err(PluginError::InvalidManifest(format!(
-            "invalid plugin id `{}`",
-            manifest.id
-        )));
-    }
-    if manifest.version.is_empty() || manifest.version.len() > 64 {
-        return Err(PluginError::InvalidManifest(format!(
-            "invalid version for `{}`",
-            manifest.id
-        )));
-    }
-    if manifest.api_version != PLUGIN_API_VERSION {
-        return Err(PluginError::InvalidManifest(format!(
-            "plugin `{}` API version {} is incompatible with host API {}",
-            manifest.id, manifest.api_version, PLUGIN_API_VERSION
-        )));
-    }
-    if let Some(category) = &manifest.category {
-        for (field, value) in [
-            ("category", category.category.as_str()),
-            ("subcategory", category.subcategory.as_str()),
-        ] {
-            if value.is_empty()
-                || value.len() > 64
-                || !value
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-            {
-                return Err(PluginError::InvalidManifest(format!(
-                    "plugin `{}` has an invalid {field}; use 1..=64 lowercase ASCII letters, digits, or underscores",
-                    manifest.id
-                )));
-            }
+impl Drop for PluginHost {
+    fn drop(&mut self) {
+        for active in self.active.iter().chain(self.pending.iter()) {
+            active.scope.discard();
+            self.remove_services(&active.manifest.id);
         }
     }
-    let unique = manifest.dependencies.iter().collect::<BTreeSet<_>>();
-    if unique.len() != manifest.dependencies.len() || unique.contains(&&manifest.id) {
-        return Err(PluginError::InvalidManifest(format!(
-            "invalid dependencies for `{}`",
-            manifest.id
-        )));
-    }
-    if let Some(dependency) = manifest
-        .dependencies
-        .iter()
-        .find(|dependency| !is_valid_plugin_id(dependency))
-    {
-        return Err(PluginError::InvalidManifest(format!(
-            "plugin `{}` declares malformed dependency id `{dependency}`",
-            manifest.id
-        )));
-    }
-    Ok(())
-}
-
-/// Plugin identities and dependency references share one stable, case-sensitive syntax.
-/// Keeping the check centralized prevents manifests from being accepted by the builder and
-/// then interpreted differently during dependency resolution.
-/// Return whether an ID follows Phoenix's stable, case-sensitive plugin identity syntax.
-///
-/// API surfaces and other host-owned registries should use this function rather than
-/// reimplementing the grammar, so an identity has the same meaning at every boundary.
-pub fn is_valid_plugin_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id.split('.').all(|part| {
-            !part.is_empty()
-                && part.bytes().all(|byte| {
-                    byte.is_ascii_lowercase()
-                        || byte.is_ascii_digit()
-                        || byte == b'-'
-                        || byte == b'_'
-                })
-        })
-}
-
-fn validate_service_name(name: &str) -> Result<(), PluginError> {
-    if name.is_empty() || name.len() > 128 || name.contains(char::is_whitespace) {
-        return Err(PluginError::InvalidManifest(format!(
-            "invalid service name `{name}`"
-        )));
-    }
-    Ok(())
-}
-
-fn validate_tool_spec(spec: &phoenix_core::ToolSpec) -> Result<(), PluginError> {
-    if spec.name.is_empty()
-        || spec.name.len() > 128
-        || !spec
-            .name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    {
-        return Err(PluginError::InvalidManifest(format!(
-            "invalid tool name `{}`",
-            spec.name
-        )));
-    }
-    if spec.timeout_ms == 0 || spec.timeout_ms > 10 * 60 * 1000 {
-        return Err(PluginError::InvalidManifest(format!(
-            "tool `{}` timeout is outside 1..=600000 ms",
-            spec.name
-        )));
-    }
-    if spec.max_output_bytes == 0 || spec.max_output_bytes > 4 * 1024 * 1024 {
-        return Err(PluginError::InvalidManifest(format!(
-            "tool `{}` output limit is outside 1..=4194304 bytes",
-            spec.name
-        )));
-    }
-    if !spec.input_schema.is_object()
-        || serde_json::to_vec(&spec.input_schema).map_or(true, |s| s.len() > 64 * 1024)
-    {
-        return Err(PluginError::InvalidManifest(format!(
-            "tool `{}` schema must be an object no larger than 64 KiB",
-            spec.name
-        )));
-    }
-    Ok(())
-}
-
-fn activation_order(
-    declared: &BTreeMap<String, (Arc<dyn PhoenixPlugin>, PluginManifest)>,
-    enabled: &BTreeSet<String>,
-    config: &BTreeMap<String, PluginActivation>,
-) -> Result<Vec<String>, PluginError> {
-    let mut candidates = enabled.iter().cloned().collect::<Vec<_>>();
-    candidates.sort_by_key(|id| (config.get(id).map_or(0, |c| c.order), id.clone()));
-    let mut marks = HashMap::<String, u8>::new();
-    let mut output = Vec::new();
-    fn visit(
-        id: &str,
-        declared: &BTreeMap<String, (Arc<dyn PhoenixPlugin>, PluginManifest)>,
-        marks: &mut HashMap<String, u8>,
-        output: &mut Vec<String>,
-    ) -> Result<(), PluginError> {
-        match marks.get(id).copied() {
-            Some(2) => return Ok(()),
-            Some(1) => return Err(PluginError::DependencyCycle(id.into())),
-            _ => {}
-        }
-        marks.insert(id.into(), 1);
-        let mut dependencies = declared[id].1.dependencies.clone();
-        dependencies.sort();
-        for dependency in dependencies {
-            visit(&dependency, declared, marks, output)?;
-        }
-        marks.insert(id.into(), 2);
-        output.push(id.into());
-        Ok(())
-    }
-    for id in candidates {
-        visit(&id, declared, &mut marks, &mut output)?;
-    }
-    Ok(output)
 }
 
 #[cfg(test)]
@@ -1279,7 +965,11 @@ mod tests {
         }
 
         fn validate_settings(&self, settings: &Value) -> Result<(), String> {
-            if settings.get("required_endpoint").and_then(Value::as_str).is_some() {
+            if settings
+                .get("required_endpoint")
+                .and_then(Value::as_str)
+                .is_some()
+            {
                 Ok(())
             } else {
                 Err("required_endpoint must be configured".into())
@@ -1295,10 +985,7 @@ mod tests {
     async fn invalid_plugin_settings_fail_before_activation_and_are_reported() {
         let mut host = PluginHost::new();
         let result = host
-            .mount(
-                vec![Arc::new(SettingsValidationPlugin)],
-                &BTreeMap::new(),
-            )
+            .mount(vec![Arc::new(SettingsValidationPlugin)], &BTreeMap::new())
             .await;
         assert!(matches!(result, Err(PluginError::Activation { .. })));
         let status = &host.statuses()[0];
@@ -1346,7 +1033,10 @@ mod tests {
         .await
         .unwrap();
 
-        assert!(matches!(host.shutdown().await, Err(PluginError::Shutdown { .. })));
+        assert!(matches!(
+            host.shutdown().await,
+            Err(PluginError::Shutdown { .. })
+        ));
         let status = &host.statuses()[0];
         assert_eq!(status.state, PluginState::Stopped);
         assert_eq!(
@@ -1634,18 +1324,16 @@ mod tests {
         let mut host = PluginHost::new();
         host.mount(plugins, &config).await.unwrap();
         assert_eq!(*order.lock().unwrap(), ["+core", "+app"]);
-        assert!(
-            host.statuses()
-                .iter()
-                .all(|s| s.state == PluginState::Active)
-        );
+        assert!(host
+            .statuses()
+            .iter()
+            .all(|s| s.state == PluginState::Active));
         host.shutdown().await.unwrap();
         assert_eq!(*order.lock().unwrap(), ["+core", "+app", "-app", "-core"]);
-        assert!(
-            host.statuses()
-                .iter()
-                .all(|s| s.state == PluginState::Stopped)
-        );
+        assert!(host
+            .statuses()
+            .iter()
+            .all(|s| s.state == PluginState::Stopped));
     }
 
     #[tokio::test]

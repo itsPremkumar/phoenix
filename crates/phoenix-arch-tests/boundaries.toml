@@ -152,7 +152,7 @@ depends_on = [
     "phoenix-environments",
     "phoenix-hooks",
     "phoenix-mcp",
-    "phoenix-plugins",
+    "phoenix-plugin-sdk",
     "phoenix-sandbox",
     "phoenix-security",
     "phoenix-trust",
@@ -293,8 +293,13 @@ depends_on = [
 [crates.phoenix-plugins]
 depends_on = [
     "phoenix-core",
+    "phoenix-plugin-sdk",
     "phoenix-security",
+    "phoenix-unified-exec",
 ]
+
+[crates.phoenix-plugin-sdk]
+depends_on = ["phoenix-core"]
 
 [crates.phoenix-python]
 depends_on = [
@@ -373,6 +378,7 @@ depends_on = [
 depends_on = [
     "phoenix-config",
     "phoenix-core",
+    "phoenix-identity",
     "phoenix-memory",
     "phoenix-storage",
 ]
@@ -433,4 +439,3 @@ depends_on = [
 
 [crates.phoenix-web]
 depends_on = []
-

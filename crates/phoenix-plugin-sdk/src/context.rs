@@ -1,0 +1,291 @@
+use std::{
+    any::{Any, TypeId},
+    collections::{BTreeSet, HashMap},
+    marker::PhantomData,
+    sync::{Arc, Mutex},
+};
+
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+use crate::{Cleanup, PhoenixTool, PluginActivation, PluginError, PluginTask};
+
+pub type ErasedService = Arc<dyn Any + Send + Sync>;
+
+/// Host implementation boundary. A linked author does not receive the host store.
+/// This is an in-process contract, not a security sandbox or native-library ABI.
+pub trait ContextBackend: Send + Sync {
+    fn register_service(
+        &self,
+        name: String,
+        type_id: TypeId,
+        value: ErasedService,
+    ) -> Result<(), PluginError>;
+    fn register_tool(
+        &self,
+        tool: Arc<dyn PhoenixTool>,
+        spec: phoenix_core::ToolSpec,
+    ) -> Result<(), PluginError>;
+    fn service(&self, name: &str, type_id: TypeId) -> Result<ErasedService, PluginError>;
+    fn tool_names(&self) -> Vec<String>;
+    fn cancellation(&self) -> CancellationToken;
+
+    fn on_shutdown(&self, _cleanup: Cleanup) -> Result<(), PluginError> {
+        Err(PluginError::InvalidManifest(
+            "this context does not supervise cleanup".into(),
+        ))
+    }
+
+    fn spawn_task(&self, _task: PluginTask) -> Result<(), PluginError> {
+        Err(PluginError::InvalidManifest(
+            "this context does not supervise tasks".into(),
+        ))
+    }
+}
+
+/// Typed identity for a linked service. Type erasure stays inside the backend.
+#[derive(Debug)]
+pub struct ServiceKey<T> {
+    name: &'static str,
+    marker: PhantomData<fn() -> T>,
+}
+
+impl<T> ServiceKey<T> {
+    pub const fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            marker: PhantomData,
+        }
+    }
+
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+}
+
+/// Owned registration access with explicit operator grants and service visibility.
+#[derive(Clone)]
+pub struct PluginContext {
+    owner: String,
+    activation: Arc<PluginActivation>,
+    backend: Arc<dyn ContextBackend>,
+}
+
+impl PluginContext {
+    /// Host/test construction only; no serialized request can construct a context.
+    pub fn from_backend(
+        owner: impl Into<String>,
+        activation: PluginActivation,
+        backend: Arc<dyn ContextBackend>,
+    ) -> Self {
+        Self {
+            owner: owner.into(),
+            activation: Arc::new(activation),
+            backend,
+        }
+    }
+
+    pub fn plugin_id(&self) -> &str {
+        &self.owner
+    }
+
+    pub fn has_permission(&self, permission: &str) -> bool {
+        self.activation.grants.contains(permission)
+    }
+
+    pub fn settings(&self) -> &Value {
+        &self.activation.settings
+    }
+
+    pub fn cancellation(&self) -> CancellationToken {
+        self.backend.cancellation()
+    }
+
+    pub fn register_service<T: Any + Send + Sync>(
+        &self,
+        name: impl Into<String>,
+        service: Arc<T>,
+    ) -> Result<(), PluginError> {
+        self.require_permission("services.register")?;
+        let name = name.into();
+        crate::validate_service_name(&name)?;
+        self.backend
+            .register_service(name, TypeId::of::<T>(), service)
+    }
+
+    pub fn register_service_key<T: Any + Send + Sync>(
+        &self,
+        key: &ServiceKey<T>,
+        service: Arc<T>,
+    ) -> Result<(), PluginError> {
+        self.register_service(key.name(), service)
+    }
+
+    pub fn register_tool(&self, tool: Arc<dyn PhoenixTool>) -> Result<(), PluginError> {
+        self.require_permission("tools.register")?;
+        let spec = tool.spec();
+        crate::validate_tool_spec(&spec)?;
+        if tool.plugin_id() != self.owner {
+            return Err(PluginError::InvalidManifest(format!(
+                "tool `{}` claims owner `{}` but was registered by `{}`",
+                spec.name,
+                tool.plugin_id(),
+                self.owner,
+            )));
+        }
+        self.backend.register_tool(tool, spec)
+    }
+
+    pub fn service<T: Any + Send + Sync>(&self, name: &str) -> Result<Arc<T>, PluginError> {
+        if !self.activation.accessible_services.contains(name) {
+            return Err(PluginError::ServiceAccessDenied {
+                plugin: self.owner.clone(),
+                service: name.into(),
+            });
+        }
+        Arc::downcast::<T>(self.backend.service(name, TypeId::of::<T>())?).map_err(|_| {
+            PluginError::ServiceTypeMismatch {
+                service: name.into(),
+            }
+        })
+    }
+
+    pub fn service_key<T: Any + Send + Sync>(
+        &self,
+        key: &ServiceKey<T>,
+    ) -> Result<Arc<T>, PluginError> {
+        self.service(key.name())
+    }
+
+    /// Register an awaited disposer. External effects are not automatically reversed.
+    pub fn on_shutdown<F>(&self, cleanup: F) -> Result<(), PluginError>
+    where
+        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+    {
+        self.backend.on_shutdown(Box::pin(cleanup))
+    }
+
+    /// Submit cooperative async work whose lifetime is owned by this plugin host.
+    pub fn spawn_task<F>(&self, task: F) -> Result<(), PluginError>
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        self.require_permission("tasks.spawn")?;
+        self.backend.spawn_task(Box::pin(task))
+    }
+
+    #[doc(hidden)]
+    pub fn tool_names(&self) -> Vec<String> {
+        self.backend.tool_names()
+    }
+
+    /// Compatibility helper for registration-only unit tests. Resource tests use a host.
+    #[doc(hidden)]
+    pub fn for_test(owner: impl Into<String>, grants: BTreeSet<String>) -> Self {
+        let owner = owner.into();
+        Self::from_backend(
+            owner.clone(),
+            PluginActivation {
+                grants,
+                ..Default::default()
+            },
+            Arc::new(TestBackend {
+                owner,
+                ..Default::default()
+            }),
+        )
+    }
+
+    fn require_permission(&self, permission: &str) -> Result<(), PluginError> {
+        if self.has_permission(permission) {
+            Ok(())
+        } else {
+            Err(PluginError::PermissionDenied {
+                plugin: self.owner.clone(),
+                permission: permission.into(),
+            })
+        }
+    }
+}
+
+#[derive(Default)]
+struct TestBackend {
+    owner: String,
+    services: Mutex<HashMap<(String, TypeId), ErasedService>>,
+    tools: Mutex<HashMap<String, Arc<dyn PhoenixTool>>>,
+    cancellation: CancellationToken,
+}
+
+impl ContextBackend for TestBackend {
+    fn register_service(
+        &self,
+        name: String,
+        type_id: TypeId,
+        value: ErasedService,
+    ) -> Result<(), PluginError> {
+        let mut services = self
+            .services
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let key = (name.clone(), type_id);
+        if services.contains_key(&key) {
+            return Err(PluginError::DuplicateService {
+                service: name,
+                owner: self.owner.clone(),
+            });
+        }
+        services.insert(key, value);
+        Ok(())
+    }
+
+    fn register_tool(
+        &self,
+        tool: Arc<dyn PhoenixTool>,
+        spec: phoenix_core::ToolSpec,
+    ) -> Result<(), PluginError> {
+        let name = spec.name;
+        let mut tools = self.tools.lock().unwrap_or_else(|error| error.into_inner());
+        if tools.contains_key(&name) {
+            return Err(PluginError::DuplicateTool(name));
+        }
+        tools.insert(name, tool);
+        Ok(())
+    }
+
+    fn service(&self, name: &str, type_id: TypeId) -> Result<ErasedService, PluginError> {
+        let services = self
+            .services
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(value) = services.get(&(name.into(), type_id)) {
+            return Ok(value.clone());
+        }
+        Err(
+            if services.keys().any(|(registered, _)| registered == name) {
+                PluginError::ServiceTypeMismatch {
+                    service: name.into(),
+                }
+            } else {
+                PluginError::MissingService {
+                    service: name.into(),
+                }
+            },
+        )
+    }
+
+    fn tool_names(&self) -> Vec<String> {
+        let mut names = self
+            .tools
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    }
+
+    fn cancellation(&self) -> CancellationToken {
+        self.cancellation.clone()
+    }
+}

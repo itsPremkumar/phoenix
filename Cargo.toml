@@ -2,6 +2,8 @@
 resolver = "2"
 members = [
     "crates/phoenix-core",
+    "crates/phoenix-storage",
+    "crates/phoenix-storage-surrealdb",
     "crates/phoenix-arch-tests",
     "crates/phoenix-trust",
     "crates/phoenix-config",
@@ -34,6 +36,7 @@ members = [
     "crates/phoenix-office",
     "crates/phoenix-learning",
     "crates/phoenix-plugins",
+    "crates/phoenix-plugin-sdk",
     "crates/phoenix-mcp",
     "crates/phoenix-hooks",
     "crates/phoenix-python",
@@ -98,6 +101,8 @@ authors = ["Phoenix Contributors"]
 [workspace.dependencies]
 phoenix-code-mode = { path = "crates/phoenix-code-mode" }
 phoenix-core = { path = "crates/phoenix-core" }
+phoenix-storage = { path = "crates/phoenix-storage" }
+phoenix-storage-surrealdb = { path = "crates/phoenix-storage-surrealdb" }
 phoenix-arch-tests = { path = "crates/phoenix-arch-tests" }
 phoenix-trust = { path = "crates/phoenix-trust" }
 phoenix-config = { path = "crates/phoenix-config" }
@@ -134,6 +139,7 @@ phoenix-environments = { path = "crates/phoenix-environments" }
 phoenix-evals = { path = "crates/phoenix-evals" }
 phoenix-gateway = { path = "crates/phoenix-gateway" }
 phoenix-plugins = { path = "crates/phoenix-plugins" }
+phoenix-plugin-sdk = { path = "crates/phoenix-plugin-sdk" }
 phoenix-mcp = { path = "crates/phoenix-mcp" }
 phoenix-hooks = { path = "crates/phoenix-hooks" }
 phoenix-python = { path = "crates/phoenix-python" }
@@ -259,5 +265,3 @@ opt-level = 0
 [profile.dev]
 opt-level = 0
 debug = 1
-
-

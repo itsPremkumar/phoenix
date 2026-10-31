@@ -1,0 +1,19 @@
+[profile]
+schema_version = 1
+id = "demo"
+bundles = ["english"]
+required = ["demo.greeting.english"]
+
+[[bundles]]
+id = "english"
+
+[[bundles.patches]]
+id = "demo.greeting.english"
+operation = "enable"
+
+[[bundles.patches]]
+id = "demo.greeting.english"
+operation = "replace_settings"
+
+[bundles.patches.settings]
+greeting = "Hello from a Rust plugin"

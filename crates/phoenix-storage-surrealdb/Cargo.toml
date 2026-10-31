@@ -1,11 +1,13 @@
 [package]
 name = "phoenix-storage-surrealdb"
+version.workspace = true
 description = "The SurrealDB backend for Phoenix: the primary durable store"
 edition = "2021"
 rust-version = "1.82"
 license = "MIT"
 
 [dependencies]
+phoenix-storage.workspace = true
 aes-gcm.workspace = true
 async-trait.workspace = true
 base64.workspace = true

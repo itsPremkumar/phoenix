@@ -5609,6 +5609,7 @@ dependencies = [
  "phoenix-runtime",
  "phoenix-security",
  "phoenix-skills",
+ "phoenix-storage",
  "phoenix-subagents",
  "phoenix-tools",
  "regex",
@@ -5705,6 +5706,7 @@ dependencies = [
  "phoenix-scheduler",
  "phoenix-security",
  "phoenix-skills",
+ "phoenix-storage",
  "phoenix-swarm",
  "phoenix-tools",
  "phoenix-trust",
@@ -5766,6 +5768,7 @@ dependencies = [
  "chrono",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-storage",
  "serde",
  "serde_json",
  "tempfile",
@@ -5823,6 +5826,7 @@ dependencies = [
  "chrono",
  "hmac",
  "phoenix-core",
+ "phoenix-storage",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -5898,6 +5902,8 @@ dependencies = [
  "phoenix-secrets",
  "phoenix-security",
  "phoenix-skills",
+ "phoenix-storage",
+ "phoenix-storage-surrealdb",
  "phoenix-subagents",
  "phoenix-supervisor",
  "phoenix-swarm",
@@ -5958,6 +5964,7 @@ dependencies = [
  "phoenix-memory",
  "phoenix-models",
  "phoenix-plugins",
+ "phoenix-storage-surrealdb",
  "serde",
  "serde_json",
  "sha2",
@@ -5985,7 +5992,7 @@ dependencies = [
  "phoenix-environments",
  "phoenix-hooks",
  "phoenix-mcp",
- "phoenix-plugins",
+ "phoenix-plugin-sdk",
  "phoenix-sandbox",
  "phoenix-security",
  "phoenix-trust",
@@ -6200,6 +6207,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "phoenix-core",
+ "phoenix-storage",
  "serde",
  "serde_json",
  "tempfile",
@@ -6226,6 +6234,7 @@ dependencies = [
  "phoenix-core",
  "phoenix-models",
  "phoenix-skills",
+ "phoenix-storage",
  "serde",
  "serde_json",
  "sha2",
@@ -6308,6 +6317,7 @@ dependencies = [
  "phoenix-core",
  "phoenix-models",
  "phoenix-plugins",
+ "phoenix-storage-surrealdb",
  "serde",
  "serde_json",
  "sha2",
@@ -6330,6 +6340,7 @@ dependencies = [
  "phoenix-hooks",
  "phoenix-models",
  "phoenix-skills",
+ "phoenix-storage",
  "phoenix-tools",
  "regex",
  "serde",
@@ -6455,6 +6466,7 @@ dependencies = [
  "phoenix-models",
  "phoenix-plugins",
  "phoenix-security",
+ "phoenix-storage",
  "serde",
  "serde_json",
  "sha2",
@@ -6534,6 +6546,7 @@ dependencies = [
  "phoenix-cron",
  "phoenix-models",
  "phoenix-runtime",
+ "phoenix-storage",
  "phoenix-tools",
  "serde",
  "serde_json",
@@ -6572,6 +6585,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-plugin-sdk"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio-util",
+ "toml",
+]
+
+[[package]]
 name = "phoenix-plugins"
 version = "0.1.0"
 dependencies = [
@@ -6579,6 +6605,7 @@ dependencies = [
  "futures-util",
  "hex",
  "phoenix-core",
+ "phoenix-plugin-sdk",
  "phoenix-security",
  "phoenix-unified-exec",
  "reqwest 0.12.28",
@@ -6588,6 +6615,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "toml",
  "tracing",
  "url",
@@ -6706,6 +6734,7 @@ dependencies = [
  "chrono",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-storage",
  "serde",
  "serde_json",
  "tempfile",
@@ -6755,6 +6784,7 @@ dependencies = [
  "phoenix-core",
  "phoenix-models",
  "phoenix-skills",
+ "phoenix-storage",
  "phoenix-tools",
  "rusqlite",
  "serde",
@@ -6791,10 +6821,36 @@ name = "phoenix-storage"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "phoenix-core",
  "phoenix-identity",
- "surrealdb",
  "tokio",
+]
+
+[[package]]
+name = "phoenix-storage-surrealdb"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "async-trait",
+ "base64 0.22.1",
+ "chrono",
+ "chrono-tz",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-identity",
+ "phoenix-memory",
+ "phoenix-storage",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "surrealdb",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -6822,6 +6878,7 @@ dependencies = [
  "libc",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-storage",
  "phoenix-vitals",
  "rand 0.8.8",
  "reqwest 0.12.28",
@@ -6937,6 +6994,7 @@ dependencies = [
  "phoenix-scheduler",
  "phoenix-security",
  "phoenix-skills",
+ "phoenix-storage",
  "phoenix-trust",
  "phoenix-unified-exec",
  "phoenix-web",

@@ -1,29 +1,13 @@
-/// Phoenix Storage - Compatibility shim for SurrealDB
-///
-/// This crate provides storage types and traits that allow the project
-/// to compile using SurrealDB as the durable store.
-///
-/// All types and traits now resolve to their SurrealDB implementations
-/// via the `phoenix_storage_surrealdb` crate.
-///
-/// To use the original SQLite backend, this crate was the storage layer.
-/// It has been restored as a compatibility shim with type mappings to SurrealDB.
-///
-/// # Type Mappings
-///
-/// This crate defines type aliases and traits that map to SurrealDB types.
-/// For the actual SurrealDB implementations, use `phoenix_storage_surrealdb`.
-///
-/// # Examples
-///
-/// ```ignore
-/// use phoenix_storage::Store;
-/// use phoenix_storage::McpTaskRow;
-///
-/// // McpTaskRow maps to surrealdb::types::Value
-/// let row: McpTaskRow = surrealdb::types::Value::Null;
-/// ```
-///
+//! Backend-neutral storage contracts for Phoenix.
+//!
+//! Concrete primary repositories belong to `phoenix-storage-surrealdb`.
+//! Contracts must not open a database or import its engine into configuration,
+//! protocol, and plugin consumers.
+//!
+//! The compatibility surface in this checkout is still incomplete: `Store` below
+//! is a key/value trait, not the concrete legacy Store expected by some callers.
+//! Do not mistake these declarations for complete application storage parity.
+
 /// Core storage trait for key-value operations
 ///
 /// This is a simplified store trait used by various Phoenix components
@@ -103,9 +87,9 @@ pub struct McpTaskRow {
     /// The thread ID the task belongs to
     pub thread_id: String,
     /// The run ID associated with the task
-    pub run_id: String,
+    pub run_id: Option<String>,
     /// The tool call identifier
-    pub tool_call_id: String,
+    pub tool_call_id: Option<String>,
     /// The server/agent name
     pub server_id: String,
     /// The driver name
@@ -119,7 +103,7 @@ pub struct McpTaskRow {
     /// The poll tool name
     pub poll_tool: String,
     /// The cancel tool name
-    pub cancel_tool: String,
+    pub cancel_tool: Option<String>,
     /// The result JSON (optional)
     pub result_json: Option<String>,
     /// The result preview (optional)
@@ -141,13 +125,13 @@ pub struct McpTaskRow {
     /// Last poll error (optional)
     pub last_poll_error: Option<String>,
     /// Poll attempt count
-    pub poll_attempt_count: i32,
+    pub poll_attempt_count: u32,
     /// Consecutive poll error count
-    pub consecutive_poll_error_count: i32,
+    pub consecutive_poll_error_count: u32,
     /// Next poll at time (optional)
     pub next_poll_at: Option<String>,
     /// Cancel attempt count
-    pub cancel_attempt_count: i32,
+    pub cancel_attempt_count: u32,
     /// Last cancel error (optional)
     pub last_cancel_error: Option<String>,
     /// Next cancel at time (optional)
@@ -157,7 +141,7 @@ pub struct McpTaskRow {
     /// Notification error (optional)
     pub notification_error: Option<String>,
     /// Notification attempt count
-    pub notification_attempt_count: i32,
+    pub notification_attempt_count: u32,
     /// Notification run ID (optional)
     pub notification_run_id: Option<String>,
     /// Notification next at time (optional)
@@ -167,9 +151,9 @@ pub struct McpTaskRow {
     /// Notification lease expires at (optional)
     pub notification_lease_expires_at: Option<String>,
     /// Notification dispatch attempt
-    pub notification_dispatch_attempt: i32,
+    pub notification_dispatch_attempt: u32,
     /// Notification capacity wait count
-    pub notification_capacity_wait_count: i32,
+    pub notification_capacity_wait_count: u32,
     /// Lease owner (optional)
     pub lease_owner: Option<String>,
     /// Lease expires at (optional)
@@ -183,74 +167,93 @@ pub struct McpTaskRow {
 }
 
 impl McpTaskRow {
-    pub fn validate(&self) -> anyhow::Result<()> {
+    pub fn validate(&self) -> phoenix_core::Result<()> {
         if self.driver_data_json.is_empty() {
-            anyhow::bail!("MCP task driver_data_json must not be empty");
+            return Err(phoenix_core::PhoenixError::Invalid(
+                "MCP task driver_data_json must not be empty".into(),
+            ));
         }
 
         if self.id.is_empty() {
-            anyhow::bail!("MCP task id must not be empty");
+            return Err(phoenix_core::PhoenixError::Invalid(
+                "MCP task id must not be empty".into(),
+            ));
         }
         if self.owner_id.is_empty() {
-            anyhow::bail!("MCP task owner_id must not be empty");
+            return Err(phoenix_core::PhoenixError::Invalid(
+                "MCP task owner_id must not be empty".into(),
+            ));
         }
         if self.thread_id.is_empty() {
-            anyhow::bail!("MCP task thread_id must not be empty");
+            return Err(phoenix_core::PhoenixError::Invalid(
+                "MCP task thread_id must not be empty".into(),
+            ));
         }
         if self.server_id.is_empty() {
-            anyhow::bail!("MCP task server_id must not be empty");
+            return Err(phoenix_core::PhoenixError::Invalid(
+                "MCP task server_id must not be empty".into(),
+            ));
         }
         if self.task_name.is_empty() {
-            anyhow::bail!("MCP task task_name must not be empty");
+            return Err(phoenix_core::PhoenixError::Invalid(
+                "MCP task task_name must not be empty".into(),
+            ));
         }
         if self.status.is_empty() {
-            anyhow::bail!("MCP task status must not be empty");
+            return Err(phoenix_core::PhoenixError::Invalid(
+                "MCP task status must not be empty".into(),
+            ));
         }
         if self.poll_tool.is_empty() {
-            anyhow::bail!("MCP task poll_tool must not be empty");
+            return Err(phoenix_core::PhoenixError::Invalid(
+                "MCP task poll_tool must not be empty".into(),
+            ));
         }
-        if self.cancel_tool.is_empty() {
-            anyhow::bail!("MCP task cancel_tool must not be empty");
+        if self.cancel_tool.as_deref().is_some_and(str::is_empty) {
+            return Err(phoenix_core::PhoenixError::Invalid(
+                "MCP task cancel_tool must not be empty when provided".into(),
+            ));
         }
         Ok(())
     }
 }
 
+/// Async, owner-scoped contract implemented by the primary SurrealDB adapter.
+/// Scoping must produce a real restricted repository view, never a no-op fallback.
+#[async_trait::async_trait]
 pub trait McpTaskRepository: Send + Sync + 'static {
-    fn list_worker_owners(&self) -> anyhow::Result<Vec<String>>;
-    fn insert(&self, task: &McpTaskRow) -> anyhow::Result<()>;
-    fn get(&self, thread_id: &str, task_id: &str) -> anyhow::Result<Option<McpTaskRow>>;
-    fn list(&self, thread_id: &str, limit: usize) -> anyhow::Result<Vec<McpTaskRow>>;
-    fn update_status(
+    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn McpTaskRepository>;
+    async fn list_worker_owners(&self) -> phoenix_core::Result<Vec<String>>;
+    async fn insert(&self, task: &McpTaskRow) -> phoenix_core::Result<()>;
+    async fn get(&self, thread_id: &str, task_id: &str)
+        -> phoenix_core::Result<Option<McpTaskRow>>;
+    async fn list(&self, thread_id: &str, limit: usize) -> phoenix_core::Result<Vec<McpTaskRow>>;
+    async fn update_status(
         &self,
         thread_id: &str,
         task_id: &str,
         status: &str,
         result_json: Option<&str>,
         error: Option<&str>,
-    ) -> anyhow::Result<bool>;
-    fn request_cancel(
-        &self,
-        thread_id: &str,
-        task_id: &str,
-    ) -> anyhow::Result<bool>;
-    fn list_pollable(&self, limit: usize) -> anyhow::Result<Vec<McpTaskRow>>;
-    fn claim_notification_work(
+    ) -> phoenix_core::Result<bool>;
+    async fn request_cancel(&self, thread_id: &str, task_id: &str) -> phoenix_core::Result<bool>;
+    async fn list_pollable(&self, limit: usize) -> phoenix_core::Result<Vec<McpTaskRow>>;
+    async fn claim_notification_work(
         &self,
         now: &str,
         lease_owner: &str,
         lease_expires_at: &str,
         limit: usize,
-    ) -> anyhow::Result<Vec<McpTaskRow>>;
-    fn mark_notification_dispatched(
+    ) -> phoenix_core::Result<Vec<McpTaskRow>>;
+    async fn mark_notification_dispatched(
         &self,
         task_id: &str,
         lease_owner: &str,
         run_id: &str,
         next_notification_at: &str,
         dispatched_at: &str,
-    ) -> anyhow::Result<bool>;
-    fn finish_notification_run(
+    ) -> phoenix_core::Result<bool>;
+    async fn finish_notification_run(
         &self,
         task_id: &str,
         lease_owner: &str,
@@ -258,46 +261,46 @@ pub trait McpTaskRepository: Send + Sync + 'static {
         next_notification_at: Option<&str>,
         error: Option<&str>,
         observed_at: &str,
-    ) -> anyhow::Result<bool>;
-    fn defer_notification_run(
+    ) -> phoenix_core::Result<bool>;
+    async fn defer_notification_run(
         &self,
         task_id: &str,
         lease_owner: &str,
         next_notification_at: &str,
         observed_at: &str,
-    ) -> anyhow::Result<bool>;
-    fn release_notification_claim(
+    ) -> phoenix_core::Result<bool>;
+    async fn release_notification_claim(
         &self,
         task_id: &str,
         lease_owner: &str,
         next_notification_at: &str,
         error: Option<&str>,
         count_failure: bool,
-    ) -> anyhow::Result<bool>;
-    fn defer_notification_capacity(
+    ) -> phoenix_core::Result<bool>;
+    async fn defer_notification_capacity(
         &self,
         task_id: &str,
         lease_owner: &str,
         next_notification_at: &str,
         error: &str,
         deferred_at: &str,
-    ) -> anyhow::Result<bool>;
-    fn dead_letter_notification(
+    ) -> phoenix_core::Result<bool>;
+    async fn dead_letter_notification(
         &self,
         task_id: &str,
         lease_owner: &str,
         error: &str,
         count_failure: bool,
         dead_lettered_at: &str,
-    ) -> anyhow::Result<bool>;
-    fn claim_due_tasks(
+    ) -> phoenix_core::Result<bool>;
+    async fn claim_due_tasks(
         &self,
         now: &str,
         lease_owner: &str,
         lease_expires_at: &str,
         limit: usize,
-    ) -> anyhow::Result<Vec<McpTaskRow>>;
-    fn apply_snapshot(
+    ) -> phoenix_core::Result<Vec<McpTaskRow>>;
+    async fn apply_snapshot(
         &self,
         task_id: &str,
         lease_owner: &str,
@@ -310,22 +313,22 @@ pub trait McpTaskRepository: Send + Sync + 'static {
         error: Option<&str>,
         next_poll_at: Option<&str>,
         polled_at: &str,
-    ) -> anyhow::Result<bool>;
-    fn release_claim(
+    ) -> phoenix_core::Result<bool>;
+    async fn release_claim(
         &self,
         task_id: &str,
         lease_owner: &str,
         next_poll_at: &str,
         error: &str,
-    ) -> anyhow::Result<bool>;
-    fn claim_cancel_requests(
+    ) -> phoenix_core::Result<bool>;
+    async fn claim_cancel_requests(
         &self,
         now: &str,
         lease_owner: &str,
         lease_expires_at: &str,
         limit: usize,
-    ) -> anyhow::Result<Vec<McpTaskRow>>;
-    fn apply_cancel_snapshot(
+    ) -> phoenix_core::Result<Vec<McpTaskRow>>;
+    async fn apply_cancel_snapshot(
         &self,
         task_id: &str,
         lease_owner: &str,
@@ -333,12 +336,12 @@ pub trait McpTaskRepository: Send + Sync + 'static {
         result_json: Option<&str>,
         error: Option<&str>,
         completed_at: &str,
-    ) -> anyhow::Result<bool>;
-    fn release_cancel_claim(
+    ) -> phoenix_core::Result<bool>;
+    async fn release_cancel_claim(
         &self,
         task_id: &str,
         lease_owner: &str,
         next_cancel_at: &str,
         error: &str,
-    ) -> anyhow::Result<bool>;
+    ) -> phoenix_core::Result<bool>;
 }

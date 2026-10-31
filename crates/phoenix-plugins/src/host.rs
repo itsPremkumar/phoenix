@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1032,11 +1032,18 @@ impl ExternalPluginHost {
     /// External process health is not probed here; this reports mount state only.
     pub fn statuses(&self) -> Vec<crate::PluginStatus> {
         let active = self.plugins.iter().map(|plugin| {
-            external_plugin_status(
+            let mut status = external_plugin_status(
                 &plugin.manifest,
                 crate::PluginState::Active,
                 None,
-            )
+            );
+            // Report the validated discovered tools, not an optional stale manifest list.
+            status.capabilities = plugin
+                .tools
+                .iter()
+                .map(|tool| format!("tool.{}", tool.name))
+                .collect();
+            status
         });
         active.chain(self.failed_plugins.iter().cloned()).collect()
     }
