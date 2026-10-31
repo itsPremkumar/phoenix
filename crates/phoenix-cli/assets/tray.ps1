@@ -8,6 +8,9 @@
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][int]$Port,
+    [string]$UiUrl = 'http://127.0.0.1:3000',
+    [string]$StateDir = '',
+    [string]$WorkingDir = '',
     [Parameter(Mandatory = $false)][string]$LogDir = "",
     [Parameter(Mandatory = $false)][switch]$Quiet
 )
@@ -15,6 +18,18 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Net.Http
+if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
+    throw 'The Phoenix tray host requires PowerShell -STA.'
+}
+if (-not [Environment]::UserInteractive) { throw 'The Phoenix tray requires an interactive Windows desktop.' }
+if (-not $WorkingDir) { $WorkingDir = (Get-Location).Path }
+if (-not $StateDir) { $StateDir = Join-Path $env:APPDATA 'phoenix\tray' }
+[System.IO.Directory]::CreateDirectory($StateDir) | Out-Null
+$pidPath = Join-Path $StateDir 'tray.pid'
+$uiAddress = [Uri]$UiUrl
+if ($uiAddress.Scheme -notin @('http', 'https')) { throw 'The tray UI address must use HTTP(S).' }
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class PhoenixTrayIcons { [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr handle); }'
 
 # One tray per desktop session. A named mutex is the cheapest reliable guard:
 # `phoenix tray` may be started by the startup entry, by the user, or by both.
@@ -62,23 +77,42 @@ function New-PhoenixIcon {
     ))
 
     $handle = $bmp.GetHicon()
-    $icon = [System.Drawing.Icon]::FromHandle($handle)
+    $icon = [System.Drawing.Icon]::FromHandle($handle).Clone()
+    [void][PhoenixTrayIcons]::DestroyIcon($handle)
     $graphics.Dispose()
     $bmp.Dispose()
     $disc.Dispose(); $body.Dispose(); $core.Dispose()
     return $icon
 }
 
+$httpHandler = [System.Net.Http.HttpClientHandler]::new()
+$httpHandler.UseProxy = $false
+$httpClient = [System.Net.Http.HttpClient]::new($httpHandler)
+$httpClient.Timeout = [TimeSpan]::FromSeconds(2)
+$script:healthTask = $null
+$script:nextProbe = [DateTime]::MinValue
+
+# Keep HTTP off the WinForms thread: a slow backend must not freeze the icon/menu.
 function Test-PhoenixHealth {
+    if ($null -eq $script:healthTask) {
+        if ([DateTime]::UtcNow -lt $script:nextProbe) { return $null }
+        $script:healthTask = $httpClient.GetAsync(("http://127.0.0.1:{0}/api/ready" -f $Port))
+        return $null
+    }
+    if (-not $script:healthTask.IsCompleted) { return $null }
     try {
-        $response = Invoke-WebRequest -Uri ("http://127.0.0.1:{0}/api/health" -f $Port) -UseBasicParsing -TimeoutSec 8
-        if ($response.StatusCode -eq 200) {
-            $payload = $response.Content | ConvertFrom-Json
+        $response = $script:healthTask.GetAwaiter().GetResult()
+        if ($response.IsSuccessStatusCode) {
+            $payload = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
             return [pscustomobject]@{ Up = $true; Detail = ("running ({0})" -f $payload.version) }
         }
         return [pscustomobject]@{ Up = $false; Detail = ("HTTP {0}" -f $response.StatusCode) }
     } catch {
-        return [pscustomobject]@{ Up = $false; Detail = 'stopped' }
+        return [pscustomobject]@{ Up = $false; Detail = 'not ready or unreachable' }
+    } finally {
+        if ($response) { $response.Dispose() }
+        $script:healthTask = $null
+        $script:nextProbe = [DateTime]::UtcNow.AddSeconds(10)
     }
 }
 
@@ -89,6 +123,10 @@ function Get-AutostartEnabled {
     } catch {
         return $false
     }
+}
+
+function Open-PhoenixUi {
+    Start-Process -FilePath $Exe -ArgumentList @('tray', '--open') -WorkingDirectory $WorkingDir -WindowStyle Hidden | Out-Null
 }
 
 function Set-Autostart {
@@ -102,18 +140,22 @@ function Set-Autostart {
 }
 
 function Start-PhoenixService {
+    $connection = [System.Net.Sockets.TcpClient]::new()
+    try {
+        if ($connection.ConnectAsync('127.0.0.1', $Port).Wait(500) -and $connection.Connected) { return }
+    } catch { } finally { $connection.Dispose() }
     # `service run` is the supervisor itself: it owns the server, restarts it on
     # failure and writes the pid file that `service stop` reads. Starting it directly
     # keeps the tray independent of Task Scheduler quoting, which is fragile.
-    Start-Process -FilePath $Exe -ArgumentList @('service', 'run') -WindowStyle Hidden | Out-Null
+    Start-Process -FilePath $Exe -ArgumentList @('service', 'run') -WorkingDirectory $WorkingDir -WindowStyle Hidden | Out-Null
 }
 
 function Stop-PhoenixService {
-    Start-Process -FilePath $Exe -ArgumentList @('service', 'stop') -WindowStyle Hidden | Out-Null
+    Start-Process -FilePath $Exe -ArgumentList @('service', 'stop') -WorkingDirectory $WorkingDir -WindowStyle Hidden | Out-Null
 }
 
 function Restart-PhoenixService {
-    Start-Process -FilePath $Exe -ArgumentList @('service', 'stop') -WindowStyle Hidden -Wait | Out-Null
+    Start-Process -FilePath $Exe -ArgumentList @('service', 'stop') -WorkingDirectory $WorkingDir -WindowStyle Hidden -Wait | Out-Null
     Start-Sleep -Seconds 2
     Start-PhoenixService
 }
@@ -127,7 +169,7 @@ $context.ShowImageMargin = $false
 
 $openItem = $context.Items.Add('Open Phoenix')
 $openItem.Font = New-Object System.Drawing.Font($openItem.Font, [System.Drawing.FontStyle]::Bold)
-$openItem.add_Click({ Start-Process ("http://127.0.0.1:{0}" -f $Port) })
+$openItem.add_Click({ Open-PhoenixUi })
 
 $statusItem = $context.Items.Add('Checking...')
 $statusItem.Enabled = $false
@@ -135,6 +177,7 @@ $statusItem.Enabled = $false
 $context.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
 
 $startItem = $context.Items.Add('Start server')
+$startItem.Enabled = $false
 $startItem.add_Click({ Start-PhoenixService })
 $stopItem = $context.Items.Add('Stop server')
 $stopItem.add_Click({ Stop-PhoenixService })
@@ -161,7 +204,6 @@ $context.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-N
 $quitItem = $context.Items.Add('Quit tray')
 $quitItem.add_Click({
     $script:tray.Visible = $false
-    $script:tray.Dispose()
     [System.Windows.Forms.Application]::Exit()
 })
 
@@ -172,12 +214,13 @@ $tray.Visible = $true
 $tray.ContextMenuStrip = $context
 $tray.add_MouseDoubleClick({
     if ($_.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
-        Start-Process ("http://127.0.0.1:{0}" -f $Port)
+        Open-PhoenixUi
     }
 })
 
 $refresh = {
     $health = Test-PhoenixHealth
+    if ($null -eq $health) { return }
     $script:healthy = $health.Up
     $tray.Icon = if ($health.Up) { $iconActive } else { $iconIdle }
     $label = ("Phoenix - {0}" -f $health.Detail)
@@ -191,28 +234,31 @@ $refresh = {
 
 & $refresh
 
-# At login the tray is the first thing the operator sees. If the agent is not up yet,
-# ask the service to start it once. A deliberate one-shot: the tray never fights an
-# operator who stopped the server on purpose.
-if (-not $script:healthy) {
-    Start-PhoenixService
-    Start-Sleep -Seconds 3
-    & $refresh
-}
+# Rust makes the one-shot startup decision. The host never starts a duplicate
+# server just because a readiness request is slow or still pending.
 
 $timer = New-Object System.Windows.Forms.Timer
-$timer.Interval = 10000
+$timer.Interval = 1000
 $timer.add_Tick($refresh)
 $timer.Start()
 
 if (-not $Quiet) { Write-Host ("Phoenix tray started for 127.0.0.1:{0}" -f $Port) }
+[System.IO.File]::WriteAllText($pidPath, $PID.ToString(), [System.Text.Encoding]::ASCII)
 
-[System.Windows.Forms.Application]::Run()
-
-$timer.Stop()
-$timer.Dispose()
-$tray.Visible = $false
-$tray.Dispose()
-$context.Dispose()
-[void]$mutex.ReleaseMutex()
-$mutex.Dispose()
+try {
+    [System.Windows.Forms.Application]::Run()
+} finally {
+    $timer.Stop()
+    $timer.Dispose()
+    $httpClient.Dispose()
+    $tray.Visible = $false
+    $tray.Dispose()
+    $context.Dispose()
+    $iconActive.Dispose()
+    $iconIdle.Dispose()
+    if ((Get-Content -LiteralPath $pidPath -ErrorAction SilentlyContinue) -eq $PID.ToString()) {
+        Remove-Item -LiteralPath $pidPath -ErrorAction SilentlyContinue
+    }
+    [void]$mutex.ReleaseMutex()
+    $mutex.Dispose()
+}

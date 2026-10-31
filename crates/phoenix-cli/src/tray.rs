@@ -46,10 +46,35 @@ pub struct Options {
 
 /// Directory holding the written host script and its pid file.
 fn tray_dir() -> PathBuf {
-    std::env::current_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join(".phoenix")
-        .join("tray")
+    phoenix_supervisor::state::state_home().join("tray")
+}
+
+const DEFAULT_UI_URL: &str = "http://127.0.0.1:3000";
+
+fn frontend_url() -> Result<String> {
+    let value = std::env::var("PHOENIX_FRONTEND_URL")
+        .unwrap_or_else(|_| DEFAULT_UI_URL.to_string());
+    let url = reqwest::Url::parse(value.trim()).context("PHOENIX_FRONTEND_URL is not a valid URL")?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        anyhow::bail!("PHOENIX_FRONTEND_URL must be an absolute HTTP(S) URL");
+    }
+    Ok(url.to_string())
+}
+
+/// Login entries have no working directory. Locate the project instead of
+/// trying to write tray state beneath Windows/System32.
+fn prepare_workspace(exe: &std::path::Path) -> Result<PathBuf> {
+    // A global AppData config must not make a project-specific login entry use
+    // Windows/System32 as its working directory for relative datastore paths.
+    if std::env::var_os("PHOENIX_CONFIG").is_none()
+        && !std::env::current_dir()?.join("phoenix.toml").is_file()
+    {
+        if let Some(root) = exe.ancestors().find(|path| path.join("phoenix.toml").is_file()) {
+            std::env::set_current_dir(root).context("the Phoenix tray workspace could not be selected")?;
+            phoenix_config::load_dotenv();
+        }
+    }
+    std::env::current_dir().context("the Phoenix tray working directory could not be located")
 }
 
 /// Port the tray probes and opens.
@@ -62,6 +87,7 @@ fn server_port() -> u16 {
 /// Run the requested tray action.
 pub fn run(options: Options) -> Result<i32> {
     let exe = std::env::current_exe().context("the Phoenix program could not be located")?;
+    let _workspace = prepare_workspace(&exe)?;
     let port = server_port();
 
     if options.install {
@@ -77,11 +103,12 @@ pub fn run(options: Options) -> Result<i32> {
         println!("startup:  {}", if autostart_installed() { "registered" } else { "not registered" });
         println!("icon:     {}", if pid_alive() { "running" } else { "not running" });
         println!("server:   {}", health_summary(port));
-        println!("ui:       http://127.0.0.1:{port}");
+        println!("ui:       {}", frontend_url()?);
+        println!("tray log: {}", tray_dir().join("stderr.log").display());
         return Ok(0);
     }
     if options.open {
-        open_ui(port)?;
+        open_ui()?;
         return Ok(0);
     }
     if options.install || options.uninstall {
@@ -99,7 +126,11 @@ pub fn run(options: Options) -> Result<i32> {
 /// step that decides "is Phoenix running" in the binary that owns the service, and it
 /// happens before the icon appears, so the icon never starts in a wrong state.
 fn ensure_agent(exe: &std::path::Path, port: u16) -> bool {
-    if health_summary(port).starts_with("healthy") {
+    // An alive-but-starting server must not trigger a duplicate supervisor.
+    if std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        std::time::Duration::from_secs(1),
+    ).is_ok() {
         return false;
     }
     let started = Command::new(exe)
@@ -109,10 +140,6 @@ fn ensure_agent(exe: &std::path::Path, port: u16) -> bool {
         .stderr(Stdio::null())
         .spawn()
         .is_ok();
-    if started {
-        // Give the supervisor a moment to bind before the icon probes it.
-        std::thread::sleep(std::time::Duration::from_millis(2500));
-    }
     started
 }
 
@@ -125,15 +152,15 @@ fn launch(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
     std::fs::write(&script, SCRIPT)
         .with_context(|| format!("the tray host could not be written to {}", script.display()))?;
 
-    let log_dir = std::env::current_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join(".phoenix")
-        .join("logs");
+    let log_dir = phoenix_supervisor::state::state_home().join("logs");
+    let working_dir = std::env::current_dir()?;
+    let ui_url = frontend_url()?;
 
     let mut command = Command::new("powershell");
     command
         .arg("-NoProfile")
         .arg("-NonInteractive")
+        .arg("-STA")
         .arg("-ExecutionPolicy")
         .arg("Bypass")
         .arg("-WindowStyle")
@@ -150,15 +177,22 @@ fn launch(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
         .arg(exe)
         .arg("-Port")
         .arg(port.to_string())
+        .arg("-UiUrl")
+        .arg(&ui_url)
+        .arg("-StateDir")
+        .arg(&dir)
+        .arg("-WorkingDir")
+        .arg(&working_dir)
         .arg("-LogDir")
         .arg(&log_dir);
     if quiet {
         command.arg("-Quiet");
     }
     command
+        .current_dir(&working_dir)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stdout(std::fs::File::create(dir.join("stdout.log"))?)
+        .stderr(std::fs::File::create(dir.join("stderr.log"))?);
 
     let agent_started = ensure_agent(exe, port);
 
@@ -168,12 +202,14 @@ fn launch(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
     if agent_started && !quiet {
         println!("  the agent was not answering, so the supervisor was started");
     }
-    let pid_path = dir.join("tray.pid");
-    let _ = std::fs::write(&pid_path, child.id().to_string());
+    // The host owns its PID file. A duplicate host exits at the mutex and must
+    // never overwrite the live host's PID with its short-lived launcher PID.
 
     if !quiet {
-        println!("Phoenix tray started (pid {}) for http://127.0.0.1:{port}", child.id());
+        println!("Phoenix tray host launched (pid {}) for http://127.0.0.1:{port}", child.id());
         println!("  host script: {}", script.display());
+        println!("  frontend: {ui_url}");
+        println!("  tray log: {}", dir.join("stderr.log").display());
         println!("  right-click the icon for status, server control and startup options");
     }
     Ok(())
@@ -232,11 +268,15 @@ fn pid_alive() -> bool {
         return false;
     };
     Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
         .output()
         .map(|output| {
             let text = String::from_utf8_lossy(&output.stdout).to_string();
-            text.contains(&pid.to_string())
+            text.lines().any(|line| {
+                let fields = line.trim_matches('"').split("\",\"").collect::<Vec<_>>();
+                fields.len() >= 2 && fields[0].eq_ignore_ascii_case("powershell.exe")
+                    && fields[1] == pid.to_string()
+            })
         })
         .unwrap_or(false)
 }
@@ -251,13 +291,13 @@ fn health_summary(port: u16) -> String {
 
     let Ok(mut stream) = std::net::TcpStream::connect_timeout(
         &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
-        std::time::Duration::from_millis(10_000),
+        std::time::Duration::from_secs(2),
     ) else {
         return "not reachable".to_string();
     };
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(10_000)));
-    let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(10_000)));
-    let request = format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(2)));
+    let request = format!("GET /api/ready HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     if stream.write_all(request.as_bytes()).is_err() {
         return "not reachable".to_string();
     }
@@ -274,13 +314,51 @@ fn health_summary(port: u16) -> String {
 }
 
 /// Open the web UI in the default browser.
-fn open_ui(port: u16) -> Result<()> {
-    let url = format!("http://127.0.0.1:{port}");
+fn open_ui() -> Result<()> {
+    let url = frontend_url()?;
+    ensure_frontend(&url)?;
     Command::new("cmd")
         .args(["/C", "start", "", &url])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .context("the browser could not be started")?;
+    Ok(())
+}
+
+/// Opening the tray's UI starts the already-built local frontend on demand.
+/// It never installs services, rebuilds source, or starts a second listener.
+fn ensure_frontend(url: &str) -> Result<()> {
+    let address = reqwest::Url::parse(url)?;
+    if !matches!(address.host_str(), Some("127.0.0.1" | "localhost")) {
+        return Ok(());
+    }
+    let port = address.port_or_known_default().unwrap_or(3000);
+    if std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        std::time::Duration::from_secs(1),
+    ).is_ok() {
+        return Ok(());
+    }
+    let frontend = std::env::current_dir()?.join("apps").join("frontend");
+    let entry = frontend.join("node_modules/next/dist/bin/next");
+    if !entry.is_file() || !frontend.join(".next/BUILD_ID").is_file() {
+        anyhow::bail!("the built Phoenix frontend is missing; build apps/frontend before opening the tray UI");
+    }
+    let logs = phoenix_supervisor::state::state_home().join("logs");
+    std::fs::create_dir_all(&logs)?;
+    Command::new("node")
+        .arg(&entry)
+        .args(["start", "-H", "127.0.0.1", "-p", &port.to_string()])
+        .current_dir(&frontend)
+        .env("PHOENIX_API_URL", format!("http://127.0.0.1:{}", server_port()))
+        .env("NEXT_PUBLIC_GATEWAY_URL", "/api")
+        .env("NODE_OPTIONS", "--max-old-space-size=512")
+        .env("NEXT_TELEMETRY_DISABLED", "1")
+        .stdin(Stdio::null())
+        .stdout(std::fs::File::create(logs.join("frontend.stdout.log"))?)
+        .stderr(std::fs::File::create(logs.join("frontend.stderr.log"))?)
+        .spawn()
+        .context("the Phoenix frontend could not be started; Node.js must be on PATH")?;
     Ok(())
 }

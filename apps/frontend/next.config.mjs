@@ -73,6 +73,7 @@ const PROD_DIST_DIR = ".next";
 
 /** @type {(phase: string) => import('next').NextConfig} */
 export default function nextConfig(phase) {
+  const lowMemoryBuild = process.env.PHOENIX_LOW_MEMORY === "1";
   return {
     reactStrictMode: true,
     devIndicators: false,
@@ -83,6 +84,15 @@ export default function nextConfig(phase) {
     // Pin the tracing root to this app: a stray package-lock.json in an ancestor
     // folder (e.g. the Windows home dir) otherwise hijacks workspace inference.
     outputFileTracingRoot: __dirname,
+    experimental: {
+      webpackMemoryOptimizations: true,
+      ...(lowMemoryBuild ? {
+        cpus: 1,
+        webpackBuildWorker: true,
+        parallelServerCompiles: false,
+        parallelServerBuildTraces: false,
+      } : {}),
+    },
     async headers() {
       return [
         {
