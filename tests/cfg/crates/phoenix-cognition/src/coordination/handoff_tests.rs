@@ -1,0 +1,45 @@
+// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-cognition\src\coordination\handoff.rs
+// original inline module name: tests
+
+    use super::*;
+
+    #[test]
+    fn build_payload_carries_all_three_sections() {
+        let payload = build_payload(
+            &["the user prefers tabs".into()],
+            &[WorkingEntry {
+                key: "task".into(),
+                text: "port the store".into(),
+                token_estimate: 5,
+                pinned: true,
+            }],
+            &["Acme is the client".into()],
+        );
+        assert_eq!(payload["memory_blocks"][0], "the user prefers tabs");
+        assert_eq!(payload["working_entries"][0]["key"], "task");
+        assert_eq!(payload["working_entries"][0]["pinned"], true);
+        assert_eq!(payload["entity_notes"][0], "Acme is the client");
+    }
+
+    #[test]
+    fn build_payload_works_on_empty_inputs() {
+        let payload = build_payload(&[], &[], &[]);
+        assert!(payload["memory_blocks"].as_array().unwrap().is_empty());
+        assert!(payload["working_entries"].as_array().unwrap().is_empty());
+        assert!(payload["entity_notes"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn render_lists_each_handoff_once() {
+        let handoffs = vec![HandoffRecord {
+            record_id: "h1".into(),
+            from_agent: "parent".into(),
+            to_agent: "child".into(),
+            summary: "terrain mapped".into(),
+            payload: serde_json::Value::Null,
+            state: "open".into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+        }];
+        let text = render(&handoffs);
+        assert_eq!(text, "=> parent -> child: terrain mapped");
+    }
