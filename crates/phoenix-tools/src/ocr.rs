@@ -242,11 +242,6 @@ pub fn ocr_local_production(config: &LocalOcrConfig, image: &[u8]) -> LocalOcrOu
     ocr_local(config, image, &run_tesseract)
 }
 
-/// The timeout one engine subprocess observes when run through the async
-/// wrapper; the sync transport relies on the caller's overall request bounds.
-pub const ENGINE_TIMEOUT: Duration = Duration::from_secs(ENGINE_TIMEOUT_SECONDS);
-const ENGINE_TIMEOUT_SECONDS: u64 = 60;
-
 #[cfg(test)]
 mod tests {
     use super::*;

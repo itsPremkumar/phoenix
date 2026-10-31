@@ -822,6 +822,7 @@ async fn run_swarm_async(
         );
     }
     let body = body.map(|Json(body)| body).unwrap_or(Value::Null);
+    let mut policy_verdict: Option<String> = None;
     let owner_id = crate::memory_owner_for_principal(&principal);
     let swarms = state.swarms().scoped_to(&owner_id);
     let current = match swarms.get_swarm(&swarm_id).await {
@@ -851,6 +852,45 @@ async fn run_swarm_async(
     // held out of execution until the evaluated consensus says approved. The
     // flag lives in the goal's plan document and the result in the newest
     // swarm_consensus ledger record.
+    // Runtime policy enforcement: the operator's policy engine gates a swarm
+    // start like every other side effect. A deny refuses; an approval verdict
+    // proceeds but is recorded on the launch receipt, because the operator's
+    // approval flow for swarm runs is the swarm consensus gate itself.
+    {
+        let verdict = match crate::routes::policy::admission_verdict(
+            &state,
+            &owner_id,
+            "swarm.run",
+            "operator",
+            &goal_id.to_string(),
+        )
+        .await
+        {
+            Ok(verdict) => verdict,
+            Err(error) => {
+                return crate::api_error(
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    error,
+                );
+            }
+        };
+        let word = verdict
+            .get("verdict")
+            .and_then(Value::as_str)
+            .unwrap_or("approval")
+            .to_string();
+        if word == "deny" {
+            let reason = verdict
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("operator policy");
+            return crate::api_error(
+                axum::http::StatusCode::FORBIDDEN,
+                format!("the operator policy engine denied this swarm start: {reason}"),
+            );
+        }
+        policy_verdict = Some(word);
+    }
     let tasks_before_gate = state
         .tasks()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
@@ -916,6 +956,7 @@ async fn run_swarm_async(
         "swarm_id": swarm_id,
         "objective": body.get("objective").cloned().unwrap_or(Value::Null),
         "execution": "phoenix_durable_task_worker",
+        "policy_verdict": policy_verdict,
         "requested_at": crate::routes::iso_now(),
     });
     let record = match ledger

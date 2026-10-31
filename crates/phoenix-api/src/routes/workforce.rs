@@ -1635,6 +1635,7 @@ async fn swarm_supervisor_tick(
     let threshold = basis * SWARM_STRAGGLER_FACTOR;
     let now = chrono::Utc::now();
     let mut stragglers = Vec::new();
+    let mut requeued: Vec<Value> = Vec::new();
     for row in &rows {
         if row.state != TaskState::Running.as_str() {
             continue;
@@ -1653,6 +1654,46 @@ async fn swarm_supervisor_tick(
                 "elapsed_seconds": (elapsed * 1000.0).round() / 1000.0,
                 "attempts": row.attempts,
             }));
+            // Speculative racing, bounded the way Phoenix's lease model
+            // supports: a straggler past 2x the threshold with attempts
+            // remaining and auto_replan enabled is requeued, so the worker
+            // pool can claim a second attempt while the first worker is still
+            // live. The first terminal result wins — the loser's completion is
+            // fenced by its stale lease, which is the storage layer's own
+            // fence. Alpha's backup instead keeps the original lease alive and
+            // runs a second worker under the same task id; Phoenix's fence
+            // makes that a requeue, and the difference is disclosed.
+            if elapsed > threshold * 2.0
+                && (row.attempts as u64) < (row.max_attempts as u64)
+                && swarm_plan_bool(&plan, "auto_replan")
+            {
+                if let Ok(task_id) = TaskId::from_str(&row.id) {
+                    match tasks.update_task_state(task_id, TaskState::Pending).await {
+                        Ok(()) => {
+                            requeued.push(json!({
+                                "task_id": row.id,
+                                "title": row.title,
+                                "detail": "speculatively requeued for a second attempt; the original worker is still live and the first terminal result wins",
+                            }));
+                            let _ = swarms
+                                .record_swarm_task_checkpoint(
+                                    &swarm.id,
+                                    &row.id,
+                                    "supervisor",
+                                    &format!(
+                                        "speculative requeue: task {} straggled {:.0}s (threshold {:.0}s); requeued for a racing second attempt",
+                                        row.id, elapsed, threshold
+                                    ),
+                                    &json!({"task_id": row.id, "elapsed_seconds": (elapsed * 1000.0).round() / 1000.0}),
+                                )
+                                .await;
+                        }
+                        Err(error) => {
+                            tracing::debug!(swarm_id = %swarm.id, task_id = %row.id, %error, "speculative requeue refused by the storage layer");
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1913,6 +1954,7 @@ async fn swarm_supervisor_tick(
         "ready_tasks": ready,
         "lease_recovered": lease_recovered,
         "stragglers": stragglers,
+        "speculatively_requeued": requeued,
         "straggler_threshold_seconds": (threshold * 1000.0).round() / 1000.0,
         "measured_completed_duration_seconds": (measured_avg * 1000.0).round() / 1000.0,
         "declared_duration_seconds": SWARM_DEFAULT_DECLARED_SECONDS,

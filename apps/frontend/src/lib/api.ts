@@ -738,6 +738,30 @@ export async function probeFreeModels(): Promise<{
   return res.json();
 }
 
+/**
+ * Normalize one backend registry row into the composer's `SlashCommandInfo`.
+ *
+ * The backend serves rows under `name` (plus `action`, `has_handler`,
+ * `executable`, `review_gate`, `aliases`); the palette expects a `command`
+ * spelling with the leading slash. Rows without a usable name are dropped
+ * rather than passed through, because `command.toLowerCase()` in the palette
+ * merge would crash the whole conversation view on one malformed row.
+ */
+function toSlashCommandInfo(row: Record<string, unknown>): SlashCommandInfo | null {
+  const rawName = row.command ?? row.name;
+  const name = typeof rawName === "string" ? rawName.trim().replace(/^\/+/, "") : "";
+  if (!name) return null;
+  return {
+    command: `/${name}`,
+    category: typeof row.category === "string" ? row.category : "general",
+    description: typeof row.description === "string" ? row.description : "",
+    usage: typeof row.usage === "string" ? row.usage : `/${name}`,
+    is_core: row.is_core === true || row.built_in === true,
+    is_autonomous_trigger: row.is_autonomous_trigger === true,
+    requires_approval: row.requires_approval === true || row.review_gate === true,
+  };
+}
+
 export async function fetchCommands(category?: string, coreOnly?: boolean): Promise<SlashCommandInfo[]> {
   try {
     const params = new URLSearchParams();
@@ -745,7 +769,10 @@ export async function fetchCommands(category?: string, coreOnly?: boolean): Prom
     if (coreOnly) params.append("core_only", "true");
     const res = await apiFetch(`/api/commands?${params.toString()}`);
     const data = await res.json();
-    return data.commands || [];
+    const rows = Array.isArray(data.commands) ? data.commands : [];
+    return rows
+      .map((row: unknown) => toSlashCommandInfo((row ?? {}) as Record<string, unknown>))
+      .filter((row): row is SlashCommandInfo => row !== null);
   } catch (err) {
     // A failed registry read is NOT "the server has no commands". `apiFetch`
     // already rejects on every non-2xx and on a transport failure, carrying the
@@ -761,7 +788,10 @@ export async function searchCommands(q: string): Promise<SlashCommandInfo[]> {
   try {
     const res = await apiFetch(`/api/commands/search?q=${encodeURIComponent(q)}`);
     const data = await res.json();
-    return data.commands || [];
+    const rows = Array.isArray(data.commands) ? data.commands : [];
+    return rows
+      .map((row: unknown) => toSlashCommandInfo((row ?? {}) as Record<string, unknown>))
+      .filter((row): row is SlashCommandInfo => row !== null);
   } catch (err) {
     // Same contract as fetchCommands: a failed search must not render as
     // "no command matches" — that is how a broken search looks like a real

@@ -91,6 +91,35 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
+  // The durable free-router state: ranked eligible candidates under the
+  // current cooldowns, read live when the panel opens and after every sync.
+  // A sync or a chat attempt changes what the next open sees, so this is a
+  // measured view, not a decoration. Declared BEFORE the effect that reads it
+  // — the effect's dependency array is evaluated during render, so a later
+  // declaration would be a temporal-dead-zone crash.
+  const [routerView, setRouterView] = useState<FreeRouterView | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const readRouter = useCallback(async () => {
+    try {
+      setRouterView(await fetchFreeRouter());
+    } catch {
+      setRouterView(null);
+    }
+  }, []);
+  const onSync = useCallback(async () => {
+    setSyncing(true);
+    setSyncError(null);
+    try {
+      await syncFreeCatalog();
+      await readRouter();
+    } catch (e) {
+      setSyncError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSyncing(false);
+    }
+  }, [readRouter]);
+
   useEffect(() => {
     setPortalReady(true);
   }, []);
@@ -155,33 +184,6 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
   }, [open, placePanel]);
 
   const summary = freeCatalogSummary(providers);
-
-  // The durable free-router state: ranked eligible candidates under the
-  // current cooldowns, read live when the panel opens and after every sync.
-  // A sync or a chat attempt changes what the next open sees, so this is a
-  // measured view, not a decoration.
-  const [routerView, setRouterView] = useState<FreeRouterView | null>(null);
-  const [syncing, setSyncing] = useState(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const readRouter = useCallback(async () => {
-    try {
-      setRouterView(await fetchFreeRouter());
-    } catch {
-      setRouterView(null);
-    }
-  }, []);
-  const onSync = useCallback(async () => {
-    setSyncing(true);
-    setSyncError(null);
-    try {
-      await syncFreeCatalog();
-      await readRouter();
-    } catch (e) {
-      setSyncError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSyncing(false);
-    }
-  }, [readRouter]);
 
   // Health decides the *filter*, never the tone: `freeCatalogTone` is the single
   // derivation, imported so the dot in the panel and the dot on the trigger can

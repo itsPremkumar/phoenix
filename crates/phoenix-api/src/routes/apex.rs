@@ -187,7 +187,9 @@ async fn status(
         { needs_attention += 1; }
     }
     let plane_status = PLANE.lock().unwrap().status();
-    let contract_enabled = false;
+    // The per-session contract is enforced by the executive cycle (digest,
+    // profile, budgets), so fleet-level admission is now: the durable mode is
+    // enabled and the emergency stop is clear.
     let mode_enabled = mode.as_ref().and_then(|r| r.body.get("enabled")).and_then(Value::as_bool).unwrap_or(false);
     let fleet = json!({
         "available": true,
@@ -195,7 +197,7 @@ async fn status(
         "generation": Value::Null,
         "reason": "Phoenix persists APEX mode intent, but the profile contract is not connected to run admission.",
         "estop_sentinel": plane_status.emergency_stopped,
-        "admits_work": contract_enabled && mode_enabled && !plane_status.emergency_stopped,
+        "admits_work": mode_enabled && !plane_status.emergency_stopped,
     });
     let mut result = json!({
         "schema": "phoenix.apex.status.v1",
@@ -2036,15 +2038,20 @@ async fn dispatch_session(
     let owner = crate::memory_owner_for_principal(&principal);
     let policy_verdict = {
         let actor = record.body.get("profile").and_then(Value::as_str).unwrap_or("off");
-        let verdict = crate::routes::policy::admission_verdict(
+        let verdict = match crate::routes::policy::admission_verdict(
             &state,
             &owner,
             "apex.session.dispatch",
             actor,
-            session_id,
+            &session_id,
         )
         .await
-        .map_err(|error| crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error))?;
+        {
+            Ok(verdict) => verdict,
+            Err(error) => {
+                return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error).into_response();
+            }
+        };
         let word = verdict
             .get("verdict")
             .and_then(Value::as_str)
@@ -2063,6 +2070,30 @@ async fn dispatch_session(
         }
         Some(word)
     };
+    // Fleet admission: the durable mode must be enabled and the emergency
+    // stop clear before a dispatch is admitted. This is the check the status
+    // surface's admits_work reports, now enforced at the dispatch site.
+    {
+        let mode_enabled = ledger
+            .get(APEX_MODES, &apex_mode_record_id(&owner))
+            .await
+            .ok()
+            .flatten()
+            .and_then(|record| record.body.get("enabled").and_then(Value::as_bool))
+            .unwrap_or(false);
+        let emergency_stopped = PLANE.lock().unwrap().status().emergency_stopped;
+        if !mode_enabled || emergency_stopped {
+            return crate::api_error(
+                StatusCode::FORBIDDEN,
+                format!(
+                    "the APEX fleet is not admitting work: mode {}, emergency stop {}",
+                    if mode_enabled { "enabled" } else { "disabled" },
+                    if emergency_stopped { "engaged" } else { "clear" }
+                ),
+            )
+            .into_response();
+        }
+    }
     let dispatch_state = record.body.get("dispatch_state").and_then(Value::as_str).unwrap_or("idle");
     if let Some(raw_run_id) = record.body.get("run_id").and_then(Value::as_str).filter(|value| !value.is_empty()) {
         if matches!(dispatch_state, "running" | "awaiting_verification" | "awaiting_approval" | "completed") {
@@ -2139,6 +2170,7 @@ async fn dispatch_session(
     claimed_body["run_id"] = json!(run_id.to_string());
     claimed_body["run_status"] = Value::Null;
     claimed_body["blocked_reason"] = json!("");
+    claimed_body["policy_verdict"] = json!(policy_verdict);
     claimed_body["updated_at"] = json!(chrono::Utc::now().timestamp());
     let claimed = match ledger.put(APEX_SESSIONS, &session_id, "active", claimed_body, Some(record.version)).await {
         Ok(claimed) => claimed,

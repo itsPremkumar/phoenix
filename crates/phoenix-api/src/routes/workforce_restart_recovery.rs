@@ -31,7 +31,9 @@ use phoenix_core::{SwarmState, TaskState};
 use phoenix_identity::Principal;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::str::FromStr;
 
+use crate::routes::parity::{map_error, not_found, ok};
 use crate::{api_error, memory_owner_for_principal, phoenix_error, AppState};
 
 /// A `running` swarm whose row has not moved for this long, and whose live
@@ -257,9 +259,10 @@ async fn restart_recovery_resume(
     }
     let owner = memory_owner_for_principal(&principal);
     let swarms = state.swarms().scoped_to(&owner);
-    let swarm = match swarms.get_swarm(&swarm_id).await.map_err(phoenix_error)? {
-        Some(swarm) => swarm,
-        None => return not_found(format!("swarm `{swarm_id}`")),
+    let swarm = match swarms.get_swarm(&swarm_id).await {
+        Ok(Some(swarm)) => swarm,
+        Ok(None) => return not_found(format!("swarm `{swarm_id}`")),
+        Err(error) => return phoenix_error(error),
     };
     if swarm.state != SwarmState::Running.as_str() {
         return api_error(
@@ -272,7 +275,7 @@ async fn restart_recovery_resume(
     // lease-free before the resume, so nothing the dead process held can fence
     // the next attempt (Alpha's `resume` invariant).
     let requeued = tasks.recover_expired_task_leases().await.unwrap_or(0);
-    let resumed = swarms
+    let resumed = match swarms
         .transition_swarm_state(
             &swarm.id,
             SwarmState::Running,
@@ -280,7 +283,10 @@ async fn restart_recovery_resume(
             Some("resumed_after_restart"),
         )
         .await
-        .map_err(phoenix_error)?;
+    {
+        Ok(resumed) => resumed,
+        Err(error) => return phoenix_error(error),
+    };
     let _ = swarms
         .record_swarm_task_checkpoint(
             &swarm.id,
@@ -312,9 +318,10 @@ async fn restart_recovery_abandon(
     }
     let owner = memory_owner_for_principal(&principal);
     let swarms = state.swarms().scoped_to(&owner);
-    let swarm = match swarms.get_swarm(&swarm_id).await.map_err(phoenix_error)? {
-        Some(swarm) => swarm,
-        None => return not_found(format!("swarm `{swarm_id}`")),
+    let swarm = match swarms.get_swarm(&swarm_id).await {
+        Ok(Some(swarm)) => swarm,
+        Ok(None) => return not_found(format!("swarm `{swarm_id}`")),
+        Err(error) => return phoenix_error(error),
     };
     if swarm.state != SwarmState::Running.as_str() {
         return api_error(
@@ -329,10 +336,13 @@ async fn restart_recovery_abandon(
         .filter(|value| !value.is_empty())
         .unwrap_or("abandoned_after_restart")
         .to_string();
-    let cancelled = swarms
+    let cancelled = match swarms
         .transition_swarm_state(&swarm.id, SwarmState::Cancelled, "restart_recovery", Some(&reason))
         .await
-        .map_err(phoenix_error)?;
+    {
+        Ok(cancelled) => cancelled,
+        Err(error) => return phoenix_error(error),
+    };
     let tasks = swarm_task_repo_owned(&state, &owner);
     if let Ok(goal_id) = phoenix_core::GoalId::from_str(&swarm.goal_id) {
         let _ = tasks
