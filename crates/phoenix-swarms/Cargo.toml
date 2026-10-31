@@ -1,0 +1,44 @@
+[package]
+name = "phoenix-swarms"
+description = "Swarms orchestration parity layer for Phoenix: autonomous agents, multi-agent structures (sequential, concurrent, hierarchical, MoA, councils, debates, graph workflows), tool calling, conversation memory, and SurrealDB-backed persistence"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+async-trait.workspace = true
+parking_lot.workspace = true
+rand.workspace = true
+regex.workspace = true
+futures-util.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+surrealdb = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
+phoenix-models = { workspace = true, optional = true }
+phoenix-config = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+
+[features]
+default = ["surrealdb", "router", "server", "http"]
+## SurrealDB-backed durable store (runs, conversations, agents, long-term memory).
+surrealdb = ["dep:surrealdb"]
+## Adapter that executes agents through the Phoenix ModelRouter (real LLM providers).
+router = ["dep:phoenix-models", "dep:phoenix-config"]
+## Operator HTTP API exposing swarms as JSON endpoints.
+server = ["dep:axum"]
+## Remote HTTP comms channel.
+http = ["dep:reqwest"]
+
+[dev-dependencies]
+tower = { workspace = true, features = ["util"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

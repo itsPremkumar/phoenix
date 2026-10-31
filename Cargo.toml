@@ -63,6 +63,7 @@ members = [
     "crates/phoenix-vitals",
     "crates/phoenix-supervisor",
     "crates/phoenix-swarm",
+    "crates/phoenix-swarms",
     "crates/phoenix-subagents",
     "crates/phoenix-agent-runtime",
     "crates/phoenix-agent-types",
@@ -202,6 +203,7 @@ phoenix-letta = { path = "crates/phoenix-letta" }
 phoenix-vitals = { path = "crates/phoenix-vitals" }
 phoenix-supervisor = { path = "crates/phoenix-supervisor" }
 phoenix-swarm = { path = "crates/phoenix-swarm" }
+phoenix-swarms = { path = "crates/phoenix-swarms" }
 phoenix-durable-core = { path = "crates/phoenix-durable-core" }
 phoenix-durable-storage = { path = "crates/phoenix-durable-storage" }
 phoenix-durable-env = { path = "crates/phoenix-durable-env" }
