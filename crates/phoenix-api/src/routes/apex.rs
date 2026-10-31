@@ -25,7 +25,7 @@ use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use phoenix_core::{ApprovalId, RunId, ThreadId};
 use phoenix_identity::{Action, Principal, Resource, Role};
-use phoenix_storage::{capability_ledger::CapabilityLedger, ApprovalRepository, ConversationRepository, RunRepository};
+use phoenix_storage_surrealdb::{capability_ledger::CapabilityLedger, ApprovalRepository, ConversationRepository, RunRepository};
 use phoenix_orchestrator::apex::{
     AgentFactory, AutonomyContract, ControlPlane, DecisionCandidate, LockRegistry, Refusal,
     SubjectState,
@@ -636,7 +636,7 @@ fn default_enterprise_treasury() -> [(&'static str, &'static str, u64, f64); 5] 
 
 async fn ensure_enterprise_treasury(
     ledger: &std::sync::Arc<dyn CapabilityLedger>,
-) -> Result<Vec<phoenix_storage::capability_ledger::LedgerRecord>, Response> {
+) -> Result<Vec<phoenix_storage_surrealdb::capability_ledger::LedgerRecord>, Response> {
     for (dept_id, department_name, allocation, threshold) in default_enterprise_treasury() {
         if ledger.get(ENTERPRISE_TREASURY, dept_id).await.map_err(crate::routes::parity::map_error)?.is_some() { continue; }
         let now = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
@@ -1126,13 +1126,13 @@ struct ApexGoalListQuery {
     limit: Option<usize>,
 }
 
-fn apex_goal_json(record: &phoenix_storage::capability_ledger::LedgerRecord) -> Value {
+fn apex_goal_json(record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord) -> Value {
     record.body.clone()
 }
 
 fn apex_goal_tree(
-    record: &phoenix_storage::capability_ledger::LedgerRecord,
-    records: &[phoenix_storage::capability_ledger::LedgerRecord],
+    record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
+    records: &[phoenix_storage_surrealdb::capability_ledger::LedgerRecord],
     depth: usize,
 ) -> Value {
     let children: Vec<Value> = if depth >= 64 {
@@ -1366,7 +1366,7 @@ async fn load_apex_goal(
     state: &AppState,
     principal: &Principal,
     goal_id: &str,
-) -> Result<(std::sync::Arc<dyn CapabilityLedger>, phoenix_storage::capability_ledger::LedgerRecord), Response> {
+) -> Result<(std::sync::Arc<dyn CapabilityLedger>, phoenix_storage_surrealdb::capability_ledger::LedgerRecord), Response> {
     require_apex_read(state, principal)?;
     let ledger = crate::routes::parity::ledger_for(state, principal)?;
     let record = ledger.get(APEX_GOALS, goal_id).await
@@ -1398,12 +1398,12 @@ fn goal_terminal(state: &str) -> bool {
 
 async fn write_apex_goal(
     ledger: &std::sync::Arc<dyn CapabilityLedger>,
-    record: &phoenix_storage::capability_ledger::LedgerRecord,
+    record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
     state: &str,
     body: Value,
     event_kind: &str,
     event_body: Value,
-) -> Result<(phoenix_storage::capability_ledger::LedgerRecord, Option<String>), Response> {
+) -> Result<(phoenix_storage_surrealdb::capability_ledger::LedgerRecord, Option<String>), Response> {
     let updated = ledger.put(APEX_GOALS, &record.record_id, state, body, Some(record.version)).await
         .map_err(crate::routes::parity::map_error)?;
     // The capability ledger currently exposes record writes and journal appends
@@ -1599,7 +1599,7 @@ fn require_apex_admin(state: &AppState, principal: &Principal) -> Result<(), Res
     }
 }
 
-fn apex_session_json(record: &phoenix_storage::capability_ledger::LedgerRecord) -> Value {
+fn apex_session_json(record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord) -> Value {
     record.body.clone()
 }
 
@@ -1807,8 +1807,8 @@ async fn get_session(
 async fn reconcile_apex_run(
     state: &AppState,
     ledger: &std::sync::Arc<dyn CapabilityLedger>,
-    record: phoenix_storage::capability_ledger::LedgerRecord,
-) -> Result<phoenix_storage::capability_ledger::LedgerRecord, Response> {
+    record: phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
+) -> Result<phoenix_storage_surrealdb::capability_ledger::LedgerRecord, Response> {
     let dispatch_state = record.body.get("dispatch_state").and_then(Value::as_str);
     if !matches!(dispatch_state, Some("running" | "starting" | "awaiting_approval")) {
         return Ok(record);
@@ -1943,7 +1943,7 @@ async fn reconcile_apex_run(
 }
 
 fn starting_dispatch_is_stale(
-    record: &phoenix_storage::capability_ledger::LedgerRecord,
+    record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
     now: i64,
 ) -> bool {
     let Some(updated_at) = record.body.get("updated_at").and_then(Value::as_i64) else {
@@ -1955,8 +1955,8 @@ fn starting_dispatch_is_stale(
 
 async fn fence_unknown_apex_dispatch(
     ledger: &std::sync::Arc<dyn CapabilityLedger>,
-    record: phoenix_storage::capability_ledger::LedgerRecord,
-) -> Result<phoenix_storage::capability_ledger::LedgerRecord, Response> {
+    record: phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
+) -> Result<phoenix_storage_surrealdb::capability_ledger::LedgerRecord, Response> {
     let mut body = record.body.clone();
     // Keep the session active so the existing explicit operator replan path
     // remains available; the dispatch projection is failed and fenced.
@@ -3445,7 +3445,7 @@ struct ApexApprovalListQuery {
     limit: Option<usize>,
 }
 
-fn apex_approval_json(record: &phoenix_storage::capability_ledger::LedgerRecord) -> Value {
+fn apex_approval_json(record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord) -> Value {
     record.body.clone()
 }
 
@@ -3874,7 +3874,7 @@ fn apex_mode_digest(profile: &str) -> String {
 async fn apex_mode_response(
     ledger: &std::sync::Arc<dyn CapabilityLedger>,
     scope_key: &str,
-    record: Option<&phoenix_storage::capability_ledger::LedgerRecord>,
+    record: Option<&phoenix_storage_surrealdb::capability_ledger::LedgerRecord>,
     changed: bool,
     durable: Option<bool>,
     reason: &str,
@@ -4021,7 +4021,7 @@ async fn disable_apex_mode(
 #[cfg(test)]
 mod dispatch_recovery_tests {
     use super::starting_dispatch_is_stale;
-    use phoenix_storage::capability_ledger::LedgerRecord;
+    use phoenix_storage_surrealdb::capability_ledger::LedgerRecord;
     use serde_json::json;
 
     fn starting_record(updated_at: i64) -> LedgerRecord {

@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 
 use phoenix_core::{GoalId, GoalState, ThreadId};
 use phoenix_identity::{Action, Principal, Resource};
-use phoenix_storage::{OwnedResource, Ownership, SwarmRepository, TaskRepository};
+use phoenix_storage_surrealdb::{OwnedResource, Ownership, SwarmRepository, TaskRepository};
 use phoenix_tools::{ApprovalState, Origin, ToolInvocation};
 
 use super::{
@@ -185,7 +185,7 @@ async fn quarantine_skill(
         .skills()
         .set_skill_tier(
             &skill,
-            phoenix_storage::SkillTier::Quarantined,
+            phoenix_storage_surrealdb::SkillTier::Quarantined,
             Some(&reason),
         )
         .await

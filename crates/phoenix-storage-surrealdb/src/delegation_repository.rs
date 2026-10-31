@@ -8,7 +8,7 @@
 
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
-use phoenix_storage::{DelegationRecord, DelegationRepository, DelegationStatus};
+use crate::{DelegationRecord, DelegationRepository, DelegationStatus};
 use serde::Deserialize;
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
@@ -288,7 +288,7 @@ fn bounded_task(task: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_storage::DelegationRecord;
+    use crate::DelegationRecord;
 
     fn record(run: &str, thread: &str, backend: &str) -> DelegationRecord {
         DelegationRecord {

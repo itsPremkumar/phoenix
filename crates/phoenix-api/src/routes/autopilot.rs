@@ -120,7 +120,7 @@ async fn create_enrolled_goal(
             "title must be 1-512 bytes and the description at most 16 KiB",
         );
     }
-    let goal = phoenix_storage::GoalRow {
+    let goal = phoenix_storage_surrealdb::GoalRow {
         id: phoenix_core::GoalId::new().to_string(),
         title: title.to_owned(),
         description: input.description,

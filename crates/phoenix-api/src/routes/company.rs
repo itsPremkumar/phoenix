@@ -10,7 +10,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use phoenix_storage::companies::MeasurementBasis;
+use phoenix_storage_surrealdb::companies::MeasurementBasis;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -276,7 +276,7 @@ async fn hire(
                             "role": role_title,
                             "state": "hired",
                             "hired_at": chrono::DateTime::from_timestamp(
-                                phoenix_storage::company_os::now_ts() as i64,
+                                phoenix_storage_surrealdb::company_os::now_ts() as i64,
                                 0,
                             )
                             .map(|value| value.to_rfc3339()),
@@ -343,7 +343,7 @@ async fn record_figure(
             "a figure needs a metric and a recorder",
         );
     }
-    let row = phoenix_storage::companies::CompanyFigureRow {
+    let row = phoenix_storage_surrealdb::companies::CompanyFigureRow {
         id: uuid::Uuid::new_v4().to_string(),
         company_id: company.company_id.clone(),
         metric: body.metric.trim().to_string(),
@@ -429,7 +429,7 @@ async fn list_figures(
                 );
             }
         }
-        company.legacy_figures_imported_at = Some(phoenix_storage::company_os::now_ts());
+        company.legacy_figures_imported_at = Some(phoenix_storage_surrealdb::company_os::now_ts());
         if let Err(error) = repository.save_company_doc(&company).await {
             return crate::api_error(
                 StatusCode::SERVICE_UNAVAILABLE,

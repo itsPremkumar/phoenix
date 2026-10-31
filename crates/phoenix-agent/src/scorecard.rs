@@ -13,7 +13,7 @@
 //! records nothing and never fails the turn (the same fail-open rule the goal
 //! judge follows).
 
-use phoenix_storage::{ScorecardVerdict, TurnScorecard};
+use phoenix_storage_surrealdb::{ScorecardVerdict, TurnScorecard};
 
 /// The maximum length of each free-text note, enforced on parse.
 const NOTE_MAX_CHARS: usize = 400;

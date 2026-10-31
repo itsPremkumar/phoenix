@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::AppState;
 
-fn war_rooms(state: &AppState) -> std::sync::Arc<dyn phoenix_storage::WarRoomRepository> {
+fn war_rooms(state: &AppState) -> std::sync::Arc<dyn phoenix_storage_surrealdb::WarRoomRepository> {
     state
         .war_room_repository
         .clone()
@@ -721,7 +721,7 @@ fn decide(
 }
 
 /// The JSON shape of a room.
-fn room_json(room: &phoenix_storage::war_rooms::WarRoom) -> Value {
+fn room_json(room: &phoenix_storage_surrealdb::war_rooms::WarRoom) -> Value {
     json!({
         "id": room.id,
         "question": room.question,
@@ -734,7 +734,7 @@ fn room_json(room: &phoenix_storage::war_rooms::WarRoom) -> Value {
 }
 
 /// The JSON shape of a contribution.
-fn contribution_json(contribution: &phoenix_storage::war_rooms::WarContribution) -> Value {
+fn contribution_json(contribution: &phoenix_storage_surrealdb::war_rooms::WarContribution) -> Value {
     json!({
         "id": contribution.id,
         "room_id": contribution.room_id,

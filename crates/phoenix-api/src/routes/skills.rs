@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use phoenix_skills::default_skill_dirs;
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     SkillCuratorRow, SkillProposalRow, SkillRevisionRow, SkillTier, SkillTierRow,
 };
 

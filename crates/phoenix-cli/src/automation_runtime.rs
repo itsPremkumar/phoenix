@@ -13,7 +13,7 @@ use phoenix_automations::{
     AutomationExecutor, AutomationJob, ExecutionOutcome, Payload, SessionTarget,
 };
 use phoenix_core::{MessageId, ThreadId};
-use phoenix_storage::{ConversationRepository, MessageRow, Store};
+use phoenix_storage_surrealdb::{ConversationRepository, MessageRow, Store};
 use phoenix_tools::ToolRegistry;
 use serde_json::json;
 use std::sync::Arc;

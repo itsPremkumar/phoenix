@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use phoenix_config::Config;
-use phoenix_storage::Store;
+use phoenix_storage_surrealdb::Store;
 
 /// Load the layered execpolicy `.rules` files that apply to this machine.
 ///
@@ -574,11 +574,11 @@ pub async fn build_tooling_with(
         .iter()
         .any(|plugin| plugin.manifest().id == "phoenix.experts.panel");
     let audit_plugin_supplied = extra_plugins.iter().any(|plugin| {
-        plugin.manifest().id == phoenix_storage::AuditRecorder::PLUGIN_ID
+        plugin.manifest().id == phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID
     });
     if config
         .plugins
-        .get(phoenix_storage::AuditRecorder::PLUGIN_ID)
+        .get(phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID)
         .is_some_and(|activation| !activation.enabled)
     {
         return Err(std::io::Error::new(
@@ -688,12 +688,12 @@ pub async fn build_tooling_with(
             &mut linked_plugins,
             &mut plugin_config,
             phoenix_plugins::SharedServicePlugin::new(
-                phoenix_storage::AuditRecorder::PLUGIN_ID,
+                phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID,
                 env!("CARGO_PKG_VERSION"),
                 "observability",
                 "audit",
-                phoenix_storage::AuditRecorder::SERVICE,
-                Arc::new(phoenix_storage::AuditRecorder::new(store.clone())),
+                phoenix_storage_surrealdb::AuditRecorder::SERVICE,
+                Arc::new(phoenix_storage_surrealdb::AuditRecorder::new(store.clone())),
             )?,
         )?;
     }
@@ -995,7 +995,7 @@ pub async fn build_tooling_with(
             || id == phoenix_swarm::SwarmPlugin::ID
             || id == phoenix_subagents::SurrealSubagentStorePlugin::ID
             || id == phoenix_graphrag::GraphPlugin::ID
-            || id == phoenix_storage::AuditRecorder::PLUGIN_ID
+            || id == phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID
         {
             // These feature plugins default on when composed, while an explicit operator
             // disable remains authoritative. Grant only service registration.
@@ -1053,7 +1053,7 @@ pub async fn build_tooling_with(
         }
     }
     // Keep the mandatory audit capability outside profile-authored disable patches.
-    linked_plugins.require(phoenix_storage::AuditRecorder::PLUGIN_ID)?;
+    linked_plugins.require(phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID)?;
     // Preserve the existing explicit operator priority, including normalized built-in grants.
     let operator_config = config
         .plugins
@@ -1094,8 +1094,8 @@ pub async fn build_tooling_with(
         "phoenix.subagents.extension_registry",
     )?;
     let mut tools = phoenix_tools::ToolRegistry::plugin_host(&tool_policy)?;
-    tools = tools.with_runtime_service(plugin_host.service::<phoenix_storage::AuditRecorder>(
-        phoenix_storage::AuditRecorder::SERVICE,
+    tools = tools.with_runtime_service(plugin_host.service::<phoenix_storage_surrealdb::AuditRecorder>(
+        phoenix_storage_surrealdb::AuditRecorder::SERVICE,
     )?)?;
     if config.memory.cognition.enabled {
         match plugin_host.service::<phoenix_cognition::CognitionService>(
@@ -1349,7 +1349,7 @@ mod tests {
     #[test]
     fn built_in_tool_bundles_default_on_but_respect_explicit_disable() {
         let directory = tempfile::tempdir().unwrap();
-        let store = phoenix_storage::Store::new(&directory.path().join("plugins.db")).unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(&directory.path().join("plugins.db")).unwrap();
         let plugin = phoenix_tools::ToolBundlePlugin::new(
             phoenix_tools::WorkforceMessagingTool::ID,
             "workforce",

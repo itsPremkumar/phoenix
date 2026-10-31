@@ -15,7 +15,7 @@ use phoenix_core::RunId;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     BenchmarkResultRow, ConversationRepository, CredentialRequestRow, NotificationPreferenceRow,
     NotificationRow, RunRepository,
 };
@@ -32,7 +32,7 @@ fn valid_credential_segment(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
-fn credential_record_json(record: &phoenix_storage::capability_ledger::LedgerRecord) -> Value {
+fn credential_record_json(record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord) -> Value {
     json!({
         "id": record.record_id,
         "provider": record.body.get("provider").cloned().unwrap_or(Value::Null),
@@ -60,7 +60,7 @@ async fn recent_threads(
     state: &AppState,
     principal: &Principal,
     limit: usize,
-) -> Vec<phoenix_storage::ThreadRow> {
+) -> Vec<phoenix_storage_surrealdb::ThreadRow> {
     conversation_repository(state, principal)
         .list_threads(limit)
         .await
@@ -70,14 +70,14 @@ async fn recent_threads(
 fn notifications(
     state: &AppState,
     principal: &Principal,
-) -> std::sync::Arc<dyn phoenix_storage::NotificationRepository> {
+) -> std::sync::Arc<dyn phoenix_storage_surrealdb::NotificationRepository> {
     let owner_id = memory_owner_for_principal(principal);
     state
         .notification_repository
         .as_ref()
         .map(|repository| repository.scoped_to(&owner_id))
         .unwrap_or_else(|| {
-            let repository: std::sync::Arc<dyn phoenix_storage::NotificationRepository> =
+            let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::NotificationRepository> =
                 std::sync::Arc::new(state.store.clone());
             repository.scoped_to(&owner_id)
         })
@@ -87,7 +87,7 @@ async fn recent_runs(
     state: &AppState,
     principal: &Principal,
     limit: usize,
-) -> Vec<phoenix_storage::RunRow> {
+) -> Vec<phoenix_storage_surrealdb::RunRow> {
     run_repository(state, principal)
         .list_runs(limit)
         .await
@@ -107,7 +107,7 @@ async fn recent_run_events(
     principal: &Principal,
     run_id: RunId,
     limit: usize,
-) -> phoenix_core::Result<Vec<phoenix_storage::EventRow>> {
+) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::EventRow>> {
     let repository = run_repository(state, principal);
     let latest = repository.latest_event_seq(run_id).await?;
     let limit = limit.clamp(1, 10_000);
@@ -120,7 +120,7 @@ async fn usage_totals(
     state: &AppState,
     principal: &Principal,
     run_id: Option<String>,
-) -> phoenix_storage::UsageTotals {
+) -> phoenix_storage_surrealdb::UsageTotals {
     if let Some(repository) = state.usage_repository.as_ref() {
         repository
             .scoped_to(&memory_owner_for_principal(principal))
@@ -282,7 +282,7 @@ pub struct SubmitCredential {
 /// public credential submission endpoint. The plaintext is never written to the ledger or
 /// returned to an API caller.
 pub(crate) async fn store_credential_secret(
-    ledger: &std::sync::Arc<dyn phoenix_storage::CapabilityLedger>,
+    ledger: &std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
     owner_id: &str,
     provider: &str,
     name: &str,
@@ -1580,7 +1580,7 @@ async fn run_artifacts(
 }
 
 /// The JSON shape of one lineage record.
-fn artifact_json(artifact: &phoenix_storage::artifacts::ArtifactLineage) -> Value {
+fn artifact_json(artifact: &phoenix_storage_surrealdb::artifacts::ArtifactLineage) -> Value {
     json!({
         "id": artifact.id,
         "thread_id": artifact.thread_id,

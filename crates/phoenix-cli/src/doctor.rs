@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use phoenix_config::{Config, ConfigError, ConfigLoadOptions};
 use phoenix_security::PathJail;
-use phoenix_storage::Store;
+use phoenix_storage_surrealdb::Store;
 use serde::Serialize;
 
 use crate::cli::DoctorArgs;
@@ -269,9 +269,7 @@ fn check_workspace(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
 async fn check_storage(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
     if let Some(config) = config {
         if config.database.engine == phoenix_config::DatabaseEngine::Surreal {
-            let surreal = match phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(
-                &config.database,
-            ) {
+            let surreal = match phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal) {
                 Ok(surreal) => surreal,
                 Err(error) => {
                     return DoctorCheck::new(
@@ -387,7 +385,7 @@ async fn check_identity(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
     }
     if config.database.engine == phoenix_config::DatabaseEngine::Surreal {
         let surreal =
-            match phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+            match phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
             {
                 Ok(surreal) => surreal,
                 Err(error) => {
@@ -468,7 +466,7 @@ async fn check_identity(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
 
 fn identity_accounts_result(
     check: DoctorCheck,
-    users: Vec<phoenix_storage::UserRow>,
+    users: Vec<phoenix_storage_surrealdb::UserRow>,
 ) -> DoctorCheck {
     if users.is_empty() {
         return check
@@ -550,7 +548,7 @@ async fn check_automations(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
     }
     if config.database.engine == phoenix_config::DatabaseEngine::Surreal {
         let surreal =
-            match phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+            match phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
             {
                 Ok(surreal) => surreal,
                 Err(error) => {
@@ -633,7 +631,7 @@ async fn check_automations(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
 
 fn automation_check_result(
     check: DoctorCheck,
-    jobs: Vec<phoenix_storage::AutomationRow>,
+    jobs: Vec<phoenix_storage_surrealdb::AutomationRow>,
 ) -> DoctorCheck {
     let enabled = jobs.iter().filter(|job| job.enabled).count();
     let auto_disabled = jobs

@@ -8,7 +8,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use phoenix_agent::{AgentRunner, TaskIdentity};
 use phoenix_core::{AgentId, Budget, GoalId, PhoenixError, Result, TaskId, ThreadId};
-use phoenix_storage::{MessageRow, Store, TaskClaim};
+use phoenix_storage_surrealdb::{MessageRow, Store, TaskClaim};
 use serde_json::Value;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -76,9 +76,9 @@ fn specialist_budget(role: Option<&str>) -> Option<Budget> {
 /// the CLI and the tests all see the same node and edge semantics. It reads rows only; it never
 /// changes state.
 pub fn inspect_goal_plan(
-    tasks: &[phoenix_storage::TaskGraphRow],
+    tasks: &[phoenix_storage_surrealdb::TaskGraphRow],
     dependency_edges: &[(String, String)],
-    routes: &[phoenix_storage::TaskRouteRow],
+    routes: &[phoenix_storage_surrealdb::TaskRouteRow],
 ) -> Result<graph::PlanGraph> {
     let nodes = tasks
         .iter()
@@ -169,11 +169,11 @@ pub struct AgentTaskExecutor {
     verifier: std::sync::Arc<dyn TaskVerifier>,
     store: Store,
     /// Optional backend-neutral task reads. SQLite remains the compatibility fallback.
-    task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
+    task_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>>,
     /// Event source used to recover the last durable checkpoint for swarm tasks.
-    swarm_repository: std::sync::Arc<dyn phoenix_storage::SwarmRepository>,
+    swarm_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository>,
     /// SurrealDB provenance used to validate checkpoint artifact references before retry.
-    artifact_repository: Option<std::sync::Arc<dyn phoenix_storage::ArtifactRepository>>,
+    artifact_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>>,
     swarm_budgets: std::sync::Arc<
         std::sync::Mutex<
             std::collections::HashMap<String, std::sync::Arc<phoenix_core::BudgetTracker>>,
@@ -189,7 +189,7 @@ impl AgentTaskExecutor {
         verifier: std::sync::Arc<dyn TaskVerifier>,
         store: Store,
     ) -> Self {
-        let swarm_repository: std::sync::Arc<dyn phoenix_storage::SwarmRepository> =
+        let swarm_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository> =
             std::sync::Arc::new(store.clone());
         Self {
             agent,
@@ -206,7 +206,7 @@ impl AgentTaskExecutor {
     /// Read task assignment and execution policy through the shared repository.
     pub fn with_task_repository(
         mut self,
-        repository: std::sync::Arc<dyn phoenix_storage::TaskRepository>,
+        repository: std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>,
     ) -> Self {
         self.task_repository = Some(repository);
         self
@@ -215,7 +215,7 @@ impl AgentTaskExecutor {
     /// Read swarm lifecycle and checkpoint events through the selected persistence backend.
     pub fn with_swarm_repository(
         mut self,
-        repository: std::sync::Arc<dyn phoenix_storage::SwarmRepository>,
+        repository: std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository>,
     ) -> Self {
         self.swarm_repository = repository;
         self
@@ -224,7 +224,7 @@ impl AgentTaskExecutor {
     /// Verify checkpoint artifact references against the selected durable provenance backend.
     pub fn with_artifact_repository(
         mut self,
-        repository: std::sync::Arc<dyn phoenix_storage::ArtifactRepository>,
+        repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>,
     ) -> Self {
         self.artifact_repository = Some(repository);
         self
@@ -253,7 +253,7 @@ impl AgentTaskExecutor {
     async fn task_swarm_budget(
         &self,
         task_id: TaskId,
-    ) -> Result<Option<phoenix_storage::SwarmBudgetState>> {
+    ) -> Result<Option<phoenix_storage_surrealdb::SwarmBudgetState>> {
         match &self.task_repository {
             Some(repository) => repository.task_swarm_budget(task_id).await,
             None => self.store.task_swarm_budget(task_id).await,
@@ -263,7 +263,7 @@ impl AgentTaskExecutor {
     async fn completed_task_dependency_results(
         &self,
         task_id: TaskId,
-    ) -> Result<Vec<phoenix_storage::TaskDependencyResult>> {
+    ) -> Result<Vec<phoenix_storage_surrealdb::TaskDependencyResult>> {
         match &self.task_repository {
             Some(repository) => repository.completed_task_dependency_results(task_id).await,
             None => self.store.completed_task_dependency_results(task_id).await,
@@ -637,7 +637,7 @@ enum ClaimOutcome {
 /// A shared SQLite-backed task scheduler with a global active-lease ceiling.
 #[derive(Clone)]
 pub struct TaskScheduler {
-    tasks: std::sync::Arc<dyn phoenix_storage::TaskRepository>,
+    tasks: std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>,
     store: Option<Store>,
     max_concurrency: usize,
     lease_duration: Duration,
@@ -669,7 +669,7 @@ impl TaskScheduler {
 
     /// Build the task scheduler against an explicitly selected durable repository.
     pub fn with_repository(
-        repository: std::sync::Arc<dyn phoenix_storage::TaskRepository>,
+        repository: std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>,
         max_concurrency: usize,
         lease_duration: Duration,
     ) -> Result<Self> {
@@ -1161,7 +1161,7 @@ mod tests {
         ChatProvider, ChatRequest, ChatResponse, ChatStream, ModelRegistry, ModelRouter,
         UpstreamModel,
     };
-    use phoenix_storage::{GoalRow, TaskGraphRow, TaskRow};
+    use phoenix_storage_surrealdb::{GoalRow, TaskGraphRow, TaskRow};
     use phoenix_tools::ToolRegistry;
     use std::sync::Arc;
 
@@ -1198,20 +1198,20 @@ mod tests {
             ("rejected".to_string(), "root".to_string()),
         ];
         let routes = vec![
-            phoenix_storage::TaskRouteRow {
+            phoenix_storage_surrealdb::TaskRouteRow {
                 source: "root".into(),
                 target: "taken".into(),
-                condition: phoenix_storage::TaskRouteCondition::Contains {
+                condition: phoenix_storage_surrealdb::TaskRouteCondition::Contains {
                     value: "continue".into(),
                 },
                 resolved: true,
                 taken: Some(true),
                 evaluated_at: Some("2026-10-20T00:00:00Z".into()),
             },
-            phoenix_storage::TaskRouteRow {
+            phoenix_storage_surrealdb::TaskRouteRow {
                 source: "root".into(),
                 target: "rejected".into(),
-                condition: phoenix_storage::TaskRouteCondition::NotContains {
+                condition: phoenix_storage_surrealdb::TaskRouteCondition::NotContains {
                     value: "continue".into(),
                 },
                 resolved: true,
@@ -1720,7 +1720,7 @@ mod tests {
                 goal_id,
                 Some("live budget"),
                 1,
-                Some(phoenix_storage::SwarmBudget {
+                Some(phoenix_storage_surrealdb::SwarmBudget {
                     run: Budget {
                         max_total_tokens: Some(40),
                         ..Default::default()
@@ -1857,7 +1857,7 @@ mod tests {
 
         assert_eq!(
             store.request_task_cancellation(task_id).await.unwrap(),
-            phoenix_storage::TaskCancellationStatus::Requested
+            phoenix_storage_surrealdb::TaskCancellationStatus::Requested
         );
         tokio::time::timeout(Duration::from_secs(3), async {
             loop {
@@ -2233,7 +2233,7 @@ mod tests {
         let engine = phoenix_storage_surrealdb::SurrealEngine::open_in_memory()
             .await
             .unwrap();
-        let repository: Arc<dyn phoenix_storage::TaskRepository> =
+        let repository: Arc<dyn phoenix_storage_surrealdb::TaskRepository> =
             Arc::new(phoenix_storage_surrealdb::SurrealTaskRepository::new(
                 phoenix_storage_surrealdb::SurrealCoreStore::new(engine),
                 "local-user",

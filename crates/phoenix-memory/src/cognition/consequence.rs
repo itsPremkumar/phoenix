@@ -228,11 +228,11 @@ impl ConsequenceSimulator {
         memory_type: MemoryType,
         scope: &str,
     ) -> Result<Vec<crate::service::MemoryItem>> {
-        let filter = phoenix_storage::MemoryRecordFilter {
+        let filter = phoenix_storage_surrealdb::MemoryRecordFilter {
             kind: Some(memory_type.as_str().to_string()),
             scope: Some(scope.to_string()),
             state: Some(crate::policy::MemoryState::Active.as_str().to_string()),
-            ..phoenix_storage::MemoryRecordFilter::default()
+            ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
         };
         Ok(self
             .service

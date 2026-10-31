@@ -9,7 +9,7 @@ use super::{
     McpTaskSubmitRequest, McpTaskNotificationDispatchError, McpTaskNotificationRuntime,
 };
 use chrono::{DateTime, SecondsFormat, Utc};
-use phoenix_storage::{McpTaskRepository, McpTaskRow};
+use phoenix_storage_surrealdb::{McpTaskRepository, McpTaskRow};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;

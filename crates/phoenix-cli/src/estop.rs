@@ -6,7 +6,7 @@
 
 use anyhow::{bail, Result};
 use phoenix_config::{Config, DatabaseEngine};
-use phoenix_storage::{estop::SCOPE_GLOBAL, EstopRepository};
+use phoenix_storage_surrealdb::{estop::SCOPE_GLOBAL, EstopRepository};
 use std::sync::Arc;
 
 async fn repository(config: &Config) -> Result<Arc<dyn EstopRepository>> {
@@ -17,7 +17,7 @@ async fn repository(config: &Config) -> Result<Arc<dyn EstopRepository>> {
         }
         DatabaseEngine::Surreal => {
             let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+                phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
                     .map_err(anyhow::Error::msg)?;
             let repositories =
                 phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;

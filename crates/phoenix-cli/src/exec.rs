@@ -17,7 +17,7 @@ use phoenix_core::{
     ContentPart, EventId, MessageId, ProcessSandboxMode, RunId, Severity, ThreadId,
 };
 use phoenix_runtime::review::ReviewTarget;
-use phoenix_storage::{EventRow, MessageRow, Store, ThreadRow, UsageTotals};
+use phoenix_storage_surrealdb::{EventRow, MessageRow, Store, ThreadRow, UsageTotals};
 use serde::Serialize;
 use serde_json::{json, Value};
 

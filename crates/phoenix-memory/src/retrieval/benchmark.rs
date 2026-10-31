@@ -268,9 +268,9 @@ async fn cleanup(service: &MemoryService, scope: &str) -> Result<()> {
     let rows = service
         .store()
         .list_memory_records(
-            &phoenix_storage::MemoryRecordFilter {
+            &phoenix_storage_surrealdb::MemoryRecordFilter {
                 scope: Some(scope.to_string()),
-                ..phoenix_storage::MemoryRecordFilter::default()
+                ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
             },
             5_000,
         )

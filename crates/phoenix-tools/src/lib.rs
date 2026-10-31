@@ -165,7 +165,7 @@ pub struct ToolPolicyConfig {
     pub gate: Option<std::sync::Arc<phoenix_trust::Dispatcher>>,
     /// The store used by the `session_search` tool, and the store that records the artifact
     /// lineage of every write.
-    pub store: Option<std::sync::Arc<phoenix_storage::Store>>,
+    pub store: Option<std::sync::Arc<phoenix_storage_surrealdb::Store>>,
     /// The scheduler used by the `cronjob_manage` tool.
     pub scheduler: Option<std::sync::Arc<phoenix_scheduler::Scheduler>>,
     /// The environment the shell tools run in. `None` means the local machine.
@@ -896,17 +896,17 @@ pub struct ToolRegistry {
     gate: Option<std::sync::Arc<phoenix_trust::Dispatcher>>,
     /// The store used by the `session_search` tool, and the store that records the artifact
     /// lineage of every write.
-    store: Option<std::sync::Arc<phoenix_storage::Store>>,
+    store: Option<std::sync::Arc<phoenix_storage_surrealdb::Store>>,
     /// SurrealDB-backed artifact lineage. Artifact writes never fall back to SQLite.
-    artifact_repository: Option<std::sync::Arc<dyn phoenix_storage::ArtifactRepository>>,
+    artifact_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>>,
     /// SurrealDB-backed write reservations for pre-mutation conflict detection.
-    file_intent_repository: Option<std::sync::Arc<dyn phoenix_storage::FileIntentRepository>>,
+    file_intent_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::FileIntentRepository>>,
     /// Active shell sessions retain their directory reservation until the process exits.
     shell_write_intents: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<u32, String>>>,
     /// Backend-neutral transcript search used by the agent `session_search` tool.
-    session_search_repository: Option<std::sync::Arc<dyn phoenix_storage::SessionSearchRepository>>,
-    cross_session_repository: Option<std::sync::Arc<dyn phoenix_storage::CrossSessionRepository>>,
-    conversation_repository: Option<std::sync::Arc<dyn phoenix_storage::ConversationRepository>>,
+    session_search_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SessionSearchRepository>>,
+    cross_session_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CrossSessionRepository>>,
+    conversation_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ConversationRepository>>,
     /// The scheduler used by the `cronjob_manage` tool.
     scheduler: Option<std::sync::Arc<phoenix_scheduler::Scheduler>>,
     /// The environment the shell tools run in. `None` means the local machine.
@@ -1005,7 +1005,7 @@ impl ToolRegistry {
     }
 
     /// The durable store, when one is configured.
-    pub fn store(&self) -> Option<&Arc<phoenix_storage::Store>> {
+    pub fn store(&self) -> Option<&Arc<phoenix_storage_surrealdb::Store>> {
         self.store.as_ref()
     }
 
@@ -1108,8 +1108,8 @@ impl ToolRegistry {
 
     pub fn with_session_repositories(
         mut self,
-        cross_session: Arc<dyn phoenix_storage::CrossSessionRepository>,
-        conversations: Arc<dyn phoenix_storage::ConversationRepository>,
+        cross_session: Arc<dyn phoenix_storage_surrealdb::CrossSessionRepository>,
+        conversations: Arc<dyn phoenix_storage_surrealdb::ConversationRepository>,
     ) -> Self {
         self.cross_session_repository = Some(cross_session);
         self.conversation_repository = Some(conversations);
@@ -1119,7 +1119,7 @@ impl ToolRegistry {
     /// Use the selected database for transcript search instead of the SQLite store.
     pub fn with_session_search_repository(
         mut self,
-        repository: Arc<dyn phoenix_storage::SessionSearchRepository>,
+        repository: Arc<dyn phoenix_storage_surrealdb::SessionSearchRepository>,
     ) -> Self {
         self.session_search_repository = Some(repository);
         self
@@ -1128,7 +1128,7 @@ impl ToolRegistry {
     /// Use the selected database for artifact lineage instead of the compatibility store.
     pub fn with_artifact_repository(
         mut self,
-        repository: Arc<dyn phoenix_storage::ArtifactRepository>,
+        repository: Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>,
     ) -> Self {
         self.artifact_repository = Some(repository);
         self
@@ -1137,7 +1137,7 @@ impl ToolRegistry {
     /// Use SurrealDB to reserve file paths before mutating the workspace.
     pub fn with_file_intent_repository(
         mut self,
-        repository: Arc<dyn phoenix_storage::FileIntentRepository>,
+        repository: Arc<dyn phoenix_storage_surrealdb::FileIntentRepository>,
     ) -> Self {
         self.file_intent_repository = Some(repository);
         self
@@ -1154,20 +1154,20 @@ impl ToolRegistry {
 
     pub fn cross_session_repository(
         &self,
-    ) -> Option<Arc<dyn phoenix_storage::CrossSessionRepository>> {
+    ) -> Option<Arc<dyn phoenix_storage_surrealdb::CrossSessionRepository>> {
         self.cross_session_repository.clone().or_else(|| {
             self.store.as_ref().map(|store| {
-                Arc::new((**store).clone()) as Arc<dyn phoenix_storage::CrossSessionRepository>
+                Arc::new((**store).clone()) as Arc<dyn phoenix_storage_surrealdb::CrossSessionRepository>
             })
         })
     }
 
     pub fn conversation_repository(
         &self,
-    ) -> Option<Arc<dyn phoenix_storage::ConversationRepository>> {
+    ) -> Option<Arc<dyn phoenix_storage_surrealdb::ConversationRepository>> {
         self.conversation_repository.clone().or_else(|| {
             self.store.as_ref().map(|store| {
-                Arc::new((**store).clone()) as Arc<dyn phoenix_storage::ConversationRepository>
+                Arc::new((**store).clone()) as Arc<dyn phoenix_storage_surrealdb::ConversationRepository>
             })
         })
     }
@@ -1242,7 +1242,7 @@ impl ToolRegistry {
             file_intent_repository: None,
             shell_write_intents: std::sync::Arc::default(),
             session_search_repository: config.store.as_ref().map(|store| {
-                Arc::new((**store).clone()) as Arc<dyn phoenix_storage::SessionSearchRepository>
+                Arc::new((**store).clone()) as Arc<dyn phoenix_storage_surrealdb::SessionSearchRepository>
             }),
             cross_session_repository: None,
             conversation_repository: None,
@@ -1726,7 +1726,7 @@ impl ToolRegistry {
             file_intent_repository: None,
             shell_write_intents: std::sync::Arc::default(),
             session_search_repository: config.store.as_ref().map(|store| {
-                Arc::new((**store).clone()) as Arc<dyn phoenix_storage::SessionSearchRepository>
+                Arc::new((**store).clone()) as Arc<dyn phoenix_storage_surrealdb::SessionSearchRepository>
             }),
             cross_session_repository: None,
             conversation_repository: None,
@@ -4974,7 +4974,7 @@ impl ToolRegistry {
         let Some(repository) = self.session_search_repository.as_ref() else {
             return ToolOutput::error("session search is not configured for this run");
         };
-        let request = phoenix_storage::SearchQuery {
+        let request = phoenix_storage_surrealdb::SearchQuery {
             query: object
                 .get("query")
                 .and_then(Value::as_str)
@@ -7470,13 +7470,13 @@ impl PhoenixTool for SkillManageTool {
 
 /// Linked workforce extension: durable agent-to-agent messaging.
 pub struct WorkforceMessagingTool {
-    store: phoenix_storage::Store,
+    store: phoenix_storage_surrealdb::Store,
 }
 
 impl WorkforceMessagingTool {
     pub const ID: &'static str = "phoenix.workforce.messaging";
 
-    pub fn new(store: phoenix_storage::Store) -> Self {
+    pub fn new(store: phoenix_storage_surrealdb::Store) -> Self {
         Self { store }
     }
 
@@ -7565,21 +7565,21 @@ impl PhoenixTool for WorkforceMessagingTool {
 /// Read and acknowledge operations are separate tools so acknowledgement remains visible to
 /// policy and audit as a mutation. Bot identity is injected by AgentRunner at dispatch time.
 pub struct WorkforceInboxTool {
-    store: phoenix_storage::Store,
+    store: phoenix_storage_surrealdb::Store,
     acknowledge: bool,
 }
 
 impl WorkforceInboxTool {
     pub const ID: &'static str = "phoenix.workforce.inbox";
 
-    pub fn reader(store: phoenix_storage::Store) -> Self {
+    pub fn reader(store: phoenix_storage_surrealdb::Store) -> Self {
         Self {
             store,
             acknowledge: false,
         }
     }
 
-    pub fn acknowledger(store: phoenix_storage::Store) -> Self {
+    pub fn acknowledger(store: phoenix_storage_surrealdb::Store) -> Self {
         Self {
             store,
             acknowledge: true,
@@ -7663,7 +7663,7 @@ mod tests {
     #[test]
     fn tool_registry_reuses_the_configured_memory_service_instance() {
         let directory = tempfile::tempdir().unwrap();
-        let store = phoenix_storage::Store::new(&directory.path().join("memory.db")).unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(&directory.path().join("memory.db")).unwrap();
         let memory = Arc::new(phoenix_memory::MemoryService::new(Arc::new(store)));
         let config = ToolPolicyConfig {
             memory: Some(memory.clone()),
@@ -8322,7 +8322,7 @@ mod tests {
     async fn memory_tools_round_trip_a_stored_memory() {
         let dir = tempfile::tempdir().unwrap();
         let store =
-            std::sync::Arc::new(phoenix_storage::Store::new(&dir.path().join("m.db")).unwrap());
+            std::sync::Arc::new(phoenix_storage_surrealdb::Store::new(&dir.path().join("m.db")).unwrap());
         let memory = std::sync::Arc::new(phoenix_memory::MemoryService::new(store));
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
@@ -8361,7 +8361,7 @@ mod tests {
     async fn memory_read_uses_the_registered_retrieval_plugin_service() {
         let dir = tempfile::tempdir().unwrap();
         let store = std::sync::Arc::new(
-            phoenix_storage::Store::new(&dir.path().join("plugin-memory.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&dir.path().join("plugin-memory.db")).unwrap(),
         );
         let memory = std::sync::Arc::new(phoenix_memory::MemoryService::new(store));
         let registry = ToolRegistry::plugin_host(&ToolPolicyConfig {
@@ -8391,7 +8391,7 @@ mod tests {
     async fn unavailable_memory_plugins_do_not_fall_back_to_direct_constructors() {
         let dir = tempfile::tempdir().unwrap();
         let store = std::sync::Arc::new(
-            phoenix_storage::Store::new(&dir.path().join("disabled-memory.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&dir.path().join("disabled-memory.db")).unwrap(),
         );
         let memory = std::sync::Arc::new(phoenix_memory::MemoryService::new(store));
         let registry = ToolRegistry::plugin_host(&ToolPolicyConfig {
@@ -8428,7 +8428,7 @@ mod tests {
     async fn the_memory_tools_cover_the_typed_taxonomy() {
         let dir = tempfile::tempdir().unwrap();
         let store =
-            std::sync::Arc::new(phoenix_storage::Store::new(&dir.path().join("m.db")).unwrap());
+            std::sync::Arc::new(phoenix_storage_surrealdb::Store::new(&dir.path().join("m.db")).unwrap());
         let memory = std::sync::Arc::new(phoenix_memory::MemoryService::new(store).with_embedder(
             std::sync::Arc::new(phoenix_memory::HashingEmbedder::default()),
         ));
@@ -8495,7 +8495,7 @@ mod tests {
     async fn the_preference_tool_records_and_reads_a_preference() {
         let dir = tempfile::tempdir().unwrap();
         let store =
-            std::sync::Arc::new(phoenix_storage::Store::new(&dir.path().join("m.db")).unwrap());
+            std::sync::Arc::new(phoenix_storage_surrealdb::Store::new(&dir.path().join("m.db")).unwrap());
         let memory = std::sync::Arc::new(phoenix_memory::MemoryService::new(store));
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
@@ -8531,7 +8531,7 @@ mod tests {
     async fn a_record_can_be_forgotten_with_the_memory_tool() {
         let dir = tempfile::tempdir().unwrap();
         let store =
-            std::sync::Arc::new(phoenix_storage::Store::new(&dir.path().join("m.db")).unwrap());
+            std::sync::Arc::new(phoenix_storage_surrealdb::Store::new(&dir.path().join("m.db")).unwrap());
         let memory = std::sync::Arc::new(phoenix_memory::MemoryService::new(store));
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
@@ -10048,7 +10048,7 @@ mod tests {
     #[tokio::test]
     async fn configured_memory_tools_read_and_write_with_read_only_discovery() {
         let dir = tempfile::tempdir().unwrap();
-        let store = phoenix_storage::Store::new(&dir.path().join("memory-tools.db")).unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("memory-tools.db")).unwrap();
         let memory = Arc::new(phoenix_memory::MemoryService::new(Arc::new(store)));
         let config = ToolPolicyConfig {
             memory: Some(memory),
@@ -10107,7 +10107,7 @@ mod tests {
     #[tokio::test]
     async fn message_agent_delivers_between_real_bots_and_fails_closed() {
         let dir = tempfile::tempdir().unwrap();
-        let store = phoenix_storage::Store::new(&dir.path().join("tools.db")).unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("tools.db")).unwrap();
         let alice = store
             .create_bot(
                 "alice",
@@ -10586,15 +10586,15 @@ mod tests {
     struct OwnerEchoSearchRepository(String);
 
     #[async_trait]
-    impl phoenix_storage::SessionSearchRepository for OwnerEchoSearchRepository {
-        fn scoped_to(&self, owner_id: &str) -> Arc<dyn phoenix_storage::SessionSearchRepository> {
+    impl phoenix_storage_surrealdb::SessionSearchRepository for OwnerEchoSearchRepository {
+        fn scoped_to(&self, owner_id: &str) -> Arc<dyn phoenix_storage_surrealdb::SessionSearchRepository> {
             Arc::new(Self(owner_id.to_string()))
         }
 
         async fn search_sessions(
             &self,
-            _request: &phoenix_storage::SearchQuery,
-        ) -> phoenix_core::Result<phoenix_storage::SearchResults> {
+            _request: &phoenix_storage_surrealdb::SearchQuery,
+        ) -> phoenix_core::Result<phoenix_storage_surrealdb::SearchResults> {
             Err(phoenix_core::PhoenixError::Storage(format!(
                 "repository owner: {}",
                 self.0
@@ -10605,7 +10605,7 @@ mod tests {
     #[tokio::test]
     async fn session_search_uses_injected_owner_scoped_repository() {
         let dir = tempfile::tempdir().unwrap();
-        let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("phoenix.db")).unwrap();
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
             store: Some(Arc::new(store)),
@@ -10638,7 +10638,7 @@ mod tests {
                 .any(|spec| spec.name == "session_search")
         );
 
-        let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("phoenix.db")).unwrap();
         let with = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
             store: Some(Arc::new(store)),
@@ -10655,11 +10655,11 @@ mod tests {
     #[tokio::test]
     async fn session_search_finds_a_past_message() {
         let dir = tempfile::tempdir().unwrap();
-        let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("phoenix.db")).unwrap();
         let thread = phoenix_core::ThreadId::new();
         store.create_thread(thread, None, None).await.unwrap();
         store
-            .insert_message(&phoenix_storage::store::MessageRow {
+            .insert_message(&phoenix_storage_surrealdb::store::MessageRow {
                 id: "m-1".into(),
                 thread_id: thread.to_string(),
                 role: "user".into(),
@@ -10689,7 +10689,7 @@ mod tests {
     #[tokio::test]
     async fn session_search_browses_the_sessions() {
         let dir = tempfile::tempdir().unwrap();
-        let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("phoenix.db")).unwrap();
         let thread = phoenix_core::ThreadId::new();
         store
             .create_thread(thread, Some("A session".into()), None)
@@ -10723,7 +10723,7 @@ mod tests {
                 .any(|spec| spec.name == "cronjob_manage")
         );
 
-        let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("phoenix.db")).unwrap();
         let scheduler =
             phoenix_scheduler::Scheduler::new(store, phoenix_scheduler::SchedulerConfig::default());
         let with = ToolRegistry::with_policy(&ToolPolicyConfig {
@@ -10742,7 +10742,7 @@ mod tests {
     #[tokio::test]
     async fn cronjob_manage_creates_and_lists_a_job() {
         let dir = tempfile::tempdir().unwrap();
-        let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("phoenix.db")).unwrap();
         let scheduler =
             phoenix_scheduler::Scheduler::new(store, phoenix_scheduler::SchedulerConfig::default());
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
@@ -10775,7 +10775,7 @@ mod tests {
     #[tokio::test]
     async fn cronjob_manage_refuses_a_schedule_it_cannot_parse() {
         let dir = tempfile::tempdir().unwrap();
-        let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("phoenix.db")).unwrap();
         let scheduler =
             phoenix_scheduler::Scheduler::new(store, phoenix_scheduler::SchedulerConfig::default());
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
@@ -10907,7 +10907,7 @@ mod tests {
     async fn a_write_is_recorded_in_the_artifact_lineage() {
         let dir = tempfile::tempdir().unwrap();
         let store = std::sync::Arc::new(
-            phoenix_storage::Store::new(&dir.path().join("lineage.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&dir.path().join("lineage.db")).unwrap(),
         );
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],

@@ -41,12 +41,11 @@ phoenix-secrets = 943
 phoenix-security = 2746
 phoenix-skill-evolution = 1663
 phoenix-skills = 2347
-phoenix-storage = 48458
-phoenix-storage-surrealdb = 34639
+# Preserve the two pre-consolidation allowances without introducing a new budget.
+phoenix-storage-surrealdb = 83097
 phoenix-supervisor = 2765
 phoenix-tools = 23423
 phoenix-trust = 2004
-phoenix-turso-bench = 341
 phoenix-unified-exec = 1609
 phoenix-vitals = 342
 phoenix-web = 6526

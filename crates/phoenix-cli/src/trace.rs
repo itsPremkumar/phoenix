@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use phoenix_config::{Config, ConfigError, DatabaseEngine};
 use phoenix_core::ThreadId;
-use phoenix_storage::RunRepository;
+use phoenix_storage_surrealdb::RunRepository;
 use std::sync::Arc;
 
 pub async fn run(thread_id: &str, json: bool) -> Result<()> {
@@ -19,7 +19,7 @@ pub async fn run(thread_id: &str, json: bool) -> Result<()> {
         }
         DatabaseEngine::Surreal => {
             let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+                phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
                     .map_err(anyhow::Error::msg)?;
             let repositories =
                 phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;

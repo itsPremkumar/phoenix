@@ -27,7 +27,7 @@ async fn surreal_memory(config: &Config, command: SurrealMemorySubcommand) -> Re
 
     let surreal = &config.database.surreal;
     let surreal_config =
-        SurrealConfig::from_phoenix_database(&config.database).map_err(anyhow::Error::msg)?;
+        SurrealConfig::from_settings(&config.database.surreal).map_err(anyhow::Error::msg)?;
     let engine = SurrealEngine::open(&surreal_config).await?;
     let memory = std::sync::Arc::new(SurrealMemoryStore::new(engine.clone()));
     let plugin = phoenix_plugins::SharedServicePlugin::new(
@@ -392,11 +392,9 @@ fn cli_summary_service(
 
 /// Open the memory service over the configured primary database.
 async fn open_memory(config: &Config) -> Result<MemoryService> {
-    let repository: std::sync::Arc<dyn phoenix_storage::MemoryRepository> =
+    let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository> =
         if config.database.engine == phoenix_config::DatabaseEngine::Surreal {
-            let surreal = phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(
-                &config.database,
-            )
+            let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
             .map_err(anyhow::Error::msg)?;
             let engine = phoenix_storage_surrealdb::SurrealEngine::open(&surreal).await?;
             std::sync::Arc::new(phoenix_storage_surrealdb::SurrealMemoryStore::new(engine))
@@ -553,7 +551,7 @@ mod tests {
     async fn standalone_memory_host_resolves_specialists_over_the_shared_repository() {
         let directory = tempfile::tempdir().unwrap();
         let store = std::sync::Arc::new(
-            phoenix_storage::Store::new(&directory.path().join("memory-cli-plugin.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-cli-plugin.db")).unwrap(),
         );
         let memory = MemoryService::new(store);
         let config = Config::default();
@@ -579,7 +577,7 @@ mod tests {
     async fn disabled_specialist_is_reported_instead_of_reconstructed() {
         let directory = tempfile::tempdir().unwrap();
         let store = std::sync::Arc::new(
-            phoenix_storage::Store::new(&directory.path().join("memory-cli-disabled.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-cli-disabled.db")).unwrap(),
         );
         let memory = MemoryService::new(store);
         let mut config = Config::default();
@@ -1214,9 +1212,9 @@ async fn export(
     host: &PluginHost,
 ) -> Result<()> {
     let scope = scope_of(config, &args.scope);
-    let filter = phoenix_storage::MemoryRecordFilter {
+    let filter = phoenix_storage_surrealdb::MemoryRecordFilter {
         scope: Some(scope.clone()),
-        ..phoenix_storage::MemoryRecordFilter::default()
+        ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
     };
     let rows = memory.store().list_memory_records(&filter, 5_000).await?;
     let records: Vec<serde_json::Value> = rows

@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use phoenix_core::{RunId, ThreadId};
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     ConversationRepository, EventRow, RunRepository, RunRow, ThreadAgentMessageRow,
     ThreadArtifactRow, ThreadBranchRow, ThreadFeedbackRow, ThreadHistoryRow,
     ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow,
@@ -495,7 +495,7 @@ async fn search_content(
     if let Some(search_repository) = state.session_search_repository.as_ref() {
         let repository = search_repository.scoped_to(&memory_owner_for_principal(&principal));
         let results = match repository
-            .search_sessions(&phoenix_storage::SearchQuery {
+            .search_sessions(&phoenix_storage_surrealdb::SearchQuery {
                 query: Some(body.q.trim().to_string()),
                 limit: Some(limit),
                 ..Default::default()
@@ -1014,8 +1014,8 @@ async fn export_thread(
     let format = match query
         .format
         .as_deref()
-        .map(phoenix_storage::ExportFormat::parse)
-        .unwrap_or(Some(phoenix_storage::ExportFormat::Json))
+        .map(phoenix_storage_surrealdb::ExportFormat::parse)
+        .unwrap_or(Some(phoenix_storage_surrealdb::ExportFormat::Json))
     {
         Some(format) => format,
         None => {
@@ -1026,12 +1026,12 @@ async fn export_thread(
         }
     };
     let owner_id = memory_owner_for_principal(&principal);
-    let conversations: std::sync::Arc<dyn phoenix_storage::ConversationRepository> = state
+    let conversations: std::sync::Arc<dyn phoenix_storage_surrealdb::ConversationRepository> = state
         .conversation_repository
         .as_ref()
         .map(|repository| repository.scoped_to(&owner_id))
         .unwrap_or_else(|| {
-            let repository: std::sync::Arc<dyn phoenix_storage::ConversationRepository> =
+            let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ConversationRepository> =
                 std::sync::Arc::new(state.store.clone());
             repository.scoped_to(&owner_id)
         });
@@ -1044,18 +1044,18 @@ async fn export_thread(
                 std::sync::Arc::new(state.store.clone());
             repository.scoped_to(&owner_id)
         });
-    match phoenix_storage::build_export_from_repositories(conversations.as_ref(), runs.as_ref(), id)
+    match phoenix_storage_surrealdb::build_export_from_repositories(conversations.as_ref(), runs.as_ref(), id)
         .await
     {
         Ok(export) => {
             let body = match format {
-                phoenix_storage::ExportFormat::Json => {
+                phoenix_storage_surrealdb::ExportFormat::Json => {
                     serde_json::to_string_pretty(&export).unwrap_or_default()
                 }
-                phoenix_storage::ExportFormat::Markdown => {
-                    phoenix_storage::render_markdown(&export)
+                phoenix_storage_surrealdb::ExportFormat::Markdown => {
+                    phoenix_storage_surrealdb::render_markdown(&export)
                 }
-                phoenix_storage::ExportFormat::Html => phoenix_storage::render_html(&export),
+                phoenix_storage_surrealdb::ExportFormat::Html => phoenix_storage_surrealdb::render_html(&export),
             };
             Json(json!({
                 "thread_id": id.to_string(),
@@ -1486,7 +1486,7 @@ async fn list_thread_run_events(
 }
 
 fn run_events_response(
-    events: Vec<phoenix_storage::EventRow>,
+    events: Vec<phoenix_storage_surrealdb::EventRow>,
     after_seq: i64,
     limit: usize,
     query: &RunEventsQuery,
@@ -2305,7 +2305,7 @@ async fn fork_thread(
     }
 }
 
-fn thread_json(thread: phoenix_storage::ThreadRow) -> Value {
+fn thread_json(thread: phoenix_storage_surrealdb::ThreadRow) -> Value {
     json!({
         "id": thread.id,
         "title": thread.title,
@@ -2321,7 +2321,7 @@ fn thread_json(thread: phoenix_storage::ThreadRow) -> Value {
 /// text, and a reader of the transcript needs them as documents. This is the
 /// same shape `crate::message_json` publishes, so a message reads the same
 /// whether it came from the thread's message list or from one of its pages.
-fn message_json(message: &phoenix_storage::MessageRow) -> Value {
+fn message_json(message: &phoenix_storage_surrealdb::MessageRow) -> Value {
     let parts: Value = serde_json::from_str(&message.parts).unwrap_or(Value::Null);
     let tool_calls: Value = message
         .tool_calls

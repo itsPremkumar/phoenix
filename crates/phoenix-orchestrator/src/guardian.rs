@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use phoenix_core::PhoenixError;
-use phoenix_storage::TaskRow;
+use phoenix_storage_surrealdb::TaskRow;
 
 /// What a guardian review concluded.
 #[derive(Debug, Clone, PartialEq, Eq)]

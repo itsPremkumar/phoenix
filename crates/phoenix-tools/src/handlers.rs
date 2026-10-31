@@ -942,7 +942,7 @@ mod tests {
         // The board tools are plugin tools: they need the store, which the built-in table
         // does not own. They are served by the plugin registry instead.
         let dir = tempfile::tempdir().unwrap();
-        let store = phoenix_storage::Store::new(&dir.path().join("audit.db")).unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("audit.db")).unwrap();
         let board: std::collections::BTreeSet<String> = crate::kanban::KanbanTool::all(store)
             .iter()
             .map(|tool| tool.spec().name.clone())

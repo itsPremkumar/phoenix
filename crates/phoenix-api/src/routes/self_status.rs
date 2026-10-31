@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use phoenix_storage::ScorecardRepository;
+use phoenix_storage_surrealdb::ScorecardRepository;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -59,7 +59,7 @@ async fn self_status(
             let recent = repository.recent_scorecards(5).await.unwrap_or_default();
             (efficacy, recent)
         }
-        None => (phoenix_storage::ScorecardAverages::default(), Vec::new()),
+        None => (phoenix_storage_surrealdb::ScorecardAverages::default(), Vec::new()),
     };
 
     // The next-turn improvement the most recent scorecard proposed: the

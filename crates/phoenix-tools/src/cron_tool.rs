@@ -15,7 +15,7 @@ use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
 
 use phoenix_cron::CronSchedule;
-use phoenix_storage::{CronJobRow, CronJobUpdate, NewCronJob, Store};
+use phoenix_storage_surrealdb::{CronJobRow, CronJobUpdate, NewCronJob, Store};
 
 /// The catalog entry for the scheduler tool.
 pub fn cron_manage_spec() -> ToolSpec {

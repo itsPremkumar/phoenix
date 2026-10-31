@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::Result;
-use phoenix_storage::UsageRecord;
+use phoenix_storage_surrealdb::UsageRecord;
 
 use crate::cli::InsightsArgs;
 
@@ -268,9 +268,9 @@ pub async fn run(args: InsightsArgs) -> Result<()> {
     };
     let records = match config.database.engine {
         phoenix_config::DatabaseEngine::Sqlite => {
-            let store = phoenix_storage::Store::new(std::path::Path::new(&config.database.url))
+            let store = phoenix_storage_surrealdb::Store::new(std::path::Path::new(&config.database.url))
                 .map_err(|error| anyhow::anyhow!(error.public_message()))?;
-            phoenix_storage::UsageRepository::list_usage_records(
+            phoenix_storage_surrealdb::UsageRepository::list_usage_records(
                 &store,
                 args.run.clone(),
                 args.limit.clamp(1, 500),
@@ -280,7 +280,7 @@ pub async fn run(args: InsightsArgs) -> Result<()> {
         }
         phoenix_config::DatabaseEngine::Surreal => {
             let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+                phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
                     .map_err(anyhow::Error::msg)?;
             let repositories =
                 phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;

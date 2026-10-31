@@ -7,7 +7,7 @@
 use anyhow::Result;
 use phoenix_config::{Config, DatabaseEngine};
 use phoenix_orchestrator::repair;
-use phoenix_storage::RepairRepository;
+use phoenix_storage_surrealdb::RepairRepository;
 use std::sync::Arc;
 
 async fn repository(config: &Config) -> Result<Arc<dyn RepairRepository>> {
@@ -18,7 +18,7 @@ async fn repository(config: &Config) -> Result<Arc<dyn RepairRepository>> {
         }
         DatabaseEngine::Surreal => {
             let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database).map_err(phoenix_core::PhoenixError::Config)?;
+                phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal).map_err(phoenix_core::PhoenixError::Config)?;
             let repositories =
                 phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
             Ok(repositories.repair)

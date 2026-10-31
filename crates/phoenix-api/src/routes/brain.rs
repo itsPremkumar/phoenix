@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use phoenix_brain::safety::WriteOptions;
-use phoenix_storage::NewBrainProposal;
+use phoenix_storage_surrealdb::NewBrainProposal;
 
 use crate::AppState;
 

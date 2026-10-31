@@ -683,7 +683,7 @@ mod tests {
     use phoenix_models::registry::ModelRegistry;
     use phoenix_models::types::{ChatRequest, ChatResponse, ChatStream, UpstreamModel};
     use phoenix_models::ChatProvider;
-    use phoenix_storage::Store;
+    use phoenix_storage_surrealdb::Store;
 
     fn step(id: &str) -> PlanStep {
         PlanStep {

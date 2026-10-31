@@ -11,8 +11,8 @@
 //! The shared bearer is presented as `X-Alpha-Peer-Token` with the Alpha media type, so a
 //! Phoenix installation is a drop-in peer for an Alpha installation (and vice versa).
 
-use phoenix_storage::peers::NETWORK_OWNER;
-use phoenix_storage::PeerRepository;
+use phoenix_storage_surrealdb::peers::NETWORK_OWNER;
+use phoenix_storage_surrealdb::PeerRepository;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use std::sync::Arc;

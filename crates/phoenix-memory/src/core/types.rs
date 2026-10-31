@@ -162,8 +162,8 @@ impl MemoryType {
     ///
     /// The five cognitive tiers are the ones that have a structured projection in
     /// storage; everything else is a plain record with a type.
-    pub fn cognitive_tier(&self) -> Option<phoenix_storage::Tier> {
-        use phoenix_storage::Tier;
+    pub fn cognitive_tier(&self) -> Option<phoenix_storage_surrealdb::Tier> {
+        use phoenix_storage_surrealdb::Tier;
         match self {
             MemoryType::Working => Some(Tier::Working),
             MemoryType::Episodic => Some(Tier::Episodic),

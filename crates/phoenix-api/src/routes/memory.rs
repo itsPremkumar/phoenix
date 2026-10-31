@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use phoenix_storage::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticConflictRow, SemanticRow, WorkingRow};
+use phoenix_storage_surrealdb::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticConflictRow, SemanticRow, WorkingRow};
 
 use crate::{AppState, ScopedAppState};
 

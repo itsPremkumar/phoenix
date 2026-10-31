@@ -221,7 +221,7 @@ async fn update_batch_state(
 }
 
 /// The JSON shape of a batch.
-fn batch_json(batch: &phoenix_storage::batches::SubagentBatch) -> Value {
+fn batch_json(batch: &phoenix_storage_surrealdb::batches::SubagentBatch) -> Value {
     json!({
         "id": batch.id,
         "goal_id": batch.goal_id,
@@ -238,7 +238,7 @@ fn batch_json(batch: &phoenix_storage::batches::SubagentBatch) -> Value {
 }
 
 /// The JSON shape of a task.
-fn task_json(task: &phoenix_storage::batches::SubagentBatchTask) -> Value {
+fn task_json(task: &phoenix_storage_surrealdb::batches::SubagentBatchTask) -> Value {
     json!({
         "id": task.id,
         "batch_id": task.batch_id,

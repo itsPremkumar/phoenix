@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use phoenix_storage::epistemic::BeliefRow;
+use phoenix_storage_surrealdb::epistemic::BeliefRow;
 use serde::Deserialize;
 use serde_json::{json, Value};
 

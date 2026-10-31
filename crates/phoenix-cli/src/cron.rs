@@ -4,7 +4,7 @@ use anyhow::{bail, Result};
 use chrono::Utc;
 use phoenix_config::Config;
 use phoenix_cron::CronSchedule;
-use phoenix_storage::{CronJobUpdate, NewCronJob};
+use phoenix_storage_surrealdb::{CronJobUpdate, NewCronJob};
 
 use crate::cli::{CronArgs, CronSubcommand};
 

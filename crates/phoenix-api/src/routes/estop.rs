@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use phoenix_storage::estop::{Estop, SCOPE_GLOBAL, SCOPE_OWNER};
+use phoenix_storage_surrealdb::estop::{Estop, SCOPE_GLOBAL, SCOPE_OWNER};
 use serde::Deserialize;
 use serde_json::json;
 

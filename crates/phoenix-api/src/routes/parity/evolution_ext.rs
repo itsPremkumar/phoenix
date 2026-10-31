@@ -249,8 +249,8 @@ async fn identity(State(state): State<AppState>, principal: Principal) -> Respon
 }
 
 async fn latest_update(
-    ledger: &std::sync::Arc<dyn phoenix_storage::capability_ledger::CapabilityLedger>,
-) -> Result<Option<phoenix_storage::capability_ledger::LedgerRecord>, Response> {
+    ledger: &std::sync::Arc<dyn phoenix_storage_surrealdb::capability_ledger::CapabilityLedger>,
+) -> Result<Option<phoenix_storage_surrealdb::capability_ledger::LedgerRecord>, Response> {
     let rows = ledger.list(UPDATE, None, 50).await.map_err(map_error)?;
     Ok(rows.into_iter().next())
 }

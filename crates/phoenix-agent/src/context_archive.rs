@@ -25,7 +25,7 @@
 //! tower of nested condensation.
 
 use phoenix_core::{Message, Role};
-use phoenix_storage::{ContextWindowRow, WindowReason};
+use phoenix_storage_surrealdb::{ContextWindowRow, WindowReason};
 
 /// How much of a window summary the lineage keeps per window.
 ///

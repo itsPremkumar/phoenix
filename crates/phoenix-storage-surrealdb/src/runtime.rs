@@ -6,13 +6,13 @@
 //! available adapter over that same engine. Owner-aware repositories are bound to
 //! the supplied owner at construction time.
 //!
-//! This does not make the whole Phoenix server SurrealDB-ready by itself. The CLI
-//! serve path still has concrete SQLite dependencies; it must keep its startup gate
-//! until those dependencies and the remaining API routes have parity.
+//! A shared composition is not proof of complete application parity. Required
+//! operations, ownership, concurrency, migration, and recovery behavior must pass
+//! their release gates; incomplete operations remain explicit failures.
 
 use std::sync::Arc;
 
-use phoenix_storage::{
+use crate::{
     AgentMessageRepository, ApprovalRepository, ArtifactRepository, AssessmentRepository,
     AssistantRepository, AuditReadRepository, AutomationRepository, BotConfigRepository,
     BotRepository, CapabilityLedger, CapabilityRepository, CompanyOsRepository,
@@ -54,6 +54,10 @@ use crate::{
 /// Repository adapters that share one opened SurrealDB engine.
 #[derive(Clone)]
 pub struct SurrealRepositories {
+    pub autopilot: Arc<dyn crate::autopilot::AutopilotRepository>,
+    pub batches: Arc<dyn crate::batches::BatchRepository>,
+    pub effects: Arc<dyn crate::effects::EffectsRepository>,
+    pub jobs: Arc<dyn crate::contracts::JobRepository>,
     /// The common database engine, useful for native SurrealQL and database features.
     pub engine: SurrealEngine,
     /// Database liveness/readiness checks on the same engine.
@@ -179,8 +183,12 @@ pub struct SurrealRepositories {
 impl SurrealRepositories {
     /// Compatibility callers use the same engine-backed adapters as typed services.
     /// This does not open a second connection or create a fallback datastore.
-    pub fn storage_contracts(&self) -> phoenix_storage::Repositories {
-        phoenix_storage::Repositories {
+    pub fn storage_contracts(&self) -> crate::Repositories {
+        crate::Repositories {
+            autopilot: self.autopilot.clone(),
+            batches: self.batches.clone(),
+            effects: self.effects.clone(),
+            jobs: self.jobs.clone(),
             agent_messages: self.agent_messages.clone(),
             approvals: self.approvals.clone(),
             artifacts: self.artifacts.clone(),
@@ -241,12 +249,9 @@ impl SurrealRepositories {
     }
 
     /// Rebind every owner-aware adapter before constructing a facade.
-    pub fn store_for_owner(&self, owner_id: &str) -> phoenix_storage::Store {
+    pub fn store_for_owner(&self, owner_id: &str) -> crate::Store {
         let repositories = self.scoped_to(owner_id);
-        phoenix_storage::Store::from_repositories_for_owner(
-            repositories.storage_contracts(),
-            owner_id,
-        )
+        crate::Store::from_repositories_for_owner(repositories.storage_contracts(), owner_id)
     }
 
     /// Open the configured database, apply its schema, and bind owner-aware adapters.
@@ -269,6 +274,22 @@ impl SurrealRepositories {
         let identity_adapter = SurrealIdentityRepository::new(engine.clone());
 
         Self {
+            autopilot: Arc::new(crate::SurrealAutopilotRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
+            batches: Arc::new(crate::SurrealBatchRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
+            effects: Arc::new(crate::SurrealEffectsRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
+            jobs: Arc::new(crate::SurrealJobRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
             engine: engine.clone(),
             health: Arc::new(engine.clone()),
             experts: Arc::new(SurrealExpertRepository::new(engine.clone())),
@@ -362,7 +383,7 @@ impl SurrealRepositories {
             // account. Keep one stable owner across account-scoped API compositions.
             peers: Arc::new(SurrealPeerRepository::new(
                 core.clone(),
-                phoenix_storage::peers::NETWORK_OWNER,
+                crate::peers::NETWORK_OWNER,
             )),
             projects: Arc::new(SurrealProjectRepository::new(
                 engine.clone(),
@@ -435,6 +456,10 @@ impl SurrealRepositories {
         let memory_store = self.memory_store.clone();
 
         Self {
+            autopilot: self.autopilot.scoped_to(&owner_id),
+            batches: self.batches.scoped_to(&owner_id),
+            effects: self.effects.scoped_to(&owner_id),
+            jobs: self.jobs.scoped_to(&owner_id),
             engine: self.engine.clone(),
             health: self.health.clone(),
             experts: self.experts.clone(),
@@ -606,7 +631,7 @@ impl SurrealRepositories {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_storage::{
+    use crate::{
         ExpertCatalogRow, ExpertRepository, MemoryRecordFilter, MemoryRow, NotificationRepository,
         OperationsRepository,
     };
@@ -664,7 +689,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             repositories.experts.list_experts().await.unwrap(),
-            vec![default]
+            vec![default.clone()]
         );
         repositories
             .experts
@@ -834,7 +859,7 @@ mod tests {
         for run_id in [root, child, *children.last().unwrap()] {
             repositories
                 .runs
-                .append_event(&phoenix_storage::EventRow {
+                .append_event(&crate::EventRow {
                     id: phoenix_core::EventId::new().to_string(),
                     run_id: run_id.to_string(),
                     seq: 0,
@@ -849,7 +874,7 @@ mod tests {
         }
         repositories
             .runs
-            .append_event(&phoenix_storage::EventRow {
+            .append_event(&crate::EventRow {
                 id: phoenix_core::EventId::new().to_string(),
                 run_id: child.to_string(),
                 seq: 0,

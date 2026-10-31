@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use phoenix_core::{MemoryId, PhoenixError, Result};
 use phoenix_security::Redactor;
-use phoenix_storage::{MemoryRepository, MemoryRow, PendingMemoryProposalRow};
+use phoenix_storage_surrealdb::{MemoryRepository, MemoryRow, PendingMemoryProposalRow};
 use serde::{Deserialize, Serialize};
 
 use crate::content_hash;
@@ -126,20 +126,7 @@ pub struct SearchHit {
     pub score: f64,
 }
 
-/// A pending proposal for a durable memory.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PendingMemoryProposal {
-    pub id: String,
-    pub kind: String,
-    pub scope: String,
-    pub content: String,
-    pub summary: Option<String>,
-    pub tags: Vec<String>,
-    pub confidence: f64,
-    pub salience: f64,
-    pub reason: String,
-    pub created_at: String,
-}
+pub use phoenix_storage_surrealdb::records::PendingMemoryProposal;
 
 /// A node in the memory tree.
 ///
@@ -805,7 +792,7 @@ impl MemoryService {
                     self.store
                         .update_memory_record(
                             &existing.id,
-                            &phoenix_storage::MemoryRecordPatch {
+                            &phoenix_storage_surrealdb::MemoryRecordPatch {
                                 content: Some(row.content.clone()),
                                 summary: row.summary.clone(),
                                 confidence: Some(row.confidence),
@@ -851,7 +838,7 @@ impl MemoryService {
                     row.embedding_dim = Some(vector.len() as i64);
                     row.embedding_model = Some("embedder".to_string());
                     row.embedding =
-                        Some(phoenix_storage::memory_records::encode_embedding(&vector));
+                        Some(phoenix_storage_surrealdb::memory_records::encode_embedding(&vector));
                 }
             }
         }
@@ -1008,11 +995,11 @@ impl MemoryService {
         let candidates = self
             .store
             .list_memory_records(
-                &phoenix_storage::MemoryRecordFilter {
+                &phoenix_storage_surrealdb::MemoryRecordFilter {
                     kind: Some(row.kind.clone()),
                     scope: Some(row.scope.clone()),
                     state: Some(MemoryState::Active.as_str().to_string()),
-                    ..phoenix_storage::MemoryRecordFilter::default()
+                    ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
                 },
                 200,
             )
@@ -1230,12 +1217,12 @@ impl MemoryService {
         let rows = self
             .store
             .list_memory_records(
-                &phoenix_storage::MemoryRecordFilter {
+                &phoenix_storage_surrealdb::MemoryRecordFilter {
                     scope: Some(scope.to_string()),
                     state: Some(MemoryState::Active.as_str().to_string()),
                     excluded_kinds,
                     live_only: true,
-                    ..phoenix_storage::MemoryRecordFilter::default()
+                    ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
                 },
                 limit.clamp(1, 500),
             )
@@ -1461,7 +1448,7 @@ impl MemoryService {
         }
         let id = MemoryId::new().to_string();
         self.store
-            .insert_memory_relation(&phoenix_storage::MemoryRelationRow {
+            .insert_memory_relation(&phoenix_storage_surrealdb::MemoryRelationRow {
                 id: id.clone(),
                 from_id: from_id.to_string(),
                 to_id: to_id.to_string(),
@@ -1599,7 +1586,7 @@ impl MemoryService {
             created_at: chrono::Utc::now().to_rfc3339(),
         };
         self.store
-            .insert_memory_summary(&phoenix_storage::MemorySummaryRow {
+            .insert_memory_summary(&phoenix_storage_surrealdb::MemorySummaryRow {
                 id: summary.id.clone(),
                 scope: summary.scope.clone(),
                 thread_id: summary.thread_id.clone(),
@@ -1663,11 +1650,11 @@ impl MemoryService {
         let rows = self
             .store
             .list_memory_records(
-                &phoenix_storage::MemoryRecordFilter {
+                &phoenix_storage_surrealdb::MemoryRecordFilter {
                     kind: Some(memory_type.as_str().to_string()),
                     scope: Some(scope.to_string()),
                     state: Some(MemoryState::Active.as_str().to_string()),
-                    ..phoenix_storage::MemoryRecordFilter::default()
+                    ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
                 },
                 limit.clamp(1, 500),
             )
@@ -1681,7 +1668,7 @@ impl MemoryService {
         self.store
             .update_memory_record(
                 id,
-                &phoenix_storage::MemoryRecordPatch::with_state(state.as_str()),
+                &phoenix_storage_surrealdb::MemoryRecordPatch::with_state(state.as_str()),
             )
             .await
     }
@@ -1710,10 +1697,10 @@ impl MemoryService {
         self.store
             .update_memory_record(
                 id,
-                &phoenix_storage::MemoryRecordPatch {
+                &phoenix_storage_surrealdb::MemoryRecordPatch {
                     affect_valence: Some(affect.valence),
                     affect_arousal: Some(affect.arousal),
-                    ..phoenix_storage::MemoryRecordPatch::default()
+                    ..phoenix_storage_surrealdb::MemoryRecordPatch::default()
                 },
             )
             .await
@@ -1736,7 +1723,7 @@ pub struct MemoryRelation {
 }
 
 impl MemoryRelation {
-    fn from_row(row: phoenix_storage::MemoryRelationRow) -> Self {
+    fn from_row(row: phoenix_storage_surrealdb::MemoryRelationRow) -> Self {
         MemoryRelation {
             id: row.id,
             from_id: row.from_id,
@@ -1784,7 +1771,7 @@ pub struct MemorySummary {
 }
 
 impl MemorySummary {
-    fn from_row(row: phoenix_storage::MemorySummaryRow) -> Self {
+    fn from_row(row: phoenix_storage_surrealdb::MemorySummaryRow) -> Self {
         MemorySummary {
             id: row.id,
             scope: row.scope,

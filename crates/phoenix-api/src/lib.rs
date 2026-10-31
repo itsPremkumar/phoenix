@@ -25,7 +25,7 @@ use phoenix_identity::Principal;
 use phoenix_memory::{MemoryKind, MemoryService};
 use phoenix_models::ModelRouter;
 use phoenix_plugins::PluginStatus;
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     ApprovalRow, GoalRow, MessageRow, RunRepository, Store, TaskRoute, TaskRouteCondition, TaskRow,
 };
 use phoenix_tools::ToolRegistry;
@@ -72,135 +72,135 @@ pub struct AppState {
     pub(crate) a2a_cards: routes::a2a::CardRegistry,
     pub(crate) council_cases: routes::council::CouncilRegistry,
     /// Durable SurrealDB-backed ledger for every Alpha-parity capability.
-    pub(crate) capability_ledger: Option<std::sync::Arc<dyn phoenix_storage::CapabilityLedger>>,
+    pub(crate) capability_ledger: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>>,
     /// Whether the memory service is backed by an injected repository.
     pub(crate) memory_repository_injected: bool,
     /// Owner-scoped artifact lineage backend from the selected persistence engine.
-    pub(crate) artifact_repository: Option<std::sync::Arc<dyn phoenix_storage::ArtifactRepository>>,
+    pub(crate) artifact_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>>,
     /// SurrealDB-only durable file-write intent and conflict inspection backend.
     pub(crate) file_intent_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::FileIntentRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::FileIntentRepository>>,
     /// SurrealDB-only versioned plan evolution during execution.
     pub(crate) plan_evolution_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::PlanEvolutionRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::PlanEvolutionRepository>>,
     /// SurrealDB-only goal assessment and hill-climbing ledger.
     pub(crate) assessment_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::AssessmentRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AssessmentRepository>>,
     /// SurrealDB-only declared file/artifact scope registry and enforcement.
-    pub(crate) scope_repository: Option<std::sync::Arc<dyn phoenix_storage::ScopeRepository>>,
+    pub(crate) scope_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScopeRepository>>,
     /// SurrealDB-only isolated worktree tracking and integration.
-    pub(crate) worktree_repository: Option<std::sync::Arc<dyn phoenix_storage::WorktreeRepository>>,
+    pub(crate) worktree_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorktreeRepository>>,
     /// SurrealDB-only durable session snapshots and import adapters.
     pub(crate) session_snapshot_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::SessionSnapshotRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SessionSnapshotRepository>>,
     /// SurrealDB-only provider diagnostics and routing.
     pub(crate) provider_diagnostics_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::ProviderDiagnosticsRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProviderDiagnosticsRepository>>,
     /// SurrealDB-only persistent run recovery and reconciliation.
     pub(crate) run_recovery_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::RunRecoveryRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RunRecoveryRepository>>,
     /// SurrealDB-only background/overnight run control.
     pub(crate) overnight_run_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::OvernightRunRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OvernightRunRepository>>,
     pub(crate) company_os_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::CompanyOsRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CompanyOsRepository>>,
     /// Optional backend for threads and transcripts, shared with the agent runtime.
     pub(crate) conversation_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::ConversationRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ConversationRepository>>,
     /// Optional cross-session registry and message backend.
     pub(crate) cross_session_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::CrossSessionRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CrossSessionRepository>>,
     /// Optional owner-scoped session search backed by the selected database.
     pub(crate) session_search_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::SessionSearchRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SessionSearchRepository>>,
     /// Optional context-window archive backend shared with the agent runtime.
     pub(crate) context_window_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::ContextWindowRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ContextWindowRepository>>,
     /// Optional backend for run status and replayable event journals.
-    pub(crate) run_repository: Option<std::sync::Arc<dyn phoenix_storage::RunRepository>>,
+    pub(crate) run_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository>>,
     /// Optional backend for persisted model-routing decisions.
-    pub(crate) routing_repository: Option<std::sync::Arc<dyn phoenix_storage::RoutingRepository>>,
+    pub(crate) routing_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RoutingRepository>>,
     /// Optional owner-scoped durable goal/task repository.
-    pub(crate) task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
+    pub(crate) task_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>>,
     /// Owner-scoped durable records for remote ordinary-MCP tasks.
-    pub(crate) mcp_task_repository: Option<std::sync::Arc<dyn phoenix_storage::McpTaskRepository>>,
+    pub(crate) mcp_task_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::McpTaskRepository>>,
     /// Optional primary-database backend for war-room records and transcripts.
-    pub(crate) war_room_repository: Option<std::sync::Arc<dyn phoenix_storage::WarRoomRepository>>,
+    pub(crate) war_room_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WarRoomRepository>>,
     /// True only when the durable MCP task poll/cancel worker is started.
     pub(crate) mcp_task_worker_available: bool,
     /// True only when the host started the agent task worker that advances
     /// durable swarm-assigned goal tasks.
     pub(crate) task_worker_available: bool,
     /// Optional backend for bot profiles and operator-visible agent catalogs.
-    pub(crate) bot_repository: Option<std::sync::Arc<dyn phoenix_storage::BotRepository>>,
+    pub(crate) bot_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotRepository>>,
     /// Optional owner-scoped backend for durable swarm lifecycle and membership.
-    pub(crate) swarm_repository: Option<std::sync::Arc<dyn phoenix_storage::SwarmRepository>>,
+    pub(crate) swarm_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository>>,
     /// Optional backend for workforce direct and swarm messages.
     pub(crate) agent_message_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::AgentMessageRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>>,
     /// Optional backend for workforce bot settings and routines.
     pub(crate) bot_config_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::BotConfigRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotConfigRepository>>,
     /// Optional backend for adopted and managed subagent records.
     pub(crate) managed_subagent_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::ManagedSubagentRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ManagedSubagentRepository>>,
     /// Optional owner-scoped goal loop repository shared with agent turns.
-    pub(crate) goal_repository: Option<std::sync::Arc<dyn phoenix_storage::GoalRepository>>,
+    pub(crate) goal_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GoalRepository>>,
     /// Optional owner-scoped goal contract and evidence repository.
     pub(crate) goal_contract_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::GoalContractRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GoalContractRepository>>,
     /// Optional owner-scoped write-ahead tool invocation ledger.
     pub(crate) tool_ledger_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::ToolLedgerRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository>>,
     /// Owner-scoped approval lifecycle backend shared with the agent runtime.
-    pub(crate) approval_repository: std::sync::Arc<dyn phoenix_storage::ApprovalRepository>,
+    pub(crate) approval_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ApprovalRepository>,
     /// Owner-scoped access checks and resource claims, shared with route handlers.
-    pub(crate) ownership_repository: std::sync::Arc<dyn phoenix_storage::OwnershipRepository>,
+    pub(crate) ownership_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>,
     /// Optional backend-neutral provider usage ledger.
-    pub(crate) usage_repository: Option<std::sync::Arc<dyn phoenix_storage::UsageRepository>>,
+    pub(crate) usage_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::UsageRepository>>,
     /// Optional backend for the cursor-addressable audit stream.
-    pub(crate) audit_repository: Option<std::sync::Arc<dyn phoenix_storage::AuditReadRepository>>,
+    pub(crate) audit_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>>,
     /// Optional persistence for scheduled jobs and occurrence records.
     pub(crate) scheduled_job_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::ScheduledJobRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScheduledJobRepository>>,
     /// Optional owner-scoped backend for cron API jobs and their run history.
-    pub(crate) cron_repository: Option<std::sync::Arc<dyn phoenix_storage::CronRepository>>,
+    pub(crate) cron_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CronRepository>>,
     /// Optional backend for owner-scoped operator notifications and preferences.
     pub(crate) notification_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::NotificationRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::NotificationRepository>>,
     /// Optional backend for installation-level benchmarks and operator credential requests.
     pub(crate) operations_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::OperationsRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OperationsRepository>>,
     /// Optional persistence for repair attempts and human handoffs.
-    pub(crate) repair_repository: Option<std::sync::Arc<dyn phoenix_storage::RepairRepository>>,
+    pub(crate) repair_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RepairRepository>>,
     /// Optional persistence for emergency-stop sentinels.
-    pub(crate) estop_repository: Option<std::sync::Arc<dyn phoenix_storage::EstopRepository>>,
+    pub(crate) estop_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::EstopRepository>>,
     /// Optional backend for mod policy rules, holds and audit records.
-    pub(crate) mod_repository: Option<std::sync::Arc<dyn phoenix_storage::ModRepository>>,
+    pub(crate) mod_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ModRepository>>,
     /// Optional backend for installed-skill metadata and curation records.
-    pub(crate) skill_repository: Option<std::sync::Arc<dyn phoenix_storage::SkillRepository>>,
+    pub(crate) skill_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SkillRepository>>,
     /// Optional persistence for OpenAI-compatible assistant API mappings and resources.
     pub(crate) assistant_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::AssistantRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AssistantRepository>>,
     /// Persistence for the native self-evolution experiment/candidate/version lifecycle.
-    pub(crate) evolution_repository: std::sync::Arc<dyn phoenix_storage::EvolutionRepository>,
+    pub(crate) evolution_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::EvolutionRepository>,
     /// Optional backend for capability profiles, records and compositions.
     pub(crate) capability_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::CapabilityRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityRepository>>,
     /// Durable learning ledger, decision cache, and key/value belief backend.
-    pub(crate) learning_repository: Option<std::sync::Arc<dyn phoenix_storage::LearningRepository>>,
+    pub(crate) learning_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::LearningRepository>>,
     /// Durable workflow plans, runs, events, triggers and quarantine records.
-    pub(crate) workflow_repository: Option<std::sync::Arc<dyn phoenix_storage::WorkflowRepository>>,
+    pub(crate) workflow_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorkflowRepository>>,
     /// Optional backend for nested group parent links and message relays.
     pub(crate) group_graph_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::GroupGraphRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>>,
     /// Optional owner-scoped backend for project CRUD.
-    pub(crate) project_repository: Option<std::sync::Arc<dyn phoenix_storage::ProjectRepository>>,
+    pub(crate) project_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProjectRepository>>,
     /// SurrealDB-backed proactive candidate agenda.
     pub(crate) proactive_candidate_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::ProactiveCandidateRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProactiveCandidateRepository>>,
     /// Owner-scoped backend for peer identities, invitations, pairings and receipts.
-    pub(crate) peer_repository: Option<std::sync::Arc<dyn phoenix_storage::PeerRepository>>,
+    pub(crate) peer_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::PeerRepository>>,
     /// Live process status for the lifecycle-managed Alpha-compatible UDP peer responder.
     pub(crate) peer_discovery_runtime:
         std::sync::Arc<routes::parity::peer_discovery::PeerDiscoveryRuntime>,
@@ -210,10 +210,10 @@ pub struct AppState {
     pub(crate) subagent_batch_recovery_notify: std::sync::Arc<tokio::sync::Notify>,
     /// Health checks for the selected primary database.
     pub(crate) health_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::StorageHealthRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::StorageHealthRepository>>,
     /// Optional persistence for the turn scorecards.
     pub(crate) scorecard_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::ScorecardRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScorecardRepository>>,
     /// The goal-driven autopilot, when `[autonomy] enabled` is set.
     pub(crate) autopilot: Option<std::sync::Arc<phoenix_orchestrator::goal_engine::GoalEngine>>,
     /// The universal provider abstraction.
@@ -244,11 +244,11 @@ pub struct AppState {
 impl AppState {
     pub(crate) fn company_os(
         &self,
-    ) -> Option<std::sync::Arc<dyn phoenix_storage::CompanyOsRepository>> {
+    ) -> Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CompanyOsRepository>> {
         self.company_os_repository.clone()
     }
 
-    pub(crate) fn tasks(&self) -> Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>> {
+    pub(crate) fn tasks(&self) -> Option<std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>> {
         self.task_repository.clone()
     }
 
@@ -294,7 +294,7 @@ impl AppState {
 
     pub(crate) fn context_windows(
         &self,
-    ) -> std::sync::Arc<dyn phoenix_storage::ContextWindowRepository> {
+    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::ContextWindowRepository> {
         self.context_window_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
@@ -302,19 +302,19 @@ impl AppState {
 
     pub(crate) fn cross_sessions(
         &self,
-    ) -> std::sync::Arc<dyn phoenix_storage::CrossSessionRepository> {
+    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::CrossSessionRepository> {
         self.cross_session_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn bots(&self) -> std::sync::Arc<dyn phoenix_storage::BotRepository> {
+    pub(crate) fn bots(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::BotRepository> {
         self.bot_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn swarms(&self) -> std::sync::Arc<dyn phoenix_storage::SwarmRepository> {
+    pub(crate) fn swarms(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository> {
         self.swarm_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
@@ -322,13 +322,13 @@ impl AppState {
 
     pub(crate) fn agent_messages(
         &self,
-    ) -> std::sync::Arc<dyn phoenix_storage::AgentMessageRepository> {
+    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository> {
         self.agent_message_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn bot_config(&self) -> std::sync::Arc<dyn phoenix_storage::BotConfigRepository> {
+    pub(crate) fn bot_config(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::BotConfigRepository> {
         self.bot_config_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
@@ -336,13 +336,13 @@ impl AppState {
 
     pub(crate) fn managed_subagents(
         &self,
-    ) -> std::sync::Arc<dyn phoenix_storage::ManagedSubagentRepository> {
+    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::ManagedSubagentRepository> {
         self.managed_subagent_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn audit_events(&self) -> std::sync::Arc<dyn phoenix_storage::AuditReadRepository> {
+    pub(crate) fn audit_events(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository> {
         self.audit_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
@@ -350,7 +350,7 @@ impl AppState {
 
     pub(crate) fn operations_repository(
         &self,
-    ) -> std::sync::Arc<dyn phoenix_storage::OperationsRepository> {
+    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::OperationsRepository> {
         self.operations_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
@@ -358,61 +358,61 @@ impl AppState {
 
     pub(crate) fn repair_repository(
         &self,
-    ) -> std::sync::Arc<dyn phoenix_storage::RepairRepository> {
+    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::RepairRepository> {
         self.repair_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn estop_repository(&self) -> std::sync::Arc<dyn phoenix_storage::EstopRepository> {
+    pub(crate) fn estop_repository(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::EstopRepository> {
         self.estop_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn mods(&self) -> std::sync::Arc<dyn phoenix_storage::ModRepository> {
+    pub(crate) fn mods(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::ModRepository> {
         self.mod_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn skills(&self) -> std::sync::Arc<dyn phoenix_storage::SkillRepository> {
+    pub(crate) fn skills(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::SkillRepository> {
         self.skill_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn assistants(&self) -> std::sync::Arc<dyn phoenix_storage::AssistantRepository> {
+    pub(crate) fn assistants(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::AssistantRepository> {
         self.assistant_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn capabilities(&self) -> std::sync::Arc<dyn phoenix_storage::CapabilityRepository> {
+    pub(crate) fn capabilities(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityRepository> {
         self.capability_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn learning(&self) -> std::sync::Arc<dyn phoenix_storage::LearningRepository> {
+    pub(crate) fn learning(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::LearningRepository> {
         self.learning_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn workflows(&self) -> std::sync::Arc<dyn phoenix_storage::WorkflowRepository> {
+    pub(crate) fn workflows(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::WorkflowRepository> {
         self.workflow_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn group_graph(&self) -> std::sync::Arc<dyn phoenix_storage::GroupGraphRepository> {
+    pub(crate) fn group_graph(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository> {
         self.group_graph_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn groups(&self) -> std::sync::Arc<dyn phoenix_storage::GroupGraphRepository> {
+    pub(crate) fn groups(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository> {
         self.group_graph()
     }
 
@@ -447,7 +447,7 @@ impl Deref for ScopedAppState {
 }
 
 impl ScopedAppState {
-    fn tasks(&self) -> std::sync::Arc<dyn phoenix_storage::TaskRepository> {
+    fn tasks(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository> {
         self.0
             .task_repository
             .clone()
@@ -663,7 +663,7 @@ pub fn router_with_automations(
 #[derive(Clone, Default)]
 pub struct Extras {
     /// Durable SurrealDB-backed ledger for the Alpha-parity capabilities.
-    pub capability_ledger: Option<std::sync::Arc<dyn phoenix_storage::CapabilityLedger>>,
+    pub capability_ledger: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>>,
     /// Independently authenticated route surfaces contributed by mounted plugins.
     ///
     /// These routers are merged after the core API's auth middleware has been applied,
@@ -686,135 +686,135 @@ pub struct Extras {
     /// agent runner share this exact lifecycle-managed service instance.
     pub memory_service: Option<std::sync::Arc<MemoryService>>,
     /// Optional memory repository shared by API routes and the agent runtime.
-    pub memory_repository: Option<std::sync::Arc<dyn phoenix_storage::MemoryRepository>>,
+    pub memory_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository>>,
     /// Optional backend for threads and transcripts, shared with the agent runtime.
     pub conversation_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::ConversationRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ConversationRepository>>,
     /// Optional backend for cross-session presence and messaging.
     pub cross_session_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::CrossSessionRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CrossSessionRepository>>,
     /// Optional owner-scoped session search backend.
     pub session_search_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::SessionSearchRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SessionSearchRepository>>,
     /// Optional backend for model context window archives.
     pub context_window_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::ContextWindowRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ContextWindowRepository>>,
     /// Optional backend for run status and replayable event journals.
-    pub run_repository: Option<std::sync::Arc<dyn phoenix_storage::RunRepository>>,
+    pub run_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository>>,
     /// Optional backend for persisted model-routing decisions.
-    pub routing_repository: Option<std::sync::Arc<dyn phoenix_storage::RoutingRepository>>,
+    pub routing_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RoutingRepository>>,
     /// Optional backend for agent profile and delegation target reads.
-    pub bot_repository: Option<std::sync::Arc<dyn phoenix_storage::BotRepository>>,
+    pub bot_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotRepository>>,
     /// Optional owner-scoped backend for durable swarm lifecycle and membership.
-    pub swarm_repository: Option<std::sync::Arc<dyn phoenix_storage::SwarmRepository>>,
+    pub swarm_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository>>,
     /// Optional backend for workforce direct and swarm messages.
     pub agent_message_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::AgentMessageRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>>,
     /// Optional backend for workforce bot settings and routines.
-    pub bot_config_repository: Option<std::sync::Arc<dyn phoenix_storage::BotConfigRepository>>,
+    pub bot_config_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotConfigRepository>>,
     /// Optional backend for adopted and managed subagent records.
     pub managed_subagent_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::ManagedSubagentRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ManagedSubagentRepository>>,
     /// Optional owner-scoped durable goal/task repository.
-    pub task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
+    pub task_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>>,
     /// Optional owner-scoped store for external MCP task handles.
-    pub mcp_task_repository: Option<std::sync::Arc<dyn phoenix_storage::McpTaskRepository>>,
+    pub mcp_task_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::McpTaskRepository>>,
     /// Optional primary-database backend for war-room records and transcripts.
-    pub war_room_repository: Option<std::sync::Arc<dyn phoenix_storage::WarRoomRepository>>,
+    pub war_room_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WarRoomRepository>>,
     /// Host lifecycle reports whether the MCP task worker is running.
     pub mcp_task_worker_available: bool,
     /// Host lifecycle reports whether the durable agent task worker is running.
     pub task_worker_available: bool,
     /// Optional owner-scoped goal loop repository shared with agent turns.
-    pub goal_repository: Option<std::sync::Arc<dyn phoenix_storage::GoalRepository>>,
+    pub goal_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GoalRepository>>,
     /// Optional owner-scoped goal contract and evidence repository.
     pub goal_contract_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::GoalContractRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GoalContractRepository>>,
     /// Optional owner-scoped write-ahead tool invocation ledger.
-    pub tool_ledger_repository: Option<std::sync::Arc<dyn phoenix_storage::ToolLedgerRepository>>,
+    pub tool_ledger_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository>>,
     /// Optional backend for approval creation, decisions and one-time consumption.
-    pub approval_repository: Option<std::sync::Arc<dyn phoenix_storage::ApprovalRepository>>,
+    pub approval_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ApprovalRepository>>,
     /// Optional backend for accounts, sessions and personal access tokens.
-    pub identity_repository: Option<std::sync::Arc<dyn phoenix_storage::IdentityRepository>>,
+    pub identity_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::IdentityRepository>>,
     /// Optional backend for owner checks and account resource claims.
-    pub ownership_repository: Option<std::sync::Arc<dyn phoenix_storage::OwnershipRepository>>,
+    pub ownership_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>>,
     /// Optional backend for provider usage observations and aggregates.
-    pub usage_repository: Option<std::sync::Arc<dyn phoenix_storage::UsageRepository>>,
+    pub usage_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::UsageRepository>>,
     /// Optional backend for the cursor-addressable audit stream.
-    pub audit_repository: Option<std::sync::Arc<dyn phoenix_storage::AuditReadRepository>>,
+    pub audit_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>>,
     /// The durable agent harness (`phoenix.durable` plugin), when enabled.
     /// Mounts the `/api/durable/*` REST + SSE surface.
     pub durable: Option<phoenix_durable_api::DurableState>,
     /// Optional backend for unattended scheduled jobs.
     pub scheduled_job_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::ScheduledJobRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScheduledJobRepository>>,
     /// Optional owner-scoped backend for cron API jobs and their run history.
-    pub cron_repository: Option<std::sync::Arc<dyn phoenix_storage::CronRepository>>,
+    pub cron_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CronRepository>>,
     /// Optional owner-scoped notification inbox backend.
     pub notification_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::NotificationRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::NotificationRepository>>,
     /// Optional backend for installation-level benchmarks and operator credential requests.
-    pub operations_repository: Option<std::sync::Arc<dyn phoenix_storage::OperationsRepository>>,
+    pub operations_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OperationsRepository>>,
     /// Optional persistence for repair attempts and human handoffs.
-    pub repair_repository: Option<std::sync::Arc<dyn phoenix_storage::RepairRepository>>,
+    pub repair_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RepairRepository>>,
     /// Optional persistence for emergency-stop sentinels.
-    pub estop_repository: Option<std::sync::Arc<dyn phoenix_storage::EstopRepository>>,
+    pub estop_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::EstopRepository>>,
     /// Optional backend for mod policy rules, holds and audit records.
-    pub mod_repository: Option<std::sync::Arc<dyn phoenix_storage::ModRepository>>,
+    pub mod_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ModRepository>>,
     /// Optional backend for installed-skill metadata and curation records.
-    pub skill_repository: Option<std::sync::Arc<dyn phoenix_storage::SkillRepository>>,
+    pub skill_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SkillRepository>>,
     /// Optional persistence for OpenAI-compatible assistant API mappings and resources.
-    pub assistant_repository: Option<std::sync::Arc<dyn phoenix_storage::AssistantRepository>>,
+    pub assistant_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AssistantRepository>>,
     /// Optional backend for self-evolution experiments, evaluations, candidates and versions.
-    pub evolution_repository: Option<std::sync::Arc<dyn phoenix_storage::EvolutionRepository>>,
+    pub evolution_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::EvolutionRepository>>,
     /// Optional backend for capability profiles, records and compositions.
-    pub capability_repository: Option<std::sync::Arc<dyn phoenix_storage::CapabilityRepository>>,
+    pub capability_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityRepository>>,
     /// Optional backend for feedback, decisions, and persisted beliefs.
-    pub learning_repository: Option<std::sync::Arc<dyn phoenix_storage::LearningRepository>>,
+    pub learning_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::LearningRepository>>,
     /// Durable workflow persistence backend.
-    pub workflow_repository: Option<std::sync::Arc<dyn phoenix_storage::WorkflowRepository>>,
+    pub workflow_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorkflowRepository>>,
     /// Optional backend for nested group parent links and message relays.
-    pub group_graph_repository: Option<std::sync::Arc<dyn phoenix_storage::GroupGraphRepository>>,
+    pub group_graph_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>>,
     /// Optional backend for owner-scoped project CRUD.
-    pub project_repository: Option<std::sync::Arc<dyn phoenix_storage::ProjectRepository>>,
+    pub project_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProjectRepository>>,
     /// SurrealDB-backed proactive candidate agenda.
     pub proactive_candidate_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::ProactiveCandidateRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProactiveCandidateRepository>>,
     /// Optional owner-scoped peer network persistence.
-    pub peer_repository: Option<std::sync::Arc<dyn phoenix_storage::PeerRepository>>,
+    pub peer_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::PeerRepository>>,
     /// Health checks for the selected primary database.
-    pub health_repository: Option<std::sync::Arc<dyn phoenix_storage::StorageHealthRepository>>,
+    pub health_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::StorageHealthRepository>>,
     /// Optional backend for the turn scorecards. Without one the SQLite store
     /// facade records them.
-    pub scorecard_repository: Option<std::sync::Arc<dyn phoenix_storage::ScorecardRepository>>,
+    pub scorecard_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScorecardRepository>>,
     /// The goal-driven autopilot, when `[autonomy] enabled` is set.
     pub autopilot: Option<std::sync::Arc<phoenix_orchestrator::goal_engine::GoalEngine>>,
     /// Owner-scoped artifact lineage backend.
-    pub artifact_repository: Option<std::sync::Arc<dyn phoenix_storage::ArtifactRepository>>,
+    pub artifact_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>>,
     /// SurrealDB-only file write reservations and conflict detection.
-    pub file_intent_repository: Option<std::sync::Arc<dyn phoenix_storage::FileIntentRepository>>,
+    pub file_intent_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::FileIntentRepository>>,
     /// SurrealDB-only versioned plan evolution during execution.
     pub plan_evolution_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::PlanEvolutionRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::PlanEvolutionRepository>>,
     /// SurrealDB-only goal assessment and hill-climbing ledger.
-    pub assessment_repository: Option<std::sync::Arc<dyn phoenix_storage::AssessmentRepository>>,
+    pub assessment_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AssessmentRepository>>,
     /// SurrealDB-only declared file/artifact scope registry and enforcement.
-    pub scope_repository: Option<std::sync::Arc<dyn phoenix_storage::ScopeRepository>>,
+    pub scope_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScopeRepository>>,
     /// SurrealDB-only isolated worktree tracking and integration.
-    pub worktree_repository: Option<std::sync::Arc<dyn phoenix_storage::WorktreeRepository>>,
+    pub worktree_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorktreeRepository>>,
     /// SurrealDB-only durable session snapshots and import adapters.
     pub session_snapshot_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::SessionSnapshotRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SessionSnapshotRepository>>,
     /// SurrealDB-only provider diagnostics and routing.
     pub provider_diagnostics_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::ProviderDiagnosticsRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProviderDiagnosticsRepository>>,
     /// SurrealDB-only persistent run recovery and reconciliation.
-    pub run_recovery_repository: Option<std::sync::Arc<dyn phoenix_storage::RunRecoveryRepository>>,
+    pub run_recovery_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RunRecoveryRepository>>,
     /// SurrealDB-only background/overnight run control.
     pub overnight_run_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::OvernightRunRepository>>,
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OvernightRunRepository>>,
     /// Company documents and append-only ticks use SurrealDB when configured.
-    pub company_os_repository: Option<std::sync::Arc<dyn phoenix_storage::CompanyOsRepository>>,
+    pub company_os_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CompanyOsRepository>>,
 }
 
 /// A named API surface owned by a plugin.
@@ -998,7 +998,7 @@ pub fn router_with_extras(
             // retrieval work; the local embedder is the fallback when none is configured.
             .with_embedder(phoenix_memory::embedder_for(&config))
     };
-    let approval_repository: std::sync::Arc<dyn phoenix_storage::ApprovalRepository> = extras
+    let approval_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ApprovalRepository> = extras
         .approval_repository
         .clone()
         .unwrap_or_else(|| std::sync::Arc::new(store.clone()));
@@ -1010,7 +1010,7 @@ pub fn router_with_extras(
     }
     .unwrap_or_else(|error| panic!("failed to initialize the authentication service: {error}"));
     let auth_for_middleware = auth.clone();
-    let ownership_repository: std::sync::Arc<dyn phoenix_storage::OwnershipRepository> = extras
+    let ownership_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository> = extras
         .ownership_repository
         .clone()
         .unwrap_or_else(|| std::sync::Arc::new(store.clone()));
@@ -1634,7 +1634,7 @@ async fn authenticate(
     next: Next,
     static_token: &str,
     auth: AuthService,
-    ownership_repository: std::sync::Arc<dyn phoenix_storage::OwnershipRepository>,
+    ownership_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>,
     auth_enabled: bool,
 ) -> Response {
     // Keep the static app and CORS preflight reachable; all API operations still require auth.
@@ -2398,7 +2398,7 @@ async fn search_sessions(
     principal: Principal,
     axum::extract::Query(params): axum::extract::Query<SessionSearchParams>,
 ) -> Json<Value> {
-    let request = phoenix_storage::SearchQuery {
+    let request = phoenix_storage_surrealdb::SearchQuery {
         query: params.query,
         session_id: params.session_id,
         around_message_id: params.around_message_id,
@@ -2409,7 +2409,7 @@ async fn search_sessions(
     };
     let repository = state.session_search_repository.clone().unwrap_or_else(|| {
         std::sync::Arc::new(state.store.clone())
-            as std::sync::Arc<dyn phoenix_storage::SessionSearchRepository>
+            as std::sync::Arc<dyn phoenix_storage_surrealdb::SessionSearchRepository>
     });
     let owner = memory_owner_for_principal(&principal);
     let result = repository.scoped_to(&owner).search_sessions(&request).await;
@@ -2560,7 +2560,7 @@ async fn search_memory(
     let owned = if state.memory_repository_injected {
         None
     } else {
-        owned_ids(&state, &principal, phoenix_storage::OwnedResource::Memories).await
+        owned_ids(&state, &principal, phoenix_storage_surrealdb::OwnedResource::Memories).await
     };
     let result = match query.q.as_deref().filter(|q| !q.trim().is_empty()) {
         Some(q) => memory.search(q, Some("workspace"), limit).await.map(|hits| {
@@ -2622,7 +2622,7 @@ async fn create_memory(
             if let Err(error) = state
                 .ownership_repository
                 .set_resource_owner(
-                    phoenix_storage::OwnedResource::Memories,
+                    phoenix_storage_surrealdb::OwnedResource::Memories,
                     &id.to_string(),
                     &owner,
                 )
@@ -2690,7 +2690,7 @@ async fn list_usage(
     // A usage record belongs to the run that incurred it, so the principal's own runs
     // decide which records it may see. A record with no run is provider-level and is
     // hidden from a user, because there is nothing to attribute it to.
-    let owned_runs = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Runs).await;
+    let owned_runs = owned_ids(&state, &principal, phoenix_storage_surrealdb::OwnedResource::Runs).await;
     if let (Some(run_id), Some(owned)) = (run_filter.as_ref(), owned_runs.as_ref()) {
         if !owned.iter().any(|id| id == run_id) {
             return api_error(StatusCode::FORBIDDEN, "the run belongs to another account");
@@ -3045,7 +3045,7 @@ async fn list_active_runs(State(state): State<AppState>, principal: Principal) -
     } else {
         // Preserve the legacy Store behavior when the API has no repository injected.
         // The normal SQLite compatibility path still applies the established ownership view.
-        let owned = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Runs).await;
+        let owned = owned_ids(&state, &principal, phoenix_storage_surrealdb::OwnedResource::Runs).await;
         state.store.list_active_runs().await.map(|rows| {
             rows.into_iter()
                 .filter(|run| owned.as_ref().is_none_or(|ids| ids.contains(&run.id)))
@@ -3152,7 +3152,7 @@ async fn cancel_thread_run(
     let repository = match state.run_repository.as_ref() {
         Some(repository) => repository.scoped_to(&memory_owner_for_principal(&principal)),
         None => std::sync::Arc::new(state.store.clone())
-            as std::sync::Arc<dyn phoenix_storage::RunRepository>,
+            as std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository>,
     };
     match repository.get_run(run_id).await {
         Ok(Some(run)) if run.thread_id == thread_id.to_string() => {}
@@ -3310,7 +3310,7 @@ async fn get_run(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
-    let repository: std::sync::Arc<dyn phoenix_storage::RunRepository> = state
+    let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository> = state
         .run_repository
         .as_ref()
         .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)))
@@ -3351,12 +3351,12 @@ async fn list_run_messages(
             "run and conversation storage repositories must be configured together",
         );
     }
-    let runs: std::sync::Arc<dyn phoenix_storage::RunRepository> = state
+    let runs: std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository> = state
         .run_repository
         .as_ref()
         .map(|repository| repository.scoped_to(&owner_id))
         .unwrap_or_else(|| {
-            let repository: std::sync::Arc<dyn phoenix_storage::RunRepository> =
+            let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository> =
                 std::sync::Arc::new(state.store.clone());
             repository.scoped_to(&owner_id)
         });
@@ -3365,12 +3365,12 @@ async fn list_run_messages(
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
-    let conversations: std::sync::Arc<dyn phoenix_storage::ConversationRepository> = state
+    let conversations: std::sync::Arc<dyn phoenix_storage_surrealdb::ConversationRepository> = state
         .conversation_repository
         .as_ref()
         .map(|repository| repository.scoped_to(&owner_id))
         .unwrap_or_else(|| {
-            let repository: std::sync::Arc<dyn phoenix_storage::ConversationRepository> =
+            let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ConversationRepository> =
                 std::sync::Arc::new(state.store.clone());
             repository.scoped_to(&owner_id)
         });
@@ -3490,7 +3490,7 @@ async fn stream_run_events(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
-    let repository: std::sync::Arc<dyn phoenix_storage::RunRepository> = state
+    let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository> = state
         .run_repository
         .as_ref()
         .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)))
@@ -3739,7 +3739,7 @@ async fn list_threads(State(state): State<AppState>, principal: Principal) -> Re
         Ok(rows) => {
             // A principal only sees the threads it owns.
             let owned =
-                owned_ids(&state, &principal, phoenix_storage::OwnedResource::Threads).await;
+                owned_ids(&state, &principal, phoenix_storage_surrealdb::OwnedResource::Threads).await;
             let data = rows
                 .into_iter()
                 .filter(|row| owned.as_ref().is_none_or(|ids| ids.contains(&row.id)))
@@ -3759,7 +3759,7 @@ async fn list_threads(State(state): State<AppState>, principal: Principal) -> Re
 async fn owned_ids(
     state: &AppState,
     principal: &Principal,
-    resource: phoenix_storage::OwnedResource,
+    resource: phoenix_storage_surrealdb::OwnedResource,
 ) -> Option<Vec<String>> {
     if !principal.can_own_resources() {
         return None;
@@ -3812,7 +3812,7 @@ async fn list_goals(State(state): State<AppState>, principal: Principal) -> Resp
     match state.store.list_goals(200).await {
         Ok(rows) => {
             // A principal only sees the goals it owns.
-            let owned = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Goals).await;
+            let owned = owned_ids(&state, &principal, phoenix_storage_surrealdb::OwnedResource::Goals).await;
             let data = rows
                 .into_iter()
                 .filter(|row| owned.as_ref().is_none_or(|ids| ids.contains(&row.id)))
@@ -3875,7 +3875,7 @@ async fn create_goal(
             if let Some(owner) = resolve_owner(&state, &principal).await {
                 if let Err(error) = state
                     .ownership_repository
-                    .set_resource_owner(phoenix_storage::OwnedResource::Goals, &goal.id, &owner)
+                    .set_resource_owner(phoenix_storage_surrealdb::OwnedResource::Goals, &goal.id, &owner)
                     .await
                 {
                     tracing::warn!(%error, "failed to record goal ownership");
@@ -4328,7 +4328,7 @@ async fn fail_worker_task(
         .fail_task_claim(task_id, input.worker_id.trim(), &input.error)
         .await
     {
-        Ok(()) => Json(json!({"task_id":task_id,"failed":true})).into_response(),
+        Ok(next) => Json(json!({"task_id":task_id,"failed":true,"state":next.as_str()})).into_response(),
         Err(error) => phoenix_error(error),
     }
 }
@@ -5213,17 +5213,17 @@ async fn cancel_goal_task(
         state.store.request_task_cancellation(task_id).await
     };
     match cancellation_result {
-        Ok(phoenix_storage::TaskCancellationStatus::Requested) => (
+        Ok(phoenix_storage_surrealdb::TaskCancellationStatus::Requested) => (
             StatusCode::ACCEPTED,
             Json(json!({"task_id":task_id,"status":"cancellation_requested"})),
         )
             .into_response(),
-        Ok(phoenix_storage::TaskCancellationStatus::Cancelled) => (
+        Ok(phoenix_storage_surrealdb::TaskCancellationStatus::Cancelled) => (
             StatusCode::OK,
             Json(json!({"task_id":task_id,"status":"cancelled"})),
         )
             .into_response(),
-        Ok(phoenix_storage::TaskCancellationStatus::AlreadyCancelled) => (
+        Ok(phoenix_storage_surrealdb::TaskCancellationStatus::AlreadyCancelled) => (
             StatusCode::OK,
             Json(json!({"task_id":task_id,"status":"already_cancelled"})),
         )
@@ -5392,7 +5392,7 @@ async fn resolve_goal_task(
         Ok(ids) => ids,
         Err(response) => return response,
     };
-    let decision = match phoenix_storage::TaskReviewDecision::parse(input.decision.trim()) {
+    let decision = match phoenix_storage_surrealdb::TaskReviewDecision::parse(input.decision.trim()) {
         Some(decision) => decision,
         None => {
             return api_error(
@@ -5529,7 +5529,7 @@ async fn create_thread(
                 if let Err(error) = state
                     .ownership_repository
                     .set_resource_owner(
-                        phoenix_storage::OwnedResource::Threads,
+                        phoenix_storage_surrealdb::OwnedResource::Threads,
                         &id.to_string(),
                         &owner,
                     )
@@ -6420,7 +6420,7 @@ async fn stream_message(
     response
 }
 
-fn thread_json(row: phoenix_storage::ThreadRow) -> Value {
+fn thread_json(row: phoenix_storage_surrealdb::ThreadRow) -> Value {
     json!({"id":row.id,"title":row.title,"workspace":row.workspace,"created_at":row.created_at,"updated_at":row.updated_at})
 }
 
@@ -7705,7 +7705,7 @@ mod tests {
             .await
             .unwrap();
         store
-            .append_event(&phoenix_storage::EventRow {
+            .append_event(&phoenix_storage_surrealdb::EventRow {
                 id: phoenix_core::EventId::new().to_string(),
                 run_id: run_id.to_string(),
                 seq: 0,
@@ -8303,7 +8303,7 @@ mod tests {
             .unwrap();
         store
             .apply_provider_usage(
-                &phoenix_storage::UsageRecord {
+                &phoenix_storage_surrealdb::UsageRecord {
                     id: "usage-api-1".into(),
                     ts: chrono::Utc::now().to_rfc3339(),
                     provider: "openai".into(),
@@ -8460,17 +8460,17 @@ mod tests {
                     (rejected, vec![source]),
                 ],
                 vec![
-                    phoenix_storage::TaskRoute {
+                    phoenix_storage_surrealdb::TaskRoute {
                         source,
                         target: selected,
-                        condition: phoenix_storage::TaskRouteCondition::Contains {
+                        condition: phoenix_storage_surrealdb::TaskRouteCondition::Contains {
                             value: "continue".into(),
                         },
                     },
-                    phoenix_storage::TaskRoute {
+                    phoenix_storage_surrealdb::TaskRoute {
                         source,
                         target: rejected,
-                        condition: phoenix_storage::TaskRouteCondition::NotContains {
+                        condition: phoenix_storage_surrealdb::TaskRouteCondition::NotContains {
                             value: "continue".into(),
                         },
                     },
@@ -8587,12 +8587,12 @@ mod tests {
         let run_id = RunId::new();
         store.create_run(run_id, thread_id, "run").await.unwrap();
         store
-            .record_routing_decision(phoenix_storage::RoutingDecision {
+            .record_routing_decision(phoenix_storage_surrealdb::RoutingDecision {
                 run_id: Some(run_id),
                 parent_run_id: None,
                 task_digest: "digest".into(),
                 required_capabilities: vec!["domain".into()],
-                candidates: vec![phoenix_storage::RoutingCandidate {
+                candidates: vec![phoenix_storage_surrealdb::RoutingCandidate {
                     bot_id: bot.id.clone(),
                     bot_name: bot.name.clone(),
                     role: "general".into(),
@@ -8600,7 +8600,7 @@ mod tests {
                 }],
                 selected_bot_id: Some(bot.id.clone()),
                 selected_bot_name: Some(bot.name.clone()),
-                method: phoenix_storage::RoutingMethod::Model,
+                method: phoenix_storage_surrealdb::RoutingMethod::Model,
                 reason: Some("closest role".into()),
             })
             .await

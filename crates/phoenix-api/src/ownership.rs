@@ -16,7 +16,7 @@
 //!   can never take ownership of them.
 
 use phoenix_identity::Principal;
-use phoenix_storage::{OwnedResource, Ownership, OwnershipRepository};
+use phoenix_storage_surrealdb::{OwnedResource, Ownership, OwnershipRepository};
 
 /// The resource a request path refers to.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -113,7 +113,7 @@ pub struct HarnessService {
     proposer: Arc<dyn Proposer>,
     selector: Option<Arc<dyn Proposer>>,
     settings: HarnessRunSettings,
-    store: Option<Arc<phoenix_storage::Store>>,
+    store: Option<Arc<phoenix_storage_surrealdb::Store>>,
 }
 
 impl HarnessService {
@@ -151,13 +151,13 @@ impl HarnessService {
     ///
     /// Without a store the run still works and still writes its files, but nothing is
     /// recorded in the database, so the HTTP surface has nothing to read.
-    pub fn with_store(mut self, store: Arc<phoenix_storage::Store>) -> Self {
+    pub fn with_store(mut self, store: Arc<phoenix_storage_surrealdb::Store>) -> Self {
         self.store = Some(store);
         self
     }
 
     /// The store the run record is written to, when there is one.
-    pub fn store(&self) -> Option<&Arc<phoenix_storage::Store>> {
+    pub fn store(&self) -> Option<&Arc<phoenix_storage_surrealdb::Store>> {
         self.store.as_ref()
     }
 
@@ -258,7 +258,7 @@ impl HarnessService {
                 "partial"
             };
             store
-                .insert_harness_run(&phoenix_storage::HarnessRunRow {
+                .insert_harness_run(&phoenix_storage_surrealdb::HarnessRunRow {
                     id: run_id.clone(),
                     task_id: result.task_id.clone(),
                     domain: domain.clone(),
@@ -285,7 +285,7 @@ impl HarnessService {
             }
             let experience = selection.get("experience").cloned();
             store
-                .insert_harness_selection(&phoenix_storage::HarnessSelectionRow {
+                .insert_harness_selection(&phoenix_storage_surrealdb::HarnessSelectionRow {
                     id: format!("{run_id}_sel"),
                     run_id: run_id.clone(),
                     task_id: result.task_id.clone(),
@@ -332,7 +332,7 @@ impl HarnessService {
             let tree =
                 crate::tree::read_tree(self.adapter.substrate().surface(), &chosen_tree, None);
             store
-                .insert_harness_lesson(&phoenix_storage::HarnessLessonRow {
+                .insert_harness_lesson(&phoenix_storage_surrealdb::HarnessLessonRow {
                     id: format!("{run_id}_lesson"),
                     domain: domain.clone(),
                     mode: mode.clone(),

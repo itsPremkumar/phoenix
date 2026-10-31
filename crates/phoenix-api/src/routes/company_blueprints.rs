@@ -7,7 +7,7 @@
 //! specialist roles where one exists, so a hire lands on a profile with a
 //! sensible role instead of a blank generic agent.
 
-use phoenix_storage::company_os::{
+use phoenix_storage_surrealdb::company_os::{
     new_id, now_ts, Accountability, Charter, KeyResult, Objective, OrgUnit, Role,
 };
 use serde_json::{json, Value};

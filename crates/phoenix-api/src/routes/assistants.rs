@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::DateTime;
-use phoenix_storage::assistants::{compat_status, CompatThreadRow};
+use phoenix_storage_surrealdb::assistants::{compat_status, CompatThreadRow};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -21,7 +21,7 @@ use crate::{memory_owner_for_principal, AppState, Principal};
 fn assistant_repository(
     state: &AppState,
     principal: &Principal,
-) -> std::sync::Arc<dyn phoenix_storage::AssistantRepository> {
+) -> std::sync::Arc<dyn phoenix_storage_surrealdb::AssistantRepository> {
     state
         .assistants()
         .scoped_to(&memory_owner_for_principal(principal))
@@ -356,7 +356,7 @@ async fn list_messages(
                         "created_at": epoch(&created_at),
                         "role": role,
                         // The text is read out of the parts, whatever wrote them.
-                        "content": [{ "type": "text", "text": phoenix_storage::assistants::parts_text(&parts) }],
+                        "content": [{ "type": "text", "text": phoenix_storage_surrealdb::assistants::parts_text(&parts) }],
                     })
                 })
                 .collect();

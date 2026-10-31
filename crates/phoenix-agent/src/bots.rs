@@ -8,15 +8,15 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct BotDirectory {
-    repository: Arc<dyn phoenix_storage::BotRepository>,
+    repository: Arc<dyn phoenix_storage_surrealdb::BotRepository>,
 }
 
 impl BotDirectory {
-    pub fn new(repository: Arc<dyn phoenix_storage::BotRepository>) -> Self {
+    pub fn new(repository: Arc<dyn phoenix_storage_surrealdb::BotRepository>) -> Self {
         Self { repository }
     }
 
-    pub fn repository(&self) -> Arc<dyn phoenix_storage::BotRepository> {
+    pub fn repository(&self) -> Arc<dyn phoenix_storage_surrealdb::BotRepository> {
         self.repository.clone()
     }
 }

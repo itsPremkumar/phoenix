@@ -6,7 +6,7 @@
 
 use async_trait::async_trait;
 use phoenix_models::{UsageRecord as ProviderUsage, UsageSink};
-use phoenix_storage::{OwnedResource, OwnershipRepository, Store, UsageRecord, UsageRepository};
+use phoenix_storage_surrealdb::{OwnedResource, OwnershipRepository, Store, UsageRecord, UsageRepository};
 use std::sync::Arc;
 
 pub struct StoreUsageSink {
@@ -87,7 +87,7 @@ impl UsageSink for StoreUsageSink {
 mod tests {
     use super::*;
     use phoenix_core::{RunId, ThreadId, Usage};
-    use phoenix_storage::Store;
+    use phoenix_storage_surrealdb::Store;
 
     #[tokio::test]
     async fn sink_persists_observations_and_folds_them_into_the_run() {

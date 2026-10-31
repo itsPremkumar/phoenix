@@ -14,7 +14,7 @@ use axum::{Json, Router};
 use phoenix_core::{ApprovalId, PhoenixError, RunId, TaskId, ThreadId};
 use phoenix_identity::{Action, Permission, Principal, Resource};
 use phoenix_models::PublicDiagnostic;
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     EventRow, OwnedResource, Ownership, OwnershipRepository, RunRepository, RunRow,
 };
 use serde::Deserialize;
@@ -33,7 +33,7 @@ fn run_repository(state: &AppState, principal: &Principal) -> std::sync::Arc<dyn
 fn task_repository(
     state: &AppState,
     principal: &Principal,
-) -> std::sync::Arc<dyn phoenix_storage::TaskRepository> {
+) -> std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository> {
     state
         .task_repository
         .clone()
@@ -500,8 +500,8 @@ async fn resume(
 }
 
 async fn task_inspection(
-    repository: &dyn phoenix_storage::TaskRepository,
-    task: phoenix_storage::TaskRow,
+    repository: &dyn phoenix_storage_surrealdb::TaskRepository,
+    task: phoenix_storage_surrealdb::TaskRow,
 ) -> Result<Value, PhoenixError> {
     let id = task
         .id

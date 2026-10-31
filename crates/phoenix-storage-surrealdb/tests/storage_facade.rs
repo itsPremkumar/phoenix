@@ -1,8 +1,8 @@
 //! The compatibility facade must use real SurrealDB adapters, not a second store.
 
 use phoenix_core::{MessageId, PhoenixError, RunId, ThreadId};
-use phoenix_storage::{MemoryRow, MessageRow, Store, UsageRecord};
 use phoenix_storage_surrealdb::SurrealRepositories;
+use phoenix_storage_surrealdb::{MemoryRow, MessageRow, Store, UsageRecord};
 
 #[test]
 fn facade_is_send_sync_and_cannot_open_a_legacy_file_database() {
@@ -58,7 +58,10 @@ async fn usage_remains_owner_fenced_and_records_the_leaf_model() {
     assert_eq!(alice.get_run(run).await.unwrap().unwrap().tokens_in, 0);
     let owner = repositories
         .ownership
-        .resource_owner(phoenix_storage::OwnedResource::Runs, &run.to_string())
+        .resource_owner(
+            phoenix_storage_surrealdb::OwnedResource::Runs,
+            &run.to_string(),
+        )
         .await
         .unwrap()
         .unwrap();

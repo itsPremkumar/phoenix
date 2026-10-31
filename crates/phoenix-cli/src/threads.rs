@@ -3,7 +3,7 @@
 use anyhow::{bail, Context, Result};
 use phoenix_config::{Config, ConfigError, DatabaseEngine};
 use phoenix_core::ThreadId;
-use phoenix_storage::{ConversationRepository, RunRepository};
+use phoenix_storage_surrealdb::{ConversationRepository, RunRepository};
 use std::sync::Arc;
 
 struct ThreadRepositories {
@@ -22,7 +22,7 @@ async fn repositories(config: &Config) -> Result<ThreadRepositories> {
         }
         DatabaseEngine::Surreal => {
             let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+                phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
                     .map_err(anyhow::Error::msg)?;
             let repositories =
                 phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
@@ -164,7 +164,7 @@ pub async fn delete(id: &str) -> Result<()> {
 
 /// Run `phoenix threads export`.
 pub async fn export(id: &str, format: &str, output: Option<&str>) -> Result<()> {
-    let format = phoenix_storage::ExportFormat::parse(format).ok_or_else(|| {
+    let format = phoenix_storage_surrealdb::ExportFormat::parse(format).ok_or_else(|| {
         anyhow::anyhow!("`{format}` is not a known format: json, markdown or html")
     })?;
     let config = load_config()?;
@@ -172,7 +172,7 @@ pub async fn export(id: &str, format: &str, output: Option<&str>) -> Result<()> 
     let thread: ThreadId = id
         .parse()
         .with_context(|| format!("`{id}` is not a thread id"))?;
-    let content = phoenix_storage::export_thread_from_repositories(
+    let content = phoenix_storage_surrealdb::export_thread_from_repositories(
         repositories.conversations.as_ref(),
         repositories.runs.as_ref(),
         thread,
@@ -197,10 +197,10 @@ pub async fn export(id: &str, format: &str, output: Option<&str>) -> Result<()> 
 /// Run `phoenix threads import`.
 pub async fn import(file: &str) -> Result<()> {
     let content = std::fs::read_to_string(file).with_context(|| format!("cannot read `{file}`"))?;
-    let export = phoenix_storage::parse_export(&content)?;
+    let export = phoenix_storage_surrealdb::parse_export(&content)?;
     let config = load_config()?;
     let repositories = repositories(&config).await?;
-    let (thread_id, imported) = phoenix_storage::import_thread_from_repository(
+    let (thread_id, imported) = phoenix_storage_surrealdb::import_thread_from_repository(
         repositories.conversations.as_ref(),
         &export,
     )

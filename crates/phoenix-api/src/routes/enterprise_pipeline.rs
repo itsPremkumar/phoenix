@@ -11,8 +11,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use phoenix_core::{RunId, ThreadId};
 use phoenix_identity::{Action, Permission, Principal, Resource, Role};
-use phoenix_storage::capability_ledger::CapabilityLedger;
-use phoenix_storage::{ConversationRepository, RunRepository};
+use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
+use phoenix_storage_surrealdb::{ConversationRepository, RunRepository};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::Digest;
@@ -78,7 +78,7 @@ async fn persist_event(
     expected_version: Option<u64>,
     event_kind: &str,
     event_body: Value,
-) -> Result<phoenix_storage::capability_ledger::LedgerRecord, phoenix_core::PhoenixError> {
+) -> Result<phoenix_storage_surrealdb::capability_ledger::LedgerRecord, phoenix_core::PhoenixError> {
     ledger
         .put_and_append_event(
             collection,

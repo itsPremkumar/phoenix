@@ -6,7 +6,7 @@
 use anyhow::Result;
 use phoenix_config::{Config, ConfigError, DatabaseEngine};
 use phoenix_core::AuditKind;
-use phoenix_storage::AuditReadRepository;
+use phoenix_storage_surrealdb::AuditReadRepository;
 use std::sync::Arc;
 
 use crate::cli::{AuditArgs, AuditSubcommand};
@@ -25,7 +25,7 @@ pub async fn run(args: AuditArgs) -> Result<()> {
         }
         DatabaseEngine::Surreal => {
             let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+                phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
                     .map_err(anyhow::Error::msg)?;
             let repositories =
                 phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;

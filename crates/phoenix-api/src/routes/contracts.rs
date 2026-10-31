@@ -244,7 +244,7 @@ async fn record_assessment_iteration(
     }
 }
 
-fn assessment_json(row: &phoenix_storage::GoalAssessment) -> Value {
+fn assessment_json(row: &phoenix_storage_surrealdb::GoalAssessment) -> Value {
     json!({"id": row.id, "goal_id": row.goal_id, "name": row.name, "metric": row.metric,
         "direction": row.direction, "baseline": row.baseline, "target": row.target,
         "tolerance": row.tolerance, "min_improvement": row.min_improvement,
@@ -254,7 +254,7 @@ fn assessment_json(row: &phoenix_storage::GoalAssessment) -> Value {
         "created_at": row.created_at, "updated_at": row.updated_at})
 }
 
-fn assessment_iteration_json(row: &phoenix_storage::GoalAssessmentIteration) -> Value {
+fn assessment_iteration_json(row: &phoenix_storage_surrealdb::GoalAssessmentIteration) -> Value {
     json!({"id": row.id, "assessment_id": row.assessment_id, "sequence": row.sequence,
         "value": row.value, "improved": row.improved, "best_value": row.best_value,
         "state": row.state, "stop_reason": row.stop_reason, "evidence": row.evidence,
@@ -498,7 +498,7 @@ async fn record_delivery(
 }
 
 /// The JSON shape of a contract.
-fn contract_json(contract: &phoenix_storage::contracts::GoalContract) -> Value {
+fn contract_json(contract: &phoenix_storage_surrealdb::contracts::GoalContract) -> Value {
     json!({
         "id": contract.id,
         "goal_id": contract.goal_id,
@@ -511,7 +511,7 @@ fn contract_json(contract: &phoenix_storage::contracts::GoalContract) -> Value {
 }
 
 /// The JSON shape of a job.
-fn job_json(job: &phoenix_storage::contracts::Job) -> Value {
+fn job_json(job: &phoenix_storage_surrealdb::contracts::Job) -> Value {
     json!({
         "id": job.id,
         "kind": job.kind,
@@ -527,7 +527,7 @@ fn job_json(job: &phoenix_storage::contracts::Job) -> Value {
 }
 
 /// The JSON shape of a delivery receipt.
-fn delivery_json(delivery: &phoenix_storage::contracts::Delivery) -> Value {
+fn delivery_json(delivery: &phoenix_storage_surrealdb::contracts::Delivery) -> Value {
     json!({
         "id": delivery.id,
         "run_id": delivery.run_id,

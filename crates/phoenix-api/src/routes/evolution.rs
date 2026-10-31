@@ -166,7 +166,7 @@ fn skill_dirs() -> Vec<std::path::PathBuf> {
 fn repository_for(
     state: &AppState,
     principal: &Principal,
-) -> Arc<dyn phoenix_storage::EvolutionRepository> {
+) -> Arc<dyn phoenix_storage_surrealdb::EvolutionRepository> {
     state
         .evolution_repository
         .scoped_to(&memory_owner_for_principal(principal))
@@ -345,7 +345,7 @@ async fn list_experiments(
 }
 
 /// The JSON shape of an experiment.
-fn experiment_json(row: &phoenix_storage::evolution::EvolutionExperimentRow) -> Value {
+fn experiment_json(row: &phoenix_storage_surrealdb::evolution::EvolutionExperimentRow) -> Value {
     json!({
         "id": row.id,
         "target_kind": row.target_kind,

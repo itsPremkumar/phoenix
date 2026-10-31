@@ -174,7 +174,7 @@ pub fn supervise(calls: &[ObservedCall], drift: Option<f64>) -> Vec<Supervision>
 }
 
 /// The tool calls of a run, read from its events.
-pub fn calls_from_events(events: &[phoenix_storage::EventRow]) -> Vec<ObservedCall> {
+pub fn calls_from_events(events: &[phoenix_storage_surrealdb::EventRow]) -> Vec<ObservedCall> {
     let mut calls = Vec::new();
     for event in events {
         let kind = EventKind::parse(&event.kind);

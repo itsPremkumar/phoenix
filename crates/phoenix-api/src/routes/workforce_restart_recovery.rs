@@ -68,11 +68,11 @@ pub fn router() -> Router<AppState> {
 /// One stalled swarm's evidence: which tasks were running with expired
 /// leases, and how long the row has been still.
 fn stall_evidence(
-    rows: &[phoenix_storage::TaskRow],
+    rows: &[phoenix_storage_surrealdb::TaskRow],
     swarm_updated_at: Option<i64>,
     now: i64,
 ) -> Value {
-    let running: Vec<&phoenix_storage::TaskRow> = rows
+    let running: Vec<&phoenix_storage_surrealdb::TaskRow> = rows
         .iter()
         .filter(|row| matches!(row.state.as_str(), "running" | "straggling" | "verifying" | "retrying"))
         .collect();
@@ -395,7 +395,7 @@ fn require_recovery_admin(
 fn swarm_task_repo_owned(
     state: &AppState,
     owner: &str,
-) -> std::sync::Arc<dyn phoenix_storage::TaskRepository> {
+) -> std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository> {
     state
         .task_repository
         .clone()

@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use phoenix_core::{PhoenixError, RiskLevel, ToolOutput, ToolSpec};
 use phoenix_plugins::{PhoenixTool, PhoenixToolContext};
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     GroupEventRow, GroupGraphRepository, GroupMessageRow, GroupRow,
 };
 use serde::Deserialize;

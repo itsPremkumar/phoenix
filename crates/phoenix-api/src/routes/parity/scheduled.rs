@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 
 use phoenix_identity::Principal;
 use phoenix_cron::CronSchedule;
-use phoenix_storage::scheduled::{JobState, NewScheduledJob, ScheduledJob};
+use phoenix_storage_surrealdb::scheduled::{JobState, NewScheduledJob, ScheduledJob};
 
 use super::{
     bad, conflict, created, journal, ledger_for, limit_from, load, map_error, mutate, new_id, not_found,
@@ -105,7 +105,7 @@ fn job_json(job: &ScheduledJob) -> Value {
 
 fn repository(
     state: &AppState,
-) -> Result<std::sync::Arc<dyn phoenix_storage::ScheduledJobRepository>, Response> {
+) -> Result<std::sync::Arc<dyn phoenix_storage_surrealdb::ScheduledJobRepository>, Response> {
     state
         .scheduled_job_repository
         .clone()

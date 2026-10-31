@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use phoenix_config::{Config, DatabaseEngine};
-use phoenix_storage::{IdentityRepository, Store};
+use phoenix_storage_surrealdb::{IdentityRepository, Store};
 
 use crate::cli::{AuthArgs, AuthSubcommand};
 
@@ -24,7 +24,7 @@ pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
         }
         DatabaseEngine::Surreal => {
             let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+                phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
                     .map_err(anyhow::Error::msg)?;
             let repositories =
                 phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "cli-auth").await?;

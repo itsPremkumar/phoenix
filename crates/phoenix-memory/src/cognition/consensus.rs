@@ -170,7 +170,7 @@ impl ConsensusService {
             let id = phoenix_core::MemoryId::new().to_string();
             self.service
                 .store()
-                .insert_memory_conflict(&phoenix_storage::MemoryConflictRow {
+                .insert_memory_conflict(&phoenix_storage_surrealdb::MemoryConflictRow {
                     id: id.clone(),
                     scope: scope.to_string(),
                     subject,
@@ -202,11 +202,11 @@ impl ConsensusService {
             MemoryType::Preference,
             MemoryType::Temporal,
         ] {
-            let filter = phoenix_storage::MemoryRecordFilter {
+            let filter = phoenix_storage_surrealdb::MemoryRecordFilter {
                 kind: Some(memory_type.as_str().to_string()),
                 scope: Some(scope.to_string()),
                 state: Some(crate::policy::MemoryState::Active.as_str().to_string()),
-                ..phoenix_storage::MemoryRecordFilter::default()
+                ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
             };
             for row in self
                 .service

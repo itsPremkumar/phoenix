@@ -25,7 +25,7 @@ use phoenix_acp::{
 use phoenix_agent::{AgentRunner, AgentStreamEvent, ToolCallStatus as PhoenixToolCallStatus};
 use phoenix_config::Config;
 use phoenix_core::ThreadId;
-use phoenix_storage::Store;
+use phoenix_storage_surrealdb::Store;
 use serde_json::Value;
 use tokio::sync::mpsc;
 

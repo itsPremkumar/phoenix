@@ -26,7 +26,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use phoenix_identity::Principal;
-use phoenix_storage::capability_ledger::CapabilityLedger;
+use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 
 use super::{
     bad, conflict, created, journal, ledger_for, load, map_error, mutate_with_state, new_id, not_found,

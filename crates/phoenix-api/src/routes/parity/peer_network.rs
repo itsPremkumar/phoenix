@@ -39,8 +39,8 @@ use subtle::ConstantTimeEq;
 
 use phoenix_core::{RunId, ThreadId};
 use phoenix_identity::Principal;
-use phoenix_storage::capability_ledger::{CapabilityLedger, LedgerRecord};
-use phoenix_storage::{PeerPairingRow, PeerRepository};
+use phoenix_storage_surrealdb::capability_ledger::{CapabilityLedger, LedgerRecord};
+use phoenix_storage_surrealdb::{PeerPairingRow, PeerRepository};
 
 use super::{
     bad, conflict, created, journal, ledger_for, limit_from, load, map_error, new_id, not_found,
@@ -191,7 +191,7 @@ fn installation_ledger(
     state
         .capability_ledger
         .as_ref()
-        .map(|ledger| ledger.scoped_to(phoenix_storage::peers::NETWORK_OWNER))
+        .map(|ledger| ledger.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER))
         .ok_or_else(|| unavailable("the durable peer ledger is not configured; select SurrealDB as the primary engine"))
 }
 
@@ -521,9 +521,9 @@ fn conversation_id_for(mode: &str, participants: &[String]) -> String {
 /// durable repository's least-privilege scopes.
 fn pairing_scope(value: Option<&str>) -> Option<&'static str> {
     match value.unwrap_or("chat") {
-        "chat" | "transcript" => Some(phoenix_storage::peers::SCOPE_TRANSCRIPT),
-        "tools" | "reports" => Some(phoenix_storage::peers::SCOPE_REPORTS),
-        "full" => Some(phoenix_storage::peers::SCOPE_FULL),
+        "chat" | "transcript" => Some(phoenix_storage_surrealdb::peers::SCOPE_TRANSCRIPT),
+        "tools" | "reports" => Some(phoenix_storage_surrealdb::peers::SCOPE_REPORTS),
+        "full" => Some(phoenix_storage_surrealdb::peers::SCOPE_FULL),
         _ => None,
     }
 }
@@ -606,7 +606,7 @@ fn outbound_message_body(
 
 async fn status(State(state): State<AppState>, principal: Principal) -> Response {
     let repository = match repository(&state) {
-        Ok(repository) => repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER),
+        Ok(repository) => repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER),
         Err(response) => return response,
     };
     let installation_ledger = match installation_ledger(&state) {
@@ -753,7 +753,7 @@ async fn list_peers(
     Query(params): Query<BTreeMap<String, String>>,
 ) -> Response {
     let repository = match repository(&state) {
-        Ok(repository) => repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER),
+        Ok(repository) => repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER),
         Err(response) => return response,
     };
     let ledger = match installation_ledger(&state) {
@@ -791,7 +791,7 @@ async fn discover(
         Err(response) => return response,
     };
     let repository = match repository(&state) {
-        Ok(repository) => repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER),
+        Ok(repository) => repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER),
         Err(response) => return response,
     };
     let local_card = if state.config.peer_network.enabled {
@@ -1088,7 +1088,7 @@ async fn pair(
     // introduced a peer through `/api/peers`; the network handshake is used
     // whenever the frontend supplies Alpha's endpoint/code contract.
     let repository = match repository(&state) {
-        Ok(repository) => repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER),
+        Ok(repository) => repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER),
         Err(response) => return response,
     };
     let peer_id = match required_str(&body, "peer_id") {
@@ -1224,7 +1224,7 @@ async fn pair_remote(state: AppState, principal: Principal, body: &Value, endpoi
     }
 
     let repository = match repository(&state) {
-        Ok(repository) => repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER),
+        Ok(repository) => repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER),
         Err(response) => return response,
     };
     let Some(scope) = pairing_scope(body.get("scope").and_then(Value::as_str)) else {
@@ -1266,7 +1266,7 @@ async fn rotate_pair(
             .into_response();
     }
     let repository = match repository(&state) {
-        Ok(repository) => repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER),
+        Ok(repository) => repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER),
         Err(response) => return response,
     };
     let owner_id = crate::memory_owner_for_principal(&principal);
@@ -1314,7 +1314,7 @@ async fn invite(
         Err(response) => return response,
     };
     let repository = match repository(&state) {
-        Ok(repository) => repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER),
+        Ok(repository) => repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER),
         Err(response) => return response,
     };
     let ledger = match installation_ledger(&state) {
@@ -1480,7 +1480,7 @@ async fn peer_detail(
     Path(peer_id): Path<String>,
 ) -> Response {
     let repository = match repository(&state) {
-        Ok(repository) => repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER),
+        Ok(repository) => repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER),
         Err(response) => return response,
     };
     let ledger = match installation_ledger(&state) {
@@ -1518,7 +1518,7 @@ async fn set_trust(
 ) -> Response {
     let _ = principal;
     let repository = match repository(&state) {
-        Ok(repository) => repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER),
+        Ok(repository) => repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER),
         Err(response) => return response,
     };
     match repository.peer_identity(&peer_id).await {
@@ -1565,7 +1565,7 @@ async fn set_auto_reply(
 ) -> Response {
     let _ = principal;
     let repository = match repository(&state) {
-        Ok(repository) => repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER),
+        Ok(repository) => repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER),
         Err(response) => return response,
     };
     let pairing = match repository.peer_pairing(&peer_id).await {
@@ -1991,10 +1991,10 @@ async fn dispatch_peer_agent_turn(
 
     let installation_ledger = state.capability_ledger.as_ref()
         .ok_or_else(|| "durable capability ledger is not configured".to_owned())?
-        .scoped_to(phoenix_storage::peers::NETWORK_OWNER);
+        .scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);
     let peers = state.peer_repository.as_ref()
         .ok_or_else(|| "durable peer repository is not configured".to_owned())?
-        .scoped_to(phoenix_storage::peers::NETWORK_OWNER);
+        .scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);
     let pairing = peers.peer_pairing(peer_id).await.map_err(|error| error.to_string())?;
     if !pairing.is_some_and(|pairing| pairing.state == "paired") {
         return Ok(None);
@@ -2016,7 +2016,7 @@ async fn dispatch_peer_agent_turn(
     let run_id = RunId::from_uuid(uuid::Uuid::from_bytes(run_bytes));
     let entry_id = format!("peer-turn-{}", hex::encode(run_digest));
     let turn_ledger = installation_ledger;
-    let runs: std::sync::Arc<dyn phoenix_storage::RunRepository> = state
+    let runs: std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository> = state
         .run_repository.clone()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
     let owner_id = owner_id;
@@ -2068,7 +2068,7 @@ async fn dispatch_peer_agent_turn(
             return Err(error.public_message());
         }
     };
-    let conversations: std::sync::Arc<dyn phoenix_storage::ConversationRepository> = state
+    let conversations: std::sync::Arc<dyn phoenix_storage_surrealdb::ConversationRepository> = state
         .conversation_repository.clone()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
     let conversations = conversations.scoped_to(&owner_id);
@@ -2487,7 +2487,7 @@ async fn deliver_and_record(
         super::peer_delivery::deliver_message(state.peer_repository.as_ref(), peer_id, record).await;
     if let Some(receipt_state) = outcome.receipt_state() {
         if let Some(repository) = state.peer_repository.as_ref() {
-            let repository = repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER);
+            let repository = repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);
             if let Err(error) = repository
                 .record_peer_receipt(
                     message_id,
@@ -2837,7 +2837,7 @@ pub(super) async fn card_json(state: &AppState) -> Result<Value, Response> {
             }
         });
     let repository = repository(state)?;
-    let installation_repository = repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER);
+    let installation_repository = repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);
     let Some(url) = advertised_url.as_ref() else {
         return Err(unavailable(
             "configure server.public_url or bind Phoenix to a specific advertised address before publishing an agent card",
@@ -3032,7 +3032,7 @@ async fn remote_pair(
         },
     };
     let repository = match repository(&state) {
-        Ok(repository) => repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER),
+        Ok(repository) => repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER),
         Err(response) => return response,
     };
     let local_card = match card_json(&state).await {
@@ -3194,7 +3194,7 @@ async fn inbound_message(
         }
     };
     let repository = match repository(&state) {
-        Ok(repository) => repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER),
+        Ok(repository) => repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER),
         Err(response) => return response,
     };
     let peer_id = body
@@ -3267,7 +3267,7 @@ async fn inbound_message(
         Ok(None) => "local-user".to_owned(),
         Err(error) => return map_error(error),
     };
-    let ledger = ledger.scoped_to(phoenix_storage::peers::NETWORK_OWNER);
+    let ledger = ledger.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);
     // Token resolution is constrained to active pairings by the durable
     // repository. A separate claimed-id pairing check would not authenticate it.
     let mut inbound = body.clone();
@@ -3390,7 +3390,7 @@ async fn inbound_message(
                 response["agent_turn"] = json!({"accepted": false, "error": "agent turn was not accepted; inspect server logs"});
             } else {
                 let turn_ledger = state.capability_ledger.as_ref()
-                    .map(|ledger| ledger.scoped_to(phoenix_storage::peers::NETWORK_OWNER));
+                    .map(|ledger| ledger.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER));
                 if let Some(turn_ledger) = turn_ledger {
                     match turn_ledger.get("peer_agent_turn", &format!("peer-turn-{}", hex::encode(Sha256::digest(format!("peer-turn:{id}").as_bytes())))).await {
                         Ok(Some(turn)) => response["agent_turn"] = turn.body,
@@ -3440,7 +3440,7 @@ async fn peer_websocket(
         Ok(repository) => repository,
         Err(response) => return response,
     };
-    let repository = repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER);
+    let repository = repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);
     let peer_id = match repository.peer_for_inbound_token(&token).await {
         Ok(Some(peer_id)) => peer_id,
         Ok(None) => {

@@ -7,7 +7,7 @@
 use anyhow::{Result, bail};
 use phoenix_config::{Config, ConfigError};
 use phoenix_observability::UsagePeriod;
-use phoenix_storage::UsageRepository;
+use phoenix_storage_surrealdb::UsageRepository;
 
 use crate::cli::UsageArgs;
 
@@ -32,7 +32,7 @@ pub async fn run(args: UsageArgs) -> Result<()> {
         }
         phoenix_config::DatabaseEngine::Surreal => {
             let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+                phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
                     .map_err(anyhow::Error::msg)?;
             let repositories =
                 phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;

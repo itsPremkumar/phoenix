@@ -10,7 +10,7 @@
 //! important one: an external-content index whose delete trigger is missing keeps returning
 //! rows that no longer exist.
 
-use phoenix_storage::search::IndexFacts;
+use phoenix_storage_surrealdb::search::IndexFacts;
 use serde::{Deserialize, Serialize};
 
 /// One check the harness makes.
@@ -69,7 +69,7 @@ impl SearchSchemaReport {
 }
 
 /// The facts the harness needs about an index.
-pub use phoenix_storage::search::IndexFacts as Facts;
+pub use phoenix_storage_surrealdb::search::IndexFacts as Facts;
 
 /// Run the schema checks.
 pub fn check(facts: &IndexFacts) -> SearchSchemaReport {

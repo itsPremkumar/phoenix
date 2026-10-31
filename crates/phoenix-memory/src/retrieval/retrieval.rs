@@ -144,39 +144,27 @@ impl Reranker for TrustReranker {
 /// when one is configured.
 #[derive(Debug, Clone)]
 pub struct HashingEmbedder {
-    dimensions: usize,
-    model_name: String,
+    embedding: phoenix_storage_surrealdb::support::HashingEmbedding,
 }
 
 impl HashingEmbedder {
     /// The default number of dimensions.
-    pub const DEFAULT_DIMENSIONS: usize = 384;
+    pub const DEFAULT_DIMENSIONS: usize = phoenix_storage_surrealdb::support::HashingEmbedding::DEFAULT_DIMENSIONS;
 
     pub fn new(dimensions: usize) -> Self {
         HashingEmbedder {
-            dimensions: dimensions.clamp(16, 4096),
-            model_name: "hashing-v1".to_string(),
+            embedding: phoenix_storage_surrealdb::support::HashingEmbedding::new(dimensions),
         }
     }
 
     /// The name recorded alongside a stored vector.
     pub fn model_name(&self) -> &str {
-        &self.model_name
+        self.embedding.model_name()
     }
 
     /// The number of dimensions.
     pub fn dimensions(&self) -> usize {
-        self.dimensions
-    }
-
-    fn hash(&self, token: &str) -> u64 {
-        // FNV-1a: fast, well-distributed and stable across runs and platforms.
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for byte in token.as_bytes() {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        hash
+        self.embedding.dimensions()
     }
 }
 
@@ -196,39 +184,7 @@ impl Embedder for HashingEmbedder {
 impl HashingEmbedder {
     /// The embedding, without the async wrapper.
     pub fn embed_sync(&self, text: &str) -> Vec<f32> {
-        let mut vector = vec![0f32; self.dimensions];
-        let lowered = text.to_lowercase();
-        let mut tokens: Vec<String> = Vec::new();
-        for token in lowered.split(|c: char| !c.is_alphanumeric()) {
-            if token.chars().count() >= 2 {
-                tokens.push(token.to_string());
-            }
-        }
-        // Character trigrams give the vector some tolerance for morphology and typos.
-        let mut features = tokens.clone();
-        for token in &tokens {
-            for chunk in token.as_bytes().chunks(3) {
-                if chunk.len() == 3 {
-                    features.push(String::from_utf8_lossy(chunk).to_string());
-                }
-            }
-        }
-        if features.is_empty() {
-            return vector;
-        }
-        for token in &features {
-            let hash = self.hash(token);
-            let bucket = (hash % self.dimensions as u64) as usize;
-            let sign = if (hash >> 63) & 1 == 1 { -1.0 } else { 1.0 };
-            vector[bucket] += sign;
-        }
-        let norm: f32 = vector.iter().map(|value| value * value).sum::<f32>().sqrt();
-        if norm > 0.0 {
-            for value in vector.iter_mut() {
-                *value /= norm;
-            }
-        }
-        vector
+        self.embedding.embed_sync(text)
     }
 }
 

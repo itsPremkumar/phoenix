@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use phoenix_core::ThreadId;
-use phoenix_storage::cross_session::MessageStatus;
+use phoenix_storage_surrealdb::cross_session::MessageStatus;
 
 use crate::{api_error, memory_owner_for_principal, AppState, Principal};
 
@@ -117,7 +117,7 @@ async fn register_peer(
         .as_deref()
         .and_then(phoenix_trust::SessionMode::parse)
         .unwrap_or(phoenix_trust::SessionMode::Default);
-    let peer = phoenix_storage::SessionPeerRow {
+    let peer = phoenix_storage_surrealdb::SessionPeerRow {
         id: format!("peer-{name}"),
         session_id: body.session_id.clone(),
         name: name.clone(),

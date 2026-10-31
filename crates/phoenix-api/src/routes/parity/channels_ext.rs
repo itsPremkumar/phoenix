@@ -215,7 +215,7 @@ fn credential_encryption_unavailable(message: impl AsRef<str>) -> Response {
         .into_response()
 }
 
-fn masked_provider_values(provider: &str, record: Option<&phoenix_storage::capability_ledger::LedgerRecord>) -> Value {
+fn masked_provider_values(provider: &str, record: Option<&phoenix_storage_surrealdb::capability_ledger::LedgerRecord>) -> Value {
     let mut values = serde_json::Map::new();
     let body = record.map(|row| &row.body);
     for (name, _, secret, _) in provider_fields(provider) {
@@ -372,7 +372,7 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
 }
 
 async fn upsert_runtime(
-    ledger: &std::sync::Arc<dyn phoenix_storage::capability_ledger::CapabilityLedger>,
+    ledger: &std::sync::Arc<dyn phoenix_storage_surrealdb::capability_ledger::CapabilityLedger>,
     channel: &str,
     record: Value,
     state: &str,

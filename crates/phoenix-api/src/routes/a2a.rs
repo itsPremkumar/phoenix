@@ -32,7 +32,7 @@ pub fn router() -> Router<AppState> {
 }
 
 /// One capability card, as the roster projects it.
-fn bot_card(bot: &phoenix_storage::BotRow) -> Value {
+fn bot_card(bot: &phoenix_storage_surrealdb::BotRow) -> Value {
     let skills: Vec<String> = serde_json::from_str(&bot.skills).unwrap_or_default();
     let toolsets: Vec<String> = serde_json::from_str(&bot.toolsets).unwrap_or_default();
     json!({

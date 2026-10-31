@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
 use phoenix_core::{PhoenixError, Result};
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledJobRepository,
     ScheduledRun, Store,
 };

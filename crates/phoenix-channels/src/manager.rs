@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, ThreadId};
-use phoenix_storage::Store;
+use phoenix_storage_surrealdb::Store;
 use serde::{Deserialize, Serialize};
 
 use crate::governor::{RateGovernor, RateLimit};
@@ -555,7 +555,7 @@ mod tests {
 
     fn manager() -> ChannelManager {
         let mut manager = ChannelManager::new(
-            phoenix_storage::Store::new(std::path::Path::new(":memory:")).expect("store"),
+            phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:")).expect("store"),
         );
         manager.register(
             Arc::new(FakeAdapter),

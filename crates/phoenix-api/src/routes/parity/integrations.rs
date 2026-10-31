@@ -74,8 +74,8 @@ fn reject_secrets(body: &Value) -> Result<(), Response> {
 }
 
 async fn current(
-    ledger: &std::sync::Arc<dyn phoenix_storage::capability_ledger::CapabilityLedger>,
-) -> Result<Option<phoenix_storage::capability_ledger::LedgerRecord>, Response> {
+    ledger: &std::sync::Arc<dyn phoenix_storage_surrealdb::capability_ledger::CapabilityLedger>,
+) -> Result<Option<phoenix_storage_surrealdb::capability_ledger::LedgerRecord>, Response> {
     ledger.get(LARK, LARK_ID).await.map_err(map_error)
 }
 

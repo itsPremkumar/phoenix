@@ -57,7 +57,7 @@ pub struct AttachRequest {
 
 /// The JSON shape of one instruction.
 fn instruction_json(
-    instruction: &phoenix_storage::project_instructions::ProjectInstructionRow,
+    instruction: &phoenix_storage_surrealdb::project_instructions::ProjectInstructionRow,
 ) -> serde_json::Value {
     json!({
         "id": instruction.id,

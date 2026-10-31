@@ -28,13 +28,13 @@ use phoenix_config::Config;
 use phoenix_core::{
     GoalId, GoalState, PhoenixError, Result, SpecialistRole, TaskId, ThreadId,
 };
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     BotRepository, ConversationRepository, GoalContractRepository, Store, TaskRepository,
 };
 
 use capability::CapabilityManifest;
 use phoenix_agent::AgentRunner;
-use phoenix_storage::autopilot::{AutopilotGoalRow, stage_is_terminal};
+use phoenix_storage_surrealdb::autopilot::{AutopilotGoalRow, stage_is_terminal};
 use supervise::{GoalObservation, SupervisionAction, SupervisionPolicy, TaskObservation};
 
 /// The most recon + planning rounds one goal may consume before it fails.
@@ -286,7 +286,7 @@ impl GoalEngine {
         }
     }
 
-    async fn goal(&self, row: &AutopilotGoalRow) -> Result<phoenix_storage::GoalRow> {
+    async fn goal(&self, row: &AutopilotGoalRow) -> Result<phoenix_storage_surrealdb::GoalRow> {
         let id = GoalId::from_str(&row.goal_id)
             .map_err(|_| PhoenixError::Invalid("invalid goal id".to_string()))?;
         self.tasks.get_goal(id).await?.ok_or_else(|| {
@@ -423,7 +423,7 @@ impl GoalEngine {
         let mut rows = Vec::with_capacity(plan.tasks.len());
         for task in &plan.tasks {
             let id = key_to_id[task.key.as_str()];
-            rows.push(phoenix_storage::TaskRow {
+            rows.push(phoenix_storage_surrealdb::TaskRow {
                 id: id.to_string(),
                 goal_id: goal_id.to_string(),
                 parent_id: task
@@ -544,7 +544,7 @@ impl GoalEngine {
     async fn staff_goal(
         &self,
         row: &AutopilotGoalRow,
-        goal: &phoenix_storage::GoalRow,
+        goal: &phoenix_storage_surrealdb::GoalRow,
         plan_summary: Option<&str>,
     ) -> StaffingReport {
         match self.try_staff_goal(row, goal, plan_summary).await {
@@ -559,7 +559,7 @@ impl GoalEngine {
     async fn try_staff_goal(
         &self,
         row: &AutopilotGoalRow,
-        goal: &phoenix_storage::GoalRow,
+        goal: &phoenix_storage_surrealdb::GoalRow,
         plan_summary: Option<&str>,
     ) -> Result<StaffingReport> {
         let goal_id = GoalId::from_str(&row.goal_id)
@@ -784,7 +784,7 @@ impl GoalEngine {
             );
             let repair_id = TaskId::new();
             let now = chrono::Utc::now().to_rfc3339();
-            let repair = phoenix_storage::TaskRow {
+            let repair = phoenix_storage_surrealdb::TaskRow {
                 id: repair_id.to_string(),
                 goal_id: goal_id.to_string(),
                 parent_id: None,

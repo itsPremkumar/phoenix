@@ -24,7 +24,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use phoenix_identity::Principal;
-use phoenix_storage::capability_ledger::CapabilityLedger;
+use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 
 use super::{
     bad, conflict, created, journal, ledger_for, load, map_error, mutate, new_id, not_found, ok,
@@ -103,7 +103,7 @@ async fn load_or_create(
     id: &str,
     state: &str,
     initial: Value,
-) -> Result<phoenix_storage::capability_ledger::LedgerRecord, Response> {
+) -> Result<phoenix_storage_surrealdb::capability_ledger::LedgerRecord, Response> {
     for attempt in 0..2 {
         match ledger.get(collection, id).await.map_err(map_error)? {
             Some(record) => return Ok(record),
@@ -121,7 +121,7 @@ async fn load_or_create(
     Err(conflict("the record was created concurrently; retry the request"))
 }
 
-fn cards(record: &phoenix_storage::capability_ledger::LedgerRecord) -> Vec<Value> {
+fn cards(record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord) -> Vec<Value> {
     record
         .body
         .get("cards")
@@ -489,7 +489,7 @@ async fn begin_multimodal_execution(
     principal: &Principal,
     kind: &str,
     input: Value,
-) -> Result<phoenix_storage::capability_ledger::LedgerRecord, Response> {
+) -> Result<phoenix_storage_surrealdb::capability_ledger::LedgerRecord, Response> {
     let ledger = ledger_for(state, principal)?;
     let request_id = new_id(kind);
     let now = crate::routes::iso_now();
@@ -519,7 +519,7 @@ async fn begin_multimodal_execution(
 async fn finish_multimodal_execution(
     state: &AppState,
     principal: &Principal,
-    record: &phoenix_storage::capability_ledger::LedgerRecord,
+    record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
     status: &str,
     result: Value,
 ) -> Result<(), Response> {
@@ -550,7 +550,7 @@ async fn finish_multimodal_execution(
 async fn fail_multimodal_provider(
     state: &AppState,
     principal: &Principal,
-    record: &phoenix_storage::capability_ledger::LedgerRecord,
+    record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
     capability: &str,
     engine: &str,
     message: &str,
@@ -822,7 +822,7 @@ async fn queue_ocr(
 async fn ocr_local_tier(
     state: &AppState,
     principal: &Principal,
-    execution: &phoenix_storage::capability_ledger::LedgerRecord,
+    execution: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
     bytes: &[u8],
     mut attempts: Vec<Value>,
 ) -> Response {

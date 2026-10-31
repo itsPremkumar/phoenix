@@ -619,7 +619,7 @@ mod tests {
     async fn mounts_all_memory_facets_from_one_shared_service() {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            phoenix_storage::Store::new(&directory.path().join("memory-plugin.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-plugin.db")).unwrap(),
         );
         let service = MemoryService::new(store);
         let plugin = Arc::new(MemoryPlugin::new(service));
@@ -655,7 +655,7 @@ mod tests {
     async fn built_in_memory_plugins_mount_specialist_systems_over_the_same_host() {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            phoenix_storage::Store::new(&directory.path().join("memory-family.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-family.db")).unwrap(),
         );
         let service = MemoryService::new(store);
         let plugins = MemoryPlugin::builtin_plugins(service).unwrap();
@@ -732,7 +732,7 @@ mod tests {
     async fn retrieval_plugin_selects_a_named_reranker_from_settings() {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            phoenix_storage::Store::new(&directory.path().join("memory-reranker.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-reranker.db")).unwrap(),
         );
         let plugins = MemoryPlugin::builtin_plugins(MemoryService::new(store)).unwrap();
         let mut plugin_set = PluginSet::new();
@@ -760,10 +760,10 @@ mod tests {
     fn hosted_memory_facets_rebind_to_a_scoped_repository() {
         let directory = tempfile::tempdir().unwrap();
         let original = MemoryService::new(Arc::new(
-            phoenix_storage::Store::new(&directory.path().join("memory-original.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-original.db")).unwrap(),
         ));
         let scoped = MemoryService::new(Arc::new(
-            phoenix_storage::Store::new(&directory.path().join("memory-scoped.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-scoped.db")).unwrap(),
         ));
         let expected_repository = scoped.store().clone();
 

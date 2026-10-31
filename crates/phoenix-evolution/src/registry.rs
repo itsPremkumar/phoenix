@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use phoenix_storage::EvolutionRepository;
+use phoenix_storage_surrealdb::EvolutionRepository;
 
 use crate::candidate::{Candidate, CandidateState};
 use crate::config::{EvolutionTarget, TargetKind};
@@ -386,7 +386,7 @@ impl CandidateRegistry {
 }
 
 fn experiment_from_row(
-    row: &phoenix_storage::evolution::EvolutionExperimentRow,
+    row: &phoenix_storage_surrealdb::evolution::EvolutionExperimentRow,
 ) -> ExperimentRecord {
     let kind = TargetKind::parse(&row.target_kind).unwrap_or(TargetKind::Skill);
     ExperimentRecord {
@@ -403,7 +403,7 @@ fn experiment_from_row(
 }
 
 fn candidate_from_row(
-    row: &phoenix_storage::evolution::EvolutionCandidateRow,
+    row: &phoenix_storage_surrealdb::evolution::EvolutionCandidateRow,
 ) -> Result<Candidate> {
     let kind = TargetKind::parse(&row.target_kind).ok_or_else(|| {
         EvolutionError::Storage(format!("unknown target kind `{}`", row.target_kind))

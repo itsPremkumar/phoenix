@@ -115,8 +115,6 @@ pub enum Command {
     Letta(LettaArgs),
     /// Back up the whole local database.
     Backup(DatabaseBackupArgs),
-    /// Copy the SQLite compatibility database into the configured SurrealDB engine.
-    MigrateSurreal(MigrateSurrealArgs),
     /// Restore the whole local database from a backup.
     Restore(DatabaseRestoreArgs),
     /// Manage scheduled automations.
@@ -2463,9 +2461,6 @@ pub struct ExecPolicyCheckArgs {
 
 #[derive(Debug, Args, Default)]
 pub struct ServeArgs {}
-
-#[derive(Debug, Args, Default)]
-pub struct MigrateSurrealArgs {}
 
 #[derive(Debug, Args)]
 pub struct ApplyArgs {

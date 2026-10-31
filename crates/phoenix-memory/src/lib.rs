@@ -27,7 +27,7 @@
 
 use std::sync::Arc;
 
-use phoenix_storage::MemoryRepository;
+use phoenix_storage_surrealdb::MemoryRepository;
 use serde::{Deserialize, Serialize};
 
 #[path = "operations/backup.rs"]

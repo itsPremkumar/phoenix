@@ -46,7 +46,7 @@ pub fn router() -> Router<AppState> {
 }
 
 /// One contract as JSON (`GoalContract` deliberately does not implement `Serialize`).
-fn contract_json(contract: &phoenix_storage::GoalContract) -> Value {
+fn contract_json(contract: &phoenix_storage_surrealdb::GoalContract) -> Value {
     json!({
         "id": contract.id,
         "goal_id": contract.goal_id,
@@ -57,7 +57,7 @@ fn contract_json(contract: &phoenix_storage::GoalContract) -> Value {
     })
 }
 
-fn alpha_timestamp(record: &phoenix_storage::LedgerRecord, field: &str) -> Value {
+fn alpha_timestamp(record: &phoenix_storage_surrealdb::LedgerRecord, field: &str) -> Value {
     match record.body.get(field) {
         Some(Value::String(value)) => chrono::DateTime::parse_from_rfc3339(value)
             .map(|timestamp| json!(timestamp.timestamp_millis() as f64 / 1000.0))
@@ -67,7 +67,7 @@ fn alpha_timestamp(record: &phoenix_storage::LedgerRecord, field: &str) -> Value
     }
 }
 
-pub(super) fn alpha_contract_json(record: &phoenix_storage::LedgerRecord) -> Value {
+pub(super) fn alpha_contract_json(record: &phoenix_storage_surrealdb::LedgerRecord) -> Value {
     json!({
         "id": record.record_id,
         "owner_id": record.owner_id,
@@ -82,7 +82,7 @@ pub(super) fn alpha_contract_json(record: &phoenix_storage::LedgerRecord) -> Val
     })
 }
 
-fn alpha_plan_json(record: &phoenix_storage::LedgerRecord, contract: &phoenix_storage::LedgerRecord) -> Value {
+fn alpha_plan_json(record: &phoenix_storage_surrealdb::LedgerRecord, contract: &phoenix_storage_surrealdb::LedgerRecord) -> Value {
     let approved = contract.body.get("approved_plan_id").and_then(Value::as_str)
         == Some(record.record_id.as_str());
     let superseded = contract.body.get("superseded_plan_ids")
@@ -129,7 +129,7 @@ fn required_alpha_str(body: &Value, field: &str) -> Result<String, Response> {
     }
 }
 
-fn alpha_attempt_json(record: &phoenix_storage::LedgerRecord) -> Value {
+fn alpha_attempt_json(record: &phoenix_storage_surrealdb::LedgerRecord) -> Value {
     json!({
         "id": record.record_id,
         "owner_id": record.owner_id,

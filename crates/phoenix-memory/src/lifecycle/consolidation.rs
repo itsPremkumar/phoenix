@@ -17,7 +17,7 @@
 use std::collections::{HashMap, HashSet};
 
 use phoenix_core::{MemoryId, PhoenixError, Result};
-use phoenix_storage::{MemoryConflictRow, MemoryRecordFilter};
+use phoenix_storage_surrealdb::{MemoryConflictRow, MemoryRecordFilter};
 use serde::{Deserialize, Serialize};
 
 use crate::policy::{MemoryState, Provenance, ProvenanceSource, RelationKind};
@@ -377,7 +377,7 @@ impl ConsolidationService {
         })?;
         self.service
             .store()
-            .insert_consolidation_proposal(&phoenix_storage::ConsolidationProposalRow {
+            .insert_consolidation_proposal(&phoenix_storage_surrealdb::ConsolidationProposalRow {
                 id: proposal.id.clone(),
                 scope: proposal.scope.clone(),
                 plan: serialized_plan,
@@ -593,10 +593,10 @@ impl ConsolidationService {
     /// consolidation happened to write down.
     pub async fn dream(&self, scope: &str) -> Result<DreamReport> {
         let mut report = DreamReport::default();
-        let filter = phoenix_storage::MemoryRecordFilter {
+        let filter = phoenix_storage_surrealdb::MemoryRecordFilter {
             scope: Some(scope.to_string()),
             state: Some(MemoryState::Active.as_str().to_string()),
-            ..phoenix_storage::MemoryRecordFilter::default()
+            ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
         };
         let records: Vec<crate::service::MemoryItem> = self
             .service
@@ -653,11 +653,11 @@ impl ConsolidationService {
     /// This reads and never writes: the plan must be free of side effects, or the
     /// operator would be consenting to a change that had already happened.
     async fn planned_facts(&self, scope: &str) -> Result<Vec<PlannedFact>> {
-        let filter = phoenix_storage::MemoryRecordFilter {
+        let filter = phoenix_storage_surrealdb::MemoryRecordFilter {
             kind: Some(MemoryType::Episodic.as_str().to_string()),
             scope: Some(scope.to_string()),
             state: Some(MemoryState::Active.as_str().to_string()),
-            ..phoenix_storage::MemoryRecordFilter::default()
+            ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
         };
         let episodes: Vec<crate::service::MemoryItem> = self
             .service
@@ -707,11 +707,11 @@ impl ConsolidationService {
     async fn promotion_candidates(&self, scope: &str) -> Result<Vec<crate::service::MemoryItem>> {
         let mut candidates = Vec::new();
         for transient in [MemoryType::ShortTerm, MemoryType::Working] {
-            let filter = phoenix_storage::MemoryRecordFilter {
+            let filter = phoenix_storage_surrealdb::MemoryRecordFilter {
                 kind: Some(transient.as_str().to_string()),
                 scope: Some(scope.to_string()),
                 state: Some(MemoryState::Active.as_str().to_string()),
-                ..phoenix_storage::MemoryRecordFilter::default()
+                ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
             };
             for record in self
                 .service
@@ -732,10 +732,10 @@ impl ConsolidationService {
     /// The live records that have outlived their window.
     async fn expired_candidates(&self, scope: &str) -> Result<Vec<String>> {
         let now = chrono::Utc::now();
-        let filter = phoenix_storage::MemoryRecordFilter {
+        let filter = phoenix_storage_surrealdb::MemoryRecordFilter {
             scope: Some(scope.to_string()),
             state: Some(MemoryState::Active.as_str().to_string()),
-            ..phoenix_storage::MemoryRecordFilter::default()
+            ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
         };
         Ok(self
             .service
@@ -926,7 +926,7 @@ impl ConsolidationService {
             .store()
             .update_memory_record(
                 refute,
-                &phoenix_storage::MemoryRecordPatch::with_state("refuted"),
+                &phoenix_storage_surrealdb::MemoryRecordPatch::with_state("refuted"),
             )
             .await?;
         let resolved = self

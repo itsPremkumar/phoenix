@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use phoenix_storage::Store;
+use phoenix_storage_surrealdb::Store;
 
 /// What the recovery pass did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

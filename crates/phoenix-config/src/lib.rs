@@ -1774,6 +1774,11 @@ impl Config {
             path: path.display().to_string(),
             message: e.to_string(),
         })?;
+        config.database.surreal.resolve_relative_to(
+            path.parent().unwrap_or_else(|| std::path::Path::new(".")),
+        ).map_err(|message| ConfigError::Validation(vec![ValidationError {
+            path: "database.surreal.path".into(), message,
+        }]))?;
         // A `default_model` that names an alias is normalized to the model id the router
         // needs; an unknown name is left for `validate()` to report.
         if let Some(resolved) = config
@@ -1890,6 +1895,15 @@ impl Config {
     /// Validate cross-section references and security-critical settings.
     pub fn validate(&self) -> Vec<ValidationError> {
         let mut errs = Vec::new();
+        if self.database.engine != DatabaseEngine::Surreal {
+            errs.push(ValidationError {
+                path: "database.engine".into(),
+                message: "Phoenix supports SurrealDB only; configure the native connection settings".into(),
+            });
+        }
+        if let Err(message) = phoenix_storage_surrealdb::SurrealConfig::from_settings(&self.database.surreal) {
+            errs.push(ValidationError { path: "database.surreal".into(), message });
+        }
         if let Err(error) = self.plugin_composition.validate() {
             errs.push(ValidationError {
                 path: "plugin_composition".into(),
@@ -3604,7 +3618,13 @@ fn normalize_model(
     })?;
     let mut object = defaults.clone();
     for (key, value) in entry {
-        object.insert(key.clone(), value.clone());
+        // A partial nested override must retain explicitly authored defaults,
+        // notably the output price when only the input price is overridden.
+        let merged = match object.remove(key) {
+            Some(base) => deep_merge_json(base, value.clone()),
+            None => value.clone(),
+        };
+        object.insert(key.clone(), merged);
     }
 
     if let Some(enabled) = json_bool(&object, "enabled")
@@ -4626,16 +4646,12 @@ impl Default for ServerConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DatabaseConfig {
-    /// The path of the SQLite file. Kept for the repositories that have not moved to
-    /// the primary engine yet.
+    /// Deprecated source-file setting. Runtime connections use `surreal` settings;
+    /// this value is not a datastore location or a persistence fallback.
     #[serde(default = "default_database_url")]
     pub url: String,
-    /// Which engine opens the database. The alpha defaults to SQLite until every
-    /// enabled durable repository has a SurrealDB adapter.
-    ///
-    /// `sqlite` is the complete alpha store. `surreal` is available for the
-    /// explicitly integrated SurrealDB paths while the rest of the application is
-    /// being ported.
+    /// Runtime selection defaults to SurrealDB. The obsolete engine variant is
+    /// retained only so old configuration can be rejected explicitly.
     #[serde(default)]
     pub engine: DatabaseEngine,
     /// The SurrealDB settings, used when the engine is `surreal`.
@@ -4647,65 +4663,20 @@ pub struct DatabaseConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DatabaseEngine {
-    /// The SQLite file used by the complete alpha runtime.
+    /// Obsolete configuration value; Phoenix has no runtime backend for it.
     Sqlite,
-    /// SurrealDB, for explicitly supported paths.
+    /// Phoenix's runtime datastore.
     Surreal,
 }
 
 impl Default for DatabaseEngine {
     fn default() -> Self {
-        Self::Sqlite
+        Self::Surreal
     }
 }
 
-/// The SurrealDB settings.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SurrealDatabaseConfig {
-    /// The namespace. One per installation.
-    #[serde(default = "default_namespace")]
-    pub namespace: String,
-    /// The database inside the namespace. One per installation.
-    #[serde(default = "default_surreal_database")]
-    pub database: String,
-    /// The user to sign in as. `root` owns the schema.
-    #[serde(default)]
-    pub username: Option<String>,
-    /// The password to sign in with. Never written to the log.
-    #[serde(default, skip_serializing)]
-    pub password: Option<String>,
-    /// The directory the local datastore lives in, when Phoenix owns the data.
-    ///
-    /// When this is `None`, Phoenix connects to a SurrealDB server named by
-    /// `endpoint` instead, and the server is the single owner of the datastore.
-    #[serde(default)]
-    pub path: Option<String>,
-    /// The SurrealDB server, when the data is owned by a server rather than by
-    /// Phoenix.
-    #[serde(default)]
-    pub endpoint: Option<String>,
-}
-
-fn default_namespace() -> String {
-    "phoenix".into()
-}
-
-fn default_surreal_database() -> String {
-    "phoenix".into()
-}
-
-impl Default for SurrealDatabaseConfig {
-    fn default() -> Self {
-        Self {
-            namespace: default_namespace(),
-            database: default_surreal_database(),
-            username: None,
-            password: None,
-            path: None,
-            endpoint: None,
-        }
-    }
-}
+/// The storage crate owns the canonical connection settings.
+pub use phoenix_storage_surrealdb::config::DatabaseSettings as SurrealDatabaseConfig;
 
 fn default_database_url() -> String {
     "phoenix.db".into()
@@ -7195,6 +7166,18 @@ pub struct ValidationError {
 mod tests {
     use super::*;
 
+    /// A valid host fixture for tests that are unrelated to model configuration.
+    fn configured_host() -> Config {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "test-local".into(),
+            kind: ProviderKind::Ollama,
+            base_url: "http://127.0.0.1:11434".into(),
+            ..ProviderConfig::default()
+        });
+        config
+    }
+
     #[test]
     fn shared_frontend_provider_catalog_defaults_to_alpha_metadata_and_allows_override() {
         let config = Config::default();
@@ -7238,7 +7221,7 @@ mod tests {
 
     #[test]
     fn peer_github_config_is_opt_in_and_rejects_unsafe_targets() {
-        let mut config = Config::default();
+        let mut config = configured_host();
         assert!(!config.peer_network.enabled);
         assert!(!config.peer_network.mdns_enabled);
         assert!(config.peer_network.github.repo.is_none());
@@ -7270,7 +7253,7 @@ mod tests {
 
     #[test]
     fn peer_network_mdns_field_is_backward_compatible_and_opt_in() {
-        let mut config = Config::default();
+        let mut config = configured_host();
         config.peer_network.enabled = true;
         config.peer_network.mdns_enabled = true;
         assert!(config.validate().is_empty());
@@ -7281,7 +7264,7 @@ mod tests {
 
     #[test]
     fn realtime_voice_policy_has_bounded_defaults_and_rejects_invalid_limits() {
-        let mut config = Config::default();
+        let mut config = configured_host();
         assert_eq!(config.tools.realtime_voice.sample_rate, 16_000);
         assert_eq!(config.tools.realtime_voice.frame_ms, 20);
         assert!(config.validate().is_empty());
@@ -7298,7 +7281,7 @@ mod tests {
 
     #[test]
     fn batch_result_storage_limits_have_safe_defaults_and_validation() {
-        let mut config = Config::default();
+        let mut config = configured_host();
         assert_eq!(config.delegation.batch_max_result_chars, 100_000);
         assert_eq!(config.delegation.batch_result_preview_chars, 2_000);
         assert_eq!(config.delegation.batch_max_attempts, 3);
@@ -7323,7 +7306,7 @@ mod tests {
 
     #[test]
     fn per_type_memory_retention_rejects_unknown_names_and_excessive_lifetimes() {
-        let mut config = Config::default();
+        let mut config = configured_host();
         config.memory.type_retention_days.insert("episodic".into(), 180);
         assert!(config.validate().is_empty());
 
@@ -7347,7 +7330,7 @@ mod tests {
 
     #[test]
     fn per_type_capture_and_retrieval_reject_unknown_memory_names() {
-        let mut config = Config::default();
+        let mut config = configured_host();
         config
             .memory
             .type_capture_enabled
@@ -8414,6 +8397,8 @@ defaults:
   model_defaults:
     context_window: 64000
     tags: [chat]
+    pricing:
+      output_per_million: 0.60
 profiles:
   default:
     default_model: chat
@@ -8428,6 +8413,7 @@ profiles:
         max_output_tokens: 256
         aliases: quick
         vision: true
+        tools: true
         pricing:
           input_per_million: 0.15
     vision:

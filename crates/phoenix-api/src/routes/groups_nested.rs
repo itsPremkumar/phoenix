@@ -18,7 +18,7 @@ use crate::AppState;
 async fn resolve(
     state: &AppState,
     name: &str,
-) -> Result<phoenix_storage::groups::GroupRow, Response> {
+) -> Result<phoenix_storage_surrealdb::groups::GroupRow, Response> {
     match state.group_graph().get_group_by_name(name).await {
         Ok(Some(group)) => Ok(group),
         Ok(None) => Err(crate::api_error(StatusCode::NOT_FOUND, "group not found")),
@@ -177,7 +177,7 @@ async fn relay_message(
 ) -> Response {
     let max_hops = body
         .max_hops
-        .unwrap_or(phoenix_storage::nested::DEFAULT_MAX_HOPS);
+        .unwrap_or(phoenix_storage_surrealdb::nested::DEFAULT_MAX_HOPS);
     match state
         .group_graph()
         .relay_group_message(&body.message_id, &name, &body.to_group_id, max_hops)

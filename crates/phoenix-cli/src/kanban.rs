@@ -8,7 +8,7 @@
 use anyhow::{bail, Result};
 use phoenix_config::Config;
 use phoenix_core::{GoalId, GoalState, TaskId, TaskState};
-use phoenix_storage::{GoalRow, Store, TaskRow};
+use phoenix_storage_surrealdb::{GoalRow, Store, TaskRow};
 use serde_json::{json, Value};
 
 use crate::cli::{

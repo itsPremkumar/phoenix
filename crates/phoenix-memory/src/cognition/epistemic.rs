@@ -213,7 +213,7 @@ impl EpistemicService {
         }
 
         let id = MemoryId::new().to_string();
-        let row = phoenix_storage::BeliefRow {
+        let row = phoenix_storage_surrealdb::BeliefRow {
             id: id.clone(),
             scope,
             agent_id: request.agent_id.clone(),
@@ -412,7 +412,7 @@ impl EpistemicService {
         let now = chrono::Utc::now().to_rfc3339();
         let min_evidence = request.min_evidence.unwrap_or(2).max(1);
         let id = MemoryId::new().to_string();
-        let row = phoenix_storage::ExperienceRow {
+        let row = phoenix_storage_surrealdb::ExperienceRow {
             id: id.clone(),
             scope,
             situation: request.situation.trim().to_string(),
@@ -644,7 +644,7 @@ fn combine_confidence(previous: f64, incoming: f64) -> f64 {
 }
 
 /// Read a stored belief into the public type.
-fn belief_from_row(row: phoenix_storage::BeliefRow) -> Belief {
+fn belief_from_row(row: phoenix_storage_surrealdb::BeliefRow) -> Belief {
     Belief {
         id: row.id,
         scope: row.scope,
@@ -663,7 +663,7 @@ fn belief_from_row(row: phoenix_storage::BeliefRow) -> Belief {
 }
 
 /// Read a stored experience into the public type.
-fn experience_from_row(row: phoenix_storage::ExperienceRow) -> Experience {
+fn experience_from_row(row: phoenix_storage_surrealdb::ExperienceRow) -> Experience {
     Experience {
         id: row.id,
         scope: row.scope,

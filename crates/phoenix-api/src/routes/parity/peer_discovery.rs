@@ -122,8 +122,8 @@ pub(crate) fn start_mdns(state: crate::AppState) {
 
 async fn mdns_loop(
     local_card: Value,
-    peer_repository: Arc<dyn phoenix_storage::PeerRepository>,
-    capability_ledger: Arc<dyn phoenix_storage::CapabilityLedger>,
+    peer_repository: Arc<dyn phoenix_storage_surrealdb::PeerRepository>,
+    capability_ledger: Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
     weak_runtime: std::sync::Weak<PeerDiscoveryRuntime>,
 ) {
     let mut backoff = Duration::from_secs(2);
@@ -152,8 +152,8 @@ async fn mdns_loop(
 
 async fn mdns_session(
     local_card: Value,
-    peer_repository: Arc<dyn phoenix_storage::PeerRepository>,
-    capability_ledger: Arc<dyn phoenix_storage::CapabilityLedger>,
+    peer_repository: Arc<dyn phoenix_storage_surrealdb::PeerRepository>,
+    capability_ledger: Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
     weak_runtime: std::sync::Weak<PeerDiscoveryRuntime>,
 ) {
     let daemon = match mdns_sd::ServiceDaemon::new() {
@@ -393,8 +393,8 @@ pub(crate) fn start_responder(state: crate::AppState) {
 
 async fn responder_loop(
     local_card: Value,
-    peer_repository: Arc<dyn phoenix_storage::PeerRepository>,
-    capability_ledger: Arc<dyn phoenix_storage::CapabilityLedger>,
+    peer_repository: Arc<dyn phoenix_storage_surrealdb::PeerRepository>,
+    capability_ledger: Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
     weak_runtime: std::sync::Weak<PeerDiscoveryRuntime>,
 ) {
     let mut backoff = Duration::from_secs(1);
@@ -544,15 +544,15 @@ pub(super) async fn persist_discovered_card(
 }
 
 async fn persist_discovered_card_with(
-    peer_repository: &Arc<dyn phoenix_storage::PeerRepository>,
-    capability_ledger: &Arc<dyn phoenix_storage::CapabilityLedger>,
+    peer_repository: &Arc<dyn phoenix_storage_surrealdb::PeerRepository>,
+    capability_ledger: &Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
     card: &Value,
 ) -> Result<bool, String> {
     let peer_id = card
         .get("agent_id")
         .and_then(Value::as_str)
         .ok_or_else(|| "discovered card has no peer identity".to_owned())?;
-    let repository = peer_repository.scoped_to(phoenix_storage::peers::NETWORK_OWNER);
+    let repository = peer_repository.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);
     if repository
         .peer_pairing(peer_id)
         .await
@@ -577,7 +577,7 @@ async fn persist_discovered_card_with(
             return Err("the durable peer roster has reached its 500-peer discovery limit".into());
         }
     }
-    let ledger = capability_ledger.scoped_to(phoenix_storage::peers::NETWORK_OWNER);
+    let ledger = capability_ledger.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);
     let name = card.get("name").and_then(Value::as_str).unwrap_or(peer_id);
     let mut addresses = vec![card.get("url").and_then(Value::as_str).unwrap_or_default().to_owned()];
     if let Some(websocket_url) = card.get("websocket_url").and_then(Value::as_str) {

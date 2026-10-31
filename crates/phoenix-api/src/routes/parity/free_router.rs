@@ -327,7 +327,7 @@ fn pick_model(
 
 /// Load the owner's durable router state, or the empty default.
 async fn load_router_state(
-    ledger: &std::sync::Arc<dyn phoenix_storage::CapabilityLedger>,
+    ledger: &std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
 ) -> Result<FreeRouterState, Response> {
     match ledger.get(ROUTER_STATE, ROUTER_STATE_ID).await {
         Ok(Some(record)) => Ok(serde_json::from_value(record.body).unwrap_or_default()),
@@ -338,7 +338,7 @@ async fn load_router_state(
 
 /// Persist the router state.
 async fn save_router_state(
-    ledger: &std::sync::Arc<dyn phoenix_storage::CapabilityLedger>,
+    ledger: &std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
     state: &FreeRouterState,
 ) -> Result<(), Response> {
     let existing = ledger.get(ROUTER_STATE, ROUTER_STATE_ID).await.map_err(map_error)?;
@@ -760,7 +760,7 @@ async fn free_router_view(
 /// candidates, and the sync stamp.
 pub(super) async fn router_projection(
     state: &AppState,
-    ledger: &std::sync::Arc<dyn phoenix_storage::CapabilityLedger>,
+    ledger: &std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
 ) -> Result<Value, Response> {
     let gateways = match keyless_providers(state) {
         Ok(gateways) => gateways,
@@ -855,7 +855,7 @@ fn now_secs() -> i64 {
 /// The legacy probe route and the sync route share this so both feed the same
 /// cooldowns; a failed probe is inconclusive exactly like a failed sync pass.
 pub(super) async fn absorb_discovery(
-    ledger: &std::sync::Arc<dyn phoenix_storage::CapabilityLedger>,
+    ledger: &std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
     outcomes: &[(String, bool, Vec<String>, Option<String>)],
 ) -> Result<(), Response> {
     if outcomes.is_empty() {

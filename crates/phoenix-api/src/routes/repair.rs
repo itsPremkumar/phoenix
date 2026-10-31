@@ -67,7 +67,7 @@ pub struct ResolveRequest {
 }
 
 /// The JSON shape of one attempt.
-fn attempt_json(attempt: &phoenix_storage::repair::RepairAttempt) -> serde_json::Value {
+fn attempt_json(attempt: &phoenix_storage_surrealdb::repair::RepairAttempt) -> serde_json::Value {
     json!({
         "id": attempt.id,
         "loop_id": attempt.loop_id,
@@ -81,7 +81,7 @@ fn attempt_json(attempt: &phoenix_storage::repair::RepairAttempt) -> serde_json:
 }
 
 /// The JSON shape of one handoff.
-fn handoff_json(handoff: &phoenix_storage::repair::RepairHandoff) -> serde_json::Value {
+fn handoff_json(handoff: &phoenix_storage_surrealdb::repair::RepairHandoff) -> serde_json::Value {
     json!({
         "id": handoff.id,
         "loop_id": handoff.loop_id,

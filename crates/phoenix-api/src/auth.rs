@@ -24,7 +24,7 @@ use phoenix_identity::{
     hash_password, PasswordError, Permission, Principal, PrincipalKind, RbacPolicy, Role,
     SessionId, TokenClaims, TokenId, TokenKind, UserId,
 };
-use phoenix_storage::{IdentityRepository, Store};
+use phoenix_storage_surrealdb::{IdentityRepository, Store};
 
 /// Key under which the session signing key is stored in the `kv` table.
 const SIGNING_KEY_KV: &str = "auth.signing_key";

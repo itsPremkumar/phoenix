@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
 use phoenix_core::{AutomationId, PhoenixError, ThreadId};
-use phoenix_storage::{AutomationRepository, AutomationRow, AutomationRunRow};
+use phoenix_storage_surrealdb::{AutomationRepository, AutomationRow, AutomationRunRow};
 use serde::{Deserialize, Serialize};
 
 use crate::job::{
@@ -1038,7 +1038,7 @@ fn uuid_like() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_storage::Store;
+    use phoenix_storage_surrealdb::Store;
     use std::sync::Mutex;
     use tempfile::tempdir;
 

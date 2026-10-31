@@ -25,7 +25,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use phoenix_identity::Principal;
-use phoenix_storage::{WorkflowPlanRow, WorkflowRepository, WorkflowRunRow};
+use phoenix_storage_surrealdb::{WorkflowPlanRow, WorkflowRepository, WorkflowRunRow};
 
 use super::{
     bad, conflict, created, journal, ledger_for, map_error, new_id, not_found, ok, record_json,

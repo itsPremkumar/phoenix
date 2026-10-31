@@ -125,7 +125,7 @@ impl PreferenceService {
         };
         self.service
             .store()
-            .upsert_memory_preference(&phoenix_storage::MemoryPreferenceRow {
+            .upsert_memory_preference(&phoenix_storage_surrealdb::MemoryPreferenceRow {
                 id: preference.id.clone(),
                 scope: preference.scope.clone(),
                 subject: preference.subject.clone(),
@@ -240,7 +240,7 @@ impl crate::MemoryServiceBinding for PreferenceService {
     }
 }
 
-fn preference_from_row(row: phoenix_storage::MemoryPreferenceRow) -> MemoryPreference {
+fn preference_from_row(row: phoenix_storage_surrealdb::MemoryPreferenceRow) -> MemoryPreference {
     MemoryPreference {
         id: row.id,
         scope: row.scope,

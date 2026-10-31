@@ -11,7 +11,7 @@ use anyhow::{bail, Context, Result};
 use phoenix_config::{Config, ConfigLoadOptions};
 use phoenix_core::TaskId;
 use phoenix_runtime::apply::apply_git_patch;
-use phoenix_storage::Store;
+use phoenix_storage_surrealdb::Store;
 use std::path::Path;
 
 use crate::cli::ApplyArgs;
@@ -111,7 +111,7 @@ mod tests {
     use phoenix_apply_patch::{AppliedChange, AppliedPatch};
     use phoenix_core::{EventId, GoalId, GoalState, RunId, Severity, TaskState, ThreadId};
     use phoenix_runtime::turn_diff::TurnDiffTracker;
-    use phoenix_storage::{EventRow, GoalRow, TaskRow};
+    use phoenix_storage_surrealdb::{EventRow, GoalRow, TaskRow};
     use std::process::Command;
     use tempfile::tempdir;
 

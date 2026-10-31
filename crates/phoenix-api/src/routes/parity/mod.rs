@@ -19,7 +19,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use phoenix_core::PhoenixError;
 use phoenix_identity::{Principal, Role};
-use phoenix_storage::capability_ledger::{
+use phoenix_storage_surrealdb::capability_ledger::{
     CapabilityLedger, LedgerEvent, LedgerRecord, RecordWithEvents,
 };
 use serde_json::{json, Value};
@@ -382,7 +382,7 @@ where
 /// Clamp a `limit` query parameter.
 pub(crate) fn limit_from(raw: Option<&str>) -> usize {
     raw.and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(phoenix_storage::capability_ledger::DEFAULT_LIST_LIMIT)
+        .unwrap_or(phoenix_storage_surrealdb::capability_ledger::DEFAULT_LIST_LIMIT)
 }
 
 /// A required non-empty string field from a JSON body.

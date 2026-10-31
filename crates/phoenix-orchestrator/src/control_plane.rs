@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use phoenix_core::{PhoenixError, Result};
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     AmbiguousOutcome, AssessmentIteration, AssessmentRepository, FailureClass,
     OvernightRunRepository, PlanChangeSet, PlanEvolutionRepository, PlanRevision,
     ProviderDiagnosticsRepository, RecoveryStatus, RunControlState, RunRecoveryRepository,
@@ -240,7 +240,7 @@ impl ControlPlane {
             .run_recovery
             .as_ref()
             .ok_or_else(|| Self::unavailable("run_recovery"))?;
-        if !phoenix_storage::run_recovery::is_valid_resolution(resolution) {
+        if !phoenix_storage_surrealdb::run_recovery::is_valid_resolution(resolution) {
             return Err(PhoenixError::Invalid(format!(
                 "resolution {resolution:?} must be applied|discarded"
             )));
@@ -329,16 +329,16 @@ impl ControlPlane {
     // ---- Scope enforcement (Area 3) ----------------------------------------
 
     /// Enforce a requested path access against the scope's grants. Returns the
-    /// matching grant, or a [`phoenix_storage::ScopeViolation`] error describing
+    /// matching grant, or a [`phoenix_storage_surrealdb::ScopeViolation`] error describing
     /// the denial. Tools route every read/write through this check.
     pub async fn check_path_access(
         &self,
         scope_id: &str,
         path: &str,
         access: &str,
-    ) -> std::result::Result<ScopeGrant, phoenix_storage::ScopeViolation> {
+    ) -> std::result::Result<ScopeGrant, phoenix_storage_surrealdb::ScopeViolation> {
         let repo = self.scopes.as_ref().ok_or_else(|| {
-            phoenix_storage::ScopeViolation {
+            phoenix_storage_surrealdb::ScopeViolation {
                 target: path.to_string(),
                 access: access.to_string(),
                 reason: "scope repository unavailable".into(),
@@ -360,7 +360,7 @@ impl ControlPlane {
             .session_snapshots
             .as_ref()
             .ok_or_else(|| Self::unavailable("session_snapshots"))?;
-        repo.save_snapshot(session_id, goal_id, phoenix_storage::SNAPSHOT_FORMAT_VERSION, state)
+        repo.save_snapshot(session_id, goal_id, phoenix_storage_surrealdb::SNAPSHOT_FORMAT_VERSION, state)
             .await
     }
 
@@ -395,7 +395,7 @@ impl ControlPlane {
         let iteration = repo
             .record_iteration(goal_id, baseline, target, evidence, action, measured)
             .await?;
-        if phoenix_storage::assessment::evaluate_stop_rule(
+        if phoenix_storage_surrealdb::assessment::evaluate_stop_rule(
             stop_rule,
             iteration.step,
             iteration.delta,
@@ -417,7 +417,7 @@ impl ControlPlane {
         branch: &str,
         path: &str,
         assignee: Option<&str>,
-    ) -> Result<phoenix_storage::Worktree> {
+    ) -> Result<phoenix_storage_surrealdb::Worktree> {
         let repo = self
             .worktrees
             .as_ref()

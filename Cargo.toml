@@ -2,7 +2,6 @@
 resolver = "2"
 members = [
     "crates/phoenix-core",
-    "crates/phoenix-storage",
     "crates/phoenix-storage-surrealdb",
     "crates/phoenix-arch-tests",
     "crates/phoenix-trust",
@@ -59,7 +58,6 @@ members = [
     "crates/phoenix-api",
     "crates/phoenix-cli",
     "crates/phoenix-harness",
-    "crates/phoenix-turso-bench",
     "crates/phoenix-graphrag",
     "crates/phoenix-letta",
     "crates/phoenix-vitals",
@@ -101,7 +99,6 @@ authors = ["Phoenix Contributors"]
 [workspace.dependencies]
 phoenix-code-mode = { path = "crates/phoenix-code-mode" }
 phoenix-core = { path = "crates/phoenix-core" }
-phoenix-storage = { path = "crates/phoenix-storage" }
 phoenix-storage-surrealdb = { path = "crates/phoenix-storage-surrealdb" }
 phoenix-arch-tests = { path = "crates/phoenix-arch-tests" }
 phoenix-trust = { path = "crates/phoenix-trust" }
@@ -158,7 +155,6 @@ phoenix-automations = { path = "crates/phoenix-automations" }
 phoenix-secrets = { path = "crates/phoenix-secrets" }
 phoenix-api = { path = "crates/phoenix-api" }
 phoenix-harness = { path = "crates/phoenix-harness" }
-phoenix-turso-bench = { path = "crates/phoenix-turso-bench" }
 phoenix-graphrag = { path = "crates/phoenix-graphrag" }
 phoenix-letta = { path = "crates/phoenix-letta" }
 phoenix-vitals = { path = "crates/phoenix-vitals" }
@@ -223,7 +219,7 @@ subtle = "2.6"
 sha1 = "0.10"
 sha2 = "0.10"
 tempfile = "3"
-surrealdb = { version = "3.3.4", default-features = false, features = ["kv-surrealkv", "kv-mem", "protocol-ws", "rustls", "parse", "cjk"] }
+surrealdb = { version = "=3.3.5", default-features = false, features = ["kv-surrealkv", "kv-mem", "protocol-ws", "rustls", "parse", "cjk"] }
 thiserror = "2"
 sysinfo = { version = "0.33", default-features = false, features = ["disk", "multithread", "system"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "process", "signal", "net", "io-util", "io-std"] }

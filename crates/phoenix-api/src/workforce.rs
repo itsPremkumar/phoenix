@@ -15,7 +15,7 @@ use axum::{
 use futures_util::StreamExt;
 use phoenix_core::{BotState, Budget, GoalId, GoalState, SwarmState, TaskId};
 use phoenix_identity::Principal;
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     AgentMessageRow, BotPatch, BotRow, GoalRow, SwarmBudget, SwarmRepository, SwarmStrategy,
     SwarmTaskRow, TaskRepository, TaskRow, WorkforceEventRow,
 };
@@ -159,7 +159,7 @@ fn bot_json(row: &BotRow) -> Value {
     })
 }
 
-fn swarm_json(row: &phoenix_storage::SwarmRow) -> Value {
+fn swarm_json(row: &phoenix_storage_surrealdb::SwarmRow) -> Value {
     let budget: Value = row
         .budget
         .as_deref()
@@ -172,7 +172,7 @@ fn swarm_json(row: &phoenix_storage::SwarmRow) -> Value {
         "state": row.state,
         "strategy": row.strategy,
         "max_concurrency": row.max_concurrency,
-        "member_limit": phoenix_storage::MAX_SWARM_MEMBERS,
+        "member_limit": phoenix_storage_surrealdb::MAX_SWARM_MEMBERS,
         "budget": budget,
         "plan_summary": row.plan_summary,
         "result": row.result,
@@ -196,7 +196,7 @@ fn swarm_json(row: &phoenix_storage::SwarmRow) -> Value {
 pub(crate) async fn swarm_view_tasks(
     state: &AppState,
     principal: &Principal,
-    row: &phoenix_storage::SwarmRow,
+    row: &phoenix_storage_surrealdb::SwarmRow,
     goal_id: GoalId,
 ) -> phoenix_core::Result<Vec<SwarmTaskRow>> {
     let assigned = swarm_repository(state, principal)
@@ -531,7 +531,7 @@ fn alpha_swarm_acceptance(tasks: &[SwarmTaskRow]) -> Value {
     })
 }
 
-fn swarm_budget_value(row: &phoenix_storage::SwarmRow) -> Value {
+fn swarm_budget_value(row: &phoenix_storage_surrealdb::SwarmRow) -> Value {
     row.budget
         .as_deref()
         .and_then(|raw| serde_json::from_str(raw).ok())
@@ -552,7 +552,7 @@ pub(crate) struct AlphaSwarmView {
 pub(crate) async fn alpha_swarm_view(
     state: &AppState,
     principal: &Principal,
-    row: &phoenix_storage::SwarmRow,
+    row: &phoenix_storage_surrealdb::SwarmRow,
 ) -> phoenix_core::Result<AlphaSwarmView> {
     let goal_id = GoalId::from_str(&row.goal_id)
         .map_err(|error| phoenix_core::PhoenixError::Invalid(error.to_string()))?;
@@ -571,7 +571,7 @@ pub(crate) async fn alpha_swarm_view(
 }
 
 fn alpha_swarm_view_from(
-    row: &phoenix_storage::SwarmRow,
+    row: &phoenix_storage_surrealdb::SwarmRow,
     goal: &GoalRow,
     tasks: &[SwarmTaskRow],
     dependency_edges: &[(String, String)],
@@ -729,7 +729,7 @@ pub(crate) fn alpha_swarm_event_json(event: &WorkforceEventRow) -> Value {
 pub(crate) async fn alpha_swarm_metrics(
     state: &AppState,
     principal: &Principal,
-    row: &phoenix_storage::SwarmRow,
+    row: &phoenix_storage_surrealdb::SwarmRow,
 ) -> phoenix_core::Result<Value> {
     let view = alpha_swarm_view(state, principal, row).await?;
     let events = swarm_repository(state, principal)
@@ -780,7 +780,7 @@ pub(crate) async fn alpha_swarm_metrics(
 async fn alpha_swarm_projection(
     state: &AppState,
     principal: &Principal,
-    row: &phoenix_storage::SwarmRow,
+    row: &phoenix_storage_surrealdb::SwarmRow,
 ) -> phoenix_core::Result<Value> {
     Ok(alpha_swarm_view(state, principal, row).await?.legacy)
 }
@@ -849,7 +849,7 @@ pub(crate) async fn swarm_or_404(
     state: &AppState,
     swarm_id: &str,
     principal: &Principal,
-) -> Result<phoenix_storage::SwarmRow, Response> {
+) -> Result<phoenix_storage_surrealdb::SwarmRow, Response> {
     match swarm_repository(state, principal).get_swarm(swarm_id).await {
         Ok(Some(swarm)) => Ok(swarm),
         Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "swarm not found")),
@@ -3075,7 +3075,7 @@ async fn swarm_graph(
         .iter()
         .map(|swarm_task| swarm_task.task.id.clone())
         .collect::<std::collections::HashSet<_>>();
-    let task_repository: std::sync::Arc<dyn phoenix_storage::TaskRepository> = state
+    let task_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository> = state
         .task_repository
         .as_ref()
         .map(|repository| repository.scoped_to(&crate::memory_owner_for_principal(&principal)))
@@ -3102,7 +3102,7 @@ async fn swarm_graph(
         .collect::<Vec<_>>();
     let graph_rows = tasks
         .iter()
-        .map(|swarm_task| phoenix_storage::TaskGraphRow {
+        .map(|swarm_task| phoenix_storage_surrealdb::TaskGraphRow {
             id: swarm_task.task.id.clone(),
             title: swarm_task.task.title.clone(),
             role: swarm_task.task.role.clone(),
@@ -3502,7 +3502,7 @@ mod tests {
     use http::Request;
     use phoenix_config::Config;
     use phoenix_models::build_router;
-    use phoenix_storage::Store;
+    use phoenix_storage_surrealdb::Store;
     use phoenix_tools::ToolRegistry;
     use tempfile::tempdir;
     use tower::ServiceExt;

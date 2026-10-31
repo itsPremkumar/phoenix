@@ -11,8 +11,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use phoenix_core::Budget;
 use phoenix_core::GoalId;
-use phoenix_storage::GoalRow;
-use phoenix_storage::{ProactiveCandidate, ProactiveCandidateDecision, ProactiveCandidateInput};
+use phoenix_storage_surrealdb::GoalRow;
+use phoenix_storage_surrealdb::{ProactiveCandidate, ProactiveCandidateDecision, ProactiveCandidateInput};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -134,7 +134,7 @@ async fn record_outcome(
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "proactive candidate not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    let input = phoenix_storage::ProactiveOutcomeInput {
+    let input = phoenix_storage_surrealdb::ProactiveOutcomeInput {
         kind: request.kind,
         rating: request.rating,
         detail: request.detail,
@@ -476,7 +476,7 @@ async fn set_notification_preferences(
     let Some(repository) = state.proactive_candidate_repository.as_ref() else {
         return unavailable();
     };
-    let preferences = phoenix_storage::ProactiveNotificationPreferences {
+    let preferences = phoenix_storage_surrealdb::ProactiveNotificationPreferences {
         owner_id,
         enabled: body.enabled,
         minimum_priority: body.minimum_priority,

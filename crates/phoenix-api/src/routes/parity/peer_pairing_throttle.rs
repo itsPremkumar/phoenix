@@ -6,7 +6,7 @@
 //! are fixed and bounded; evicting a caller slot never resets the global tier.
 
 use phoenix_config::PeerPairingThrottleConfig;
-use phoenix_storage::capability_ledger::{CapabilityLedger, LedgerRecord};
+use phoenix_storage_surrealdb::capability_ledger::{CapabilityLedger, LedgerRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};

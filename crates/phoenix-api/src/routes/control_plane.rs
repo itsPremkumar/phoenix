@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use phoenix_core::PhoenixError;
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     assessment::AssessmentIteration, overnight::RunBudget, overnight::RunControlState,
     plan_evolution::PlanChangeSet, provider_diagnostics::FailureClass,
     run_recovery::RecoveryStatus, scope::ScopeViolation, worktree::ChangedFileInput,
@@ -937,7 +937,7 @@ async fn list_progress(
 
 #[allow(dead_code)]
 fn _assert_imports(
-    _: Arc<dyn phoenix_storage::PlanEvolutionRepository>,
+    _: Arc<dyn phoenix_storage_surrealdb::PlanEvolutionRepository>,
     _: AssessmentIteration,
     _: WorktreeStatus,
 ) {

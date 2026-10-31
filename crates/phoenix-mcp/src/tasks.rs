@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use phoenix_storage::McpTaskRow;
+use phoenix_storage_surrealdb::McpTaskRow;
 
 pub mod service;
 

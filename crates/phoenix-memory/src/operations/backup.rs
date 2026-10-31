@@ -86,9 +86,9 @@ pub struct RestoreReport {
 
 /// Export a scope as a backup document.
 pub async fn export(service: &MemoryService, scope: &str) -> Result<MemoryBackup> {
-    let filter = phoenix_storage::MemoryRecordFilter {
+    let filter = phoenix_storage_surrealdb::MemoryRecordFilter {
         scope: Some(scope.to_string()),
-        ..phoenix_storage::MemoryRecordFilter::default()
+        ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
     };
     let rows = service.store().list_memory_records(&filter, 20_000).await?;
     let records: Vec<MemoryItem> = rows.into_iter().map(crate::service::row_to_item).collect();
@@ -239,10 +239,10 @@ pub fn parse_backup(raw: &str) -> Result<MemoryBackup> {
 
 /// Whether every record in a scope is live.
 pub async fn all_live(service: &MemoryService, scope: &str) -> Result<bool> {
-    let filter = phoenix_storage::MemoryRecordFilter {
+    let filter = phoenix_storage_surrealdb::MemoryRecordFilter {
         scope: Some(scope.to_string()),
         state: Some(MemoryState::Active.as_str().to_string()),
-        ..phoenix_storage::MemoryRecordFilter::default()
+        ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
     };
     let live = service.store().list_memory_records(&filter, 1).await?;
     Ok(!live.is_empty())

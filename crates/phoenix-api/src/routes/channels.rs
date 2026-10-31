@@ -143,7 +143,7 @@ pub struct MessageQuery {
 ///
 /// The parts are stored as a JSON array of content parts, so the text is the
 /// concatenation of the text parts.
-fn text_of(row: &phoenix_storage::MessageRow) -> String {
+fn text_of(row: &phoenix_storage_surrealdb::MessageRow) -> String {
     let Ok(parts) = serde_json::from_str::<Value>(&row.parts) else {
         return String::new();
     };

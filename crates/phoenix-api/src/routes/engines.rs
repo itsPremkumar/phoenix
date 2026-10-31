@@ -292,7 +292,7 @@ async fn extraction_health(State(state): State<AppState>) -> Response {
 }
 
 /// The JSON shape of a prospective memory.
-fn prospective_json(row: &phoenix_storage::cognitive::ProspectiveRow) -> Value {
+fn prospective_json(row: &phoenix_storage_surrealdb::cognitive::ProspectiveRow) -> Value {
     json!({
         "id": row.id,
         "scope": row.scope,
@@ -306,7 +306,7 @@ fn prospective_json(row: &phoenix_storage::cognitive::ProspectiveRow) -> Value {
 }
 
 /// The JSON shape of a procedural memory.
-fn procedural_json(row: &phoenix_storage::cognitive::ProceduralRow) -> Value {
+fn procedural_json(row: &phoenix_storage_surrealdb::cognitive::ProceduralRow) -> Value {
     json!({
         "id": row.id,
         "scope": row.scope,

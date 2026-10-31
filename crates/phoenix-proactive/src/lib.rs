@@ -31,7 +31,7 @@
 //! more. That loop is the whole difference between a proactive agent and a nag.
 //!
 //! The durable types — the card, the watch rule, the tables they live in — are owned
-//! by [`phoenix_storage::proactive`](phoenix_storage::proactive); this crate owns the
+//! by [`phoenix_storage_surrealdb::proactive`](phoenix_storage_surrealdb::proactive); this crate owns the
 //! behavior. The design borrows from Anthropic's Claude Duet (approval-first actions,
 //! a scheduled brief, "message only when it matters"), the AWS signal-activated agent
 //! pattern (hot-path filtering, digest aggregation, reversibility tiering, structural
@@ -55,7 +55,7 @@ pub use item::{
     ItemStatus, Proposal, ProposalKind, Proposals, ProactiveItem, ReversibilityTier,
 };
 pub use judgment::{Judgment, Judge, ModelCall, Verdict};
-pub use phoenix_storage::proactive::{KindDecisionCounts, RunOutcome, WaitingApproval};
+pub use phoenix_storage_surrealdb::proactive::{KindDecisionCounts, RunOutcome, WaitingApproval};
 pub use policy::{DeferralReason, DropReason, GateOutcome, GatePolicy};
 pub use signal::{Severity, Signal, SignalKind};
 pub use watch::{WatchMetric, WatchOp, WatchRule};

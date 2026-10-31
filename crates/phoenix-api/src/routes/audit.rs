@@ -78,7 +78,7 @@ async fn show(State(state): State<AppState>, Path(id): Path<String>) -> Response
     }
 }
 
-fn audit_json(row: &phoenix_storage::AuditRow) -> Value {
+fn audit_json(row: &phoenix_storage_surrealdb::AuditRow) -> Value {
     json!({
         "seq": row.seq,
         "id": row.id,

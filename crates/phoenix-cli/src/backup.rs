@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 /// The SurrealDB connection the configuration points at.
 fn surreal_config(config: &Config) -> Result<SurrealConfig> {
-    SurrealConfig::from_phoenix_database(&config.database).map_err(anyhow::Error::msg)
+    SurrealConfig::from_settings(&config.database.surreal).map_err(anyhow::Error::msg)
 }
 
 /// `phoenix backup <path>`.
@@ -98,14 +98,9 @@ async fn restore_surreal(config: &Config, backup: &Path) -> Result<()> {
     let restored = phoenix_storage_surrealdb::backup::restore_backup(backup, &surreal)
         .await
         .map_err(anyhow::Error::from)?;
+    // The native restore already validates schema and health on this handle.
+    // Reopening immediately can race asynchronous Windows datastore-lock release.
     drop(restored);
-    // Reopen through the normal path so the restored datastore passes the same
-    // schema and metadata checks as a normal startup before the command reports
-    // success.
-    let engine = SurrealEngine::open(&surreal)
-        .await
-        .map_err(anyhow::Error::from)?;
-    drop(engine);
     println!(
         "restored SurrealDB `{}` from `{}`",
         surreal.endpoint.as_url(),

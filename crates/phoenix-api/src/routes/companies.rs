@@ -33,11 +33,11 @@ use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 
 use phoenix_core::{GoalId, SpecialistRole, TaskId, TaskState};
-use phoenix_storage::company_os::{
+use phoenix_storage_surrealdb::company_os::{
     basis, new_id, now_ts, state as company_state, tier, ApprovalRequest, CompanyDoc,
     CompanyMetrics, Employment, ProjectLink, TickRecord, WorkItemLink,
 };
-use phoenix_storage::{BotRow, GoalRow, GroupMessageRow, GroupRow, TaskRow};
+use phoenix_storage_surrealdb::{BotRow, GoalRow, GroupMessageRow, GroupRow, TaskRow};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -736,7 +736,7 @@ async fn hire_into(state: &AppState, doc: &mut CompanyDoc, planned: &Planned) ->
         match existing {
             Some(unit) => unit.unit_id.clone(),
             None => {
-                doc.units.push(phoenix_storage::company_os::OrgUnit {
+                doc.units.push(phoenix_storage_surrealdb::company_os::OrgUnit {
                     unit_id: new_id("unit"),
                     name: planned.unit_name.clone(),
                     kind: "department".to_string(),
@@ -764,7 +764,7 @@ async fn hire_into(state: &AppState, doc: &mut CompanyDoc, planned: &Planned) ->
         match existing {
             Some(role) => role.role_id.clone(),
             None => {
-                doc.roles.push(phoenix_storage::company_os::Role {
+                doc.roles.push(phoenix_storage_surrealdb::company_os::Role {
                     role_id: new_id("role"),
                     title: planned.role_title.clone(),
                     clearance: planned.clearance.clone(),
@@ -1466,8 +1466,8 @@ fn action_tier(kind: &str) -> Option<&'static str> {
 fn autonomy_refusal(doc: &CompanyDoc, required: &str) -> Option<String> {
     let current = doc.charter.autonomy_tier.as_str();
     match (
-        phoenix_storage::company_os::tier_rank(current),
-        phoenix_storage::company_os::tier_rank(required),
+        phoenix_storage_surrealdb::company_os::tier_rank(current),
+        phoenix_storage_surrealdb::company_os::tier_rank(required),
     ) {
         (Some(current_rank), Some(required_rank)) if current_rank >= required_rank => None,
         (Some(_), Some(_)) => Some(format!(
@@ -1920,7 +1920,7 @@ fn default_currency() -> String {
 }
 
 fn valid_tier(value: &str) -> bool {
-    phoenix_storage::company_os::tier_rank(value).is_some()
+    phoenix_storage_surrealdb::company_os::tier_rank(value).is_some()
 }
 
 #[derive(Debug, Deserialize)]
@@ -2407,7 +2407,7 @@ async fn create_work_item(
         .filter(|value| !value.is_empty());
     if assignee.as_deref().is_some_and(|handle| {
         !doc.employment(handle)
-            .is_some_and(phoenix_storage::company_os::Employment::is_active)
+            .is_some_and(phoenix_storage_surrealdb::company_os::Employment::is_active)
     }) {
         return respond(fail(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -2982,7 +2982,7 @@ async fn create_company_group(
             ));
         }
     }
-    doc.groups.push(phoenix_storage::company_os::GroupLink {
+    doc.groups.push(phoenix_storage_surrealdb::company_os::GroupLink {
         room_id: room_id.clone(),
         name: name.to_string(),
         purpose: body.topic.trim().to_string(),
@@ -3039,7 +3039,7 @@ async fn find_company_group(
 
 fn company_group_repository(
     state: &AppState,
-) -> Result<std::sync::Arc<dyn phoenix_storage::GroupGraphRepository>, RouteError> {
+) -> Result<std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>, RouteError> {
     state.group_graph_repository.clone().ok_or_else(|| {
         fail(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -3166,7 +3166,7 @@ async fn attach_schedule(
             "owner_agent_handle must name an active company employee.",
         ));
     }
-    let link = phoenix_storage::company_os::ScheduleLink {
+    let link = phoenix_storage_surrealdb::company_os::ScheduleLink {
         schedule_id: id.to_string(),
         backend: backend.to_string(),
         backend_task_id: body.backend_task_id.trim().to_string(),
@@ -3679,7 +3679,7 @@ async fn add_objective(
     };
     let mut key_results = Vec::new();
     for raw in body.key_results {
-        match serde_json::from_value::<phoenix_storage::company_os::KeyResult>(raw) {
+        match serde_json::from_value::<phoenix_storage_surrealdb::company_os::KeyResult>(raw) {
             Ok(key_result) => key_results.push(key_result),
             Err(error) => {
                 return respond(fail(
@@ -3689,7 +3689,7 @@ async fn add_objective(
             }
         }
     }
-    doc.objectives.push(phoenix_storage::company_os::Objective {
+    doc.objectives.push(phoenix_storage_surrealdb::company_os::Objective {
         objective_id: new_id("obj"),
         title: body.title,
         rationale: body.rationale,

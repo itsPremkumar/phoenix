@@ -23,7 +23,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use phoenix_identity::{Action, Permission, Principal, Resource, Role};
-use phoenix_storage::capability_ledger::{CapabilityLedger, LedgerRecord};
+use phoenix_storage_surrealdb::capability_ledger::{CapabilityLedger, LedgerRecord};
 
 use super::{
     bad, conflict, created, journal, ledger_for, load, map_error, mutate, new_id, not_found, ok,
@@ -301,7 +301,7 @@ async fn approve_candidate(
 async fn mutate_with_state_for_bundle(
     ledger: &std::sync::Arc<dyn CapabilityLedger>,
     bundle_id: &str,
-    bundle: &phoenix_storage::capability_ledger::LedgerRecord,
+    bundle: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
 ) -> Result<(), Response> {
     ledger
         .put(BUNDLES, bundle_id, "promoted", bundle.body.clone(), Some(bundle.version))

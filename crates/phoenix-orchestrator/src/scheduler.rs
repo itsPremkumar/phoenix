@@ -25,7 +25,7 @@ use chrono::{DateTime, Utc};
 use phoenix_agent::AgentRunner;
 use phoenix_core::{PhoenixError, Result, ThreadId};
 use phoenix_cron::CronSchedule;
-use phoenix_storage::{CronJobRow, CronJobUpdate, CronRepository, Store};
+use phoenix_storage_surrealdb::{CronJobRow, CronJobUpdate, CronRepository, Store};
 use tokio_util::sync::CancellationToken;
 
 /// The settings the scheduler runs with.
@@ -342,7 +342,7 @@ async fn create_thread(store: &Store, job: &CronJobRow) -> Result<ThreadId> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_storage::NewCronJob;
+    use phoenix_storage_surrealdb::NewCronJob;
     use tempfile::tempdir;
 
     fn settings() -> SchedulerSettings {

@@ -47,8 +47,8 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use phoenix_brain::{Command, CommandAction, CommandCatalog};
 use phoenix_identity::Principal;
-use phoenix_storage::scheduled::NewScheduledJob;
-use phoenix_storage::{ManagedSubagentRow, ThreadHistoryRow};
+use phoenix_storage_surrealdb::scheduled::NewScheduledJob;
+use phoenix_storage_surrealdb::{ManagedSubagentRow, ThreadHistoryRow};
 use regex::Regex;
 use serde_json::{json, Value};
 
@@ -333,7 +333,7 @@ fn storage_error(error: phoenix_core::PhoenixError) -> Response {
 fn ledger(
     state: &AppState,
     owner: &str,
-) -> Result<std::sync::Arc<dyn phoenix_storage::CapabilityLedger>, Response> {
+) -> Result<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>, Response> {
     let ledger = state.capability_ledger.clone().ok_or_else(|| {
         crate::api_error(
             StatusCode::SERVICE_UNAVAILABLE,

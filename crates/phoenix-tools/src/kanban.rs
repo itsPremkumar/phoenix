@@ -14,7 +14,7 @@
 use async_trait::async_trait;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_plugins::PhoenixTool;
-use phoenix_storage::{Store, TaskAttachmentRow, TaskCommentRow, TaskRow};
+use phoenix_storage_surrealdb::{Store, TaskAttachmentRow, TaskCommentRow, TaskRow};
 use serde_json::{Value, json};
 
 /// Which board operation one tool instance performs.
@@ -726,7 +726,7 @@ impl KanbanTool {
 mod tests {
     use super::*;
     use phoenix_core::{GoalId, GoalState, TaskId, TaskState};
-    use phoenix_storage::{GoalRow, TaskRow};
+    use phoenix_storage_surrealdb::{GoalRow, TaskRow};
 
     fn structured(output: &ToolOutput) -> &Value {
         output
@@ -735,9 +735,9 @@ mod tests {
             .expect("the tool output should carry structured data")
     }
 
-    async fn board() -> (phoenix_storage::Store, GoalId) {
+    async fn board() -> (phoenix_storage_surrealdb::Store, GoalId) {
         let dir = tempfile::tempdir().unwrap();
-        let store = phoenix_storage::Store::new(&dir.path().join("kanban.db")).unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("kanban.db")).unwrap();
         let goal = GoalId::new();
         store
             .insert_goal(&GoalRow {
@@ -757,11 +757,11 @@ mod tests {
         (store, goal)
     }
 
-    fn tool(store: &phoenix_storage::Store, action: KanbanAction) -> KanbanTool {
+    fn tool(store: &phoenix_storage_surrealdb::Store, action: KanbanAction) -> KanbanTool {
         KanbanTool::new(store.clone(), action)
     }
 
-    async fn card(store: &phoenix_storage::Store, goal: GoalId, title: &str) -> TaskId {
+    async fn card(store: &phoenix_storage_surrealdb::Store, goal: GoalId, title: &str) -> TaskId {
         let id = TaskId::new();
         store
             .insert_task(&TaskRow {

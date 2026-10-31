@@ -14,8 +14,8 @@ use phoenix_core::{
     ContentPart, PhoenixError, RiskLevel, RunId, ThreadId, ToolCall, ToolOutput, ToolSpec,
 };
 use phoenix_identity::{Action, Principal, Resource};
-use phoenix_storage::capability_ledger::{CapabilityLedger, LedgerRecord};
-use phoenix_storage::{BotRepository, ConversationRepository, RunRepository};
+use phoenix_storage_surrealdb::capability_ledger::{CapabilityLedger, LedgerRecord};
+use phoenix_storage_surrealdb::{BotRepository, ConversationRepository, RunRepository};
 use phoenix_plugins::{PhoenixTool, PhoenixToolContext};
 use phoenix_config::Config;
 use serde::{Deserialize, Serialize};
@@ -863,8 +863,8 @@ async fn evaluate_batch_item_acceptance(
 
 fn evaluate_batch_acceptance_records(
     criteria: &[&str],
-    messages: &[phoenix_storage::MessageRow],
-    events: &[phoenix_storage::EventRow],
+    messages: &[phoenix_storage_surrealdb::MessageRow],
+    events: &[phoenix_storage_surrealdb::EventRow],
 ) -> Option<Value> {
     use sha2::Digest;
     let mut requests = std::collections::HashMap::<String, (String, i64)>::new();
@@ -2577,9 +2577,9 @@ mod tests {
         assert_eq!(item["acceptance"]["evaluated_at"], Value::Null);
     }
 
-    fn readback_evidence(read_text: &str, fail_read: bool) -> (Vec<phoenix_storage::MessageRow>, Vec<phoenix_storage::EventRow>) {
+    fn readback_evidence(read_text: &str, fail_read: bool) -> (Vec<phoenix_storage_surrealdb::MessageRow>, Vec<phoenix_storage_surrealdb::EventRow>) {
         use phoenix_core::{ContentPart, ToolCall};
-        use phoenix_storage::{EventRow, MessageRow};
+        use phoenix_storage_surrealdb::{EventRow, MessageRow};
 
         let calls = vec![
             ToolCall {

@@ -27,7 +27,7 @@ impl AutomationManageTool {
     pub const ID: &'static str = "phoenix.tools.automations";
 
     /// Build the tool over the shared store.
-    pub fn new(store: phoenix_storage::Store) -> Self {
+    pub fn new(store: phoenix_storage_surrealdb::Store) -> Self {
         Self {
             service: AutomationService::new(Arc::new(store)),
         }
@@ -467,7 +467,7 @@ fn parse_payload(arguments: &Value) -> Result<Payload, String> {
 /// Register the tool with a plugin host.
 pub async fn register(
     context: &PluginContext,
-    store: phoenix_storage::Store,
+    store: phoenix_storage_surrealdb::Store,
 ) -> Result<(), String> {
     context
         .register_tool(Arc::new(AutomationManageTool::new(store)))
@@ -481,7 +481,7 @@ mod tests {
     use tempfile::tempdir;
 
     fn tool(dir: &tempfile::TempDir) -> AutomationManageTool {
-        let store = phoenix_storage::Store::new(&dir.path().join("automations.db")).unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("automations.db")).unwrap();
         AutomationManageTool::new(store)
     }
 

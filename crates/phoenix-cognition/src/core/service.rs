@@ -723,7 +723,7 @@ pub async fn service_from_config(
     if !config.memory.cognition.enabled {
         return Ok(None);
     }
-    let surreal = phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+    let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
         .map_err(crate::types::CognitionError::Storage)?;
     let engine = phoenix_storage_surrealdb::engine::SurrealEngine::open(&surreal)
         .await
@@ -765,7 +765,7 @@ fn render_scored(scored: &[crate::types::ScoredMemory]) -> String {
 mod memory_type_policy_tests {
     use super::*;
     use phoenix_memory::{MemoryService, MemoryType, MemoryWrite, Provenance, ProvenanceSource};
-    use phoenix_storage::MemoryRepository;
+    use phoenix_storage_surrealdb::MemoryRepository;
     use phoenix_storage_surrealdb::SurrealMemoryStore;
 
     #[tokio::test]

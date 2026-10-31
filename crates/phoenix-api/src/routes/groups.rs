@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use phoenix_storage::{
+use phoenix_storage_surrealdb::{
     GroupActivityRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow, GroupMessageRow,
     GroupPresenceRow, GroupRow, GroupRuleRow,
 };
@@ -2069,7 +2069,7 @@ fn activity_json(activity: &GroupActivityRow) -> Value {
     })
 }
 
-fn claim_json(claim: &phoenix_storage::GroupClaimRow) -> Value {
+fn claim_json(claim: &phoenix_storage_surrealdb::GroupClaimRow) -> Value {
     json!({
         "id": claim.id,
         "bot_name": claim.bot_name,

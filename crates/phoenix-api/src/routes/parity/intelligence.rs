@@ -25,8 +25,8 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use phoenix_identity::Principal;
-use phoenix_storage::capability_ledger::CapabilityLedger;
-use phoenix_storage::ExpertRepository;
+use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
+use phoenix_storage_surrealdb::ExpertRepository;
 
 use super::{
     bad, ledger_for, limit_from, map_error, not_found, ok, record_json,
@@ -106,7 +106,7 @@ async fn counts(ledger: &std::sync::Arc<dyn CapabilityLedger>) -> Result<BTreeMa
 
 async fn all_records(
     ledger: &std::sync::Arc<dyn CapabilityLedger>,
-) -> Result<Vec<(String, phoenix_storage::capability_ledger::LedgerRecord)>, Response> {
+) -> Result<Vec<(String, phoenix_storage_surrealdb::capability_ledger::LedgerRecord)>, Response> {
     let mut rows = Vec::new();
     for collection in COLLECTIONS {
         for record in ledger.list(collection, None, 200).await.map_err(map_error)? {
@@ -235,7 +235,7 @@ async fn inventory_status(State(state): State<AppState>, principal: Principal) -
     }
 }
 
-fn expert_json(row: &phoenix_storage::ExpertCatalogRow) -> Value {
+fn expert_json(row: &phoenix_storage_surrealdb::ExpertCatalogRow) -> Value {
     json!({
         "id": row.id,
         "name": row.name,

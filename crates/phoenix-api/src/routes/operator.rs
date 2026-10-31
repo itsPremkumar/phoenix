@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
-use phoenix_storage::restore::{RestoreOptions, RESTORABLE_VERSIONS};
+use phoenix_storage_surrealdb::restore::{RestoreOptions, RESTORABLE_VERSIONS};
 use phoenix_tools::artifact_verify as artifact;
 use phoenix_tools::computer;
 use serde::Deserialize;
@@ -50,7 +50,7 @@ pub fn router() -> Router<AppState> {
 #[derive(Debug, Deserialize)]
 pub struct RestoreRequest {
     /// The exported thread, as `GET /api/threads/{id}/export` produced it.
-    pub export: phoenix_storage::export::ThreadExport,
+    pub export: phoenix_storage_surrealdb::export::ThreadExport,
     /// Whether the restore only counts what it would do.
     #[serde(default)]
     pub dry_run: bool,
@@ -152,7 +152,7 @@ pub struct MemberRequest {
 
 /// The default role of an assignment.
 fn default_member_role() -> String {
-    phoenix_storage::bot_led::ROLE_ENGINEER.to_string()
+    phoenix_storage_surrealdb::bot_led::ROLE_ENGINEER.to_string()
 }
 
 /// Assign a bot to the crew.

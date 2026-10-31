@@ -23,7 +23,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use phoenix_identity::Principal;
-use phoenix_storage::AssistantRepository;
+use phoenix_storage_surrealdb::AssistantRepository;
 
 use super::{
     bad, conflict, created, journal, ledger_for, limit_from, load, map_error, new_id, not_found, ok,
@@ -386,7 +386,7 @@ async fn enterprise_discovery(State(state): State<AppState>, principal: Principa
 }
 
 /// One assistant as JSON (`AssistantCompatRow` deliberately does not implement `Serialize`).
-fn assistant_json(row: &phoenix_storage::assistants::AssistantCompatRow) -> Value {
+fn assistant_json(row: &phoenix_storage_surrealdb::assistants::AssistantCompatRow) -> Value {
     json!({
         "id": row.id,
         "object": "assistant",

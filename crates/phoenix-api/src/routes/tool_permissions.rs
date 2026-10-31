@@ -17,7 +17,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 
-use phoenix_storage::ToolPermissionRow;
+use phoenix_storage_surrealdb::ToolPermissionRow;
 
 use crate::AppState;
 

@@ -24,7 +24,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use phoenix_identity::Principal;
-use phoenix_storage::capability_ledger::CapabilityLedger;
+use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 
 use super::{
     bad, conflict, created, journal, ledger_for, limit_from, load, map_error, mutate, mutate_with_state,
@@ -101,7 +101,7 @@ async fn load_or_create(
     id: &str,
     state: &str,
     initial: Value,
-) -> Result<phoenix_storage::capability_ledger::LedgerRecord, Response> {
+) -> Result<phoenix_storage_surrealdb::capability_ledger::LedgerRecord, Response> {
     for attempt in 0..2 {
         match ledger.get(collection, id).await.map_err(map_error)? {
             Some(record) => return Ok(record),

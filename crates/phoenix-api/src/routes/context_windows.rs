@@ -198,7 +198,7 @@ async fn search_context_windows(
 }
 
 /// The JSON shape of one window.
-fn window_json(window: &phoenix_storage::ContextWindowRow) -> serde_json::Value {
+fn window_json(window: &phoenix_storage_surrealdb::ContextWindowRow) -> serde_json::Value {
     json!({
         "id": window.id,
         "thread_id": window.thread_id,

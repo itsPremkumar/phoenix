@@ -146,7 +146,7 @@ mod tests {
     async fn records_and_recalls_a_failure_outcome_in_the_shared_store() {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            phoenix_storage::Store::new(&directory.path().join("failure-memory.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("failure-memory.db")).unwrap(),
         );
         let service = FailureRecoveryService::new(MemoryService::new(store));
         let item = service

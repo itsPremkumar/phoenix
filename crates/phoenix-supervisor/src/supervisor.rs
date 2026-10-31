@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use phoenix_config::{RestartPolicy, ServiceConfig};
-use phoenix_storage::Store;
+use phoenix_storage_surrealdb::Store;
 
 use crate::backoff::BackoffPolicy;
 use crate::health::{HealthProbe, HealthReport, HealthState};

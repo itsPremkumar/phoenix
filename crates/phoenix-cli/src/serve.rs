@@ -30,19 +30,19 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         return Err("Phoenix's runtime requires database.engine = \"surreal\"; the SQLite fallback has been removed".into());
     }
     let surreal =
-        phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)?;
+        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)?;
     let database = surreal.database.clone();
     let repositories =
         phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
     let store = repositories.store_for_owner("local");
     let repos = EngineRepos::Surreal(Arc::new(repositories));
-    let memory_repository: Arc<dyn phoenix_storage::MemoryRepository> = repos.memory();
-    let task_repository: Arc<dyn phoenix_storage::TaskRepository> = repos.tasks();
-    let run_repository: Arc<dyn phoenix_storage::RunRepository> = repos.runs();
-    let tool_ledger_repository: Arc<dyn phoenix_storage::ToolLedgerRepository> =
+    let memory_repository: Arc<dyn phoenix_storage_surrealdb::MemoryRepository> = repos.memory();
+    let task_repository: Arc<dyn phoenix_storage_surrealdb::TaskRepository> = repos.tasks();
+    let run_repository: Arc<dyn phoenix_storage_surrealdb::RunRepository> = repos.runs();
+    let tool_ledger_repository: Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository> =
         repos.tool_ledger();
-    let usage_repository: Arc<dyn phoenix_storage::UsageRepository> = repos.usage();
-    let audit_repository: Arc<dyn phoenix_storage::AuditReadRepository> = repos.audit();
+    let usage_repository: Arc<dyn phoenix_storage_surrealdb::UsageRepository> = repos.usage();
+    let audit_repository: Arc<dyn phoenix_storage_surrealdb::AuditReadRepository> = repos.audit();
     let expired_memories = memory_repository.prune_expired_memories().await?;
     if expired_memories > 0 {
         tracing::info!(count = expired_memories, "removed expired local memories");
@@ -132,16 +132,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // SurrealDB is its only persistent backend (ADR-012); settings come from the
     // plugin's TOML settings and the model client adapts the router built above.
     let mut host_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>> = Vec::new();
-    let audit_recorder = Arc::new(phoenix_storage::AuditRecorder::with_repository(
+    let audit_recorder = Arc::new(phoenix_storage_surrealdb::AuditRecorder::with_repository(
         audit_repository.clone(),
         "local",
     ));
     host_plugins.push(Arc::new(phoenix_plugins::SharedServicePlugin::new(
-        phoenix_storage::AuditRecorder::PLUGIN_ID,
+        phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID,
         env!("CARGO_PKG_VERSION"),
         "observability",
         "audit",
-        phoenix_storage::AuditRecorder::SERVICE,
+        phoenix_storage_surrealdb::AuditRecorder::SERVICE,
         audit_recorder,
     )?));
     if let Some(engine) = graph_engine.as_ref() {
@@ -196,7 +196,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // The swarm adapter shares the already-open primary SurrealDB handle. It does not
     // open a second endpoint/database; swarm sessions, leases and messages use Phoenix's
     // selected namespace/database and the same connection lifecycle.
-    if let EngineRepos::Surreal(repositories) = &repos {
+    {
+        let EngineRepos::Surreal(repositories) = &repos;
         let swarm_store = Arc::new(
             phoenix_swarm::storage::surrealdb::SurrealSwarmStore::from_shared_database(
                 repositories.engine.db().clone(),
@@ -879,14 +880,14 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
 #[allow(clippy::too_many_arguments)]
 pub fn build_automation_service_with_repositories(
     config: &Config,
-    store: phoenix_storage::Store,
-    automation_repository: std::sync::Arc<dyn phoenix_storage::AutomationRepository>,
-    memory_repository: std::sync::Arc<dyn phoenix_storage::MemoryRepository>,
-    goal_repository: std::sync::Arc<dyn phoenix_storage::GoalRepository>,
-    run_repository: std::sync::Arc<dyn phoenix_storage::RunRepository>,
-    task_repository: std::sync::Arc<dyn phoenix_storage::TaskRepository>,
-    tool_ledger_repository: std::sync::Arc<dyn phoenix_storage::ToolLedgerRepository>,
-    audit_repository: std::sync::Arc<dyn phoenix_storage::AuditReadRepository>,
+    store: phoenix_storage_surrealdb::Store,
+    automation_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::AutomationRepository>,
+    memory_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository>,
+    goal_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::GoalRepository>,
+    run_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository>,
+    task_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>,
+    tool_ledger_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository>,
+    audit_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>,
     models: phoenix_models::ModelRouter,
     tools: phoenix_tools::ToolRegistry,
 ) -> phoenix_automations::AutomationService {
@@ -900,7 +901,7 @@ pub fn build_automation_service_with_repositories(
     // host. Retain this repository adapter for compatibility callers that build the automation
     // executor without a plugin-composed audit recorder.
     if tools
-        .runtime_service::<phoenix_storage::AuditRecorder>()
+        .runtime_service::<phoenix_storage_surrealdb::AuditRecorder>()
         .is_none()
     {
         agent = agent.with_audit_repository(audit_repository);
@@ -1071,7 +1072,7 @@ fn spawn_memory_maintenance(
 }
 
 fn spawn_proactive_signal_worker(
-    repository: Arc<dyn phoenix_storage::ProactiveCandidateRepository>,
+    repository: Arc<dyn phoenix_storage_surrealdb::ProactiveCandidateRepository>,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
     spawn_supervised("proactive-signal-inbox", shutdown.clone(), move || {
@@ -1194,245 +1195,207 @@ fn spawn_skill_curator(config: &Config, shutdown: tokio_util::sync::Cancellation
 /// SurrealDB is the primary engine: one opened engine binds every owner-scoped
 /// adapter, so threads, transcripts, runs, tasks, goals, memory, approvals,
 /// identity, usage, audit, automations and the scheduled jobs all persist in the
-/// same database. The SQLite file stays as the embedded facade the HTTP router
-/// and the agent runner require — with every seam overridden, nothing is written
-/// to it. On the SQLite engine the compatibility store serves each seam itself,
-/// exactly as it always has.
+/// same database. There is no alternate engine or independently opened facade.
 enum EngineRepos {
-    Sqlite(Arc<phoenix_storage::Store>),
     Surreal(Arc<phoenix_storage_surrealdb::SurrealRepositories>),
 }
 
 impl EngineRepos {
     fn engine_label(&self) -> &'static str {
         match self {
-            Self::Sqlite(_) => "sqlite",
             Self::Surreal(_) => "surreal",
         }
     }
 
     fn proactive_candidate_repository(
         &self,
-    ) -> Option<Arc<dyn phoenix_storage::ProactiveCandidateRepository>> {
+    ) -> Option<Arc<dyn phoenix_storage_surrealdb::ProactiveCandidateRepository>> {
         match self {
-            Self::Sqlite(_) => None,
             Self::Surreal(repos) => Some(repos.proactive_candidates.clone()),
         }
     }
 
-    fn memory(&self) -> Arc<dyn phoenix_storage::MemoryRepository> {
+    fn memory(&self) -> Arc<dyn phoenix_storage_surrealdb::MemoryRepository> {
         match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.memory.clone(),
         }
     }
 
-    fn conversations(&self) -> Arc<dyn phoenix_storage::ConversationRepository> {
+    fn conversations(&self) -> Arc<dyn phoenix_storage_surrealdb::ConversationRepository> {
         match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.conversations.clone(),
         }
     }
 
-    fn cross_session(&self) -> Arc<dyn phoenix_storage::CrossSessionRepository> {
+    fn cross_session(&self) -> Arc<dyn phoenix_storage_surrealdb::CrossSessionRepository> {
         match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.cross_session.clone(),
         }
     }
 
     /// The transcript-search backend, when the engine supplies one of its own.
-    fn session_search(&self) -> Option<Arc<dyn phoenix_storage::SessionSearchRepository>> {
+    fn session_search(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::SessionSearchRepository>> {
         match self {
-            Self::Sqlite(_) => None,
             Self::Surreal(repos) => Some(repos.session_search.clone()),
         }
     }
 
-    fn artifacts(&self) -> Option<Arc<dyn phoenix_storage::ArtifactRepository>> {
+    fn artifacts(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>> {
         match self {
-            Self::Sqlite(_) => None,
             Self::Surreal(repos) => Some(repos.artifacts.clone()),
         }
     }
 
-    fn file_intents(&self) -> Option<Arc<dyn phoenix_storage::FileIntentRepository>> {
+    fn file_intents(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::FileIntentRepository>> {
         match self {
-            Self::Sqlite(_) => None,
             Self::Surreal(repos) => Some(repos.file_intents.clone()),
         }
     }
 
-    fn plan_evolution(&self) -> Option<Arc<dyn phoenix_storage::PlanEvolutionRepository>> {
+    fn plan_evolution(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::PlanEvolutionRepository>> {
         match self {
-            Self::Sqlite(_) => None,
             Self::Surreal(repos) => Some(repos.plan_evolution.clone()),
         }
     }
 
-    fn assessments(&self) -> Option<Arc<dyn phoenix_storage::AssessmentRepository>> {
+    fn assessments(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::AssessmentRepository>> {
         match self {
-            Self::Sqlite(_) => None,
             Self::Surreal(repos) => Some(repos.assessments.clone()),
         }
     }
 
-    fn scopes(&self) -> Option<Arc<dyn phoenix_storage::ScopeRepository>> {
+    fn scopes(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::ScopeRepository>> {
         match self {
-            Self::Sqlite(_) => None,
             Self::Surreal(repos) => Some(repos.scopes.clone()),
         }
     }
 
-    fn worktrees(&self) -> Option<Arc<dyn phoenix_storage::WorktreeRepository>> {
+    fn worktrees(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::WorktreeRepository>> {
         match self {
-            Self::Sqlite(_) => None,
             Self::Surreal(repos) => Some(repos.worktrees.clone()),
         }
     }
 
-    fn session_snapshots(&self) -> Option<Arc<dyn phoenix_storage::SessionSnapshotRepository>> {
+    fn session_snapshots(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::SessionSnapshotRepository>> {
         match self {
-            Self::Sqlite(_) => None,
             Self::Surreal(repos) => Some(repos.session_snapshots.clone()),
         }
     }
 
     fn provider_diagnostics(
         &self,
-    ) -> Option<Arc<dyn phoenix_storage::ProviderDiagnosticsRepository>> {
+    ) -> Option<Arc<dyn phoenix_storage_surrealdb::ProviderDiagnosticsRepository>> {
         match self {
-            Self::Sqlite(_) => None,
             Self::Surreal(repos) => Some(repos.provider_diagnostics.clone()),
         }
     }
 
-    fn run_recovery(&self) -> Option<Arc<dyn phoenix_storage::RunRecoveryRepository>> {
+    fn run_recovery(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::RunRecoveryRepository>> {
         match self {
-            Self::Sqlite(_) => None,
             Self::Surreal(repos) => Some(repos.run_recovery.clone()),
         }
     }
 
-    fn overnight_runs(&self) -> Option<Arc<dyn phoenix_storage::OvernightRunRepository>> {
+    fn overnight_runs(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::OvernightRunRepository>> {
         match self {
-            Self::Sqlite(_) => None,
             Self::Surreal(repos) => Some(repos.overnight_runs.clone()),
         }
     }
 
-    fn runs(&self) -> Arc<dyn phoenix_storage::RunRepository> {
+    fn runs(&self) -> Arc<dyn phoenix_storage_surrealdb::RunRepository> {
         match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.runs.clone(),
         }
     }
 
-    fn bots(&self) -> Arc<dyn phoenix_storage::BotRepository> {
+    fn bots(&self) -> Arc<dyn phoenix_storage_surrealdb::BotRepository> {
         match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.bots.clone(),
         }
     }
 
-    fn experts(&self) -> Arc<dyn phoenix_storage::ExpertRepository> {
+    fn experts(&self) -> Arc<dyn phoenix_storage_surrealdb::ExpertRepository> {
         match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.experts.clone(),
         }
     }
 
-    fn tasks(&self) -> Arc<dyn phoenix_storage::TaskRepository> {
+    fn tasks(&self) -> Arc<dyn phoenix_storage_surrealdb::TaskRepository> {
         match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.tasks.clone(),
         }
     }
 
-    fn mcp_tasks(&self) -> Arc<dyn phoenix_storage::McpTaskRepository> {
+    fn mcp_tasks(&self) -> Arc<dyn phoenix_storage_surrealdb::McpTaskRepository> {
         match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.mcp_tasks.clone(),
         }
     }
 
-    fn war_rooms(&self) -> Arc<dyn phoenix_storage::WarRoomRepository> {
+    fn war_rooms(&self) -> Arc<dyn phoenix_storage_surrealdb::WarRoomRepository> {
         match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.war_rooms.clone(),
         }
     }
 
-    fn swarms(&self) -> Arc<dyn phoenix_storage::SwarmRepository> {
+    fn swarms(&self) -> Arc<dyn phoenix_storage_surrealdb::SwarmRepository> {
         match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.swarms.clone(),
         }
     }
 
-    fn routing(&self) -> Arc<dyn phoenix_storage::RoutingRepository> {
+    fn routing(&self) -> Arc<dyn phoenix_storage_surrealdb::RoutingRepository> {
         match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.routing.clone(),
         }
     }
 
-    fn goals(&self) -> Arc<dyn phoenix_storage::GoalRepository> {
+    fn goals(&self) -> Arc<dyn phoenix_storage_surrealdb::GoalRepository> {
         match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.goals.clone(),
         }
     }
 
-    fn tool_ledger(&self) -> Arc<dyn phoenix_storage::ToolLedgerRepository> {
+    fn tool_ledger(&self) -> Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository> {
         match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.tool_ledger.clone(),
         }
     }
 
-    fn usage(&self) -> Arc<dyn phoenix_storage::UsageRepository> {
+    fn usage(&self) -> Arc<dyn phoenix_storage_surrealdb::UsageRepository> {
         match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.usage.clone(),
         }
     }
 
-    fn audit(&self) -> Arc<dyn phoenix_storage::AuditReadRepository> {
+    fn audit(&self) -> Arc<dyn phoenix_storage_surrealdb::AuditReadRepository> {
         match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.audit.clone(),
         }
     }
 
-    fn automations(&self) -> Arc<dyn phoenix_storage::AutomationRepository> {
+    fn automations(&self) -> Arc<dyn phoenix_storage_surrealdb::AutomationRepository> {
         match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.automations.clone(),
         }
     }
 
-    fn company_os(&self) -> Option<Arc<dyn phoenix_storage::CompanyOsRepository>> {
+    fn company_os(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::CompanyOsRepository>> {
         match self {
-            Self::Sqlite(_) => None,
             Self::Surreal(repos) => Some(repos.company_os.clone()),
         }
     }
 
     /// The turn scorecard store, when the engine supplies one.
-    fn scorecard(&self) -> Option<Arc<dyn phoenix_storage::ScorecardRepository>> {
+    fn scorecard(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::ScorecardRepository>> {
         match self {
-            Self::Sqlite(_) => None,
             Self::Surreal(repos) => Some(repos.scorecards.clone()),
         }
     }
 
     /// Fill every durable repository seam on the API extras.
     ///
-    /// The seams the SQLite compatibility path never carried a backend-neutral
-    /// repository for stay unset there and keep falling back to the router's
-    /// embedded store, exactly as before; on SurrealDB every one of them binds
-    /// its owner-scoped adapter.
+    /// Every seam binds its adapter over the already-open primary engine.
     fn configure_extras(&self, extras: &mut phoenix_api::Extras) {
         extras.company_os_repository = self.company_os();
         extras.memory_repository = Some(self.memory());
@@ -1445,12 +1408,10 @@ impl EngineRepos {
         extras.bot_repository = Some(self.bots());
         extras.task_repository = Some(self.tasks());
         extras.mcp_task_repository = Some(match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.mcp_tasks.clone(),
         });
         extras.war_room_repository = Some(self.war_rooms());
         extras.swarm_repository = Some(match self {
-            Self::Sqlite(store) => store.clone(),
             Self::Surreal(repos) => repos.swarms.clone(),
         });
         extras.goal_repository = Some(self.goals());
@@ -1458,28 +1419,6 @@ impl EngineRepos {
         extras.usage_repository = Some(self.usage());
         extras.audit_repository = Some(self.audit());
         match self {
-            Self::Sqlite(store) => {
-                // The seams the compatibility path has no separate repository for
-                // keep falling back to the router's embedded store.
-                extras.agent_message_repository = Some(store.clone());
-                extras.bot_config_repository = Some(store.clone());
-                extras.managed_subagent_repository = Some(store.clone());
-                extras.approval_repository = Some(store.clone());
-                extras.scheduled_job_repository = Some(store.clone());
-                extras.notification_repository = Some(store.clone());
-                extras.operations_repository = Some(store.clone());
-                extras.repair_repository = Some(store.clone());
-                extras.estop_repository = Some(store.clone());
-                extras.mod_repository = Some(store.clone());
-                extras.skill_repository = Some(store.clone());
-                extras.assistant_repository = Some(store.clone());
-                extras.evolution_repository = Some(store.clone());
-                extras.capability_repository = Some(store.clone());
-                extras.learning_repository = Some(store.clone());
-                extras.workflow_repository = Some(store.clone());
-                extras.group_graph_repository = Some(store.clone());
-                extras.health_repository = Some(store.clone());
-            }
             Self::Surreal(repos) => {
                 // The Alpha-parity capability ledger: one durable, owner-scoped store for
                 // every capability route added for frontend parity.
@@ -1525,15 +1464,10 @@ impl EngineRepos {
     }
 }
 
-/// Build the graph engine for the selected database engine.
-///
-/// On SurrealDB the engine reuses the primary datastore's open handle —
-/// SurrealKV locks its directory to one process, and a second open would
-/// fail. On SQLite it opens its own SurrealDB datastore next to the database
-/// file, because the storage rule keeps the graph in SurrealDB regardless of
-/// what serves the rest of the application.
+/// Build graph retrieval over the primary datastore's existing handle.
+/// Embedded directories must not be reopened by a second engine.
 async fn build_graph_engine(
-    config: &Config,
+    _config: &Config,
     repos: &EngineRepos,
 ) -> Result<phoenix_graphrag::GraphEngine, String> {
     match repos {
@@ -1543,22 +1477,5 @@ async fn build_graph_engine(
             ),
         )
         .map_err(|error| error.to_string()),
-        EngineRepos::Sqlite(_) => {
-            let path = config.graph.path.clone().unwrap_or_else(|| {
-                std::path::PathBuf::from(&config.database.url)
-                    .with_extension("graph.surrealdb")
-                    .display()
-                    .to_string()
-            });
-            let surreal = phoenix_storage_surrealdb::SurrealConfig {
-                endpoint: phoenix_storage_surrealdb::SurrealEndpoint::Local {
-                    path: std::path::PathBuf::from(path),
-                },
-                ..phoenix_storage_surrealdb::SurrealConfig::default()
-            };
-            phoenix_graphrag::GraphEngine::open(&surreal)
-                .await
-                .map_err(|error| error.to_string())
-        }
     }
 }

@@ -36,7 +36,7 @@ impl SkillTaskExecutor for PhoenixAgentExecutor {
         config.tools.hooks.clear();
         config.tools.custom_tools_dir = None;
         config.memory.retrieval_enabled = false;
-        let store = phoenix_storage::Store::new(&temp.path().join("evaluation.sqlite"))
+        let store = phoenix_storage_surrealdb::Store::new(&temp.path().join("evaluation.sqlite"))
             .map_err(|error| error.to_string())?;
         let thread = ThreadId::new();
         store

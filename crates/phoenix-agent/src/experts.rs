@@ -86,12 +86,12 @@ pub struct ExpertPanel {
 /// catalog updates made through clones of this service inside one process.
 #[derive(Clone)]
 pub struct ExpertPanelService {
-    repository: Arc<dyn phoenix_storage::ExpertRepository>,
+    repository: Arc<dyn phoenix_storage_surrealdb::ExpertRepository>,
     mutation_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl ExpertPanelService {
-    pub fn new(repository: Arc<dyn phoenix_storage::ExpertRepository>) -> Self {
+    pub fn new(repository: Arc<dyn phoenix_storage_surrealdb::ExpertRepository>) -> Self {
         Self {
             repository,
             mutation_lock: Arc::new(tokio::sync::Mutex::new(())),
@@ -153,8 +153,8 @@ impl ExpertPanelService {
         Ok(self.snapshot().await?.route(task))
     }
 
-    fn to_row(expert: &Expert, ordinal: u32) -> phoenix_storage::ExpertCatalogRow {
-        phoenix_storage::ExpertCatalogRow {
+    fn to_row(expert: &Expert, ordinal: u32) -> phoenix_storage_surrealdb::ExpertCatalogRow {
+        phoenix_storage_surrealdb::ExpertCatalogRow {
             id: expert.id.clone(),
             name: expert.name.clone(),
             domain: expert.domain.clone(),
@@ -397,7 +397,7 @@ mod tests {
     #[tokio::test]
     async fn the_managed_catalog_shares_mutations_across_service_clones() {
         let directory = tempfile::tempdir().unwrap();
-        let store = Arc::new(phoenix_storage::Store::new(&directory.path().join("experts.db")).unwrap());
+        let store = Arc::new(phoenix_storage_surrealdb::Store::new(&directory.path().join("experts.db")).unwrap());
         let service = ExpertPanelService::new(store);
         service.initialize(default_panel()).await.unwrap();
         let clone = service.clone();
@@ -416,7 +416,7 @@ mod tests {
     async fn initializing_an_existing_catalog_never_overwrites_operator_edits() {
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("expert-restart.db");
-        let store = Arc::new(phoenix_storage::Store::new(&database).unwrap());
+        let store = Arc::new(phoenix_storage_surrealdb::Store::new(&database).unwrap());
         let first_process = ExpertPanelService::new(store.clone());
         first_process.initialize(default_panel()).await.unwrap();
         first_process
@@ -434,7 +434,7 @@ mod tests {
     #[tokio::test]
     async fn an_operator_can_remove_every_expert_without_startup_reseeding_them() {
         let directory = tempfile::tempdir().unwrap();
-        let store = Arc::new(phoenix_storage::Store::new(&directory.path().join("empty.db")).unwrap());
+        let store = Arc::new(phoenix_storage_surrealdb::Store::new(&directory.path().join("empty.db")).unwrap());
         let service = ExpertPanelService::new(store.clone());
         service.initialize(default_panel()).await.unwrap();
         for expert in service.snapshot().await.unwrap().experts {

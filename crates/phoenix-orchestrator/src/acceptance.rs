@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use phoenix_core::{ContentPart, PhoenixError, Result};
-use phoenix_storage::{MessageRow, TaskClaim};
+use phoenix_storage_surrealdb::{MessageRow, TaskClaim};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
@@ -912,7 +912,7 @@ mod tests {
     use crate::TaskExecutionOutcome;
     use async_trait::async_trait;
     use phoenix_core::TaskState;
-    use phoenix_storage::TaskRow;
+    use phoenix_storage_surrealdb::TaskRow;
     use tempfile::tempdir;
 
     fn evidence(criterion: &str, measured: bool, source: &str) -> EvidenceRecord {

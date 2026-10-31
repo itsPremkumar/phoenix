@@ -32,7 +32,7 @@ pub async fn run(args: AutomationsArgs) -> Result<()> {
                 );
             }
             let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+                phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
                     .map_err(anyhow::Error::msg)?;
             let repositories =
                 phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
@@ -66,7 +66,7 @@ fn load_config() -> Result<Config> {
 /// apply to a scheduled command.
 async fn runtime_service(
     config: &phoenix_config::Config,
-    store: phoenix_storage::Store,
+    store: phoenix_storage_surrealdb::Store,
 ) -> Result<AutomationService> {
     let (tools, _host, _statuses) = crate::setup::build_tooling(config, store.clone(), false)
         .await

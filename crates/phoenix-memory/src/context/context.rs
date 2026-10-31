@@ -170,11 +170,11 @@ impl ContextAssembler {
             if !self.service.retrieval_enabled(memory_type) {
                 continue;
             }
-            let filter = phoenix_storage::MemoryRecordFilter {
+            let filter = phoenix_storage_surrealdb::MemoryRecordFilter {
                 kind: Some(memory_type.as_str().to_string()),
                 scope: Some(scope.to_string()),
                 state: Some(MemoryState::Active.as_str().to_string()),
-                ..phoenix_storage::MemoryRecordFilter::default()
+                ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
             };
             let records = self
                 .service

@@ -525,7 +525,7 @@ impl EvolutionService {
 
 /// A convenience constructor: a service over a store.
 pub fn service_for(
-    store: Arc<phoenix_storage::Store>,
+    store: Arc<phoenix_storage_surrealdb::Store>,
     config: EvolutionConfig,
     router: Option<ModelRouter>,
 ) -> EvolutionService {

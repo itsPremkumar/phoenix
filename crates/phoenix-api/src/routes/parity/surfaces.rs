@@ -3,7 +3,7 @@
 //! Every route here is durable, owner-scoped and journalled through the capability
 //! ledger, except where a stronger existing contract is available and used instead:
 //!
-//! * run cancellation delegates to [`phoenix_storage::RunRepository::request_run_cancellation`],
+//! * run cancellation delegates to [`phoenix_storage_surrealdb::RunRepository::request_run_cancellation`],
 //!   so the run lifecycle stays authoritative (the ledger only records the intent);
 //! * native goal contracts read through the owner-scoped goal-contract repository when a
 //!   `goal_id` is given; Alpha-style objective contracts use the SurrealDB capability ledger.
@@ -2389,7 +2389,7 @@ fn parse_job_command(command: &str) -> Result<(String, Vec<String>), String> {
     Ok((program, words))
 }
 
-fn job_result_json(record: &phoenix_storage::LedgerRecord) -> Value {
+fn job_result_json(record: &phoenix_storage_surrealdb::LedgerRecord) -> Value {
     let body = &record.body;
     json!({
         "job_id": record.record_id,
@@ -2408,7 +2408,7 @@ fn job_result_json(record: &phoenix_storage::LedgerRecord) -> Value {
 
 async fn run_background_job(
     tools: ToolRegistry,
-    ledger: std::sync::Arc<dyn phoenix_storage::CapabilityLedger>,
+    ledger: std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
     job_id: String,
     owner_id: String,
     program: String,

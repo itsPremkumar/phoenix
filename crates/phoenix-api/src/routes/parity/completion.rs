@@ -206,7 +206,7 @@ fn completion_event_payload(body: &Value) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn completion_event_json(event: &phoenix_storage::capability_ledger::LedgerEvent) -> Value {
+fn completion_event_json(event: &phoenix_storage_surrealdb::capability_ledger::LedgerEvent) -> Value {
     json!({
         "event_id": event.event_id,
         "kind": completion_event_kind(&event.kind, &event.body),
@@ -700,7 +700,7 @@ fn evidence_total(body: &Value) -> usize {
 }
 
 fn summary(
-    record: &phoenix_storage::capability_ledger::LedgerRecord,
+    record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
     workspace: &FsPath,
 ) -> Value {
     let mut value = record_json(record);
@@ -1524,7 +1524,7 @@ async fn scope_events(
                 COLLECTION,
                 &scope_id,
                 after_seq,
-                phoenix_storage::capability_ledger::MAX_LIST_LIMIT,
+                phoenix_storage_surrealdb::capability_ledger::MAX_LIST_LIMIT,
             )
             .await
         {
@@ -1547,7 +1547,7 @@ async fn scope_events(
                 break;
             }
         }
-        if output.len() == limit || page_len < phoenix_storage::capability_ledger::MAX_LIST_LIMIT {
+        if output.len() == limit || page_len < phoenix_storage_surrealdb::capability_ledger::MAX_LIST_LIMIT {
             break;
         }
         // Guard against a malformed adapter response that does not advance the

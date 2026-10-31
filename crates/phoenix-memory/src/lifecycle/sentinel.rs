@@ -105,10 +105,10 @@ impl Sentinel {
             // The repair is *targeted*: the records that lost their entry are
             // re-indexed one by one, and the whole index is only rebuilt when the
             // targeted repair does not close the gap.
-            let filter = phoenix_storage::MemoryRecordFilter {
+            let filter = phoenix_storage_surrealdb::MemoryRecordFilter {
                 scope: Some(scope.to_string()),
                 state: Some(MemoryState::Active.as_str().to_string()),
-                ..phoenix_storage::MemoryRecordFilter::default()
+                ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
             };
             let records = self
                 .service
@@ -142,10 +142,10 @@ impl Sentinel {
         let embedder = self.service.embedder();
         if let Some(embedder) = embedder {
             let current = embedder.model_name();
-            let filter = phoenix_storage::MemoryRecordFilter {
+            let filter = phoenix_storage_surrealdb::MemoryRecordFilter {
                 scope: Some(scope.to_string()),
                 state: Some(crate::policy::MemoryState::Active.as_str().to_string()),
-                ..phoenix_storage::MemoryRecordFilter::default()
+                ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
             };
             let records = self
                 .service
@@ -198,11 +198,11 @@ impl Sentinel {
     /// Clear the working-memory slots that have expired.
     async fn clear_stale_working(&self, scope: &str) -> Result<usize> {
         let now = chrono::Utc::now();
-        let filter = phoenix_storage::MemoryRecordFilter {
+        let filter = phoenix_storage_surrealdb::MemoryRecordFilter {
             kind: Some(MemoryType::Working.as_str().to_string()),
             scope: Some(scope.to_string()),
             state: Some(MemoryState::Active.as_str().to_string()),
-            ..phoenix_storage::MemoryRecordFilter::default()
+            ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
         };
         let records = self
             .service

@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use phoenix_identity::Principal;
-use phoenix_storage::capability_ledger::{CapabilityLedger, LedgerRecord};
+use phoenix_storage_surrealdb::capability_ledger::{CapabilityLedger, LedgerRecord};
 
 use crate::routes::parity::{ledger_for, map_error, new_id, not_found, ok};
 use crate::AppState;
@@ -679,7 +679,7 @@ mod tests {
         effective_open_anomalies, fleet_status, frozen_progress, valid_worker_id,
         worker_record_id,
     };
-    use phoenix_storage::capability_ledger::LedgerRecord;
+    use phoenix_storage_surrealdb::capability_ledger::LedgerRecord;
     use serde_json::json;
 
     #[test]

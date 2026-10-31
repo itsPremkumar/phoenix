@@ -10,7 +10,7 @@
 //! no message.
 
 use phoenix_core::ToolOutput;
-use phoenix_storage::cross_session::{MessageStatus, PeerResolution, SessionMessageRow};
+use phoenix_storage_surrealdb::cross_session::{MessageStatus, PeerResolution, SessionMessageRow};
 use serde_json::{Value, json};
 
 use crate::{InvocationContext, ToolRegistry};

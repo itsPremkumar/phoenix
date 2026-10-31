@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use phoenix_storage::epistemic::{experience_is_applicable, ExperienceRow};
+use phoenix_storage_surrealdb::epistemic::{experience_is_applicable, ExperienceRow};
 use serde::Deserialize;
 use serde_json::{json, Value};
 

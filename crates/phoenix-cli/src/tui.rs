@@ -446,7 +446,7 @@ async fn event_loop(
     terminal: &mut DefaultTerminal,
     app: &mut App,
     agent: &mut AgentRunner,
-    store: &phoenix_storage::Store,
+    store: &phoenix_storage_surrealdb::Store,
 ) -> Result<()> {
     // The agent turn runs in the background; the UI polls its events.
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<phoenix_agent::AgentStreamEvent>();
@@ -761,7 +761,7 @@ async fn event_loop(
 }
 
 /// Record an operator decision for a pending approval.
-async fn decide_approval(store: &phoenix_storage::Store, approval: &PendingApproval, allow: bool) {
+async fn decide_approval(store: &phoenix_storage_surrealdb::Store, approval: &PendingApproval, allow: bool) {
     let id: phoenix_core::ApprovalId = match approval.id.parse() {
         Ok(id) => id,
         Err(_) => return,

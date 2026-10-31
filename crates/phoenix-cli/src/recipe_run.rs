@@ -9,7 +9,7 @@ use phoenix_agent::{AgentRunner, RecipeRunner};
 use phoenix_config::Config;
 use phoenix_core::ThreadId;
 use phoenix_recipes::RecipePlan;
-use phoenix_storage::Store;
+use phoenix_storage_surrealdb::Store;
 
 use crate::exec::open_store;
 

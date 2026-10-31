@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use phoenix_config::Config;
-use phoenix_storage::BotRepository;
+use phoenix_storage_surrealdb::BotRepository;
 
 /// One specialist role and how much workforce is behind it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,7 +71,7 @@ impl CapabilityManifest {
         config: &Config,
         tool_names: Vec<String>,
         toolsets: Vec<String>,
-        bots: &[phoenix_storage::workforce::BotRow],
+        bots: &[phoenix_storage_surrealdb::workforce::BotRow],
     ) -> Self {
         let web_markers = ["web_search", "web_extract", "deep_research"];
         let web_tools_enabled = tool_names

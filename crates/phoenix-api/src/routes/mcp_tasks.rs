@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{AppState, Principal, RequireAuth, memory_owner_for_principal};
-use phoenix_storage::{McpTaskRepository, McpTaskRow};
+use phoenix_storage_surrealdb::{McpTaskRepository, McpTaskRow};
 use phoenix_core::{RunId, ThreadId};
 use phoenix_mcp::tasks::{McpTaskNotificationDispatchError, McpTaskNotificationRun, McpTaskNotificationRuntime};
 use sha2::Digest;
@@ -22,15 +22,15 @@ use std::sync::Arc;
 /// Phoenix Agent adapter used by the durable MCP task notifier.
 pub(crate) struct McpTaskAgentNotifier {
     agent: phoenix_agent::AgentRunner,
-    conversations: Arc<dyn phoenix_storage::ConversationRepository>,
-    runs: Arc<dyn phoenix_storage::RunRepository>,
+    conversations: Arc<dyn phoenix_storage_surrealdb::ConversationRepository>,
+    runs: Arc<dyn phoenix_storage_surrealdb::RunRepository>,
 }
 
 impl McpTaskAgentNotifier {
     pub(crate) fn new(
         agent: phoenix_agent::AgentRunner,
-        conversations: Arc<dyn phoenix_storage::ConversationRepository>,
-        runs: Arc<dyn phoenix_storage::RunRepository>,
+        conversations: Arc<dyn phoenix_storage_surrealdb::ConversationRepository>,
+        runs: Arc<dyn phoenix_storage_surrealdb::RunRepository>,
     ) -> Self {
         Self { agent, conversations, runs }
     }

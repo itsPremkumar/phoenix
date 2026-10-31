@@ -51,9 +51,3 @@ impl From<PhoenixError> for SurrealError {
         SurrealError::Other(error.to_string())
     }
 }
-
-impl From<rusqlite::Error> for SurrealError {
-    fn from(error: rusqlite::Error) -> Self {
-        SurrealError::Backup(format!("the SQLite source could not be read: {error}"))
-    }
-}

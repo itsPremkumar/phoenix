@@ -12,8 +12,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use phoenix_core::{GoalId, GoalState, SwarmState, TaskId, TaskState};
-use phoenix_storage::TaskRepository;
-use phoenix_storage::{BotModelConfigRow, BotRoutineRow, GoalRow, ManagedSubagentRow, SwarmIncidentRow, TaskRow};
+use phoenix_storage_surrealdb::TaskRepository;
+use phoenix_storage_surrealdb::{BotModelConfigRow, BotRoutineRow, GoalRow, ManagedSubagentRow, SwarmIncidentRow, TaskRow};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::str::FromStr;
@@ -349,7 +349,7 @@ async fn set_bot_capabilities(
     if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     }
-    let patch = phoenix_storage::BotPatch {
+    let patch = phoenix_storage_surrealdb::BotPatch {
         capabilities: Some(body.capabilities.clone()),
         toolsets: Some(body.toolsets.clone()),
         skills: Some(body.skills.clone()),
@@ -466,7 +466,7 @@ async fn set_bot_subagent_preset(
         .bots()
         .patch_bot(
             &bot_id,
-            phoenix_storage::BotPatch {
+            phoenix_storage_surrealdb::BotPatch {
                 metadata: Some(metadata),
                 ..Default::default()
             },
@@ -767,7 +767,7 @@ async fn clone_bot(
         .and_then(Value::as_str)
         .map(str::to_string)
         .unwrap_or_else(|| format!("{}-clone", bot.name));
-    let clone = phoenix_storage::BotRow {
+    let clone = phoenix_storage_surrealdb::BotRow {
         id: format!("bot_{}", phoenix_core::MemoryId::new().simple()),
         name,
         display_name: bot.display_name.clone(),
@@ -1970,7 +1970,7 @@ async fn swarm_supervisor_tick(
 /// The swarm projection used inside tick results (the full `swarm_json` helper
 /// lives in the crate's workforce module; this is the bounded view the tick
 /// needs).
-fn swarm_json_route(row: &phoenix_storage::SwarmRow) -> Value {
+fn swarm_json_route(row: &phoenix_storage_surrealdb::SwarmRow) -> Value {
     json!({
         "id": row.id,
         "state": row.state,
@@ -2250,7 +2250,7 @@ async fn swarm_recover(
             let swarm = match swarms
                 .create_swarm(
                     goal_id,
-                    phoenix_storage::SwarmStrategy::GoalDag,
+                    phoenix_storage_surrealdb::SwarmStrategy::GoalDag,
                     Some("Recovered coordinator swarm"),
                     8,
                     None,
@@ -3403,7 +3403,7 @@ fn subagent_json(subagent: &ManagedSubagentRow) -> Value {
     })
 }
 
-fn bot_json(bot: &phoenix_storage::BotRow) -> Value {
+fn bot_json(bot: &phoenix_storage_surrealdb::BotRow) -> Value {
     json!({
         "id": bot.id,
         "name": bot.name,

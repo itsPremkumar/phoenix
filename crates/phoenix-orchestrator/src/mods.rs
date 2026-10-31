@@ -9,7 +9,7 @@
 //! attention, not a default-deny wall: a chain with no rules allows everything, and the
 //! ledger says so.
 
-use phoenix_storage::mods::{ModRule, ACTION_DENY, ACTION_HOLD, ACTION_NOTE};
+use phoenix_storage_surrealdb::mods::{ModRule, ACTION_DENY, ACTION_HOLD, ACTION_NOTE};
 use serde::{Deserialize, Serialize};
 
 /// What the chain decided.
@@ -163,7 +163,7 @@ pub fn evaluate(rules: &[ModRule], command: &str, arguments: &str) -> ModVerdict
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_storage::mods::{ModRule, ACTION_DENY, ACTION_HOLD, ACTION_NOTE};
+    use phoenix_storage_surrealdb::mods::{ModRule, ACTION_DENY, ACTION_HOLD, ACTION_NOTE};
 
     fn rule(id: &str, position: i64, pattern: &str, action: &str) -> ModRule {
         ModRule {

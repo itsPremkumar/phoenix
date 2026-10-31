@@ -6,7 +6,7 @@
 
 use anyhow::{bail, Result};
 use phoenix_config::Config;
-use phoenix_storage::effects::EffectVerdict;
+use phoenix_storage_surrealdb::effects::EffectVerdict;
 
 pub async fn list(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();

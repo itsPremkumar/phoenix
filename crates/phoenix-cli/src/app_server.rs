@@ -12,7 +12,7 @@ use anyhow::{bail, Context, Result};
 use phoenix_agent::AgentRunner;
 use phoenix_config::Config;
 use phoenix_core::{ContentPart, ThreadId};
-use phoenix_storage::{MessageRow, Store};
+use phoenix_storage_surrealdb::{MessageRow, Store};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 use crate::exec::open_store;

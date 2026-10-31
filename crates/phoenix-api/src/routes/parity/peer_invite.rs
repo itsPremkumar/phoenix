@@ -6,7 +6,7 @@
 //! is written with its audit event in the same SurrealDB transaction.
 
 use phoenix_core::{PhoenixError, Result};
-use phoenix_storage::capability_ledger::CapabilityLedger;
+use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 use serde_json::{json, Value};
 use url::form_urlencoded;
 
@@ -225,7 +225,7 @@ pub(super) async fn epoch_was_consumed(ledger: &dyn CapabilityLedger, epoch: u64
     Ok(epoch <= consumed)
 }
 
-fn epoch_state(record: Option<&phoenix_storage::capability_ledger::LedgerRecord>) -> Result<(u64, u64, u64)> {
+fn epoch_state(record: Option<&phoenix_storage_surrealdb::capability_ledger::LedgerRecord>) -> Result<(u64, u64, u64)> {
     let Some(record) = record else { return Ok((0, 0, 0)); };
     let minted = record.body.get("minted_epoch").and_then(Value::as_u64)
         .ok_or_else(|| PhoenixError::Storage("peer invite epoch state has an invalid minted watermark".into()))?;
@@ -277,7 +277,7 @@ mod tests {
     #[tokio::test]
     async fn durable_epoch_watermark_rejects_replay_and_advances_after_remote_epoch() {
         let repositories = SurrealRepositories::open_in_memory("bootstrap").await.unwrap();
-        let ledger = repositories.capability_ledger.scoped_to(phoenix_storage::peers::NETWORK_OWNER);
+        let ledger = repositories.capability_ledger.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);
         assert_eq!(next_epoch(ledger.as_ref()).await.unwrap(), 1);
         assert!(consume_epoch(ledger.as_ref(), 1).await.unwrap());
         assert!(!consume_epoch(ledger.as_ref(), 1).await.unwrap());

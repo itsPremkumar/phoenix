@@ -16,7 +16,7 @@ use phoenix_agent::{AgentRunner, AgentStreamEvent};
 use phoenix_config::Config;
 use phoenix_core::ThreadId;
 use phoenix_models::ModelRouter;
-use phoenix_storage::Store;
+use phoenix_storage_surrealdb::Store;
 
 use crate::error::{HarnessError, Result};
 use crate::spec::{Install, RunOutcome, RunRequest, Substrate};
