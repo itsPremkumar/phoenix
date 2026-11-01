@@ -76,6 +76,17 @@ impl Default for TicketDomain {
     }
 }
 
+impl std::fmt::Display for TicketDomain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Coding => write!(f, "coding"),
+            Self::Sre => write!(f, "sre"),
+            Self::Research => write!(f, "research"),
+            Self::General => write!(f, "general"),
+        }
+    }
+}
+
 /// A structured question posed to a human when an agent needs a decision.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attention {

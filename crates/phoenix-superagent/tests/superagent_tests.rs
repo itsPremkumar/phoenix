@@ -6,8 +6,12 @@ use phoenix_storage_surrealdb::SurrealEngine;
 use serde_json::json;
 
 use phoenix_superagent::{
+    autopilot::{
+        CouncilOpinion, CouncilReviewSession, CouncilRole, CouncilVerdict, GoalDecomposer,
+        GoalStatus, SwarmPool, SwarmWorker,
+    },
     domain::{
-        model::{Attention, TicketDomain},
+        model::TicketDomain,
         policy::{AcceptMode, AdmissionStrength, Policy},
         stage::{compute_ticket_stage, ReportStatus, TicketStage},
     },
@@ -15,13 +19,26 @@ use phoenix_superagent::{
         coordinator::SuperagentCoordinator,
         dispatch::SlotManager,
         eval::EvalEngine,
-        worktree::WorktreeManager,
+    },
+    evolution::{
+        EvolutionEvaluator, FrictionSeverity, PluginScaffolder, SkillSynthesizer,
+    },
+    graph::{
+        dag::ExecutionDag,
+        knowledge::{EntityType, KnowledgeGraphManager, VerificationStatus},
+    },
+    memory::{
+        EpisodeOutcome, ExecutionEpisode, ProceduralRecipe, ProceduralRegistry, ProceduralStep,
+        ReflectionEngine, VectorIndex, WorkingMemory,
     },
     outbox::{ChannelSender, OutboxDeliveryWorker, OutboxQueue},
+    plugins::{
+        catalog::UNIVERSAL_CATALOGUE,
+        manifest::{PluginRuntimeType, RiskLevel},
+    },
     prompts::{DiffStatus, PromptAssembler, PromptDiffEngine, PromptRole},
     storage::SuperagentRepository,
-    tools::{SuperagentRouteTool, SuperagentWorkerAttentionTool, SuperagentWorkerReportTool},
-    SuperagentConfig, SuperagentPlugin,
+    tools::SuperagentWorkerReportTool,
 };
 
 #[test]
@@ -253,7 +270,7 @@ async fn test_outbox_exponential_backoff() {
     repo.initialize_schema().await.expect("schema");
 
     let outbox = OutboxQueue::new(repo.clone());
-    let item_id = outbox.enqueue(
+    let _item_id = outbox.enqueue(
         Some("ticket-1".into()),
         "github",
         "issue:42",
@@ -292,4 +309,283 @@ fn test_prompt_assembler_and_diff_engine() {
 
     let diff = PromptDiffEngine::compute_diff("team/comm", current, default, Some(base));
     assert_eq!(diff.status, DiffStatus::DefaultUpdated);
+}
+
+#[test]
+fn test_strategic_goal_decomposition_and_dag() {
+    let mut goal = GoalDecomposer::decompose(
+        "Migrate to SurrealDB 3.x",
+        "Perform full persistence layer upgrade",
+        TicketDomain::Coding,
+        vec![
+            ("step1", "Audit queries", vec!["coding.analyze"], vec![]),
+            ("step2", "Run migrations", vec!["coding.execute"], vec!["step1"]),
+            ("step3", "Run verification suite", vec!["coding.test"], vec!["step2"]),
+        ],
+    );
+
+    assert_eq!(goal.milestones.len(), 3);
+    assert_eq!(goal.status, GoalStatus::Draft);
+
+    let dag = goal.to_execution_dag();
+    assert_eq!(dag.total_nodes(), 3);
+    assert!(dag.dependencies.get("step2").unwrap().contains("step1"));
+    assert!(dag.dependencies.get("step3").unwrap().contains("step2"));
+
+    // Evaluate progress
+    goal.milestones[0].completed = true;
+    goal.milestones[1].completed = true;
+    goal.milestones[2].completed = true;
+    assert_eq!(goal.evaluate_progress(), GoalStatus::Achieved);
+}
+
+#[test]
+fn test_multi_agent_council_deliberation() {
+    let mut session = CouncilReviewSession::new(
+        "task-deploy-prod",
+        "Deploy v2 kernel to production cluster",
+        0.75,
+    );
+
+    // Auditor 1: Security approved
+    session.submit_opinion(CouncilOpinion {
+        reviewer_id: "agent-sec".into(),
+        role: CouncilRole::SecurityAuditor,
+        verdict: CouncilVerdict::Approve,
+        confidence_score: 0.9,
+        critique: "No egress violations found".into(),
+        conditions: vec![],
+        created_at: chrono::Utc::now(),
+    });
+
+    // Auditor 2: Performance approved with conditions
+    session.submit_opinion(CouncilOpinion {
+        reviewer_id: "agent-perf".into(),
+        role: CouncilRole::PerformanceArchitect,
+        verdict: CouncilVerdict::ApproveWithConditions,
+        confidence_score: 0.8,
+        critique: "Memory bounds tight under peak load".into(),
+        conditions: vec!["Ensure max memory limit is 512MB".into()],
+        created_at: chrono::Utc::now(),
+    });
+
+    let verdict = session.evaluate_verdict();
+    assert_eq!(verdict, CouncilVerdict::ApproveWithConditions);
+    assert!(session.is_approved());
+}
+
+#[test]
+fn test_dynamic_bounded_swarm_pool() {
+    let mut pool = SwarmPool::new(5, 30);
+
+    let worker1 = SwarmWorker::new("w-1", "Coding Agent 1", vec!["coding.rust".into(), "git.worktree".into()]);
+    let worker2 = SwarmWorker::new("w-2", "Research Agent", vec!["web.search".into(), "claim.verify".into()]);
+
+    pool.register_worker(worker1).expect("register w1");
+    pool.register_worker(worker2).expect("register w2");
+
+    assert_eq!(pool.total_workers(), 2);
+    assert_eq!(pool.active_workers(), 0);
+
+    // Match worker for coding
+    let matched = pool.match_worker(&["coding.rust".into()]).expect("match worker");
+    assert_eq!(matched.id, "w-1");
+
+    pool.assign_task("w-1", "ticket-42").expect("assign");
+    assert_eq!(pool.active_workers(), 1);
+
+    pool.release_task("w-1");
+    assert_eq!(pool.active_workers(), 0);
+}
+
+#[test]
+fn test_working_memory_token_budget_spill() {
+    let mut wm = WorkingMemory::new("ticket-wm-1", 100);
+    wm.set_goal("Refactor parser");
+
+    // Add lots of scratch notes to trigger spill
+    for i in 0..50 {
+        wm.put_scratch(format!("note_{i}"), "Detailed debugging trace line content here that consumes tokens");
+    }
+
+    assert!(wm.needs_spill(), "working memory should signal spill when tokens exceed budget");
+
+    let spilled = wm.spill_entries(50);
+    assert!(!spilled.is_empty(), "spilled entries should not be empty");
+    assert!(wm.estimated_tokens <= 50);
+}
+
+#[test]
+fn test_vector_similarity_search() {
+    let mut index = VectorIndex::new();
+
+    index.insert(
+        "doc-rust",
+        "Rust ownership and borrowing guarantees memory safety",
+        vec![1.0, 0.0, 0.0],
+        std::collections::HashMap::new(),
+    );
+    index.insert(
+        "doc-python",
+        "Python dynamic typing and GIL interpreter behavior",
+        vec![0.0, 1.0, 0.0],
+        std::collections::HashMap::new(),
+    );
+
+    let results = index.search(&[0.9, 0.1, 0.0], 1);
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].id, "doc-rust");
+    assert!(results[0].score > 0.85);
+}
+
+#[test]
+fn test_procedural_memory_registry() {
+    let mut registry = ProceduralRegistry::new();
+
+    let mut recipe = ProceduralRecipe::new(
+        "sop-git-pr",
+        "Standard Pull Request Workflow",
+        "Creates a feature branch, commits changes, and opens PR",
+        "coding",
+    );
+    recipe.add_step(ProceduralStep {
+        name: "Create Branch".into(),
+        capability: "git.branch".into(),
+        description: "git checkout -b <name>".into(),
+        input_template: json!({}),
+        required: true,
+    });
+
+    recipe.record_success();
+    recipe.record_success();
+    recipe.record_failure();
+
+    registry.register(recipe);
+
+    let retrieved = registry.get("sop-git-pr").expect("found");
+    assert_eq!(retrieved.success_count, 2);
+    assert_eq!(retrieved.failure_count, 1);
+    assert!((retrieved.reliability_rate() - 0.666).abs() < 0.01);
+}
+
+#[test]
+fn test_reflection_engine_post_mortem() {
+    let mut episode = ExecutionEpisode::new("ticket-post-mortem", "coding", "Fix network retry logic");
+    episode.record_step(
+        Some("Calling remote service".into()),
+        "http.request",
+        json!({"url": "http://api.internal/endpoint"}),
+        json!({"error": "ConnectionRefused"}),
+        Some("ConnectionRefused: Port 8080 unreachable".into()),
+        450,
+    );
+    episode.finish(
+        EpisodeOutcome::Failed,
+        "Failed to reach internal endpoint",
+        vec!["Check service reachability before issuing request".into()],
+    );
+
+    let pm = ReflectionEngine::reflect(&episode);
+    assert_eq!(pm.outcome, EpisodeOutcome::Failed);
+    assert!(pm.root_cause.is_some());
+    assert!(!pm.proposed_guidelines.is_empty());
+}
+
+#[test]
+fn test_evolution_evaluator_and_synthesizer() {
+    let mut evaluator = EvolutionEvaluator::new();
+
+    // Trigger multiple friction records
+    for i in 0..6 {
+        evaluator.record_friction(
+            "Missing tool: git.cherry_pick",
+            format!("ticket-{i}"),
+            "Scaffold git cherry-pick plugin",
+        );
+    }
+
+    let critical = evaluator.get_critical_points();
+    assert_eq!(critical.len(), 1);
+    assert_eq!(critical[0].severity, FrictionSeverity::Critical);
+
+    // Synthesize a skill to resolve this friction
+    let skill = SkillSynthesizer::synthesize_skill(
+        "git-cherry-pick-skill",
+        "Executes isolated git cherry-pick on worktree",
+        "coding",
+        vec!["git.worktree".into(), "git.cli".into()],
+        &["Locate commit hash", "Check working tree clean", "Execute cherry-pick"],
+        Some(critical[0].id.clone()),
+    );
+
+    assert_eq!(skill.name, "git-cherry-pick-skill");
+    assert!(skill.instruction_markdown.contains("## Workflow Instructions"));
+}
+
+#[test]
+fn test_knowledge_graph_claims_and_contradictions() {
+    let mut kg = KnowledgeGraphManager::new();
+
+    let entity_id = kg.add_entity("Project Phoenix", EntityType::System, "Autonomous Agent System");
+
+    // Source A asserts release year 2026
+    let claim1_id = kg.add_claim(&entity_id, "release_year", "2026", 0.95, "https://docs.phoenix.io", "Official Docs");
+
+    // Source B agrees
+    let claim2_id = kg.add_claim(&entity_id, "release_year", "2026", 0.90, "https://github.com/phoenix", "GitHub Repo");
+    let c2 = kg.get_claim(&claim2_id).unwrap();
+    assert_eq!(c2.status, VerificationStatus::Verified);
+
+    // Source C contradicts!
+    let claim3_id = kg.add_claim(&entity_id, "release_year", "2024", 0.80, "https://legacy.blog", "Outdated Blog");
+    let c3 = kg.get_claim(&claim3_id).unwrap();
+    assert_eq!(c3.status, VerificationStatus::Contradicted);
+    assert!(c3.contradiction_notes.is_some());
+
+    assert_eq!(kg.total_entities(), 1);
+    assert_eq!(kg.total_claims(), 3);
+}
+
+#[test]
+fn test_execution_dag_cycle_detection() {
+    let mut dag = ExecutionDag::new("dag-cycle-test");
+
+    dag.add_node("A", "Task A", "cap.a");
+    dag.add_node("B", "Task B", "cap.b");
+    dag.add_node("C", "Task C", "cap.c");
+
+    dag.add_dependency("A", "B").expect("A -> B");
+    dag.add_dependency("B", "C").expect("B -> C");
+
+    // Attempting C -> A forms a cycle and must be rejected!
+    let res = dag.add_dependency("C", "A");
+    assert!(res.is_err(), "Cycle C -> A must be rejected by cycle detector");
+
+    let ready = dag.get_ready_nodes();
+    assert_eq!(ready, vec!["A"]);
+}
+
+#[test]
+fn test_universal_catalogue_and_plugin_scaffolder() {
+    // Check catalogue contains all major families
+    assert!(UNIVERSAL_CATALOGUE.len() >= 10);
+    assert!(UNIVERSAL_CATALOGUE.iter().any(|c| c.id == "phoenix.research.web_search"));
+    assert!(UNIVERSAL_CATALOGUE.iter().any(|c| c.id == "phoenix.browser.session"));
+
+    // Scaffold a new plugin manifest
+    let manifest = PluginScaffolder::scaffold_manifest(
+        "phoenix.data.duckdb",
+        "DuckDB Analytics Engine",
+        "Local vectorized SQL analytics over parquet and CSV files",
+        "data_analytics",
+        PluginRuntimeType::Wasm,
+        vec![("data.sql_query", "Run analytical SQL query", RiskLevel::Low)],
+    );
+
+    assert_eq!(manifest.metadata.name, "DuckDB Analytics Engine");
+    assert_eq!(manifest.spec.category, "data_analytics");
+    assert_eq!(manifest.spec.capabilities.len(), 1);
+
+    let template = PluginScaffolder::scaffold_rust_wasm_template("phoenix.data.duckdb");
+    assert!(template.contains("#[phoenix_plugin]"));
 }

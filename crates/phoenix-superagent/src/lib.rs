@@ -5,10 +5,15 @@
 
 pub mod a2a;
 pub mod api;
+pub mod autopilot;
 pub mod config;
 pub mod domain;
 pub mod engine;
+pub mod evolution;
+pub mod graph;
+pub mod memory;
 pub mod outbox;
+pub mod plugins;
 pub mod prompts;
 pub mod storage;
 pub mod tools;
