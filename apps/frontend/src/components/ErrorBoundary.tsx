@@ -3,6 +3,8 @@ import React from "react";
 interface Props {
   children: React.ReactNode;
   fallback?: React.ReactNode;
+  resetKey?: unknown;
+  label?: string;
 }
 
 interface State {
@@ -13,6 +15,9 @@ interface State {
 /**
  * Top-level error boundary so a single component failure cannot blank the
  * whole operator UI. Shows a minimal recovery screen instead of a white page.
+ *
+ * `resetKey` resets the error state when it changes (e.g. when the active
+ * workspace view changes), so a transient failure does not stick.
  */
 export class ErrorBoundary extends React.Component<Props, State> {
   constructor(props: Props) {
@@ -24,9 +29,15 @@ export class ErrorBoundary extends React.Component<Props, State> {
     return { hasError: true, error };
   }
 
+  componentDidUpdate(prevProps: Props) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, error: null });
+    }
+  }
+
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     // eslint-disable-next-line no-console
-    console.error("Phoenix UI error:", error, info.componentStack);
+    console.error(`Phoenix UI error${this.props.label ? ` (${this.props.label})` : ""}:`, error, info.componentStack);
   }
 
   render() {
@@ -34,7 +45,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
       return (
         this.props.fallback ?? (
           <div style={{ padding: "2rem", fontFamily: "system-ui, sans-serif" }}>
-            <h1>Something went wrong</h1>
+            <h1>Something went wrong{this.props.label ? `: ${this.props.label}` : ""}</h1>
             <p style={{ color: "#666" }}>
               {this.state.error?.message ?? "An unexpected error occurred."}
             </p>
