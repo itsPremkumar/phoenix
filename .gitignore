@@ -1,5 +1,9 @@
 # Build output
 /target/
+/apps/frontend/dist/
+/apps/frontend/node_modules/
+/apps/.npm-cache/
+/apps/frontend/.pnpm-store/
 
 # Downloaded installer artifact (re-downloadable, 14 MB)
 rustup-init.exe
