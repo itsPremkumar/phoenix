@@ -129,22 +129,23 @@ test.describe("isolated scripted-provider runtime", () => {
           this.addEventListener("message", (event) => console.log("voice diagnostic ws-message " + id + " " + String(event.data).slice(0, 120)));
         }
       };
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          if (entry.duration > 1000) {
+            console.log("voice diagnostic slow " + JSON.stringify({
+              name: entry.name, duration: Math.round(entry.duration), start: Math.round(entry.startTime),
+              requestStart: Math.round(entry.requestStart), responseStart: Math.round(entry.responseStart),
+              initiator: entry.initiatorType,
+            }));
+          }
+        }
+      }).observe({ type: "resource", buffered: true });
       const originalFetch = window.fetch;
       window.fetch = function patchedFetch(input, init) {
         const url = typeof input === "string" ? input : input.url;
         if (!String(url).includes("/api/multimodal/voice/session")) return originalFetch.call(this, input, init);
         console.log("voice diagnostic fetch-start " + Date.now());
-        const pending = originalFetch.call(this, input, init);
-        pending.finally(() => {
-          const entry = performance.getEntriesByType("resource")
-            .filter((item) => item.name === `${location.origin}/api/multimodal/voice/session`).at(-1);
-          console.log("voice diagnostic resource " + JSON.stringify(entry ? {
-            start: Math.round(entry.startTime), requestStart: Math.round(entry.requestStart),
-            responseStart: Math.round(entry.responseStart), duration: Math.round(entry.duration),
-            connectStart: Math.round(entry.connectStart), connectEnd: Math.round(entry.connectEnd),
-          } : null));
-        });
-        return pending;
+        return originalFetch.call(this, input, init);
       };
     });
     await page.goto(owned.frontend_url, { waitUntil: "domcontentloaded" });
