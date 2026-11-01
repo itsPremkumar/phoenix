@@ -16,8 +16,8 @@ pub struct GraphPlugin {
 }
 
 impl GraphPlugin {
-    pub const ID: &'static str = "phoenix.knowledge.graph";
-    pub const SERVICE: &'static str = "phoenix.knowledge.graph.engine";
+    pub const ID: &'static str = "phoenix.graph.engine";
+    pub const SERVICE: &'static str = "phoenix.graph.engine.service";
 
     pub fn new(engine: GraphEngine) -> Self {
         let mut plugin = Self::new_manifest();

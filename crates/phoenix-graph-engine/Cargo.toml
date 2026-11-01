@@ -1,6 +1,6 @@
 [package]
-name = "phoenix-graphrag"
-description = "Graph engineering: knowledge-graph construction, communities, temporal facts and GraphRAG retrieval on SurrealDB"
+name = "phoenix-graph-engine"
+description = "Graph engineering platform: 4-graph domains, Graph of Thoughts, HippoRAG associative memory, topologies, and SurrealDB multi-model intelligence"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

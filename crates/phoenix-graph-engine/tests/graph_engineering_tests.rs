@@ -1,6 +1,6 @@
 //! Comprehensive Integration Test Suite for Phoenix Graph Engineering.
 
-use phoenix_graphrag::{
+use phoenix_graph_engine::{
     domains::{
         execution::{TaskExecutionState, TaskNode},
         knowledge::{ClaimStatus, EntityKind, KnowledgeClaim, KnowledgeEntity},
@@ -460,7 +460,7 @@ fn test_source_drift_watcher() {
 #[tokio::test]
 async fn test_graph_compute_tool_operations() {
     use phoenix_plugin_sdk::PhoenixTool;
-    use phoenix_graphrag::GraphComputeTool;
+    use phoenix_graph_engine::GraphComputeTool;
 
     let tool = GraphComputeTool::new();
     assert_eq!(tool.spec().name, "graph_compute");

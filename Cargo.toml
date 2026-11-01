@@ -59,7 +59,7 @@ members = [
     "crates/phoenix-api",
     "crates/phoenix-cli",
     "crates/phoenix-harness",
-    "crates/phoenix-graphrag",
+    "crates/phoenix-graph-engine",
     "crates/phoenix-letta",
     "crates/phoenix-vitals",
     "crates/phoenix-supervisor",
@@ -201,7 +201,7 @@ phoenix-automations = { path = "crates/phoenix-automations" }
 phoenix-secrets = { path = "crates/phoenix-secrets" }
 phoenix-api = { path = "crates/phoenix-api" }
 phoenix-harness = { path = "crates/phoenix-harness" }
-phoenix-graphrag = { path = "crates/phoenix-graphrag" }
+phoenix-graph-engine = { path = "crates/phoenix-graph-engine" }
 phoenix-letta = { path = "crates/phoenix-letta" }
 phoenix-vitals = { path = "crates/phoenix-vitals" }
 phoenix-supervisor = { path = "crates/phoenix-supervisor" }
