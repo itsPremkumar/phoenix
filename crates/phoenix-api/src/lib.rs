@@ -139,6 +139,7 @@ pub struct AppState {
     pub(crate) task_worker_available: bool,
     /// Optional backend for bot profiles and operator-visible agent catalogs.
     pub(crate) bot_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotRepository>>,
+    pub(crate) delegation_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::DelegationRepository>>,
     /// Optional owner-scoped backend for durable swarm lifecycle and membership.
     pub(crate) swarm_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository>>,
     /// Optional backend for workforce direct and swarm messages.
@@ -711,6 +712,7 @@ pub struct Extras {
     pub routing_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RoutingRepository>>,
     /// Optional backend for agent profile and delegation target reads.
     pub bot_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotRepository>>,
+    pub delegation_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::DelegationRepository>>,
     /// Optional owner-scoped backend for durable swarm lifecycle and membership.
     pub swarm_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository>>,
     /// Optional backend for workforce direct and swarm messages.
@@ -1455,6 +1457,7 @@ pub fn router_with_extras(
             task_worker_available: extras.task_worker_available,
             swarm_repository: extras.swarm_repository,
             bot_repository: extras.bot_repository,
+            delegation_repository: extras.delegation_repository,
             agent_message_repository: extras.agent_message_repository,
             bot_config_repository: extras.bot_config_repository,
             managed_subagent_repository: extras.managed_subagent_repository,

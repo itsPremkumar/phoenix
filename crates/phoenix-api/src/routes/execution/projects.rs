@@ -900,7 +900,7 @@ async fn compact_memory(
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     };
-    let service = match super::agent_memory::consolidation_service(&state) {
+    let service = match crate::routes::agent_memory::consolidation_service(&state) {
         Ok(service) => service,
         Err(response) => return response,
     };

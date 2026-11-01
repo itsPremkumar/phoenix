@@ -1087,7 +1087,7 @@ fn goal_decompose(arguments: &str) -> Result<Value, Response> {
             trimmed.to_string()
         }
     };
-    let plan = super::plan_mode::evaluate_and_plan(&objective, &[], 1);
+    let plan = crate::routes::plan_mode::evaluate_and_plan(&objective, &[], 1);
     let mut out = vec![
         format!(
             "=== Autonomous Goal Decomposition: {} ===",
@@ -1749,9 +1749,9 @@ async fn mode(
 ) -> Result<Value, Response> {
     let raw = arguments.trim();
     let owner = principal.id.to_string();
-    let key = super::plan_mode::mode_key(&owner);
+    let key = crate::routes::plan_mode::mode_key(&owner);
     if raw.is_empty() || raw == "show" {
-        let record = super::plan_mode::read_mode_record(state, &owner)
+        let record = crate::routes::plan_mode::read_mode_record(state, &owner)
             .await
             .map_err(|error| crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error))?;
         let (mode_word, note, persisted, updated_at, actor) = match &record {
@@ -1763,8 +1763,8 @@ async fn mode(
                 record.actor.clone(),
             ),
             None => (
-                super::plan_mode::DEFAULT_MODE.to_string(),
-                super::plan_mode::DEFAULT_MODE_NOTE.to_string(),
+                crate::routes::plan_mode::DEFAULT_MODE.to_string(),
+                crate::routes::plan_mode::DEFAULT_MODE_NOTE.to_string(),
                 false,
                 String::new(),
                 String::new(),
@@ -1802,25 +1802,25 @@ async fn mode(
             json!({}),
         );
     }
-    if !super::plan_mode::may_dispatch(principal) {
+    if !crate::routes::plan_mode::may_dispatch(principal) {
         return Err(crate::api_error(
             StatusCode::FORBIDDEN,
             "Admin privileges are required to change the execution mode.",
         ));
     }
-    if !super::plan_mode::EXECUTION_MODES.contains(&requested.as_str()) {
+    if !crate::routes::plan_mode::EXECUTION_MODES.contains(&requested.as_str()) {
         return failure(
             "/mode",
             format!(
                 "unknown execution mode {requested:?}; expected one of: {}\nUsage: /mode [work.normal|work.plan|code.normal|code.plan] or /mode set <mode>",
-                super::plan_mode::EXECUTION_MODES.join(", ")
+                crate::routes::plan_mode::EXECUTION_MODES.join(", ")
             ),
             json!({"error": "unknown mode"}),
         );
     }
-    let previous = match super::plan_mode::read_mode_record(state, &owner).await {
+    let previous = match crate::routes::plan_mode::read_mode_record(state, &owner).await {
         Ok(Some(record)) => record.mode,
-        Ok(None) => super::plan_mode::DEFAULT_MODE.to_string(),
+        Ok(None) => crate::routes::plan_mode::DEFAULT_MODE.to_string(),
         Err(error) => return Err(crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error)),
     };
     let actor = context_str(context, "actor")
@@ -1831,7 +1831,7 @@ async fn mode(
         "mode": requested,
         "updated_at": crate::routes::iso_now(),
         "actor": actor,
-        "note": super::plan_mode::SET_MODE_NOTE,
+        "note": crate::routes::plan_mode::SET_MODE_NOTE,
     });
     if let Err(error) = crate::routes::kv_write(state, &key, &record.to_string()).await {
         return failure(
@@ -1843,7 +1843,7 @@ async fn mode(
             json!({"mode": requested, "previous": previous, "persisted": false}),
         );
     }
-    match super::plan_mode::read_mode_record(state, &owner).await {
+    match crate::routes::plan_mode::read_mode_record(state, &owner).await {
         Ok(Some(stored)) if stored.mode == requested => success(
             "/mode",
             format!("Execution mode set to {requested} (was {previous}).\nPersisted: kv:{key}"),
@@ -2008,7 +2008,7 @@ fn boost(arguments: &str) -> Result<Value, Response> {
             json!({}),
         );
     }
-    let plan = super::plan_mode::evaluate_and_plan(raw, &[], 1);
+    let plan = crate::routes::plan_mode::evaluate_and_plan(raw, &[], 1);
     let output = format!(
         "Thinking routing for this task (derived, nothing changed):\n  tier: {}\n  model tier hint: {}\n  token budget hint: not derived (Phoenix's planner does not assign token budgets)\n  reason: {}\nTier hints guide the model router; they are not guarantees of provider behavior. This command reports the derivation only — it changes no configuration.",
         plan.decision.reasoning_tier, plan.decision.model_tier, plan.decision.rationale
