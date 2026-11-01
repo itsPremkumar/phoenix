@@ -409,7 +409,7 @@ pub fn parse_model_verdict(
                     .unwrap_or(ReversibilityTier::Safe);
                 Some(Proposal::new(
                     kind,
-                    proposal.label.unwrap_or_else(|| kind_label(kind)),
+                    proposal.label.unwrap_or_else(|| kind_label(kind).to_string()),
                     requested,
                     proposal.args,
                 ))

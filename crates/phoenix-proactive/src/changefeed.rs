@@ -23,7 +23,7 @@ impl ChangefeedConsumer {
                 if status == "failed" {
                     Some(Signal::new(
                         SignalKind::RunFailed,
-                        Severity::High,
+                        Severity::Urgent,
                         format!("Task {record_id} transitioned to failed state"),
                     ))
                 } else {
@@ -33,14 +33,14 @@ impl ChangefeedConsumer {
             "approval_request" if action == "CREATE" => {
                 Some(Signal::new(
                     SignalKind::ApprovalWaiting,
-                    Severity::Medium,
+                    Severity::Notable,
                     format!("New approval request {record_id} requires review"),
                 ))
             }
             "contradiction_alert" => {
                 Some(Signal::new(
-                    SignalKind::WatchConditionMatched,
-                    Severity::High,
+                    SignalKind::WatchTriggered,
+                    Severity::Notable,
                     format!("Knowledge graph contradiction detected on {record_id}"),
                 ))
             }
