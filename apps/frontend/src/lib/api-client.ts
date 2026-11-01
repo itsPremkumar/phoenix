@@ -1,3 +1,5 @@
+import { phoenixFetch } from "./phoenix/client";
+
 function normalizeGatewayBase(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, "");
   if (!trimmed) return "/api";
@@ -15,7 +17,17 @@ function normalizeGatewayBase(value: string): string {
   return trimmed.endsWith("/api") ? trimmed : `${trimmed}/api`;
 }
 
-export const GATEWAY_BASE = normalizeGatewayBase(process.env.NEXT_PUBLIC_GATEWAY_URL || "/api");
+const _env = (key: string): string | undefined => {
+  try {
+    const meta = (import.meta as { env?: Record<string, string | undefined> } | undefined)?.env;
+    if (meta && meta[key]) return meta[key];
+  } catch {
+    // ignore
+  }
+  if (typeof process !== "undefined" && process.env && process.env[key]) return process.env[key];
+  return undefined;
+};
+export const GATEWAY_BASE = normalizeGatewayBase(_env("VITE_GATEWAY_URL") || _env("NEXT_PUBLIC_GATEWAY_URL") || "/api");
 
 export type ApiFailureKind = "http" | "network" | "stopped" | "response" | "route";
 
@@ -80,10 +92,13 @@ export function csrfToken(cookie: string): string | undefined {
 export function createApiClient(options: {
   baseUrl?: string;
   fetch?: typeof fetch;
+  request?: (path: string, init?: RequestInit) => Promise<Response>;
   getCookie?: () => string;
 } = {}) {
   return async (path: string, init: RequestInit = {}): Promise<Response> => {
-    const url = apiUrl(path, options.baseUrl);
+    // Validate the path shape (same rules as before) even though the transport
+    // no longer builds a URL here.
+    apiUrl(path, options.baseUrl);
     const headers = new Headers(init.headers);
     const method = (init.method || "GET").toUpperCase();
     if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && !headers.has("X-CSRF-Token")) {
@@ -91,14 +106,13 @@ export function createApiClient(options: {
       const token = csrfToken(cookie);
       if (token) headers.set("X-CSRF-Token", token);
     }
+    const request = options.request || phoenixFetch;
     let response: Response;
     try {
-      response = await (options.fetch || globalThis.fetch)(url, {
+      response = await request(path, {
         ...init,
         method,
         headers,
-        credentials: "include",
-        redirect: "error",
       });
     } catch {
       throw new ApiClientError(init.signal?.aborted ? "stopped" : "network");

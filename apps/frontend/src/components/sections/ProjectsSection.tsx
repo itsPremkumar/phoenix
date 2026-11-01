@@ -31,7 +31,7 @@ import { ProjectCrewPanel } from "@/components/sections/ProjectCrewPanel";
 import { ProjectOverviewPanel } from "@/components/sections/ProjectOverviewPanel";
 import { ProjectInspectorSection } from "@/components/sections/ProjectInspectorSection";
 import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { projectCompanyIndex, projectRooms, ProjectCompanyRef } from "@/lib/project-hub";
 import { projectStatusText, projectStatusTone } from "@/lib/chat-shell";
 

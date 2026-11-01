@@ -43,7 +43,7 @@ import {
   ProjectSkill,
 } from "@/lib/project-hub";
 import { Card } from "@/lib/kanban-board";
-import Link from "next/link";
+import Link from "@/components/Link";
 import {
   Activity,
   AlertTriangle,

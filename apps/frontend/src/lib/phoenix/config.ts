@@ -14,6 +14,18 @@
 /** The Phoenix runtime's default listener, from `phoenix.toml.example`. */
 export const DEFAULT_PHOENIX_BASE_URL = "http://127.0.0.1:8181";
 
+/** Read an environment variable in both Next.js (process.env) and Vite (import.meta.env). */
+function readEnv(key: string): string | undefined {
+  try {
+    const meta = (import.meta as { env?: Record<string, string | undefined> } | undefined)?.env;
+    if (meta && meta[key]) return meta[key];
+  } catch {
+    // import.meta may not exist in CommonJS/Node contexts; fall through.
+  }
+  if (typeof process !== "undefined" && process.env && process.env[key]) return process.env[key];
+  return undefined;
+}
+
 /**
  * The Phoenix base URL the relay forwards to.
  *
@@ -21,8 +33,18 @@ export const DEFAULT_PHOENIX_BASE_URL = "http://127.0.0.1:8181";
  * The value is normalised to have no trailing slash so path joins stay exact.
  */
 export function phoenixBaseUrl(): string {
-  const raw = (process.env.PHOENIX_API_URL || DEFAULT_PHOENIX_BASE_URL).trim();
-  const withoutTrailingSlash = raw.replace(/\/+$/, "");
+  const fromEnv = readEnv("VITE_PHOENIX_API_URL") || readEnv("PHOENIX_API_URL");
+  let raw = fromEnv;
+  if (!raw) {
+    if (typeof window !== "undefined") {
+      // In the browser, talk to the same origin that served the UI. In dev the
+      // Vite proxy forwards /api to Rust; in production Axum serves both.
+      raw = window.location.origin;
+    } else {
+      raw = DEFAULT_PHOENIX_BASE_URL;
+    }
+  }
+  const withoutTrailingSlash = (raw || DEFAULT_PHOENIX_BASE_URL).trim().replace(/\/+$/, "");
   return withoutTrailingSlash || DEFAULT_PHOENIX_BASE_URL;
 }
 
@@ -35,7 +57,7 @@ export function phoenixBaseUrl(): string {
  * `auth.enabled` install wants a real session, not a static token).
  */
 export function phoenixApiToken(): string | null {
-  const token = (process.env.PHOENIX_API_TOKEN || "").trim();
+  const token = (readEnv("VITE_PHOENIX_API_TOKEN") || readEnv("PHOENIX_API_TOKEN") || "").trim();
   return token ? token : null;
 }
 

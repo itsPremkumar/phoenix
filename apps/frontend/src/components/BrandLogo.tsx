@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import React from "react";
 
 import alphaLogo from "@/assets/images/alpha.png";
@@ -21,7 +20,6 @@ export function BrandLogo({
   logoSize = 28,
   textClassName = "text-sm",
   className = "",
-  priority = false,
 }: {
   /** Rendered size of the logo in pixels (square). */
   logoSize?: number;
@@ -29,17 +27,14 @@ export function BrandLogo({
   textClassName?: string;
   /** Classes for the wrapping element. */
   className?: string;
-  /** Set for above-the-fold instances to skip lazy loading. */
-  priority?: boolean;
 }) {
   return (
     <span className={`inline-flex items-center gap-2 ${className}`}>
-      <Image
+      <img
         src={alphaLogo}
         alt={branding.logoAlt}
         width={logoSize}
         height={logoSize}
-        priority={priority}
         className="shrink-0 rounded-lg object-contain"
         style={{ width: logoSize, height: logoSize }}
       />
@@ -57,7 +52,7 @@ export function BrandMark({
   className?: string;
 }) {
   return (
-    <Image
+    <img
       src={alphaLogo}
       alt={branding.logoAlt}
       width={size}

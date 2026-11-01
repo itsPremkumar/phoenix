@@ -18,7 +18,7 @@ import {
 import { errMsg } from "@/lib/http";
 import { Badge, Btn, ErrorBox, Field, Notice, inputCls } from "@/components/ui";
 import { Radio, Users, MessagesSquare, Settings2, MemoryStick, ShieldAlert, RefreshCw, Lock } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/Link";
 
 /**
  * The crew inspector for one project: who is on it, whether they share a room,

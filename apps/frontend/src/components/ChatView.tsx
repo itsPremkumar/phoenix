@@ -13,7 +13,7 @@ import React, {
 // server shipped the Suspense fallback and React discarded the whole server tree on
 // hydration (error #418 on every non-chat view). `dynamic` participates in the App
 // Router module graph and renders the real section on the server.
-import dynamic from "next/dynamic";
+import dynamic from "@/lib/dynamic";
 import { ThreadSidebar } from "@/components/ThreadSidebar";
 import { MessageItem } from "@/components/MessageItem";
 import { ConversationGoalPanel } from "@/components/ConversationGoalPanel";
@@ -3360,7 +3360,7 @@ export default function ChatView({
       <WorkspaceTopBar
         onOpenSearch={() => setOmnisearchOpen(true)}
         onOpenSettings={() => setView("settings")}
-        onOpenView={(v) => setView(v)}
+        onOpenView={(v: any) => setView(v)}
         gatewayOk={gatewayOk}
         userInitials={operator.name ? operator.initials : null}
         userName={operator.name}
@@ -3801,7 +3801,7 @@ export default function ChatView({
               </Suspense>
             ) : view === "execution-modes" ? (
               <Suspense fallback={<SectionFallback />}>
-                <ExecutionModesSection onOpenView={(target) => setView(target as WorkspaceView)} />
+                <ExecutionModesSection onOpenView={(target: any) => setView(target as WorkspaceView)} />
               </Suspense>
             ) : view === "harness-lab" ? (
               <Suspense fallback={<SectionFallback />}>
@@ -3840,7 +3840,7 @@ export default function ChatView({
                     name: b.name,
                     display_name: b.display_name || b.name,
                   }))}
-                  onOpenLiveProject={(projectId) => {
+                  onOpenLiveProject={(projectId: any) => {
                     // The Workforce view owns its own project selection and otherwise
                     // defaults to the FIRST project, so switching views alone would land
                     // on a different project than the one the user just opened. Select
@@ -3930,7 +3930,7 @@ export default function ChatView({
                 <SettingsSection
                   initialTab={settingsInitialTab}
                   currentModel={selectedModel}
-                  onModelChange={(m) => {
+                  onModelChange={(m: any) => {
                     setSelectedModel((current) => {
                       const next = m;
                       if (next !== current) {
@@ -3951,7 +3951,7 @@ export default function ChatView({
                     const mList = await fetchAvailableModels();
                     setModels(mList);
                   }}
-                  onOpenView={(v) => setView(v)}
+                  onOpenView={(v: any) => setView(v)}
                 />
               </Suspense>
             ) : (

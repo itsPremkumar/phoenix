@@ -18,7 +18,7 @@
  *      never as empty.
  */
 
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Building2, FlaskConical, PencilLine, RefreshCw } from "lucide-react";
 

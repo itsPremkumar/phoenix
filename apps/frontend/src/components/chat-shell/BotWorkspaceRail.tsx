@@ -35,7 +35,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { BotProfile, botDisplayName, botInitials } from "@/types/bots";
-import Link from "next/link";
+import Link from "@/components/Link";
 import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { Project } from "@/lib/projects";

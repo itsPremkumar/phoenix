@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { BotProfile, botDisplayName, botInitials } from "@/types/bots";
 import {
   absoluteStamp,

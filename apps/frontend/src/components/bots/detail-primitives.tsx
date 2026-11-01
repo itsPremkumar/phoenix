@@ -22,7 +22,7 @@
 
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/Link";
 import { AlertTriangle, Info } from "lucide-react";
 
 import { enumOrUnknown, type DetailState } from "@/lib/bot-detail";
