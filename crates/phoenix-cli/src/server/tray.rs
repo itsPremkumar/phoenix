@@ -27,7 +27,7 @@ const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 /// Value name under [`RUN_KEY`].
 const RUN_VALUE: &str = "PhoenixTray";
 /// The tray host, embedded so the written copy always matches this binary.
-const SCRIPT: &str = include_str!("../assets/tray.ps1");
+const SCRIPT: &str = include_str!("../../assets/tray.ps1");
 
 /// What `phoenix tray` was asked to do.
 #[derive(Debug, Clone, Copy, Default)]

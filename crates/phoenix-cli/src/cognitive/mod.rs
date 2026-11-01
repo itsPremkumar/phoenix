@@ -1,6 +1,5 @@
 //! Cognitive state, memory, learning, and self-evolution.
 
-pub mod brain;
 pub mod context;
 pub mod evolution;
 pub mod harness;
