@@ -1,4 +1,4 @@
-﻿[workspace]
+[workspace]
 resolver = "2"
 exclude = ["apps/frontend/src-tauri"]
 members = [
@@ -130,6 +130,7 @@ members = [
     "crates/phoenix-rag",
     "crates/phoenix-rig-agent",
     "crates/phoenix-json-repair",
+    "crates/phoenix-superagent",
 ]
 
 [workspace.package]
@@ -181,6 +182,7 @@ phoenix-evals = { path = "crates/phoenix-evals" }
 phoenix-gateway = { path = "crates/phoenix-gateway" }
 phoenix-plugins = { path = "crates/phoenix-plugins" }
 phoenix-plugin-sdk = { path = "crates/phoenix-plugin-sdk" }
+phoenix-superagent = { path = "crates/phoenix-superagent" }
 phoenix-mcp = { path = "crates/phoenix-mcp" }
 phoenix-hooks = { path = "crates/phoenix-hooks" }
 phoenix-python = { path = "crates/phoenix-python" }

@@ -1,0 +1,23 @@
+//! Phoenix Superagent Engine Subsystem.
+
+pub mod automerge;
+pub mod coordinator;
+pub mod dispatch;
+pub mod eval;
+pub mod feishu;
+pub mod github;
+pub mod intake;
+pub mod notices;
+pub mod watchdog;
+pub mod worktree;
+
+pub use automerge::{AutoMergeValidator, AutoMergeVerdict, PullRequestMetadata};
+pub use coordinator::SuperagentCoordinator;
+pub use dispatch::SlotManager;
+pub use eval::{Assessor, DefaultAssessor, EvalEngine};
+pub use feishu::{FeishuConfig, FeishuSource};
+pub use github::{GitHubConfig, GitHubSource};
+pub use intake::{IntakeOutcome, TriggerIntake};
+pub use notices::EventNoticeDispatcher;
+pub use watchdog::{TrackedJob, WatchdogSupervisor};
+pub use worktree::WorktreeManager;
