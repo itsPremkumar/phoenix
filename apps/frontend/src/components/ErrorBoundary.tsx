@@ -1,56 +1,55 @@
-"use client";
-
 import React from "react";
-import { ErrorBox } from "@/components/ui";
 
 interface Props {
   children: React.ReactNode;
-  /** Remount the boundary (clearing the error) when this changes, e.g. tab switches. */
-  resetKey?: string | null;
-  label?: string;
+  fallback?: React.ReactNode;
 }
 
 interface State {
+  hasError: boolean;
   error: Error | null;
 }
 
-/** Catches render crashes in a workspace section so one bad view cannot blank the whole app. */
+/**
+ * Top-level error boundary so a single component failure cannot blank the
+ * whole operator UI. Shows a minimal recovery screen instead of a white page.
+ */
 export class ErrorBoundary extends React.Component<Props, State> {
   constructor(props: Props) {
     super(props);
-    this.state = { error: null };
+    this.state = { hasError: false, error: null };
   }
 
   static getDerivedStateFromError(error: Error): State {
-    return { error };
+    return { hasError: true, error };
   }
 
-  componentDidCatch(error: Error): void {
-    console.error(`[ErrorBoundary${this.props.label ? `:${this.props.label}` : ""}]`, error);
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    // eslint-disable-next-line no-console
+    console.error("Phoenix UI error:", error, info.componentStack);
   }
 
-  componentDidUpdate(prevProps: Props): void {
-    if (prevProps.resetKey !== this.props.resetKey && this.state.error) {
-      this.setState({ error: null });
-    }
-  }
-
-  render(): React.ReactNode {
-    if (this.state.error) {
+  render() {
+    if (this.state.hasError) {
       return (
-        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 w-full">
-          <div className="max-w-2xl mx-auto space-y-3">
-            <ErrorBox
-              message={`This view crashed: ${this.state.error.message || "unknown render error"}`}
-              onRetry={() => this.setState({ error: null })}
-            />
-            <p className="text-[11px] text-muted-foreground">
-              Your chats and local history are safe — try reloading the view, or switch tabs and come back.
+        this.props.fallback ?? (
+          <div style={{ padding: "2rem", fontFamily: "system-ui, sans-serif" }}>
+            <h1>Something went wrong</h1>
+            <p style={{ color: "#666" }}>
+              {this.state.error?.message ?? "An unexpected error occurred."}
             </p>
+            <button
+              onClick={() => window.location.reload()}
+              style={{ marginTop: "1rem", padding: "0.5rem 1rem", cursor: "pointer" }}
+            >
+              Reload
+            </button>
           </div>
-        </div>
+        )
       );
     }
     return this.props.children;
   }
 }
+
+export default ErrorBoundary;

@@ -1,0 +1,31 @@
+# Phoenix production image: single Rust binary serving the Vite UI + /api.
+# Build context: repository root.
+
+# ---- Stage 1: frontend build ----
+FROM node:24-alpine AS frontend
+WORKDIR /app
+RUN corepack enable && corepack prepare pnpm@latest --activate
+COPY apps/frontend/package.json apps/frontend/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY apps/frontend/ ./
+RUN pnpm build
+
+# ---- Stage 2: rust build ----
+FROM rust:1.82-slim AS builder
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      pkg-config libssl-dev ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY . .
+COPY --from=frontend /app/dist ./apps/frontend/dist
+RUN cargo build --release -p phoenix-cli
+
+# ---- Stage 3: runtime ----
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=builder /app/target/release/phoenix-cli /usr/local/bin/phoenix
+COPY --from=frontend /app/dist /app/frontend/dist
+ENV PHOENIX_FRONTEND_DIR=/app/frontend/dist
+EXPOSE 8181
+ENTRYPOINT ["phoenix"]
