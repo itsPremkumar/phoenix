@@ -1,5 +1,6 @@
 ﻿[workspace]
 resolver = "2"
+exclude = ["apps/frontend/src-tauri"]
 members = [
     "crates/phoenix-core",
     "crates/phoenix-storage-surrealdb",
