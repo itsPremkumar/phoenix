@@ -1323,6 +1323,8 @@ pub fn router_with_extras(
     } else {
         app.route("/", get(frontend_redirect))
     };
+    // Production security headers on every response.
+    let app = app.layer(middleware::from_fn(security_headers));
     let app_state = AppState {
             store: store.clone(),
             background_job_dispatcher: background_jobs::BackgroundJobDispatcher::new(
@@ -1820,6 +1822,22 @@ fn frontend_url() -> String {
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "http://127.0.0.1:3000".to_string())
+}
+
+/// Add production security headers to every response.
+async fn security_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
+    headers.insert(header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
+    headers.insert(header::REFERRER_POLICY, "strict-origin-when-cross-origin".parse().unwrap());
+    headers.insert(
+        header::HeaderName::from_static("permissions-policy"),
+        "microphone=(self), camera=(self), geolocation=()".parse().unwrap(),
+    );
+    // HSTS only when served over HTTPS; harmless otherwise but skip to avoid
+    // breaking local HTTP dev.
+    response
 }
 
 /// Send `/` to the operator UI.
