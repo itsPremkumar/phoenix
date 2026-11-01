@@ -22,14 +22,34 @@ pub mod integrations;
 pub mod parity;
 
 // Backward-compatible re-exports for flat imports:
-pub use self::cognitive::*;
-pub use self::collaboration::*;
-pub use self::core::*;
-pub use self::enterprise::*;
-pub use self::evolution::*;
-pub use self::execution::*;
-pub use self::governance::*;
-pub use self::integrations::*;
+pub use self::cognitive::{
+    agent_memory, autopilot, brain, context_windows, experience, graph, letta, memory, plan_mode,
+    proactive,
+};
+pub use self::collaboration::{
+    arena, assistants, capability_mesh, council, delegation, experts, group_coordination, groups,
+    groups_nested, peers, subagent_batches, supervision, teams,
+};
+pub use self::core::{auth, models, policy, self_status, sessions, threads, usage};
+pub use self::enterprise::{
+    apex, companies, company, company_blueprints, enterprise_pipeline, enterprise_releases,
+    war_rooms, workforce, workforce_restart_recovery,
+};
+pub use self::evolution::{
+    adaptive, evolution_adaptive, harness, learning, recipes, skills,
+};
+pub use self::execution::{
+    checkpoints, control_plane, engines, hashline, lifecycle, mods, operations, operator,
+    project_instructions, projects, repo_map, repo_twin, workflows, world,
+};
+pub use self::governance::{
+    audit, batches, contracts, effects, estop, evidence, goal_integrity, invariants, inventory,
+    quality, repair,
+};
+pub use self::integrations::{
+    a2a, automations, browser, browser_stream, captures, channels, command_handlers, commands,
+    cron, mcp_tasks, multimodal_voice, tool_permissions, voice_session, webhooks,
+};
 
 use crate::AppState;
 
