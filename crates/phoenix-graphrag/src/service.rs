@@ -1561,7 +1561,7 @@ and vector search for the Phoenix memory. Alpha will not support graph traversal
 
     #[tokio::test]
     async fn ingest_extract_merge_and_retrieve() {
-        let engine = offline_engine();
+        let engine = offline_engine().await;
         let scope = scope();
         let report = engine
             .ingest(&scope, GraphIngest {
@@ -1608,7 +1608,7 @@ and vector search for the Phoenix memory. Alpha will not support graph traversal
 
     #[tokio::test]
     async fn analyze_builds_communities_and_global_retrieval_reads_them() {
-        let engine = offline_engine();
+        let engine = offline_engine().await;
         let scope = scope();
         engine
             .ingest(&scope, GraphIngest {
@@ -1636,7 +1636,7 @@ and vector search for the Phoenix memory. Alpha will not support graph traversal
 
     #[tokio::test]
     async fn contradiction_expires_the_prior_edge() {
-        let engine = offline_engine();
+        let engine = offline_engine().await;
         let scope = scope();
         engine
             .ingest(&scope, GraphIngest {
@@ -1666,7 +1666,7 @@ and vector search for the Phoenix memory. Alpha will not support graph traversal
 
     #[tokio::test]
     async fn entity_detail_returns_neighbourhood_and_timeline() {
-        let engine = offline_engine();
+        let engine = offline_engine().await;
         let scope = scope();
         engine
             .ingest(&scope, GraphIngest {
@@ -1693,7 +1693,7 @@ and vector search for the Phoenix memory. Alpha will not support graph traversal
 
     #[tokio::test]
     async fn queries_without_matches_return_empty_bundles() {
-        let engine = offline_engine();
+        let engine = offline_engine().await;
         let scope = scope();
         let bundle = engine
             .query(&scope, GraphQuery {

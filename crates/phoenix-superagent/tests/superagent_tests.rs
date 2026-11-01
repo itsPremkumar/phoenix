@@ -529,7 +529,7 @@ fn test_knowledge_graph_claims_and_contradictions() {
     let entity_id = kg.add_entity("Project Phoenix", EntityType::System, "Autonomous Agent System");
 
     // Source A asserts release year 2026
-    let claim1_id = kg.add_claim(&entity_id, "release_year", "2026", 0.95, "https://docs.phoenix.io", "Official Docs");
+    let _claim1_id = kg.add_claim(&entity_id, "release_year", "2026", 0.95, "https://docs.phoenix.io", "Official Docs");
 
     // Source B agrees
     let claim2_id = kg.add_claim(&entity_id, "release_year", "2026", 0.90, "https://github.com/phoenix", "GitHub Repo");

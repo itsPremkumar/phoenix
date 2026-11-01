@@ -31,20 +31,38 @@
 
 pub mod chunking;
 pub mod community;
+pub mod compute;
+pub mod domains;
 pub mod embed;
 pub mod extract;
+pub mod hybrid_rag;
 pub mod merge;
 pub mod pagerank;
 pub mod plugin;
+pub mod proactive;
 pub mod report;
+pub mod resolution;
 pub mod search;
 pub mod service;
 pub mod temporal;
 pub mod types;
+pub mod workflow_dag;
 
 pub use chunking::{Chunk, chunk_text};
+pub use compute::{CpmResult, GraphEdgeData, GraphNodeData, InProcessGraph, SubgraphBudget};
+pub use domains::{
+    CapabilityNode, CheckpointNode, ClaimStatus, EntityKind, EventEnvelope, GoalNode,
+    KnowledgeClaim, KnowledgeEntity, PermissionScopeNode, PluginNode, ProvenanceRecord,
+    RuleEvaluationNode, TaskDependencyEdge, TaskExecutionState, TaskNode, ToolNode, TriggerNode,
+};
 pub use embed::HashingEmbedder;
 pub use extract::{GraphLlm, HeuristicExtractor, KnowledgeExtractor, LlmExtractor};
+pub use hybrid_rag::{
+    HybridSeed, RankedEvidence, RawEvidenceCandidate, StagedHybridGraphRag, StagedRetrievalResult,
+};
+pub use proactive::{ChangefeedEvent, ProactiveChangefeedWatcher, ProactiveSuggestion, ProactiveTriggerType};
+pub use resolution::{EntityResolutionEngine, MatchTier, ResolutionCandidate};
+pub use workflow_dag::{DurableWorkflowManager, WorkerLease};
 // The scope is a storage concept, but every engine caller needs it, so the
 // facade re-exports it rather than making callers depend on the storage crate.
 pub use phoenix_storage_surrealdb::GraphScope;

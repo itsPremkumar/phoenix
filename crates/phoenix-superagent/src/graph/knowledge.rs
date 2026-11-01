@@ -11,6 +11,7 @@ pub enum EntityType {
     Organization,
     Product,
     Project,
+    System,
     Topic,
     Location,
     Document,
@@ -64,6 +65,58 @@ impl KnowledgeGraphManager {
     /// Registers or updates an entity.
     pub fn upsert_entity(&mut self, entity: KnowledgeEntity) {
         self.entities.insert(entity.id.clone(), entity);
+    }
+
+    pub fn add_entity(
+        &mut self,
+        name: impl Into<String>,
+        entity_type: EntityType,
+        description: impl Into<String>,
+    ) -> String {
+        let id = format!("ent_{}", uuid::Uuid::new_v4().simple());
+        self.entities.insert(
+            id.clone(),
+            KnowledgeEntity {
+                id: id.clone(),
+                name: name.into(),
+                entity_type,
+                description: Some(description.into()),
+                aliases: Vec::new(),
+                properties: HashMap::new(),
+            },
+        );
+        id
+    }
+
+    pub fn add_claim(
+        &mut self,
+        subject_entity_id: impl Into<String>,
+        predicate: impl Into<String>,
+        object_value: impl Into<String>,
+        confidence: f32,
+        source_url: impl Into<String>,
+        source_name: impl Into<String>,
+    ) -> String {
+        self.record_claim(
+            subject_entity_id,
+            predicate,
+            object_value,
+            confidence,
+            source_url,
+            source_name,
+        )
+    }
+
+    pub fn get_claim(&self, claim_id: &str) -> Option<&KnowledgeClaim> {
+        self.claims.get(claim_id)
+    }
+
+    pub fn total_entities(&self) -> usize {
+        self.entities.len()
+    }
+
+    pub fn total_claims(&self) -> usize {
+        self.claims.len()
     }
 
     /// Records a factual claim with provenance, evaluating for potential contradictions.

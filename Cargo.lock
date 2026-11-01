@@ -8592,6 +8592,7 @@ name = "phoenix-graphrag"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "phoenix-core",
  "phoenix-models",
  "phoenix-plugins",

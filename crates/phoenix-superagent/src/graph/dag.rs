@@ -52,6 +52,14 @@ impl ExecutionDag {
         }
     }
 
+    pub fn total_nodes(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn get_ready_nodes(&self) -> Vec<String> {
+        self.next_schedulable_tasks()
+    }
+
     /// Adds a task node to the DAG.
     pub fn add_node(
         &mut self,
