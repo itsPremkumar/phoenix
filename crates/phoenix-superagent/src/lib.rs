@@ -15,6 +15,7 @@ pub mod memory;
 pub mod outbox;
 pub mod plugins;
 pub mod prompts;
+pub mod router;
 pub mod storage;
 pub mod tools;
 
@@ -27,6 +28,7 @@ use tracing::info;
 
 pub use config::SuperagentConfig;
 pub use engine::SuperagentCoordinator;
+pub use router::create_router as create_superagent_router;
 pub use storage::SuperagentRepository;
 
 /// The Phoenix Superagent Plugin instance.

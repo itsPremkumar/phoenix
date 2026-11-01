@@ -10,6 +10,7 @@ pub mod locks;
 pub mod plugin;
 pub mod pools;
 pub mod resources;
+pub mod router;
 pub mod scheduler;
 
 pub use intake::{PriorityLevel, QueuedTask, TaskIntakeQueue};

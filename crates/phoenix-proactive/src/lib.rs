@@ -50,6 +50,7 @@ pub mod judgment;
 pub mod mandate;
 pub mod plugin;
 pub mod policy;
+pub mod router;
 pub mod signal;
 pub mod watch;
 

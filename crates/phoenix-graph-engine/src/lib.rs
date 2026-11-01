@@ -48,6 +48,7 @@ pub mod plugin;
 pub mod proactive;
 pub mod report;
 pub mod resolution;
+pub mod router;
 pub mod search;
 pub mod service;
 pub mod temporal;

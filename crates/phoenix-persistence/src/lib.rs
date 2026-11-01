@@ -10,6 +10,7 @@ pub mod idempotency;
 pub mod journal;
 pub mod plugin;
 pub mod recovery;
+pub mod router;
 pub mod supervisor;
 
 pub use backup::{BackupEngine, BackupManifest};

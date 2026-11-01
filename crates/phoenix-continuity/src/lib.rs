@@ -10,6 +10,7 @@ pub mod handoff;
 pub mod identity;
 pub mod plugin;
 pub mod policy;
+pub mod router;
 
 pub use assembler::{AssemblerConfig, ContextAssembler, ContextCitation, ContextPackage};
 pub use connectors::{Connector, ConnectorCapabilities, FeishuConnector, GitHubConnector, IngestedItem, LocalFilesConnector};

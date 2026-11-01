@@ -8,6 +8,7 @@ description = "Autonomous proactive superagent plugin for Phoenix, backed by Sur
 
 [dependencies]
 async-trait.workspace = true
+axum.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 phoenix-core.workspace = true
