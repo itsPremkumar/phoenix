@@ -70,6 +70,11 @@ ratatui = "0.29"
 crossterm = "0.28"
 phoenix-security.workspace = true
 phoenix-graph-engine.workspace = true
+phoenix-superagent.workspace = true
+phoenix-continuity.workspace = true
+phoenix-concurrency.workspace = true
+phoenix-proactive.workspace = true
+phoenix-persistence.workspace = true
 phoenix-supervisor.workspace = true
 phoenix-subagents = { workspace = true, features = ["surreal"] }
 phoenix-swarm.workspace = true

@@ -31,12 +31,15 @@ pub mod test_runner;
 pub mod tool_search;
 pub mod toolsets;
 pub mod ocr;
+pub mod plugin;
+pub mod router;
 pub mod url_policy;
 pub mod utility;
 pub mod vision;
 pub mod web;
 pub mod web_extract;
 pub mod web_search;
+pub use plugin::ToolsPlugin;
 pub use code_mode::CODE_MODE_TOOL;
 pub use lifecycle::{
     ApprovalState, InvocationContext, Origin, SessionMode, ToolCallResult, ToolInvocation,

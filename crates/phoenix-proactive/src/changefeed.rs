@@ -21,28 +21,37 @@ impl ChangefeedConsumer {
             "task" if action == "UPDATE" => {
                 let status = data.get("status").and_then(|v| v.as_str()).unwrap_or("");
                 if status == "failed" {
-                    Some(Signal::new(
-                        SignalKind::RunFailed,
-                        Severity::Urgent,
-                        format!("Task {record_id} transitioned to failed state"),
-                    ))
+                    Some(
+                        Signal::new(
+                            SignalKind::RunFailed,
+                            format!("task:{record_id}:failed"),
+                            format!("Task {record_id} transitioned to failed state"),
+                        )
+                        .with_severity(Severity::Urgent),
+                    )
                 } else {
                     None
                 }
             }
             "approval_request" if action == "CREATE" => {
-                Some(Signal::new(
-                    SignalKind::ApprovalWaiting,
-                    Severity::Notable,
-                    format!("New approval request {record_id} requires review"),
-                ))
+                Some(
+                    Signal::new(
+                        SignalKind::ApprovalWaiting,
+                        format!("approval:{record_id}:waiting"),
+                        format!("New approval request {record_id} requires review"),
+                    )
+                    .with_severity(Severity::Notable),
+                )
             }
             "contradiction_alert" => {
-                Some(Signal::new(
-                    SignalKind::WatchTriggered,
-                    Severity::Notable,
-                    format!("Knowledge graph contradiction detected on {record_id}"),
-                ))
+                Some(
+                    Signal::new(
+                        SignalKind::WatchTriggered,
+                        format!("contradiction:{record_id}"),
+                        format!("Knowledge graph contradiction detected on {record_id}"),
+                    )
+                    .with_severity(Severity::Notable),
+                )
             }
             _ => None,
         }

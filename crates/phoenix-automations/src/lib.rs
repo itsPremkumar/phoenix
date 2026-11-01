@@ -33,9 +33,13 @@
 pub mod cron;
 pub mod job;
 pub mod outcome;
+pub mod plugin;
+pub mod router;
 pub mod schedule;
 pub mod service;
 pub mod spec;
+
+pub use plugin::AutomationPlugin;
 
 pub use cron::{CronError, CronExpr};
 pub use job::{

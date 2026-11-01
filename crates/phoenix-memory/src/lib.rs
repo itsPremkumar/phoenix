@@ -56,6 +56,7 @@ pub mod health;
 pub mod policy;
 #[path = "plugins/plugin.rs"]
 pub mod plugin;
+pub mod router;
 #[path = "cognition/preferences.rs"]
 pub mod preferences;
 #[path = "retrieval/retrieval.rs"]

@@ -156,6 +156,10 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         // error instead of being silently ignored as unknown configuration.
         host_plugins.push(Arc::new(phoenix_graph_engine::GraphPlugin::disabled()));
     }
+    host_plugins.push(Arc::new(phoenix_continuity::ContinuityPlugin::new()));
+    host_plugins.push(Arc::new(phoenix_concurrency::ConcurrencyPlugin::new()));
+    host_plugins.push(Arc::new(phoenix_proactive::ProactivePlugin::new()));
+    host_plugins.push(Arc::new(phoenix_persistence::PersistencePlugin::new()));
     let bot_directory = Arc::new(phoenix_agent::BotDirectory::new(repos.bots()));
     host_plugins.push(Arc::new(phoenix_plugins::SharedServicePlugin::new(
         "phoenix.bots.directory",
@@ -799,6 +803,83 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     repos.configure_extras(&mut extras);
+
+    // Mount Graph Engine Plugin routes
+    if let Some(engine) = graph_engine.as_ref() {
+        let panel_api = Arc::new(phoenix_graph_engine::GraphPanelApi::new(Arc::new(engine.clone())));
+        if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+            phoenix_graph_engine::GraphPlugin::ID,
+            "/api/plugins/phoenix.graph.engine/v1",
+            phoenix_graph_engine::router::create_router(panel_api),
+        ) {
+            let _ = extras.register_plugin_routes(routes);
+            tracing::info!("mounted phoenix.graph.engine API routes");
+        }
+    }
+
+    // Mount Continuity Plugin routes
+    let continuity_identity = Arc::new(phoenix_continuity::IdentityResolver::new());
+    let continuity_handoff = Arc::new(phoenix_continuity::SessionHandoffManager::new());
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_continuity::ContinuityPlugin::ID,
+        "/api/plugins/phoenix.continuity.core/v1",
+        phoenix_continuity::router::create_router(continuity_identity, continuity_handoff, None),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.continuity.core API routes");
+    }
+
+    // Mount Concurrency Plugin routes
+    let concurrency_intake = phoenix_concurrency::TaskIntakeQueue::default();
+    let concurrency_scheduler = Arc::new(phoenix_concurrency::DagScheduler::new(concurrency_intake.clone()));
+    let concurrency_pools = phoenix_concurrency::WorkerPoolManager::new(phoenix_concurrency::WorkerPoolConfig::default());
+    let concurrency_backpressure = Arc::new(phoenix_concurrency::DynamicBackpressureController::default());
+    let concurrency_leases = Arc::new(phoenix_concurrency::LeaseManager::default());
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_concurrency::ConcurrencyPlugin::ID,
+        "/api/plugins/phoenix.concurrency.core/v1",
+        phoenix_concurrency::router::create_router(
+            concurrency_intake,
+            concurrency_scheduler,
+            concurrency_pools,
+            concurrency_backpressure,
+            concurrency_leases,
+        ),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.concurrency.core API routes");
+    }
+
+    // Mount Proactive Plugin routes
+    let proactive_inbox = Arc::new(phoenix_proactive::SuggestionInbox::new());
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_proactive::ProactivePlugin::ID,
+        "/api/plugins/phoenix.proactive.core/v1",
+        phoenix_proactive::router::create_router(proactive_inbox),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.proactive.core API routes");
+    }
+
+    // Mount Persistence Plugin routes
+    let persistence_checkpoints = Arc::new(phoenix_persistence::CheckpointStore::new());
+    let persistence_journal = Arc::new(phoenix_persistence::ExecutionJournal::new());
+    let persistence_idempotency = Arc::new(phoenix_persistence::IdempotencyLedger::new());
+    let persistence_supervisor = Arc::new(phoenix_persistence::ServiceSupervisor::default());
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_persistence::PersistencePlugin::ID,
+        "/api/plugins/phoenix.persistence.core/v1",
+        phoenix_persistence::router::create_router(
+            persistence_checkpoints,
+            persistence_journal,
+            persistence_idempotency,
+            persistence_supervisor,
+        ),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.persistence.core API routes");
+    }
+
     tracing::info!("startup checkpoint 5: extras configured");
     // Bind the JCode-inspired control-plane features into the runtime lifecycle
     // and start the supervisor that enforces background-run budgets and

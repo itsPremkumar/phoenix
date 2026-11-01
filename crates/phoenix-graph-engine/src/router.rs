@@ -34,10 +34,8 @@ pub struct ReconcileRequest {
 }
 
 #[derive(Deserialize)]
-pub struct DeliberationRequest {
+pub struct DeliberationParams {
     pub goal_id: String,
-    pub initial_hypothesis: String,
-    pub branches: Vec<String>,
 }
 
 pub fn create_router(panel_api: Arc<GraphPanelApi>) -> Router {
@@ -48,7 +46,7 @@ pub fn create_router(panel_api: Arc<GraphPanelApi>) -> Router {
         .route("/cpm", post(compute_cpm))
         .route("/reconcile", post(reconcile_drift))
         .route("/proactive/inbox", get(get_proactive_inbox))
-        .route("/got/deliberate", post(run_deliberation))
+        .route("/got/deliberate", get(get_deliberation_graph))
         .with_state(state)
 }
 
@@ -96,7 +94,7 @@ async fn reconcile_drift(
 ) -> Response {
     match state
         .panel_api
-        .reconcile_source_drift(&req.file_path, &req.new_content)
+        .check_source_drift(&req.file_path, Some(&req.new_content))
         .await
     {
         Ok(report) => Json(report).into_response(),
@@ -119,13 +117,13 @@ async fn get_proactive_inbox(State(state): State<GraphApiState>) -> Response {
     }
 }
 
-async fn run_deliberation(
+async fn get_deliberation_graph(
     State(state): State<GraphApiState>,
-    Json(req): Json<DeliberationRequest>,
+    Query(params): Query<DeliberationParams>,
 ) -> Response {
     match state
         .panel_api
-        .run_got_deliberation(&req.goal_id, &req.initial_hypothesis, req.branches)
+        .get_thought_graph(&params.goal_id)
         .await
     {
         Ok(top) => Json(top).into_response(),

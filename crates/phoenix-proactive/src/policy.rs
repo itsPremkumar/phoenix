@@ -11,8 +11,62 @@
 //! bound.
 
 use crate::feedback::SensitivityModel;
-use crate::signal::{Severity, Signal};
-use phoenix_config::ProactiveConfig;
+use crate::signal::{Severity, Signal, SignalKind};
+use chrono::Timelike;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum AutonomousMode {
+    Off,
+    ReversibleOnly,
+    Full,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum JudgmentMode {
+    Heuristic,
+    ModelAssisted,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ProactiveConfig {
+    pub enabled: bool,
+    pub tick_seconds: u64,
+    pub min_gap_minutes: u32,
+    pub max_items_per_day: u32,
+    pub quiet_start: Option<String>,
+    pub quiet_end: Option<String>,
+    pub autonomous_mode: AutonomousMode,
+    pub autonomous_daily_cap: u32,
+    pub judgment: JudgmentMode,
+    pub brief_enabled: bool,
+    pub brief_times: Vec<String>,
+    pub item_ttl_hours: u32,
+    pub severity_floor: Severity,
+    pub dedup_window_minutes: u32,
+    pub muted_kinds: Vec<SignalKind>,
+}
+
+impl Default for ProactiveConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            tick_seconds: 20,
+            min_gap_minutes: 45,
+            max_items_per_day: 4,
+            quiet_start: Some("22:00".into()),
+            quiet_end: Some("08:00".into()),
+            autonomous_mode: AutonomousMode::ReversibleOnly,
+            autonomous_daily_cap: 8,
+            judgment: JudgmentMode::Heuristic,
+            brief_enabled: true,
+            brief_times: vec!["09:00".into()],
+            item_ttl_hours: 72,
+            severity_floor: Severity::Notable,
+            dedup_window_minutes: 240,
+            muted_kinds: Vec::new(),
+        }
+    }
+}
 
 /// What the gate decided about one signal.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,7 +250,7 @@ impl<'a> GatePolicy<'a> {
         let (Some(start), Some(end)) = (parse_hhmm(start), parse_hhmm(end)) else {
             return false;
         };
-        let minute_of_day = now.time().num_minutes_from_midnight() as u32;
+        let minute_of_day = (now.time().num_seconds_from_midnight() / 60) as u32;
         if start <= end {
             minute_of_day >= start && minute_of_day < end
         } else {
