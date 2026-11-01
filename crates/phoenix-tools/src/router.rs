@@ -113,7 +113,11 @@ async fn invoke_handler(
         "call_id": call_id,
         "status": "completed",
         "decision": format!("{:?}", outcome.decision),
-        "output": outcome.output().clone().into_structured()
+        "output": {
+            "content": outcome.output().content,
+            "structured": outcome.output().structured,
+            "is_error": outcome.output().is_error,
+        }
     })))
 }
 

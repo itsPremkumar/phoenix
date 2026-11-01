@@ -1528,7 +1528,13 @@ pub fn router_with_extras(
     }
     let app = plugin_routes
         .into_iter()
-        .fold(app, |app, contribution| app.merge(contribution.router));
+        .fold(app, |app, contribution| {
+            if contribution.plugin_id == "phoenix.durable" || contribution.plugin_id == "phoenix.swarm.core" {
+                app.merge(contribution.router)
+            } else {
+                app.nest(&contribution.namespace, contribution.router)
+            }
+        });
     app.layer(cors)
         .layer(tower_http::catch_panic::CatchPanicLayer::custom(
             handle_panic,

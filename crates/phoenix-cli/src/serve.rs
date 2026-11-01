@@ -880,6 +880,78 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("mounted phoenix.persistence.core API routes");
     }
 
+    // Mount Memory Plugin routes
+    let memory_service = phoenix_memory::service::MemoryService::new(repos.memory());
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_memory::plugin::MemoryPlugin::ID,
+        "/api/plugins/phoenix.memory.core/v1",
+        phoenix_memory::router::create_router(memory_service),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.memory.core API routes");
+    }
+
+    // Mount Automation Plugin routes
+    let automation_service = Arc::new(phoenix_automations::service::AutomationService::new(repos.automations()));
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_automations::plugin::AutomationPlugin::ID,
+        "/api/plugins/phoenix.automation.core/v1",
+        phoenix_automations::router::create_router(automation_service),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.automation.core API routes");
+    }
+
+    // Mount Tools Plugin routes
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_tools::plugin::ToolsPlugin::ID,
+        "/api/plugins/phoenix.tools.core/v1",
+        phoenix_tools::router::create_router(Arc::new(tools.clone())),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.tools.core API routes");
+    }
+
+    // Mount Browser Plugin routes
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_browser::plugin::BrowserPlugin::ID,
+        "/api/plugins/phoenix.browser.core/v1",
+        phoenix_browser::router::create_router(),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.browser.core API routes");
+    }
+
+    // Mount Voice Plugin routes
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_voice::plugin::VoicePlugin::ID,
+        "/api/plugins/phoenix.voice.core/v1",
+        phoenix_voice::router::create_router(),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.voice.core API routes");
+    }
+
+    // Mount Collaboration Plugin routes
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_a2a::plugin::CollaborationPlugin::ID,
+        "/api/plugins/phoenix.collaboration.core/v1",
+        phoenix_a2a::router::create_router(),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.collaboration.core API routes");
+    }
+
+    // Mount Security Plugin routes
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_security::plugin::SecurityPlugin::ID,
+        "/api/plugins/phoenix.security.core/v1",
+        phoenix_security::router::create_router(),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.security.core API routes");
+    }
+
     tracing::info!("startup checkpoint 5: extras configured");
     // Bind the JCode-inspired control-plane features into the runtime lifecycle
     // and start the supervisor that enforces background-run budgets and

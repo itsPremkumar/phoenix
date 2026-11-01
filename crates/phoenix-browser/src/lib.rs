@@ -43,8 +43,12 @@ use tokio_tungstenite::tungstenite::Message;
 use futures_util::{SinkExt, StreamExt};
 
 pub mod engine;
+pub mod plugin;
+pub mod router;
 pub mod session;
 pub mod setup;
+
+pub use plugin::BrowserPlugin;
 
 pub use engine::{CdpDiscovery, Engine, LaunchedEngine, LaunchSpec, ObscuraVariant, SetupError};
 pub use session::{BrowserSession, PageHandle};

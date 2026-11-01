@@ -8,8 +8,10 @@ license.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+axum.workspace = true
 base64.workspace = true
 chrono.workspace = true
+phoenix-plugin-sdk.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

@@ -7621,11 +7621,15 @@ dependencies = [
 name = "phoenix-a2a"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "axum",
  "chrono",
  "phoenix-core",
+ "phoenix-plugin-sdk",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -8016,10 +8020,12 @@ name = "phoenix-browser"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum",
  "base64 0.22.1",
  "chrono",
  "flate2",
  "futures-util",
+ "phoenix-plugin-sdk",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -9445,9 +9451,12 @@ dependencies = [
 name = "phoenix-security"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "axum",
  "cap-fs-ext",
  "cap-std",
  "phoenix-core",
+ "phoenix-plugin-sdk",
  "rand 0.8.8",
  "regex",
  "serde",
@@ -9894,8 +9903,10 @@ name = "phoenix-voice"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum",
  "base64 0.22.1",
  "chrono",
+ "phoenix-plugin-sdk",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

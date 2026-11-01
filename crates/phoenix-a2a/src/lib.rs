@@ -23,6 +23,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use thiserror::Error;
 
+pub mod plugin;
+pub mod router;
+pub use plugin::CollaborationPlugin;
+
 /// The protocol version this surface implements.
 pub const PROTOCOL_VERSION: u32 = 1;
 

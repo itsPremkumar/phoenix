@@ -13,6 +13,10 @@ pub mod scan;
 pub mod secret;
 pub mod ssrf;
 pub mod taint;
+pub mod plugin;
+pub mod router;
+
+pub use plugin::SecurityPlugin;
 
 pub use capture::{is_sensitive_header, redact_headers, redact_json, redact_url};
 pub use consequence::{analyze, Consequence};
