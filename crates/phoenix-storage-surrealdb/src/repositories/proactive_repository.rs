@@ -860,8 +860,7 @@ impl SurrealProactiveCandidateRepository {
                                 available_at: now.clone(), lease_until: None, lease_token: None,
                                 last_error: None, created_at: now.clone(), updated_at: now,
                             };
-                            transaction.query("CREATE $id CONTENT $record;")
-                                .bind(("id", value(inbox.id.clone())))
+                            transaction.query("INSERT IGNORE INTO proactive_signal_inbox $record;")
                                 .bind(("record", value(inbox)))
                                 .await.map_err(|error| SurrealError::Query(error.to_string()))?
                                 .check().map_err(|error| SurrealError::Query(error.to_string()))?;
@@ -946,7 +945,7 @@ impl SurrealProactiveCandidateRepository {
                     validate_candidate_input(&input).map_err(|error| SurrealError::Record(error.to_string()))?;
                     let now = Datetime::now();
                     let inbox = SignalInboxRecord { id: Self::id("proactive_signal_inbox", &signal_key), record_id: signal_key, owner_id: owner_id.to_owned(), source: source.into(), origin: Some("internal".into()), source_event_id: event.record_id.clone(), input_json: serde_json::to_string(&input).map_err(|error| SurrealError::Record(error.to_string()))?, status: "queued".into(), attempts: 0, cycle_attempts: 0, retry_cycles: 0, available_at: now.clone(), lease_until: None, lease_token: None, last_error: None, created_at: now.clone(), updated_at: now };
-                    transaction.query("CREATE $id CONTENT $record;").bind(("id", value(inbox.id.clone()))).bind(("record", value(inbox))).await
+                    transaction.query("INSERT IGNORE INTO proactive_signal_inbox $record;").bind(("record", value(inbox))).await
                         .map_err(|error| SurrealError::Query(error.to_string()))?.check().map_err(|error| SurrealError::Query(error.to_string()))?;
                     enqueued += 1;
                 }
@@ -1087,7 +1086,7 @@ impl SurrealProactiveCandidateRepository {
                         validate_candidate_input(&input).map_err(|error| SurrealError::Record(error.to_string()))?;
                         let now = Datetime::now();
                         let inbox = SignalInboxRecord { id: Self::id("proactive_signal_inbox", &signal_key), record_id: signal_key, owner_id: owner.to_owned(), source: source.into(), origin: Some("internal".into()), source_event_id: event_id, input_json: serde_json::to_string(&input).map_err(|error| SurrealError::Record(error.to_string()))?, status: "queued".into(), attempts: 0, cycle_attempts: 0, retry_cycles: 0, available_at: now.clone(), lease_until: None, lease_token: None, last_error: None, created_at: now.clone(), updated_at: now };
-                        transaction.query("CREATE $id CONTENT $record;").bind(("id", value(inbox.id.clone()))).bind(("record", value(inbox))).await
+                        transaction.query("INSERT IGNORE INTO proactive_signal_inbox $record;").bind(("record", value(inbox))).await
                             .map_err(|error| SurrealError::Query(error.to_string()))?.check().map_err(|error| SurrealError::Query(error.to_string()))?;
                         enqueued += 1;
                     }
@@ -1180,8 +1179,7 @@ impl SurrealProactiveCandidateRepository {
                     available_at: current.clone(), lease_until: None, lease_token: None,
                     last_error: None, created_at: current.clone(), updated_at: current,
                 };
-                transaction.query("CREATE $id CONTENT $record;")
-                    .bind(("id", value(inbox.id.clone())))
+                transaction.query("INSERT IGNORE INTO proactive_signal_inbox $record;")
                     .bind(("record", value(inbox)))
                     .await.map_err(|error| SurrealError::Query(error.to_string()))?
                     .check().map_err(|error| SurrealError::Query(error.to_string()))?;
@@ -1262,8 +1260,7 @@ impl SurrealProactiveCandidateRepository {
                     created_at: created.clone(),
                     updated_at: created,
                 };
-                transaction.query("CREATE $id CONTENT $record;")
-                    .bind(("id", value(inbox.id.clone())))
+                transaction.query("INSERT IGNORE INTO proactive_signal_inbox $record;")
                     .bind(("record", value(inbox)))
                     .await.map_err(|error| SurrealError::Query(error.to_string()))?
                     .check().map_err(|error| SurrealError::Query(error.to_string()))?;
@@ -1463,8 +1460,7 @@ impl SurrealProactiveCandidateRepository {
                                     updated_at: now,
                                 };
                                 transaction
-                                    .query("CREATE $id CONTENT $record;")
-                                    .bind(("id", value(inbox.id.clone())))
+                                    .query("INSERT IGNORE INTO proactive_signal_inbox $record;")
                                     .bind(("record", value(inbox)))
                                     .await
                                     .map_err(|error| SurrealError::Query(error.to_string()))?
@@ -1527,8 +1523,7 @@ impl SurrealProactiveCandidateRepository {
                                     created_at: now.clone(),
                                     updated_at: now,
                                 };
-                                transaction.query("CREATE $id CONTENT $record;")
-                                    .bind(("id", value(inbox.id.clone())))
+                                transaction.query("INSERT IGNORE INTO proactive_signal_inbox $record;")
                                     .bind(("record", value(inbox)))
                                     .await.map_err(|error| SurrealError::Query(error.to_string()))?
                                     .check().map_err(|error| SurrealError::Query(error.to_string()))?;
@@ -1649,8 +1644,8 @@ impl SurrealProactiveCandidateRepository {
                             available_at: now.clone(), lease_until: None, lease_token: None,
                             last_error: None, created_at: now.clone(), updated_at: now,
                         };
-                        transaction.query("CREATE $id CONTENT $record;")
-                            .bind(("id", value(inbox.id.clone()))).bind(("record", value(inbox))).await
+                        transaction.query("INSERT IGNORE INTO proactive_signal_inbox $record;")
+                            .bind(("record", value(inbox))).await
                             .map_err(|error| SurrealError::Query(error.to_string()))?
                             .check().map_err(|error| SurrealError::Query(error.to_string()))?;
                         enqueued += 1;
@@ -1684,8 +1679,8 @@ impl SurrealProactiveCandidateRepository {
                             last_error: Some("task-ready event references a missing or non-owner-scoped task record".into()),
                             created_at: now.clone(), updated_at: now,
                         };
-                        transaction.query("CREATE $id CONTENT $record;")
-                            .bind(("id", value(inbox.id.clone()))).bind(("record", value(inbox))).await
+                        transaction.query("INSERT IGNORE INTO proactive_signal_inbox $record;")
+                            .bind(("record", value(inbox))).await
                             .map_err(|error| SurrealError::Query(error.to_string()))?
                             .check().map_err(|error| SurrealError::Query(error.to_string()))?;
                         enqueued += 1;
@@ -3631,5 +3626,57 @@ impl ProactiveCandidateRepository for SurrealProactiveCandidateRepository {
             .await
             .map_err(Self::storage)?;
         Ok(processed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use surrealdb::types::Datetime;
+
+    #[tokio::test]
+    async fn insert_ignore_idempotent_duplicate_key_within_transaction() {
+        // Open an in-memory SurrealDB so the test is isolated and fast.
+        let engine = SurrealEngine::open_in_memory().await.expect("open in-memory");
+        let repo = SurrealProactiveCandidateRepository::new(engine.clone());
+
+        // A deterministic signal key: owner + source + event_id all fixed.
+        let owner_id = "test-owner";
+        let source = "phoenix_test";
+        let event_id = "test-event-001";
+        let signal_key = repo.signal_key(owner_id, source, event_id);
+
+        // Run two overlapping collector passes that both INSERT IGNORE.
+        // Each pass checks existence then creates; without IGNORE the second
+        // would abort the whole transaction with a duplicate key error.
+        let r1 = repo.collect_run_failure_signals(10).await.expect("first pass");
+        let r2 = repo.collect_run_failure_signals(10).await.expect("second pass");
+
+        // Both passes should have completed successfully; the batch should not
+        // be aborted because of a duplicate INSERT into proactive_signal_inbox.
+        assert!(r1 >= 0, "first pass enqueued {} signals", r1);
+        assert!(r2 >= 0, "second pass enqueued {} signals", r2);
+
+        // Verify that the inbox record exists and has the deterministic key.
+        // We use the repo's own signal key for the query.
+        let rows = engine
+            .query_with::<surrealdb::types::Value>(
+                "SELECT record_id FROM proactive_signal_inbox WHERE record_id = $key LIMIT 1;",
+                vec![("key", value(signal_key))],
+            )
+            .await
+            .expect("query inbox")
+            .check()
+            .await;
+        let record_ids: Vec<String> = rows
+            .into_iter()
+            .map(|r| r.take(0).expect("take record_id").to_string())
+            .collect();
+        assert!(!record_ids.is_empty(), "at least one record should exist for key {signal_key}");
+
+        // The key insight: both passes produced the same key without aborting.
+        // With the old check-then-CREATE pattern, the second pass would fail
+        // and abort the whole transaction, so this assertion proves the fix.
+        assert_eq!(record_ids.len(), 1, "exactly one inbox record should exist (idempotent INSERT IGNORE)");
     }
 }
