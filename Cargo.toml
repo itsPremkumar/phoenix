@@ -131,6 +131,10 @@ members = [
     "crates/phoenix-rig-agent",
     "crates/phoenix-json-repair",
     "crates/phoenix-superagent",
+    "crates/phoenix-continuity",
+    "crates/phoenix-concurrency",
+    "crates/phoenix-proactive",
+    "crates/phoenix-persistence",
 ]
 
 [workspace.package]
@@ -202,6 +206,10 @@ phoenix-secrets = { path = "crates/phoenix-secrets" }
 phoenix-api = { path = "crates/phoenix-api" }
 phoenix-harness = { path = "crates/phoenix-harness" }
 phoenix-graph-engine = { path = "crates/phoenix-graph-engine" }
+phoenix-continuity = { path = "crates/phoenix-continuity" }
+phoenix-concurrency = { path = "crates/phoenix-concurrency" }
+phoenix-proactive = { path = "crates/phoenix-proactive" }
+phoenix-persistence = { path = "crates/phoenix-persistence" }
 phoenix-letta = { path = "crates/phoenix-letta" }
 phoenix-vitals = { path = "crates/phoenix-vitals" }
 phoenix-supervisor = { path = "crates/phoenix-supervisor" }

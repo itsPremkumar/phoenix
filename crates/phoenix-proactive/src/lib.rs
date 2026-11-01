@@ -40,22 +40,32 @@
 //! `docs/PROACTIVE_AGENT.md`.
 
 pub mod brief;
+pub mod changefeed;
 pub mod engine;
+pub mod envelope;
 pub mod feedback;
+pub mod inbox;
 pub mod item;
 pub mod judgment;
+pub mod mandate;
+pub mod plugin;
 pub mod policy;
 pub mod signal;
 pub mod watch;
 
 pub use brief::{Brief, BriefKind, BriefInputs};
+pub use changefeed::ChangefeedConsumer;
 pub use engine::{EngineStatus, ProactiveEngine, TickSummary};
+pub use envelope::{EventActor, PhoenixEventEnvelope};
 pub use feedback::{FeedbackDecision, SensitivityModel};
+pub use inbox::{SuggestionCard, SuggestionInbox, SuggestionStatus};
 pub use item::{
     ItemStatus, Proposal, ProposalKind, Proposals, ProactiveItem, ReversibilityTier,
 };
 pub use judgment::{Judgment, Judge, ModelCall, Verdict};
+pub use mandate::{AutonomyLevel, OperatorMandate};
 pub use phoenix_storage_surrealdb::proactive::{KindDecisionCounts, RunOutcome, WaitingApproval};
+pub use plugin::ProactivePlugin;
 pub use policy::{DeferralReason, DropReason, GateOutcome, GatePolicy};
 pub use signal::{Severity, Signal, SignalKind};
 pub use watch::{WatchMetric, WatchOp, WatchRule};

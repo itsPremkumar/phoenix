@@ -15,17 +15,20 @@ use serde_json::{json, Value};
 use tokio::sync::RwLock;
 
 use crate::compute::InProcessGraph;
-use crate::domains::execution::TaskNode;
-use crate::domains::knowledge::EntityKind;
 use crate::got::ThoughtGraph;
-use crate::hipporag::HippoMemoryGraph;
-use crate::pcst::{PcstEdge, PcstNode, PcstPruner};
-use crate::proactive::{ChangefeedEvent, ProactiveChangefeedWatcher};
-use crate::resolution::EntityResolutionEngine;
 use crate::service::GraphEngine;
-use crate::workflow_dag::DurableWorkflowManager;
 use crate::types::{GraphIngest, GraphQuery, SearchMode};
 use phoenix_storage_surrealdb::GraphScope;
+
+fn json_output(val: Value) -> ToolOutput {
+    ToolOutput {
+        content: serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string()),
+        structured: Some(val),
+        is_error: false,
+        truncated: false,
+        duration_ms: 0,
+    }
+}
 
 /// 1. Graph Query & Retrieval Tool
 pub struct GraphQueryTool {
@@ -51,7 +54,7 @@ impl GraphQueryTool {
                 },
                 "required": ["query"]
             }),
-            RiskLevel::Low,
+            RiskLevel::ReadOnly,
         );
         Self { engine, spec }
     }
@@ -59,8 +62,12 @@ impl GraphQueryTool {
 
 #[async_trait]
 impl PhoenixTool for GraphQueryTool {
-    fn spec(&self) -> &ToolSpec {
-        &self.spec
+    fn plugin_id(&self) -> &str {
+        "phoenix.graph.engine"
+    }
+
+    fn spec(&self) -> ToolSpec {
+        self.spec.clone()
     }
 
     async fn execute(&self, arguments: &Value) -> ToolOutput {
@@ -82,6 +89,7 @@ impl PhoenixTool for GraphQueryTool {
             .unwrap_or("default");
 
         let scope = GraphScope {
+            owner_id: "system".into(),
             workspace: workspace.to_string(),
         };
 
@@ -94,7 +102,7 @@ impl PhoenixTool for GraphQueryTool {
         match self.engine.query(&scope, query).await {
             Ok(bundle) => {
                 let context = crate::search::render_context(&bundle);
-                ToolOutput::success(json!({
+                json_output(json!({
                     "trace": bundle.trace,
                     "entities_count": bundle.entities.len(),
                     "relations_count": bundle.relations.len(),
@@ -128,7 +136,7 @@ impl GraphIngestTool {
                 },
                 "required": ["text", "title"]
             }),
-            RiskLevel::Low,
+            RiskLevel::Mutating,
         );
         Self { engine, spec }
     }
@@ -136,8 +144,12 @@ impl GraphIngestTool {
 
 #[async_trait]
 impl PhoenixTool for GraphIngestTool {
-    fn spec(&self) -> &ToolSpec {
-        &self.spec
+    fn plugin_id(&self) -> &str {
+        "phoenix.graph.engine"
+    }
+
+    fn spec(&self) -> ToolSpec {
+        self.spec.clone()
     }
 
     async fn execute(&self, arguments: &Value) -> ToolOutput {
@@ -160,6 +172,7 @@ impl PhoenixTool for GraphIngestTool {
             .unwrap_or("default");
 
         let scope = GraphScope {
+            owner_id: "system".into(),
             workspace: workspace.to_string(),
         };
 
@@ -171,7 +184,7 @@ impl PhoenixTool for GraphIngestTool {
         };
 
         match self.engine.ingest(&scope, ingest).await {
-            Ok(report) => ToolOutput::success(json!(report)),
+            Ok(report) => json_output(json!(report)),
             Err(e) => ToolOutput::error(format!("Graph ingestion failed: {e}")),
         }
     }
@@ -216,7 +229,7 @@ impl GraphComputeTool {
                 },
                 "required": ["operation", "nodes", "edges"]
             }),
-            RiskLevel::Low,
+            RiskLevel::ReadOnly,
         );
         Self { spec }
     }
@@ -224,8 +237,12 @@ impl GraphComputeTool {
 
 #[async_trait]
 impl PhoenixTool for GraphComputeTool {
-    fn spec(&self) -> &ToolSpec {
-        &self.spec
+    fn plugin_id(&self) -> &str {
+        "phoenix.graph.engine"
+    }
+
+    fn spec(&self) -> ToolSpec {
+        self.spec.clone()
     }
 
     async fn execute(&self, arguments: &Value) -> ToolOutput {
@@ -257,28 +274,28 @@ impl PhoenixTool for GraphComputeTool {
         match op {
             "cycle_check" => {
                 let (has_cycle, cycles) = graph.detect_cycles();
-                ToolOutput::success(json!({ "has_cycle": has_cycle, "cycles": cycles }))
+                json_output(json!({ "has_cycle": has_cycle, "cycles": cycles }))
             }
             "topological_sort" => match graph.topological_sort() {
-                Ok(order) => ToolOutput::success(json!({ "topological_order": order })),
+                Ok(order) => json_output(json!({ "topological_order": order })),
                 Err(e) => ToolOutput::error(e),
             },
             "shortest_path" => {
                 let start = arguments.get("start_node").and_then(|v| v.as_str()).unwrap_or("");
                 let target = arguments.get("target_node").and_then(|v| v.as_str()).unwrap_or("");
                 match graph.shortest_path(start, target) {
-                    Some((cost, path)) => ToolOutput::success(json!({ "cost": cost, "path": path })),
+                    Some((cost, path)) => json_output(json!({ "cost": cost, "path": path })),
                     None => ToolOutput::error("No path found between specified nodes"),
                 }
             }
             "cpm_analysis" => match graph.critical_path_analysis() {
-                Ok(cpm) => ToolOutput::success(json!(cpm)),
+                Ok(cpm) => json_output(json!(cpm)),
                 Err(e) => ToolOutput::error(e),
             },
             "impact_propagation" => {
                 let seed = arguments.get("start_node").and_then(|v| v.as_str()).unwrap_or("");
                 let impacted = graph.impact_propagation(seed, 4);
-                ToolOutput::success(json!({ "impacted_nodes": impacted }))
+                json_output(json!({ "impacted_nodes": impacted }))
             }
             other => ToolOutput::error(format!("Unknown compute operation: {other}")),
         }
@@ -312,7 +329,7 @@ impl GraphOfThoughtsTool {
                 },
                 "required": ["action"]
             }),
-            RiskLevel::Low,
+            RiskLevel::ReadOnly,
         );
         Self {
             state: Arc::new(RwLock::new(ThoughtGraph::new(goal_id))),
@@ -323,8 +340,12 @@ impl GraphOfThoughtsTool {
 
 #[async_trait]
 impl PhoenixTool for GraphOfThoughtsTool {
-    fn spec(&self) -> &ToolSpec {
-        &self.spec
+    fn plugin_id(&self) -> &str {
+        "phoenix.graph.engine"
+    }
+
+    fn spec(&self) -> ToolSpec {
+        self.spec.clone()
     }
 
     async fn execute(&self, arguments: &Value) -> ToolOutput {
@@ -339,14 +360,14 @@ impl PhoenixTool for GraphOfThoughtsTool {
             "create_root" => {
                 let content = arguments.get("content").and_then(|v| v.as_str()).unwrap_or("");
                 let root_id = got.create_root(content);
-                ToolOutput::success(json!({ "root_thought_id": root_id }))
+                json_output(json!({ "root_thought_id": root_id }))
             }
             "branch" => {
                 let parent_id = arguments.get("parent_id").and_then(|v| v.as_str()).unwrap_or("");
                 let content = arguments.get("content").and_then(|v| v.as_str()).unwrap_or("");
                 let score = arguments.get("score").and_then(|v| v.as_f64()).unwrap_or(0.8);
                 match got.branch_thought(parent_id, content, score) {
-                    Ok(id) => ToolOutput::success(json!({ "branch_thought_id": id })),
+                    Ok(id) => json_output(json!({ "branch_thought_id": id })),
                     Err(e) => ToolOutput::error(e),
                 }
             }
@@ -358,7 +379,7 @@ impl PhoenixTool for GraphOfThoughtsTool {
                 let content = arguments.get("content").and_then(|v| v.as_str()).unwrap_or("");
                 let score = arguments.get("score").and_then(|v| v.as_f64()).unwrap_or(0.9);
                 match got.merge_thoughts(parent_ids, content, score) {
-                    Ok(id) => ToolOutput::success(json!({ "merged_thought_id": id })),
+                    Ok(id) => json_output(json!({ "merged_thought_id": id })),
                     Err(e) => ToolOutput::error(e),
                 }
             }
@@ -368,18 +389,18 @@ impl PhoenixTool for GraphOfThoughtsTool {
                 let content = arguments.get("content").and_then(|v| v.as_str()).unwrap_or("");
                 let score = arguments.get("score").and_then(|v| v.as_f64()).unwrap_or(0.95);
                 match got.feedback_loop(target_id, critique, content, score) {
-                    Ok(id) => ToolOutput::success(json!({ "refined_thought_id": id })),
+                    Ok(id) => json_output(json!({ "refined_thought_id": id })),
                     Err(e) => ToolOutput::error(e),
                 }
             }
             "prune" => {
                 let thought_id = arguments.get("parent_id").and_then(|v| v.as_str()).unwrap_or("");
                 got.prune_branch(thought_id);
-                ToolOutput::success(json!({ "pruned": thought_id }))
+                json_output(json!({ "pruned": thought_id }))
             }
             "top_thoughts" => {
                 let top = got.top_active_thoughts();
-                ToolOutput::success(json!({ "top_thoughts": top }))
+                json_output(json!({ "top_thoughts": top }))
             }
             other => ToolOutput::error(format!("Unknown GoT action: {other}")),
         }

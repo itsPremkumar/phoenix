@@ -68,7 +68,7 @@ tower-http.workspace = true
 tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
-phoenix-graphrag.workspace = true
+phoenix-graph-engine.workspace = true
 phoenix-durable-api.workspace = true
 mdns-sd.workspace = true
 

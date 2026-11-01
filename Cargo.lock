@@ -7892,7 +7892,7 @@ dependencies = [
  "phoenix-epistemic",
  "phoenix-evals",
  "phoenix-evolution",
- "phoenix-graphrag",
+ "phoenix-graph-engine",
  "phoenix-identity",
  "phoenix-learning",
  "phoenix-letta",
@@ -8115,7 +8115,7 @@ dependencies = [
  "phoenix-durable-storage",
  "phoenix-evolution",
  "phoenix-execpolicy",
- "phoenix-graphrag",
+ "phoenix-graph-engine",
  "phoenix-harness",
  "phoenix-hooks",
  "phoenix-identity",
@@ -8216,6 +8216,23 @@ name = "phoenix-command-analysis"
 version = "0.1.0"
 
 [[package]]
+name = "phoenix-concurrency"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "parking_lot",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-config"
 version = "0.1.0"
 dependencies = [
@@ -8252,6 +8269,24 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "phoenix-continuity"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "parking_lot",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -8588,13 +8623,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-graphrag"
+name = "phoenix-graph-engine"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
  "phoenix-core",
  "phoenix-models",
+ "phoenix-plugin-sdk",
  "phoenix-plugins",
  "phoenix-storage-surrealdb",
  "serde",
@@ -9026,6 +9062,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-persistence"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "parking_lot",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-pipeline"
 version = "0.1.0"
 dependencies = [
@@ -9077,6 +9130,24 @@ dependencies = [
  "toml 0.8.23",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "phoenix-proactive"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-events",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

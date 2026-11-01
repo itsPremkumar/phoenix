@@ -61,6 +61,7 @@ impl GraphPanelApi {
         max_depth: u8,
     ) -> Result<Value, String> {
         let scope = GraphScope {
+            owner_id: "system".to_string(),
             workspace: workspace.to_string(),
         };
 
@@ -84,24 +85,24 @@ impl GraphPanelApi {
         }));
 
         for rel in &detail.relations {
-            let other_id = if rel.source == entity_id {
-                &rel.target
+            let other_id = if rel.from_entity == entity_id {
+                &rel.to_entity
             } else {
-                &rel.source
+                &rel.from_entity
             };
 
             nodes.push(json!({
                 "id": other_id,
-                "name": other_id,
+                "name": if other_id == &rel.to_entity { &rel.to_name } else { &rel.from_name },
                 "type": "Entity",
             }));
 
             edges.push(json!({
-                "source": rel.source,
-                "target": rel.target,
+                "source": rel.from_entity,
+                "target": rel.to_entity,
                 "predicate": rel.predicate,
                 "fact": rel.fact,
-                "confidence": rel.confidence,
+                "confidence": rel.score,
             }));
         }
 

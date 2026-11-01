@@ -69,7 +69,7 @@ phoenix-hooks.workspace = true
 ratatui = "0.29"
 crossterm = "0.28"
 phoenix-security.workspace = true
-phoenix-graphrag.workspace = true
+phoenix-graph-engine.workspace = true
 phoenix-supervisor.workspace = true
 phoenix-subagents = { workspace = true, features = ["surreal"] }
 phoenix-swarm.workspace = true

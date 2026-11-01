@@ -100,7 +100,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     if config.graph.enabled
         && config
             .plugins
-            .get(phoenix_graphrag::GraphPlugin::ID)
+            .get(phoenix_graph_engine::GraphPlugin::ID)
             .is_some_and(|activation| !activation.enabled)
     {
         return Err(
@@ -145,16 +145,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         audit_recorder,
     )?));
     if let Some(engine) = graph_engine.as_ref() {
-        host_plugins.push(Arc::new(phoenix_graphrag::GraphPlugin::new(engine.clone())));
+        host_plugins.push(Arc::new(phoenix_graph_engine::GraphPlugin::new(engine.clone())));
     } else if config
         .plugins
-        .contains_key(phoenix_graphrag::GraphPlugin::ID)
+        .contains_key(phoenix_graph_engine::GraphPlugin::ID)
     {
         // Preserve an explicit plugin activation entry in the inventory even when the
         // graph feature is off. Disabled entries do not open a datastore; an explicitly
         // enabled plugin without graph configuration fails during activation with a clear
         // error instead of being silently ignored as unknown configuration.
-        host_plugins.push(Arc::new(phoenix_graphrag::GraphPlugin::disabled()));
+        host_plugins.push(Arc::new(phoenix_graph_engine::GraphPlugin::disabled()));
     }
     let bot_directory = Arc::new(phoenix_agent::BotDirectory::new(repos.bots()));
     host_plugins.push(Arc::new(phoenix_plugins::SharedServicePlugin::new(
@@ -301,8 +301,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     .await
     .map_err(|error| error.to_string())?;
     let graph = if config.graph.enabled {
-        let service = plugin_host.service::<phoenix_graphrag::GraphEngine>(
-            phoenix_graphrag::GraphPlugin::SERVICE,
+        let service = plugin_host.service::<phoenix_graph_engine::GraphEngine>(
+            phoenix_graph_engine::GraphPlugin::SERVICE,
         )
         .map_err(|error| {
             anyhow::anyhow!(
@@ -1471,9 +1471,9 @@ impl EngineRepos {
 async fn build_graph_engine(
     _config: &Config,
     repos: &EngineRepos,
-) -> Result<phoenix_graphrag::GraphEngine, String> {
+) -> Result<phoenix_graph_engine::GraphEngine, String> {
     match repos {
-        EngineRepos::Surreal(repositories) => phoenix_graphrag::GraphEngine::offline(
+        EngineRepos::Surreal(repositories) => phoenix_graph_engine::GraphEngine::offline(
             phoenix_storage_surrealdb::SurrealGraphRepository::from_engine(
                 repositories.engine.clone(),
             ),

@@ -486,7 +486,7 @@ async fn test_graph_compute_tool_operations() {
 #[tokio::test]
 async fn test_graph_of_thoughts_tool_operations() {
     use phoenix_plugin_sdk::PhoenixTool;
-    use phoenix_graphrag::GraphOfThoughtsTool;
+    use phoenix_graph_engine::GraphOfThoughtsTool;
 
     let tool = GraphOfThoughtsTool::new("goal_ai_agent");
     assert_eq!(tool.spec().name, "graph_of_thoughts");

@@ -48,7 +48,7 @@ async fn app_with_graph() -> axum::Router {
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
     let engine = SurrealEngine::open_in_memory().await.unwrap();
     let repository = SurrealGraphRepository::from_engine(engine);
-    let graph = phoenix_graphrag::GraphEngine::offline(repository).unwrap();
+    let graph = phoenix_graph_engine::GraphEngine::offline(repository).unwrap();
     phoenix_api::router_with_extras(
         sqlite,
         config,

@@ -16,7 +16,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 
-use phoenix_graphrag::{GraphIngest, GraphQuery, GraphScope, SearchMode};
+use phoenix_graph_engine::{GraphIngest, GraphQuery, GraphScope, SearchMode};
 
 use crate::AppState;
 

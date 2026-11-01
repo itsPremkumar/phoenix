@@ -994,7 +994,7 @@ pub async fn build_tooling_with(
         if id == phoenix_cognition::CognitionPlugin::ID
             || id == phoenix_swarm::SwarmPlugin::ID
             || id == phoenix_subagents::SurrealSubagentStorePlugin::ID
-            || id == phoenix_graphrag::GraphPlugin::ID
+            || id == phoenix_graph_engine::GraphPlugin::ID
             || id == phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID
         {
             // These feature plugins default on when composed, while an explicit operator

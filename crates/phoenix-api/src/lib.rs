@@ -244,7 +244,7 @@ pub struct AppState {
     ///
     /// Optional for the same reason: an installation that did not turn it on
     /// does not get one, and `/api/graph/*` answers `501` rather than pretending.
-    pub(crate) graph: Option<std::sync::Arc<phoenix_graphrag::GraphEngine>>,
+    pub(crate) graph: Option<std::sync::Arc<phoenix_graph_engine::GraphEngine>>,
 }
 
 impl AppState {
@@ -687,7 +687,7 @@ pub struct Extras {
     /// The stateful-agent layer, when it is enabled.
     pub letta: Option<phoenix_letta::LettaService>,
     /// The graph-engineering engine, when it is enabled.
-    pub graph: Option<std::sync::Arc<phoenix_graphrag::GraphEngine>>,
+    pub graph: Option<std::sync::Arc<phoenix_graph_engine::GraphEngine>>,
     /// The memory service mounted by the active plugin host. When supplied, API routes and the
     /// agent runner share this exact lifecycle-managed service instance.
     pub memory_service: Option<std::sync::Arc<MemoryService>>,
@@ -7625,16 +7625,16 @@ mod tests {
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-        let engine = phoenix_graphrag::GraphEngine::open_in_memory()
+        let engine = phoenix_graph_engine::GraphEngine::open_in_memory()
             .await
             .unwrap();
-        let plugin = std::sync::Arc::new(phoenix_graphrag::GraphPlugin::new(engine));
+        let plugin = std::sync::Arc::new(phoenix_graph_engine::GraphPlugin::new(engine));
         let mut plugins = phoenix_plugins::PluginSet::new();
         plugins.register(plugin).unwrap();
         let mut activation = phoenix_plugins::PluginActivation::default();
         activation.grants.insert("services.register".to_string());
         plugins
-            .configure(phoenix_graphrag::GraphPlugin::ID, activation)
+            .configure(phoenix_graph_engine::GraphPlugin::ID, activation)
             .unwrap();
         let mut host = phoenix_plugins::PluginHost::new();
         plugins
@@ -7642,7 +7642,7 @@ mod tests {
             .await
             .unwrap();
         let hosted_engine = host
-            .service::<phoenix_graphrag::GraphEngine>(phoenix_graphrag::GraphPlugin::SERVICE)
+            .service::<phoenix_graph_engine::GraphEngine>(phoenix_graph_engine::GraphPlugin::SERVICE)
             .unwrap();
         let app = router_with_extras(
             store,

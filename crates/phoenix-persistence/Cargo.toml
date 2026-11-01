@@ -1,0 +1,20 @@
+[package]
+name = "phoenix-persistence"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Phoenix Persistence Engine: durable workflow checkpoints, execution journaling, crash recovery, and service supervision"
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+parking_lot.workspace = true
+phoenix-core.workspace = true
+phoenix-plugin-sdk.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
