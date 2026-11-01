@@ -35,6 +35,7 @@ use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::str::FromStr;
 use tower_http::cors::{AllowOrigin, CorsLayer};
+use tower_http::services::{ServeDir, ServeFile};
 
 use crate::auth::AuthService;
 
@@ -1048,7 +1049,6 @@ pub fn router_with_extras(
             require_memory_plugin,
         ));
     let app = Router::new()
-        .route("/", get(frontend_redirect))
         .route("/api/health", get(health))
         // Alpha also exposes the probes at the root; same handler, no second implementation.
         .route("/health", get(health))
@@ -1307,6 +1307,22 @@ pub fn router_with_extras(
                 }
             },
         ));
+    // Serve the Vite production build (dist/) when it is available, so the
+    // runtime can host the UI itself. Otherwise fall back to the legacy
+    // redirect to a separately running frontend (dev workflow).
+    let frontend_dir = std::env::var("PHOENIX_FRONTEND_DIR")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "apps/frontend/dist".to_string());
+    let app = if std::path::Path::new(&frontend_dir).join("index.html").exists() {
+        app.fallback_service(ServeDir::new(&frontend_dir).fallback(ServeFile::new(format!(
+            "{}/index.html",
+            frontend_dir
+        ))))
+    } else {
+        app.route("/", get(frontend_redirect))
+    };
     let app_state = AppState {
             store: store.clone(),
             background_job_dispatcher: background_jobs::BackgroundJobDispatcher::new(
