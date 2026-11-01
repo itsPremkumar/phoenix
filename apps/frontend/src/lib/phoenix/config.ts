@@ -14,13 +14,17 @@
 /** The Phoenix runtime's default listener, from `phoenix.toml.example`. */
 export const DEFAULT_PHOENIX_BASE_URL = "http://127.0.0.1:8181";
 
-/** Read an environment variable in both Next.js (process.env) and Vite (import.meta.env). */
+/** Read an environment variable in Vite (injected global) or Node (process.env). */
 function readEnv(key: string): string | undefined {
+  // Vite build injects __PHOENIX_API_URL__ / __PHOENIX_API_TOKEN__ (see vite.config.ts).
   try {
-    const meta = (import.meta as { env?: Record<string, string | undefined> } | undefined)?.env;
-    if (meta && meta[key]) return meta[key];
+    const g = globalThis as Record<string, unknown>;
+    const viteKey = key === "VITE_PHOENIX_API_URL" || key === "PHOENIX_API_URL" ? "__PHOENIX_API_URL__" : key === "VITE_PHOENIX_API_TOKEN" || key === "PHOENIX_API_TOKEN" ? "__PHOENIX_API_TOKEN__" : null;
+    if (viteKey && typeof g[viteKey] === "string" && (g[viteKey] as string) !== "") {
+      return g[viteKey] as string;
+    }
   } catch {
-    // import.meta may not exist in CommonJS/Node contexts; fall through.
+    // ignore
   }
   if (typeof process !== "undefined" && process.env && process.env[key]) return process.env[key];
   return undefined;

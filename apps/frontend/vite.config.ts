@@ -4,6 +4,10 @@ import path from "node:path";
 
 export default defineConfig({
   plugins: [react()],
+  define: {
+    __PHOENIX_API_URL__: JSON.stringify(process.env.VITE_PHOENIX_API_URL || ""),
+    __PHOENIX_API_TOKEN__: JSON.stringify(process.env.VITE_PHOENIX_API_TOKEN || ""),
+  },
   resolve: {
     alias: { "@": path.resolve(__dirname, "src") },
   },

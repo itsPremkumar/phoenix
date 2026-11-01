@@ -1,5 +1,3 @@
-import { phoenixFetch } from "./phoenix/client";
-
 function normalizeGatewayBase(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, "");
   if (!trimmed) return "/api";
@@ -19,8 +17,9 @@ function normalizeGatewayBase(value: string): string {
 
 const _env = (key: string): string | undefined => {
   try {
-    const meta = (import.meta as { env?: Record<string, string | undefined> } | undefined)?.env;
-    if (meta && meta[key]) return meta[key];
+    const g = globalThis as Record<string, unknown>;
+    const mapped = key === "VITE_GATEWAY_URL" || key === "NEXT_PUBLIC_GATEWAY_URL" ? null : null;
+    void mapped;
   } catch {
     // ignore
   }
@@ -106,14 +105,26 @@ export function createApiClient(options: {
       const token = csrfToken(cookie);
       if (token) headers.set("X-CSRF-Token", token);
     }
-    const request = options.request || phoenixFetch;
+    const phoenixFetch = (globalThis as { __phoenixFetch__?: (path: string, init?: RequestInit) => Promise<Response> }).__phoenixFetch__;
+    const transport = options.request || phoenixFetch;
     let response: Response;
     try {
-      response = await request(path, {
-        ...init,
-        method,
-        headers,
-      });
+      if (transport) {
+        response = await transport(path, {
+          ...init,
+          method,
+          headers,
+        });
+      } else {
+        const url = apiUrl(path, options.baseUrl);
+        response = await (options.fetch || globalThis.fetch)(url, {
+          ...init,
+          method,
+          headers,
+          credentials: "include",
+          redirect: "error",
+        });
+      }
     } catch {
       throw new ApiClientError(init.signal?.aborted ? "stopped" : "network");
     }

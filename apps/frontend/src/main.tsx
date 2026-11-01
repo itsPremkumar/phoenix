@@ -5,8 +5,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
+import { phoenixFetch } from "./lib/phoenix/client";
 import "./app/globals.css";
 import "./components/lion-pet/lion-pet.css";
+
+// Expose the client-side relay so api-client can apply contract transforms
+// without a static import (which would break the Node test loader).
+(globalThis as { __phoenixFetch__?: typeof phoenixFetch }).__phoenixFetch__ = phoenixFetch;
 
 const queryClient = new QueryClient({
   defaultOptions: {
