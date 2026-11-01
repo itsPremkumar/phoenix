@@ -40,6 +40,9 @@ impl GraphPlugin {
             "knowledge.graph.ingest".into(),
             "knowledge.graph.query".into(),
             "knowledge.graph.analysis".into(),
+            "knowledge.graph.got".into(),
+            "knowledge.graph.proactive".into(),
+            "knowledge.graph.cpm".into(),
         ]);
         manifest.requested_permissions.insert("services.register".into());
         Self { manifest, engine: None }
@@ -61,7 +64,13 @@ impl PhoenixPlugin for GraphPlugin {
             })?;
         context
             .register_service(Self::SERVICE, engine.clone())
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+
+        let _ = context.register_tool(Arc::new(crate::tools::GraphQueryTool::new(engine.clone())));
+        let _ = context.register_tool(Arc::new(crate::tools::GraphIngestTool::new(engine.clone())));
+        let _ = context.register_tool(Arc::new(crate::tools::GraphComputeTool::new()));
+        let _ = context.register_tool(Arc::new(crate::tools::GraphOfThoughtsTool::new("global_got")));
+        Ok(())
     }
 
     async fn health_check(&self) -> Result<(), String> {

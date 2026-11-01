@@ -5,9 +5,10 @@ use phoenix_graphrag::{
         execution::{TaskExecutionState, TaskNode},
         knowledge::{ClaimStatus, EntityKind, KnowledgeClaim, KnowledgeEntity},
     },
-    ChangefeedEvent, DurableWorkflowManager, EntityResolutionEngine, InProcessGraph,
-    MatchTier, ProactiveChangefeedWatcher, ProactiveTriggerType, RawEvidenceCandidate,
-    StagedHybridGraphRag,
+    AstGraphExtractor, AstSymbolKind, ChangefeedEvent, DriftSeverity, DurableWorkflowManager,
+    EntityResolutionEngine, HippoMemoryGraph, InProcessGraph, MatchTier, PcstEdge, PcstNode,
+    PcstPruner, ProactiveChangefeedWatcher, ProactiveTriggerType, RawEvidenceCandidate,
+    SourceDriftWatcher, StagedHybridGraphRag, ThoughtGraph, ThoughtState,
 };
 use serde_json::json;
 
@@ -291,4 +292,210 @@ fn test_knowledge_graph_entity_and_claim_domain() {
         created_at: chrono::Utc::now(),
     };
     assert_eq!(claim.status, ClaimStatus::UserConfirmed);
+}
+
+#[test]
+fn test_graph_of_thoughts_branching_merging_and_loops() {
+    let mut got = ThoughtGraph::new("goal_distributed_kv");
+
+    // 1. Root thought
+    let root = got.create_root("Design fault-tolerant KV store");
+
+    // 2. Branching two independent hypotheses
+    let branch_raft = got.branch_thought(&root, "Hypothesis A: Raft consensus algorithm", 0.85).expect("branch");
+    let branch_paxos = got.branch_thought(&root, "Hypothesis B: Multi-Paxos consensus", 0.78).expect("branch");
+
+    // 3. Merging both hypotheses into a synthesized hybrid approach
+    let merged = got.merge_thoughts(
+        vec![branch_raft.clone(), branch_paxos],
+        "Synthesized: Raft for metadata, Paxos leases for data partitions",
+        0.92,
+    ).expect("merge");
+
+    // 4. Feedback loop: Self-correction from critique
+    let refined = got.feedback_loop(
+        &merged,
+        "Critique: Paxos leases introduce recovery latency",
+        "Refinement: Use Raft state machine with bounded lease timeouts",
+        0.96,
+    ).expect("feedback loop");
+
+    // 5. Pruning dead branch
+    got.prune_branch(&branch_raft);
+    assert_eq!(got.nodes.get(&branch_raft).unwrap().state, ThoughtState::Pruned);
+
+    let top = got.top_active_thoughts();
+    assert_eq!(top[0].id, refined);
+    assert_eq!(top[0].score, 0.96);
+}
+
+#[test]
+fn test_pcst_subgraph_pruning() {
+    let nodes = vec![
+        PcstNode { id: "n1".into(), label: "Query Seed (Rust)".into(), prize: 0.95 },
+        PcstNode { id: "n2".into(), label: "SurrealDB Engine".into(), prize: 0.80 },
+        PcstNode { id: "n3".into(), label: "Unrelated Cooking Recipe".into(), prize: 0.05 },
+        PcstNode { id: "n4".into(), label: "Vector Indexing".into(), prize: 0.75 },
+    ];
+
+    let edges = vec![
+        PcstEdge { source: "n1".into(), target: "n2".into(), cost: 0.10 },
+        PcstEdge { source: "n2".into(), target: "n4".into(), cost: 0.15 },
+        PcstEdge { source: "n2".into(), target: "n3".into(), cost: 0.50 }, // High cost, low prize
+    ];
+
+    let pruned = PcstPruner::extract_steiner_tree(
+        &nodes,
+        &edges,
+        &["n1".into()],
+        3,
+    );
+
+    // Should include n1, n2, n4 and exclude n3!
+    assert_eq!(pruned.nodes.len(), 3);
+    assert!(pruned.nodes.iter().any(|n| n.id == "n1"));
+    assert!(pruned.nodes.iter().any(|n| n.id == "n2"));
+    assert!(pruned.nodes.iter().any(|n| n.id == "n4"));
+    assert!(!pruned.nodes.iter().any(|n| n.id == "n3"));
+    assert!(pruned.net_utility > 1.5);
+}
+
+#[test]
+fn test_hipporag_personalized_pagerank_associative_memory() {
+    let mut hippo = HippoMemoryGraph::new();
+
+    hippo.add_entity("Albert Einstein");
+    hippo.add_entity("Principle of Relativity");
+    hippo.add_entity("Quantum Mechanics");
+
+    hippo.add_passage("doc_1905_annus_mirabilis");
+    hippo.add_passage("doc_solvay_conference");
+
+    // Einstein linked to 1905 paper and Relativity
+    hippo.link_entity_to_passage("Albert Einstein", "doc_1905_annus_mirabilis");
+    hippo.link_entity_to_passage("Principle of Relativity", "doc_1905_annus_mirabilis");
+
+    // Einstein linked to Solvay and Quantum Mechanics
+    hippo.link_entity_to_passage("Albert Einstein", "doc_solvay_conference");
+    hippo.link_entity_to_passage("Quantum Mechanics", "doc_solvay_conference");
+
+    // Seed query focused on "Principle of Relativity"
+    let hits = hippo.personalized_pagerank(
+        &["Principle of Relativity".into()],
+        0.85,
+        40,
+        1e-5,
+    );
+
+    assert!(!hits.is_empty());
+    // Seed has high mass
+    assert_eq!(hits[0].node_id, "Principle of Relativity");
+    // Multi-hop associative bridge discovers the passage and Einstein
+    assert!(hits.iter().any(|h| h.node_id == "doc_1905_annus_mirabilis"));
+    assert!(hits.iter().any(|h| h.node_id == "Albert Einstein"));
+}
+
+#[test]
+fn test_ast_code_graph_extractor() {
+    let sample_rust = r#"
+pub struct EngineConfig {
+    pub max_threads: usize,
+}
+
+pub enum EngineMode {
+    InMemory,
+    Persistent,
+}
+
+impl EngineConfig {
+    pub fn new() -> Self {
+        Self { max_threads: 4 }
+    }
+}
+
+pub async fn run_pipeline(cfg: EngineConfig) {
+    println!("Running");
+}
+"#;
+
+    let graph = AstGraphExtractor::extract_rust_symbols("src/engine.rs", sample_rust);
+    assert_eq!(graph.symbols.len(), 4);
+
+    let struct_sym = graph.symbols.iter().find(|s| s.name == "EngineConfig").unwrap();
+    assert_eq!(struct_sym.kind, AstSymbolKind::Struct);
+
+    let enum_sym = graph.symbols.iter().find(|s| s.name == "EngineMode").unwrap();
+    assert_eq!(enum_sym.kind, AstSymbolKind::Enum);
+
+    let fn_sym = graph.symbols.iter().find(|s| s.name == "run_pipeline").unwrap();
+    assert_eq!(fn_sym.kind, AstSymbolKind::Function);
+}
+
+#[test]
+fn test_source_drift_watcher() {
+    let mut watcher = SourceDriftWatcher::new();
+
+    watcher.track_source(
+        "git-repo-main",
+        "https://github.com/phoenix/core.git",
+        "hash_commit_1111",
+        vec!["ent_kernel".into(), "ent_storage".into()],
+    );
+
+    // 1. Identical check
+    let rep1 = watcher.check_drift("git-repo-main", Some("hash_commit_1111"));
+    assert_eq!(rep1.severity, DriftSeverity::Identical);
+    assert!(rep1.invalidated_entity_ids.is_empty());
+
+    // 2. Diverged check
+    let rep2 = watcher.check_drift("git-repo-main", Some("hash_commit_2222"));
+    assert_eq!(rep2.severity, DriftSeverity::MajorDivergence);
+    assert_eq!(rep2.invalidated_entity_ids, vec!["ent_kernel", "ent_storage"]);
+
+    // 3. Deleted source
+    let rep3 = watcher.check_drift("git-repo-main", None);
+    assert_eq!(rep3.severity, DriftSeverity::Deleted);
+}
+
+#[tokio::test]
+async fn test_graph_compute_tool_operations() {
+    use phoenix_plugin_sdk::PhoenixTool;
+    use phoenix_graphrag::GraphComputeTool;
+
+    let tool = GraphComputeTool::new();
+    assert_eq!(tool.spec().name, "graph_compute");
+
+    // Test cycle check via tool
+    let args = json!({
+        "operation": "cycle_check",
+        "nodes": [
+            {"id": "A"},
+            {"id": "B"}
+        ],
+        "edges": [
+            {"source": "A", "target": "B"},
+            {"source": "B", "target": "A"}
+        ]
+    });
+
+    let output = tool.execute(&args).await;
+    assert!(!output.is_error);
+    assert!(output.content.contains("true")); // has_cycle is true
+}
+
+#[tokio::test]
+async fn test_graph_of_thoughts_tool_operations() {
+    use phoenix_plugin_sdk::PhoenixTool;
+    use phoenix_graphrag::GraphOfThoughtsTool;
+
+    let tool = GraphOfThoughtsTool::new("goal_ai_agent");
+    assert_eq!(tool.spec().name, "graph_of_thoughts");
+
+    // Create root
+    let root_out = tool.execute(&json!({
+        "action": "create_root",
+        "content": "Root hypothesis"
+    })).await;
+    assert!(!root_out.is_error);
+    assert!(root_out.content.contains("thought_root_"));
 }

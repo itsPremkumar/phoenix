@@ -117,7 +117,7 @@ pub fn detect_levels(
         let node_group: Vec<usize> = labels
             .iter()
             .enumerate()
-            .map(|(node, label)| label_to_group[label])
+            .map(|(_node, label)| label_to_group[label])
             .collect();
         let mut contracted: HashMap<(usize, usize), f64> = HashMap::new();
         for edge in &current_edges {

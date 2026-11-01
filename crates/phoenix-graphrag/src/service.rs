@@ -11,7 +11,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_models::embeddings::Embedder;
 use phoenix_storage_surrealdb::{
@@ -28,7 +27,7 @@ use crate::chunking::{self, Chunk};
 use crate::community::{self, Edge as GraphEdge};
 use crate::embed::GRAPH_EMBEDDING_DIMENSION;
 use crate::extract::{GraphLlm, HeuristicExtractor, KnowledgeExtractor};
-use crate::merge::{self, MergedEntity, MergedRelation};
+use crate::merge::{self, MergedRelation};
 use crate::pagerank::{self, RankEdge};
 use crate::report;
 use crate::search as search_util;
