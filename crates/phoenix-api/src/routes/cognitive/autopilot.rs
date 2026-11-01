@@ -198,23 +198,16 @@ async fn unenroll_goal(
 
 /// The engine's status: loop health plus one row per enrolled goal.
 async fn autopilot_status(State(state): State<AppState>, _principal: Principal) -> Response {
-    let engine = match engine(&state) {
-        Ok(engine) => engine,
-        Err(response) => return response,
+    let autopilot_state = phoenix_superagent::autopilot_routes::AutopilotRouteState {
+        engine: state.autopilot.clone(),
     };
-    match engine.status().await {
-        status => Json(json!(status)).into_response(),
-    }
+    phoenix_superagent::autopilot_routes::autopilot_status(State(autopilot_state)).await
 }
 
 /// The self-awareness surface: what this installation can do right now.
 async fn self_capabilities(State(state): State<AppState>, _principal: Principal) -> Response {
-    let engine = match engine(&state) {
-        Ok(engine) => engine,
-        Err(response) => return response,
+    let autopilot_state = phoenix_superagent::autopilot_routes::AutopilotRouteState {
+        engine: state.autopilot.clone(),
     };
-    match engine.capabilities().await {
-        Ok(manifest) => Json(json!(manifest)).into_response(),
-        Err(error) => crate::phoenix_error(error),
-    }
+    phoenix_superagent::autopilot_routes::self_capabilities(State(autopilot_state)).await
 }

@@ -12,6 +12,7 @@ axum.workspace = true
 chrono.workspace = true
 parking_lot.workspace = true
 phoenix-core.workspace = true
+phoenix-checkpoint.workspace = true
 phoenix-plugin-sdk.workspace = true
 phoenix-storage-surrealdb.workspace = true
 serde.workspace = true

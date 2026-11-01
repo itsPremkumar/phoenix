@@ -37,7 +37,9 @@ use serde::{Deserialize, Serialize};
 
 pub mod plugin;
 pub mod router;
+pub mod routes;
 pub use plugin::VoicePlugin;
+pub use routes::{VoiceRouteState, VoiceTickets};
 
 /// The largest an audio file may be, in bytes.
 pub const MAX_AUDIO_BYTES: usize = 25 * 1024 * 1024;

@@ -32,38 +32,20 @@ pub fn router() -> Router<AppState> {
         .route("/api/channels/webhook/{channel_id}", post(webhook_inbound))
 }
 
-/// The configured channels and their health.
-async fn list_channels(State(state): State<AppState>) -> Response {
-    let manager = state.channels.read().await;
-    let health = manager.health().await;
-    let mut rows = Vec::new();
-    for (id, status) in health {
-        let config = manager.config(&id);
-        rows.push(json!({
-            "id": id,
-            "state": status.as_str(),
-            "enabled": config.map(|config| config.enabled).unwrap_or(false),
-            "respond_to": config.and_then(|config| config.respond_to.clone()),
-            "allowed_users": config.map(|config| config.allowed_users.len()).unwrap_or(0),
-        }));
+fn to_channel_state(state: &AppState) -> phoenix_channels::routes::ChannelRouteState {
+    phoenix_channels::routes::ChannelRouteState {
+        manager: state.channels.clone(),
     }
-    Json(json!({"channels": rows, "count": rows.len()})).into_response()
 }
 
-/// The health of one channel.
-async fn channel_health(State(state): State<AppState>, Path(channel_id): Path<String>) -> Response {
-    let manager = state.channels.read().await;
-    match manager.adapter(&channel_id) {
-        Some(adapter) => {
-            let health = adapter.health().await;
-            Json(json!({"id": channel_id, "state": health.as_str()})).into_response()
-        }
-        None => (
-            StatusCode::NOT_FOUND,
-            Json(json!({"error": "no such channel"})),
-        )
-            .into_response(),
-    }
+/// The configured channels and their health, delegated to phoenix-channels.
+async fn list_channels(State(state): State<AppState>) -> Response {
+    phoenix_channels::routes::list_channels(State(to_channel_state(&state))).await
+}
+
+/// The health of one channel, delegated to phoenix-channels.
+async fn channel_health(State(state): State<AppState>, path: Path<String>) -> Response {
+    phoenix_channels::routes::channel_health(State(to_channel_state(&state)), path).await
 }
 
 /// The chat-to-thread bindings.

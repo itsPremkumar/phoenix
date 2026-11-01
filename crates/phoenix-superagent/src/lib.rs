@@ -6,6 +6,7 @@
 pub mod a2a;
 pub mod api;
 pub mod autopilot;
+pub mod autopilot_routes;
 pub mod config;
 pub mod domain;
 pub mod engine;

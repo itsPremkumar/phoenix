@@ -4,6 +4,7 @@
 //! multi-signal context assembly, DLP privacy policy guards, and session handoff.
 
 pub mod assembler;
+pub mod checkpoint_routes;
 pub mod connectors;
 pub mod context_graph;
 pub mod handoff;

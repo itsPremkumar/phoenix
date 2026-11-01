@@ -29,6 +29,7 @@ pub mod governor;
 pub mod manager;
 pub mod relay;
 pub mod router;
+pub mod routes;
 pub mod telegram;
 
 pub use governor::{RateGovernor, RateLimit};
