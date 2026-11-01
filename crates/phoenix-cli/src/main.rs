@@ -3,61 +3,20 @@
 //! With no subcommand, `phoenix` starts the local server (historical behavior). `phoenix exec`
 //! runs a single non-interactive turn against the same persisted run lifecycle.
 
-mod acp;
-mod app_server;
-mod app_server_client;
-mod apply;
-mod artifacts;
-mod audit;
-mod auth;
-mod automation_runtime;
-mod automations;
-mod backup;
-mod board;
-mod captures;
-mod checkpoint;
 mod cli;
-mod commands;
-mod context;
-mod doctor;
-mod effects;
-mod estop;
-mod evolution;
-mod exec;
-mod execpolicy;
-mod failures;
-mod features;
-mod harness;
-mod ide_context;
-mod insights;
-mod jobs;
-mod kanban;
-mod learn;
-mod letta;
-mod login;
-mod mcp;
-mod memory;
-mod models;
-mod onboard;
-mod plugins;
-mod queue;
-mod recipe;
-mod recipe_run;
-mod repair;
-mod sandbox;
-mod secrets;
-mod serve;
-mod service;
-mod sessions;
-mod setup;
-mod skills;
-mod threads;
-mod trace;
-mod tray;
-mod tui;
-mod usage;
-mod watch;
-mod worktree;
+pub mod cognitive;
+pub mod config;
+pub mod governance;
+pub mod ops;
+pub mod server;
+pub mod workspace;
+
+pub use self::cognitive::*;
+pub use self::config::*;
+pub use self::governance::*;
+pub use self::ops::*;
+pub use self::server::*;
+pub use self::workspace::*;
 use clap::{CommandFactory, Parser};
 
 /// The CLI entry point.
