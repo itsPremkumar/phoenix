@@ -6,6 +6,7 @@ use std::{future::IntoFuture, net::ToSocketAddrs};
 
 use crate::setup;
 use crate::usage;
+use axum::serve::ListenerExt;
 use futures_util::FutureExt;
 use phoenix_config::{Config, DatabaseEngine};
 
@@ -78,7 +79,20 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             "reclaimed expired task leases at startup"
         );
     }
-    let listener = tokio::net::TcpListener::bind(&address).await?;
+    // Nagle's algorithm must not coalesce Phoenix's HTTP responses. On Windows
+    // loopback a response split across segments otherwise waits on the peer's
+    // delayed ACK, adding ~200 ms per segment and serializing concurrent
+    // requests: a page load that asks a dozen endpoints at once took many
+    // seconds. The listener disables it for every accepted connection, which
+    // also keeps WebSocket voice frames low-latency.
+    let listener = tokio::net::TcpListener::bind(&address)
+        .await?
+        .tap_io(|stream| {
+            if let Err(error) = stream.set_nodelay(true) {
+                tracing::warn!(%error, "cannot disable Nagle on an accepted connection");
+            }
+            tracing::info!(target: "phoenix_probe", "accepted connection");
+        });
     // The model router reports one usage observation per provider request; the sink folds each
     // into durable run accounting.
     let usage_sink = Arc::new(usage::StoreUsageSink::with_repositories(

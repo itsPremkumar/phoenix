@@ -1646,6 +1646,8 @@ async fn authenticate(
     voice_tickets: routes::voice_session::VoiceTickets,
 ) -> Response {
     // Keep the static app and CORS preflight reachable; all API operations still require auth.
+    let probe_began = std::time::Instant::now();
+    tracing::info!(target: "phoenix_probe", path = %request.uri().path(), "request entered middleware");
     let is_api = request.uri().path().starts_with("/api/");
     let is_preflight = request.method() == axum::http::Method::OPTIONS;
     // The liveness and readiness probes answer without a credential, so the supervisor
@@ -1732,7 +1734,10 @@ async fn authenticate(
     }
 
     request.extensions_mut().insert(principal);
-    next.run(request).await
+    tracing::info!(target: "phoenix_probe", elapsed_ms = probe_began.elapsed().as_millis() as u64, "request authorized");
+    let response = next.run(request).await;
+    tracing::info!(target: "phoenix_probe", elapsed_ms = probe_began.elapsed().as_millis() as u64, "response produced");
+    response
 }
 
 /// Routes that must stay reachable without an account.
