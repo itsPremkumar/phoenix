@@ -7,8 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+phoenix-plugin-sdk.workspace = true
 phoenix-storage-surrealdb.workspace = true
 async-trait.workspace = true
+axum.workspace = true
 base64.workspace = true
 chrono.workspace = true
 hmac.workspace = true

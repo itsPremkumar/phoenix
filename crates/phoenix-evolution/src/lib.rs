@@ -52,11 +52,66 @@ pub mod promotion;
 pub mod recursion;
 pub mod reflection;
 pub mod registry;
+pub mod router;
 pub mod scheduler;
 pub mod self_tuning;
 pub mod service;
 pub mod skill;
 pub mod trace;
+
+pub use router::create_router;
+
+#[derive(Default)]
+pub struct EvolutionPlugin;
+
+impl EvolutionPlugin {
+    pub const ID: &'static str = "phoenix.evolution.core";
+
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+#[async_trait::async_trait]
+impl phoenix_plugin_sdk::PhoenixPlugin for EvolutionPlugin {
+    fn manifest(&self) -> phoenix_plugin_sdk::PluginManifest {
+        phoenix_plugin_sdk::PluginManifest {
+            id: Self::ID.to_string(),
+            name: "Phoenix Evidence-Driven Self-Evolution".into(),
+            version: "0.1.0".into(),
+            category: phoenix_plugin_sdk::PluginCategory::Cognition,
+            capabilities: vec![
+                "evolution.optimization".into(),
+                "evolution.skills".into(),
+                "evolution.reflection".into(),
+            ],
+            requested_permissions: vec!["evolution:manage"],
+        }
+    }
+
+    async fn init(&self, _ctx: &phoenix_plugin_sdk::PluginContext) -> Result<(), phoenix_plugin_sdk::PluginError> {
+        tracing::info!(plugin = Self::ID, "evolution plugin initialized");
+        Ok(())
+    }
+
+    async fn start(&self, _ctx: &phoenix_plugin_sdk::PluginContext) -> Result<(), phoenix_plugin_sdk::PluginError> {
+        tracing::info!(plugin = Self::ID, "evolution plugin active");
+        Ok(())
+    }
+
+    async fn stop(&self, _ctx: &phoenix_plugin_sdk::PluginContext) -> Result<(), phoenix_plugin_sdk::PluginError> {
+        tracing::info!(plugin = Self::ID, "evolution plugin stopped");
+        Ok(())
+    }
+
+    async fn health(&self) -> Result<phoenix_plugin_sdk::HealthStatus, phoenix_plugin_sdk::PluginError> {
+        Ok(phoenix_plugin_sdk::HealthStatus {
+            state: phoenix_plugin_sdk::LifecycleState::Running,
+            healthy: true,
+            message: Some("Evolution engine idle & ready".into()),
+        })
+    }
+}
 
 pub use avo::{choose_operator, mutate, CompilerFeedback, Diagnostic, Mutation, Operator};
 pub use bundles::{digest_of, Bundle, BundleFile};

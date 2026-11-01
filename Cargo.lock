@@ -8063,10 +8063,12 @@ name = "phoenix-channels"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum",
  "base64 0.22.1",
  "chrono",
  "hmac 0.12.1",
  "phoenix-core",
+ "phoenix-plugin-sdk",
  "phoenix-storage-surrealdb",
  "reqwest 0.12.28",
  "serde",
@@ -8198,6 +8200,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-codeintel"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "parking_lot",
+ "phoenix-codegraph",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "phoenix-cognition"
 version = "0.1.0"
 dependencies = [
@@ -8228,6 +8249,24 @@ version = "0.1.0"
 [[package]]
 name = "phoenix-command-analysis"
 version = "0.1.0"
+
+[[package]]
+name = "phoenix-company"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "parking_lot",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "phoenix-concurrency"
@@ -8559,9 +8598,11 @@ name = "phoenix-evolution"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum",
  "phoenix-config",
  "phoenix-core",
  "phoenix-models",
+ "phoenix-plugin-sdk",
  "phoenix-skills",
  "phoenix-storage-surrealdb",
  "serde",
@@ -8626,6 +8667,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-fleet"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "parking_lot",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "phoenix-gateway"
 version = "0.1.0"
 dependencies = [
@@ -8636,6 +8695,24 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "phoenix-governance"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "parking_lot",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -9960,6 +10037,24 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "phoenix-workforce"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "parking_lot",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -28,6 +28,7 @@ pub mod discord_slack;
 pub mod governor;
 pub mod manager;
 pub mod relay;
+pub mod router;
 pub mod telegram;
 
 pub use governor::{RateGovernor, RateLimit};
@@ -140,4 +141,57 @@ pub struct Button {
     pub value: String,
     /// Whether the button removes the message after it is pressed.
     pub one_time: bool,
+}
+
+#[derive(Default)]
+pub struct ChannelsPlugin;
+
+impl ChannelsPlugin {
+    pub const ID: &'static str = "phoenix.channels.core";
+
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+#[async_trait::async_trait]
+impl phoenix_plugin_sdk::PhoenixPlugin for ChannelsPlugin {
+    fn manifest(&self) -> phoenix_plugin_sdk::PluginManifest {
+        phoenix_plugin_sdk::PluginManifest {
+            id: Self::ID.to_string(),
+            name: "Phoenix Messaging Channels & Webhooks".into(),
+            version: "0.1.0".into(),
+            category: phoenix_plugin_sdk::PluginCategory::Integration,
+            capabilities: vec![
+                "channels.messaging".into(),
+                "channels.discord".into(),
+                "channels.slack".into(),
+                "channels.telegram".into(),
+            ],
+            requested_permissions: vec!["network:egress"],
+        }
+    }
+
+    async fn init(&self, _ctx: &phoenix_plugin_sdk::PluginContext) -> Result<(), phoenix_plugin_sdk::PluginError> {
+        tracing::info!(plugin = Self::ID, "channels plugin initialized");
+        Ok(())
+    }
+
+    async fn start(&self, _ctx: &phoenix_plugin_sdk::PluginContext) -> Result<(), phoenix_plugin_sdk::PluginError> {
+        tracing::info!(plugin = Self::ID, "channels plugin active");
+        Ok(())
+    }
+
+    async fn stop(&self, _ctx: &phoenix_plugin_sdk::PluginContext) -> Result<(), phoenix_plugin_sdk::PluginError> {
+        tracing::info!(plugin = Self::ID, "channels plugin stopped");
+        Ok(())
+    }
+
+    async fn health(&self) -> Result<phoenix_plugin_sdk::HealthStatus, phoenix_plugin_sdk::PluginError> {
+        Ok(phoenix_plugin_sdk::HealthStatus {
+            state: phoenix_plugin_sdk::LifecycleState::Running,
+            healthy: true,
+            message: Some("Channel adapters operational".into()),
+        })
+    }
 }

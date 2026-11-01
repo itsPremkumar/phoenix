@@ -135,6 +135,11 @@ members = [
     "crates/phoenix-concurrency",
     "crates/phoenix-proactive",
     "crates/phoenix-persistence",
+    "crates/phoenix-governance",
+    "crates/phoenix-workforce",
+    "crates/phoenix-fleet",
+    "crates/phoenix-company",
+    "crates/phoenix-codeintel",
 ]
 
 [workspace.package]
@@ -286,6 +291,11 @@ phoenix-notify = { path = "crates/phoenix-notify" }
 phoenix-rag = { path = "crates/phoenix-rag" }
 phoenix-rig-agent = { path = "crates/phoenix-rig-agent" }
 phoenix-json-repair = { path = "crates/phoenix-json-repair" }
+phoenix-governance = { path = "crates/phoenix-governance" }
+phoenix-workforce = { path = "crates/phoenix-workforce" }
+phoenix-fleet = { path = "crates/phoenix-fleet" }
+phoenix-company = { path = "crates/phoenix-company" }
+phoenix-codeintel = { path = "crates/phoenix-codeintel" }
 aes-gcm = "0.10"
 anyhow = "1"
 async-trait = "0.1"
