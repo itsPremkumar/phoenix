@@ -62,12 +62,7 @@ pub fn service_paths(config: &Config) -> ServicePaths {
 
 /// Build the configuration the supervisor runs with.
 fn supervisor_config(config: &Config, program: PathBuf) -> Result<SupervisorConfig> {
-    let mut environment = Vec::new();
-    if let Ok(path) = phoenix_config::Config::discover_path() {
-        // The supervisor may run from a different working directory than the operator
-        // started it from. The server it starts has to read the same configuration.
-        environment.push(("PHOENIX_CONFIG".to_string(), path.display().to_string()));
-    }
+    let environment = config_environment();
     let token = config
         .server
         .api_token
@@ -120,6 +115,94 @@ async fn run_supervisor(no_restart: bool) -> Result<i32> {
     Ok(outcome.exit_code())
 }
 
+/// The environment handed to the supervisor and the server it starts.
+///
+/// `PHOENIX_CONFIG` is made absolute on purpose. The service starts from whatever working
+/// directory the operating system gives it, and a relative configuration path would resolve
+/// the embedded datastore against that directory instead — a second, empty database.
+fn config_environment() -> Vec<(String, String)> {
+    match phoenix_config::Config::discover_path() {
+        Ok(path) => {
+            let absolute = std::path::absolute(&path).unwrap_or(path);
+            vec![("PHOENIX_CONFIG".to_string(), absolute.display().to_string())]
+        }
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The stable path the installed service runs from.
+///
+/// A registration that names the build output (`target/debug/phoenix`) stops working the
+/// moment the tree is cleaned, and cannot be rebuilt in place while it is running. The
+/// installed copy lives in the state directory instead, so autostart survives both.
+fn installed_path(paths: &ServicePaths) -> PathBuf {
+    paths.home.join("bin").join(if cfg!(windows) {
+        "phoenix.exe"
+    } else {
+        "phoenix"
+    })
+}
+
+/// Copy the running program to its stable path and return the file the service runs.
+fn install_program(paths: &ServicePaths) -> Result<PathBuf> {
+    let source = std::env::current_exe().context("the Phoenix program could not be located")?;
+    let target = installed_path(paths);
+    if source == target {
+        return Ok(target);
+    }
+    let bin_dir = target
+        .parent()
+        .context("the installed program has no directory")?
+        .to_path_buf();
+    std::fs::create_dir_all(&bin_dir).with_context(|| {
+        format!(
+            "the install directory could not be created at {}",
+            bin_dir.display()
+        )
+    })?;
+    match std::fs::copy(&source, &target) {
+        Ok(_) => Ok(target),
+        // A running executable cannot be replaced in place, so the new version is written
+        // beside it and the registration is pointed at that file instead.
+        Err(_) if target.exists() => {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_secs())
+                .unwrap_or_default();
+            let alternate = bin_dir.join(format!(
+                "phoenix-{stamp}{}",
+                if cfg!(windows) { ".exe" } else { "" }
+            ));
+            std::fs::copy(&source, &alternate).with_context(|| {
+                format!(
+                    "the program could not be installed at {}",
+                    alternate.display()
+                )
+            })?;
+            // Older copies stay until whatever runs them exits; removal is best effort.
+            if let Ok(entries) = std::fs::read_dir(&bin_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let replaces = path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.starts_with("phoenix"));
+                    if replaces && path != alternate {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                }
+            }
+            Ok(alternate)
+        }
+        Err(error) => Err(error).with_context(|| {
+            format!(
+                "the program could not be installed at {}",
+                target.display()
+            )
+        }),
+    }
+}
+
 /// The scope the registration is made in.
 fn scope_of(system: bool) -> ServiceScope {
     if system {
@@ -131,13 +214,14 @@ fn scope_of(system: bool) -> ServiceScope {
 
 /// Build the registration for this machine.
 fn registration(config: &Config, system: bool) -> Result<Registration> {
-    let program = std::env::current_exe().context("the Phoenix program could not be located")?;
+    registration_for(config, system, installed_path(&service_paths(config)))
+}
+
+/// Build the registration that runs `program`.
+fn registration_for(config: &Config, system: bool, program: PathBuf) -> Result<Registration> {
     let scope = scope_of(system);
     let manager = ServiceManager::detect(scope);
-    let mut environment = Vec::new();
-    if let Ok(path) = phoenix_config::Config::discover_path() {
-        environment.push(("PHOENIX_CONFIG".to_string(), path.display().to_string()));
-    }
+    let environment = config_environment();
     let spec = ServiceSpec {
         program,
         args: vec!["service".to_string(), "run".to_string()],
@@ -155,7 +239,13 @@ fn registration(config: &Config, system: bool) -> Result<Registration> {
 /// Register the service with the operating system.
 fn install(system: bool, no_start: bool, print_only: bool) -> Result<i32> {
     let config = Config::load()?;
-    let registration = registration(&config, system)?;
+    let paths = service_paths(&config);
+    let program = if print_only {
+        installed_path(&paths)
+    } else {
+        install_program(&paths)?
+    };
+    let registration = registration_for(&config, system, program.clone())?;
     if print_only {
         println!("# {}", registration.manager.as_str());
         if !registration.path.as_os_str().is_empty() {
@@ -171,6 +261,7 @@ fn install(system: bool, no_start: bool, print_only: bool) -> Result<i32> {
             registration.path.display()
         )
     })?;
+    println!("installed the program at {}", program.display());
     println!(
         "registered the {} service at {}",
         registration.manager.as_str(),
@@ -210,7 +301,16 @@ fn uninstall(system: bool) -> Result<i32> {
 /// Tell the operating system to start the service.
 fn start() -> Result<i32> {
     let config = Config::load().unwrap_or_default();
-    let registration = registration(&config, false)?;
+    let paths = service_paths(&config);
+    // The registration names the installed copy, so it has to exist before the operating
+    // system is asked to start it. A shorter path than `install` on purpose: a start does
+    // not silently replace an installed program with whatever build was just run.
+    let program = if installed_path(&paths).is_file() {
+        installed_path(&paths)
+    } else {
+        install_program(&paths)?
+    };
+    let registration = registration_for(&config, false, program)?;
     activate(&registration, true)?;
     println!("the service is starting");
     Ok(0)
@@ -360,9 +460,10 @@ fn activate(registration: &Registration, start: bool) -> Result<()> {
             // before it can log anything. Wrapping the command in `cmd` pins both the
             // directory and the config path the operator installed with.
             let working_dir = std::env::current_dir().unwrap_or_default();
-            let config_hint = phoenix_config::Config::discover_path()
-                .ok()
-                .map(|path| format!("set \"PHOENIX_CONFIG={}\" && ", path.display()))
+            let config_hint = config_environment()
+                .into_iter()
+                .next()
+                .map(|(name, value)| format!("set \"{name}={value}\" && "))
                 .unwrap_or_default();
             let wrapped = format!(
                 "cmd /c {config_hint}cd /d \"{}\" && {command}",

@@ -87,11 +87,52 @@ for.
 it. Read it before it is installed: it names the program, the working directory
 and the environment the service will run with.
 
+### Where the service runs from
+
+`install` copies the running program to `<state>/bin/phoenix` (`phoenix.exe` on
+Windows) and registers that copy, not the build output it was started from. So
+autostart keeps working across `cargo clean`, an in-place rebuild, and moving the
+checkout; a rebuild no longer fails because the service holds the executable.
+
+`install` again after building a new binary to replace it. A copy that is still
+running cannot be replaced on Windows, so the new file is written beside it, the
+registration is pointed at the new file, and the old one is removed when nothing
+holds it any more. Run `cargo build --release` first for a deployment: a debug
+build installs and runs the same way, but pays the debug runtime cost on every
+request.
+
+`PHOENIX_CONFIG` in the registration is absolute for the same reason: the service
+starts from a working directory the operating system chooses, and a relative
+configuration path would resolve the embedded datastore against that directory
+instead of the one the operator ran `install` from.
+
 To remove it:
 
 ```bash
 phoenix service uninstall
 ```
+
+---
+
+## The database is not a separate service
+
+There is nothing to start, mount or watch next to Phoenix. In the embedded mode the
+datastore is a directory the server opens while it runs: `phoenix serve` opens it
+before it binds the port, the supervisor restarts the server (and therefore reopens
+the store) when it fails, and the store's exclusive lock is released when the
+process exits. Autostarting the service is autostarting the database.
+
+That is also the constraint: an embedded datastore has exactly one owner. Another
+Phoenix command cannot open it while the server runs, and a second server on the
+same path is refused with a message saying so. When more than one process must read
+the same data — a CLI, a second deployment, a backup job — run a SurrealDB server and
+configure `[database.surreal] endpoint` instead; see
+[SURREALDB_LOCAL_SETUP.md](SURREALDB_LOCAL_SETUP.md).
+
+The service checks the parts of this it can see: the recovery pass reports an
+unopenable database in the journal, the health probe fails when `/api/ready` does,
+and `phoenix doctor` opens the store itself (or reports that the running service
+owner holds it) rather than assuming it is fine.
 
 ---
 

@@ -27,6 +27,21 @@ of them under `[database.surreal]`, or through the matching environment variable
 | Embedded | `path = "phoenix.surrealdb"` | Phoenix, in a SurrealKV directory | **Exactly one** |
 | Shared server | `endpoint = "ws://host:8000"` + `username`/`password` | A SurrealDB server | Many |
 
+### Local setup is one command, and it starts by itself
+
+```powershell
+phoenix service install     # installs the program and registers autostart
+phoenix service status      # running, healthy, and how many starts it has made
+phoenix doctor              # storage.open, schema version, records
+```
+
+With `path` configured there is nothing else to install or start: the datastore is a
+directory that `phoenix serve` opens before it binds the port, so the service that
+starts at logon is also the thing that starts the database. The supervisor restarts
+the server (and reopens the store) when it fails, and the store's lock is released
+when the process exits. `install` copies the program to a stable location, so a
+rebuild or `cargo clean` does not break autostart.
+
 **Embedded.** The SurrealKV engine takes an exclusive OS lock on its directory. Only
 `phoenix serve` (or its supervisor) may hold it; a second Phoenix process — `phoenix
 doctor`, a CLI read command, a scheduled job — cannot open it at the same time and
