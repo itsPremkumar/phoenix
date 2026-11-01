@@ -85,8 +85,21 @@ test.describe("isolated scripted-provider runtime", () => {
     let issued;
     let capabilities;
     const sockets = [];
+    const diagnostics = [];
+    page.on("requestfailed", (failed) => {
+      diagnostics.push({ at: Date.now(), failed: failed.url(), error: failed.failure()?.errorText });
+      console.log("voice diagnostic requestfailed", JSON.stringify(diagnostics.at(-1)));
+    });
     page.on("response", async (response) => {
-      if (new URL(response.url()).pathname === "/api/multimodal/voice/session" && response.ok()) issued = await response.json();
+      if (new URL(response.url()).pathname === "/api/multimodal/voice/session") {
+        diagnostics.push({ at: Date.now(), status: response.status(), session: response.url() });
+        console.log("voice diagnostic response", JSON.stringify(diagnostics.at(-1)));
+        if (response.ok()) issued = await response.json();
+      }
+    });
+    page.on("console", (message) => {
+      diagnostics.push({ at: Date.now(), console: message.type(), text: message.text() });
+      console.log("voice diagnostic console", message.type(), message.text());
     });
     page.on("websocket", (socket) => {
       sockets.push(socket.url());
@@ -98,8 +111,45 @@ test.describe("isolated scripted-provider runtime", () => {
         } catch { /* Non-JSON frames are not capability evidence. */ }
       });
     });
+    await page.addInitScript(() => {
+      const originalAbort = AbortController.prototype.abort;
+      AbortController.prototype.abort = function patchedAbort(reason) {
+        console.log("voice diagnostic abort " + String(reason) + "\n" + new Error("abort").stack);
+        return originalAbort.call(this, reason);
+      };
+      const NativeWebSocket = window.WebSocket;
+      window.WebSocket = class extends NativeWebSocket {
+        constructor(url, protocols) {
+          super(url, protocols);
+          const id = Math.random().toString(36).slice(2, 8);
+          console.log("voice diagnostic ws-new " + id + " " + url);
+          this.addEventListener("open", () => console.log("voice diagnostic ws-open " + id));
+          this.addEventListener("error", () => console.log("voice diagnostic ws-error " + id));
+          this.addEventListener("close", (event) => console.log("voice diagnostic ws-close " + id + " " + event.code));
+          this.addEventListener("message", (event) => console.log("voice diagnostic ws-message " + id + " " + String(event.data).slice(0, 120)));
+        }
+      };
+      const originalFetch = window.fetch;
+      window.fetch = function patchedFetch(input, init) {
+        const url = typeof input === "string" ? input : input.url;
+        if (!String(url).includes("/api/multimodal/voice/session")) return originalFetch.call(this, input, init);
+        console.log("voice diagnostic fetch-start " + Date.now());
+        const pending = originalFetch.call(this, input, init);
+        pending.finally(() => {
+          const entry = performance.getEntriesByType("resource")
+            .filter((item) => item.name === `${location.origin}/api/multimodal/voice/session`).at(-1);
+          console.log("voice diagnostic resource " + JSON.stringify(entry ? {
+            start: Math.round(entry.startTime), requestStart: Math.round(entry.requestStart),
+            responseStart: Math.round(entry.responseStart), duration: Math.round(entry.duration),
+            connectStart: Math.round(entry.connectStart), connectEnd: Math.round(entry.connectEnd),
+          } : null));
+        });
+        return pending;
+      };
+    });
     await page.goto(owned.frontend_url, { waitUntil: "domcontentloaded" });
-    await expect.poll(() => Boolean(issued && capabilities)).toBe(true);
+    console.log("voice diagnostic goto-done " + Date.now());
+    await expect.poll(() => Boolean(issued && capabilities), { message: JSON.stringify(diagnostics) }).toBe(true);
     expect(new URL(issued.websocket_url).origin).toBe(owned.api_url.replace(/^http/, "ws"));
     expect(sockets.every((url) => new URL(url).origin === owned.api_url.replace(/^http/, "ws"))).toBe(true);
     expect(issued.websocket_url).not.toContain(owned.api_token);

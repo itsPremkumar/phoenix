@@ -23,7 +23,15 @@ export function prepareVerificationTypes(root, dist) {
   const identifier = dist.slice(".next/".length);
   const configuration = {
     extends: "../../tsconfig.json",
-    compilerOptions: { incremental: false, plugins: [{ name: "next" }] },
+    // Next's webpack resolver does not reliably inherit `paths` from an extended
+    // configuration, so the managed file states the app root and the `@/*` map
+    // explicitly. Both are relative to this file (`apps/frontend/.next/...`).
+    compilerOptions: {
+      baseUrl: "../..",
+      paths: base.compilerOptions?.paths ?? { "@/*": ["./src/*"] },
+      incremental: false,
+      plugins: [{ name: "next" }],
+    },
     include: (base.include ?? ["**/*.ts", "**/*.tsx", "next-env.d.ts"])
       .filter((path) => !path.startsWith(".next/")).map((path) => `../../${path}`)
       // Next checks this literal app-relative entry; the preceding relative entry
@@ -74,6 +82,43 @@ export function fixtureEnvironment(inherited, { home, temporary, plugins, config
     PHOENIX_FIXTURE_MODEL_KEY: "fixture-only-no-external-provider", PHOENIX_FRONTEND_URL: frontendUrl,
     PHOENIX_FRONTEND_VERIFY_DIST: dist, NEXT_PUBLIC_GATEWAY_URL: "/api", RUST_BACKTRACE: "0", NO_COLOR: "1",
     NO_PROXY: "127.0.0.1,localhost,::1" };
+}
+
+/** Deterministic fixture configuration. Exported so the wire address is testable. */
+export function fixtureConfig({ apiPort, modelPort, frontendUrl, datastore }) {
+  return `default_model = "fixture-model"
+[server]
+bind = "127.0.0.1"
+port = ${apiPort}
+api_token = "env:PHOENIX_FIXTURE_TOKEN"
+cors_origins = ["${frontendUrl}"]
+[database]
+engine = "surreal"
+[database.surreal]
+path = '${datastore.replaceAll("\\", "/")}'
+namespace = "isolated_runtime"
+database = "fixture"
+[graph]
+enabled = false
+[letta]
+enabled = false
+[memory.cognition]
+enabled = false
+# The OpenAI-compatible adapter appends /v1/chat/completions, so base_url is
+# the origin only; including /v1 here would request /v1/v1/chat/completions.
+[[providers]]
+id = "fixture"
+enabled = true
+kind = "open_ai_compatible"
+base_url = "http://127.0.0.1:${modelPort}"
+api_key = "env:PHOENIX_FIXTURE_MODEL_KEY"
+[[models]]
+id = "fixture-model"
+provider = "fixture"
+model = "fixture-model"
+context_window = 32768
+max_output_tokens = 128
+`;
 }
 
 export async function startIsolatedRuntime() {
@@ -165,37 +210,9 @@ const modelPort = model.address().port;
 const apiUrl = `http://127.0.0.1:${apiPort}`;
 const frontendUrl = `http://127.0.0.1:${frontendPort}`;
 const configPath = join(directory, "phoenix.toml");
-writeFileSync(configPath, `default_model = "fixture-model"
-[server]
-bind = "127.0.0.1"
-port = ${apiPort}
-api_token = "env:PHOENIX_FIXTURE_TOKEN"
-cors_origins = ["${frontendUrl}"]
-[database]
-engine = "surreal"
-[database.surreal]
-path = '${join(directory, "datastore").replaceAll("\\", "/")}'
-namespace = "isolated_runtime"
-database = "fixture"
-[graph]
-enabled = false
-[letta]
-enabled = false
-[memory.cognition]
-enabled = false
-[[providers]]
-id = "fixture"
-enabled = true
-kind = "open_ai_compatible"
-base_url = "http://127.0.0.1:${modelPort}/v1"
-api_key = "env:PHOENIX_FIXTURE_MODEL_KEY"
-[[models]]
-id = "fixture-model"
-provider = "fixture"
-model = "fixture-model"
-context_window = 32768
-max_output_tokens = 128
-`, { flag: "wx" });
+writeFileSync(configPath, fixtureConfig({
+  apiPort, modelPort, frontendUrl, datastore: join(directory, "datastore"),
+}), { flag: "wx" });
 
 const environment = fixtureEnvironment(process.env, { home, temporary, plugins, configPath, token,
   frontendUrl, dist: frontendArtifact.dist });

@@ -52,6 +52,7 @@ const {
   TARGET_SAMPLE_RATE,
   WORKLET_SOURCE,
   parseVoiceCapabilities,
+  capabilitiesReportFromFrame,
   fetchVoiceCapabilities,
   classifyVoiceTranscriptEvent,
   VoiceSession,
@@ -558,6 +559,15 @@ test("parseVoiceCapabilities reads the nested voice block honestly", () => {
   // missing/garbage payloads claim nothing
   assert.deepEqual(parseVoiceCapabilities(null), { enabled: false, stt: false, tts: false, detail: null });
   assert.deepEqual(parseVoiceCapabilities({ rows: report.rows }).enabled, false);
+});
+
+test("capabilities frames unwrap the runtime envelope without inventing a report", () => {
+  const report = { rows: [{ capability: "stt", status: "not_configured" }], voice: { enabled: false }, note: "n" };
+  assert.deepEqual(capabilitiesReportFromFrame({ type: "capabilities", data: report }), report);
+  // Legacy/bare reports remain usable rather than becoming an empty envelope.
+  assert.deepEqual(capabilitiesReportFromFrame({ type: "capabilities", ...report }), { type: "capabilities", ...report });
+  // A non-object data member cannot hide the real top-level report.
+  assert.deepEqual(capabilitiesReportFromFrame({ type: "capabilities", data: [], ...report }), { type: "capabilities", data: [], ...report });
 });
 
 test("fetchVoiceCapabilities degrades to all-false when the request fails", async () => {

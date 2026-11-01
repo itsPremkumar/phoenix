@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { fixtureEnvironment, prepareVerificationTypes, verificationFrontendArtifact } from "./isolated-runtime.mjs";
+import { fixtureConfig, fixtureEnvironment, prepareVerificationTypes, verificationFrontendArtifact } from "./isolated-runtime.mjs";
 
 test("fixture discovery requires an existing dedicated verification artifact, never production output", (t) => {
   const parent = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Temp", "opencode") : tmpdir();
@@ -23,6 +23,14 @@ test("fixture discovery requires an existing dedicated verification artifact, ne
   });
   writeFileSync(join(directory, "BUILD_ID"), "bad\nbuild-id");
   assert.throws(() => verificationFrontendArtifact(root, ".next/verify-fixture"), /Invalid/);
+});
+
+test("fixture provider points at the origin because the adapter appends /v1/chat/completions", () => {
+  const text = fixtureConfig({ apiPort: 61148, modelPort: 61150, frontendUrl: "http://127.0.0.1:61149",
+    datastore: "C:\\fixture\\datastore" });
+  assert.match(text, /base_url = "http:\/\/127\.0\.0\.1:61150"/);
+  assert.doesNotMatch(text, /base_url = "http:\/\/127\.0\.0\.1:61150\/v1"/);
+  assert.match(text, /path = 'C:\/fixture\/datastore'/);
 });
 
 test("runtime fixtures replace inherited configuration, credentials, proxies, and public routing", () => {

@@ -466,6 +466,7 @@ mod tests {
         let capabilities: serde_json::Value =
             serde_json::from_str(frame.to_text().unwrap()).unwrap();
         assert_eq!(capabilities["type"], "capabilities");
+        assert!(capabilities["data"]["voice"]["streaming"]["sample_rate"].is_u64());
         let rows = capabilities["data"]["rows"].as_array().unwrap();
         assert!(!rows
             .iter()

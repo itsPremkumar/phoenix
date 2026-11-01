@@ -19,21 +19,21 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use axum::Router;
 use axum::extract::{
-    FromRequestParts, Request, State,
     ws::{Message, WebSocket, WebSocketUpgrade},
+    FromRequestParts, Request, State,
 };
-use axum::http::{StatusCode, header, request::Parts};
+use axum::http::{header, request::Parts, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use axum::Router;
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
 use phoenix_identity::{Action, Principal, Resource};
 use phoenix_tools::wake_word::{FrameEvent, WakeWordConfig, WakeWordSession};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
-use crate::{AppState, routes::parity::office};
+use crate::{routes::parity::office, AppState};
 
 static ACTIVE_VOICE_SESSIONS: AtomicUsize = AtomicUsize::new(0);
 
@@ -453,7 +453,17 @@ fn capabilities_report(state: &AppState, stt: bool, tts: bool) -> Value {
     let tts_row = json!({"kind":"tts","capability":"tts","tier":"T1","engine":"phoenix_openai_compatible","status":if tts {"available"} else {"not_configured"},"requests":true,"executor":if tts {"configured_endpoint"} else {"unconfigured"}});
     let wake_row = json!({"kind":"wake_word","capability":"wake_word","tier":"T3","engine":if wake_configured {"remote_scorer"} else {"unconfigured"},"status":if wake_configured {"available"} else {"not_configured"},"requests":wake_configured,"executor":if wake_configured {"configured_scorer_endpoint"} else {"unconfigured"},"threshold":policy.wake_word_threshold,"window_frames":policy.wake_word_window_frames,"detail":if wake_configured {"Wake frames are scored by the configured scorer endpoint; a wake hands the retained window to the speech fallback chain exactly once."} else {"No wake-word scorer endpoint is configured. Set tools.realtime_voice.wake_word_endpoint to host one (openWakeWord, Porcupine behind a small service)."}});
     let voice = json!({"kind":"voice","capability":"voice","tier":"T3","engine":"phoenix_pcm_energy_endpointing","status":if stt {"available"} else {"not_configured"},"requests":true,"executor":if stt {"configured_stt_endpoint"} else {"unconfigured"},"enabled":stt || tts,"tts":{"autoplay":null,"voice":state.config.tools.tts_voice},"stt":{"model_size":state.config.tools.stt_model,"language":null,"local_fallback":if local_stt {"configured"} else {"unconfigured"}},"wake_word":{"engine":if wake_configured {"remote_scorer"} else {"unconfigured"},"threshold":policy.wake_word_threshold,"window_frames":policy.wake_word_window_frames},"streaming":{"sample_rate":policy.sample_rate,"frame_ms":policy.frame_ms,"max_frame_bytes":policy.max_message_bytes.min(256 * 1024),"max_utterance_seconds":max_utterance_bytes / (policy.sample_rate as usize * 2)},"detail":format!("Voice status reflects configuration. Hands-free segmentation uses bounded PCM energy endpointing. Wake-word recognition is {}.", if wake_configured {"armed through the configured scorer endpoint; a wake latches and hands the retained window to the speech fallback chain exactly once"} else {"not configured; arm reports not_configured and never a fake armed state"})});
-    json!({"rows":[stt_row,tts_row,wake_row,voice.clone()],"stt":stt_row,"tts":tts_row,"wake_word":wake_row,"voice":voice,"note":"Phoenix reports configured providers without making an outbound probe."})
+    json!({
+        "type": "capabilities",
+        "data": {
+            "rows": [stt_row, tts_row, wake_row, voice.clone()],
+            "stt": stt_row,
+            "tts": tts_row,
+            "wake_word": wake_row,
+            "voice": voice,
+            "note": "Phoenix reports configured providers without making an outbound probe."
+        }
+    })
 }
 
 fn endpoint_is_http(endpoint: Option<&str>) -> bool {
@@ -518,7 +528,13 @@ fn pcm_wav(sample_rate: u32, pcm: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 /// One hop of the speech fallback chain, in Alpha's `chain.py` row shape.
-fn stt_attempt_row(tier: &str, engine: &str, error: &str, detail: &str, retryable: Option<bool>) -> Value {
+fn stt_attempt_row(
+    tier: &str,
+    engine: &str,
+    error: &str,
+    detail: &str,
+    retryable: Option<bool>,
+) -> Value {
     json!({
         "tier": tier,
         "engine": engine,
@@ -543,7 +559,10 @@ async fn transcribe_with_fallback(
     state: &AppState,
     sample_rate: u32,
     pcm: &[u8],
-) -> (Result<(String, &'static str, &'static str), String>, Vec<Value>) {
+) -> (
+    Result<(String, &'static str, &'static str), String>,
+    Vec<Value>,
+) {
     let mut attempts: Vec<Value> = Vec::new();
     let policy = &state.config.tools.realtime_voice;
 
@@ -564,11 +583,23 @@ async fn transcribe_with_fallback(
         .await
         {
             Ok(text) => {
-                attempts.push(stt_attempt_row("T1", "phoenix_openai_compatible", "", "served by the configured STT endpoint", None));
+                attempts.push(stt_attempt_row(
+                    "T1",
+                    "phoenix_openai_compatible",
+                    "",
+                    "served by the configured STT endpoint",
+                    None,
+                ));
                 return (Ok((text, "phoenix_openai_compatible", "T1")), attempts);
             }
             Err(error) => {
-                attempts.push(stt_attempt_row("T1", "phoenix_openai_compatible", "SttEndpointError", &error, Some(true)));
+                attempts.push(stt_attempt_row(
+                    "T1",
+                    "phoenix_openai_compatible",
+                    "SttEndpointError",
+                    &error,
+                    Some(true),
+                ));
             }
         }
     } else {
@@ -602,11 +633,23 @@ async fn transcribe_with_fallback(
         .await
         {
             Ok(text) => {
-                attempts.push(stt_attempt_row("T3", "local_faster_whisper_gateway", "", "served by the local STT gateway", None));
+                attempts.push(stt_attempt_row(
+                    "T3",
+                    "local_faster_whisper_gateway",
+                    "",
+                    "served by the local STT gateway",
+                    None,
+                ));
                 return (Ok((text, "local_faster_whisper_gateway", "T3")), attempts);
             }
             Err(error) => {
-                attempts.push(stt_attempt_row("T3", "local_faster_whisper_gateway", "SttEndpointError", &error, Some(true)));
+                attempts.push(stt_attempt_row(
+                    "T3",
+                    "local_faster_whisper_gateway",
+                    "SttEndpointError",
+                    &error,
+                    Some(true),
+                ));
             }
         }
     } else {

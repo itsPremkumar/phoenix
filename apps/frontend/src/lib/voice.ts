@@ -526,6 +526,16 @@ async function voiceWsUrl(signal: AbortSignal): Promise<string> {
   return url.href;
 }
 
+/**
+ * The runtime sends `{type: "capabilities", data: report}`. Older frames may
+ * carry the report at the top level; unwrap both so the UI never receives an
+ * envelope it would mistake for an empty capability set.
+ */
+export function capabilitiesReportFromFrame(message: Record<string, unknown>): CapabilitiesReport {
+  const data = message.data;
+  return (data && typeof data === "object" && !Array.isArray(data) ? data : message) as unknown as CapabilitiesReport;
+}
+
 // ---------------------------------------------------------------------------
 // VoiceSession: WebSocket + microphone bridge driving the reducer.
 // ---------------------------------------------------------------------------
@@ -1302,10 +1312,12 @@ export class VoiceSession {
     }
     const type = typeof msg.type === "string" ? msg.type : "";
     switch (type) {
-      case "capabilities":
-        this.applyStreamingConfig(msg);
-        this.handlers.onCapabilities?.(msg as unknown as CapabilitiesReport);
+      case "capabilities": {
+        const report = capabilitiesReportFromFrame(msg);
+        this.applyStreamingConfig(report);
+        this.handlers.onCapabilities?.(report);
         return;
+      }
       case "status": {
         const state = typeof msg.state === "string" ? msg.state : "";
         const event = typeof msg.event === "string" ? msg.event : "";
