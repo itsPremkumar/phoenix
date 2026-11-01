@@ -266,6 +266,18 @@ fn check_workspace(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
     }
 }
 
+/// Whether an error says another Phoenix process holds the embedded datastore.
+///
+/// That is the normal state while `phoenix serve` runs, so diagnostics report it as a
+/// warning with the reason rather than as a broken database. It is also deterministic:
+/// it reflects the failed open, not an assumption about which service is running.
+fn datastore_is_held(error: &phoenix_storage_surrealdb::SurrealError) -> bool {
+    matches!(
+        error,
+        phoenix_storage_surrealdb::SurrealError::Locked(_)
+    )
+}
+
 async fn check_storage(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
     if let Some(config) = config {
         if config.database.engine == phoenix_config::DatabaseEngine::Surreal {
@@ -293,16 +305,39 @@ async fn check_storage(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
                     "namespace/database: {}/{}",
                     surreal.namespace, surreal.database
                 )),
-                Err(error) => DoctorCheck::new(
+                Err(error) if datastore_is_held(&error) => DoctorCheck::new(
                     "storage.open",
                     "storage",
-                    CheckStatus::Fail,
-                    "SurrealDB could not be opened",
+                    // The datastore is healthy; this process simply may not open it while
+                    // another Phoenix process owns it.
+                    CheckStatus::Warning,
+                    "the embedded datastore is held by another Phoenix process",
                 )
+                .detail(format!("endpoint: {}", surreal.endpoint.as_url()))
                 .detail(error.to_string())
                 .remediation(
-                    "Check the local datastore path or SurrealDB endpoint and credentials.",
+                    "This is expected while `phoenix serve` runs: a SurrealKV directory allows \
+                     exactly one process. Stop the service to inspect it from this command, or \
+                     configure a shared SurrealDB server endpoint for concurrent access.",
                 ),
+                Err(error) => {
+                    let remediation = match &error {
+                        phoenix_storage_surrealdb::SurrealError::Connect(_) => {
+                            "Check that the SurrealDB server is running and reachable, that a \
+                             non-loopback endpoint uses wss:// with database.surreal username and \
+                             password, and that the namespace and database exist."
+                        }
+                        _ => "Check the local datastore path or SurrealDB endpoint and credentials.",
+                    };
+                    DoctorCheck::new(
+                        "storage.open",
+                        "storage",
+                        CheckStatus::Fail,
+                        "SurrealDB could not be opened",
+                    )
+                    .detail(error.to_string())
+                    .remediation(remediation)
+                }
             };
         }
     }
@@ -401,6 +436,14 @@ async fn check_identity(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
         let repositories =
             match phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await {
                 Ok(repositories) => repositories,
+                Err(error) if datastore_is_held(&error) => {
+                    return check
+                        .with_status(CheckStatus::Warning)
+                        .with_summary(
+                            "the identity store is held by another Phoenix process; stop the service to inspect accounts here",
+                        )
+                        .detail(error.to_string());
+                }
                 Err(error) => {
                     return DoctorCheck::new(
                         "identity.accounts",
@@ -564,6 +607,14 @@ async fn check_automations(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
         let repositories =
             match phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await {
                 Ok(repositories) => repositories,
+                Err(error) if datastore_is_held(&error) => {
+                    return check
+                        .with_status(CheckStatus::Warning)
+                        .with_summary(
+                            "the automation store is held by another Phoenix process; stop the service to read the schedule here",
+                        )
+                        .detail(error.to_string());
+                }
                 Err(error) => {
                     return DoctorCheck::new(
                         "automations.scheduler",
@@ -804,7 +855,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut config = test_config(dir.path());
         config.security.workspace_roots = vec![dir.path().to_path_buf()];
-        Store::new(&dir.path().join("phoenix.db")).unwrap();
+        config.database.surreal.path = Some(
+            dir.path()
+                .join("healthy.surrealdb")
+                .display()
+                .to_string(),
+        );
+        config.database.surreal.endpoint = None;
 
         let report = build_report(&Ok(config), dir.path()).await;
         assert_ne!(report.overall_status, CheckStatus::Fail);
@@ -822,7 +879,7 @@ mod tests {
             .contains("workspace root(s) jailed"));
         assert!(status_of(&report, "storage.open")
             .summary
-            .contains("migrations applied"));
+            .contains("SurrealDB connected"));
     }
     #[tokio::test]
     async fn missing_configuration_fails_the_report() {

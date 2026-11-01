@@ -143,7 +143,7 @@ impl SurrealEngine {
                 })?;
             }
         }
-        let db = connect(&config.endpoint).await?;
+        let db = connect_with_retry(&config.endpoint).await?;
 
         if let (Some(username), Some(password)) = (&config.username, &config.password) {
             db.signin(Root {
@@ -569,9 +569,157 @@ struct EngineMarker {
 
 /// Open a datastore without selecting a namespace or applying the schema.
 async fn connect(endpoint: &crate::config::SurrealEndpoint) -> SurrealResult<Db> {
+    open_once(endpoint)
+        .await
+        .map_err(|error| describe_connect_error(endpoint, &error.to_string(), 1))
+}
+
+/// How many times opening the datastore is attempted before it is reported as failed.
+///
+/// Two cases are worth waiting for: the previous owner of an embedded datastore is
+/// still shutting down and holding its lock, and a SurrealDB server in another
+/// container has not finished starting. Neither is a configuration error, and failing
+/// immediately turns both into a crash loop.
+///
+/// The embedded wait is short (about two and a half seconds) because a lock is only
+/// held across a shutdown; the remote wait is longer (about eighteen seconds) because
+/// a server and its container can legitimately take that long to accept connections.
+const LOCAL_OPEN_ATTEMPTS: u32 = 6;
+const REMOTE_OPEN_ATTEMPTS: u32 = 20;
+const OPEN_RETRY_BASE_MS: u64 = 100;
+const OPEN_RETRY_MAX_MS: u64 = 1_000;
+
+fn open_attempts(endpoint: &crate::config::SurrealEndpoint) -> u32 {
+    match endpoint {
+        crate::config::SurrealEndpoint::Remote { .. } => REMOTE_OPEN_ATTEMPTS,
+        _ => LOCAL_OPEN_ATTEMPTS,
+    }
+}
+
+/// Open the datastore, waiting out a transient lock or an unavailable server.
+async fn connect_with_retry(endpoint: &crate::config::SurrealEndpoint) -> SurrealResult<Db> {
+    let mut attempt = 1;
+    loop {
+        match open_once(endpoint).await {
+            Ok(db) => return Ok(db),
+            Err(error) => {
+                let message = error.to_string();
+                if !is_retryable(endpoint, &message) || attempt >= open_attempts(endpoint) {
+                    return Err(describe_connect_error(endpoint, &message, attempt));
+                }
+                let delay = retry_delay(attempt);
+                tracing::info!(
+                    attempt,
+                    retry_in_ms = delay.as_millis() as u64,
+                    endpoint = ?endpoint,
+                    "the datastore is not available yet; retrying"
+                );
+                tokio::time::sleep(delay).await;
+                attempt += 1;
+            }
+        }
+    }
+}
+
+async fn open_once(endpoint: &crate::config::SurrealEndpoint) -> Result<Db, surrealdb::Error> {
     use surrealdb::engine::any::connect;
 
-    connect(endpoint.as_url())
-        .await
-        .map_err(|error| SurrealError::Connect(format!("cannot open the datastore: {error}")))
+    connect(endpoint.as_url()).await
+}
+
+/// Exponential backoff with a ceiling, so a long outage settles at one probe per second.
+fn retry_delay(attempt: u32) -> std::time::Duration {
+    let exponential = OPEN_RETRY_BASE_MS.saturating_mul(1u64 << (attempt - 1).min(6));
+    std::time::Duration::from_millis(exponential.min(OPEN_RETRY_MAX_MS))
+}
+
+/// Whether the failure is one that waiting can fix.
+fn is_retryable(endpoint: &crate::config::SurrealEndpoint, message: &str) -> bool {
+    match endpoint {
+        // A lock is released by the process that holds it; anything else about the
+        // local directory (permissions, a corrupt manifest) will not fix itself.
+        crate::config::SurrealEndpoint::Local { .. } => is_lock_contention(message),
+        crate::config::SurrealEndpoint::Remote { .. } => is_unreachable(message),
+        crate::config::SurrealEndpoint::Memory => false,
+    }
+}
+
+/// Whether an error says another process holds the SurrealKV directory.
+///
+/// Windows reports the advisory lock as a sharing violation (`os error 32`) or an
+/// inaccessible locked region (`os error 33`); Unix reports `EWOULDBLOCK` and the
+/// engines word it as "locked" or "in use".
+fn is_lock_contention(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    [
+        "os error 32",
+        "os error 33",
+        "os error 11",
+        "locked",
+        "lock file",
+        "already in use",
+        "another process",
+        "resource temporarily unavailable",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle))
+}
+
+/// Whether an error says the server is not reachable yet.
+fn is_unreachable(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    [
+        // Windows says "actively refused" and Unix says "connection refused"; the raw
+        // errno spellings cover the cases where the wording changes again.
+        "refused",
+        "os error 10061",
+        "os error 111",
+        "connection reset",
+        "connection aborted",
+        "timed out",
+        "temporary failure",
+        "network is unreachable",
+        "failed to connect",
+        "error trying to connect",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle))
+}
+
+/// Turn a raw open failure into an error that names the endpoint and the next step.
+fn describe_connect_error(
+    endpoint: &crate::config::SurrealEndpoint,
+    error: &str,
+    attempts: u32,
+) -> SurrealError {
+    use crate::config::SurrealEndpoint;
+    match endpoint {
+        SurrealEndpoint::Local { path } => {
+            if is_lock_contention(error) {
+                SurrealError::Locked(format!(
+                    "another Phoenix process is using the embedded datastore at `{}` \
+                     (gave up after {attempts} attempt(s)). The embedded SurrealKV engine \
+                     allows exactly one process per directory: stop the running server \
+                     (`phoenix service stop`) before using a second Phoenix process, or set \
+                     `[database.surreal] endpoint = \"ws://127.0.0.1:8000\"` so every process \
+                     shares one SurrealDB server. Underlying error: {error}",
+                    path.display()
+                ))
+            } else {
+                SurrealError::Connect(format!(
+                    "cannot open the embedded datastore at `{}`: {error}",
+                    path.display()
+                ))
+            }
+        }
+        SurrealEndpoint::Remote { url } => SurrealError::Connect(format!(
+            "cannot connect to the SurrealDB server at {url} after {attempts} attempt(s): {error}. \
+             Check that the server is running and reachable, that a non-loopback address uses \
+             `wss://` with `[database.surreal] username` and `password`, and that the \
+             namespace/database exist"
+        )),
+        SurrealEndpoint::Memory => {
+            SurrealError::Connect(format!("cannot open the in-memory datastore: {error}"))
+        }
+    }
 }

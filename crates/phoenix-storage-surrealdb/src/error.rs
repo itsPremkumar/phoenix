@@ -11,6 +11,13 @@ pub enum SurrealError {
     /// The datastore could not be opened, or the namespace could not be selected.
     #[error("cannot reach the database: {0}")]
     Connect(String),
+    /// The embedded datastore is held by another process.
+    ///
+    /// SurrealKV takes an exclusive lock on its directory, so exactly one process may
+    /// open it. This is reported separately from a generic connection failure because
+    /// the fix is specific: stop the other process, or share a SurrealDB server.
+    #[error("the local datastore is in use by another process: {0}")]
+    Locked(String),
     /// A statement failed, either as a whole or in one of its parts.
     #[error("the database rejected a statement: {0}")]
     Query(String),
@@ -36,6 +43,7 @@ impl From<SurrealError> for PhoenixError {
     fn from(error: SurrealError) -> Self {
         match error {
             SurrealError::Connect(message)
+            | SurrealError::Locked(message)
             | SurrealError::Query(message)
             | SurrealError::Transaction(message)
             | SurrealError::Record(message)

@@ -59,16 +59,38 @@ engine = "surreal"
 # The namespace and the database inside it. One of each per installation.
 namespace = "phoenix"
 database = "phoenix"
-# The directory the local datastore lives in. When this is set, Phoenix owns the data
-# and the datastore is a directory rather than a file.
+
+# Choose ONE location, not both.
+#
+# Embedded (single process):
+#   Phoenix owns a SurrealKV directory. The engine takes an exclusive lock, so exactly
+#   one Phoenix process may open it: `phoenix serve` and its supervisor. A CLI command
+#   that opens it while the server is running reports "the local datastore is in use by
+#   another process" and tells you to stop the server first. Phoenix waits a few seconds
+#   for a stopping process to release the lock, so restarts do not crash-loop.
 path = "phoenix.surrealdb"
-# The SurrealDB server, when the data is owned by a server rather than by Phoenix.
-# Set this and leave `path` unset to connect over WebSocket instead.
+#
+# Shared server (several Phoenix processes, containers, or a hosted database):
+#   A SurrealDB server owns the datastore and every Phoenix process connects over
+#   WebSocket. This is the recommended production shape, because the server, the CLI
+#   and scheduled work can all use one database at the same time. Uncomment these and
+#   remove `path` above.
 # endpoint = "ws://127.0.0.1:8000"
-# The user to sign in as. `root` owns the schema.
+# The user to sign in as. `root` owns the schema; a scoped user needs the same rights.
 # username = "root"
-# The password to sign in with. Prefer an environment reference over a literal.
+# The password. Use an environment or file reference, never a literal in this file.
 # password = "env:PHOENIX_SURREAL_PASSWORD"
+#
+# A non-loopback endpoint requires `wss://`, a username and a password; a plaintext
+# remote connection is refused. Inline credentials, query strings and fragments in
+# `endpoint` are refused as well, so the password never lands in a URL or a log.
+#
+# Every value above can also be set from the environment, which overrides this file
+# (useful for containers, systemd units and host parameters):
+#   PHOENIX_SURREAL_ENDPOINT / PHOENIX_SURREAL_PATH  (one of the two; setting both
+#                                                     is a configuration error)
+#   PHOENIX_SURREAL_NAMESPACE / PHOENIX_SURREAL_DATABASE
+#   PHOENIX_SURREAL_USERNAME / PHOENIX_SURREAL_PASSWORD
 
 [memory]
 retrieval_enabled = true

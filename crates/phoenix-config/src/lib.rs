@@ -1774,6 +1774,22 @@ impl Config {
             path: path.display().to_string(),
             message: e.to_string(),
         })?;
+        // A deployment that cannot edit the configuration file (a container, a managed
+        // service) configures the datastore through `PHOENIX_SURREAL_*`. The overrides are
+        // applied before the path is resolved so a relative path still resolves against
+        // the configuration file, and the credentials are expanded before validation so
+        // `env:NAME` is a real password rather than the literal text.
+        config
+            .database
+            .surreal
+            .apply_env_overrides()
+            .and_then(|()| config.database.surreal.resolve_credentials())
+            .map_err(|message| {
+                ConfigError::Validation(vec![ValidationError {
+                    path: "database.surreal".into(),
+                    message,
+                }])
+            })?;
         config.database.surreal.resolve_relative_to(
             path.parent().unwrap_or_else(|| std::path::Path::new(".")),
         ).map_err(|message| ConfigError::Validation(vec![ValidationError {

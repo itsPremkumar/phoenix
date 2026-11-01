@@ -54,6 +54,80 @@ impl std::fmt::Debug for DatabaseSettings {
 }
 
 impl DatabaseSettings {
+    /// Apply the `PHOENIX_SURREAL_*` environment overrides.
+    ///
+    /// This is what makes a container or a hosted installation configurable without
+    /// editing TOML: the deployment sets the environment and Phoenix connects to that
+    /// datastore. Each variable overrides the matching key in `[database.surreal]`:
+    ///
+    /// | Variable | Key |
+    /// |---|---|
+    /// | `PHOENIX_SURREAL_ENDPOINT` | `endpoint` (`ws://` or `wss://`) |
+    /// | `PHOENIX_SURREAL_PATH` | `path` (an embedded datastore directory) |
+    /// | `PHOENIX_SURREAL_NAMESPACE` | `namespace` |
+    /// | `PHOENIX_SURREAL_DATABASE` | `database` |
+    /// | `PHOENIX_SURREAL_USERNAME` | `username` |
+    /// | `PHOENIX_SURREAL_PASSWORD` | `password` (a literal or a reference) |
+    ///
+    /// A location variable replaces the configured location completely: setting
+    /// `PHOENIX_SURREAL_ENDPOINT` clears a configured `path`, and the other way round,
+    /// so the two can never disagree. Setting both at once is refused rather than
+    /// resolved by precedence, because a deployment that does both meant one of them.
+    pub fn apply_env_overrides(&mut self) -> Result<(), String> {
+        let endpoint = non_empty_var("PHOENIX_SURREAL_ENDPOINT");
+        let path = non_empty_var("PHOENIX_SURREAL_PATH");
+        match (endpoint, path) {
+            (Some(_), Some(_)) => {
+                return Err(
+                    "set PHOENIX_SURREAL_ENDPOINT or PHOENIX_SURREAL_PATH, not both".into(),
+                )
+            }
+            (Some(endpoint), None) => {
+                self.endpoint = Some(endpoint);
+                self.path = None;
+            }
+            (None, Some(path)) => {
+                self.path = Some(path);
+                self.endpoint = None;
+            }
+            (None, None) => {}
+        }
+        if let Some(value) = non_empty_var("PHOENIX_SURREAL_NAMESPACE") {
+            self.namespace = value;
+        }
+        if let Some(value) = non_empty_var("PHOENIX_SURREAL_DATABASE") {
+            self.database = value;
+        }
+        if let Some(value) = non_empty_var("PHOENIX_SURREAL_USERNAME") {
+            self.username = Some(value);
+        }
+        if let Some(value) = non_empty_var("PHOENIX_SURREAL_PASSWORD") {
+            self.password = Some(value);
+        }
+        Ok(())
+    }
+
+    /// Resolve `env:NAME`, `$NAME`, `${NAME}` and `file:/path` references in the
+    /// credentials, so a configuration file never has to hold a SurrealDB password.
+    ///
+    /// The rules match the rest of Phoenix's configuration: an unresolved environment
+    /// reference is an error, not an empty password, and a plain value is a literal.
+    pub fn resolve_credentials(&mut self) -> Result<(), String> {
+        if let Some(username) = self.username.as_deref() {
+            self.username = Some(
+                resolve_reference(username)
+                    .map_err(|error| format!("database.surreal.username: {error}"))?,
+            );
+        }
+        if let Some(password) = self.password.as_deref() {
+            self.password = Some(
+                resolve_reference(password)
+                    .map_err(|error| format!("database.surreal.password: {error}"))?,
+            );
+        }
+        Ok(())
+    }
+
     /// Resolve local paths against the configuration directory before startup.
     /// This does not open, create, migrate, or otherwise modify the datastore.
     pub fn resolve_relative_to(&mut self, base: &std::path::Path) -> Result<(), String> {
@@ -149,6 +223,51 @@ impl std::fmt::Debug for SurrealConfig {
             .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
             .finish()
     }
+}
+
+/// Read an environment variable, treating an empty value as unset.
+fn non_empty_var(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+/// Expand one configuration reference.
+///
+/// `env:NAME`, `$NAME` and `${NAME}` read the environment variable; `file:/path`
+/// reads a file and trims it. Anything else is a literal. An unset variable is
+/// refused instead of silently becoming an empty credential.
+fn resolve_reference(raw: &str) -> Result<String, String> {
+    let reference = raw.trim();
+    let variable = reference
+        .strip_prefix("env:")
+        .or_else(|| {
+            reference
+                .strip_prefix("${")
+                .and_then(|rest| rest.strip_suffix('}'))
+        })
+        .or_else(|| reference.strip_prefix('$'));
+    if let Some(name) = variable {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("the environment reference names no variable".into());
+        }
+        return match std::env::var(name) {
+            Ok(value) if !value.trim().is_empty() => Ok(value),
+            _ => Err(format!("the environment variable {name} is not set or is empty")),
+        };
+    }
+    if let Some(path) = reference.strip_prefix("file:") {
+        let value = std::fs::read_to_string(path.trim())
+            .map_err(|error| format!("the secret file {path} cannot be read: {error}"))?;
+        let value = value.trim();
+        if value.is_empty() {
+            return Err(format!("the secret file {path} is empty"));
+        }
+        return Ok(value.to_string());
+    }
+    Ok(reference.to_string())
 }
 
 fn default_namespace() -> String {
@@ -286,6 +405,81 @@ mod tests {
         assert!(SurrealConfig::from_settings(&settings).is_ok());
         settings.endpoint = Some("wss://user:secret@database.example".into());
         assert!(SurrealConfig::from_settings(&settings).is_err());
+    }
+
+    #[test]
+    fn credential_references_are_expanded_and_missing_variables_are_refused() {
+        const VARIABLE: &str = "PHOENIX_SURREAL_TEST_PASSWORD_8F2C";
+        std::env::set_var(VARIABLE, "resolved-from-the-environment");
+
+        let mut settings = DatabaseSettings {
+            username: Some("root".into()),
+            password: Some(format!("env:{VARIABLE}")),
+            ..DatabaseSettings::default()
+        };
+        settings.resolve_credentials().expect("the reference resolves");
+        assert_eq!(
+            settings.password.as_deref(),
+            Some("resolved-from-the-environment")
+        );
+
+        settings.password = Some("env:PHOENIX_SURREAL_TEST_ABSENT_8F2C".into());
+        assert!(settings.resolve_credentials().is_err());
+
+        settings.password = Some("${PHOENIX_SURREAL_TEST_ABSENT_8F2C}".into());
+        assert!(settings.resolve_credentials().is_err());
+
+        settings.password = Some("a-literal-password".into());
+        settings.resolve_credentials().expect("a literal is kept");
+        assert_eq!(settings.password.as_deref(), Some("a-literal-password"));
+
+        std::env::remove_var(VARIABLE);
+    }
+
+    #[test]
+    fn environment_overrides_replace_the_datastore_location() {
+        std::env::set_var("PHOENIX_SURREAL_ENDPOINT", "ws://127.0.0.1:8000");
+        std::env::set_var("PHOENIX_SURREAL_NAMESPACE", "test-ns");
+        std::env::set_var("PHOENIX_SURREAL_DATABASE", "test-db");
+        std::env::set_var("PHOENIX_SURREAL_USERNAME", "root");
+        std::env::set_var("PHOENIX_SURREAL_PASSWORD", "a-literal-password");
+        std::env::remove_var("PHOENIX_SURREAL_PATH");
+
+        let mut settings = DatabaseSettings {
+            path: Some("embedded.surrealdb".into()),
+            ..DatabaseSettings::default()
+        };
+        settings.apply_env_overrides().expect("the overrides apply");
+
+        // The endpoint replaces the configured directory instead of conflicting with it.
+        assert_eq!(settings.path, None);
+        assert_eq!(settings.endpoint.as_deref(), Some("ws://127.0.0.1:8000"));
+        assert_eq!(settings.namespace, "test-ns");
+        assert_eq!(settings.database, "test-db");
+        assert_eq!(settings.username.as_deref(), Some("root"));
+        let config = SurrealConfig::from_settings(&settings).expect("the override is valid");
+        assert_eq!(
+            config.endpoint,
+            SurrealEndpoint::Remote {
+                url: "ws://127.0.0.1:8000".into()
+            }
+        );
+
+        // Both environment locations at once are a configuration mistake, not a precedence
+        // puzzle.
+        std::env::set_var("PHOENIX_SURREAL_PATH", "embedded.surrealdb");
+        assert!(settings.apply_env_overrides().is_err());
+        std::env::remove_var("PHOENIX_SURREAL_PATH");
+
+        for name in [
+            "PHOENIX_SURREAL_ENDPOINT",
+            "PHOENIX_SURREAL_NAMESPACE",
+            "PHOENIX_SURREAL_DATABASE",
+            "PHOENIX_SURREAL_USERNAME",
+            "PHOENIX_SURREAL_PASSWORD",
+        ] {
+            std::env::remove_var(name);
+        }
     }
 
     #[test]

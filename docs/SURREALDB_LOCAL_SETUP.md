@@ -17,6 +17,76 @@ or background worker uses SurrealDB. Treat the primary-database migration as
 incomplete until each route has an explicit repository path and the remaining
 SQLite paths fail visibly in Surreal mode.
 
+## Connection modes (read this first)
+
+Phoenix has exactly one database authority and two ways to reach it. Configure one
+of them under `[database.surreal]`, or through the matching environment variables.
+
+| Mode | Configure | Who owns the data | Processes |
+| --- | --- | --- | --- |
+| Embedded | `path = "phoenix.surrealdb"` | Phoenix, in a SurrealKV directory | **Exactly one** |
+| Shared server | `endpoint = "ws://host:8000"` + `username`/`password` | A SurrealDB server | Many |
+
+**Embedded.** The SurrealKV engine takes an exclusive OS lock on its directory. Only
+`phoenix serve` (or its supervisor) may hold it; a second Phoenix process — `phoenix
+doctor`, a CLI read command, a scheduled job — cannot open it at the same time and
+says so:
+
+```text
+the local datastore is in use by another process: another Phoenix process is using
+the embedded datastore at `...` (gave up after 6 attempt(s)) ...
+```
+
+That message is expected, not corruption. Phoenix retries the open for a few seconds
+with backoff, so a restart racing a shutdown succeeds instead of crash-looping. To
+work with the data while the server runs, use the authenticated HTTP API, or switch
+to a shared server.
+
+**Shared server.** A SurrealDB server owns the datastore; Phoenix, its CLI and its
+supervisors all connect over WebSocket. This is the recommended production shape.
+
+```toml
+[database.surreal]
+namespace = "phoenix"
+database = "phoenix"
+endpoint = "ws://127.0.0.1:8000"
+username = "root"
+password = "env:PHOENIX_SURREAL_PASSWORD"
+```
+
+Start a server and point Phoenix at it:
+
+```powershell
+surreal start --user root --pass "$env:PHOENIX_SURREAL_PASSWORD" `
+  --bind 127.0.0.1:8000 rocksdb://.phoenix/surreal
+phoenix doctor
+```
+
+Phoenix retries the connection for about eighteen seconds, so a server that is still
+starting (or a container that is still coming up) is not a startup failure. A
+non-loopback endpoint must use `wss://` and credentials; plaintext remote connections
+and credentials embedded in the URL are refused.
+
+### Environment configuration
+
+These override the TOML keys, for containers and service managers:
+
+| Variable | Overrides |
+| --- | --- |
+| `PHOENIX_SURREAL_ENDPOINT` | `endpoint` (clears a configured `path`) |
+| `PHOENIX_SURREAL_PATH` | `path` (clears a configured `endpoint`) |
+| `PHOENIX_SURREAL_NAMESPACE` | `namespace` |
+| `PHOENIX_SURREAL_DATABASE` | `database` |
+| `PHOENIX_SURREAL_USERNAME` | `username` |
+| `PHOENIX_SURREAL_PASSWORD` | `password` |
+
+Setting both `PHOENIX_SURREAL_ENDPOINT` and `PHOENIX_SURREAL_PATH` is refused rather
+than resolved by precedence. `username` and `password` accept `env:NAME`, `$NAME`,
+`${NAME}` and `file:/path` references; an unset reference is a startup error, not an
+empty credential.
+
+`phoenix doctor` reports `storage.open` and names which of the two modes is in use.
+
 ## What works today
 
 | Surface | Backend | Status |
@@ -250,14 +320,15 @@ reporting success.
 ### Ownership and process rules
 
 - The embedded store is a local SurrealKV **directory**. Only one process may
-  own it at a time. Do not run two `phoenix memory surreal` commands against the
-  same path concurrently.
-- The served Phoenix process currently cannot use that directory as its primary
-  database, so the CLI slice and `phoenix serve` do not share it.
+  own it at a time: stop `phoenix serve` before a CLI command opens the same path,
+  and do not run two `phoenix memory surreal` commands concurrently.
+- The served process and the standalone CLI read the same `[database.surreal]`
+  settings, so they share a datastore only when that datastore is a server
+  (`endpoint`); with an embedded `path` they take turns.
 - If you point `[database.surreal].endpoint` at a server, that server owns the
   data; stop treating the local path as authoritative.
-- Keep `[database].engine = "sqlite"` while you are also running the served
-  application. The standalone CLI does not need the engine switched.
+- `[database].engine` must be `"surreal"`. Phoenix refuses to start on any other
+  engine rather than silently falling back.
 
 ## 4. What the browser memory view reads
 
