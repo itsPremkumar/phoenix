@@ -1,42 +1,74 @@
 <#
 .SYNOPSIS
-  Build Phoenix for production: Vite frontend + Rust runtime (single binary).
+  Build and package Phoenix: verified Vite assets + the actual Rust executable.
 
 .DESCRIPTION
-  1. Builds the Vite frontend into apps/frontend/dist.
-  2. Builds the Rust workspace (phoenix-api + phoenix-cli + ...).
-  3. The resulting binary serves the UI from apps/frontend/dist (or
-     PHOENIX_FRONTEND_DIR) on the same origin as /api.
+  Uses locked dependencies, checks the frontend, builds in a fresh verification
+  directory, and creates a new checksummed install under target/production.
+  Never overwrites apps/frontend/dist or installs, migrates data, or deploys.
 
   Run from the repository root.
 #>
+[CmdletBinding()]
 param(
   [switch]$Release,
-  [string]$FrontendDir = "apps/frontend/dist"
+  [string]$OutputRoot,
+  [switch]$Offline,
+  [ValidateRange(1, 64)]
+  [int]$Jobs = 1
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-Set-Location $root
-
-Write-Host "==> Building Vite frontend" -ForegroundColor Cyan
-Push-Location "$root/apps/frontend"
-if (-not (Test-Path node_modules)) { npx pnpm install }
-npx pnpm build:vite
-Pop-Location
-
-if (-not (Test-Path "$root/$FrontendDir/index.html")) {
-  throw "Frontend build did not produce $FrontendDir/index.html"
+function Invoke-Checked {
+  param([string]$Program, [string[]]$Arguments)
+  & $Program @Arguments
+  if ($LASTEXITCODE -ne 0) { throw "$Program failed with exit code $LASTEXITCODE" }
 }
-
-$profile = if ($Release) { "release" } else { "dev" }
-$flag = if ($Release) { "--release" } else { "" }
-Write-Host "==> Building Rust ($profile)" -ForegroundColor Cyan
-if ($Release) {
-  cargo build --release
-} else {
-  cargo build
+$previousDist = $env:PHOENIX_FRONTEND_VERIFY_DIST
+Push-Location $root
+try {
+  Invoke-Checked -Program 'node' -Arguments @('--test', '--test-concurrency=1', 'scripts/package-production.test.mjs', 'scripts/production-build.test.mjs')
+  $frontend = Join-Path $root 'apps/frontend'
+  $package = Get-Content -LiteralPath (Join-Path $frontend 'package.json') -Raw | ConvertFrom-Json
+  $expectedPnpm = $package.packageManager -replace '^pnpm@', ''
+  # A parent directory can declare another package manager. Resolve pnpm only
+  # inside this app, including the version probe, rather than inheriting it.
+  Push-Location $frontend
+  try {
+    $actualPnpm = (& pnpm --version | Out-String).Trim()
+    $pnpmCode = $LASTEXITCODE
+  } finally { Pop-Location }
+  if ($pnpmCode -ne 0 -or $actualPnpm -ne $expectedPnpm) {
+    throw "Use pnpm $expectedPnpm (package.json packageManager); found '$actualPnpm'."
+  }
+  $nodeVersion = (& node --version | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0 -or $nodeVersion -notmatch '^v24\.') { throw "Use Node 24; found '$nodeVersion'." }
+  Push-Location $frontend
+  try {
+    Write-Host 'Building frontend with locked dependencies' -ForegroundColor Cyan
+    $install = @('install', '--frozen-lockfile')
+    if ($Offline) { $install += '--offline' }
+    Invoke-Checked -Program 'pnpm' -Arguments $install
+    Invoke-Checked -Program 'pnpm' -Arguments @('typecheck')
+  } finally { Pop-Location }
+  Invoke-Checked -Program 'node' -Arguments @('scripts/verify-production.mjs', '--scope', 'frontend-unit')
+  $dist = '.verification/verify-package-' + [Guid]::NewGuid().ToString('N')
+  $env:PHOENIX_FRONTEND_VERIFY_DIST = $dist
+  Push-Location $frontend
+  try { Invoke-Checked -Program 'pnpm' -Arguments @('build') } finally { Pop-Location }
+  $profile = if ($Release) { 'release' } else { 'debug' }
+  $cargo = @('build', '--locked', '-p', 'phoenix-cli', '--bin', 'phoenix', '-j', "$Jobs")
+  if ($Release) { $cargo += '--release' }
+  if ($Offline) { $cargo += '--offline' }
+  Write-Host "Building the phoenix executable ($profile)" -ForegroundColor Cyan
+  Invoke-Checked -Program 'cargo' -Arguments $cargo
+  $binaryName = if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) { 'phoenix.exe' } else { 'phoenix' }
+  Invoke-Checked -Program (Join-Path $root "target/$profile/$binaryName") -Arguments @('--version')
+  $arguments = @('scripts/package-production.mjs', '--profile', $profile, '--frontend-dist', $dist, '--pnpm-version', $actualPnpm)
+  if ($OutputRoot) { $arguments += @('--output-root', $OutputRoot) }
+  Invoke-Checked -Program 'node' -Arguments $arguments
+} finally {
+  $env:PHOENIX_FRONTEND_VERIFY_DIST = $previousDist
+  Pop-Location
 }
-
-Write-Host "==> Done. Binary: target/$profile/phoenix-cli (or phoenix-api host)" -ForegroundColor Green
-Write-Host "    Serve UI from: $FrontendDir (set PHOENIX_FRONTEND_DIR to override)"

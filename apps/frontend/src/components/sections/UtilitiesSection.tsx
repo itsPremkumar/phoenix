@@ -23,8 +23,10 @@ import {
   type Toolset,
   type VisibleTools,
   decideApproval,
+  canDecideApproval,
+  canResumeApproval,
+  fetchApprovalReview,
   fetchLearningGraph,
-  fetchPendingApprovals,
   fetchRecoveryRuns,
   fetchTools,
   fetchToolsets,
@@ -203,7 +205,7 @@ function ApprovalsPanel() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setRows(await fetchPendingApprovals());
+      setRows(await fetchApprovalReview());
       setError(null);
     } catch (failure) {
       setError(errMsg(failure));
@@ -221,11 +223,12 @@ function ApprovalsPanel() {
       setBusy(row.id);
       setError(null);
       try {
-        await decideApproval(row.id, allow, scope, notes[row.id]);
+        const decided = await decideApproval(row.id, allow, scope, notes[row.id]);
+        setRows((previous) => previous.map((entry) => entry.id === decided.id ? decided : entry));
         setNotice(
           allow
-            ? `Allowed \`${row.tool}\` ${scope === "session" ? "and for this session" : "for this call"}. The run continues when you resume it.`
-            : `Denied \`${row.tool}\`. The run continues when you resume it.`,
+            ? `Decision saved for \`${row.tool}\` ${scope === "session" ? "with a session grant on resume" : "for this call"}. No tool has run yet; resume is a separate step.`
+            : `Denial saved for \`${row.tool}\`. Resume will report the refusal without executing the denied call.`,
         );
         await load();
       } catch (failure) {
@@ -242,15 +245,19 @@ function ApprovalsPanel() {
       setBusy(row.id);
       setError(null);
       try {
-        await resumeApproval(row.id);
-        setNotice(`Resume requested for the run waiting on \`${row.tool}\`.`);
+        const resumed = await resumeApproval(row.id);
+        if (resumed.run_id !== row.run_id || resumed.thread_id !== row.thread_id) {
+          throw new Error("The runtime returned continuation for a different run. Refresh before retrying.");
+        }
+        setNotice(`The runtime completed continuation for \`${row.tool}\`. Inspect the run for its authoritative result.`);
+        await load();
       } catch (failure) {
         setError(errMsg(failure));
       } finally {
         setBusy(null);
       }
     },
-    [],
+    [load],
   );
 
   return (
@@ -258,7 +265,7 @@ function ApprovalsPanel() {
       <div className="rounded-2xl border border-border/60 bg-card p-3 space-y-2">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
-            <h3 className="text-sm font-semibold">Pending tool approvals</h3>
+            <h3 className="text-sm font-semibold">Tool approval review</h3>
             <p className="text-[11px] text-muted-foreground">
               Each decision is bound to one call and expires. Deciding does not resume the run:
               resume is the separate, explicit step.
@@ -272,15 +279,17 @@ function ApprovalsPanel() {
         {notice && <Notice message={notice} tone="neutral" />}
         {loading ? (
           <SkeletonList rows={2} />
+        ) : rows.length === 0 && error ? (
+          <Notice message="The approval list is unavailable; an error is not evidence that no calls are waiting." tone="neutral" />
         ) : rows.length === 0 ? (
           <EmptyState
-            title="No pending approvals"
-            hint="A call appears here only while policy has paused it; an unreadable list is reported above instead."
+            title="No approvals waiting for review or continuation"
+            hint="Decided calls remain here until consumed. An unreadable list is reported as unavailable, not empty."
           />
         ) : (
           <ul className="space-y-2">
             {rows.map((row) => (
-              <li key={row.id} className="rounded-xl border border-border/60 p-2.5 space-y-1.5 text-xs">
+              <li key={row.id} data-approval-id={row.id} className="rounded-xl border border-border/60 p-2.5 space-y-1.5 text-xs">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2 flex-wrap">
                     <code className="font-semibold">{row.tool}</code>
@@ -291,7 +300,7 @@ function ApprovalsPanel() {
                     expires {when(row.expires_at)}
                   </span>
                 </div>
-                <p className="text-muted-foreground">{row.reason}</p>
+                <p className="text-muted-foreground">{row.reason ?? "Reason not reported"}</p>
                 <p className="font-mono text-[10px] text-muted-foreground">
                   call {row.call_id} · digest {row.argument_digest}
                 </p>
@@ -308,20 +317,20 @@ function ApprovalsPanel() {
                       }
                     />
                   </Field>
-                  <Btn disabled={busy !== null} onClick={() => void decide(row, true, "once")}>
+                  <Btn disabled={busy !== null || !canDecideApproval(row)} onClick={() => void decide(row, true, "once")}>
                     Allow once
                   </Btn>
                   <Btn
                     variant="ghost"
-                    disabled={busy !== null}
+                    disabled={busy !== null || !canDecideApproval(row)}
                     onClick={() => void decide(row, true, "session")}
                   >
                     Allow for session
                   </Btn>
-                  <Btn variant="danger" disabled={busy !== null} onClick={() => void decide(row, false, "once")}>
+                  <Btn variant="danger" disabled={busy !== null || !canDecideApproval(row)} onClick={() => void decide(row, false, "once")}>
                     Deny
                   </Btn>
-                  <Btn variant="ghost" disabled={busy !== null} onClick={() => void resume(row)}>
+                  <Btn variant="ghost" disabled={busy !== null || !canResumeApproval(row)} onClick={() => void resume(row)}>
                     Resume run
                   </Btn>
                 </div>
@@ -656,7 +665,8 @@ function RecoveryPanel() {
 }
 
 export function UtilitiesSection() {
-  const [panel, setPanel] = useState<Panel>("tools");
+  const [panel, setPanel] = useState<Panel>(() => typeof window !== "undefined"
+    && new URLSearchParams(window.location.search).has("approval") ? "approvals" : "tools");
 
   return (
     <Section

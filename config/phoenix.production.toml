@@ -1,0 +1,51 @@
+# Reference profile for a single-owner, loopback-only installation.
+# Copy to phoenix.toml outside source control. Review provider/model capabilities
+# before use; this example is not live-provider acceptance evidence.
+default_model = "default-chat"
+
+[server]
+bind = "127.0.0.1"
+port = 8181
+
+[auth]
+enabled = true
+allow_registration = false
+session_ttl_hours = 24
+# Plain HTTP on loopback only. HTTPS deployments must use secure_cookies = true
+# and a separately reviewed proxy/network boundary.
+secure_cookies = false
+
+[database]
+engine = "surreal"
+
+[database.surreal]
+path = "state/phoenix.surrealdb"
+namespace = "phoenix"
+database = "phoenix"
+
+[security]
+workspace_roots = ["workspace"]
+read_only = true
+max_auto_risk = "read_only"
+allow_shell = false
+process_sandbox = "disabled"
+
+[tools]
+default_timeout_ms = 60000
+default_max_output_bytes = 262144
+shell_allowlist = []
+
+# Configure your own provider and verify its advertised features before release.
+[[providers]]
+id = "openai"
+enabled = true
+kind = "open_ai_compatible"
+base_url = "https://api.openai.com"
+api_key = "env:PHOENIX_API_KEY"
+
+[[models]]
+id = "default-chat"
+provider = "openai"
+model = "gpt-4.1-mini"
+context_window = 32768
+max_output_tokens = 1024

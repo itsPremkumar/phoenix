@@ -15,20 +15,11 @@ function normalizeGatewayBase(value: string): string {
   return trimmed.endsWith("/api") ? trimmed : `${trimmed}/api`;
 }
 
-const _env = (key: string): string | undefined => {
-  try {
-    const g = globalThis as Record<string, unknown>;
-    const mapped = key === "VITE_GATEWAY_URL" || key === "NEXT_PUBLIC_GATEWAY_URL" ? null : null;
-    void mapped;
-  } catch {
-    // ignore
-  }
-  if (typeof process !== "undefined" && process.env && process.env[key]) return process.env[key];
-  return undefined;
-};
-export const GATEWAY_BASE = normalizeGatewayBase(_env("VITE_GATEWAY_URL") || _env("NEXT_PUBLIC_GATEWAY_URL") || "/api");
+// The SPA uses the origin that served it (Vite's development proxy or the Rust
+// production server). Explicit baseUrl/fetch options remain available to tests.
+export const GATEWAY_BASE = "/api";
 
-export type ApiFailureKind = "http" | "network" | "stopped" | "response" | "route";
+export type ApiFailureKind = "http" | "network" | "stopped" | "timeout" | "response" | "route";
 
 export class ApiClientError extends Error {
   readonly kind: ApiFailureKind;
@@ -46,6 +37,7 @@ export class ApiClientError extends Error {
     super(kind === "http"
       ? `Request failed${validStatus ? ` (HTTP ${validStatus})` : ""}.${detail ? ` ${detail}` : ""}`
       : kind === "stopped" ? "Request stopped locally."
+      : kind === "timeout" ? "The request timed out. Try again."
       : kind === "response" ? "The server returned an unreadable response."
       : kind === "route" ? "Invalid API route."
       : "The request could not be completed. Check your connection.");
@@ -126,7 +118,9 @@ export function createApiClient(options: {
         });
       }
     } catch {
-      throw new ApiClientError(init.signal?.aborted ? "stopped" : "network");
+      const reason = init.signal?.reason;
+      const timedOut = reason && typeof reason === "object" && reason.name === "TimeoutError";
+      throw new ApiClientError(init.signal?.aborted ? timedOut ? "timeout" : "stopped" : "network");
     }
     if (!response.ok) {
       // Carry the server's own failure text (FastAPI `detail`) into the error so

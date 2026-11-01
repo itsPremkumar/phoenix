@@ -54,7 +54,7 @@ function answerFrame(state: StreamState): GatewayFrame {
 }
 
 /** The reducer's tool-result shape: the result of a call, filed against it. */
-function toolResultFrame(callId: string, output: string, failed: boolean): GatewayFrame {
+function toolResultFrame(callId: string, output: string, status: string): GatewayFrame {
   return {
     event: "messages/partial",
     data: [
@@ -62,20 +62,21 @@ function toolResultFrame(callId: string, output: string, failed: boolean): Gatew
         type: "tool",
         tool_call_id: callId,
         content: output,
-        status: failed ? "error" : "success",
+        status,
       },
     ],
   };
 }
 
-/** The runtime's tool statuses, mapped onto the reducer's verdict names. */
-function toolStatus(status: unknown, failed: boolean): string {
+/** The runtime's verdict names, shared by live frames and restored history. */
+export function toolStatus(status: unknown, failed: boolean): string {
   if (failed) return "error";
   const name = typeof status === "string" ? status.trim().toLowerCase() : "";
   if (name === "completed" || name === "success" || name === "ok") return "success";
   if (name === "failed" || name === "error") return "error";
-  if (name === "declined" || name === "aborted" || name === "cancelled") return "error";
-  return "success";
+  if (name === "declined" || name === "denied" || name === "aborted" || name === "cancelled") return "error";
+  if (name === "partial" || name === "partial_success") return "partial_success";
+  return "unknown";
 }
 
 /** Serialize one frame the way the SSE grammar requires. */
@@ -222,8 +223,8 @@ function translateOne(frame: UpstreamFrame, state: StreamState, threadId: string
     const callId = typeof event.call_id === "string" ? event.call_id : "";
     if (!callId) return [];
     const output = typeof event.output === "string" ? event.output : JSON.stringify(event.structured ?? "");
-    const failed = toolStatus(event.status, event.is_error === true) === "error";
-    return [toolResultFrame(callId, output, failed)];
+    const status = toolStatus(event.status, event.is_error === true);
+    return [toolResultFrame(callId, output, status)];
   }
 
   if (type === "completed") {

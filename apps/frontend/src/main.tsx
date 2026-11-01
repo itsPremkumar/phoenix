@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
+import { BrowserSessionGate } from "./components/BrowserSessionGate";
 import { phoenixFetch } from "./lib/phoenix/client";
 import "./app/globals.css";
 import "./components/lion-pet/lion-pet.css";
@@ -31,7 +32,7 @@ createRoot(container).render(
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <ErrorBoundary>
-          <App />
+          <BrowserSessionGate><App /></BrowserSessionGate>
         </ErrorBoundary>
       </BrowserRouter>
     </QueryClientProvider>

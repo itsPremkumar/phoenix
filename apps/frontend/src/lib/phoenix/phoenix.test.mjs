@@ -167,7 +167,7 @@ test("a tool result is filed against its call, not shown as an answer", () => {
   assert.equal(row.content.type, "tool");
   assert.equal(row.content.tool_call_id, "call-1");
   assert.equal(row.content.status, "error");
-  assert.equal(row.content.content, "");
+  assert.equal(row.content.content, "file contents");
 });
 
 test("the searched conversations forward database pagination and avoid paging twice", () => {
@@ -471,6 +471,17 @@ test("a failed call is reported as a failure, not as a success", async () => {
   assert.equal(result.data[0].status, "error");
 });
 
+test("an unknown or missing tool receipt status never becomes a fabricated success", async () => {
+  for (const status of [undefined, null, "future_status", "pending"]) {
+    const frames = await framesOf(translateRunStream(upstreamOf([
+      { type: "started", run_id: "run-1" },
+      { type: "tool_call_completed", run_id: "run-1", call_id: "call-1", is_error: false, status, output: "not measured" },
+    ]), "thread-1"));
+    const result = frames.find((frame) => frame.event === "messages/partial" && Array.isArray(frame.data));
+    assert.equal(result.data[0].status, "unknown");
+  }
+});
+
 test("a failed run ends the stream with the runtime's reason", async () => {
   const frames = await framesOf(
     translateRunStream(
@@ -655,7 +666,7 @@ test("a body that is not JSON is forwarded verbatim", async () => {
       body: "raw-bytes",
     });
     await relay(request, "/threads/thread-1/uploads");
-    assert.equal(stub.calls[0].init.body, "raw-bytes");
+    assert.equal(await new Response(stub.calls[0].init.body).text(), "raw-bytes");
   } finally {
     stub.restore();
   }

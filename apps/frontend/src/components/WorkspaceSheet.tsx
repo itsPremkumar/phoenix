@@ -5,8 +5,8 @@
  *
  * Claude-Artifacts pattern adapted to an agent transcript: the
  * thread stays the reasoning trail on the left, and this sheet
- * is the product of the session on the right — files the turn
- * changed (with diffs), pages the browser touched, commands it
+ * is the record of the session on the right — file operations
+ * (with outcomes and applied diffs), pages the browser touched, commands it
  * ran, and artifacts it delivered. Every tab reuses the same
  * blocks the transcript renders, so the two surfaces can never
  * disagree about what the run reported.
@@ -35,7 +35,7 @@ import { ArtifactStrip } from "./agent-ui/ArtifactStrip";
 type WorkspaceTab = "changes" | "terminal" | "browser" | "artifacts";
 
 const TABS: Array<{ id: WorkspaceTab; label: string; Icon: LucideIcon }> = [
-  { id: "changes", label: "Changes", Icon: Files },
+  { id: "changes", label: "Files", Icon: Files },
   { id: "terminal", label: "Terminal", Icon: Terminal },
   { id: "browser", label: "Browser", Icon: Globe },
   { id: "artifacts", label: "Artifacts", Icon: Package },
@@ -62,7 +62,7 @@ function countFor(content: WorkspaceContent, tab: WorkspaceTab): number {
 }
 
 const EMPTY_SENTENCES: Record<WorkspaceTab, string> = {
-  changes: "No file changes reported in this conversation yet.",
+  changes: "No file operations reported in this conversation yet.",
   terminal: "No commands run in this conversation yet.",
   browser: "The browser has not been driven in this conversation yet.",
   artifacts: "No artifacts delivered in this conversation yet.",
@@ -168,6 +168,7 @@ export function WorkspaceSheet({
                   key={`${entry.messageId}:${entry.call.id}`}
                   toolCall={entry.call}
                   variant={entry.variant}
+                  inFlight={live && entry.call.status === undefined}
                 />
               ))}
             </div>

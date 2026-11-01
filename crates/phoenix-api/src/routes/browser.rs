@@ -75,37 +75,8 @@ pub(crate) fn require_permission(
 
 /// Shared WebSocket Origin gate for transports that can drive browser or user capabilities.
 pub(crate) fn origin_allowed(state: &AppState, parts: &Parts) -> bool {
-    let Some(origin) = parts
-        .headers
-        .get(header::ORIGIN)
-        .and_then(|value| value.to_str().ok())
-    else {
-        // Native clients commonly omit Origin. Browser handshakes always include it.
-        return true;
-    };
-    let configured = &state.config.server.cors_origins;
-    if !configured.is_empty() {
-        return configured.iter().any(|allowed| {
-            allowed
-                .trim_end_matches('/')
-                .eq_ignore_ascii_case(origin.trim_end_matches('/'))
-        });
-    }
-    let Ok(origin) = url::Url::parse(origin) else {
-        return false;
-    };
-    let Some(host) = parts
-        .headers
-        .get(header::HOST)
-        .and_then(|value| value.to_str().ok())
-    else {
-        return false;
-    };
-    let origin_host = match origin.port() {
-        Some(port) => format!("{}:{port}", origin.host_str().unwrap_or_default()),
-        None => origin.host_str().unwrap_or_default().to_owned(),
-    };
-    origin_host.eq_ignore_ascii_case(host)
+    // Native bearer clients may omit Origin; browser upgrades cannot forge it.
+    crate::http_security::origin_allowed(&state.config.server, &parts.headers, true)
 }
 
 pub(crate) fn diagnostic_error(state: &AppState, error: PhoenixError) -> Response {
@@ -488,7 +459,11 @@ async fn resume(
         Ok(id) => id,
         Err(_) => return crate::api_error(StatusCode::BAD_REQUEST, "invalid approval id"),
     };
-    match state.agent.resume_browser_approval(id).await {
+    if let Err(response) = require_permission(&state, &principal, Resource::Runs, Action::Execute) {
+        return response;
+    }
+    let agent = state.agent.clone().with_memory_owner(&crate::memory_owner_for_principal(&principal));
+    match agent.resume_browser_approval(id).await {
         Ok((run_id, resumed)) => (
             StatusCode::ACCEPTED,
             Json(json!({"run_id":run_id,"resumed":resumed,

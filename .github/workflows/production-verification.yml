@@ -1,0 +1,110 @@
+name: Production foundation checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-foundation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_BUILD_JOBS: '1'
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  CARGO_TERM_COLOR: never
+
+jobs:
+  verification:
+    name: Rust, frontend and isolated E2E (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: apps/frontend/package.json
+          run_install: false
+      - name: Install the tested Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Native Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libssl-dev bubblewrap
+      - name: Frozen frontend dependencies
+        working-directory: apps/frontend
+        run: pnpm install --frozen-lockfile
+      - name: Verification and packaging contracts
+        run: node --test --test-concurrency=1 scripts/production-inventory.test.mjs scripts/verification-runner.test.mjs scripts/storage-architecture.test.mjs scripts/surrealdb-audit.test.mjs scripts/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs scripts/scripted-provider.test.mjs scripts/package-production.test.mjs scripts/production-build.test.mjs
+      - name: Complete declared workspace check
+        run: cargo check --workspace --locked -j 1
+      - name: Complete declared workspace tests
+        run: cargo test --workspace --locked -j 1 -- --test-threads=1
+      - name: All frontend checks including the nested relay suite
+        working-directory: apps/frontend
+        run: pnpm verify
+      - name: Build the isolated runtime, never the operator executable
+        run: cargo build --locked -p phoenix-cli --bin phoenix-verification --features verification-runtime -j 1
+      - name: Build a fresh isolated Vite artifact
+        working-directory: apps/frontend
+        env:
+          PHOENIX_FRONTEND_VERIFY_DIST: .verification/verify-ci-${{ github.run_id }}-${{ github.run_attempt }}
+        run: pnpm build
+      - name: Install isolated browser support
+        if: runner.os == 'Linux'
+        working-directory: apps/frontend
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Real browser to isolated Rust and SurrealDB
+        working-directory: apps/frontend
+        env:
+          PHOENIX_FRONTEND_VERIFY_DIST: .verification/verify-ci-${{ github.run_id }}-${{ github.run_attempt }}
+        run: pnpm test:e2e
+      # Do not upload fixture receipts, auth cookies, raw browser logs or traces.
+      # Live-provider, populated upgrade/restore, load and deployment gates remain separate.
+
+  windows-package:
+    name: Windows release package
+    needs: verification
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: apps/frontend/package.json
+          run_install: false
+      - run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Build a new checksummed package (no installation/deployment)
+        shell: pwsh
+        run: ./scripts/build-production.ps1 -Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-windows-release-build
+          path: target/production/
+          if-no-files-found: error
+          retention-days: 14
+
+  container-build:
+    name: Linux container build and native-library check
+    needs: verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the non-root runtime image; do not publish or deploy
+        run: docker build --pull -f Dockerfile.production -t phoenix:verification .

@@ -309,14 +309,14 @@ async fn list_run_messages(
     } else {
         indexed
     };
-    let data = page
-        .into_iter()
-        .map(|(index, message)| {
-            let mut value = message_json(message);
-            value["seq"] = json!(index + 1);
-            value
-        })
-        .collect::<Vec<_>>();
+    let messages = page.iter().map(|(_, message)| (**message).clone()).collect::<Vec<_>>();
+    let mut data = match crate::messages_with_tool_receipts(&state, &principal, &messages).await {
+        Ok(data) => data,
+        Err(error) => return thread_error(error),
+    };
+    for (value, (index, _)) in data.iter_mut().zip(page) {
+        value["seq"] = json!(index + 1);
+    }
     Json(json!({"data": data, "has_more": has_more})).into_response()
 }
 
@@ -774,12 +774,16 @@ async fn page_messages(
         Ok(messages) => messages,
         Err(error) => return thread_error(error),
     };
-    let data = messages
+    let page = messages
         .iter()
         .skip(offset)
         .take(limit)
-        .map(message_json)
+        .cloned()
         .collect::<Vec<_>>();
+    let data = match crate::messages_with_tool_receipts(&state, &principal, &page).await {
+        Ok(data) => data,
+        Err(error) => return thread_error(error),
+    };
     Json(json!({"data": data, "total": messages.len(), "offset": offset, "limit": limit}))
         .into_response()
 }
@@ -2312,30 +2316,6 @@ fn thread_json(thread: phoenix_storage_surrealdb::ThreadRow) -> Value {
         "workspace": thread.workspace,
         "created_at": thread.created_at,
         "updated_at": thread.updated_at,
-    })
-}
-
-/// One stored message, as the conversation surface publishes it.
-///
-/// The stored content and the stored tool calls are JSON documents held as
-/// text, and a reader of the transcript needs them as documents. This is the
-/// same shape `crate::message_json` publishes, so a message reads the same
-/// whether it came from the thread's message list or from one of its pages.
-fn message_json(message: &phoenix_storage_surrealdb::MessageRow) -> Value {
-    let parts: Value = serde_json::from_str(&message.parts).unwrap_or(Value::Null);
-    let tool_calls: Value = message
-        .tool_calls
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-        .unwrap_or_else(|| Value::Array(Vec::new()));
-    json!({
-        "id": message.id,
-        "thread_id": message.thread_id,
-        "role": message.role,
-        "parts": parts,
-        "tool_calls": tool_calls,
-        "created_at": message.created_at,
-        "run_id": message.run_id,
     })
 }
 

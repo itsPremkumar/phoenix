@@ -21,6 +21,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { moduleUrl } from "./test-modules.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const FRONTEND = join(HERE, "..", "..");
@@ -73,6 +74,7 @@ const apiClientUrl = toDataUrl(apiClientStub);
 /* ── REAL api.ts, only its ./api-client import swapped for the stub ───────── */
 let apiCode = transpile(read("./api.ts"));
 apiCode = apiCode.replace(/from\s+"\.\/api-client"/g, `from "${apiClientUrl}"`);
+apiCode = apiCode.replace(/from\s+"\.\/sse-reducer"/g, `from "${moduleUrl("sse-reducer")}"`);
 assert.equal(apiCode.includes('"./api-client"'), false, "api.ts api-client specifier survived");
 
 const { fetchCommands, searchCommands } = await import(toDataUrl(apiCode));

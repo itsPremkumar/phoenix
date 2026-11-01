@@ -103,6 +103,14 @@ impl ApprovalRepository for SurrealApprovalRepository {
             .map_err(Self::storage_error)
     }
 
+    async fn list_resumable_approvals(&self, limit: usize) -> Result<Vec<ApprovalRow>> {
+        self.core
+            .list_resumable_approvals_for_owner(&self.owner_id, limit)
+            .await
+            .map(|records| records.into_iter().map(Self::approval_row).collect())
+            .map_err(Self::storage_error)
+    }
+
     async fn decide_tool_approval(
         &self,
         approval_id: &str,

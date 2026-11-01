@@ -22,6 +22,7 @@ import { NetworkWaitBubbles } from "@/components/NetworkWaitBubbles";
 import { SubagentList } from "@/components/SubagentList";
 import { SwarmBoard } from "@/components/agent-ui/SwarmBoard";
 import { DelegationGraph } from "@/components/agent-ui/DelegationGraph";
+import { AgentToolBlocks } from "@/components/agent-ui/AgentToolBlocks";
 import { hasDelegationNesting } from "@/lib/delegation-graph";
 import { SwarmRunBoard } from "@/components/SwarmRunBoard";
 import { TranscriptSearch } from "@/components/TranscriptSearch";
@@ -40,6 +41,7 @@ import { Composer } from "@/components/Composer";
 import { NavTabs, WorkspaceView } from "@/components/NavTabs";
 import { workspaceViewFromSearch } from "@/lib/workspace-view";
 import { ChatMessage, Thread, AIModel } from "@/types/chat";
+import type { ToolCall } from "@/types/chat";
 import { BotProfile } from "@/types/bots";
 import {
   fetchThreadsResult,
@@ -65,6 +67,7 @@ import {
   ChatRequestFailure,
 } from "@/lib/chat-request-error";
 import { chatSupportId } from "@/lib/chat-support-id";
+import { confirmApprovalPause } from "@/lib/utilities";
 import { branding } from "@/lib/branding";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { initialSelectedModel } from "@/lib/model-menu";
@@ -688,6 +691,8 @@ export default function ChatView({
     draft: string;
     partial: string;
     partialArchived: boolean;
+    partialTools?: ToolCall[];
+    approvalId?: string;
   } | null>(null);
   const [offlineDismissed, setOfflineDismissed] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -1429,6 +1434,15 @@ export default function ChatView({
   // instead of being converted into a convincing empty history.
   useEffect(() => {
     async function init() {
+      const selectionGeneration = runGenerationRef.current;
+      const publishThreads = (snapshot: Thread[]) => setThreads((current) => {
+        if (runGenerationRef.current === selectionGeneration) return snapshot;
+        // A late hydration snapshot must not erase a thread admitted or edited
+        // while initialization was awaiting the archive/runtime.
+        const byId = new Map(snapshot.map((thread) => [thread.thread_id, thread]));
+        for (const thread of current) byId.set(thread.thread_id, thread);
+        return Array.from(byId.values()).sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
+      });
       let localMessages: Record<string, ChatMessage[]> | undefined;
       try {
         const local = await loadStore();
@@ -1439,8 +1453,9 @@ export default function ChatView({
           const sorted = [...local.threads].sort((a, b) =>
             (b.updated_at || "").localeCompare(a.updated_at || ""),
           );
-          setThreads(sorted);
-          setActiveThreadId(sorted[0].thread_id);
+          publishThreads(sorted);
+          setActiveThreadId((current) => runGenerationRef.current === selectionGeneration
+            ? current || sorted[0].thread_id : current);
         }
       } catch (error) {
         // Undefined here makes the empty-draft check read the archive itself,
@@ -1476,7 +1491,7 @@ export default function ChatView({
         }
       }
       const merged = await mergeThreads(serverThreads);
-      setThreads(merged);
+      publishThreads(merged);
       // Keep the whole history on this computer without blocking first paint.
       if (threadResult.ok)
         startHistoryArchive(serverThreads, archiveInFlightRef, flash);
@@ -1507,7 +1522,8 @@ export default function ChatView({
       } catch {}
       setReasoningEffort(initialEffort);
       setActiveThreadId(
-        (prev) => prev || (merged.length > 0 ? merged[0].thread_id : null),
+        (prev) => runGenerationRef.current === selectionGeneration
+          ? prev || (merged.length > 0 ? merged[0].thread_id : null) : prev,
       );
       // A failed roster read is disclosed, never turned into an empty fleet. The `@`
       // tag palette reads this: "no agents available" after a failed read is a
@@ -2056,6 +2072,9 @@ export default function ChatView({
 
   const handleNewChat = (projectId: string | null = null) => {
     stopVoiceForNavigation();
+    // Invalidate old history immediately, including when this explicit new
+    // draft is already null and React has no thread-change effect to run.
+    historyLoadGenerationRef.current += 1;
     // A blank composer is an unsent draft, not history. Do not create a local
     // or server thread until the first real message/file/command exists.
     // Keep its selected project on the draft itself; calling handlePickProject
@@ -2372,6 +2391,7 @@ export default function ChatView({
     const assistantCreatedAt = new Date().toISOString();
     let assistantText = "";
     let responseStarted = false;
+    let streamedRunId: string | undefined;
     let deliveredMessages: ChatMessage[] = [];
     let completed = false;
     const streamedIds = new Set<string>();
@@ -2429,6 +2449,7 @@ export default function ChatView({
         draft: text,
         partial: assistantText,
         partialArchived,
+        partialTools: deliveredMessages.flatMap((message) => message.toolCalls ?? []),
       });
       setInput((current) => current || text);
       if (failure.kind === "stopped") {
@@ -2583,7 +2604,8 @@ export default function ChatView({
 
       responseStarted = true;
       updateLion("working", "I'm on it. Roaring quietly.");
-      const updateStream = (partial: StreamMessage[]) => {
+      const updateStream = (partial: StreamMessage[], runId?: string) => {
+        if (runId) streamedRunId = runId;
         deliveredMessages = partial.map((message) => ({
           id: message.runId
             ? JSON.stringify([message.runId, message.id])
@@ -2718,6 +2740,35 @@ export default function ChatView({
         }
       }
     } catch (error) {
+      if (!controller.signal.aborted && error instanceof StreamRunFailure && streamedRunId) {
+        try {
+          const approval = await confirmApprovalPause(tid, streamedRunId);
+          if (approval && !controller.signal.aborted) {
+            const partialArchived = await persistLocalHistory(
+              () => appendLocalMessages(tid, deliveredMessages),
+              "The pending tool call could not be added to the local archive.",
+            );
+            if (runIsCurrent()) {
+              // The request was admitted and is waiting for a decision, not a
+              // failed submission to replay. Keep its measured calls visible.
+              setMessages((prev) => [
+                ...prev.filter((message) => !streamedIds.has(message.id)),
+                ...deliveredMessages,
+              ]);
+              setRequestError({ threadId: tid, approvalId: approval.id,
+                message: approval.state === "pending"
+                  ? "This run is waiting for an operator decision. Review this exact call in Utilities → Approvals."
+                  : "The tool decision is recorded. This run is waiting for explicit continuation in Utilities → Approvals.",
+                draft: text, partial: "", partialArchived });
+              updateLion("idle", "This call is waiting for review or continuation. It has not been executed.");
+            }
+            return false;
+          }
+        } catch {
+          // An unavailable or mismatched review is not evidence of a pause.
+          // Preserve the ordinary incomplete-response failure below.
+        }
+      }
       // The run's own failure identity (stable code + correlation id) is the
       // only evidence an operator can act on, and the Gateway has always sent
       // it. `StreamRunFailure` is the one place it survives the stream layer;
@@ -4179,7 +4230,15 @@ export default function ChatView({
                           requestError.threadId === activeThreadId && (
                             <div className="max-w-4xl mx-auto space-y-2">
                               <div role="alert">
-                                <ErrorBox
+                                {requestError.approvalId ? (
+                                  <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 text-xs" data-approval-pause={requestError.approvalId}>
+                                    <p>{requestError.message}</p>
+                                    <a className="mt-2 inline-block font-semibold text-primary hover:underline"
+                                      href={`/?view=utilities&approval=${encodeURIComponent(requestError.approvalId)}`}>
+                                      Review approval
+                                    </a>
+                                  </div>
+                                ) : <ErrorBox
                                   message={requestError.message}
                                   onRetry={
                                     !isLoading
@@ -4191,7 +4250,7 @@ export default function ChatView({
                                           )
                                       : undefined
                                   }
-                                />
+                                />}
                               </div>
                               {requestError.partial && (
                                 <div className="rounded-xl border border-destructive/40 p-3 text-xs">
@@ -4204,6 +4263,12 @@ export default function ChatView({
                                   <pre className="whitespace-pre-wrap break-words font-sans">
                                     {requestError.partial}
                                   </pre>
+                                </div>
+                              )}
+                              {requestError.partialTools && requestError.partialTools.length > 0 && (
+                                <div className="rounded-xl border border-destructive/40 p-3 text-xs">
+                                  <p className="font-semibold">Tool evidence from the incomplete run</p>
+                                  <AgentToolBlocks toolCalls={requestError.partialTools} live={false} />
                                 </div>
                               )}
                             </div>

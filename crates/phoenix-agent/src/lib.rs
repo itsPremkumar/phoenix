@@ -1102,6 +1102,10 @@ impl AgentRunner {
     pub fn with_memory_owner(self, owner_id: &str) -> Self {
         let mut runner = self;
         runner.actor_owner = owner_id.to_string();
+        // Transitional facade calls must obey the same owner as injected repositories.
+        // In particular, approval/recovery paths must not look up an account's run
+        // through the installation-local store and either lose it or bypass scope.
+        runner.store = runner.store.scoped_to(owner_id);
         if let Some(memory) = runner.memory.as_ref() {
             let repository = memory.store().scoped_to(owner_id);
             runner = runner.with_memory_repository(repository);
@@ -2007,7 +2011,13 @@ impl AgentRunner {
         // A call that may have changed something outside the process is recorded in the
         // side-effect journal before it runs. The record is what makes an interrupted
         // call reconcilable instead of invisible.
-        let effect = self.begin_side_effect(context.clone(), call).await;
+        let effect = if self.tools.preflight(&self.tool_invocation(
+            call, arguments.clone(), approval, cancellation, context.clone(), mode,
+        )).is_none() {
+            self.begin_side_effect(context.clone(), call).await
+        } else {
+            None
+        };
         // When the call belongs to a durable run, the write-ahead ledger brackets the
         // invocation as well: the intent is committed before the body runs, so a process
         // stop between the side effect and the transcript write is detectable.
@@ -2037,6 +2047,32 @@ impl AgentRunner {
         outcome
     }
 
+    /// Build the same trusted invocation for preflight and actual dispatch.
+    fn tool_invocation(
+        &self,
+        call: &ToolCall,
+        arguments: serde_json::Value,
+        approval: ApprovalState,
+        cancellation: &CancellationToken,
+        context: phoenix_tools::InvocationContext,
+        mode: phoenix_tools::SessionMode,
+    ) -> ToolInvocation {
+        ToolInvocation {
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+            arguments,
+            approval,
+            cancellation: cancellation.child_token(),
+            thread_id: context.thread_id,
+            run_id: context.run_id,
+            owner_id: context.owner_id.or_else(|| Some(self.actor_owner.clone())),
+            origin: self.origin,
+            mode,
+            environment_overrides: Default::default(),
+            process_start_only: false,
+        }
+    }
+
     /// Run the tool body through the registry's typed lifecycle.
     async fn invoke_tool(
         &self,
@@ -2047,25 +2083,7 @@ impl AgentRunner {
         context: phoenix_tools::InvocationContext,
         mode: phoenix_tools::SessionMode,
     ) -> ToolOutcome {
-        self.tools
-            .invoke(ToolInvocation {
-                call_id: call.id.clone(),
-                tool: call.name.clone(),
-                arguments,
-                approval,
-                cancellation: cancellation.child_token(),
-                thread_id: context.thread_id,
-                run_id: context.run_id,
-                owner_id: context
-                    .owner_id
-                    .clone()
-                    .or_else(|| Some(self.actor_owner.clone())),
-                origin: self.origin,
-                mode,
-                environment_overrides: Default::default(),
-                process_start_only: false,
-            })
-            .await
+        self.tools.invoke(self.tool_invocation(call, arguments, approval, cancellation, context, mode)).await
     }
 
     /// Record a side effect before a tool call runs.
@@ -2079,7 +2097,7 @@ impl AgentRunner {
     ) -> Option<String> {
         let spec = self
             .tools
-            .specs()
+            .registered_specs()
             .into_iter()
             .find(|spec| spec.name == call.name)?;
         let level = match spec.risk {
@@ -2211,12 +2229,22 @@ impl AgentRunner {
         context: phoenix_tools::InvocationContext,
         mode: phoenix_tools::SessionMode,
     ) -> ToolOutcome {
+        // Asking for approval is not an execution attempt. Persisting a terminal
+        // denial here would prevent the later authorized execution from recording
+        // its real result under this exact call ID. Actual refusals still get receipts.
+        if let Some(outcome) = self.tools.preflight(&self.tool_invocation(
+            call, arguments.clone(), approval, cancellation, context.clone(), mode,
+        )) {
+            if matches!(outcome.result, ToolCallResult::ApprovalRequired { .. }) {
+                return outcome;
+            }
+        }
         let digest = phoenix_storage_surrealdb::tool_ledger::args_digest(&arguments);
         let ledger = self.tool_ledger();
         // A tool that declares itself idempotent may be retried safely, so it is never blocked.
         let retry_safe = self
             .tools
-            .specs()
+            .registered_specs()
             .iter()
             .find(|spec| spec.name == call.name)
             .map(|spec| spec.idempotent)
@@ -4602,7 +4630,7 @@ impl AgentRunner {
         let expiry = (chrono::Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
         let risk = self
             .tools
-            .specs()
+            .registered_specs()
             .iter()
             .find(|spec| spec.name == call.name)
             .map(|spec| spec.risk.as_str())
@@ -4611,7 +4639,7 @@ impl AgentRunner {
         // what the call reaches and whether it can be taken back, next to the request.
         let consequence = self
             .tools
-            .specs()
+            .registered_specs()
             .iter()
             .find(|spec| spec.name == call.name)
             .map(|spec| phoenix_security::analyze(&call.name, spec.risk, &call.arguments));
@@ -5921,7 +5949,7 @@ impl AgentRunner {
                 PhoenixError::Storage(error.to_string())
             })?;
         let run = self
-            .store
+            .runs()
             .get_run(run_id)
             .await?
             .ok_or_else(|| PhoenixError::NotFound {
@@ -5936,6 +5964,11 @@ impl AgentRunner {
                 "run cannot resume from its current state".into(),
             ));
         }
+        let model_id = run.model.clone()
+            .filter(|model| !model.trim().is_empty() && model != "unconfigured")
+            .ok_or_else(|| PhoenixError::Unavailable(
+                "approval continuation has no saved model; the call was not consumed".into(),
+            ))?;
         let checkpoint = run.checkpoint.as_deref().ok_or_else(|| {
             PhoenixError::PermissionDenied(
                 "approval run is missing its resource-budget checkpoint".into(),
@@ -6081,18 +6114,27 @@ impl AgentRunner {
         if run.cancel_requested {
             return Err(PhoenixError::Cancelled);
         }
+        // Consumption changes the stored state to `consumed`; that is not an
+        // approval decision. Keep the immutable, owner-confirmed decision read
+        // above so consuming a denial can never turn it into ApprovedOnce.
+        let was_denied = approval.state == "denied";
         let consumed = self
             .approval_repository()
             .consume_tool_approval(&approval_id.to_string())
             .await?;
-        let consumed_args: serde_json::Value = if approval.state == "denied" {
+        let consumed_args: serde_json::Value = if was_denied {
             json!({})
         } else {
             serde_json::from_str(consumed.args_json.as_deref().unwrap_or_default())?
         };
         let consumed_digest =
             hex::encode(sha2::Sha256::digest(serde_json::to_vec(&consumed_args)?));
-        if consumed.call_id.as_deref() != Some(call_id.as_str())
+        if consumed.id != approval_id.to_string()
+            || consumed.run_id != run_id.to_string()
+            || consumed.thread_id.as_deref() != Some(thread_id.to_string().as_str())
+            || consumed.state != "consumed"
+            || consumed.consumed_at.is_none()
+            || consumed.call_id.as_deref() != Some(call_id.as_str())
             || consumed.tool != call.name
             || (approval.state == "approved" && consumed_digest != digest)
         {
@@ -6125,7 +6167,7 @@ impl AgentRunner {
             run_id.to_string(),
             cancellation.clone(),
         );
-        let approval = if consumed.state == "denied" {
+        let approval = if was_denied {
             ApprovalState::Denied
         } else {
             ApprovalState::ApprovedOnce
@@ -6204,10 +6246,7 @@ impl AgentRunner {
             .run_loop(
                 thread_id,
                 run_id,
-                self.config
-                    .default_model
-                    .clone()
-                    .ok_or_else(|| PhoenixError::Config("no default model is configured".into()))?,
+                model_id,
                 user,
                 cancellation.clone(),
                 events,
@@ -6783,6 +6822,12 @@ impl AgentRunner {
             self.runs()
                 .create_run_with_parent(run_id, thread_id, content, parent_run_id)
                 .await?;
+        }
+        // Every entry point, not just browser pre-admission, must persist the
+        // actual selected model before any provider call can suspend this run.
+        if let Err(error) = self.runs().set_run_model(run_id, &model_id).await {
+            let _ = self.runs().transition_state(run_id, RunState::Failed, Some(&error.public_message())).await;
+            return Err(error);
         }
         if let Some(identity) = &self.identity {
             // Attribute the run to its bot so per-bot usage and budgets stay auditable.
@@ -11526,6 +11571,27 @@ mod tests {
 
     struct SafeSideEffect(Arc<std::sync::atomic::AtomicUsize>);
 
+    struct NoArgumentApprovalSideEffect(Arc<std::sync::atomic::AtomicUsize>);
+
+    #[async_trait]
+    impl PhoenixTool for NoArgumentApprovalSideEffect {
+        fn plugin_id(&self) -> &str {
+            "test.no_argument_approval"
+        }
+        fn spec(&self) -> phoenix_core::ToolSpec {
+            phoenix_core::ToolSpec::new(
+                "dangerous_no_args",
+                "A test-only gated effect that does not depend on argument validation",
+                json!({"type":"object","properties":{},"additionalProperties":false}),
+                phoenix_core::RiskLevel::Privileged,
+            )
+        }
+        async fn execute(&self, _: &serde_json::Value) -> ToolOutput {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            ToolOutput::ok("effect executed")
+        }
+    }
+
     #[async_trait]
     impl PhoenixTool for SafeSideEffect {
         fn plugin_id(&self) -> &str {
@@ -11607,6 +11673,113 @@ mod tests {
             .messages
             .first()
             .is_some_and(|message| message.text().contains("security reviewer"))
+    }
+
+    #[tokio::test]
+    async fn approval_continuation_rebinds_facade_owner_and_retains_the_saved_model() {
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("local").await.unwrap();
+        let store = repositories.store_for_owner("local");
+        let alice = store.scoped_to("alice");
+        let thread = ThreadId::new();
+        alice.create_thread(thread, None, None).await.unwrap();
+        let mut config = budget_config(Budget::default());
+        config.models.push(phoenix_config::ModelConfig {
+            id: "other-model-id".into(), provider: "mock".into(), model: "other-model".into(),
+            ..Default::default()
+        });
+        let (runner, counters) = side_effect_runner(store.clone(), &config, vec![
+            mock_response("", vec![approval_call("owner-call", "payload")]),
+            mock_response("finished with the selected model", vec![]),
+        ]);
+        let mut runner = runner.with_memory_owner("alice");
+        let error = runner.execute_turn(thread, "request the governed operation").await.unwrap_err();
+        let PhoenixError::ApprovalRequired { approval_id, .. } = error else { panic!("expected an approval request"); };
+        let id: ApprovalId = approval_id.parse().unwrap();
+        let approval = alice.get_approval(id).await.unwrap().unwrap();
+        let run_id: RunId = approval.run_id.parse().unwrap();
+        assert_eq!(alice.get_run(run_id).await.unwrap().unwrap().model.as_deref(), Some("budget-model-id"));
+        assert!(runner.clone().with_memory_owner("bob").resume_approved_call(id).await.is_err());
+        assert_eq!(counters.dangerous.load(std::sync::atomic::Ordering::SeqCst), 0);
+        alice.decide_tool_approval(id, true, "alice", None, None).await.unwrap();
+        // A legacy/unreported model refuses before the exact-call decision is consumed.
+        repositories.engine.execute_with(
+            "UPDATE run SET model = NONE WHERE record_id = $id AND owner_id = $owner;",
+            vec![("id", phoenix_storage_surrealdb::engine::value(run_id.to_string())),
+                ("owner", phoenix_storage_surrealdb::engine::value("alice".to_string()))],
+        ).await.unwrap();
+        assert!(runner.resume_approved_call(id).await.is_err());
+        assert!(alice.get_approval(id).await.unwrap().unwrap().consumed_at.is_none());
+        assert_eq!(counters.dangerous.load(std::sync::atomic::Ordering::SeqCst), 0);
+        alice.set_run_model(run_id, "budget-model-id").await.unwrap();
+        // A changed host default must not silently switch this already-admitted run.
+        runner.config.default_model = Some("other-model-id".into());
+        runner.resume_approved_call(id).await.unwrap();
+        assert_eq!(counters.dangerous.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let receipts = alice.list_tool_invocations(run_id).await.unwrap();
+        assert_eq!(receipts.len(), 1, "a review and continuation must not create duplicate effect intents");
+        assert_eq!(receipts[0].status, phoenix_storage_surrealdb::ToolInvocationStatus::Completed,
+            "the actual approved execution must not retain a pre-review denial receipt");
+        assert_eq!(alice.get_run(run_id).await.unwrap().unwrap().state, "completed");
+        assert_eq!(counters.requests.lock().unwrap().last().unwrap().model, "budget-model");
+        assert!(store.scoped_to("bob").get_run(run_id).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn approval_continuation_denial_retains_a_denied_receipt_without_running_the_tool() {
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("alice").await.unwrap();
+        let store = repositories.store_for_owner("alice");
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let config = budget_config(Budget::default());
+        let (runner, counters) = side_effect_runner(store.clone(), &config, vec![
+            mock_response("", vec![ToolCall { id: "denied-call".into(), name: "dangerous_no_args".into(), arguments: json!({}) }]),
+            mock_response("the operator refused the requested operation", vec![]),
+        ]);
+        let mut runner = runner.with_memory_owner("alice");
+        runner.tools.register_plugin_tool(Arc::new(NoArgumentApprovalSideEffect(counters.dangerous.clone()))).unwrap();
+        let error = runner.execute_turn(thread, "request the governed operation").await.unwrap_err();
+        let PhoenixError::ApprovalRequired { approval_id, .. } = error else { panic!("expected an approval request"); };
+        let id: ApprovalId = approval_id.parse().unwrap();
+        let run_id: RunId = store.get_approval(id).await.unwrap().unwrap().run_id.parse().unwrap();
+        assert!(store.list_tool_invocations(run_id).await.unwrap().is_empty(), "a request for review is not an execution intent");
+        store.decide_tool_approval(id, false, "alice", None, None).await.unwrap();
+        assert!(store.get_approval(id).await.unwrap().unwrap().args_json.is_none());
+        runner.resume_approved_call(id).await.unwrap();
+        assert_eq!(counters.dangerous.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let receipts = store.list_tool_invocations(run_id).await.unwrap();
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].status, phoenix_storage_surrealdb::ToolInvocationStatus::Denied);
+        assert_eq!(store.get_run(run_id).await.unwrap().unwrap().state, "completed");
+        assert!(runner.resume_approved_call(id).await.is_err());
+        assert_eq!(counters.requests.lock().unwrap().len(), 2, "a consumed decision cannot replay the provider");
+    }
+
+    #[tokio::test]
+    async fn approval_continuation_racing_approved_calls_only_execute_once() {
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("alice").await.unwrap();
+        let store = repositories.store_for_owner("alice");
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let config = budget_config(Budget::default());
+        let (runner, counters) = side_effect_runner(store.clone(), &config, vec![
+            mock_response("", vec![approval_call("racing-call", "payload")]),
+            mock_response("finished exactly once", vec![]),
+        ]);
+        let runner = runner.with_memory_owner("alice");
+        let error = runner.execute_turn(thread, "request the governed operation").await.unwrap_err();
+        let PhoenixError::ApprovalRequired { approval_id, .. } = error else { panic!("expected an approval request"); };
+        let id: ApprovalId = approval_id.parse().unwrap();
+        let run_id: RunId = store.get_approval(id).await.unwrap().unwrap().run_id.parse().unwrap();
+        store.decide_tool_approval(id, true, "alice", None, None).await.unwrap();
+        let other = runner.clone();
+        let (first, second) = tokio::join!(runner.resume_approved_call(id), other.resume_approved_call(id));
+        assert_eq!(usize::from(first.is_ok()) + usize::from(second.is_ok()), 1);
+        assert_eq!(counters.dangerous.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(counters.requests.lock().unwrap().len(), 2);
+        let receipts = store.list_tool_invocations(run_id).await.unwrap();
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].status, phoenix_storage_surrealdb::ToolInvocationStatus::Completed);
+        assert_eq!(store.get_run(run_id).await.unwrap().unwrap().state, "completed");
     }
 
     #[tokio::test]

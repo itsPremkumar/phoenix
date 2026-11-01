@@ -2263,6 +2263,14 @@ impl ToolRegistry {
         self.find_spec(name).is_some()
     }
 
+    /// Registration/provenance inventory, not permission to execute or advertise a tool.
+    /// Composition must retain approval-gated tools so a later authorized call can run.
+    pub fn registered_specs(&self) -> Vec<ToolSpec> {
+        let mut specs = self.specs.clone();
+        specs.extend(self.external_tool_specs());
+        specs
+    }
+
     /// Find a tool's spec, including the external plugins' tools.
     ///
     /// An external plugin's tool is a real tool: it has a spec, a risk and a timeout, and it
@@ -2617,6 +2625,104 @@ impl ToolRegistry {
             .into_parts()
     }
 
+    /// Inspect authorization without executing a body, hook, or external effect.
+    /// `None` means no current rejection; it is not a cached permission to execute.
+    /// [`Self::invoke`] always runs these same checks again at dispatch time.
+    pub fn preflight(&self, invocation: &ToolInvocation) -> Option<ToolOutcome> {
+        self.authorize_invocation(invocation).err()
+    }
+
+    fn authorize_invocation(
+        &self,
+        invocation: &ToolInvocation,
+    ) -> Result<(ToolSpec, ToolDecision), ToolOutcome> {
+        let call_id = invocation.call_id.clone();
+        let tool = invocation.tool.clone();
+        let approval = invocation.approval;
+        let Some(spec) = self.find_spec(&tool) else {
+            let reason = "tool is not registered".to_string();
+            return Err(ToolOutcome {
+                call_id,
+                tool,
+                decision: ToolDecision::Deny {
+                    reason: reason.clone(),
+                },
+                approval,
+                result: ToolCallResult::Denied { reason },
+            });
+        };
+        let decision = self.decision_for(
+            &spec,
+            &invocation.arguments,
+            invocation.origin,
+            invocation.mode,
+        );
+        // A human denial is terminal: it outranks the policy, current or future.
+        if approval == ApprovalState::Denied {
+            return Err(ToolOutcome {
+                call_id,
+                tool,
+                decision,
+                approval,
+                result: ToolCallResult::ApprovalDenied,
+            });
+        }
+        match &decision {
+            ToolDecision::Deny { reason } => {
+                let result = ToolCallResult::Denied {
+                    reason: reason.clone(),
+                };
+                return Err(ToolOutcome {
+                    call_id,
+                    tool,
+                    decision,
+                    approval,
+                    result,
+                });
+            }
+            ToolDecision::Ask { reason } if approval == ApprovalState::NotRequired => {
+                let result = ToolCallResult::ApprovalRequired {
+                    reason: reason.clone(),
+                };
+                return Err(ToolOutcome {
+                    call_id,
+                    tool,
+                    decision,
+                    approval,
+                    result,
+                });
+            }
+            ToolDecision::Allow | ToolDecision::Ask { .. } => {}
+        }
+        // Deep defense for the shell capability: policy may allow the tool, but execution
+        // still requires the explicit operator opt-in that produced the spec.
+        if is_shell_tool(&tool) && !self.shell_enabled {
+            let reason = "shell execution is disabled because no explicitly selected supported process sandbox mode is available".to_string();
+            return Err(ToolOutcome {
+                call_id,
+                tool,
+                decision: ToolDecision::Deny {
+                    reason: reason.clone(),
+                },
+                approval,
+                result: ToolCallResult::Denied { reason },
+            });
+        }
+        if let Err(reason) = self.validate_arguments(&tool, &invocation.arguments) {
+            return Err(ToolOutcome {
+                call_id,
+                tool,
+                decision,
+                approval,
+                result: ToolCallResult::Output {
+                    output: ToolOutput::error(format!("tool arguments rejected: {reason}")),
+                    patch_delta: None,
+                },
+            });
+        }
+        Ok((spec, decision))
+    }
+
     /// Execute one typed invocation. Policy authorization, approval state, argument validation,
     /// timeout, output bounds and cancellation are all applied here; the returned
     /// [`ToolOutcome`] records the call id, the effective decision and the terminal result for
@@ -2624,6 +2730,10 @@ impl ToolRegistry {
     /// reaches the tool body.
     pub async fn invoke(&self, invocation: ToolInvocation) -> ToolOutcome {
         let started = Instant::now();
+        let (spec, decision) = match self.authorize_invocation(&invocation) {
+            Ok(authorized) => authorized,
+            Err(outcome) => return outcome,
+        };
         let ToolInvocation {
             call_id,
             tool,
@@ -2634,7 +2744,7 @@ impl ToolRegistry {
             run_id,
             owner_id,
             origin,
-            mode,
+            mode: _,
             environment_overrides,
             process_start_only,
         } = invocation;
@@ -2644,82 +2754,6 @@ impl ToolRegistry {
             owner_id,
             call_id: Some(call_id.clone()),
         };
-        let Some(spec) = self.find_spec(&tool) else {
-            let reason = "tool is not registered".to_string();
-            return ToolOutcome {
-                call_id,
-                tool,
-                decision: ToolDecision::Deny {
-                    reason: reason.clone(),
-                },
-                approval,
-                result: ToolCallResult::Denied { reason },
-            };
-        };
-        let decision = self.decision_for(&spec, &arguments, origin, mode);
-        // A human denial is terminal: it outranks the policy, current or future.
-        if approval == ApprovalState::Denied {
-            return ToolOutcome {
-                call_id,
-                tool,
-                decision,
-                approval,
-                result: ToolCallResult::ApprovalDenied,
-            };
-        }
-        match &decision {
-            ToolDecision::Deny { reason } => {
-                let result = ToolCallResult::Denied {
-                    reason: reason.clone(),
-                };
-                return ToolOutcome {
-                    call_id,
-                    tool,
-                    decision,
-                    approval,
-                    result,
-                };
-            }
-            ToolDecision::Ask { reason } if approval == ApprovalState::NotRequired => {
-                let result = ToolCallResult::ApprovalRequired {
-                    reason: reason.clone(),
-                };
-                return ToolOutcome {
-                    call_id,
-                    tool,
-                    decision,
-                    approval,
-                    result,
-                };
-            }
-            ToolDecision::Allow | ToolDecision::Ask { .. } => {}
-        }
-        // Deep defense for the shell capability: policy may allow the tool, but execution
-        // still requires the explicit operator opt-in that produced the spec.
-        if is_shell_tool(&tool) && !self.shell_enabled {
-            let reason = "shell execution is disabled because no explicitly selected supported process sandbox mode is available".to_string();
-            return ToolOutcome {
-                call_id,
-                tool,
-                decision: ToolDecision::Deny {
-                    reason: reason.clone(),
-                },
-                approval,
-                result: ToolCallResult::Denied { reason },
-            };
-        }
-        if let Err(reason) = self.validate_arguments(&tool, &arguments) {
-            return ToolOutcome {
-                call_id,
-                tool,
-                decision,
-                approval,
-                result: ToolCallResult::Output {
-                    output: ToolOutput::error(format!("tool arguments rejected: {reason}")),
-                    patch_delta: None,
-                },
-            };
-        }
         let plugin = self.plugins.get(&tool).cloned();
         let mut patch_delta = None;
         let raced = {
@@ -7142,17 +7176,19 @@ impl PhoenixPlugin for FilesystemPlugin {
         manifest.category = Some(phoenix_plugins::PluginCategory::new("tools", "filesystem"));
         let specs = self
             .tools
-            .specs()
+            .registered_specs()
             .into_iter()
             .filter(|spec| Self::is_filesystem_tool(&spec.name))
             .collect::<Vec<_>>();
         manifest.capabilities = vec!["workspace.filesystem.read".into()];
-        if specs.iter().any(|spec| spec.name == "fs_write") {
+        if specs.iter().any(|spec| spec.name == "fs_write"
+            && !matches!(self.tools.decision(&spec.name), ToolDecision::Deny { .. })) {
             manifest
                 .capabilities
                 .push("workspace.filesystem.write".into());
         }
-        if specs.iter().any(|spec| spec.name == "shell_exec") {
+        if specs.iter().any(|spec| spec.name == "shell_exec"
+            && !matches!(self.tools.decision(&spec.name), ToolDecision::Deny { .. })) {
             manifest.capabilities.push("process.shell".into());
         }
         manifest
@@ -7164,7 +7200,7 @@ impl PhoenixPlugin for FilesystemPlugin {
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
         for spec in self
             .tools
-            .specs()
+            .registered_specs()
             .into_iter()
             .filter(|spec| Self::is_filesystem_tool(&spec.name))
         {
@@ -7196,6 +7232,22 @@ impl PhoenixTool for DelegatedFilesystemTool {
 
     async fn execute(&self, arguments: &Value) -> ToolOutput {
         self.registry.execute(&self.spec.name, arguments).await
+    }
+
+    async fn execute_with_context(&self, arguments: &Value, context: &PhoenixToolContext) -> ToolOutput {
+        // The host dispatcher has already enforced current policy, mode, schema
+        // and exact-call approval before invoking this trusted linked wrapper.
+        // Preserve identity for file intents; do not silently ask a second time.
+        // The backing registry still enforces denial rules and the path jail.
+        let mut invocation = ToolInvocation::new(
+            context.call_id.as_deref().unwrap_or("filesystem"),
+            &self.spec.name,
+            arguments.clone(),
+        ).with_approval(ApprovalState::ApprovedOnce);
+        invocation.owner_id = context.owner_id.clone();
+        invocation.thread_id = context.thread_id;
+        invocation.run_id = context.run_id;
+        self.registry.invoke(invocation).await.into_parts().0
     }
 }
 
@@ -10008,6 +10060,49 @@ mod tests {
             .execute("fs_read", &json!({"path":"note.txt"}))
             .await;
         assert_eq!(output.content, "through plugin host");
+        host.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn linked_filesystem_keeps_gated_registration_and_honors_the_host_decision() {
+        let directory = tempfile::tempdir().unwrap();
+        let policy = ToolPolicyConfig {
+            roots: vec![directory.path().to_path_buf()], read_only: false,
+            max_auto_risk: Some(RiskLevel::ReadOnly), ..Default::default()
+        };
+        let plugin = Arc::new(FilesystemPlugin::with_policy(&policy).unwrap());
+        let configuration = BTreeMap::from([(FilesystemPlugin::ID.into(), PluginActivation {
+            grants: BTreeSet::from(["tools.register".into()]), ..Default::default()
+        })]);
+        let mut host = PluginHost::new();
+        host.mount(vec![plugin], &configuration).await.unwrap();
+        let mut registry = ToolRegistry::plugin_host(&policy).unwrap();
+        for tool in host.tools() { registry.register_plugin_tool(tool).unwrap(); }
+        assert!(registry.is_registered("fs_write"));
+        assert!(!registry.specs().iter().any(|spec| spec.name == "fs_write"), "registration must not widen automatic discovery");
+        let arguments = json!({"path":"proof.txt","content":"host-approved proof"});
+        let request = ToolInvocation::new("write-call", "fs_write", arguments.clone());
+        let preflight = registry.preflight(&request).expect("a gated call must wait without dispatch");
+        assert!(matches!(preflight.result, ToolCallResult::ApprovalRequired { .. }));
+        assert!(!directory.path().join("proof.txt").exists());
+        let pending = registry.invoke(request).await;
+        assert!(matches!(pending.result, ToolCallResult::ApprovalRequired { .. }));
+        assert!(!directory.path().join("proof.txt").exists());
+        let mut approved = ToolInvocation::new("write-call", "fs_write", arguments.clone()).with_approval(ApprovalState::ApprovedOnce);
+        approved.owner_id = Some("alice".into());
+        assert!(registry.preflight(&approved).is_none());
+        assert!(!directory.path().join("proof.txt").exists(), "even an approved preflight must not execute a body");
+        let output = registry.invoke(approved).await.output();
+        assert!(!output.is_error, "{}", output.content);
+        assert_eq!(std::fs::read_to_string(directory.path().join("proof.txt")).unwrap(), "host-approved proof");
+        let denied = registry.invoke(ToolInvocation::new("denied-call", "fs_write", json!({"path":"proof.txt","content":"must not land"}))
+            .with_approval(ApprovalState::Denied)).await;
+        assert!(matches!(denied.result, ToolCallResult::ApprovalDenied));
+        assert_eq!(std::fs::read_to_string(directory.path().join("proof.txt")).unwrap(), "host-approved proof");
+        let malformed = ToolInvocation::new("bad-call", "fs_write", json!({"path":"bad.txt"}))
+            .with_approval(ApprovalState::ApprovedOnce);
+        assert!(registry.preflight(&malformed).unwrap().output().is_error);
+        assert!(!directory.path().join("bad.txt").exists());
         host.shutdown().await.unwrap();
     }
 

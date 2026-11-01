@@ -1,11 +1,15 @@
 # Production readiness checklist (frontend + runtime)
 
+**Not fully production-ready.** The verified core browser slice and packaging
+work are recorded in [the 2026-11-01 milestone](implementation/PRODUCTION_BROWSER_PACKAGING_MILESTONE.md).
+Historical counts/checks are not certification of the final release candidate.
+
 ## Build & deploy
 - [ ] `scripts/build-production.ps1 -Release` succeeds on a clean checkout
 - [ ] `Dockerfile.production` builds and runs (`docker build -f Dockerfile.production .`)
 - [ ] Single binary serves UI at `/` and API at `/api/*` (same origin, no CORS)
 - [ ] `PHOENIX_FRONTEND_DIR` override works for custom asset locations
-- [ ] `PHOENIX_API_URL` / `PHOENIX_API_TOKEN` set in production environment
+- [ ] Deployment configuration verified: same-origin browser session cookies; `PHOENIX_API_URL` / `PHOENIX_API_TOKEN` are Node/native settings, never `VITE_*` credentials
 
 ## Security
 - [x] Security headers on every response (X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy)
@@ -19,8 +23,8 @@
 - [x] Vite build succeeds with 0 type errors
 - [x] ErrorBoundary wraps the app (no white-screen on component failure)
 - [x] TanStack Query provider wired (incremental migration of surfaces)
-- [ ] All 196 `*.test.mjs` suites pass under `node --test`
-- [ ] Playwright e2e updated for Vite dev server (currently targets Next)
+- [x] Complete frontend unit discovery passes at the recorded snapshot: 3,078 tests, no failures/skips, including nested/extra suites
+- [x] Isolated Playwright fixture exercises the Vite assets served by Axum: five core browser cases passed
 - [ ] Bundle size review (index chunk ~1.3 MB; consider code-splitting)
 
 ## Backend (Rust)
@@ -30,9 +34,9 @@
 - [ ] SurrealDB backup/restore documented
 - [ ] Rate limiting / request size limits reviewed
 
-## Tauri (desktop) — NOT started
+## Tauri (desktop) — scaffold present, runtime/delivery unverified
 - [ ] Install `@tauri-apps/cli` (npm, prebuilt)
-- [ ] `tauri init` + `src-tauri/` scaffold
+- [x] `src-tauri/` scaffold exists (source only, not desktop acceptance)
 - [ ] Embed Axum runtime (in-process or sidecar)
 - [ ] Webview cookie/CORS verification
 - [ ] Windows installer + code signing
@@ -41,7 +45,7 @@
 ## Type safety
 - [ ] Add `utoipa` to `phoenix-api`, emit OpenAPI spec
 - [ ] Generate TS types via `openapi-typescript`; replace hand-written `types/*.ts`
-- [ ] Remove remaining `any` annotations in ChatView (4 sites)
+- [ ] Audit unsafe casts and manually maintained DTOs against the server contracts
 
 ## Observability
 - [ ] Structured logging verified in production
@@ -52,4 +56,4 @@
 - [ ] Remove Next.js entirely (done: dependency removed, next-specific files deleted)
 - [ ] Migrate surfaces to TanStack Query (incremental)
 - [ ] Split `lib/` into transport/domain/view
-- [ ] Remove `lib/phoenix/proxy.ts` server-only code once fully client-side (relay still reused)
+- [ ] Retire compatibility transforms only after native contract parity; `lib/phoenix/proxy.ts` is now a shared browser/Node implementation and must not be deleted merely as obsolete server code

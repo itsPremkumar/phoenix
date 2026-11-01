@@ -8,6 +8,7 @@
  * invents data; it is the same code path, just invoked from the client.
  */
 import { relay } from "./proxy";
+import { apiUrl } from "../api-client";
 
 /**
  * Fetch one `/api/*` path through the Phoenix relay, client-side.
@@ -17,15 +18,15 @@ import { relay } from "./proxy";
  * transforms, and translates the chat stream.
  */
 export async function phoenixFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const [pathname, search] = path.split("?", 2);
-  const requestUrl = `http://phoenix-relay.local${pathname}${search ? `?${search}` : ""}`;
-  const request = new Request(requestUrl, {
+  // The envelope is never fetched. Validate/normalize the UI path, then pass
+  // only the part below /api to the rule table; the backend adds /api once.
+  const url = new URL(apiUrl(path, "http://phoenix-relay.local/api"));
+  const runtimePath = url.pathname.slice("/api".length) || "/";
+  const request = new Request(url, {
+    ...init,
     method: (init.method || "GET").toUpperCase(),
-    headers: init.headers,
-    body: init.body,
-    signal: init.signal,
     credentials: "include",
     redirect: "error",
   });
-  return relay(request, pathname);
+  return relay(request, runtimePath);
 }

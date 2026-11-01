@@ -162,7 +162,7 @@ export interface PendingApproval {
   call_id: string;
   argument_digest: string;
   risk: string;
-  reason: string;
+  reason: string | null;
   state: string;
   decision_scope: string | null;
   created_at: string;
@@ -176,21 +176,96 @@ export async function fetchPendingApprovals(): Promise<PendingApproval[]> {
   return payload?.data ?? [];
 }
 
+/** Pending and decided exact calls; decisions stay visible until continuation. */
+export async function fetchApprovalReview(): Promise<PendingApproval[]> {
+  const payload: unknown = await get("/approvals/review");
+  return approvalReviewFromResponse(payload);
+}
+
+function approvalReviewFromResponse(payload: unknown): PendingApproval[] {
+  if (!payload || typeof payload !== "object" || !Array.isArray((payload as { data?: unknown }).data)) {
+    throw new Error("The runtime returned an unreadable approval review list.");
+  }
+  return (payload as { data: unknown[] }).data.map(approvalFromResponse);
+}
+
+/** Confirm a pause using owner-scoped inventory and the exact run, not error prose. */
+export async function confirmApprovalPause(
+  threadId: string,
+  runId: string,
+  read: (path: string, timeoutMs?: number) => Promise<unknown> = get,
+): Promise<PendingApproval | null> {
+  const rows = approvalReviewFromResponse(await read("/approvals/review", 5000));
+  const matching = rows.filter((row) => row.thread_id === threadId && row.run_id === runId
+    && (canDecideApproval(row) || canResumeApproval(row)));
+  if (matching.length !== 1) return null;
+  const run = await read(`/runs/${encodeURIComponent(runId)}`, 5000);
+  if (!run || typeof run !== "object") throw new Error("The runtime returned an unreadable approval run.");
+  const record = run as Record<string, unknown>;
+  if (record.id !== runId || record.thread_id !== threadId) {
+    throw new Error("The runtime did not confirm the approval's exact run and thread.");
+  }
+  const expected = matching[0].state === "pending" ? "awaiting_approval" : "ready";
+  return record.state === expected && record.cancel_requested !== true ? matching[0] : null;
+}
+
+function approvalFromResponse(value: unknown): PendingApproval {
+  if (!value || typeof value !== "object") throw new Error("The runtime returned an unreadable approval.");
+  const row = value as Record<string, unknown>;
+  for (const field of ["id", "run_id", "thread_id", "tool", "call_id", "argument_digest", "risk", "state", "created_at"]) {
+    if (typeof row[field] !== "string" || !(row[field] as string).trim()) {
+      throw new Error(`The runtime did not report the approval's ${field}.`);
+    }
+  }
+  for (const field of ["reason", "decision_scope", "expires_at", "decided_at", "actor"]) {
+    if (row[field] !== null && typeof row[field] !== "string") {
+      throw new Error(`The runtime returned an invalid approval ${field}.`);
+    }
+  }
+  return row as unknown as PendingApproval;
+}
+
+export function canDecideApproval(row: PendingApproval): boolean {
+  return row.state === "pending";
+}
+
+export function canResumeApproval(row: PendingApproval): boolean {
+  return row.state === "approved" || row.state === "denied";
+}
+
 /** Decide one call. `scope: "session"` also records a session grant. */
 export async function decideApproval(
   id: string,
   allow: boolean,
   scope: "once" | "session",
   note?: string,
-): Promise<void> {
-  await send(`/approvals/${encodeURIComponent(id)}/decision`, "POST", {
+): Promise<PendingApproval> {
+  const response: unknown = await send(`/approvals/${encodeURIComponent(id)}/decision`, "POST", {
     allow,
     note: note && note.trim() ? note.trim() : null,
     scope,
   });
+  const row = approvalFromResponse(response);
+  if (row.id !== id || row.state !== (allow ? "approved" : "denied")) {
+    throw new Error("The runtime did not confirm the requested approval decision.");
+  }
+  if (allow && row.decision_scope !== (scope === "session" ? "session" : null)) {
+    throw new Error("The runtime did not confirm the requested approval scope.");
+  }
+  return row;
 }
 
 /** Ask the runtime to continue the run that was waiting on this call. */
-export async function resumeApproval(id: string): Promise<void> {
-  await send(`/approvals/${encodeURIComponent(id)}/resume`, "POST");
+export async function resumeApproval(id: string): Promise<{ run_id: string; thread_id: string }> {
+  const response: unknown = await send(`/approvals/${encodeURIComponent(id)}/resume`, "POST");
+  const message = response && typeof response === "object" ? response as Record<string, unknown> : null;
+  if (!message || typeof message.run_id !== "string" || !message.run_id
+      || typeof message.thread_id !== "string" || !message.thread_id || message.role !== "assistant") {
+    throw new Error("The runtime returned no confirmed approval continuation.");
+  }
+  const run: unknown = await get(`/runs/${encodeURIComponent(message.run_id)}`);
+  if (!run || typeof run !== "object" || (run as Record<string, unknown>).state !== "completed") {
+    throw new Error("Continuation returned, but the runtime did not confirm a completed run. Inspect the run before retrying.");
+  }
+  return { run_id: message.run_id, thread_id: message.thread_id };
 }

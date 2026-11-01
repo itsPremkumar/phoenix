@@ -16,6 +16,13 @@ pub trait ApprovalRepository: Send + Sync {
         call_id: &str,
     ) -> Result<Option<ApprovalRow>>;
     async fn list_pending_approvals(&self, limit: usize) -> Result<Vec<ApprovalRow>>;
+    /// Exact tool-call approvals that still require review or continuation.
+    /// A listed decision must still pass expiry, ownership and policy checks at resume.
+    async fn list_resumable_approvals(&self, _limit: usize) -> Result<Vec<ApprovalRow>> {
+        Err(phoenix_core::PhoenixError::Unavailable(
+            "approval continuation inventory is unavailable for this repository".into(),
+        ))
+    }
     async fn decide_tool_approval(
         &self,
         approval_id: &str,

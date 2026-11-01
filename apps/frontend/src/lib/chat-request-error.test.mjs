@@ -23,6 +23,7 @@ const { buildSwarmSendRequest, SWARM_RUN_ASYNC_BODY } = await import(
   moduleUrl("swarm-send")
 );
 const { pick } = await import(moduleUrl("http"));
+const { confirmApprovalPause } = await import(moduleUrl("utilities"));
 
 const compile = (source) =>
   ts.transpileModule(source, {
@@ -81,6 +82,7 @@ async function send(
     navigateMidStream = false,
     activeThreadId = "thread-1",
     failCreateThread = false,
+    approvalPause = null,
   } = {},
 ) {
   const state = {
@@ -96,6 +98,7 @@ async function send(
     autoplay: 0,
     fetchCalls: 0,
     createThreadCalls: 0,
+    pauseReads: [],
   };
   const setter = (key) => (value) => {
     state[key] = typeof value === "function" ? value(state[key]) : value;
@@ -198,6 +201,11 @@ async function send(
       return true;
     },
     chatRequestErrorMessage,
+    confirmApprovalPause: (threadId, runId) => confirmApprovalPause(threadId, runId, async (path) => {
+      state.pauseReads.push(path);
+      return path.endsWith("/review") ? { data: approvalPause ? [approvalPause] : [] }
+        : { id: runId, thread_id: threadId, state: "awaiting_approval", cancel_requested: false };
+    }),
     listThreadRuns: async () => {
       state.runs++;
       return [];
@@ -312,6 +320,47 @@ test("Gateway 5xx errors identify a server failure and direct users to Runs", ()
   assert.match(message, /Your draft is preserved/);
   assert.match(message, /Check Runs.*before retrying/);
   assert.doesNotMatch(message, /Review your draft/);
+});
+
+function pendingToolStream() {
+  const frames = [
+    ["metadata", { run_id: "run-approval", thread_id: "thread-1" }],
+    ["messages/partial", { id: "pending-assistant", type: "ai", content: "", tool_calls: [
+      { id: "pending-call", name: "fs_write", args: { path: "proof.txt" } },
+    ] }],
+    ["error", { message: "Untrusted prose is not evidence of an approval pause" }],
+  ];
+  return new Response(frames.map(([event, data], index) => `id: ${index + 1}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join(""),
+    { headers: { "Content-Type": "text/event-stream" } });
+}
+
+test("a server-confirmed approval pause keeps the exact pending call visible and never claims completion", async () => {
+  const approvalPause = { id: "apr-confirmed", thread_id: "thread-1", run_id: "run-approval", call_id: "pending-call", tool: "fs_write",
+    argument_digest: "a".repeat(64), risk: "mutating", state: "pending", reason: null, decision_scope: null,
+    created_at: "2026-11-01T00:00:00Z", expires_at: null, decided_at: null, actor: null };
+  const state = await send(pendingToolStream, { approvalPause });
+  const messages = state.messages.filter((message) => message.role === "assistant");
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].toolCalls[0].id, "pending-call");
+  assert.equal(messages[0].toolCalls[0].status, undefined);
+  assert.equal(state.error.approvalId, approvalPause.id);
+  assert.match(state.error.message, /waiting for an operator decision/);
+  assert.doesNotMatch(state.error.message, /interrupted|Untrusted prose/);
+  assert.equal(state.input, "", "an admitted paused request must not be restored as a new submission to retry");
+  assert.equal(state.followUps, 0);
+  assert.deepEqual(state.pauseReads, ["/approvals/review", "/runs/run-approval"]);
+  assert.equal(state.saved.filter((message) => message.role === "assistant").length, 1);
+});
+
+test("an unconfirmed stream error retains tool evidence without guessing an approval pause", async () => {
+  const state = await send(pendingToolStream);
+  assert.equal(state.error.approvalId, undefined);
+  assert.equal(state.messages.filter((message) => message.role === "assistant").length, 0);
+  assert.equal(state.error.partialTools.length, 1);
+  assert.equal(state.error.partialTools[0].id, "pending-call");
+  assert.equal(state.error.partialTools[0].status, undefined);
+  assert.match(state.error.message, /interrupted/);
+  assert.equal(state.followUps, 0);
 });
 
 test("a failed first-thread admission preserves the draft and never posts a run to a local id", async () => {

@@ -48,6 +48,23 @@ interface MetaRow {
 }
 
 let databasePromise: Promise<IDBDatabase> | null = null;
+let historyOwner: string | null = null;
+
+/** Separate human account archives without deleting or adopting legacy data. */
+export function historyDatabaseName(owner: string | null): string {
+  if (owner !== null && !/^[A-Za-z0-9_-]{1,160}$/.test(owner)) throw new Error("Invalid local history owner.");
+  return owner === null ? DB_NAME : `${DB_NAME}.${owner}`;
+}
+
+/** Set once by the session gate before any private views mount. */
+export function setHistoryOwner(owner: string | null): void {
+  historyDatabaseName(owner);
+  if (historyOwner === owner) return;
+  const previous = databasePromise;
+  databasePromise = null;
+  historyOwner = owner;
+  void previous?.then((database) => database.close(), () => undefined);
+}
 
 function requestResult<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -304,8 +321,10 @@ function openHistoryDatabase(): Promise<IDBDatabase> {
     return Promise.reject(new Error("This browser does not provide IndexedDB for local chat history."));
   }
 
+  const owner = historyOwner;
+
   const pending = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = window.indexedDB.open(DB_NAME, DB_VERSION);
+    const request = window.indexedDB.open(historyDatabaseName(owner), DB_VERSION);
     request.onupgradeneeded = () => {
       const database = request.result;
       if (!database.objectStoreNames.contains(THREADS_STORE)) {
@@ -335,7 +354,9 @@ function openHistoryDatabase(): Promise<IDBDatabase> {
       database.onclose = () => {
         if (databasePromise === cached) databasePromise = null;
       };
-      void migrateLegacyStore(database).then(
+      // Pre-identity local history has no verified account owner. Do not adopt
+      // it merely because someone signs in on the same computer.
+      void (owner === null ? migrateLegacyStore(database) : Promise.resolve()).then(
         () => resolve(database),
         (error) => {
           database.close();
@@ -346,7 +367,7 @@ function openHistoryDatabase(): Promise<IDBDatabase> {
   });
 
   const cached = pending.catch((error) => {
-    databasePromise = null;
+    if (databasePromise === cached) databasePromise = null;
     throw error;
   });
   databasePromise = cached;

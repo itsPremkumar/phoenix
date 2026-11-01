@@ -405,7 +405,7 @@ mod tests {
             .add(Expert::new("surreal", "SurrealDB Specialist", "surrealdb", vec!["database".into()]))
             .await
             .unwrap();
-        let panel = service.snapshot().await;
+        let panel = service.snapshot().await.unwrap();
         assert!(panel.expert("surreal").is_some());
         assert!(service.route("review the surrealdb database schema").await.unwrap().iter().any(|route| route.expert_id == "surreal"));
         assert!(service.remove("surreal").await.unwrap().is_some());

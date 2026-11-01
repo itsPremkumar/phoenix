@@ -4959,6 +4959,26 @@ impl SurrealCoreStore {
             .await
     }
 
+    /// Keep decided exact calls discoverable until their continuation is consumed.
+    /// Both sides of the run/approval link must belong to the selected owner.
+    pub async fn list_resumable_approvals_for_owner(
+        &self,
+        owner_id: &str,
+        limit: usize,
+    ) -> SurrealResult<Vec<ApprovalRecord>> {
+        self.engine
+            .query_with(
+                "SELECT * FROM approval WHERE owner_id = $owner \
+                 AND state IN ['pending', 'approved', 'denied'] AND consumed_at IS NONE \
+                 AND call_id != '' AND thread_id IS NOT NONE AND run_id IS NOT NONE \
+                 AND run_id.owner_id = $owner AND run_id.cancel_requested = false \
+                 AND run_id.state IN ['awaiting_approval', 'ready'] \
+                 ORDER BY created_at ASC, record_id ASC LIMIT $limit;",
+                vec![("owner", value(owner_id)), ("limit", value(limit.min(200) as i64))],
+            )
+            .await
+    }
+
     /// Atomically consume an approved or denied approval for a specific owner.
     pub async fn consume_tool_approval_for_owner(
         &self,

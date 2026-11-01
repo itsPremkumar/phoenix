@@ -674,7 +674,7 @@ export interface TurnWorkSummary {
 }
 
 export function summarizeTurnWork(
-  toolCalls: Array<{ name?: string | null; output?: string }>,
+  toolCalls: Array<{ name?: string | null; output?: string; status?: ToolCall["status"] }>,
 ): TurnWorkSummary {
   const summary: TurnWorkSummary = {
     commands: 0,
@@ -701,7 +701,7 @@ export function summarizeTurnWork(
       case "file-edit": {
         summary.files += 1;
         const diff = parseDiff(
-          typeof call.output === "string" ? call.output : "",
+          call.status === "completed" && typeof call.output === "string" ? call.output : "",
         );
         if (diff.lines.length > 0) {
           sawDiff = true;

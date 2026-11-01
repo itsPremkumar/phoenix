@@ -9,5 +9,6 @@ tsconfig.tsbuildinfo
 .pnpm-store/
 .npm-cache/
 dist/
+.verification/
 # Output of `node src/lib/ui-legibility-shots.mjs` (header screenshot harness).
 .ui-legibility/

@@ -1,78 +1,24 @@
 /** Owned, loopback-only runtime fixture. Never uses or stops the operator's datastore/process. */
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createSocketServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { terminateOwnedTree } from "./verify-production.mjs";
-import { ROOT } from "./production-inventory.mjs";
+import { ROOT, inspectRepository } from "./production-inventory.mjs";
+import { requireFreshVerificationDirectory, verificationFrontendArtifact } from "./frontend-artifact.mjs";
+export { verificationFrontendArtifact } from "./frontend-artifact.mjs";
+import { modelRequestObservation, scriptedReply, writeScriptedResponse } from "./scripted-provider.mjs";
 
-export function prepareVerificationTypes(root, dist) {
-  if (typeof dist !== "string" || !/^\.next\/verify-[a-z0-9-]{1,80}$/.test(dist)) {
-    throw new Error("Set PHOENIX_FRONTEND_VERIFY_DIST to a dedicated .next/verify-<id>");
-  }
-  const frontend = join(root, "apps/frontend");
-  const directory = join(frontend, ".next/verification-config");
-  for (const path of [join(frontend, ".next"), directory]) {
-    if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error("Verification configuration must not use symbolic links");
-  }
-  const base = JSON.parse(readFileSync(join(frontend, "tsconfig.json"), "utf8"));
-  const identifier = dist.slice(".next/".length);
-  const configuration = {
-    extends: "../../tsconfig.json",
-    // Next's webpack resolver does not reliably inherit `paths` from an extended
-    // configuration, so the managed file states the app root and the `@/*` map
-    // explicitly. Both are relative to this file (`apps/frontend/.next/...`).
-    compilerOptions: {
-      baseUrl: "../..",
-      paths: base.compilerOptions?.paths ?? { "@/*": ["./src/*"] },
-      incremental: false,
-      plugins: [{ name: "next" }],
-    },
-    include: (base.include ?? ["**/*.ts", "**/*.tsx", "next-env.d.ts"])
-      .filter((path) => !path.startsWith(".next/")).map((path) => `../../${path}`)
-      // Next checks this literal app-relative entry; the preceding relative entry
-      // is the one TypeScript resolves from this managed config's directory.
-      .concat([`../${identifier}/types/**/*.ts`, `${dist}/types/**/*.ts`]),
-    exclude: (base.exclude ?? ["node_modules"]).map((path) => `../../${path}`).concat(["node_modules"]),
-  };
-  mkdirSync(directory, { recursive: true });
-  const path = join(directory, `${identifier}.json`);
-  const text = JSON.stringify(configuration, null, 2) + "\n";
-  if (existsSync(path)) {
-    if (lstatSync(path).isSymbolicLink() || statSync(path).size > 64 * 1024 || readFileSync(path, "utf8") !== text) {
-      throw new Error("Verification TypeScript configuration differs; choose a fresh verification id instead of overwriting it");
-    }
-  } else writeFileSync(path, text, { flag: "wx" });
-  return path;
-}
-
-export function verificationFrontendArtifact(root, dist) {
-  if (typeof dist !== "string" || !/^\.next\/verify-[a-z0-9-]{1,80}$/.test(dist)) {
-    throw new Error("Set PHOENIX_FRONTEND_VERIFY_DIST to the dedicated .next/verify-<id> used for the frontend build");
-  }
-  const frontend = join(root, "apps/frontend");
-  const directory = join(frontend, dist);
-  const buildIdPath = join(directory, "BUILD_ID");
-  if (!existsSync(buildIdPath)) throw new Error("Build the dedicated verification frontend before launching the fixture");
-  for (const path of [join(frontend, ".next"), directory, buildIdPath]) {
-    if (lstatSync(path).isSymbolicLink()) throw new Error("Verification artifacts must not be symbolic links");
-  }
-  if (!statSync(buildIdPath).isFile() || statSync(buildIdPath).size > 4096) throw new Error("Invalid frontend verification BUILD_ID");
-  const buildId = readFileSync(buildIdPath, "utf8").trim();
-  if (!buildId || /[\r\n]/.test(buildId)) throw new Error("Invalid frontend verification BUILD_ID");
-  return { directory, dist, buildId };
-}
-
-export function fixtureEnvironment(inherited, { home, temporary, plugins, configPath, token, frontendUrl, dist }) {
+export function fixtureEnvironment(inherited, { home, temporary, plugins, configPath, token, frontendUrl, dist, frontendDirectory }) {
   const environment = { ...inherited };
   // Configuration aliases and credential-shaped variables must not steer this fixture.
   for (const name of Object.keys(environment)) {
     const key = name.toUpperCase();
-    if (key.startsWith("PHOENIX_") || key.startsWith("NEXT_PUBLIC_")
+    if (key.startsWith("PHOENIX_") || key.startsWith("NEXT_PUBLIC_") || key.startsWith("VITE_")
         || ["NODE_OPTIONS", "NEXT_CONFIG_BUILD_OUTPUT", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"].includes(key)
         || /(?:API_?KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL)/i.test(name)) delete environment[name];
   }
@@ -80,18 +26,35 @@ export function fixtureEnvironment(inherited, { home, temporary, plugins, config
     TEMP: temporary, TMP: temporary, PHOENIX_HOME: home, PHOENIX_PLUGIN_DIR: plugins, XDG_CONFIG_HOME: home,
     XDG_DATA_HOME: home, PHOENIX_CONFIG: configPath, PHOENIX_FIXTURE_TOKEN: token,
     PHOENIX_FIXTURE_MODEL_KEY: "fixture-only-no-external-provider", PHOENIX_FRONTEND_URL: frontendUrl,
-    PHOENIX_FRONTEND_VERIFY_DIST: dist, NEXT_PUBLIC_GATEWAY_URL: "/api", RUST_BACKTRACE: "0", NO_COLOR: "1",
+    PHOENIX_FRONTEND_VERIFY_DIST: dist, PHOENIX_FRONTEND_DIR: frontendDirectory, RUST_BACKTRACE: "0", NO_COLOR: "1",
     NO_PROXY: "127.0.0.1,localhost,::1" };
 }
 
 /** Deterministic fixture configuration. Exported so the wire address is testable. */
-export function fixtureConfig({ apiPort, modelPort, frontendUrl, datastore }) {
+export function fixtureConfig({ apiPort, modelPort, frontendUrl, datastore, workspace }) {
   return `default_model = "fixture-model"
 [server]
 bind = "127.0.0.1"
 port = ${apiPort}
 api_token = "env:PHOENIX_FIXTURE_TOKEN"
 cors_origins = ["${frontendUrl}"]
+[auth]
+enabled = true
+allow_registration = true
+secure_cookies = false
+session_ttl_hours = 1
+${workspace ? `[security]
+workspace_roots = ['${workspace.replaceAll("\\", "/")}']
+read_only = false
+max_auto_risk = "read_only"
+allow_shell = false
+process_sandbox = "disabled"
+[tools]
+enabled_builtins = ["fs_read", "fs_write"]
+[agent]
+max_steps = 8
+request_timeout_seconds = 60
+` : ""}
 [database]
 engine = "surreal"
 [database.surreal]
@@ -118,11 +81,20 @@ provider = "fixture"
 model = "fixture-model"
 context_window = 32768
 max_output_tokens = 128
+[[models]]
+id = "fixture-secondary"
+provider = "fixture"
+model = "fixture-secondary-upstream"
+context_window = 32768
+max_output_tokens = 128
 `;
 }
 
 export async function startIsolatedRuntime() {
 const frontendArtifact = verificationFrontendArtifact(ROOT, process.env.PHOENIX_FRONTEND_VERIFY_DIST);
+if (frontendArtifact.sourceFingerprint !== inspectRepository(ROOT).verification_input_fingerprint) {
+  throw new Error("Verification inputs changed since the frontend artifact was built; rebuild a fresh dedicated artifact");
+}
 const binary = join(ROOT, "target/debug", process.platform === "win32" ? "phoenix-verification.exe" : "phoenix-verification");
 if (!existsSync(binary)) throw new Error("Build the opt-in fixture binary: cargo build -p phoenix-cli --bin phoenix-verification --features verification-runtime --locked -j 1");
 const temporaryRoot = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Temp", "opencode") : join(tmpdir(), "opencode");
@@ -133,8 +105,10 @@ const home = join(directory, "home");
 mkdirSync(home);
 const plugins = join(home, "plugins");
 const temporary = join(directory, "tmp");
+const workspace = join(directory, "workspace");
 mkdirSync(plugins);
 mkdirSync(temporary);
+mkdirSync(workspace);
 
 async function freePort() {
   const server = createSocketServer();
@@ -145,21 +119,24 @@ async function freePort() {
 }
 
 const apiPort = await freePort();
-const frontendPort = await freePort();
 const token = randomBytes(32).toString("hex");
+const account = { email: "owner@phoenix.fixture", password: `Fixture-Owner-${randomBytes(16).toString("hex")}!` };
 const controlToken = randomBytes(32).toString("hex");
 const children = new Set();
 let backend;
 let generation = 0;
 let closing = false;
 let modelCalls = 0;
+const modelRequests = [];
+let heldRequests = 0;
 let restarting = false;
 let receipt;
 
 const model = createServer(async (request, response) => {
   if (request.url === "/__fixture/status" && request.headers.authorization === `Bearer ${controlToken}`) {
     response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify({ model_calls: modelCalls, backend_generation: generation, fixture: true }));
+    response.end(JSON.stringify({ model_calls: modelCalls, recent_model_requests: modelRequests,
+      held_requests: heldRequests, backend_generation: generation, fixture: true }));
     return;
   }
   if (request.url === "/__fixture/restart" && request.method === "POST" && request.headers.authorization === `Bearer ${controlToken}`) {
@@ -193,29 +170,35 @@ const model = createServer(async (request, response) => {
   let body;
   try { body = JSON.parse(text); } catch { response.writeHead(400); response.end(); return; }
   modelCalls++;
+  modelRequests.push(modelRequestObservation(body, modelCalls));
+  if (modelRequests.length > 64) modelRequests.shift();
+  const tools = body.messages?.filter((message) => message?.role === "tool").slice(-4).map((message) => ({
+    call_id: message.tool_call_id, name: message.name,
+    content: typeof message.content === "string" ? message.content.slice(0, 2048) : "non-text fixture result",
+  })) ?? [];
+  if (tools.length) writeFileSync(join(directory, "provider-tool-diagnostics.json"), JSON.stringify({ fixture: true, model_calls: modelCalls, tools }, null, 2), { mode: 0o600 });
   const id = `fixture-${randomUUID()}`;
-  const usage = { prompt_tokens: 20, completion_tokens: 8, total_tokens: 28 };
-  if (body.stream) {
-    response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-    response.write(`data: ${JSON.stringify({ id, object: "chat.completion.chunk", model: "fixture-model", choices: [{ index: 0, delta: { role: "assistant", content: "PHOENIX_ISOLATED_OK" }, finish_reason: null }] })}\n\n`);
-    response.write(`data: ${JSON.stringify({ id, object: "chat.completion.chunk", model: "fixture-model", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage })}\n\n`);
-    response.end("data: [DONE]\n\n");
-  } else {
-    response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify({ id, object: "chat.completion", model: "fixture-model", choices: [{ index: 0, message: { role: "assistant", content: "PHOENIX_ISOLATED_OK" }, finish_reason: "stop" }], usage }));
+  try {
+    writeScriptedResponse(body, response, id, scriptedReply(body), () => {
+      heldRequests++;
+      return () => { heldRequests--; };
+    });
+  } catch {
+    if (!response.headersSent) response.writeHead(400);
+    response.end();
   }
 });
 await new Promise((done, reject) => { model.once("error", reject); model.listen(0, "127.0.0.1", done); });
 const modelPort = model.address().port;
 const apiUrl = `http://127.0.0.1:${apiPort}`;
-const frontendUrl = `http://127.0.0.1:${frontendPort}`;
+const frontendUrl = apiUrl;
 const configPath = join(directory, "phoenix.toml");
 writeFileSync(configPath, fixtureConfig({
-  apiPort, modelPort, frontendUrl, datastore: join(directory, "datastore"),
+  apiPort, modelPort, frontendUrl, datastore: join(directory, "datastore"), workspace,
 }), { flag: "wx" });
 
 const environment = fixtureEnvironment(process.env, { home, temporary, plugins, configPath, token,
-  frontendUrl, dist: frontendArtifact.dist });
+  frontendUrl, dist: frontendArtifact.dist, frontendDirectory: frontendArtifact.directory });
 
 function start(program, args, cwd, env, name) {
   const child = spawn(program, args, { cwd, env, shell: false, windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
@@ -282,12 +265,11 @@ process.once("SIGTERM", close);
 
 try {
   await startBackend();
-  const frontend = start(process.execPath, [join(ROOT, "apps/frontend/node_modules/next/dist/bin/next"), "start", "-H", "127.0.0.1", "-p", String(frontendPort)],
-    join(ROOT, "apps/frontend"), { ...environment, PHOENIX_API_URL: apiUrl, PHOENIX_API_TOKEN: token }, "frontend");
-  await ready(`${frontendUrl}/api/ready`, frontend);
-  receipt = { schema_version: 1, directory, api_url: apiUrl, frontend_url: frontendUrl,
+  const index = await fetch(frontendUrl, { signal: AbortSignal.timeout(10000) });
+  if (!index.ok || !/\/assets\/.+\.js/.test(await index.text())) throw new Error("The owned Rust backend did not serve the verified Vite frontend");
+  receipt = { schema_version: 2, directory, api_url: apiUrl, frontend_url: frontendUrl,
     control_url: `http://127.0.0.1:${modelPort}/__fixture`, control_token: controlToken, api_token: token,
-    datastore: join(directory, "datastore"), binary, controller_pid: process.pid, frontend_pid: frontend.pid,
+    datastore: join(directory, "datastore"), workspace, binary, controller_pid: process.pid, account,
     frontend_artifact: frontendArtifact, started_at: new Date().toISOString(),
     model: "deterministic fixture, not a real provider", operator_datastore_used: false };
   saveReceipt("ready", true);
@@ -312,7 +294,7 @@ function saveReceipt(status, exclusive = false) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv.length === 3 && process.argv[2] === "--prepare-frontend") {
-    console.log(JSON.stringify({ typescript_configuration: prepareVerificationTypes(ROOT, process.env.PHOENIX_FRONTEND_VERIFY_DIST) }));
+    console.log(JSON.stringify({ frontend_directory: requireFreshVerificationDirectory(ROOT, process.env.PHOENIX_FRONTEND_VERIFY_DIST) }));
   } else if (process.argv.length === 2) {
     await startIsolatedRuntime();
   } else throw new Error("Use --prepare-frontend or launch the isolated runtime without additional arguments");

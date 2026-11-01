@@ -20,14 +20,14 @@ export interface WorkspaceCall {
   call: ToolCall;
 }
 
-/** One file change: the reported diff beside its provenance. */
+/** One file operation: only completed calls carry applied-diff statistics. */
 export interface WorkspaceFileChange extends WorkspaceCall {
   path: string;
   variant: "file-write" | "file-edit";
   added: number;
   removed: number;
   diff: ParsedDiff;
-  /** True when the output parsed as a diff at all. */
+  /** True only when a completed call reported a parsable diff. */
   hasDiff: boolean;
 }
 
@@ -96,7 +96,7 @@ export function collectWorkspaceContent(
         case "file-write":
         case "file-edit": {
           const diff = parseDiff(
-            typeof call.output === "string" ? call.output : "",
+            call.status === "completed" && typeof call.output === "string" ? call.output : "",
           );
           content.files.push({
             ...entry,

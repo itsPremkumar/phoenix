@@ -4,6 +4,8 @@ import { ChatMessage, Thread, AIModel, SlashCommandInfo, SlashCommandResult, Aut
 const TODO_STATUSES: ReadonlySet<string> = new Set(["pending", "in_progress", "completed", "cancelled"]);
 
 import { apiFetch, ApiClientError } from "./api-client";
+import { honestToolStatus } from "./sse-reducer";
+import type { ToolCallStatus } from "@/types/chat";
 
 /**
  * Distinguishable fetch outcome: a FAILED load is never an empty success.
@@ -230,6 +232,17 @@ function textOf(content: unknown): string {
  * has no messages".
  */
 const HISTORY_PAGE_SIZE = 200;
+const MAX_HISTORY_TOOL_OUTPUT_CHARS = 4000;
+type ToolHistoryResult = { callId: string; runId: string; name: string; status: ToolCallStatus; output: string; ambiguous?: boolean };
+const TOOL_RESULT_TYPES = new Set(["tool", "ToolMessage", "tool_message"]);
+
+function historyRunId(row: any, inner: any = row): string {
+  return typeof row.run_id === "string" ? row.run_id : typeof inner.run_id === "string" ? inner.run_id : "";
+}
+
+function toolHistoryKey(runId: string, callId: string): string {
+  return JSON.stringify([runId, callId]);
+}
 
 /**
  * Index every tool result in a feed by the call it answers.
@@ -244,24 +257,67 @@ const HISTORY_PAGE_SIZE = 200;
  *
  * The result row's own `status` is the authority, and the journal now writes an
  * honest one (an `Error: ...` tool return is recorded as an error rather than a
- * success). A result with no status at all is still a result, so it settles the
- * call rather than leaving it open.
+ * success). An unreported or unknown verdict settles as `unknown`, never as a
+ * successful operation. Use the live reducer's precedence for persisted rows too.
  */
-export function indexToolResultStatuses(rows: any[]): Map<string, "completed" | "failed"> {
-  const statuses = new Map<string, "completed" | "failed">();
-  for (const row of rows) {
-    if (!row || typeof row !== "object") continue;
-    const inner = row.content && typeof row.content === "object" ? row.content : row;
-    if (String(inner.type || "") !== "tool") continue;
-    const callId = typeof inner.tool_call_id === "string" ? inner.tool_call_id : "";
-    if (!callId) continue;
-    // A later row for the same call is the more recent statement about it.
-    statuses.set(callId, inner.status === "error" ? "failed" : "completed");
+export function indexToolResultStatuses(rows: any[]): Map<string, ToolCallStatus> {
+  // Legacy callers index by call ID alone. If multiple runs reuse it, that
+  // unscoped lookup cannot honestly choose one of their outcomes.
+  const statuses = new Map<string, ToolCallStatus>();
+  const scopes = new Map<string, string>();
+  for (const result of indexToolResults(rows).values()) {
+    const collision = scopes.has(result.callId) && scopes.get(result.callId) !== result.runId;
+    statuses.set(result.callId, collision || result.ambiguous ? "unknown" : result.status);
+    if (!scopes.has(result.callId)) scopes.set(result.callId, result.runId);
   }
   return statuses;
 }
 
-function messageFromRow(message: any, index: number, toolStatuses?: Map<string, "completed" | "failed">): ChatMessage[] {
+/** Matching result text and verdict travel together, never as an assistant bubble. */
+function indexToolResults(rows: any[]): Map<string, ToolHistoryResult> {
+  const results = new Map<string, ToolHistoryResult>();
+  const owners = new Map<string, Set<string>>();
+  for (const [index, row] of rows.entries()) {
+    if (!row || typeof row !== "object") continue;
+    const inner = row.content && typeof row.content === "object" ? row.content : row;
+    const runId = historyRunId(row, inner);
+    for (const call of Array.isArray(inner.tool_calls) ? inner.tool_calls : []) {
+      if (!call || typeof call.id !== "string" || !call.id) continue;
+      const key = toolHistoryKey(runId, call.id);
+      const owner = String(inner.id || row.id || (row.seq !== undefined ? `seq-${row.seq}` : `row-${index}`));
+      const seen = owners.get(key) ?? new Set<string>();
+      seen.add(owner);
+      owners.set(key, seen);
+    }
+    if (!TOOL_RESULT_TYPES.has(String(inner.type || inner.role || ""))) continue;
+    const callId = typeof inner.tool_call_id === "string" ? inner.tool_call_id : "";
+    if (!callId) continue;
+    // A later result wins only within this exact run/call identity.
+    const output = textOf(inner.content);
+    results.set(toolHistoryKey(runId, callId), {
+      callId,
+      runId,
+      name: typeof inner.name === "string" ? inner.name : "",
+      status: honestToolStatus(inner),
+      output: output.length > MAX_HISTORY_TOOL_OUTPUT_CHARS
+        ? `${output.slice(0, MAX_HISTORY_TOOL_OUTPUT_CHARS)}\n[+${output.length - MAX_HISTORY_TOOL_OUTPUT_CHARS} chars truncated]` : output,
+    });
+  }
+  for (const [key, result] of results) {
+    if ((owners.get(key)?.size ?? 0) > 1) result.ambiguous = true;
+  }
+  return results;
+}
+
+function resultForHistoryCall(results: Map<string, ToolHistoryResult> | undefined, runId: string, call: any) {
+  if (typeof call.id !== "string" || !call.id) return {};
+  const result = results?.get(toolHistoryKey(runId, call.id));
+  if (!result || result.ambiguous || result.name && result.name !== call.name) return {};
+  return { status: result.status, output: result.output };
+}
+
+function messageFromRow(message: any, index: number, toolResults?: Map<string, ToolHistoryResult>): ChatMessage[] {
+  if (!message || typeof message !== "object") return [];
   // Event-store row shape (current backend).
   if (message && typeof message === "object" && ("event_type" in message || "seq" in message)) {
     const inner = message.content && typeof message.content === "object" ? message.content : {};
@@ -270,9 +326,8 @@ function messageFromRow(message: any, index: number, toolStatuses?: Map<string, 
     let role: ChatMessage["role"] = "assistant";
     if (messageType === "human" || eventType === "human_message") role = "user";
     else if (messageType === "system") role = "system";
-    else if (messageType === "tool") role = "assistant";
+    else if (TOOL_RESULT_TYPES.has(messageType)) return [];
     const text = textOf(inner.content ?? message.content ?? "");
-    if (!text && messageType === "tool") return [];
     const feedback = message.feedback as { rating?: unknown } | null | undefined;
     const rating = feedback?.rating === 1 || feedback?.rating === -1 ? feedback.rating : undefined;
     // The plan is read back off the stored message so a reloaded thread still
@@ -294,9 +349,7 @@ function messageFromRow(message: any, index: number, toolStatuses?: Map<string, 
             args: toolCall.args || {},
             // Resolved from the matching result row; absent only when the run
             // genuinely produced no result for this call.
-            ...(toolCall.id && toolStatuses?.has(toolCall.id)
-              ? { status: toolStatuses.get(toolCall.id) }
-              : {}),
+            ...resultForHistoryCall(toolResults, historyRunId(message, inner), toolCall),
           })),
           ...((inner.invalid_tool_calls || []) as any[]).map((toolCall: any, toolIndex: number) => ({
             id: toolCall.id || `invalid-${index}-${toolIndex}`,
@@ -318,6 +371,7 @@ function messageFromRow(message: any, index: number, toolStatuses?: Map<string, 
   }
 
   // Legacy LangChain message shape (kept for cached/offline data).
+  if (TOOL_RESULT_TYPES.has(message.type || message.role)) return [];
   const legacyTodos = todosFromStored(message.additional_kwargs?.todos);
   return [
     {
@@ -330,7 +384,7 @@ function messageFromRow(message: any, index: number, toolStatuses?: Map<string, 
         id: toolCall.id,
         name: toolCall.name,
         args: toolCall.args || {},
-        ...(toolCall.id && toolStatuses?.has(toolCall.id) ? { status: toolStatuses.get(toolCall.id) } : {}),
+        ...resultForHistoryCall(toolResults, historyRunId(message), toolCall),
       })),
       createdAt: message.created_at || null,
       raw: message,
@@ -440,8 +494,8 @@ export async function fetchThreadHistoryResult(threadId: string): Promise<FetchR
         .slice()
         .reverse()
         .flat();
-      const toolStatuses = indexToolResultStatuses(rows);
-      const partial = rows.flatMap((message, index) => messageFromRow(message, index, toolStatuses));
+      const toolResults = indexToolResults(rows);
+      const partial = rows.flatMap((message, index) => messageFromRow(message, index, toolResults));
       if (partial.length > 0) {
         return {
           ok: true,
@@ -463,10 +517,10 @@ export async function fetchThreadHistoryResult(threadId: string): Promise<FetchR
     .flat();
   // Built from every page fetched, so a call on page 1 still resolves against
   // its result even when the result lands on page 2.
-  const toolStatuses = indexToolResultStatuses(rows);
+  const toolResults = indexToolResults(rows);
   return {
     ok: true,
-    value: uniqueMessages(rows.flatMap((message, index) => messageFromRow(message, index, toolStatuses))),
+    value: uniqueMessages(rows.flatMap((message, index) => messageFromRow(message, index, toolResults))),
   };
 }
 
@@ -831,5 +885,3 @@ export async function autoTriggerCommand(
   }
   return res.json();
 }
-
-

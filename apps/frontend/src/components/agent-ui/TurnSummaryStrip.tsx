@@ -31,7 +31,7 @@ export function TurnSummaryStrip({ toolCalls }: TurnSummaryStripProps) {
     parts.push(
       <span key="files" className="inline-flex items-center gap-1">
         <Files className="size-3" aria-hidden="true" />
-        {work.files} file{work.files === 1 ? "" : "s"} changed
+        {work.files} file operation{work.files === 1 ? "" : "s"}
         {work.added !== null && work.removed !== null && (
           <span className="font-mono tabular-nums">
             <span className="text-emerald-500">+{work.added}</span>

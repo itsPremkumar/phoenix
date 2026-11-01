@@ -422,6 +422,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                   return (
                     <button
                       key={thread.thread_id}
+                      data-thread-id={thread.thread_id}
                       type="button"
                       onClick={() => onSelectThread(thread.thread_id)}
                       className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs transition-colors cursor-pointer ${

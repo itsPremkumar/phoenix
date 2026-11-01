@@ -300,7 +300,7 @@ test("summarizeTurnWork counts per kind and totals reported diffs", () => {
   const summary = summarizeTurnWork([
     { name: "shell", output: "ok\nExit Code: 0" },
     { name: "shell", output: "fail\nExit Code: 1" },
-    { name: "write_file", output: "@@ -1,2 +1,3 @@\n ctx\n-old\n+new\n+more" },
+    { name: "write_file", status: "completed", output: "@@ -1,2 +1,3 @@\n ctx\n-old\n+new\n+more" },
     { name: "deep_web_search", output: "[]" },
     { name: "hashline_read", output: "x" },
     { name: "message_agent", output: "sent" },

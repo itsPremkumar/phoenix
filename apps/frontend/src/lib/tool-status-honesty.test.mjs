@@ -444,14 +444,14 @@ test("a tool result in the feed settles the call it answers", () => {
 
 test("an errored tool result is recorded as failed, not completed", () => {
   const statuses = indexToolResultStatuses([callRow("call-1", "read_file"), resultRow("call-1", "read_file", "error")]);
-  assert.equal(statuses.get("call-1"), "failed", "an Error: result must not settle as a success");
+  assert.equal(statuses.get("call-1"), "error", "an error result must not settle as a success");
 });
 
-test("a result with no status still settles the call", () => {
+test("a result with no status settles the call as unknown, never completed", () => {
   // An older journal wrote no status. The row is still a result, so leaving the
   // call open would keep showing running work that is demonstrably finished.
   const statuses = indexToolResultStatuses([callRow("call-1", "bash"), resultRow("call-1", "bash")]);
-  assert.equal(statuses.get("call-1"), "completed");
+  assert.equal(statuses.get("call-1"), "unknown");
 });
 
 test("a call with no result anywhere stays unset rather than being invented", () => {
@@ -472,7 +472,7 @@ test("a later result for the same call is the more recent statement", () => {
     resultRow("call-1", "glob", "success"),
     resultRow("call-1", "glob", "error"),
   ]);
-  assert.equal(statuses.get("call-1"), "failed");
+  assert.equal(statuses.get("call-1"), "error");
 });
 
 test("the history path threads the index into every call it renders", () => {
@@ -480,7 +480,7 @@ test("the history path threads the index into every call it renders", () => {
   // silently applies to the success path only and the partial-page path regresses.
   const source = read("./api.ts");
   const callSites = (source.match(/messageFromRow\(message, index\)/g) || []).length;
-  const threaded = (source.match(/messageFromRow\(message, index, toolStatuses\)/g) || []).length;
+  const threaded = (source.match(/messageFromRow\(message, index, toolResults\)/g) || []).length;
   assert.equal(callSites, 0, `found ${callSites} call site(s) still without the index`);
   assert.equal(threaded, 2, "both the complete and the partial-page history path must pass the index");
 });

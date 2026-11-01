@@ -8,7 +8,7 @@ import { inventory as storageInventory, maskRust } from "./surrealdb-audit.mjs";
 
 export const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
-const EXCLUDED_DIRECTORIES = new Set([".git", ".next", ".phoenix", "node_modules", "target"]);
+const EXCLUDED_DIRECTORIES = new Set([".git", ".next", ".phoenix", ".verification", "dist", "node_modules", "target"]);
 const HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete", "head", "options"]);
 
 function portable(root, path) {

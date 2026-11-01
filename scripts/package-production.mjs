@@ -1,0 +1,232 @@
+/** Package a completed build without overwriting an install, its data, or its assets. */
+import { createHash, randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { chmodSync, closeSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+import { ROOT, inspectRepository } from "./production-inventory.mjs";
+import { verificationFrontendArtifact } from "./frontend-artifact.mjs";
+
+const MANIFEST = "build-manifest.json";
+const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
+const MUTABLE_ENTRIES = new Set(["state", "workspace", "phoenix.toml"]);
+
+export function parseOptions(args) {
+  const options = { profile: "debug", frontendDist: null, outputRoot: join(ROOT, "target", "production"), pnpmVersion: null };
+  const seen = new Set();
+  for (let index = 0; index < args.length; index++) {
+    const key = args[index];
+    if (seen.has(key)) throw new Error(`Duplicate packaging option ${key}`);
+    seen.add(key);
+    if (!["--profile", "--frontend-dist", "--output-root", "--pnpm-version"].includes(key)) throw new Error(`Unknown packaging option ${key}`);
+    const value = args[++index];
+    if (!value || value.startsWith("--")) throw new Error(`Missing value for ${key}`);
+    if (key === "--profile") options.profile = value;
+    if (key === "--frontend-dist") options.frontendDist = value;
+    if (key === "--output-root") options.outputRoot = resolve(value);
+    if (key === "--pnpm-version") options.pnpmVersion = value;
+  }
+  if (!["debug", "release"].includes(options.profile)) throw new Error("Profile must be debug or release");
+  if (!options.frontendDist) throw new Error("A completed dedicated --frontend-dist is required");
+  if (options.pnpmVersion && !/^\d+\.\d+\.\d+$/.test(options.pnpmVersion)) throw new Error("Invalid observed pnpm version");
+  return options;
+}
+
+function refuseLinks(path) {
+  for (let current = resolve(path); ; current = dirname(current)) {
+    if (existsSync(current) && lstatSync(current).isSymbolicLink()) throw new Error("Package paths must not use symbolic links or junctions");
+    if (dirname(current) === current) break;
+  }
+}
+
+function fileDigest(path) {
+  const descriptor = openSync(path, "r");
+  try {
+    const hash = createHash("sha256");
+    const buffer = Buffer.alloc(64 * 1024);
+    for (;;) {
+      const count = readSync(descriptor, buffer, 0, buffer.length, null);
+      if (!count) return hash.digest("hex");
+      hash.update(buffer.subarray(0, count));
+    }
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+function packageFiles(directory, expectedPaths = null) {
+  const files = [];
+  const visit = (path) => {
+    for (const entry of readdirSync(path, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, "en"))) {
+      // Installation data and operator credentials are not build inputs. Do not
+      // traverse or hash them, especially while a datastore is open.
+      if (path === directory && MUTABLE_ENTRIES.has(entry.name)) continue;
+      const target = join(path, entry.name);
+      const stat = lstatSync(target);
+      if (stat.isSymbolicLink()) throw new Error("Package contents must not use symbolic links or junctions");
+      if (stat.isDirectory()) visit(target);
+      else {
+        if (!stat.isFile()) throw new Error("Package contains a non-regular file");
+        const name = relative(directory, target).split(sep).join("/");
+        if (name !== MANIFEST) {
+          if (expectedPaths && !expectedPaths.has(name)) throw new Error("Package bytes do not match the build manifest");
+          files.push({ path: name, bytes: stat.size, sha256: fileDigest(target) });
+        }
+      }
+    }
+  };
+  refuseLinks(directory);
+  visit(directory);
+  return files;
+}
+
+function copy(source, destination) {
+  refuseLinks(source);
+  if (!lstatSync(source).isFile()) throw new Error("A package input is not a regular file");
+  mkdirSync(dirname(destination), { recursive: true });
+  copyFileSync(source, destination, constants.COPYFILE_EXCL);
+}
+
+function packagingFingerprint(root) {
+  // The source inventory intentionally has a narrower boundary than deployment
+  // packaging. Bind configuration, launch/build definitions and instructions too.
+  const paths = ["config/phoenix.production.toml", "docs/implementation/PRODUCTION_PACKAGING.md",
+    "Dockerfile", "Dockerfile.production", ".dockerignore", "docker-compose.yml", "scripts/build-production.ps1",
+    "apps/frontend/Dockerfile", ".github/workflows/production-verification.yml"];
+  return createHash("sha256").update(paths.map((path) => {
+    const file = join(root, path);
+    refuseLinks(file);
+    return `${path}\0${existsSync(file) ? fileDigest(file) : "absent"}`;
+  }).join("\n")).digest("hex");
+}
+
+export const WINDOWS_LAUNCHER = `# Launch this installation; never adopt a global Phoenix process.
+$ErrorActionPreference = 'Stop'
+$root = $PSScriptRoot
+if (-not (Test-Path -LiteralPath (Join-Path $root 'phoenix.toml') -PathType Leaf)) {
+    throw 'Copy phoenix.toml.example to phoenix.toml and configure your provider first.'
+}
+if (-not (Test-Path -LiteralPath (Join-Path $root 'frontend/dist/index.html') -PathType Leaf)) {
+    throw 'The packaged frontend is missing. Restore the verified package.'
+}
+$env:PHOENIX_CONFIG = Join-Path $root 'phoenix.toml'
+$env:PHOENIX_FRONTEND_DIR = Join-Path $root 'frontend/dist'
+$env:PHOENIX_HOME = Join-Path $root 'state'
+New-Item -ItemType Directory -Force -Path (Join-Path $root 'workspace') | Out-Null
+Push-Location $root
+try {
+    & (Join-Path $root 'phoenix.exe') serve
+    $code = $LASTEXITCODE
+} finally { Pop-Location }
+exit $code
+`;
+
+export const UNIX_LAUNCHER = `#!/bin/sh
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ ! -f "$here/phoenix.toml" ]; then
+    echo 'Copy phoenix.toml.example to phoenix.toml and configure your provider first.' >&2
+    exit 1
+fi
+if [ ! -f "$here/frontend/dist/index.html" ]; then
+    echo 'The packaged frontend is missing. Restore the verified package.' >&2
+    exit 1
+fi
+export PHOENIX_CONFIG="$here/phoenix.toml"
+export PHOENIX_FRONTEND_DIR="$here/frontend/dist"
+export PHOENIX_HOME="$here/state"
+mkdir -p "$here/workspace"
+cd "$here"
+exec "$here/phoenix" serve
+`;
+
+/** This is build evidence, never a certificate of runtime or complete feature parity. */
+export function packageProduction({ root = ROOT, profile = "debug", frontendDist, outputRoot = join(root, "target", "production"), platform = process.platform, inspect = inspectRepository, toolVersions = null }) {
+  if (!["debug", "release"].includes(profile)) throw new Error("Profile must be debug or release");
+  const artifact = verificationFrontendArtifact(root, frontendDist);
+  const before = inspect(root);
+  const packagingInputs = packagingFingerprint(root);
+  if (artifact.sourceFingerprint !== before.verification_input_fingerprint) throw new Error("Source inputs changed since the frontend build; rebuild a fresh dedicated artifact");
+  if (typeof before.source_state?.head !== "string" || !before.source_state.head) throw new Error("A source revision is required for build provenance");
+  const binaryName = platform === "win32" ? "phoenix.exe" : "phoenix";
+  const binary = join(root, "target", profile, binaryName);
+  refuseLinks(binary);
+  if (!existsSync(binary) || !lstatSync(binary).isFile()) throw new Error(`Build the actual ${binaryName} executable for profile ${profile} before packaging`);
+  refuseLinks(outputRoot);
+  mkdirSync(outputRoot, { recursive: true });
+  const directory = join(outputRoot, `phoenix-${platform}-${profile}-${randomUUID()}`);
+  mkdirSync(directory); // Exclusive new install directory: never reuse a previous package.
+  copy(binary, join(directory, binaryName));
+  const frontendReceipt = JSON.parse(readFileSync(join(artifact.directory, "artifact.json"), "utf8"));
+  for (const file of frontendReceipt.files) copy(join(artifact.directory, file.path), join(directory, "frontend", "dist", file.path));
+  copy(join(artifact.directory, "artifact.json"), join(directory, "frontend", "artifact.json"));
+  copy(join(root, "config", "phoenix.production.toml"), join(directory, "phoenix.toml.example"));
+  copy(join(root, "docs", "implementation", "PRODUCTION_PACKAGING.md"), join(directory, "README.md"));
+  const launcher = platform === "win32" ? "start.ps1" : "start.sh";
+  writeFileSync(join(directory, launcher), platform === "win32" ? WINDOWS_LAUNCHER : UNIX_LAUNCHER, { flag: "wx" });
+  if (platform !== "win32") {
+    chmodSync(join(directory, binaryName), 0o755);
+    chmodSync(join(directory, launcher), 0o755);
+  }
+  const after = inspect(root);
+  if (before.source_state?.head !== after.source_state?.head || before.verification_input_fingerprint !== after.verification_input_fingerprint
+      || packagingInputs !== packagingFingerprint(root)) {
+    throw new Error(`Verification inputs changed while packaging; incomplete output retained at ${directory}`);
+  }
+  verificationFrontendArtifact(root, frontendDist);
+  const files = packageFiles(directory);
+  for (const expected of frontendReceipt.files) {
+    const actual = files.find((file) => file.path === `frontend/dist/${expected.path}`);
+    if (!actual || actual.bytes !== expected.bytes || actual.sha256 !== expected.sha256) {
+      throw new Error(`Frontend bytes changed during packaging; incomplete output retained at ${directory}`);
+    }
+  }
+  const manifest = { schema_version: 1, application: "phoenix", platform, profile,
+    architecture: process.arch, tool_versions: toolVersions,
+    created_at: new Date().toISOString(), source_commit: before.source_state?.head,
+    source_fingerprint: before.verification_input_fingerprint,
+    packaging_fingerprint: packagingInputs,
+    dirty_paths: before.source_state?.dirty_paths ?? [], frontend_build_id: artifact.buildId,
+    production_ready: false,
+    verification: "Build package only. Runtime, security, persistence parity, migrations, recovery and deployment remain separate release gates.",
+    files };
+  writeFileSync(join(directory, MANIFEST), JSON.stringify(manifest, null, 2) + "\n", { flag: "wx" });
+  verifyProductionPackage(directory);
+  return { directory, manifest: join(directory, MANIFEST), production_ready: false };
+}
+
+/** Read-only package integrity check; a modified installation is never silently repaired. */
+export function verifyProductionPackage(directory) {
+  refuseLinks(directory);
+  const path = join(directory, MANIFEST);
+  const stat = lstatSync(path);
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_MANIFEST_BYTES) throw new Error("Invalid build manifest");
+  const manifest = JSON.parse(readFileSync(path, "utf8"));
+  if (manifest.schema_version !== 1 || manifest.application !== "phoenix" || manifest.production_ready !== false
+      || !/^[a-f0-9]{64}$/.test(manifest.source_fingerprint ?? "") || !Array.isArray(manifest.files)) {
+    throw new Error("Invalid build manifest");
+  }
+  for (const file of manifest.files) {
+    if (typeof file.path !== "string" || isAbsolute(file.path) || /[\\:]/.test(file.path)
+        || file.path.split("/").some((part) => !part || part === "." || part === "..")) throw new Error("Invalid package file path");
+  }
+  if (JSON.stringify(manifest.files) !== JSON.stringify(packageFiles(directory, new Set(manifest.files.map((file) => file.path))))) {
+    throw new Error("Package bytes do not match the build manifest");
+  }
+  return manifest;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv[2] === "--verify" && process.argv.length === 4) {
+    const manifest = verifyProductionPackage(resolve(process.argv[3]));
+    console.log(JSON.stringify({ package_integrity: "passed", source_commit: manifest.source_commit, production_ready: false }));
+  } else {
+    const options = parseOptions(process.argv.slice(2));
+    const version = (program) => execFileSync(program, ["--version"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 }).trim();
+    // PowerShell records its observed pnpm version. Do not assume Windows has a
+    // pnpm.exe: Corepack/action-setup may install a .cmd shim instead.
+    const toolVersions = { node: process.version, pnpm: options.pnpmVersion,
+      cargo: version("cargo"), rustc: version("rustc") };
+    console.log(JSON.stringify(packageProduction({ ...options, toolVersions })));
+  }
+}

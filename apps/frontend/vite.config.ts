@@ -1,15 +1,40 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv, type PluginOption } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { recordFrontendArtifact, requireFreshVerificationDirectory } from "../../scripts/frontend-artifact.mjs";
+import { inspectRepository } from "../../scripts/production-inventory.mjs";
+import { branding } from "./src/lib/branding";
+import { documentBranding } from "./scripts/document-branding.mjs";
 
-export default defineConfig({
-  plugins: [react()],
-  define: {
-    __PHOENIX_API_URL__: JSON.stringify(process.env.VITE_PHOENIX_API_URL || ""),
-    __PHOENIX_API_TOKEN__: JSON.stringify(process.env.VITE_PHOENIX_API_TOKEN || ""),
-  },
+export default defineConfig(({ command, mode }) => {
+  const frontend = fileURLToPath(new URL(".", import.meta.url));
+  const root = path.resolve(frontend, "../..");
+  const environment = loadEnv(mode, frontend, "");
+  if (environment.VITE_PHOENIX_API_TOKEN || process.env.VITE_PHOENIX_API_TOKEN) {
+    throw new Error("Never put a machine API token in VITE_* configuration; browser authentication uses session cookies");
+  }
+  const dist = process.env.PHOENIX_FRONTEND_VERIFY_DIST;
+  const outDir = dist ? requireFreshVerificationDirectory(root, dist) : "dist";
+  const fingerprint = dist && command === "build" ? inspectRepository(root).verification_input_fingerprint : null;
+  const target = process.env.PHOENIX_API_URL || "http://127.0.0.1:8181";
+  const plugins: PluginOption[] = [react(), {
+    name: "phoenix-document-branding",
+    transformIndexHtml(html) { return documentBranding(html, branding); },
+  }];
+  if (dist && fingerprint) plugins.push({
+    name: "phoenix-verification-receipt",
+    closeBundle() {
+      if (inspectRepository(root).verification_input_fingerprint !== fingerprint) {
+        throw new Error("Verification inputs changed during the frontend build; choose a fresh artifact id and rebuild");
+      }
+      recordFrontendArtifact(root, dist, fingerprint);
+    },
+  });
+  return {
+  plugins,
   resolve: {
-    alias: { "@": path.resolve(__dirname, "src") },
+    alias: { "@": path.resolve(frontend, "src") },
   },
   server: {
     host: "127.0.0.1",
@@ -17,16 +42,19 @@ export default defineConfig({
     strictPort: false,
     proxy: {
       "/api": {
-        target: "http://127.0.0.1:8181",
+        target,
         changeOrigin: true,
+        ws: true,
       },
     },
   },
   build: {
-    outDir: "dist",
-    sourcemap: true,
+    outDir,
+    emptyOutDir: !dist,
+    sourcemap: false,
     target: "es2022",
   },
   // Tailwind v3 is wired through postcss.config.cjs, which Vite picks up
   // automatically. No extra css config is needed here.
+  };
 });

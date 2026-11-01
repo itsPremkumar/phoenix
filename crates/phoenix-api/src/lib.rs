@@ -3,7 +3,12 @@
 pub mod auth;
 pub mod ownership;
 pub mod routes;
+pub mod server;
 mod background_jobs;
+#[cfg(test)]
+mod approval_tests;
+mod frontend;
+mod http_security;
 mod workforce;
 
 use axum::{
@@ -35,7 +40,6 @@ use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::str::FromStr;
 use tower_http::cors::{AllowOrigin, CorsLayer};
-use tower_http::services::{ServeDir, ServeFile};
 
 use crate::auth::AuthService;
 
@@ -1012,6 +1016,7 @@ pub fn router_with_extras(
     }
     .unwrap_or_else(|error| panic!("failed to initialize the authentication service: {error}"));
     let auth_for_middleware = auth.clone();
+    let browser_origin_policy = std::sync::Arc::new(config.server.clone());
     let voice_tickets = routes::voice_session::VoiceTickets::default();
     let middleware_voice_tickets = voice_tickets.clone();
     let ownership_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository> = extras
@@ -1097,6 +1102,7 @@ pub fn router_with_extras(
         .route("/api/runs/{run_id}/events", get(list_run_events))
         .route("/api/runs/{run_id}/events/stream", get(stream_run_events))
         .route("/api/approvals", get(list_pending_approvals))
+        .route("/api/approvals/review", get(list_resumable_approvals))
         .route(
             "/api/approvals/{approval_id}/decision",
             axum::routing::post(decide_approval),
@@ -1292,6 +1298,7 @@ pub fn router_with_extras(
                 let middleware_auth = auth_for_middleware.clone();
                 let middleware_tickets = middleware_voice_tickets.clone();
                 let middleware_ownership = ownership_repository.clone();
+                let middleware_origin_policy = browser_origin_policy.clone();
                 async move {
                     authenticate(
                         headers,
@@ -1302,6 +1309,7 @@ pub fn router_with_extras(
                         middleware_ownership,
                         auth_enabled,
                         middleware_tickets,
+                        middleware_origin_policy,
                     )
                     .await
                 }
@@ -1316,10 +1324,7 @@ pub fn router_with_extras(
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "apps/frontend/dist".to_string());
     let app = if std::path::Path::new(&frontend_dir).join("index.html").exists() {
-        app.fallback_service(ServeDir::new(&frontend_dir).fallback(ServeFile::new(format!(
-            "{}/index.html",
-            frontend_dir
-        ))))
+        frontend::attach(app, std::path::Path::new(&frontend_dir))
     } else {
         app.route("/", get(frontend_redirect))
     };
@@ -1662,10 +1667,9 @@ async fn authenticate(
     ownership_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>,
     auth_enabled: bool,
     voice_tickets: routes::voice_session::VoiceTickets,
+    browser_origin_policy: std::sync::Arc<phoenix_config::ServerConfig>,
 ) -> Response {
     // Keep the static app and CORS preflight reachable; all API operations still require auth.
-    let probe_began = std::time::Instant::now();
-    tracing::info!(target: "phoenix_probe", path = %request.uri().path(), "request entered middleware");
     let is_api = request.uri().path().starts_with("/api/");
     let is_preflight = request.method() == axum::http::Method::OPTIONS;
     // The liveness and readiness probes answer without a credential, so the supervisor
@@ -1673,6 +1677,16 @@ async fn authenticate(
     let is_probe = is_unauthenticated_probe_route(request.uri().path());
 
     let cookies = parse_cookies(&headers);
+    // Cookie-authenticated mutations need a real, explicitly trusted browser
+    // Origin. A bearer credential remains authoritative for native clients.
+    // Comparing only Origin to Host would allow DNS-rebinding a loopback host.
+    if cookies.contains_key(auth.cookie_name())
+        && auth::bearer_token(&headers).is_none()
+        && !matches!(*request.method(), axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS)
+        && !http_security::origin_allowed(&browser_origin_policy, &headers, false)
+    {
+        return api_error(StatusCode::FORBIDDEN, "cookie-authenticated mutations require a trusted browser Origin");
+    }
     let ticket = if request.uri().path() == "/api/multimodal/voice"
         && headers.get(header::UPGRADE).and_then(|value| value.to_str().ok()).is_some_and(|value| value.eq_ignore_ascii_case("websocket")) {
         match voice_tickets.resolve(request.uri(), &headers) {
@@ -1686,7 +1700,7 @@ async fn authenticate(
         match auth.resolve(&headers, &cookies).await {
         Ok(principal) => principal,
         Err(error) => {
-            if !is_api || is_preflight || is_probe {
+            if !is_api || is_preflight || is_probe || is_public_auth_route(request.uri().path()) {
                 return next.run(request).await;
             }
             let mut response = api_error(StatusCode::UNAUTHORIZED, &error.public_message());
@@ -1752,10 +1766,7 @@ async fn authenticate(
     }
 
     request.extensions_mut().insert(principal);
-    tracing::info!(target: "phoenix_probe", elapsed_ms = probe_began.elapsed().as_millis() as u64, "request authorized");
-    let response = next.run(request).await;
-    tracing::info!(target: "phoenix_probe", elapsed_ms = probe_began.elapsed().as_millis() as u64, "response produced");
-    response
+    next.run(request).await
 }
 
 /// Routes that must stay reachable without an account.
@@ -3175,6 +3186,11 @@ async fn cancel_run(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
+    if let Err(response) = routes::browser::require_permission(
+        &state, &principal, phoenix_identity::Resource::Runs, phoenix_identity::Action::Cancel,
+    ) {
+        return response;
+    }
     let id = match RunId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
@@ -3199,6 +3215,11 @@ async fn cancel_thread_run(
     principal: Principal,
     Path((raw_thread_id, raw_run_id)): Path<(String, String)>,
 ) -> Response {
+    if let Err(response) = routes::browser::require_permission(
+        &state, &principal, phoenix_identity::Resource::Runs, phoenix_identity::Action::Cancel,
+    ) {
+        return response;
+    }
     let thread_id = match ThreadId::from_str(&raw_thread_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
@@ -3207,18 +3228,17 @@ async fn cancel_thread_run(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
-    let repository = match state.run_repository.as_ref() {
-        Some(repository) => repository.scoped_to(&memory_owner_for_principal(&principal)),
-        None => std::sync::Arc::new(state.store.clone())
-            as std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository>,
-    };
+    let repository: std::sync::Arc<dyn RunRepository> = state.run_repository.clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&memory_owner_for_principal(&principal));
     match repository.get_run(run_id).await {
         Ok(Some(run)) if run.thread_id == thread_id.to_string() => {}
         Ok(Some(_)) => return api_error(StatusCode::NOT_FOUND, "run not found for this thread"),
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
         Err(error) => return phoenix_error(error),
     }
-    match state.agent.request_run_cancellation(run_id).await {
+    let agent = state.agent.clone().with_memory_owner(&memory_owner_for_principal(&principal));
+    match agent.request_run_cancellation(run_id).await {
         Ok(()) => (
             StatusCode::ACCEPTED,
             Json(json!({"run_id":run_id,"cancel_requested":true})),
@@ -3234,6 +3254,11 @@ async fn resume_thread_run(
     principal: Principal,
     Path((raw_thread_id, raw_run_id)): Path<(String, String)>,
 ) -> Response {
+    if let Err(response) = routes::browser::require_permission(
+        &state, &principal, phoenix_identity::Resource::Runs, phoenix_identity::Action::Execute,
+    ) {
+        return response;
+    }
     let thread_id = match ThreadId::from_str(&raw_thread_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
@@ -3267,13 +3292,20 @@ async fn resume_thread_run(
 
 async fn resume_interrupted_run(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
+    if let Err(response) = routes::browser::require_permission(
+        &state, &principal, phoenix_identity::Resource::Runs, phoenix_identity::Action::Execute,
+    ) {
+        return response;
+    }
     let id = match RunId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
-    match state.agent.resume_interrupted_run(id).await {
+    let agent = state.agent.clone().with_memory_owner(&memory_owner_for_principal(&principal));
+    match agent.resume_interrupted_run(id).await {
         Ok(row) => (StatusCode::OK, Json(message_json(row))).into_response(),
         Err(error) => phoenix_error(error),
     }
@@ -3288,12 +3320,30 @@ fn approval_json(row: ApprovalRow) -> Value {
 }
 
 async fn list_pending_approvals(State(state): State<AppState>, principal: Principal) -> Response {
+    if let Err(response) = routes::browser::require_permission(
+        &state, &principal, phoenix_identity::Resource::Approvals, phoenix_identity::Action::Read,
+    ) {
+        return response;
+    }
     let repository = state
         .approval_repository
         .scoped_to(&memory_owner_for_principal(&principal));
     match repository.list_pending_approvals(100).await {
         Ok(rows) => Json(json!({"data":rows.into_iter().map(approval_json).collect::<Vec<_>>()}))
             .into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn list_resumable_approvals(State(state): State<AppState>, principal: Principal) -> Response {
+    if let Err(response) = routes::browser::require_permission(
+        &state, &principal, phoenix_identity::Resource::Approvals, phoenix_identity::Action::Read,
+    ) {
+        return response;
+    }
+    let repository = state.approval_repository.scoped_to(&memory_owner_for_principal(&principal));
+    match repository.list_resumable_approvals(200).await {
+        Ok(rows) => Json(json!({"data": rows.into_iter().map(approval_json).collect::<Vec<_>>()})).into_response(),
         Err(error) => phoenix_error(error),
     }
 }
@@ -3314,6 +3364,11 @@ async fn decide_approval(
     Path(raw_id): Path<String>,
     Json(input): Json<ApprovalDecisionInput>,
 ) -> Response {
+    if let Err(response) = routes::browser::require_permission(
+        &state, &principal, phoenix_identity::Resource::Approvals, phoenix_identity::Action::Write,
+    ) {
+        return response;
+    }
     if ApprovalId::from_str(&raw_id).is_err() {
         return api_error(StatusCode::BAD_REQUEST, "invalid approval id");
     }
@@ -3325,11 +3380,12 @@ async fn decide_approval(
     let repository = state
         .approval_repository
         .scoped_to(&memory_owner_for_principal(&principal));
+    let actor = if principal.can_own_resources() { principal.id.to_string() } else { "local-operator".into() };
     match repository
         .decide_tool_approval(
             &raw_id,
             input.allow,
-            "local-operator",
+            &actor,
             input.note.as_deref(),
             scope,
         )
@@ -3345,6 +3401,13 @@ async fn resume_approval(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
+    for resource in [phoenix_identity::Resource::Approvals, phoenix_identity::Resource::Runs] {
+        if let Err(response) = routes::browser::require_permission(
+            &state, &principal, resource, phoenix_identity::Action::Execute,
+        ) {
+            return response;
+        }
+    }
     let id = match ApprovalId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid approval id"),
@@ -5618,32 +5681,21 @@ async fn list_messages(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    if let Some(repository) = state.conversation_repository.as_ref() {
-        let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
-        match repository.get_thread(id).await {
-            Ok(Some(_)) => {}
-            Ok(None) => return api_error(StatusCode::NOT_FOUND, "thread not found"),
-            Err(error) => {
-                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
-            }
-        }
-        return match repository.list_messages(id, 500).await {
-            Ok(rows) => {
-                Json(json!({"data":rows.into_iter().map(message_json).collect::<Vec<_>>()}))
-                    .into_response()
-            }
-            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
-        };
-    }
-    match state.store.get_thread(id).await {
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, "thread not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ConversationRepository> = state
+        .conversation_repository.clone().unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+    let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
+    match repository.get_thread(id).await {
         Ok(Some(_)) => {}
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "thread not found"),
+        Err(error) => return phoenix_error(error),
     }
-    match state.store.list_messages(id, 500).await {
-        Ok(rows) => Json(json!({"data":rows.into_iter().map(message_json).collect::<Vec<_>>()}))
-            .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    let rows = match repository.list_messages(id, 500).await {
+        Ok(rows) => rows,
+        Err(error) => return phoenix_error(error),
+    };
+    match messages_with_tool_receipts(&state, &principal, &rows).await {
+        Ok(data) => Json(json!({"data": data})).into_response(),
+        Err(error) => phoenix_error(error),
     }
 }
 
@@ -6493,7 +6545,63 @@ fn message_json(row: MessageRow) -> Value {
         .as_deref()
         .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
         .unwrap_or_else(|| Value::Array(Vec::new()));
-    json!({"id":row.id,"thread_id":row.thread_id,"role":row.role,"parts":parts,"tool_calls":tool_calls,"created_at":row.created_at,"run_id":row.run_id})
+    json!({"id":row.id,"thread_id":row.thread_id,"role":row.role,"parts":parts,"tool_calls":tool_calls,"tool_call_id":row.tool_call_id,"name":row.name,"created_at":row.created_at,"run_id":row.run_id})
+}
+
+/// Restore tool outcomes from the execution ledger, never from result prose or
+/// the enclosing run's terminal state. Both repositories are owner-scoped and
+/// each receipt must match the message's thread, run, call and tool identity.
+pub(crate) async fn messages_with_tool_receipts(
+    state: &AppState,
+    principal: &Principal,
+    messages: &[MessageRow],
+) -> phoenix_core::Result<Vec<Value>> {
+    use phoenix_storage_surrealdb::{RunRepository, ToolInvocationRow, ToolInvocationStatus, ToolLedgerRepository};
+    let owner = memory_owner_for_principal(principal);
+    let runs: std::sync::Arc<dyn RunRepository> = state.run_repository.clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+    let runs = runs.scoped_to(&owner);
+    let ledger: std::sync::Arc<dyn ToolLedgerRepository> = state.tool_ledger_repository.clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+    let ledger = ledger.scoped_to(&owner);
+    let mut receipts = std::collections::HashMap::<String, Option<(String, Vec<ToolInvocationRow>)>>::new();
+    let mut data = Vec::with_capacity(messages.len());
+    for message in messages {
+        let mut value = message_json(message.clone());
+        if message.role == "tool" {
+            value["status"] = json!("unknown");
+            if let (Some(raw_run), Some(call_id), Some(tool)) = (
+                message.run_id.as_deref(), message.tool_call_id.as_deref(), message.name.as_deref(),
+            ) {
+                if let Ok(run_id) = raw_run.parse::<RunId>() {
+                    if !receipts.contains_key(raw_run) {
+                        let run_receipts = match runs.get_run(run_id).await? {
+                            Some(run) => Some((run.thread_id, ledger.list_tool_invocations(run_id).await?)),
+                            None => None,
+                        };
+                        receipts.insert(raw_run.to_string(), run_receipts);
+                    }
+                    if let Some(Some((thread, invocations))) = receipts.get(raw_run) {
+                        if thread == &message.thread_id {
+                            let mut matching = invocations.iter().filter(|receipt|
+                                receipt.run_id == raw_run && receipt.call_id == call_id && receipt.tool == tool);
+                            if let Some(receipt) = matching.next().filter(|_| matching.next().is_none()) {
+                                value["status"] = json!(receipt.status.as_str());
+                                value["is_error"] = json!(matches!(receipt.status,
+                                    ToolInvocationStatus::Failed | ToolInvocationStatus::Denied | ToolInvocationStatus::Aborted));
+                                value["tool_receipt"] = json!({
+                                    "source": "tool_invocation_ledger", "run_id": raw_run,
+                                    "call_id": call_id, "status": receipt.status.as_str(),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        data.push(value);
+    }
+    Ok(data)
 }
 
 pub(crate) fn phoenix_error(error: PhoenixError) -> Response {

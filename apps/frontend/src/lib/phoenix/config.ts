@@ -1,31 +1,18 @@
 /**
  * Where the Phoenix backend lives, and how the browser reaches it.
  *
- * The operator UI is a client of the Phoenix runtime, not of the Alpha
- * gateway it was written against. Every request the browser makes leaves this
- * app at `/api/*` and is relayed by the route handler in
- * `src/app/api/[...path]/route.ts` to the Rust server below.
- *
- * The base URL is read on the SERVER only. The browser never learns it: the
- * relay is the boundary, so the browser cannot be pointed at another host by
- * a client-side environment variable.
+ * The Vite SPA applies contract transforms locally and fetches /api on the
+ * origin that served it. Browser authentication uses the runtime's HttpOnly
+ * session cookie. A machine token may be used by a Node-side relay, but must
+ * never be injected into or read by the browser bundle.
  */
 
 /** The Phoenix runtime's default listener, from `phoenix.toml.example`. */
 export const DEFAULT_PHOENIX_BASE_URL = "http://127.0.0.1:8181";
 
-/** Read an environment variable in Vite (injected global) or Node (process.env). */
+/** Read server-side configuration only; VITE_* must never carry credentials. */
 function readEnv(key: string): string | undefined {
-  // Vite build injects __PHOENIX_API_URL__ / __PHOENIX_API_TOKEN__ (see vite.config.ts).
-  try {
-    const g = globalThis as Record<string, unknown>;
-    const viteKey = key === "VITE_PHOENIX_API_URL" || key === "PHOENIX_API_URL" ? "__PHOENIX_API_URL__" : key === "VITE_PHOENIX_API_TOKEN" || key === "PHOENIX_API_TOKEN" ? "__PHOENIX_API_TOKEN__" : null;
-    if (viteKey && typeof g[viteKey] === "string" && (g[viteKey] as string) !== "") {
-      return g[viteKey] as string;
-    }
-  } catch {
-    // ignore
-  }
+  if (typeof window !== "undefined") return undefined;
   if (typeof process !== "undefined" && process.env && process.env[key]) return process.env[key];
   return undefined;
 }
@@ -37,19 +24,15 @@ function readEnv(key: string): string | undefined {
  * The value is normalised to have no trailing slash so path joins stay exact.
  */
 export function phoenixBaseUrl(): string {
-  const fromEnv = readEnv("VITE_PHOENIX_API_URL") || readEnv("PHOENIX_API_URL");
-  let raw = fromEnv;
-  if (!raw) {
-    if (typeof window !== "undefined") {
-      // In the browser, talk to the same origin that served the UI. In dev the
-      // Vite proxy forwards /api to Rust; in production Axum serves both.
-      raw = window.location.origin;
-    } else {
-      raw = DEFAULT_PHOENIX_BASE_URL;
-    }
+  const raw = typeof window !== "undefined"
+    ? window.location.origin
+    : readEnv("PHOENIX_API_URL") || DEFAULT_PHOENIX_BASE_URL;
+  const url = new URL(raw);
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash
+      || url.pathname.replace(/\/+$/, "") !== "") {
+    throw new Error("Phoenix HTTP transport requires a credential-free HTTP(S) origin");
   }
-  const withoutTrailingSlash = (raw || DEFAULT_PHOENIX_BASE_URL).trim().replace(/\/+$/, "");
-  return withoutTrailingSlash || DEFAULT_PHOENIX_BASE_URL;
+  return url.origin;
 }
 
 /**
@@ -61,13 +44,14 @@ export function phoenixBaseUrl(): string {
  * `auth.enabled` install wants a real session, not a static token).
  */
 export function phoenixApiToken(): string | null {
-  const token = (readEnv("VITE_PHOENIX_API_TOKEN") || readEnv("PHOENIX_API_TOKEN") || "").trim();
+  const token = (readEnv("PHOENIX_API_TOKEN") || "").trim();
   return token ? token : null;
 }
 
 /** The request headers the relay copies from the browser to Phoenix. */
 const FORWARDED_REQUEST_HEADERS = [
   "authorization",
+  "origin",
   "cookie",
   "x-csrf-token",
   "accept",

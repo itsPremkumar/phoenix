@@ -1,9 +1,9 @@
 /**
  * The relay: the browser's `/api/*` request, answered by the Phoenix runtime.
  *
- * The relay is the only thing that knows the runtime exists. The browser
- * talks to this app's own origin, so the runtime's address, its machine
- * credential and its protocol differences never reach the client.
+ * The SPA and Node-side callers share the contract transforms. The SPA fetches
+ * its own origin with session cookies; only a Node-side caller can use a
+ * configured machine credential.
  *
  * What the relay guarantees:
  *
@@ -38,7 +38,7 @@ const NOT_IMPLEMENTED_DETAIL =
   "local Phoenix server and the server does not serve this route.";
 
 /** Build the backend that talks to the Phoenix runtime. */
-export function createBackend(requestHeaders: Headers): RelayBackend {
+export function createBackend(requestHeaders: Headers, signal?: AbortSignal): RelayBackend {
   const token = phoenixApiToken();
   return {
     async send(path: string, init: RelayRequest): Promise<Response> {
@@ -57,7 +57,7 @@ export function createBackend(requestHeaders: Headers): RelayBackend {
       }
       const url = new URL(`${phoenixBaseUrl()}/api${path}`);
       if (init.query) {
-        for (const [key, value] of init.query) url.searchParams.set(key, value);
+        for (const [key, value] of init.query) url.searchParams.append(key, value);
       }
       return fetch(url, {
         method: init.method,
@@ -68,6 +68,9 @@ export function createBackend(requestHeaders: Headers): RelayBackend {
             ? undefined
             : JSON.stringify(init.body),
         cache: "no-store",
+        credentials: "include",
+        redirect: "error",
+        signal: init.signal ?? signal,
       });
     },
   };
@@ -78,12 +81,17 @@ interface ParsedBody {
   /** The parsed body, or `undefined` when there was none. */
   parsed: unknown;
   /** The body verbatim, when it was not JSON. */
-  raw?: string;
+  raw?: BodyInit;
 }
 
 /** Read the request body, tolerating an empty or non-JSON body. */
 async function readBody(request: Request): Promise<ParsedBody> {
   if (request.method === "GET" || request.method === "HEAD") return { parsed: undefined };
+  const contentType = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ?? "";
+  if (contentType && !contentType.startsWith("text/") && !contentType.includes("json")) {
+    // Multipart boundaries and non-UTF8 uploads must survive byte-for-byte.
+    return { parsed: undefined, raw: await request.arrayBuffer() };
+  }
   const raw = await request.text();
   if (!raw) return { parsed: undefined };
   try {
@@ -106,7 +114,7 @@ export async function relay(request: Request, path: string): Promise<Response> {
   const query = url.searchParams;
   const { parsed: body, raw: rawBody } = await readBody(request);
   const requestHeaders = pickRequestHeaders(request.headers);
-  const backend = createBackend(requestHeaders);
+  const backend = createBackend(requestHeaders, request.signal);
 
   const matched = matchRule(request.method, path);
   const context: RelayContext = {

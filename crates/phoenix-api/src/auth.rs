@@ -566,7 +566,7 @@ fn roles_of(roles: &[String]) -> BTreeSet<Role> {
         .collect()
 }
 
-fn bearer_token(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<String> {
     headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())

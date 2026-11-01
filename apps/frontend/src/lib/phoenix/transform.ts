@@ -19,6 +19,8 @@
  * than filled in with a plausible default.
  */
 
+import { toolStatus } from "./sse";
+
 /** A JSON object, or an empty record for anything else. */
 export function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -243,16 +245,15 @@ export function toMessageRow(row: unknown, seq: number): Record<string, unknown>
     id,
     type: kind === "human" ? "human" : kind === "tool" ? "tool" : "ai",
     content: text,
-    additional_kwargs: {},
+    additional_kwargs: record(source.additional_kwargs),
   };
   if (kind !== "tool" && toolCalls.length) content.tool_calls = toolCalls;
   if (kind === "tool") {
     content.tool_call_id = str(source.tool_call_id);
-    content.status = str(source.status) === "error" ? "error" : "success";
-    // The result text stays out of `content`: the contract's client turns a
-    // tool row with text into an assistant bubble, and a tool output is not
-    // an answer. The status is what the tool receipt needs.
-    content.content = "";
+    if (str(source.name)) content.name = str(source.name);
+    content.status = toolStatus(source.status, source.is_error === true);
+    // The history client joins this result to the exact call, without turning
+    // the output into an assistant answer. Preserve its text and unknown verdict.
   }
   return {
     seq,

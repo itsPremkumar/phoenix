@@ -63,8 +63,9 @@ export interface RelayRequest {
   query?: URLSearchParams;
   body?: unknown;
   /** The body verbatim, when it is not JSON. */
-  raw?: string;
+  raw?: BodyInit;
   headers?: Headers;
+  signal?: AbortSignal;
 }
 
 /** A body in, a body out. */

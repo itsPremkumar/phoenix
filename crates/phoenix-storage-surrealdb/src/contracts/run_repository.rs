@@ -22,6 +22,9 @@ pub trait RunRepository: Send + Sync {
     async fn list_active_runs(&self) -> Result<Vec<RunRow>>;
     async fn count_run_outcomes(&self) -> Result<(i64, i64)>;
     async fn set_run_agent(&self, id: RunId, agent_id: &str) -> Result<()>;
+    /// Persist an admitted model before execution. An existing selection is immutable;
+    /// binding the same model again is idempotent, not permission to change it.
+    async fn set_run_model(&self, id: RunId, model: &str) -> Result<()>;
     async fn classify_run_failure(&self, id: RunId, class: &str) -> Result<bool>;
     async fn transition_state(
         &self,

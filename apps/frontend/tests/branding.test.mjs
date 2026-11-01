@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
+import { documentBranding } from "../scripts/document-branding.mjs";
 
 const source = (path) => readFile(new URL(`../src/${path}`, import.meta.url), "utf8");
 
@@ -249,12 +250,17 @@ test("neutral branding has a single immutable display name", () => {
 });
 
 test("metadata and visible UI consume centralized branding", async () => {
+  // Vite transforms the actual HTML shell; a deleted Next layout is not a
+  // metadata consumer. Exercise the transform and pin its build integration.
+  const shell = await readFile(new URL("../index.html", import.meta.url), "utf8");
+  const document = documentBranding(shell, branding);
+  assert.ok(document.includes(`<title>${branding.name}</title>`));
+  assert.ok(document.includes(`<meta name="description" content="${branding.description}" />`));
+  assert.ok(document.includes('src="/src/main.tsx"'), "the real application entrypoint remains mounted");
+  const config = await readFile(new URL("../vite.config.ts", import.meta.url), "utf8");
+  assert.ok(config.includes('import { branding } from "./src/lib/branding";'));
+  assert.match(config, /transformIndexHtml\(html\)\s*\{\s*return documentBranding\(html, branding\)/);
   const consumers = {
-    "app/layout.tsx": [
-      "default: branding.name",
-      "description: branding.description",
-      "${branding.name}",
-    ],
     // The empty-chat intro sentence was deliberately trimmed in favor of one
     // greeting (fd56871: "one identity, one greeting, and the composer"), so
     // `branding.intro` no longer has a ChatView consumer. The pin stays exact:
@@ -269,6 +275,18 @@ test("metadata and visible UI consume centralized branding", async () => {
     assert.ok(text.includes('import { branding } from "@/lib/branding";'), path);
     for (const reference of references) assert.ok(text.includes(reference), `${path}: ${reference}`);
   }
+});
+
+test("Vite document metadata escapes markup and replaces rather than duplicates descriptions", () => {
+  const shell = '<html><head><title>Old</title><meta name="description" content="Old" /></head><body></body></html>';
+  const document = documentBranding(shell, { name: '<script>bad</script>', description: '" onload="bad' });
+  assert.ok(document.includes('<title>&lt;script&gt;bad&lt;/script&gt;</title>'));
+  assert.ok(document.includes('content="&quot; onload=&quot;bad"'));
+  assert.equal(document.match(/name="description"/g).length, 1);
+  const literal = documentBranding(shell, { name: "$& title", description: "$& description" });
+  assert.ok(literal.includes("<title>$&amp; title</title>"));
+  assert.ok(literal.includes('content="$&amp; description"'));
+  assert.throws(() => documentBranding('<body></body>', branding), /title and head/);
 });
 
 test("chat history storage key, content and export identity work properly", async (t) => {

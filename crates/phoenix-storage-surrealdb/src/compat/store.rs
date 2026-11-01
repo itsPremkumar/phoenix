@@ -837,7 +837,7 @@ impl Store {
         run: phoenix_core::RunId,
         model: &str,
     ) -> phoenix_core::Result<()> {
-        unavailable("set_run_model")
+        self.repositories.runs.set_run_model(run, model).await
     }
     #[allow(unused_variables)]
     pub async fn latest_run_event_kind(
@@ -859,7 +859,7 @@ impl Store {
         &self,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::ApprovalRow>> {
-        unavailable("list_resumable_approvals")
+        self.repositories.approvals.list_resumable_approvals(limit).await
     }
     #[allow(unused_variables)]
     pub async fn get_capability_profile(
@@ -7447,6 +7447,10 @@ impl crate::ApprovalRepository for Store {
             .list_pending_approvals(limit)
             .await
     }
+
+    async fn list_resumable_approvals(&self, limit: usize) -> phoenix_core::Result<Vec<crate::ApprovalRow>> {
+        self.repositories.approvals.list_resumable_approvals(limit).await
+    }
     async fn decide_tool_approval(
         &self,
         approval_id: &str,
@@ -12303,6 +12307,13 @@ impl crate::RunRepository for Store {
         agent_id: &str,
     ) -> phoenix_core::Result<()> {
         self.repositories.runs.set_run_agent(id, agent_id).await
+    }
+    async fn set_run_model(
+        &self,
+        id: phoenix_core::RunId,
+        model: &str,
+    ) -> phoenix_core::Result<()> {
+        self.repositories.runs.set_run_model(id, model).await
     }
     async fn classify_run_failure(
         &self,

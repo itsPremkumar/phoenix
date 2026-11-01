@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { Search, Settings, Check, User, ExternalLink, Compass } from "lucide-react";
+import { Search, Settings, Check, User, ExternalLink, Compass, LogOut } from "lucide-react";
 import { BrandLogo } from "@/components/BrandLogo";
 import { NotificationsBell } from "@/components/sections/NotificationsBell";
 import { UpdateControl } from "@/components/UpdateControl";
 import { ANONYMOUS_INITIALS, ANONYMOUS_LABEL, ANONYMOUS_ROLE } from "@/lib/operator";
 import type { WorkspaceView } from "@/lib/workspace-view";
+import { useBrowserSession } from "@/components/BrowserSessionGate";
 
 export interface WorkspaceTopBarProps {
   onOpenSearch: () => void;
@@ -45,6 +46,7 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
   } = props;
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
+  const browserSession = useBrowserSession();
 
   // Global Ctrl+K / Cmd+K listener
   useEffect(() => {
@@ -178,7 +180,8 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
                   label with a pointer at the one place it can be set. */}
               <div className="px-2 py-1.5 border-b border-border/60 mb-1">
                 <p className="font-semibold text-foreground text-xs">{userName || ANONYMOUS_LABEL}</p>
-                <p className="text-[10px] text-muted-foreground truncate">{ANONYMOUS_ROLE}</p>
+                <p className="text-[10px] text-muted-foreground truncate">{browserSession?.session.roles.join(", ") || ANONYMOUS_ROLE}</p>
+                {browserSession?.session.email && <p className="text-[10px] text-muted-foreground truncate">{browserSession.session.email}</p>}
                 {!userName && (
                   <button
                     type="button"
@@ -226,6 +229,14 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
                   <ExternalLink className="size-3.5" /> System Monitor
                 </button>
               )}
+              {browserSession?.session.kind === "session" && (
+                <button type="button" disabled={browserSession.signingOut}
+                  onClick={() => void browserSession.signOut()}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground text-left text-xs disabled:opacity-40">
+                  <LogOut className="size-3.5" /> {browserSession.signingOut ? "Signing out…" : "Sign out"}
+                </button>
+              )}
+              {browserSession?.error && <p role="alert" className="px-2 py-1 text-xs text-destructive">{browserSession.error}</p>}
             </div>
           )}
         </div>

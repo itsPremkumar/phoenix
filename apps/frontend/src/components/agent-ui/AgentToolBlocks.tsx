@@ -77,19 +77,20 @@ export function AgentToolBlocks({
         if (!call.id) continue;
         const existing = next[call.id];
         if (!existing) {
+          if (!live) continue;
           next[call.id] = openTiming(stamp, call.status !== undefined);
           changed = true;
-        } else if (existing.end === undefined && call.status !== undefined) {
+        } else if (existing.end === undefined && (call.status !== undefined || !live)) {
           next[call.id] = settleTiming(existing, stamp);
           changed = true;
         }
       }
       return changed ? next : previous;
     });
-  }, [toolCalls]);
+  }, [toolCalls, live]);
 
-  const running = toolCalls.filter((call) => !call.status).length;
-  const openWork = toolCalls.some(
+  const running = live ? toolCalls.filter((call) => !call.status).length : 0;
+  const openWork = live && toolCalls.some(
     (call) =>
       call.id &&
       timings[call.id]?.end === undefined &&
@@ -167,6 +168,7 @@ export function AgentToolBlocks({
         <FileWriteBlock
           key={call.id}
           toolCall={call}
+          inFlight={live}
           variant={
             classifyTool(call.name) === "file-edit" ? "file-edit" : "file-write"
           }
@@ -232,7 +234,7 @@ function OtherToolGroup({
   durationOf: (call: ToolCall) => string;
   live: boolean;
 }) {
-  const running = calls.filter((call) => !call.status).length;
+  const unreported = calls.filter((call) => !call.status).length;
   const names = calls
     .map((c) => c.name)
     .filter((v, i, a) => a.indexOf(v) === i)
@@ -260,9 +262,9 @@ function OtherToolGroup({
             {extra > 0 ? ` +${extra} more` : ""}
           </span>
         )}
-        {running > 0 && (
-          <span className="shrink-0 rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-500">
-            {running} running
+        {unreported > 0 && (
+          <span className={`shrink-0 text-[10px] font-medium ${live ? "text-sky-500" : "text-muted-foreground"}`}>
+            {unreported} {live ? "running" : "without result"}
           </span>
         )}
         <ChevronDown

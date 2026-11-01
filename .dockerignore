@@ -4,10 +4,16 @@
 # does not need it: the binary is copied out of the build stage.
 
 target/
+**/target/
 .git/
 .github/
 .worktrees/
 node_modules/
+**/node_modules/
+**/.pnpm-store/
+**/.npm-cache/
+**/.verification/
+**/dist/
 apps/frontend/.next/
 apps/web/dist/
 docs/
@@ -19,4 +25,26 @@ goose-reference/
 *.db-shm
 .env
 .env.*
+**/.env
+**/.env.*
 phoenix.toml
+# Local runtime state, credentials, journals and retained backups are not source.
+.phoenix*/
+.phoenix*
+.workbuddy-ai/
+.freebuff/
+state/
+workspace/
+**/*.surrealdb*/
+*.surrealdb*
+*.bak
+*.bak*
+llm.yaml
+phoenix.interim.toml
+phoenix.test.toml
+.cargo-env.sh
+history.txt
+smoke-*
+build.err.txt
+phoenix-coverage-output.json
+apps/frontend/src-tauri/

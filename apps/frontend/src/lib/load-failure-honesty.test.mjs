@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { moduleUrl } from "./test-modules.mjs";
 
 const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
 const transpile = (source) =>
@@ -80,6 +81,7 @@ export const AutonomousDetection = undefined;
 
 let apiCode = transpile(read("./api.ts"));
 apiCode = apiCode.replace(/from\s+"\.\/api-client"/, `from "${apiClientStubUrl}"`);
+apiCode = apiCode.replace(/from\s+"\.\/sse-reducer"/, `from "${moduleUrl("sse-reducer")}"`);
 apiCode = apiCode.replace(/from\s+"@\/types\/chat"/, `from "${typesStubUrl}"`);
 const { fetchThreads, fetchThreadsResult, fetchThreadHistory, fetchThreadHistoryResult, fetchProvidersCatalog } = await import(toDataUrl(apiCode));
 const { ApiClientError, getCallCount, setResponse, setResponses } = await import(apiClientStubUrl);
