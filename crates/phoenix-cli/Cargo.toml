@@ -75,6 +75,11 @@ phoenix-continuity.workspace = true
 phoenix-concurrency.workspace = true
 phoenix-proactive.workspace = true
 phoenix-persistence.workspace = true
+phoenix-governance.workspace = true
+phoenix-workforce.workspace = true
+phoenix-fleet.workspace = true
+phoenix-company.workspace = true
+phoenix-codeintel.workspace = true
 phoenix-supervisor.workspace = true
 phoenix-subagents = { workspace = true, features = ["surreal"] }
 phoenix-swarm.workspace = true

@@ -155,43 +155,31 @@ impl ChannelsPlugin {
 }
 
 #[async_trait::async_trait]
-impl phoenix_plugin_sdk::PhoenixPlugin for ChannelsPlugin {
-    fn manifest(&self) -> phoenix_plugin_sdk::PluginManifest {
-        phoenix_plugin_sdk::PluginManifest {
-            id: Self::ID.to_string(),
-            name: "Phoenix Messaging Channels & Webhooks".into(),
-            version: "0.1.0".into(),
-            category: phoenix_plugin_sdk::PluginCategory::Integration,
-            capabilities: vec![
-                "channels.messaging".into(),
-                "channels.discord".into(),
-                "channels.slack".into(),
-                "channels.telegram".into(),
-            ],
-            requested_permissions: vec!["network:egress"],
-        }
+impl phoenix_plugins::PhoenixPlugin for ChannelsPlugin {
+    fn manifest(&self) -> phoenix_plugins::PluginManifest {
+        let mut manifest = phoenix_plugins::PluginManifest::new(Self::ID, "0.1.0");
+        manifest.category = Some(phoenix_plugins::PluginCategory::new("integration", "channels"));
+        manifest.capabilities.extend([
+            "channels.messaging".into(),
+            "channels.discord".into(),
+            "channels.slack".into(),
+            "channels.telegram".into(),
+        ]);
+        manifest.requested_permissions.insert("integration.channels".into());
+        manifest
     }
 
-    async fn init(&self, _ctx: &phoenix_plugin_sdk::PluginContext) -> Result<(), phoenix_plugin_sdk::PluginError> {
-        tracing::info!(plugin = Self::ID, "channels plugin initialized");
+    async fn activate(&self, _context: phoenix_plugins::PluginContext) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "channels plugin activated");
         Ok(())
     }
 
-    async fn start(&self, _ctx: &phoenix_plugin_sdk::PluginContext) -> Result<(), phoenix_plugin_sdk::PluginError> {
-        tracing::info!(plugin = Self::ID, "channels plugin active");
+    async fn deactivate(&self) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "channels plugin deactivated");
         Ok(())
     }
 
-    async fn stop(&self, _ctx: &phoenix_plugin_sdk::PluginContext) -> Result<(), phoenix_plugin_sdk::PluginError> {
-        tracing::info!(plugin = Self::ID, "channels plugin stopped");
+    async fn health_check(&self) -> Result<(), String> {
         Ok(())
-    }
-
-    async fn health(&self) -> Result<phoenix_plugin_sdk::HealthStatus, phoenix_plugin_sdk::PluginError> {
-        Ok(phoenix_plugin_sdk::HealthStatus {
-            state: phoenix_plugin_sdk::LifecycleState::Running,
-            healthy: true,
-            message: Some("Channel adapters operational".into()),
-        })
     }
 }

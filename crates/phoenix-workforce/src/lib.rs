@@ -7,10 +7,7 @@ pub mod router;
 pub mod war_room;
 
 use async_trait::async_trait;
-use phoenix_plugin_sdk::{
-    HealthStatus, LifecycleState, PhoenixPlugin, PluginCategory, PluginContext, PluginError,
-    PluginManifest,
-};
+use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use std::sync::Arc;
 
 pub use roster::{WorkerSpec, WorkforceRoster};
@@ -44,40 +41,28 @@ impl WorkforcePlugin {
 #[async_trait]
 impl PhoenixPlugin for WorkforcePlugin {
     fn manifest(&self) -> PluginManifest {
-        PluginManifest {
-            id: Self::ID.to_string(),
-            name: "Phoenix Workforce Coordinator".into(),
-            version: "0.1.0".into(),
-            category: PluginCategory::Agents,
-            capabilities: vec![
-                "workforce.roster".into(),
-                "workforce.war_room".into(),
-                "workforce.councils".into(),
-            ],
-            requested_permissions: vec!["agents:workforce"],
-        }
+        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        manifest.category = Some(PluginCategory::new("agents", "workforce"));
+        manifest.capabilities.extend([
+            "workforce.roster".into(),
+            "workforce.war_room".into(),
+            "workforce.councils".into(),
+        ]);
+        manifest.requested_permissions.insert("agents.workforce".into());
+        manifest
     }
 
-    async fn init(&self, _ctx: &PluginContext) -> Result<(), PluginError> {
-        tracing::info!(plugin = Self::ID, "workforce plugin initialized");
+    async fn activate(&self, _context: PluginContext) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "workforce plugin activated");
         Ok(())
     }
 
-    async fn start(&self, _ctx: &PluginContext) -> Result<(), PluginError> {
-        tracing::info!(plugin = Self::ID, "workforce plugin active");
+    async fn deactivate(&self) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "workforce plugin deactivated");
         Ok(())
     }
 
-    async fn stop(&self, _ctx: &PluginContext) -> Result<(), PluginError> {
-        tracing::info!(plugin = Self::ID, "workforce plugin stopped");
+    async fn health_check(&self) -> Result<(), String> {
         Ok(())
-    }
-
-    async fn health(&self) -> Result<HealthStatus, PluginError> {
-        Ok(HealthStatus {
-            state: LifecycleState::Running,
-            healthy: true,
-            message: Some(format!("{} active workers", self.roster.list().len())),
-        })
     }
 }

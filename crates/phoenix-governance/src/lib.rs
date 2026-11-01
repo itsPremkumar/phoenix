@@ -11,10 +11,7 @@ pub mod repair;
 pub mod router;
 
 use async_trait::async_trait;
-use phoenix_plugin_sdk::{
-    HealthStatus, LifecycleState, PhoenixPlugin, PluginCategory, PluginContext, PluginError,
-    PluginManifest,
-};
+use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use std::sync::Arc;
 
 pub use audit::{AuditRecord, AuditService};
@@ -50,45 +47,33 @@ impl GovernancePlugin {
 #[async_trait]
 impl PhoenixPlugin for GovernancePlugin {
     fn manifest(&self) -> PluginManifest {
-        PluginManifest {
-            id: Self::ID.to_string(),
-            name: "Phoenix Governance & Resilience Engine".into(),
-            version: "0.1.0".into(),
-            category: PluginCategory::System,
-            capabilities: vec![
-                "audit.tamper_evident".into(),
-                "estop.circuit_breaker".into(),
-                "effects.ledger".into(),
-                "repair.taxonomy".into(),
-            ],
-            requested_permissions: vec!["system:governance", "system:estop"],
+        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        manifest.category = Some(PluginCategory::new("system", "governance"));
+        manifest.capabilities.extend([
+            "audit.tamper_evident".into(),
+            "estop.circuit_breaker".into(),
+            "effects.ledger".into(),
+            "repair.taxonomy".into(),
+        ]);
+        manifest.requested_permissions.insert("system.governance".into());
+        manifest
+    }
+
+    async fn activate(&self, _context: PluginContext) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "governance plugin activated");
+        Ok(())
+    }
+
+    async fn deactivate(&self) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "governance plugin deactivated");
+        Ok(())
+    }
+
+    async fn health_check(&self) -> Result<(), String> {
+        if self.estop.is_engaged() {
+            Err("Emergency stop active".into())
+        } else {
+            Ok(())
         }
-    }
-
-    async fn init(&self, _ctx: &PluginContext) -> Result<(), PluginError> {
-        tracing::info!(plugin = Self::ID, "governance plugin initialized");
-        Ok(())
-    }
-
-    async fn start(&self, _ctx: &PluginContext) -> Result<(), PluginError> {
-        tracing::info!(plugin = Self::ID, "governance plugin active");
-        Ok(())
-    }
-
-    async fn stop(&self, _ctx: &PluginContext) -> Result<(), PluginError> {
-        tracing::info!(plugin = Self::ID, "governance plugin stopped");
-        Ok(())
-    }
-
-    async fn health(&self) -> Result<HealthStatus, PluginError> {
-        Ok(HealthStatus {
-            state: LifecycleState::Running,
-            healthy: true,
-            message: if self.estop.is_engaged() {
-                Some("Emergency stop active".into())
-            } else {
-                Some("All safety invariants green".into())
-            },
-        })
     }
 }

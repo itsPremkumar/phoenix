@@ -5,10 +5,7 @@ pub mod router;
 pub mod supervision;
 
 use async_trait::async_trait;
-use phoenix_plugin_sdk::{
-    HealthStatus, LifecycleState, PhoenixPlugin, PluginCategory, PluginContext, PluginError,
-    PluginManifest,
-};
+use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
 pub use batches::{SubagentBatch, SubagentBatchTask};
 pub use router::create_router;
@@ -28,40 +25,28 @@ impl FleetPlugin {
 #[async_trait]
 impl PhoenixPlugin for FleetPlugin {
     fn manifest(&self) -> PluginManifest {
-        PluginManifest {
-            id: Self::ID.to_string(),
-            name: "Phoenix Fleet & Subagent Orchestrator".into(),
-            version: "0.1.0".into(),
-            category: PluginCategory::Agents,
-            capabilities: vec![
-                "fleet.fan_out".into(),
-                "fleet.barrier".into(),
-                "fleet.supervision".into(),
-            ],
-            requested_permissions: vec!["agents:fleet"],
-        }
+        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        manifest.category = Some(PluginCategory::new("agents", "fleet"));
+        manifest.capabilities.extend([
+            "fleet.fan_out".into(),
+            "fleet.barrier".into(),
+            "fleet.supervision".into(),
+        ]);
+        manifest.requested_permissions.insert("agents.fleet".into());
+        manifest
     }
 
-    async fn init(&self, _ctx: &PluginContext) -> Result<(), PluginError> {
-        tracing::info!(plugin = Self::ID, "fleet plugin initialized");
+    async fn activate(&self, _context: PluginContext) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "fleet plugin activated");
         Ok(())
     }
 
-    async fn start(&self, _ctx: &PluginContext) -> Result<(), PluginError> {
-        tracing::info!(plugin = Self::ID, "fleet plugin active");
+    async fn deactivate(&self) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "fleet plugin deactivated");
         Ok(())
     }
 
-    async fn stop(&self, _ctx: &PluginContext) -> Result<(), PluginError> {
-        tracing::info!(plugin = Self::ID, "fleet plugin stopped");
+    async fn health_check(&self) -> Result<(), String> {
         Ok(())
-    }
-
-    async fn health(&self) -> Result<HealthStatus, PluginError> {
-        Ok(HealthStatus {
-            state: LifecycleState::Running,
-            healthy: true,
-            message: Some("Fleet supervisor operational".into()),
-        })
     }
 }

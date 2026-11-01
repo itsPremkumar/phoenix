@@ -160,6 +160,13 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     host_plugins.push(Arc::new(phoenix_concurrency::ConcurrencyPlugin::new()));
     host_plugins.push(Arc::new(phoenix_proactive::ProactivePlugin::new()));
     host_plugins.push(Arc::new(phoenix_persistence::PersistencePlugin::new()));
+    host_plugins.push(Arc::new(phoenix_governance::GovernancePlugin::new()));
+    host_plugins.push(Arc::new(phoenix_workforce::WorkforcePlugin::new()));
+    host_plugins.push(Arc::new(phoenix_fleet::FleetPlugin::new()));
+    host_plugins.push(Arc::new(phoenix_company::CompanyPlugin::new()));
+    host_plugins.push(Arc::new(phoenix_codeintel::CodeIntelPlugin::new()));
+    host_plugins.push(Arc::new(phoenix_channels::ChannelsPlugin::new()));
+    host_plugins.push(Arc::new(phoenix_evolution::EvolutionPlugin::new()));
     let bot_directory = Arc::new(phoenix_agent::BotDirectory::new(repos.bots()));
     host_plugins.push(Arc::new(phoenix_plugins::SharedServicePlugin::new(
         "phoenix.bots.directory",
@@ -950,6 +957,78 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     ) {
         let _ = extras.register_plugin_routes(routes);
         tracing::info!("mounted phoenix.security.core API routes");
+    }
+
+    // Mount Governance Plugin routes
+    let governance_plugin = std::sync::Arc::new(phoenix_governance::GovernancePlugin::new());
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_governance::GovernancePlugin::ID,
+        "/api/plugins/phoenix.governance.core/v1",
+        phoenix_governance::create_router(governance_plugin.estop()),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.governance.core API routes");
+    }
+
+    // Mount Workforce Plugin routes
+    let workforce_plugin = std::sync::Arc::new(phoenix_workforce::WorkforcePlugin::new());
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_workforce::WorkforcePlugin::ID,
+        "/api/plugins/phoenix.workforce.core/v1",
+        phoenix_workforce::create_router(workforce_plugin.roster()),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.workforce.core API routes");
+    }
+
+    // Mount Fleet Plugin routes
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_fleet::FleetPlugin::ID,
+        "/api/plugins/phoenix.fleet.core/v1",
+        phoenix_fleet::create_router(),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.fleet.core API routes");
+    }
+
+    // Mount Company OS Plugin routes
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_company::CompanyPlugin::ID,
+        "/api/plugins/phoenix.company.core/v1",
+        phoenix_company::create_router(),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.company.core API routes");
+    }
+
+    // Mount Code Intelligence Plugin routes
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_codeintel::CodeIntelPlugin::ID,
+        "/api/plugins/phoenix.codeintel.core/v1",
+        phoenix_codeintel::create_router(),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.codeintel.core API routes");
+    }
+
+    // Mount Messaging Channels Plugin routes
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_channels::ChannelsPlugin::ID,
+        "/api/plugins/phoenix.channels.core/v1",
+        phoenix_channels::router::create_router(),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.channels.core API routes");
+    }
+
+    // Mount Evidence-Driven Evolution Plugin routes
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_evolution::EvolutionPlugin::ID,
+        "/api/plugins/phoenix.evolution.core/v1",
+        phoenix_evolution::create_router(),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.evolution.core API routes");
     }
 
     tracing::info!("startup checkpoint 5: extras configured");

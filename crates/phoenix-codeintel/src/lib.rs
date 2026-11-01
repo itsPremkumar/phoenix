@@ -4,10 +4,7 @@ pub mod repomap;
 pub mod router;
 
 use async_trait::async_trait;
-use phoenix_plugin_sdk::{
-    HealthStatus, LifecycleState, PhoenixPlugin, PluginCategory, PluginContext, PluginError,
-    PluginManifest,
-};
+use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
 pub use repomap::{SymbolLocation, SymbolQueryRequest};
 pub use router::create_router;
@@ -26,39 +23,27 @@ impl CodeIntelPlugin {
 #[async_trait]
 impl PhoenixPlugin for CodeIntelPlugin {
     fn manifest(&self) -> PluginManifest {
-        PluginManifest {
-            id: Self::ID.to_string(),
-            name: "Phoenix Code Intelligence & Repo Map".into(),
-            version: "0.1.0".into(),
-            category: PluginCategory::DeveloperTools,
-            capabilities: vec![
-                "codeintel.repomap".into(),
-                "codeintel.ast".into(),
-            ],
-            requested_permissions: vec!["fs:read"],
-        }
+        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        manifest.category = Some(PluginCategory::new("developer", "codeintel"));
+        manifest.capabilities.extend([
+            "codeintel.repomap".into(),
+            "codeintel.ast".into(),
+        ]);
+        manifest.requested_permissions.insert("developer.codeintel".into());
+        manifest
     }
 
-    async fn init(&self, _ctx: &PluginContext) -> Result<(), PluginError> {
-        tracing::info!(plugin = Self::ID, "codeintel plugin initialized");
+    async fn activate(&self, _context: PluginContext) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "codeintel plugin activated");
         Ok(())
     }
 
-    async fn start(&self, _ctx: &PluginContext) -> Result<(), PluginError> {
-        tracing::info!(plugin = Self::ID, "codeintel plugin active");
+    async fn deactivate(&self) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "codeintel plugin deactivated");
         Ok(())
     }
 
-    async fn stop(&self, _ctx: &PluginContext) -> Result<(), PluginError> {
-        tracing::info!(plugin = Self::ID, "codeintel plugin stopped");
+    async fn health_check(&self) -> Result<(), String> {
         Ok(())
-    }
-
-    async fn health(&self) -> Result<HealthStatus, PluginError> {
-        Ok(HealthStatus {
-            state: LifecycleState::Running,
-            healthy: true,
-            message: Some("AST indexer ready".into()),
-        })
     }
 }

@@ -5,10 +5,7 @@ pub mod company;
 pub mod router;
 
 use async_trait::async_trait;
-use phoenix_plugin_sdk::{
-    HealthStatus, LifecycleState, PhoenixPlugin, PluginCategory, PluginContext, PluginError,
-    PluginManifest,
-};
+use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
 pub use apex::ApexDirective;
 pub use company::{CompanySpec, Department};
@@ -28,40 +25,28 @@ impl CompanyPlugin {
 #[async_trait]
 impl PhoenixPlugin for CompanyPlugin {
     fn manifest(&self) -> PluginManifest {
-        PluginManifest {
-            id: Self::ID.to_string(),
-            name: "Phoenix Enterprise Company OS".into(),
-            version: "0.1.0".into(),
-            category: PluginCategory::System,
-            capabilities: vec![
-                "company.os".into(),
-                "company.hierarchy".into(),
-                "company.apex".into(),
-            ],
-            requested_permissions: vec!["system:company"],
-        }
+        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        manifest.category = Some(PluginCategory::new("system", "company"));
+        manifest.capabilities.extend([
+            "company.os".into(),
+            "company.hierarchy".into(),
+            "company.apex".into(),
+        ]);
+        manifest.requested_permissions.insert("system.company".into());
+        manifest
     }
 
-    async fn init(&self, _ctx: &PluginContext) -> Result<(), PluginError> {
-        tracing::info!(plugin = Self::ID, "company plugin initialized");
+    async fn activate(&self, _context: PluginContext) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "company plugin activated");
         Ok(())
     }
 
-    async fn start(&self, _ctx: &PluginContext) -> Result<(), PluginError> {
-        tracing::info!(plugin = Self::ID, "company plugin active");
+    async fn deactivate(&self) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "company plugin deactivated");
         Ok(())
     }
 
-    async fn stop(&self, _ctx: &PluginContext) -> Result<(), PluginError> {
-        tracing::info!(plugin = Self::ID, "company plugin stopped");
+    async fn health_check(&self) -> Result<(), String> {
         Ok(())
-    }
-
-    async fn health(&self) -> Result<HealthStatus, PluginError> {
-        Ok(HealthStatus {
-            state: LifecycleState::Running,
-            healthy: true,
-            message: Some("Company OS runtime ready".into()),
-        })
     }
 }

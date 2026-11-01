@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-phoenix-plugin-sdk.workspace = true
+phoenix-plugins.workspace = true
 phoenix-storage-surrealdb.workspace = true
 phoenix-config.workspace = true
 phoenix-core.workspace = true

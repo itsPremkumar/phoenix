@@ -73,43 +73,31 @@ impl EvolutionPlugin {
 }
 
 #[async_trait::async_trait]
-impl phoenix_plugin_sdk::PhoenixPlugin for EvolutionPlugin {
-    fn manifest(&self) -> phoenix_plugin_sdk::PluginManifest {
-        phoenix_plugin_sdk::PluginManifest {
-            id: Self::ID.to_string(),
-            name: "Phoenix Evidence-Driven Self-Evolution".into(),
-            version: "0.1.0".into(),
-            category: phoenix_plugin_sdk::PluginCategory::Cognition,
-            capabilities: vec![
-                "evolution.optimization".into(),
-                "evolution.skills".into(),
-                "evolution.reflection".into(),
-            ],
-            requested_permissions: vec!["evolution:manage"],
-        }
+impl phoenix_plugins::PhoenixPlugin for EvolutionPlugin {
+    fn manifest(&self) -> phoenix_plugins::PluginManifest {
+        let mut manifest = phoenix_plugins::PluginManifest::new(Self::ID, "0.1.0");
+        manifest.category = Some(phoenix_plugins::PluginCategory::new("cognition", "evolution"));
+        manifest.capabilities.extend([
+            "evolution.optimization".into(),
+            "evolution.skills".into(),
+            "evolution.reflection".into(),
+        ]);
+        manifest.requested_permissions.insert("cognition.evolution".into());
+        manifest
     }
 
-    async fn init(&self, _ctx: &phoenix_plugin_sdk::PluginContext) -> Result<(), phoenix_plugin_sdk::PluginError> {
-        tracing::info!(plugin = Self::ID, "evolution plugin initialized");
+    async fn activate(&self, _context: phoenix_plugins::PluginContext) -> std::result::Result<(), String> {
+        tracing::info!(plugin = Self::ID, "evolution plugin activated");
         Ok(())
     }
 
-    async fn start(&self, _ctx: &phoenix_plugin_sdk::PluginContext) -> Result<(), phoenix_plugin_sdk::PluginError> {
-        tracing::info!(plugin = Self::ID, "evolution plugin active");
+    async fn deactivate(&self) -> std::result::Result<(), String> {
+        tracing::info!(plugin = Self::ID, "evolution plugin deactivated");
         Ok(())
     }
 
-    async fn stop(&self, _ctx: &phoenix_plugin_sdk::PluginContext) -> Result<(), phoenix_plugin_sdk::PluginError> {
-        tracing::info!(plugin = Self::ID, "evolution plugin stopped");
+    async fn health_check(&self) -> std::result::Result<(), String> {
         Ok(())
-    }
-
-    async fn health(&self) -> Result<phoenix_plugin_sdk::HealthStatus, phoenix_plugin_sdk::PluginError> {
-        Ok(phoenix_plugin_sdk::HealthStatus {
-            state: phoenix_plugin_sdk::LifecycleState::Running,
-            healthy: true,
-            message: Some("Evolution engine idle & ready".into()),
-        })
     }
 }
 
