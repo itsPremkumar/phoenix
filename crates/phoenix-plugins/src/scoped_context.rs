@@ -7,8 +7,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::scope::PluginScope;
 use crate::{
-    Cleanup, ContextBackend, ErasedService, PhoenixTool, PluginError, PluginTask, ServiceStore,
-    ToolStore,
+    Cleanup, ContextBackend, ErasedService, PhoenixTool, PluginError, PluginKernel, PluginTask,
+    ServiceStore, ToolStore,
 };
 
 pub(crate) struct ScopedContext {
@@ -16,6 +16,7 @@ pub(crate) struct ScopedContext {
     pub scope: Arc<PluginScope>,
     pub services: Arc<RwLock<ServiceStore>>,
     pub tools: Arc<RwLock<ToolStore>>,
+    pub kernel: PluginKernel,
 }
 
 impl ContextBackend for ScopedContext {
@@ -111,6 +112,9 @@ impl ContextBackend for ScopedContext {
 
     fn cancellation(&self) -> CancellationToken {
         self.scope.cancellation()
+    }
+    fn kernel(&self) -> Option<PluginKernel> {
+        Some(self.kernel.clone())
     }
     fn on_shutdown(&self, cleanup: Cleanup) -> Result<(), PluginError> {
         self.scope.on_shutdown(cleanup)

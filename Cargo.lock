@@ -9044,10 +9044,12 @@ name = "phoenix-plugin-sdk"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "futures-util",
  "phoenix-core",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
  "tokio-util",
  "toml 0.8.23",
 ]

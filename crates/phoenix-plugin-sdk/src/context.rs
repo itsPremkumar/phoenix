@@ -8,7 +8,10 @@ use std::{
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::{Cleanup, PhoenixTool, PluginActivation, PluginError, PluginTask};
+use crate::{
+    Cleanup, EffectDisposer, EffectId, EffectKind, PhoenixTool, PluginActivation, PluginError,
+    PluginKernel, PluginTask,
+};
 
 pub type ErasedService = Arc<dyn Any + Send + Sync>;
 
@@ -29,6 +32,15 @@ pub trait ContextBackend: Send + Sync {
     fn service(&self, name: &str, type_id: TypeId) -> Result<ErasedService, PluginError>;
     fn tool_names(&self) -> Vec<String>;
     fn cancellation(&self) -> CancellationToken;
+
+    /// The host's reversible-effect, event and seam kernel, when the host owns one.
+    ///
+    /// A context assembled by hand for a unit test may have no kernel. A linked plugin must
+    /// treat that as "this host cannot supervise my registrations" rather than as an empty
+    /// kernel it can quietly skip.
+    fn kernel(&self) -> Option<PluginKernel> {
+        None
+    }
 
     fn on_shutdown(&self, _cleanup: Cleanup) -> Result<(), PluginError> {
         Err(PluginError::InvalidManifest(
@@ -99,6 +111,36 @@ impl PluginContext {
 
     pub fn cancellation(&self) -> CancellationToken {
         self.backend.cancellation()
+    }
+
+    /// The host kernel, when this context belongs to a host that supervises registrations.
+    pub fn kernel(&self) -> Option<PluginKernel> {
+        self.backend.kernel()
+    }
+
+    /// The kernel, or an error naming why this host cannot supervise the plugin.
+    pub fn require_kernel(&self) -> Result<PluginKernel, PluginError> {
+        self.kernel().ok_or_else(|| {
+            PluginError::Kernel(format!(
+                "the host for `{}` provides no reversible-effect kernel",
+                self.owner
+            ))
+        })
+    }
+
+    /// Record one reversible registration.
+    ///
+    /// The host unwinds it on unmount even when the plugin's own `deactivate` does nothing, so
+    /// a registration is never left to the plugin's good behaviour alone.
+    pub fn record_effect(
+        &self,
+        kind: EffectKind,
+        label: impl Into<String>,
+        disposer: Option<EffectDisposer>,
+    ) -> Result<EffectId, PluginError> {
+        self.require_kernel()?
+            .effects
+            .record(&self.owner, kind, label, disposer)
     }
 
     pub fn register_service<T: Any + Send + Sync>(
@@ -214,6 +256,7 @@ struct TestBackend {
     services: Mutex<HashMap<(String, TypeId), ErasedService>>,
     tools: Mutex<HashMap<String, Arc<dyn PhoenixTool>>>,
     cancellation: CancellationToken,
+    kernel: Option<PluginKernel>,
 }
 
 impl ContextBackend for TestBackend {
@@ -287,5 +330,9 @@ impl ContextBackend for TestBackend {
 
     fn cancellation(&self) -> CancellationToken {
         self.cancellation.clone()
+    }
+
+    fn kernel(&self) -> Option<PluginKernel> {
+        self.kernel.clone()
     }
 }

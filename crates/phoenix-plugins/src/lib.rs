@@ -55,9 +55,11 @@ use serde_json::Value;
 
 pub use phoenix_plugin_sdk::{
     is_valid_plugin_id, plan_activation, risk_level, validate_manifest, validate_service_name,
-    validate_tool_spec, Cleanup, ContextBackend, ErasedService, PhoenixPlugin, PhoenixTool,
+    validate_tool_spec, Cleanup, ContextBackend, Dispatch, EffectDescriptor, EffectId, EffectKind,
+    EffectLimits, ErasedService, EventHandler, EventLimits, Forward, PhoenixPlugin, PhoenixTool,
     PhoenixToolContext, PluginActivation, PluginCategory, PluginContext, PluginError,
-    PluginFactory, PluginHealth, PluginManifest, PluginState, PluginStatus, PluginTask, ServiceKey,
+    PluginFactory, PluginHealth, PluginKernel, PluginManifest, PluginState, PluginStatus,
+    PluginTask, PluginEvent, SeamBinding, SeamDefinition, SeamStatus, ServiceKey, UnwindReport,
     PLUGIN_API_VERSION,
 };
 
@@ -295,6 +297,7 @@ pub struct PluginHost {
     pending: Option<ActivePlugin>,
     statuses: Vec<PluginStatus>,
     limits: PluginHostLimits,
+    kernel: PluginKernel,
 }
 
 /// A validated composition unit for one application boundary (for example, an agent runtime,
@@ -471,6 +474,7 @@ impl PluginHost {
             pending: None,
             statuses: Vec::new(),
             limits: PluginHostLimits::default(),
+            kernel: PluginKernel::new(),
         }
     }
 
@@ -593,6 +597,7 @@ impl PluginHost {
                 scope: scope.clone(),
                 services: self.services.clone(),
                 tools: self.tools.clone(),
+                kernel: self.kernel.clone(),
             });
             let context = PluginContext::from_backend(id.clone(), activation, backend.clone());
             self.pending = Some(ActivePlugin {
@@ -646,6 +651,14 @@ impl PluginHost {
 
     pub fn statuses(&self) -> &[PluginStatus] {
         &self.statuses
+    }
+
+    /// The host's reversible-effect, event and seam kernel.
+    ///
+    /// Status endpoints and integration tests read it directly; plugins reach the same kernel
+    /// through their `PluginContext`.
+    pub fn kernel(&self) -> &PluginKernel {
+        &self.kernel
     }
 
     /// Retrieve a registered service from trusted application composition code. Plugin-to-plugin
@@ -759,6 +772,27 @@ impl PluginHost {
             errors.push(message);
         }
         errors.extend(active.scope.shutdown(deadline).await);
+        // Every registration the plugin made through the kernel is reversed here, whether or
+        // not its own `deactivate` did anything. The remaining deadline bounds the unwind, so a
+        // plugin cannot extend shutdown by installing many slow disposers.
+        let remaining = deadline
+            .saturating_duration_since(tokio::time::Instant::now())
+            .max(std::time::Duration::from_millis(1));
+        let release = self
+            .kernel
+            .release_plugin(&active.manifest.id, remaining)
+            .await;
+        if !release.is_clean() {
+            errors.push(release.summary());
+            for failure in &release.effects.failures {
+                errors.push(format!(
+                    "effect `{}` ({}) could not be released: {}",
+                    failure.effect.label,
+                    failure.effect.kind.as_str(),
+                    failure.message
+                ));
+            }
+        }
         self.remove_services(&active.manifest.id);
         if errors.is_empty() {
             None
@@ -801,6 +835,9 @@ impl Drop for PluginHost {
     fn drop(&mut self) {
         for active in self.active.iter().chain(self.pending.iter()) {
             active.scope.discard();
+            // The host is being dropped without an awaited shutdown, so disposers cannot run.
+            // Drop the bookkeeping instead of leaving stale effects attributed to a dead host.
+            self.kernel.effects.forget_plugin(&active.manifest.id);
             self.remove_services(&active.manifest.id);
         }
     }

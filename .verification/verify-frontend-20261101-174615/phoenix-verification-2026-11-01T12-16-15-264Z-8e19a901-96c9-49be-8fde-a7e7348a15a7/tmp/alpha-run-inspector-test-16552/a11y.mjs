@@ -1,0 +1,1 @@
+export function useFocusTrap() {} export function useScrollLock() {}

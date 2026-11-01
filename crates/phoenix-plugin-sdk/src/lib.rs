@@ -6,17 +6,33 @@
 
 pub mod composition;
 pub mod context;
+pub mod effects;
 pub mod error;
+pub mod events;
+pub mod kernel;
 pub mod manifest;
 pub mod plan;
 pub mod plugin;
+pub mod seams;
 pub mod validation;
 
 pub use composition::{
     PluginBundle, PluginComposition, PluginPatch, PluginProfile, COMPOSITION_SCHEMA_VERSION,
 };
 pub use context::{ContextBackend, ErasedService, PluginContext, ServiceKey};
+pub use effects::{
+    EffectDescriptor, EffectDisposer, EffectFailure, EffectId, EffectJournal, EffectKind,
+    EffectLimits, UnwindReport, DEFAULT_UNWIND_BUDGET, MAX_EFFECTS_PER_PLUGIN, MAX_EFFECTS_TOTAL,
+};
 pub use error::PluginError;
+pub use events::{
+    Dispatch, EventBus, EventHandler, EventLimits, Forward, ListenerDescriptor, ListenerFailure,
+    PluginEvent, PublishOutcome, DEFAULT_PUBLISH_BUDGET, MAX_EVENTS, MAX_LISTENERS_PER_EVENT,
+};
+pub use kernel::{KernelRelease, PluginKernel};
+pub use seams::{
+    SeamBinding, SeamDefinition, SeamRegistry, SeamStatus, SEAM_SCHEMA_VERSION, MAX_SEAMS,
+};
 pub use manifest::{
     PluginActivation, PluginCategory, PluginHealth, PluginManifest, PluginState, PluginStatus,
     PLUGIN_API_VERSION,

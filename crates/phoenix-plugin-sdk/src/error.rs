@@ -40,4 +40,18 @@ pub enum PluginError {
         plugin: String,
         resource: &'static str,
     },
+    #[error("plugin kernel fault: {0}")]
+    Kernel(String),
+    #[error("capability seam `{0}` is not declared")]
+    UnknownSeam(String),
+    #[error("capability seam `{0}` is already declared")]
+    DuplicateSeam(String),
+    #[error("capability seam `{seam}` is already provided by `{existing}`; `{plugin}` cannot provide it too")]
+    DuplicateSeamProvider {
+        seam: String,
+        plugin: String,
+        existing: String,
+    },
+    #[error("capability seam `{0}` has no provider")]
+    MissingSeamProvider(String),
 }
