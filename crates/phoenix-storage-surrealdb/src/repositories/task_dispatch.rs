@@ -1,0 +1,653 @@
+//! Shared, transaction-consistent dispatch and persisted budget checks.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use phoenix_core::{BotState, Budget, BudgetSnapshot, SwarmState};
+use surrealdb::engine::any::Any;
+use surrealdb::method::Transaction;
+use surrealdb::types::{Datetime, RecordId, SurrealValue};
+
+use crate::engine::{value, Param};
+use crate::{
+    GoalRecord, SurrealError, SurrealResult, SwarmBudget, TaskGoalBudgetState, TaskRecord,
+};
+
+const MAX_BUDGET_RUNS: usize = 10_000;
+
+#[derive(SurrealValue)]
+struct IdRow {
+    id: RecordId,
+}
+
+#[derive(SurrealValue)]
+struct Count {
+    total: i64,
+}
+
+#[derive(SurrealValue)]
+struct KillSwitch {
+    active: bool,
+}
+
+#[derive(SurrealValue)]
+struct Bot {
+    id: RecordId,
+    name: String,
+    state: String,
+    max_concurrency: i64,
+    paused_at: Option<Datetime>,
+    paused_reason: Option<String>,
+}
+
+#[derive(SurrealValue)]
+struct Swarm {
+    id: RecordId,
+    record_id: String,
+    owner_id: String,
+    goal_id: Option<RecordId>,
+    state: String,
+    max_concurrency: i64,
+    budget: Option<String>,
+    started_at: Option<Datetime>,
+}
+
+#[derive(SurrealValue)]
+struct BudgetRun {
+    id: RecordId,
+    owner_id: String,
+    parent_run_id: Option<RecordId>,
+    tokens_in: i64,
+    tokens_out: i64,
+    cost_micros: i64,
+    steps: i64,
+    started_at: Datetime,
+}
+
+#[derive(SurrealValue)]
+struct Route {
+    resolved: bool,
+    taken: Option<bool>,
+}
+
+pub(super) async fn query<T: SurrealValue>(
+    transaction: &mut Transaction<Any>,
+    statement: &str,
+    parameters: Vec<Param>,
+) -> SurrealResult<Vec<T>> {
+    let mut query = transaction.query(statement);
+    for (name, parameter) in parameters {
+        query = query.bind((name, parameter));
+    }
+    query
+        .await
+        .map_err(|error| SurrealError::Query(format!("dispatch query failed: {error}")))?
+        .check()
+        .map_err(|error| SurrealError::Query(format!("dispatch statement failed: {error}")))?
+        .take(0)
+        .map_err(|error| SurrealError::Query(format!("invalid dispatch result: {error}")))
+}
+
+fn checked_usage(current: u64, incoming: i64) -> SurrealResult<u64> {
+    let incoming = u64::try_from(incoming)
+        .map_err(|_| SurrealError::Record("persisted execution usage is negative".into()))?;
+    current
+        .checked_add(incoming)
+        .ok_or_else(|| SurrealError::Record("persisted execution usage overflowed".into()))
+}
+
+/// Count unique canonical runs, including descendants, so retries and child work survive restart.
+pub(super) async fn budget_snapshot(
+    transaction: &mut Transaction<Any>,
+    owner: &str,
+    tasks: Vec<RecordId>,
+    started: Option<Datetime>,
+) -> SurrealResult<BudgetSnapshot> {
+    let roots: Vec<IdRow> = query(
+        transaction,
+        "SELECT out AS id FROM task_run WHERE owner_id = $owner AND in IN $tasks LIMIT 10001;",
+        vec![("owner", value(owner)), ("tasks", value(tasks))],
+    )
+    .await?;
+    if roots.len() > MAX_BUDGET_RUNS {
+        return Err(SurrealError::Record(
+            "goal/swarm run budget exceeds the 10000-run accounting bound".into(),
+        ));
+    }
+    let mut pending: Vec<RecordId> = roots.into_iter().map(|row| row.id).collect();
+    let mut runs: BTreeMap<RecordId, BudgetRun> = BTreeMap::new();
+    while !pending.is_empty() {
+        let unique: BTreeSet<_> = pending
+            .drain(..)
+            .filter(|id| !runs.contains_key(id))
+            .collect();
+        if unique.is_empty() {
+            break;
+        }
+        if runs.len() + unique.len() > MAX_BUDGET_RUNS {
+            return Err(SurrealError::Record(
+                "goal/swarm run budget exceeds the 10000-run accounting bound".into(),
+            ));
+        }
+        let ids: Vec<RecordId> = unique.into_iter().collect();
+        let rows: Vec<BudgetRun> = query(transaction,
+            "SELECT id, owner_id, parent_run_id, tokens_in, tokens_out, cost_micros, steps, started_at FROM $runs;",
+            vec![("runs", value(ids.clone()))],
+        ).await?;
+        if rows.len() != ids.len() || rows.iter().any(|run| run.owner_id != owner) {
+            return Err(SurrealError::Record(
+                "budget run link is missing or belongs to another owner".into(),
+            ));
+        }
+        for row in rows {
+            runs.insert(row.id.clone(), row);
+        }
+        let children: Vec<IdRow> = query(
+            transaction,
+            "SELECT id FROM run WHERE parent_run_id IN $parents AND owner_id = $owner LIMIT 10001;",
+            vec![("parents", value(ids)), ("owner", value(owner))],
+        )
+        .await?;
+        if children.len() > MAX_BUDGET_RUNS {
+            return Err(SurrealError::Record(
+                "goal/swarm run budget exceeds the 10000-run accounting bound".into(),
+            ));
+        }
+        pending.extend(children.into_iter().map(|row| row.id));
+    }
+    let mut completed = BTreeSet::new();
+    for id in runs.keys() {
+        let mut chain = BTreeSet::new();
+        let mut next = Some(id.clone());
+        while let Some(id) = next {
+            if completed.contains(&id) || !runs.contains_key(&id) {
+                break;
+            }
+            if !chain.insert(id.clone()) {
+                return Err(SurrealError::Record(
+                    "persisted budget run ancestry contains a cycle".into(),
+                ));
+            }
+            next = runs[&id].parent_run_id.clone();
+        }
+        completed.extend(chain);
+    }
+    let mut snapshot = BudgetSnapshot {
+        input_tokens: 0,
+        output_tokens: 0,
+        cost_micros: 0,
+        steps: 0,
+        tool_calls: 0,
+        elapsed_ms: 0,
+    };
+    let mut first_started = started;
+    for run in runs.values() {
+        // Provider settlement already rolls child usage into every ancestor. Charge
+        // each minimal root once, while retaining the whole tree for tool events.
+        if run
+            .parent_run_id
+            .as_ref()
+            .is_none_or(|parent| !runs.contains_key(parent))
+        {
+            snapshot.input_tokens = checked_usage(snapshot.input_tokens, run.tokens_in)?;
+            snapshot.output_tokens = checked_usage(snapshot.output_tokens, run.tokens_out)?;
+            snapshot.cost_micros = checked_usage(snapshot.cost_micros, run.cost_micros)?;
+            snapshot.steps = checked_usage(snapshot.steps, run.steps)?;
+        }
+        if first_started
+            .as_ref()
+            .is_none_or(|first| run.started_at < *first)
+        {
+            first_started = Some(run.started_at.clone());
+        }
+    }
+    snapshot
+        .input_tokens
+        .checked_add(snapshot.output_tokens)
+        .ok_or_else(|| SurrealError::Record("persisted total token usage overflowed".into()))?;
+    let ids: Vec<RecordId> = runs.values().map(|run| run.id.clone()).collect();
+    if !ids.is_empty() {
+        let count: Vec<Count> = query(transaction,
+            "SELECT count() AS total FROM run_event WHERE owner_id = $owner AND run_id IN $runs AND kind = 'tool.requested' GROUP ALL;",
+            vec![("owner", value(owner)), ("runs", value(ids))],
+        ).await?;
+        snapshot.tool_calls = checked_usage(0, count.first().map_or(0, |row| row.total))?;
+    }
+    if let Some(started) = first_started {
+        snapshot.elapsed_ms = chrono::Utc::now()
+            .signed_duration_since(chrono::DateTime::<chrono::Utc>::from(started))
+            .num_milliseconds()
+            .max(0) as u64;
+    }
+    Ok(snapshot)
+}
+
+fn validate_budget(raw: &str, swarm: bool) -> SurrealResult<()> {
+    let parsed: serde_json::Value = serde_json::from_str(raw)
+        .map_err(|error| SurrealError::Record(format!("invalid persisted budget: {error}")))?;
+    let fields = parsed
+        .as_object()
+        .ok_or_else(|| SurrealError::Record("persisted budget must be an object".into()))?;
+    for field in fields.keys() {
+        if !matches!(
+            field.as_str(),
+            "max_input_tokens"
+                | "max_output_tokens"
+                | "max_total_tokens"
+                | "max_cost_micros"
+                | "max_steps"
+                | "max_tool_calls"
+                | "max_wall_clock_secs"
+        ) && !(swarm && field == "max_tasks")
+        {
+            return Err(SurrealError::Record(format!(
+                "unknown persisted budget field `{field}`"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn budget_blockers(label: &str, budget: Budget, used: BudgetSnapshot) -> Vec<String> {
+    let mut blockers = Vec::new();
+    for (dimension, used, limit) in [
+        ("input token", used.input_tokens, budget.max_input_tokens),
+        ("output token", used.output_tokens, budget.max_output_tokens),
+        (
+            "token",
+            used.input_tokens + used.output_tokens,
+            budget.max_total_tokens,
+        ),
+        ("cost", used.cost_micros, budget.max_cost_micros),
+        ("step", used.steps, budget.max_steps),
+        ("tool call", used.tool_calls, budget.max_tool_calls),
+        (
+            "wall-clock",
+            used.elapsed_ms / 1000,
+            budget.max_wall_clock_secs,
+        ),
+    ] {
+        if let Some(limit) = limit {
+            if used >= limit {
+                blockers.push(format!(
+                    "{label} {dimension} budget exhausted ({used}/{limit})"
+                ));
+            }
+        }
+    }
+    blockers
+}
+
+pub(super) async fn goal_budget(
+    transaction: &mut Transaction<Any>,
+    task: &TaskRecord,
+    owner: &str,
+) -> SurrealResult<Option<TaskGoalBudgetState>> {
+    let Some(goal_id) = task.goal_id.clone() else {
+        return Ok(None);
+    };
+    let goals: Vec<GoalRecord> = query(
+        transaction,
+        "SELECT * FROM $goal WHERE owner_id = $owner;",
+        vec![("goal", value(goal_id.clone())), ("owner", value(owner))],
+    )
+    .await?;
+    let goal = goals.into_iter().next().ok_or_else(|| {
+        SurrealError::Record("task goal is missing or belongs to another owner".into())
+    })?;
+    let Some(raw) = goal.budget else {
+        return Ok(None);
+    };
+    validate_budget(&raw, false)?;
+    let budget = serde_json::from_str(&raw)
+        .map_err(|error| SurrealError::Record(format!("invalid goal budget: {error}")))?;
+    let tasks: Vec<IdRow> = query(
+        transaction,
+        "SELECT id FROM task WHERE goal_id = $goal AND owner_id = $owner LIMIT 10001;",
+        vec![("goal", value(goal_id)), ("owner", value(owner))],
+    )
+    .await?;
+    if tasks.len() > MAX_BUDGET_RUNS {
+        return Err(SurrealError::Record(
+            "goal task accounting exceeds 10000 tasks".into(),
+        ));
+    }
+    let snapshot = budget_snapshot(
+        transaction,
+        owner,
+        tasks.into_iter().map(|row| row.id).collect(),
+        None,
+    )
+    .await?;
+    Ok(Some(TaskGoalBudgetState {
+        goal_id: goal.record_id,
+        budget,
+        snapshot,
+    }))
+}
+
+pub(super) struct DispatchCheck {
+    pub blockers: Vec<String>,
+    pub fences: Vec<RecordId>,
+}
+
+pub(super) async fn swarm_budget(
+    transaction: &mut Transaction<Any>,
+    task: &TaskRecord,
+    owner: &str,
+) -> SurrealResult<Option<crate::SwarmBudgetState>> {
+    let assignments: Vec<IdRow> = query(
+        transaction,
+        "SELECT in AS id FROM task_swarm WHERE out = $task LIMIT 2;",
+        vec![("task", value(task.id.clone()))],
+    )
+    .await?;
+    if assignments.len() > 1 {
+        return Err(SurrealError::Record(
+            "task has multiple swarm assignments".into(),
+        ));
+    }
+    let Some(assignment) = assignments.first() else {
+        return Ok(None);
+    };
+    let swarms: Vec<Swarm> = query(
+        transaction,
+        "SELECT * FROM $swarm;",
+        vec![("swarm", value(assignment.id.clone()))],
+    )
+    .await?;
+    let swarm = swarms
+        .into_iter()
+        .next()
+        .ok_or_else(|| SurrealError::Record("assigned swarm is missing".into()))?;
+    if swarm.owner_id != owner || swarm.goal_id != task.goal_id {
+        return Err(SurrealError::Record(
+            "task swarm crosses its owner/goal boundary".into(),
+        ));
+    }
+    let config: SwarmBudget = match swarm.budget.as_deref() {
+        Some(raw) => {
+            validate_budget(raw, true)?;
+            serde_json::from_str(raw)
+                .map_err(|error| SurrealError::Record(format!("invalid swarm budget: {error}")))?
+        }
+        None => SwarmBudget::default(),
+    };
+    let tasks: Vec<IdRow> = query(
+        transaction,
+        "SELECT out AS id FROM task_swarm WHERE in = $swarm AND out.owner_id = $owner LIMIT 10001;",
+        vec![("swarm", value(swarm.id)), ("owner", value(owner))],
+    )
+    .await?;
+    if tasks.len() > MAX_BUDGET_RUNS {
+        return Err(SurrealError::Record(
+            "swarm task accounting exceeds 10000 tasks".into(),
+        ));
+    }
+    let snapshot = budget_snapshot(
+        transaction,
+        owner,
+        tasks.into_iter().map(|row| row.id).collect(),
+        swarm.started_at,
+    )
+    .await?;
+    Ok(Some(crate::SwarmBudgetState {
+        swarm_id: swarm.record_id,
+        budget: config.run,
+        snapshot,
+    }))
+}
+
+pub(super) async fn check(
+    transaction: &mut Transaction<Any>,
+    task: &TaskRecord,
+    owner: &str,
+) -> SurrealResult<DispatchCheck> {
+    let mut result = DispatchCheck {
+        blockers: Vec::new(),
+        fences: Vec::new(),
+    };
+    let kill: Vec<KillSwitch> = query(
+        transaction,
+        "SELECT active FROM $id;",
+        vec![("id", value(RecordId::new("kill_switch", "global")))],
+    )
+    .await?;
+    if kill.iter().any(|row| row.active) {
+        result.blockers.push("global kill switch is engaged".into());
+    }
+    if task.cancel_requested {
+        result
+            .blockers
+            .push("task cancellation has been requested".into());
+    }
+    let Some(goal) = task.goal_id.clone() else {
+        result.blockers.push("task has no active goal".into());
+        return Ok(result);
+    };
+    let goals: Vec<GoalRecord> = query(
+        transaction,
+        "SELECT * FROM $goal WHERE owner_id = $owner;",
+        vec![("goal", value(goal.clone())), ("owner", value(owner))],
+    )
+    .await?;
+    if !goals.first().is_some_and(|row| row.state == "active") {
+        result.blockers.push("task goal is not active".into());
+    }
+    if let Some(state) = goal_budget(transaction, task, owner).await? {
+        result.blockers.extend(budget_blockers(
+            &format!("goal `{}`", state.goal_id),
+            state.budget,
+            state.snapshot,
+        ));
+    }
+    let dependencies: Vec<TaskRecord> = query(
+        transaction,
+        "SELECT * FROM $task->task_dep->task;",
+        vec![("task", value(task.id.clone()))],
+    )
+    .await?;
+    for dependency in dependencies {
+        if dependency.owner_id != owner || dependency.goal_id.as_ref() != Some(&goal) {
+            return Err(SurrealError::Record(
+                "task dependency crosses its owner/goal boundary".into(),
+            ));
+        }
+        if !matches!(dependency.state.as_str(), "completed" | "skipped") {
+            result.blockers.push(format!(
+                "dependency `{}` is {}",
+                dependency.record_id, dependency.state
+            ));
+        }
+    }
+    let routes: Vec<Route> = query(transaction,
+        "SELECT resolved, taken FROM task_route WHERE target_task_id = $task AND owner_id = $owner;",
+        vec![("task", value(task.id.clone())), ("owner", value(owner))],
+    ).await?;
+    if routes.iter().any(|route| !route.resolved) {
+        result
+            .blockers
+            .push("conditional task routes are unresolved".into());
+    } else if !routes.is_empty() && !routes.iter().any(|route| route.taken == Some(true)) {
+        result
+            .blockers
+            .push("no conditional task route selected this task".into());
+    }
+
+    let bot = if let Some(bot_id) = task.assigned_bot.clone() {
+        let bots: Vec<Bot> = query(transaction, "SELECT id, name, state, max_concurrency, paused_at, paused_reason FROM $bot WHERE owner_id = $owner;",
+            vec![("bot", value(bot_id.clone())), ("owner", value(owner))],
+        ).await?;
+        let Some(bot) = bots.into_iter().next() else {
+            result
+                .blockers
+                .push("assigned bot is missing or unavailable to this owner".into());
+            return Ok(result);
+        };
+        let state = BotState::parse(&bot.state)
+            .ok_or_else(|| SurrealError::Record("invalid persisted bot state".into()))?;
+        if !state.is_dispatchable() {
+            result
+                .blockers
+                .push(format!("bot `{}` is {}", bot.name, state.as_str()));
+        }
+        if bot.paused_at.is_some() || bot.paused_reason.is_some() {
+            result.blockers.push(format!(
+                "bot `{}` is paused: {}",
+                bot.name,
+                bot.paused_reason.as_deref().unwrap_or("operator pause")
+            ));
+        }
+        if bot.max_concurrency <= 0 {
+            return Err(SurrealError::Record("invalid bot concurrency limit".into()));
+        }
+        let count: Vec<Count> = query(transaction,
+            "SELECT count() AS total FROM task WHERE owner_id = $owner AND assigned_bot = $bot AND id != $task AND state = 'running' AND lease_expires > time::now() GROUP ALL;",
+            vec![("owner", value(owner)), ("bot", value(bot_id)), ("task", value(task.id.clone()))],
+        ).await?;
+        let active = count.first().map_or(0, |row| row.total);
+        if active >= bot.max_concurrency {
+            result.blockers.push(format!(
+                "bot `{}` concurrency cap reached ({active}/{})",
+                bot.name, bot.max_concurrency
+            ));
+        }
+        result.fences.push(bot.id.clone());
+        Some(bot.id)
+    } else {
+        None
+    };
+
+    let assigned: Vec<IdRow> = query(
+        transaction,
+        "SELECT in AS id FROM task_swarm WHERE out = $task LIMIT 2;",
+        vec![("task", value(task.id.clone()))],
+    )
+    .await?;
+    if assigned.len() > 1 {
+        return Err(SurrealError::Record(
+            "task has multiple swarm assignments".into(),
+        ));
+    }
+    let swarms: Vec<Swarm> =
+        if let Some(assignment) = assigned.first() {
+            query(
+                transaction,
+                "SELECT * FROM $swarm;",
+                vec![("swarm", value(assignment.id.clone()))],
+            )
+            .await?
+        } else if let Some(bot) = bot.clone() {
+            query(transaction,
+            "SELECT * FROM $bot<-swarm_member<-swarm WHERE owner_id = $owner AND goal_id = $goal;",
+            vec![("bot", value(bot)), ("owner", value(owner)), ("goal", value(goal.clone()))],
+        ).await?
+        } else {
+            Vec::new()
+        };
+    if !assigned.is_empty() && swarms.is_empty() {
+        result
+            .blockers
+            .push("assigned swarm no longer exists".into());
+    }
+    for swarm in swarms {
+        if swarm.owner_id != owner || swarm.goal_id.as_ref() != Some(&goal) {
+            return Err(SurrealError::Record(
+                "task swarm crosses its owner/goal boundary".into(),
+            ));
+        }
+        if let Some(bot) = bot.clone() {
+            let members: Vec<Count> = query(transaction,
+                "SELECT count() AS total FROM swarm_member WHERE in = $swarm AND out = $bot AND state = 'active' GROUP ALL;",
+                vec![("swarm", value(swarm.id.clone())), ("bot", value(bot))],
+            ).await?;
+            if members.first().map_or(0, |row| row.total) == 0 {
+                result.blockers.push(format!(
+                    "task is assigned to swarm `{}`, but its bot is no longer a member",
+                    swarm.record_id
+                ));
+                continue;
+            }
+        }
+        let state = SwarmState::parse(&swarm.state)
+            .ok_or_else(|| SurrealError::Record("invalid persisted swarm state".into()))?;
+        match state {
+            SwarmState::Planning => {
+                result
+                    .blockers
+                    .push(format!("swarm `{}` has not started", swarm.record_id));
+                continue;
+            }
+            SwarmState::Paused | SwarmState::Stalled => {
+                result
+                    .blockers
+                    .push(format!("swarm `{}` is {}", swarm.record_id, state.as_str()));
+                continue;
+            }
+            SwarmState::Running | SwarmState::Aggregating => {}
+            _ => continue,
+        }
+        if swarm.max_concurrency <= 0 {
+            return Err(SurrealError::Record(
+                "invalid swarm concurrency limit".into(),
+            ));
+        }
+        let counts: Vec<Count> = query(transaction,
+            "SELECT count() AS total FROM task_swarm WHERE in = $swarm AND out.owner_id = $owner AND out.id != $task AND out.state = 'running' AND out.lease_expires > time::now() GROUP ALL;",
+            vec![("swarm", value(swarm.id.clone())), ("owner", value(owner)), ("task", value(task.id.clone()))],
+        ).await?;
+        if counts
+            .first()
+            .is_some_and(|row| row.total >= swarm.max_concurrency)
+        {
+            result.blockers.push(format!(
+                "swarm `{}` concurrency cap reached",
+                swarm.record_id
+            ));
+        }
+        let budget: SwarmBudget = match swarm.budget.as_deref() {
+            Some(raw) => {
+                validate_budget(raw, true)?;
+                serde_json::from_str(raw).map_err(|error| {
+                    SurrealError::Record(format!("invalid swarm budget: {error}"))
+                })?
+            }
+            None => SwarmBudget::default(),
+        };
+        if let Some(limit) = budget.max_tasks {
+            let counts: Vec<Count> = query(transaction,
+                "SELECT count() AS total FROM task_swarm WHERE in = $swarm AND out.owner_id = $owner AND out.attempt > 0 GROUP ALL;",
+                vec![("swarm", value(swarm.id.clone())), ("owner", value(owner))],
+            ).await?;
+            let used = counts.first().map_or(0, |row| row.total);
+            if used > i64::from(limit) || (task.attempt == 0 && used >= i64::from(limit)) {
+                result.blockers.push(format!(
+                    "swarm `{}` task budget exhausted ({used}/{limit})",
+                    swarm.record_id
+                ));
+            }
+        }
+        let tasks: Vec<IdRow> = query(transaction,
+            "SELECT out AS id FROM task_swarm WHERE in = $swarm AND out.owner_id = $owner LIMIT 10001;",
+            vec![("swarm", value(swarm.id.clone())), ("owner", value(owner))],
+        ).await?;
+        if tasks.len() > MAX_BUDGET_RUNS {
+            return Err(SurrealError::Record(
+                "swarm task accounting exceeds 10000 tasks".into(),
+            ));
+        }
+        let snapshot = budget_snapshot(
+            transaction,
+            owner,
+            tasks.into_iter().map(|row| row.id).collect(),
+            swarm.started_at,
+        )
+        .await?;
+        result.blockers.extend(budget_blockers(
+            &format!("swarm `{}`", swarm.record_id),
+            budget.run,
+            snapshot,
+        ));
+        result.fences.push(swarm.id);
+    }
+    Ok(result)
+}

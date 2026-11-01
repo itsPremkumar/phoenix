@@ -149,3 +149,22 @@ test("the development output directory is already covered by the shipped .gitign
   });
   assert.ok(covered, `dev distDir "${devDir}" is not covered by any frontend/.gitignore rule (${rules.join(", ")})`);
 });
+
+test("isolated verification builds and servers share a bounded directory without replacing production", async () => {
+  const before = process.env.PHOENIX_FRONTEND_VERIFY_DIST;
+  try {
+    process.env.PHOENIX_FRONTEND_VERIFY_DIST = ".next/verify-fixture";
+    assert.equal((await resolve(PHASE_PRODUCTION_BUILD)).distDir, ".next/verify-fixture");
+    assert.equal((await resolve(PHASE_PRODUCTION_BUILD)).typescript.tsconfigPath, ".next/verification-config/verify-fixture.json");
+    assert.equal((await resolve(PHASE_PRODUCTION_SERVER)).distDir, ".next/verify-fixture");
+    assert.equal((await resolve(PHASE_DEVELOPMENT_SERVER)).distDir, ".next/dev");
+    assert.equal((await resolve(PHASE_DEVELOPMENT_SERVER)).typescript?.tsconfigPath, undefined);
+    for (const invalid of [".next", "../outside", ".next/verify-../outside", "C:/outside", ".next/verify-"]) {
+      process.env.PHOENIX_FRONTEND_VERIFY_DIST = invalid;
+      await assert.rejects(resolve(PHASE_PRODUCTION_BUILD), /dedicated/);
+    }
+  } finally {
+    if (before === undefined) delete process.env.PHOENIX_FRONTEND_VERIFY_DIST;
+    else process.env.PHOENIX_FRONTEND_VERIFY_DIST = before;
+  }
+});

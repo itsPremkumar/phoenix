@@ -11,7 +11,9 @@ const apiClientStub = `
 export const GATEWAY_BASE = "/api";
 export function apiUrl(path) { return path; }
 export function csrfToken() { return undefined; }
-export async function apiFetch() { throw new Error("apiFetch stub (no network in tests)"); }
+let handler = async () => { throw new Error("apiFetch stub (no network in tests)"); };
+export function setVoiceSessionHandler(value) { handler = value; }
+export async function apiFetch(path, init) { return handler(path, init); }
 `;
 
 const multimodalStub = `
@@ -61,6 +63,7 @@ const {
   MAX_VOICE_OUTBOX_MESSAGES,
   VOICE_AUDIO_BATCH_MS,
 } = await import(toDataUrl(code));
+const { setVoiceSessionHandler } = await import(toDataUrl(apiClientStub));
 
 const ALL_STATES = ["idle", "wake_armed", "listening", "processing", "speaking", ...TERMINAL_VOICE_STATES];
 const ALL_EVENTS = [
@@ -227,6 +230,158 @@ test("VoiceSession forwards interim events without treating them as final turns"
   session.handleServerEvent(JSON.stringify({ type: "transcript_partial", utterance_id: 1, text: "stale" }));
   assert.deepEqual(partials, ["hel", "hello", "new"]);
   assert.deepEqual(finals, []);
+  session.close();
+});
+
+test("VoiceSession uses the selected runtime's issued ticket URL, never a hardcoded listener", async () => {
+  const oldWindow = globalThis.window;
+  const oldWebSocket = globalThis.WebSocket;
+  const opened = [];
+  const ticketUrl = `ws://127.0.0.1:9999/api/multimodal/voice?ticket=${"a".repeat(64)}`;
+  globalThis.window = { location: { origin: "http://127.0.0.1:3001" } };
+  globalThis.WebSocket = class { constructor(url) { opened.push(url); } close() {} };
+  setVoiceSessionHandler(async (path, init) => {
+    assert.equal(path, "/api/multimodal/voice/session");
+    assert.equal(init.method, "POST");
+    assert.deepEqual(JSON.parse(init.body), { origin: "http://127.0.0.1:3001" });
+    return Response.json({ websocket_url: ticketUrl, expires_in_seconds: 30 });
+  });
+  const session = new VoiceSession({});
+  try {
+    session.connect();
+    await new Promise((done) => setImmediate(done));
+    assert.deepEqual(opened, [ticketUrl]);
+  } finally {
+    session.close();
+    if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow;
+    if (oldWebSocket === undefined) delete globalThis.WebSocket; else globalThis.WebSocket = oldWebSocket;
+    setVoiceSessionHandler(async () => { throw new Error("apiFetch stub (no network in tests)"); });
+  }
+});
+
+test("closing a pending voice authorization does not open a stale socket or retry a default port", async () => {
+  const oldWindow = globalThis.window;
+  const oldWebSocket = globalThis.WebSocket;
+  let resolve;
+  let opened = 0;
+  globalThis.window = { location: { origin: "http://127.0.0.1:3001" } };
+  globalThis.WebSocket = class { constructor() { opened++; } };
+  setVoiceSessionHandler(() => new Promise((done) => { resolve = done; }));
+  const session = new VoiceSession({});
+  try {
+    session.connect();
+    session.close();
+    resolve(Response.json({ websocket_url: `ws://127.0.0.1:9999/api/multimodal/voice?ticket=${"a".repeat(64)}` }));
+    await new Promise((done) => setImmediate(done));
+    assert.equal(opened, 0);
+  } finally {
+    session.close();
+    if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow;
+    if (oldWebSocket === undefined) delete globalThis.WebSocket; else globalThis.WebSocket = oldWebSocket;
+    setVoiceSessionHandler(async () => { throw new Error("apiFetch stub (no network in tests)"); });
+  }
+});
+
+test("reset aborts pending authorization and opens only the replacement ticket", async () => {
+  const oldWindow = globalThis.window;
+  const oldWebSocket = globalThis.WebSocket;
+  const pending = [];
+  const opened = [];
+  globalThis.window = { location: { origin: "http://127.0.0.1:3001" } };
+  globalThis.WebSocket = class { constructor(url) { opened.push(url); } close() {} };
+  setVoiceSessionHandler((path, init) => new Promise((resolve) => pending.push({ resolve, signal: init.signal })));
+  const session = new VoiceSession({});
+  const url = (token) => `ws://127.0.0.1:9999/api/multimodal/voice?ticket=${token.repeat(64)}`;
+  try {
+    session.connect();
+    session.reset();
+    assert.equal(pending.length, 2);
+    assert.equal(pending[0].signal.aborted, true);
+    pending[0].resolve(Response.json({ websocket_url: url("a") }));
+    pending[1].resolve(Response.json({ websocket_url: url("b") }));
+    await new Promise((done) => setImmediate(done));
+    assert.deepEqual(opened, [url("b")]);
+  } finally {
+    session.close();
+    if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow;
+    if (oldWebSocket === undefined) delete globalThis.WebSocket; else globalThis.WebSocket = oldWebSocket;
+    setVoiceSessionHandler(async () => { throw new Error("apiFetch stub (no network in tests)"); });
+  }
+});
+
+test("voice authorization rejects malformed, credential-bearing, or downgraded socket addresses", async () => {
+  const oldWindow = globalThis.window;
+  const oldWebSocket = globalThis.WebSocket;
+  let opened = 0;
+  globalThis.window = { location: { origin: "https://frontend.invalid", protocol: "https:" } };
+  globalThis.WebSocket = class { constructor() { opened++; } close() {} };
+  const ticket = "a".repeat(64);
+  try {
+    for (const websocket_url of [
+      "not-a-url", `https://runtime.invalid/api/multimodal/voice?ticket=${ticket}`,
+      `wss://user:secret@runtime.invalid/api/multimodal/voice?ticket=${ticket}`,
+      `wss://runtime.invalid/other/api/multimodal/voice?ticket=${ticket}`,
+      `wss://runtime.invalid/api/multimodal/voice?ticket=short`,
+      `wss://runtime.invalid/api/multimodal/voice?ticket=${ticket}&ticket=${ticket}`,
+      `ws://runtime.invalid/api/multimodal/voice?ticket=${ticket}`,
+    ]) {
+      setVoiceSessionHandler(async () => Response.json({ websocket_url }));
+      const session = new VoiceSession({});
+      session.connect();
+      await new Promise((done) => setImmediate(done));
+      assert.equal(session.state, "ws_closed");
+      assert.doesNotMatch(session.reason, /secret|ticket=/);
+      session.close();
+    }
+    assert.equal(opened, 0);
+  } finally {
+    if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow;
+    if (oldWebSocket === undefined) delete globalThis.WebSocket; else globalThis.WebSocket = oldWebSocket;
+    setVoiceSessionHandler(async () => { throw new Error("apiFetch stub (no network in tests)"); });
+  }
+});
+
+test("failed voice authorization releases active capture and queued audio without a socket close event", async () => {
+  const oldWindow = globalThis.window;
+  let stopped = 0;
+  globalThis.window = { location: { origin: "http://127.0.0.1:3001" } };
+  setVoiceSessionHandler(async () => new Response(null, { status: 401 }));
+  const session = new VoiceSession({});
+  session.modeValue = "ptt";
+  session.stateValue = "listening";
+  session.stream = { getTracks: () => [{ stop: () => { stopped++; } }] };
+  session.outbox = [{ raw: "queued audio", droppable: true }];
+  try {
+    session.connect();
+    await new Promise((done) => setImmediate(done));
+    assert.equal(session.state, "ws_closed");
+    assert.equal(session.mode, "idle");
+    assert.equal(stopped, 1);
+    assert.equal(session.stream, null);
+    assert.deepEqual(session.outbox, []);
+    assert.equal(session.connectRequest, null);
+  } finally {
+    session.close();
+    if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow;
+    setVoiceSessionHandler(async () => { throw new Error("apiFetch stub (no network in tests)"); });
+  }
+});
+
+test("terminal voice failures close the active socket, stop capture, and ignore its stale events", () => {
+  const session = new VoiceSession({});
+  let stopped = 0;
+  let closed = 0;
+  session.stream = { getTracks: () => [{ stop: () => { stopped++; } }] };
+  session.ws = { close: () => { closed++; } };
+  session.modeValue = "conversation";
+  session.stateValue = "listening";
+  session.dispatch({ type: "ws_closed", reason: "connection timed out" });
+  assert.equal(session.state, "ws_closed");
+  assert.equal(session.mode, "idle");
+  assert.equal(stopped, 1);
+  assert.equal(closed, 1);
+  assert.equal(session.ws, null);
+  assert.equal(session.stream, null);
   session.close();
 });
 

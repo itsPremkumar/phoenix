@@ -301,6 +301,28 @@ test("chat admission omits absent assistant and model overrides", () => {
   });
 });
 
+test("the auto-routed default control does not invent a configured model override", () => {
+  assert.deepEqual(threadRunRequest({ content: "Hello", config: { configurable: { model_name: " default " } } }), {
+    content: "Hello",
+  });
+  assert.deepEqual(threadRunRequest({ content: "Hello", model: "default" }), {
+    content: "Hello", model: "default",
+  });
+});
+
+test("the native thread usage report reaches the UI without fabricated zero or context measurements", () => {
+  const matched = matchRule("GET", "/threads/thread-1/token-usage");
+  assert.ok(matched?.rule.response);
+  const native = { thread_id: "thread-1", runs: 1, tokens_in: 20, tokens_out: 8, cost_micros: 0, steps: 1 };
+  assert.deepEqual(matched.rule.response(native, {}), {
+    ...native, total_input_tokens: 20, total_output_tokens: 8, total_tokens: 28,
+  });
+  assert.deepEqual(matched.rule.response({ tokens_in: null, tokens_out: 8 }, {}), {
+    tokens_in: null, tokens_out: 8, total_input_tokens: null, total_output_tokens: 8,
+  });
+  assert.deepEqual(matched.rule.response({}, {}), {});
+});
+
 test("chat admission preserves explicit invalid controls for backend validation", () => {
   assert.deepEqual(threadRunRequest({
     assistant_id: "   ",

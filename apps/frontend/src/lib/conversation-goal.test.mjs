@@ -111,6 +111,36 @@ test("thread goal hydration starts before potentially slow history and archive r
   assert.ok(goalStart < historyStart, "a slow history read must not delay goal receipt hydration");
 });
 
+test("draft-only thread IDs hydrate locally without goal, history, or usage requests", async () => {
+  let effect;
+  function findEffect(node) {
+    if (ts.isCallExpression(node) && node.expression.getText(ast) === "useEffect"
+        && node.arguments[0]?.getText(ast).includes("async function loadMessages()")) effect = node.arguments[0].getText(ast);
+    ts.forEachChild(node, findEffect);
+  }
+  findEffect(ast);
+  assert.ok(effect);
+  for (const activeThreadId of ["local-draft", "new-draft"]) {
+    let requests = 0;
+    let messages;
+    const dependencies = {
+      activeThreadId, isLoading: false, historyLoadGenerationRef: { current: 0 },
+      setMessages: (value) => { messages = value; },
+      setGoalText: () => {}, setGoalDetails: () => {}, setGoalReadError: () => {}, setGoalSaveError: () => {},
+      setGoalLoading: () => {}, setGoalEditing: () => {}, setGoalDetailsOpen: () => {}, setUsage: () => {}, setSuggestions: () => {},
+      loadStore: async () => ({ messages: { [activeThreadId]: [{ role: "user", content: "saved draft" }] } }),
+      fetchGoal: async () => { requests++; }, fetchThreadHistoryResult: async () => { requests++; }, fetchTokenUsage: async () => { requests++; },
+      flash: () => {}, errMsg: String,
+    };
+    const hydrate = new Function(...Object.keys(dependencies), `${compile(`const hydrate = ${effect};`)}; return hydrate;`)(...Object.values(dependencies));
+    hydrate();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(requests, 0);
+    assert.deepEqual(messages, [{ role: "user", content: "saved draft" }]);
+  }
+});
+
 test("a thread switch renders a checking strip, never a premature no-goal claim", () => {
   // The strip must appear only while the read is in flight AND no error is
   // recorded: an error plus "Checking…" together would let the panel claim the

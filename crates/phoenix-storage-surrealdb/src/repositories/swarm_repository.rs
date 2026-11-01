@@ -341,10 +341,48 @@ impl SwarmRepository for SurrealSwarmRepository {
             .transpose()?;
         let goal = Self::id("goal", &goal_id.to_string());
         let swarm = Self::id("swarm", &id);
-        self.core.engine().execute_with(
-            "BEGIN TRANSACTION; CREATE $swarm CONTENT { record_id: $id, owner_id: $owner, goal_id: $goal, name: $name, state: 'planning', strategy: $strategy, max_concurrency: $concurrency, budget: $budget, plan_summary: $summary, result: NONE, error: NONE, terminal_reason: NONE, created_at: time::now(), updated_at: time::now(), started_at: NONE, ended_at: NONE }; CREATE type::record('workforce_event', $event) CONTENT { record_id: $event, owner_id: $owner, entity_kind: 'swarm', entity_id: $id, seq: 1, kind: 'swarm.created', from_state: NONE, to_state: 'planning', actor: $actor, message: NONE, payload: $payload, created_at: time::now() }; FOR $member IN $members { RELATE $swarm->swarm_member->type::record('bot', $member.bot_id) SET kind = 'member', weight = 1, role = $member.role, state = 'active', created_at = time::now(), joined_at = time::now(); }; COMMIT TRANSACTION;",
-            vec![("swarm", value(swarm)), ("id", value(id.clone())), ("owner", value(self.owner_id.clone())), ("goal", value(goal)), ("name", value(name.map(str::to_owned))), ("strategy", value(strategy.as_str().to_owned())), ("concurrency", value(max_concurrency as i64)), ("budget", value(budget)), ("summary", value(plan_summary.map(str::to_owned))), ("event", value(uuid::Uuid::new_v4().to_string())), ("actor", value(actor.to_owned())), ("payload", value(serde_json::json!({"goal_id":goal_id.to_string(),"members":members.iter().map(|(id,role)| serde_json::json!({"bot_id":id,"role":role})).collect::<Vec<_>>() }).to_string())), ("members", value(members.iter().map(|(bot_id, role)| serde_json::json!({"bot_id":bot_id,"role":role})).collect::<Vec<_>>()))],
-        ).await.map_err(Self::error)?;
+        let owner = self.owner_id.clone();
+        let record_id = id.clone();
+        let name = name.map(str::to_owned);
+        let summary = plan_summary.map(str::to_owned);
+        let actor = actor.to_owned();
+        let payload = serde_json::json!({"goal_id":goal_id.to_string(),"members":members.iter()
+            .map(|(id, role)| serde_json::json!({"bot_id":id,"role":role})).collect::<Vec<_>>()}).to_string();
+        let members: Vec<_> = members.iter().map(|(id, role)| (Self::id("bot", id), role.clone())).collect();
+        self.core.engine().transaction(move |transaction| Box::pin(async move {
+            let goals: Vec<ExistsRecord> = super::task_dispatch::query(transaction,
+                "SELECT record_id FROM $goal WHERE owner_id = $owner;",
+                vec![("goal", value(goal.clone())), ("owner", value(owner.clone()))],
+            ).await?;
+            if goals.is_empty() { return Err(crate::SurrealError::Record("swarm goal disappeared or changed owner".into())); }
+            for (bot, _) in &members {
+                let bots: Vec<ExistsRecord> = super::task_dispatch::query(transaction,
+                    "SELECT record_id FROM $bot WHERE owner_id = $owner AND state != 'archived';",
+                    vec![("bot", value(bot.clone())), ("owner", value(owner.clone()))],
+                ).await?;
+                if bots.is_empty() { return Err(crate::SurrealError::Record("swarm member disappeared or changed owner".into())); }
+            }
+            let _: Vec<ExistsRecord> = super::task_dispatch::query(transaction,
+                "CREATE $swarm SET record_id = $id, owner_id = $owner, goal_id = $goal, name = $name, state = 'planning', strategy = $strategy, max_concurrency = $concurrency, budget = $budget, plan_summary = $summary, event_seq = 1, created_at = time::now(), updated_at = time::now() RETURN record_id;",
+                vec![("swarm", value(swarm.clone())), ("id", value(record_id.clone())), ("owner", value(owner.clone())),
+                    ("goal", value(goal)), ("name", crate::engine::optional(name)), ("strategy", value(strategy.as_str())),
+                    ("concurrency", value(i64::from(max_concurrency))), ("budget", crate::engine::optional(budget)),
+                    ("summary", crate::engine::optional(summary))],
+            ).await?;
+            let event_id = uuid::Uuid::new_v4().to_string();
+            let _: Vec<ExistsRecord> = super::task_dispatch::query(transaction,
+                "CREATE $event SET record_id = $id, owner_id = $owner, entity_kind = 'swarm', entity_id = $swarm_id, seq = 1, kind = 'swarm.created', to_state = 'planning', actor = $actor, payload = $payload, created_at = time::now() RETURN record_id;",
+                vec![("event", value(Self::id("workforce_event", &event_id))), ("id", value(event_id)),
+                    ("owner", value(owner.clone())), ("swarm_id", value(record_id)), ("actor", value(actor)), ("payload", value(payload))],
+            ).await?;
+            for (bot, role) in members {
+                let _: Vec<surrealdb::types::Value> = super::task_dispatch::query(transaction,
+                    "RELATE $swarm->swarm_member->$bot SET owner_id = $owner, kind = 'member', weight = 1, role = $role, state = 'active', created_at = time::now(), joined_at = time::now();",
+                    vec![("swarm", value(swarm.clone())), ("bot", value(bot)), ("owner", value(owner.clone())), ("role", crate::engine::optional(role))],
+                ).await?;
+            }
+            Ok(())
+        })).await.map_err(Self::error)?;
         self.get_swarm(&id)
             .await?
             .ok_or_else(|| Self::not_found(&id))

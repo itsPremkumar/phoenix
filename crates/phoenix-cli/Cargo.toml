@@ -10,6 +10,16 @@ license.workspace = true
 name = "phoenix"
 path = "src/main.rs"
 
+# The same runtime entry point under a separate opt-in filename. On Windows a
+# running phoenix.exe is locked; isolated validation must not overwrite or stop it.
+[[bin]]
+name = "phoenix-verification"
+path = "src/main.rs"
+required-features = ["verification-runtime"]
+
+[features]
+verification-runtime = []
+
 [dependencies]
 phoenix-storage-surrealdb.workspace = true
 axum.workspace = true

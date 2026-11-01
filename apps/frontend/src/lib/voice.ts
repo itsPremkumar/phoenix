@@ -502,17 +502,28 @@ function concatFloat32(chunks: Float32Array[]): Float32Array {
   return out;
 }
 
-function voiceWsUrl(): string {
-  // A WebSocket upgrade cannot travel through a Next.js route handler, so the
-  // voice transport addresses the Phoenix runtime directly instead of the
-  // `/api/*` relay. The listener stays on loopback and the runtime's own Origin
-  // gate admits only the configured UI origins, so this does not widen what a
-  // remote page can reach. `NEXT_PUBLIC_PHOENIX_WS_URL` points it elsewhere for
-  // a non-default port or a remote runtime.
-  const configured = (process.env.NEXT_PUBLIC_PHOENIX_WS_URL || "ws://127.0.0.1:8181")
-    .trim()
-    .replace(/\/+$/, "");
-  return `${configured}/api/multimodal/voice`;
+async function voiceWsUrl(signal: AbortSignal): Promise<string> {
+  if (typeof window === "undefined") throw new Error("Voice requires a browser session");
+  // The HTTP relay carries the operator credential; the browser receives only
+  // a short-lived, one-use ticket and the selected runtime's real socket URL.
+  const response = await apiFetch("/api/multimodal/voice/session", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ origin: window.location.origin }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+  });
+  if (!response.ok) throw new Error(`Voice session authorization failed (HTTP ${response.status})`);
+  const body = await response.json();
+  if (!body || typeof body.websocket_url !== "string") throw new Error("Voice session returned no WebSocket address");
+  let url: URL;
+  try { url = new URL(body.websocket_url); } catch { throw new Error("Voice session returned an invalid WebSocket address"); }
+  const tickets = url.searchParams.getAll("ticket");
+  if (!["ws:", "wss:"].includes(url.protocol) || url.username || url.password || url.hash
+      || url.pathname !== "/api/multimodal/voice" || tickets.length !== 1
+      || !/^[a-f0-9]{64}$/.test(tickets[0])
+      || (window.location.protocol === "https:" && url.protocol !== "wss:")) {
+    throw new Error("Voice session returned an invalid WebSocket address");
+  }
+  return url.href;
 }
 
 // ---------------------------------------------------------------------------
@@ -539,6 +550,8 @@ export interface VoiceSessionHandlers {
 export class VoiceSession {
   private readonly handlers: VoiceSessionHandlers;
   private ws: WebSocket | null = null;
+  private connectRequest: AbortController | null = null;
+  private connectGeneration = 0;
   private outbox: Array<{ raw: string; droppable: boolean }> = [];
   private stateValue: VoiceState = INITIAL_VOICE_STATE;
   private reasonValue: string | null = null;
@@ -610,12 +623,28 @@ export class VoiceSession {
   // -- WebSocket ------------------------------------------------------------
 
   connect(): void {
-    if (this.ws) return;
+    if (this.ws || this.connectRequest) return;
+    const generation = ++this.connectGeneration;
+    const request = new AbortController();
+    this.connectRequest = request;
+    void voiceWsUrl(request.signal).then((url) => {
+      if (this.connectGeneration !== generation || request.signal.aborted) return;
+      this.openSocket(url);
+    }).catch((error) => {
+      if (this.connectGeneration === generation && !request.signal.aborted) {
+        this.dispatch({ type: "ws_closed", reason: error instanceof Error ? error.message : "Voice session failed" });
+      }
+    }).finally(() => {
+      if (this.connectRequest === request) this.connectRequest = null;
+    });
+  }
+
+  private openSocket(url: string): void {
     let ws: WebSocket;
     try {
-      ws = new WebSocket(voiceWsUrl());
+      ws = new WebSocket(url);
     } catch (err) {
-      this.dispatch({ type: "ws_closed", reason: err instanceof Error ? err.message : String(err) });
+      this.dispatch({ type: "ws_closed", reason: "Voice WebSocket could not be created" });
       return;
     }
     this.ws = ws;
@@ -631,6 +660,7 @@ export class VoiceSession {
       this.dispatch({ type: "ws_closed", reason: "connection timed out" });
     }, VoiceSession.CONNECT_TIMEOUT_MS);
     ws.onopen = () => {
+      if (this.ws !== ws) return;
       this.clearConnectTimer();
       const queued = this.outbox.splice(0);
       // Control messages are ordered before audio. If the socket is already
@@ -651,12 +681,15 @@ export class VoiceSession {
         }
       }
     };
-    ws.onmessage = (event) => this.handleServerEvent(String(event.data));
+    ws.onmessage = (event) => {
+      if (this.ws === ws) this.handleServerEvent(String(event.data));
+    };
     ws.onerror = () => {
       // onclose carries the code; nothing honest to add here.
     };
     ws.onclose = (event) => {
-      if (this.ws === ws) this.ws = null;
+      if (this.ws !== ws) return;
+      this.ws = null;
       this.clearConnectTimer();
       this.outbox = [];
       this.teardownMic();
@@ -675,6 +708,9 @@ export class VoiceSession {
   }
 
   close(): void {
+    this.connectGeneration++;
+    this.connectRequest?.abort();
+    this.connectRequest = null;
     this.clearConnectTimer();
     const ws = this.ws;
     if (this.modeValue === "conversation" && ws && this.isSocketOpen()) {
@@ -709,6 +745,9 @@ export class VoiceSession {
 
   /** Terminal-state recovery: back to idle + a fresh connection. */
   reset(): void {
+    this.connectGeneration++;
+    this.connectRequest?.abort();
+    this.connectRequest = null;
     this.teardownMic();
     this.modeValue = "idle";
     this.armPhase = "idle";
@@ -1182,6 +1221,31 @@ export class VoiceSession {
     }
     if (event.type === "conversation_start" || event.type === "conversation_resume") {
       this.conversationTurnPending = false;
+    }
+    if (isTerminalVoiceState(next)) {
+      // Authorization failures have no socket.onclose callback, and a timed-out
+      // socket is already stale. Every terminal path must release capture itself.
+      this.connectGeneration++;
+      this.connectRequest?.abort();
+      this.connectRequest = null;
+      this.clearConnectTimer();
+      const failed = this.ws;
+      this.ws = null;
+      if (failed) {
+        failed.onopen = null;
+        failed.onmessage = null;
+        failed.onerror = null;
+        failed.onclose = null;
+        try { failed.close(); } catch { /* Already gone. */ }
+      }
+      this.teardownMic();
+      this.outbox = [];
+      this.modeValue = "idle";
+      this.armPhase = "idle";
+      this.conversationPaused = false;
+      this.conversationTurnPending = false;
+      this.conversationUtteranceId = null;
+      this.suppressStaleConversationEvents = true;
     }
     if (next === previous && this.phase === previousPhase) return; // terminal states absorb; payloads never resurrect a state
     if (event.type === "ws_closed") this.reasonValue = event.reason ?? null;

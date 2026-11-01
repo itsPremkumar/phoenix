@@ -73,6 +73,20 @@ export function threadList(body: unknown): Record<string, unknown> {
   return { threads: rows(body, "data", "threads").map(toThreadRow) };
 }
 
+/** Map native persisted usage names without inventing missing measurements. */
+export function threadTokenUsage(body: unknown): Record<string, unknown> {
+  const source = record(body);
+  const usage = { ...source };
+  if (!("total_input_tokens" in source) && "tokens_in" in source) usage.total_input_tokens = source.tokens_in;
+  if (!("total_output_tokens" in source) && "tokens_out" in source) usage.total_output_tokens = source.tokens_out;
+  const input = usage.total_input_tokens;
+  const output = usage.total_output_tokens;
+  if (!("total_tokens" in source) && typeof input === "number" && typeof output === "number"
+      && Number.isSafeInteger(input) && Number.isSafeInteger(output) && input >= 0 && output >= 0
+      && Number.isSafeInteger(input + output)) usage.total_tokens = input + output;
+  return usage;
+}
+
 /**
  * The body the runtime's create-thread route reads.
  *

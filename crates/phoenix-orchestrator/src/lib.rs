@@ -377,14 +377,13 @@ impl AgentTaskExecutor {
             Some(repository) => self.agent.clone().with_task_repository(repository.clone()),
             None => self.agent.clone(),
         };
+        let blockers = self.task_dispatch_blockers(task_id).await?;
+        if !blockers.is_empty() {
+            return Err(PhoenixError::PermissionDenied(format!(
+                "task is not dispatchable: {}", blockers.join("; ")
+            )));
+        }
         let mut runner = if let Some(bot_id) = self.task_assigned_bot(task_id).await? {
-            let blockers = self.task_dispatch_blockers(task_id).await?;
-            if !blockers.is_empty() {
-                return Err(PhoenixError::PermissionDenied(format!(
-                    "task is assigned to bot `{bot_id}` which is not dispatchable: {}",
-                    blockers.join("; ")
-                )));
-            }
             let bot = self
                 .store
                 .get_bot(&bot_id)

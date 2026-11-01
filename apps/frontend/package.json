@@ -14,6 +14,7 @@
     "test:branding": "node --test tests/branding.test.mjs",
     "test:extra": "node --test tests/reasoning-effort.test.mjs",
     "test:phoenix": "node --test src/lib/phoenix/phoenix.test.mjs",
+    "test:e2e": "playwright test",
     "coverage:phoenix": "node scripts/phoenix-coverage.mjs",
     "verify": "pnpm typecheck && pnpm test && pnpm test:branding && pnpm test:extra"
   },

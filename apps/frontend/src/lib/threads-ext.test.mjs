@@ -161,3 +161,28 @@ test("goal state preserves Gateway-reported creation and update times", async ()
   assert.equal(result.created_at, "2026-10-14T10:00:00Z");
   assert.equal(result.updated_at, "2026-10-15T10:00:00Z");
 });
+
+test("thread token usage preserves measured values and does not fabricate a context percentage", async () => {
+  setHttpHandler((path) => {
+    assert.equal(path, "/threads/thread-usage/token-usage");
+    return { total_input_tokens: 20, total_output_tokens: 8, total_tokens: 28 };
+  });
+  assert.deepEqual(await threads.fetchTokenUsage("thread-usage"), {
+    inputTokens: 20, outputTokens: 8, totalTokens: 28, contextPercent: null,
+  });
+  setHttpHandler(() => ({ total_input_tokens: 0, total_output_tokens: 0, context_usage: { percentage: 0 } }));
+  assert.deepEqual(await threads.fetchTokenUsage("thread-zero"), {
+    inputTokens: 0, outputTokens: 0, totalTokens: 0, contextPercent: 0,
+  });
+});
+
+test("missing or malformed token measurements remain unknown rather than measured zero", async () => {
+  for (const body of [{}, { total_input_tokens: 20 }, { total_input_tokens: null, total_output_tokens: 8 },
+    { total_input_tokens: -1, total_output_tokens: 8 }, { total_input_tokens: "20", total_output_tokens: 8 },
+    { total_input_tokens: 20, total_output_tokens: 8, total_tokens: Infinity }]) {
+    setHttpHandler(() => body);
+    assert.equal(await threads.fetchTokenUsage("thread-unknown"), null);
+  }
+  setHttpHandler(() => ({ total_input_tokens: 20, total_output_tokens: 8, context_usage: { percentage: null } }));
+  assert.equal((await threads.fetchTokenUsage("thread-no-context")).contextPercent, null);
+});

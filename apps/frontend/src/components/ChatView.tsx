@@ -1719,6 +1719,26 @@ export default function ChatView({
       setSuggestions([]);
       return;
     }
+    if (activeThreadId.startsWith("local-") || activeThreadId.startsWith("new-")) {
+      const generation = ++historyLoadGenerationRef.current;
+      const draftId = activeThreadId;
+      setMessages([]);
+      setGoalText(null);
+      setGoalDetails(null);
+      setGoalReadError(null);
+      setGoalSaveError(null);
+      setGoalLoading(false);
+      setGoalEditing(false);
+      setGoalDetailsOpen(false);
+      setUsage(null);
+      setSuggestions([]);
+      // Admission-in-flight drafts have no server identity. Existing local-only
+      // archives may hydrate locally, but must never query the runtime.
+      if (!isLoading) void loadStore().then((store) => {
+        if (historyLoadGenerationRef.current === generation) setMessages(store.messages[draftId] || []);
+      }).catch((error) => flash(`The local draft history could not be read. ${errMsg(error)}`));
+      return;
+    }
     async function loadMessages() {
       const generation = historyLoadGenerationRef.current + 1;
       historyLoadGenerationRef.current = generation;
@@ -1851,7 +1871,7 @@ export default function ChatView({
     }
     if (!goalRunWasLoadingRef.current) return;
     goalRunWasLoadingRef.current = false;
-    if (!activeThreadId) return;
+    if (!activeThreadId || activeThreadId.startsWith("local-") || activeThreadId.startsWith("new-")) return;
 
     let cancelled = false;
     const threadId = activeThreadId;
@@ -4047,7 +4067,7 @@ export default function ChatView({
                     )}
 
                     <ConversationGoalPanel
-                      threadId={activeThreadId}
+                      threadId={activeThreadId && !activeThreadId.startsWith("local-") && !activeThreadId.startsWith("new-") ? activeThreadId : null}
                       goal={goal}
                       details={goalDetails}
                       readError={goalReadError}

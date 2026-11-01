@@ -74,12 +74,19 @@ const PROD_DIST_DIR = ".next";
 /** @type {(phase: string) => import('next').NextConfig} */
 export default function nextConfig(phase) {
   const lowMemoryBuild = process.env.PHOENIX_LOW_MEMORY === "1";
+  const verificationDir = process.env.PHOENIX_FRONTEND_VERIFY_DIST;
+  if (verificationDir && !/^\.next\/verify-[a-z0-9-]{1,80}$/.test(verificationDir)) {
+    throw new Error("PHOENIX_FRONTEND_VERIFY_DIST must be a dedicated .next/verify-<id> directory");
+  }
   return {
     reactStrictMode: true,
     devIndicators: false,
     // The dev server owns its own directory; every other phase (production
     // build, production server, export, typegen) shares the build directory.
-    distDir: phase === PHASE_DEVELOPMENT_SERVER ? DEV_DIST_DIR : PROD_DIST_DIR,
+    distDir: phase === PHASE_DEVELOPMENT_SERVER ? DEV_DIST_DIR : (verificationDir || PROD_DIST_DIR),
+    ...(verificationDir && phase !== PHASE_DEVELOPMENT_SERVER ? {
+      typescript: { tsconfigPath: `.next/verification-config/${verificationDir.slice(".next/".length)}.json` },
+    } : {}),
     output: process.env.NEXT_CONFIG_BUILD_OUTPUT === "standalone" ? "standalone" : undefined,
     // Pin the tracing root to this app: a stray package-lock.json in an ancestor
     // folder (e.g. the Windows home dir) otherwise hijacks workspace inference.

@@ -221,18 +221,22 @@ export async function fetchTokenUsage(threadId: string): Promise<TokenUsage | nu
     const d = await get<Record<string, unknown>>(
       `/threads/${encodeURIComponent(threadId)}/token-usage`
     );
-    const input = Number(pick(d, ["total_input_tokens", "input_tokens", "prompt_tokens"], 0));
-    const output = Number(pick(d, ["total_output_tokens", "output_tokens", "completion_tokens"], 0));
+    const input = pick(d, ["total_input_tokens", "input_tokens", "prompt_tokens"], undefined);
+    const output = pick(d, ["total_output_tokens", "output_tokens", "completion_tokens"], undefined);
+    if (typeof input !== "number" || typeof output !== "number" || !Number.isSafeInteger(input)
+        || !Number.isSafeInteger(output) || input < 0 || output < 0) return null;
+    const total = pick(d, ["total_tokens"], input + output);
+    if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0) return null;
     const ctx = d.context_usage;
     const pct =
       ctx && typeof ctx === "object"
-        ? Number((ctx as Record<string, unknown>).percent ?? (ctx as Record<string, unknown>).percentage ?? NaN)
-        : Number(d.context_percent ?? NaN);
+        ? (ctx as Record<string, unknown>).percent ?? (ctx as Record<string, unknown>).percentage
+        : d.context_percent;
     return {
       inputTokens: input,
       outputTokens: output,
-      totalTokens: Number(pick(d, ["total_tokens"], input + output)),
-      contextPercent: Number.isFinite(pct) ? Math.round(pct) : null,
+      totalTokens: total,
+      contextPercent: typeof pct === "number" && Number.isFinite(pct) && pct >= 0 ? Math.round(pct) : null,
     };
   } catch {
     return null;

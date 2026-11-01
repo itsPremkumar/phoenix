@@ -56,6 +56,7 @@ pub mod lifecycle;
 pub mod memory;
 pub mod models;
 pub mod multimodal_voice;
+pub(crate) mod voice_session;
 pub mod mcp_tasks;
 pub mod mods;
 pub mod operations;

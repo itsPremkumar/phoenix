@@ -56,6 +56,7 @@ pub mod session_snapshot;
 pub mod skill_repository;
 pub mod swarm_repository;
 pub mod task_repository;
+pub(crate) mod task_dispatch;
 pub mod tool_ledger;
 pub mod usage_repository;
 pub mod war_room_repository;

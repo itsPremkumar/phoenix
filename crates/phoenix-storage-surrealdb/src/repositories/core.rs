@@ -1344,6 +1344,8 @@ impl SurrealCoreStore {
                     .check().map_err(|error| SurrealError::Query(format!("cannot find ready tasks: {error}")))?;
                 let candidates: Vec<TaskRecord> = candidates_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode ready tasks: {error}")))?;
                 for candidate in candidates {
+                    let dispatch = super::task_dispatch::check(transaction, &candidate, &owner_id).await?;
+                    if !dispatch.blockers.is_empty() { continue; }
                     let mut goal_budget_guard = None;
                     if let Some(goal_id) = candidate.goal_id.clone() {
                         let mut goal_response = transaction.query(
@@ -1454,6 +1456,15 @@ impl SurrealCoreStore {
                         .check().map_err(|error| SurrealError::Query(format!("cannot claim task: {error}")))?;
                     let updated: Vec<TaskRecord> = updated_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode claimed task: {error}")))?;
                     let Some(task) = updated.into_iter().next() else { continue; };
+
+                    // Fence admission against profile/member/state changes read above.
+                    for id in dispatch.fences {
+                        let changed: Vec<Claimed> = super::task_dispatch::query(transaction,
+                            "UPDATE $id SET updated_at = time::now() WHERE owner_id = $owner RETURN record_id;",
+                            vec![("id", value(id)), ("owner", value(owner_id.clone()))],
+                        ).await?;
+                        if changed.is_empty() { return Err(SurrealError::Record("dispatch profile changed during admission".into())); }
+                    }
 
                     // Every finite-budget goal claim writes the same goal record. Under
                     // SurrealDB snapshot isolation, concurrent claims for independent tasks

@@ -33,6 +33,7 @@ import {
   searchThreadsRequest,
   searchThreadsResponse,
   threadList,
+  threadTokenUsage,
   toMessageRow,
   toThreadRow,
   toolList,
@@ -152,6 +153,11 @@ export const RULES: RouteRule[] = [
     alpha: "/threads/{id}/messages",
     methods: ["GET"],
     response: (body) => messageList(body),
+  },
+  {
+    alpha: "/threads/{id}/token-usage",
+    methods: ["GET"],
+    response: threadTokenUsage,
   },
   {
     alpha: "/threads/{id}/messages/page",
@@ -332,7 +338,10 @@ export function threadRunRequest(body: unknown): Record<string, unknown> {
     ? config.configurable as Record<string, unknown>
     : {};
   const selectedModel = "model" in source ? source.model : configurable.model_name;
-  if (selectedModel !== undefined) {
+  // Nested "default" is the composer's auto-route sentinel. An explicit
+  // top-level model ID still reaches the runtime's authoritative validation.
+  const autoRouted = !("model" in source) && typeof selectedModel === "string" && selectedModel.trim() === "default";
+  if (selectedModel !== undefined && !autoRouted) {
     payload.model = typeof selectedModel === "string" ? selectedModel.trim() : selectedModel;
   }
   // The two per-run options Phoenix applies today. Everything else the composer

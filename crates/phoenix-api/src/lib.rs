@@ -53,6 +53,7 @@ pub struct AppState {
     pub(crate) config: Config,
     pub(crate) agent: AgentRunner,
     pub(crate) tools: ToolRegistry,
+    pub(crate) voice_tickets: routes::voice_session::VoiceTickets,
     /// The shared host-telemetry sampler behind the `/api/system/*` routes.
     ///
     /// One sampler serves every request, so the history ring buffer accumulates
@@ -1010,6 +1011,8 @@ pub fn router_with_extras(
     }
     .unwrap_or_else(|error| panic!("failed to initialize the authentication service: {error}"));
     let auth_for_middleware = auth.clone();
+    let voice_tickets = routes::voice_session::VoiceTickets::default();
+    let middleware_voice_tickets = voice_tickets.clone();
     let ownership_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository> = extras
         .ownership_repository
         .clone()
@@ -1230,6 +1233,7 @@ pub fn router_with_extras(
         .merge(routes::council::router())
         .merge(routes::parity::router())
         .merge(routes::multimodal_voice::router())
+        .merge(routes::voice_session::router())
         .merge(routes::company::router())
         .merge(routes::companies::router())
         .merge(routes::cron::router())
@@ -1286,6 +1290,7 @@ pub fn router_with_extras(
                     .map(|token| token.expose().to_string())
                     .unwrap_or_default();
                 let middleware_auth = auth_for_middleware.clone();
+                let middleware_tickets = middleware_voice_tickets.clone();
                 let middleware_ownership = ownership_repository.clone();
                 async move {
                     authenticate(
@@ -1296,6 +1301,7 @@ pub fn router_with_extras(
                         middleware_auth,
                         middleware_ownership,
                         auth_enabled,
+                        middleware_tickets,
                     )
                     .await
                 }
@@ -1404,6 +1410,7 @@ pub fn router_with_extras(
                 runner
             },
             tools,
+            voice_tickets,
             vitals_sampler: std::sync::Arc::new(tokio::sync::Mutex::new(
                 phoenix_vitals::Sampler::new(),
             )),
@@ -1636,6 +1643,7 @@ async fn authenticate(
     auth: AuthService,
     ownership_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>,
     auth_enabled: bool,
+    voice_tickets: routes::voice_session::VoiceTickets,
 ) -> Response {
     // Keep the static app and CORS preflight reachable; all API operations still require auth.
     let is_api = request.uri().path().starts_with("/api/");
@@ -1645,7 +1653,17 @@ async fn authenticate(
     let is_probe = is_unauthenticated_probe_route(request.uri().path());
 
     let cookies = parse_cookies(&headers);
-    let principal = match auth.resolve(&headers, &cookies).await {
+    let ticket = if request.uri().path() == "/api/multimodal/voice"
+        && headers.get(header::UPGRADE).and_then(|value| value.to_str().ok()).is_some_and(|value| value.eq_ignore_ascii_case("websocket")) {
+        match voice_tickets.resolve(request.uri(), &headers) {
+            Ok(principal) => principal,
+            Err(()) => return api_error(StatusCode::UNAUTHORIZED, "invalid or expired voice session ticket"),
+        }
+    } else { None };
+    let principal = if let Some(principal) = ticket {
+        principal
+    } else {
+        match auth.resolve(&headers, &cookies).await {
         Ok(principal) => principal,
         Err(error) => {
             if !is_api || is_preflight || is_probe {
@@ -1657,6 +1675,7 @@ async fn authenticate(
                 axum::http::HeaderValue::from_static("Bearer"),
             );
             return response;
+        }
         }
     };
 
