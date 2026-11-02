@@ -1519,6 +1519,15 @@ pub fn router_with_extras(
             plugin_routes.push(routes);
         }
     }
+    if !plugin_routes.iter().any(|r| r.plugin_id == phoenix_cognition::CognitionPlugin::ID) {
+        if let Ok(routes) = PluginApiRoutes::new(
+            phoenix_cognition::CognitionPlugin::ID,
+            format!("/api/plugins/{}/v1", phoenix_cognition::CognitionPlugin::ID),
+            phoenix_cognition::create_router(),
+        ) {
+            plugin_routes.push(routes);
+        }
+    }
     let app = plugin_routes
         .into_iter()
         .fold(app, |app, contribution| {

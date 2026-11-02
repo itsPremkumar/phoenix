@@ -108,7 +108,9 @@ pub mod types;
 pub mod working;
 #[path = "retrieval/zettel.rs"]
 pub mod zettel;
+pub mod router;
 
+pub use router::create_router;
 pub use repo::CognitionRepo;
 pub use phoenix_memory::MemoryType;
 pub use plugin::{
