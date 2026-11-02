@@ -11,9 +11,10 @@ use crate::{engine::value, SurrealCoreStore};
 
 #[derive(Debug, Clone, SurrealValue)]
 struct ManagedRecord {
+    id: RecordId,
     record_id: String,
     owner_id: String,
-    id: String,
+    subagent_id: Option<String>,
     name: String,
     role: String,
     bot_name: Option<String>,
@@ -50,7 +51,7 @@ impl SurrealManagedSubagentRepository {
     }
     fn row(record: ManagedRecord) -> ManagedSubagentRow {
         ManagedSubagentRow {
-            id: record.id,
+            id: record.subagent_id.unwrap_or_else(|| record.record_id.clone()),
             name: record.name,
             role: record.role,
             bot_name: record.bot_name,
@@ -77,7 +78,7 @@ impl ManagedSubagentRepository for SurrealManagedSubagentRepository {
         let key = self.key(&row.name);
         let now = Self::now();
         self.core.engine().execute_with(
-            "UPSERT $id SET record_id = $rid, owner_id = $owner, id = id ?? $subagent_id, name = $name, role = $role, bot_name = $bot, parent_run_id = $parent_run, state = $state, checkpoint = $checkpoint, result = $result, last_heartbeat_at = $heartbeat, created_at = created_at ?? $created, updated_at = IF created_at = NONE { $updated } ELSE { $now };",
+            "UPSERT $id SET record_id = $rid, owner_id = $owner, subagent_id = $subagent_id, name = $name, role = $role, bot_name = $bot, parent_run_id = $parent_run, state = $state, checkpoint = $checkpoint, result = $result, last_heartbeat_at = $heartbeat, created_at = created_at ?? $created, updated_at = IF created_at = NONE { $updated } ELSE { $now };",
             vec![("id", value(Self::id(&key))), ("rid", value(key)), ("owner", value(self.owner_id.clone())), ("subagent_id", value(row.id.clone())), ("name", value(row.name.clone())), ("role", value(row.role.clone())), ("bot", value(row.bot_name.clone())), ("parent_run", value(row.parent_run_id.clone())), ("state", value(row.state.clone())), ("checkpoint", value(row.checkpoint.clone())), ("result", value(row.result.clone())), ("heartbeat", value(row.last_heartbeat_at.clone())), ("created", value(row.created_at.clone())), ("updated", value(row.updated_at.clone())), ("now", value(now))],
         ).await.map_err(Self::error)
     }
