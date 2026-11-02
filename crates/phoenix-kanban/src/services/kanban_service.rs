@@ -22,13 +22,24 @@ pub struct CardPatch {
     pub evidence: Option<String>,
 }
 
+pub type EventBroadcaster = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
+
 pub struct KanbanService {
     repository: Arc<dyn KanbanRepository>,
+    broadcaster: Option<EventBroadcaster>,
 }
 
 impl KanbanService {
     pub fn new(repository: Arc<dyn KanbanRepository>) -> Self {
-        Self { repository }
+        Self {
+            repository,
+            broadcaster: None,
+        }
+    }
+
+    pub fn with_broadcaster(mut self, broadcaster: EventBroadcaster) -> Self {
+        self.broadcaster = Some(broadcaster);
+        self
     }
 
     pub async fn get_board(&self, board_id: &str) -> Result<KanbanBoard> {
@@ -89,6 +100,14 @@ impl KanbanService {
         );
         let _ = self.repository.log_event(&event).await;
 
+        if let Some(broadcaster) = &self.broadcaster {
+            broadcaster(
+                "general",
+                "kanban-system",
+                &format!("📋 [Kanban] New card created: '{title}' in column {}", card.status),
+            );
+        }
+
         Ok(card)
     }
 
@@ -110,11 +129,19 @@ impl KanbanService {
             "card_moved",
             card_id,
             actor,
-            Some(old_status),
+            Some(old_status.clone()),
             Some(new_status.as_str().to_string()),
             note.unwrap_or_else(|| format!("Moved card to {new_status}")),
         );
         let _ = self.repository.log_event(&event).await;
+
+        if let Some(broadcaster) = &self.broadcaster {
+            broadcaster(
+                "general",
+                actor,
+                &format!("🚀 [Kanban] Card '{}' moved: {} -> {}", card.title, old_status, new_status),
+            );
+        }
 
         Ok(card)
     }

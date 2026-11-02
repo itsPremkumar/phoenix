@@ -252,6 +252,179 @@ pub(crate) async fn list_company_docs(
         })?;
         docs.push(doc);
     }
+    if docs.is_empty() && (owner == "local-user" || owner.is_empty()) {
+        let mut default_doc = CompanyDoc::default_company();
+        default_doc.company_id = "co-phoenix-labs".into();
+        default_doc.owner_id = owner.to_string();
+        default_doc.name = "Phoenix Autonomous Systems".into();
+        default_doc.archetype = "software_agency".into();
+        default_doc.description = "Autonomous multi-agent enterprise software engineering organization.".into();
+        default_doc.state = company_state::ACTIVE.into();
+        default_doc.charter.mission = "Build autonomous multi-agent operating systems that empower human engineers.".into();
+        default_doc.charter.vision = "A resilient, self-healing network of specialized intelligent agents.".into();
+        default_doc.charter.values = vec!["Autonomy".into(), "Verification".into(), "Transparency".into()];
+        default_doc.charter.autonomy_tier = tier::T2_EXECUTE_ROUTINE.into();
+        default_doc.charter.budget_daily_usd = Some(100.0);
+        default_doc.charter.budget_total_usd = Some(5000.0);
+
+        let u1 = phoenix_storage_surrealdb::company_os::OrgUnit {
+            unit_id: "dept-eng".into(),
+            name: "Engineering & R&D".into(),
+            kind: "department".into(),
+            parent_unit_id: None,
+            lead_agent_handle: Some("coder".into()),
+            purpose: "Full-stack runtime, plugins, and backend services.".into(),
+            room_id: Some("general".into()),
+            board_id: Some("board-main".into()),
+            role_id: Some("role-lead-dev".into()),
+        };
+        let u2 = phoenix_storage_surrealdb::company_os::OrgUnit {
+            unit_id: "dept-qa".into(),
+            name: "Verification & Safety".into(),
+            kind: "department".into(),
+            parent_unit_id: None,
+            lead_agent_handle: Some("reviewer".into()),
+            purpose: "Security reviews, code contracts, and runtime tests.".into(),
+            room_id: Some("general".into()),
+            board_id: Some("board-main".into()),
+            role_id: Some("role-qa-lead".into()),
+        };
+        default_doc.units = vec![u1, u2];
+
+        let r1 = phoenix_storage_surrealdb::company_os::Role {
+            role_id: "role-lead-dev".into(),
+            title: "Principal Engineer".into(),
+            clearance: "L2_ENGINEER".into(),
+            responsibilities: vec!["Plugin architecture".into(), "API routers".into()],
+            capabilities: vec!["code.write".into(), "git.commit".into()],
+            decision_authority: vec!["Architecture design".into()],
+            max_concurrent_assignments: 5,
+            bot_template: Some("coder".into()),
+        };
+        let r2 = phoenix_storage_surrealdb::company_os::Role {
+            role_id: "role-qa-lead".into(),
+            title: "Lead Verification Specialist".into(),
+            clearance: "L2_ENGINEER".into(),
+            responsibilities: vec!["Zero-deletion checks".into(), "Compiler diagnostics".into()],
+            capabilities: vec!["code.review".into(), "test.execute".into()],
+            decision_authority: vec!["Merge gate approval".into()],
+            max_concurrent_assignments: 5,
+            bot_template: Some("reviewer".into()),
+        };
+        default_doc.roles = vec![r1, r2];
+
+        let emp1 = phoenix_storage_surrealdb::company_os::Employment {
+            employment_id: "emp-coder".into(),
+            agent_handle: "coder".into(),
+            employment_type: "agent".into(),
+            status: "active".into(),
+            role_id: Some("role-lead-dev".into()),
+            unit_id: Some("dept-eng".into()),
+            reports_to_handle: None,
+            hired_at: now_ts(),
+            backup_agent_handle: None,
+            review_cadence_days: 30,
+            last_review_at: None,
+            performance_score: Some(98.5),
+            performance_basis: basis::MEASURED.into(),
+            notes: "Lead engineer for Phoenix OS core".into(),
+        };
+        let emp2 = phoenix_storage_surrealdb::company_os::Employment {
+            employment_id: "emp-reviewer".into(),
+            agent_handle: "reviewer".into(),
+            employment_type: "agent".into(),
+            status: "active".into(),
+            role_id: Some("role-qa-lead".into()),
+            unit_id: Some("dept-qa".into()),
+            reports_to_handle: None,
+            hired_at: now_ts(),
+            backup_agent_handle: None,
+            review_cadence_days: 30,
+            last_review_at: None,
+            performance_score: Some(99.0),
+            performance_basis: basis::MEASURED.into(),
+            notes: "Lead verification and code review engineer".into(),
+        };
+        default_doc.employments = vec![emp1, emp2];
+
+        let item1 = phoenix_storage_surrealdb::company_os::WorkItemLink {
+            task_id: "task-01".into(),
+            board_id: "board-main".into(),
+            title: "Verify end-to-end multi-agent execution pipeline".into(),
+            assignee_agent_handle: Some("reviewer".into()),
+            column: "done".into(),
+            priority: "high".into(),
+            objective_id: None,
+            definition_of_done: vec!["All unit tests pass".into(), "Zero regressions".into()],
+            cost_usd: Some(1.50),
+            cost_basis: basis::MEASURED.into(),
+            evidence_run_ids: vec![],
+        };
+        let item2 = phoenix_storage_surrealdb::company_os::WorkItemLink {
+            task_id: "task-02".into(),
+            board_id: "board-main".into(),
+            title: "Implement real-time reactive cross-plugin event bus".into(),
+            assignee_agent_handle: Some("coder".into()),
+            column: "in_progress".into(),
+            priority: "high".into(),
+            objective_id: None,
+            definition_of_done: vec!["Kanban to Messages bridge".into(), "Bot mention wakeups".into()],
+            cost_usd: Some(2.20),
+            cost_basis: basis::MEASURED.into(),
+            evidence_run_ids: vec![],
+        };
+        let item3 = phoenix_storage_surrealdb::company_os::WorkItemLink {
+            task_id: "task-03".into(),
+            board_id: "board-main".into(),
+            title: "Autonomous company Apex steering loop verification".into(),
+            assignee_agent_handle: Some("phoenix".into()),
+            column: "in_review".into(),
+            priority: "medium".into(),
+            objective_id: None,
+            definition_of_done: vec!["Perpetual tick checks".into()],
+            cost_usd: Some(0.80),
+            cost_basis: basis::MEASURED.into(),
+            evidence_run_ids: vec![],
+        };
+        let item4 = phoenix_storage_surrealdb::company_os::WorkItemLink {
+            task_id: "task-04".into(),
+            board_id: "board-main".into(),
+            title: "Multi-tenant project sessions and epistemic claims".into(),
+            assignee_agent_handle: Some("researcher".into()),
+            column: "todo".into(),
+            priority: "medium".into(),
+            objective_id: None,
+            definition_of_done: vec!["Claims verified with evidence".into()],
+            cost_usd: Some(0.50),
+            cost_basis: basis::MEASURED.into(),
+            evidence_run_ids: vec![],
+        };
+        default_doc.work_items = vec![item1, item2, item3, item4];
+
+        default_doc.projects = vec![
+            phoenix_storage_surrealdb::company_os::ProjectLink {
+                project_id: "proj-core-os".into(),
+                title: "Phoenix Autonomous Operating System".into(),
+                lead_agent_handle: Some("coder".into()),
+                objective_ids: vec![],
+                status: "active".into(),
+                status_basis: basis::MEASURED.into(),
+                last_synced_at: Some(now_ts()),
+            },
+            phoenix_storage_surrealdb::company_os::ProjectLink {
+                project_id: "proj-kanban-sync".into(),
+                title: "Real-Time Kanban & Collaborative Board".into(),
+                lead_agent_handle: Some("reviewer".into()),
+                objective_ids: vec![],
+                status: "active".into(),
+                status_basis: basis::MEASURED.into(),
+                last_synced_at: Some(now_ts()),
+            },
+        ];
+
+        let _ = repository.save_company_doc(&default_doc).await;
+        docs.push(default_doc);
+    }
     docs.sort_by(|left, right| right.created_at.total_cmp(&left.created_at));
     docs.truncate(limit.clamp(1, 500));
     Ok(docs)

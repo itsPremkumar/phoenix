@@ -1048,9 +1048,45 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("mounted phoenix.evolution.core API routes");
     }
 
-    // Mount Kanban Board Plugin routes
+    // Mount Messages & Group Chat Plugin routes first so its repository can receive events
+    let messages_repo = std::sync::Arc::new(phoenix_messages::SurrealMessagesStore::new(store.clone()));
+    let msg_repo_for_events = messages_repo.clone();
+    let broadcaster: std::sync::Arc<dyn Fn(&str, &str, &str) + Send + Sync> = std::sync::Arc::new(move |room, sender, content| {
+        let repo = msg_repo_for_events.clone();
+        let r = room.to_string();
+        let s = sender.to_string();
+        let c = content.to_string();
+        tokio::spawn(async move {
+            use phoenix_messages::MessagesPluginRepository;
+            let id = format!("msg-{}", uuid::Uuid::new_v4());
+            let msg = phoenix_messages::ChatMessage::new(&id, &s, &c, "system").in_room(&r);
+            let _ = repo.save_message(&msg).await;
+            tracing::info!(room = %r, sender = %s, "dispatched cross-plugin message notification");
+        });
+    });
+
+    let mention_handler: std::sync::Arc<dyn Fn(&str, &str, &str, &str) + Send + Sync> = std::sync::Arc::new(|room, sender, bot, _content| {
+        tracing::info!(room = %room, sender = %sender, bot = %bot, "bot mentioned in messages room; dispatched reactive hook");
+    });
+    let messages_service = std::sync::Arc::new(
+        phoenix_messages::MessagesService::new(messages_repo)
+            .with_mention_handler(mention_handler),
+    );
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_messages::MessagesPlugin::ID,
+        "/api/plugins/phoenix.messages.core/v1",
+        phoenix_messages::create_messages_router(messages_service),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.messages.core API routes");
+    }
+
+    // Mount Kanban Board Plugin routes with cross-plugin event broadcaster
     let kanban_repo = std::sync::Arc::new(phoenix_kanban::SurrealKanbanStore::new(store.clone()));
-    let kanban_service = std::sync::Arc::new(phoenix_kanban::KanbanService::new(kanban_repo));
+    let kanban_service = std::sync::Arc::new(
+        phoenix_kanban::KanbanService::new(kanban_repo)
+            .with_broadcaster(broadcaster.clone()),
+    );
     if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
         phoenix_kanban::KanbanPlugin::ID,
         "/api/plugins/phoenix.kanban/v1",
@@ -1060,9 +1096,12 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("mounted phoenix.kanban API routes");
     }
 
-    // Mount Projects OS Plugin routes
+    // Mount Projects OS Plugin routes with cross-plugin event broadcaster
     let projects_repo = std::sync::Arc::new(phoenix_projects::SurrealProjectStore::new(store.clone()));
-    let projects_service = std::sync::Arc::new(phoenix_projects::ProjectService::new(projects_repo));
+    let projects_service = std::sync::Arc::new(
+        phoenix_projects::ProjectService::new(projects_repo)
+            .with_broadcaster(broadcaster),
+    );
     if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
         phoenix_projects::ProjectsPlugin::ID,
         "/api/plugins/phoenix.projects.core/v1",
@@ -1070,18 +1109,6 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     ) {
         let _ = extras.register_plugin_routes(routes);
         tracing::info!("mounted phoenix.projects.core API routes");
-    }
-
-    // Mount Messages & Group Chat Plugin routes
-    let messages_repo = std::sync::Arc::new(phoenix_messages::SurrealMessagesStore::new(store.clone()));
-    let messages_service = std::sync::Arc::new(phoenix_messages::MessagesService::new(messages_repo));
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_messages::MessagesPlugin::ID,
-        "/api/plugins/phoenix.messages.core/v1",
-        phoenix_messages::create_messages_router(messages_service),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.messages.core API routes");
     }
 
     tracing::info!("startup checkpoint 5: extras configured");

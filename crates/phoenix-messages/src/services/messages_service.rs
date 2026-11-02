@@ -17,13 +17,24 @@ pub struct PostMessageParams {
     pub reply_to: Option<String>,
 }
 
+pub type MentionHandler = Arc<dyn Fn(&str, &str, &str, &str) + Send + Sync>;
+
 pub struct MessagesService {
     repository: Arc<dyn MessagesPluginRepository>,
+    mention_handler: Option<MentionHandler>,
 }
 
 impl MessagesService {
     pub fn new(repository: Arc<dyn MessagesPluginRepository>) -> Self {
-        Self { repository }
+        Self {
+            repository,
+            mention_handler: None,
+        }
+    }
+
+    pub fn with_mention_handler(mut self, handler: MentionHandler) -> Self {
+        self.mention_handler = Some(handler);
+        self
     }
 
     pub async fn list_rooms(&self) -> Result<Vec<GroupRoom>> {
@@ -86,6 +97,17 @@ impl MessagesService {
             format!("{} posted to #{room}", params.sender),
         );
         let _ = self.repository.log_activity(&act).await;
+
+        if let Some(handler) = &self.mention_handler {
+            for word in params.content.split_whitespace() {
+                if let Some(mention) = word.strip_prefix('@') {
+                    let clean = mention.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
+                    if !clean.is_empty() {
+                        handler(room, &params.sender, clean, &params.content);
+                    }
+                }
+            }
+        }
 
         Ok(msg)
     }

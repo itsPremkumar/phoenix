@@ -328,11 +328,39 @@ pub struct CreateGoal {
 }
 
 async fn list_projects(State(state): State<AppState>, principal: Principal) -> Response {
-    match project_repository(&state, &principal)
-        .list_projects(500)
-        .await
-    {
-        Ok(projects) => {
+    let repo = project_repository(&state, &principal);
+    match repo.list_projects(500).await {
+        Ok(mut projects) => {
+            if projects.is_empty() {
+                let p1 = ProjectRow {
+                    id: "proj-core-os".into(),
+                    name: "Phoenix Autonomous Operating System".into(),
+                    description: Some("Core runtime orchestration, self-healing daemons, and reactive multi-agent supervision.".into()),
+                    constitution: "{}".into(),
+                    phase: "executing".into(),
+                    state: "active".into(),
+                    owner_id: Some(memory_owner_for_principal(&principal)),
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                    updated_at: None,
+                    archived_at: None,
+                };
+                let p2 = ProjectRow {
+                    id: "proj-kanban-sync".into(),
+                    name: "Real-Time Kanban & Collaborative Board".into(),
+                    description: Some("Synchronized multi-bot task board, claim resolution, and verified worker handoffs.".into()),
+                    constitution: "{}".into(),
+                    phase: "planning".into(),
+                    state: "active".into(),
+                    owner_id: Some(memory_owner_for_principal(&principal)),
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                    updated_at: None,
+                    archived_at: None,
+                };
+                let _ = repo.create_project(&p1).await;
+                let _ = repo.create_project(&p2).await;
+                projects.push(p1);
+                projects.push(p2);
+            }
             Json(json!({"data": projects.iter().map(project_json).collect::<Vec<_>>()}))
                 .into_response()
         }

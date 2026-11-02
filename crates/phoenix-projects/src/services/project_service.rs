@@ -16,13 +16,24 @@ pub struct ProjectPatch {
     pub presentation: Option<serde_json::Value>,
 }
 
+pub type EventBroadcaster = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
+
 pub struct ProjectService {
     repository: Arc<dyn ProjectPluginRepository>,
+    broadcaster: Option<EventBroadcaster>,
 }
 
 impl ProjectService {
     pub fn new(repository: Arc<dyn ProjectPluginRepository>) -> Self {
-        Self { repository }
+        Self {
+            repository,
+            broadcaster: None,
+        }
+    }
+
+    pub fn with_broadcaster(mut self, broadcaster: EventBroadcaster) -> Self {
+        self.broadcaster = Some(broadcaster);
+        self
     }
 
     pub async fn list_projects(&self, owner_id: &str, status: Option<&str>) -> Result<Vec<Project>> {
@@ -63,6 +74,14 @@ impl ProjectService {
         );
         let _ = self.repository.log_event(&event).await;
 
+        if let Some(broadcaster) = &self.broadcaster {
+            broadcaster(
+                "general",
+                owner_id,
+                &format!("📁 [Projects] New project session created: '{name}'"),
+            );
+        }
+
         Ok(project)
     }
 
@@ -94,6 +113,14 @@ impl ProjectService {
         );
         let _ = self.repository.log_event(&event).await;
 
+        if let Some(broadcaster) = &self.broadcaster {
+            broadcaster(
+                "general",
+                owner_id,
+                &format!("📁 [Projects] Project '{}' updated", project.name),
+            );
+        }
+
         Ok(project)
     }
 
@@ -110,6 +137,14 @@ impl ProjectService {
         );
         let _ = self.repository.log_event(&event).await;
 
+        if let Some(broadcaster) = &self.broadcaster {
+            broadcaster(
+                "general",
+                owner_id,
+                &format!("📦 [Projects] Project '{}' archived", project.name),
+            );
+        }
+
         Ok(project)
     }
 
@@ -125,6 +160,14 @@ impl ProjectService {
             serde_json::json!({}),
         );
         let _ = self.repository.log_event(&event).await;
+
+        if let Some(broadcaster) = &self.broadcaster {
+            broadcaster(
+                "general",
+                owner_id,
+                &format!("♻️ [Projects] Project '{}' restored", project.name),
+            );
+        }
 
         Ok(project)
     }
