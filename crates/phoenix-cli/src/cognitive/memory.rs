@@ -392,16 +392,11 @@ fn cli_summary_service(
 
 /// Open the memory service over the configured primary database.
 async fn open_memory(config: &Config) -> Result<MemoryService> {
+    let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+        .map_err(anyhow::Error::msg)?;
+    let engine = phoenix_storage_surrealdb::SurrealEngine::open(&surreal).await?;
     let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository> =
-        if config.database.engine == phoenix_config::DatabaseEngine::Surreal {
-            let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
-            .map_err(anyhow::Error::msg)?;
-            let engine = phoenix_storage_surrealdb::SurrealEngine::open(&surreal).await?;
-            std::sync::Arc::new(phoenix_storage_surrealdb::SurrealMemoryStore::new(engine))
-        } else {
-            let (store, _) = crate::exec::open_store(config, false)?;
-            std::sync::Arc::new(store)
-        };
+        std::sync::Arc::new(phoenix_storage_surrealdb::SurrealMemoryStore::new(engine));
     Ok(MemoryService::with_repository(repository)
         .with_configured_policy(&config.memory)
         // The embedder the configuration names makes the semantic half of hybrid
@@ -891,7 +886,7 @@ async fn summarize(
     // Transcript storage belongs to the main application repository, not the memory
     // repository contract. Until thread/message SurrealDB parity is complete, resolve
     // the transcript through the existing application store explicitly.
-    let (application_store, _) = crate::exec::open_store(config, false)?;
+    let (application_store, _) = crate::exec::open_store(config, false).await?;
     let messages = application_store
         .list_messages(thread_id, args.turns.clamp(1, 500))
         .await?;

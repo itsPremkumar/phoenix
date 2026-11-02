@@ -11,7 +11,7 @@ use phoenix_core::ThreadId;
 /// List the archived windows of a thread, oldest first.
 pub async fn list(thread_id: &str, limit: usize, json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
+    let (store, _) = crate::exec::open_store(&config, false).await?;
     let id = thread_id
         .parse::<ThreadId>()
         .with_context(|| format!("`{thread_id}` is not a thread id"))?;
@@ -79,7 +79,7 @@ pub async fn show(
     json: bool,
 ) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
+    let (store, _) = crate::exec::open_store(&config, false).await?;
     let id = thread_id
         .parse::<ThreadId>()
         .with_context(|| format!("`{thread_id}` is not a thread id"))?;
@@ -147,7 +147,7 @@ pub async fn show(
 /// Search every archived window of a thread.
 pub async fn search(thread_id: &str, query: &str, limit: usize, json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
+    let (store, _) = crate::exec::open_store(&config, false).await?;
     let id = thread_id
         .parse::<ThreadId>()
         .with_context(|| format!("`{thread_id}` is not a thread id"))?;

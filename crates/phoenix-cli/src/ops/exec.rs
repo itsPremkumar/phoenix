@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
 use phoenix_agent::{AgentRunner, AgentStreamEvent, ToolCallStatus};
-use phoenix_config::{Config, ConfigLoadOptions, DatabaseEngine};
+use phoenix_config::{Config, ConfigLoadOptions};
 use phoenix_core::{
     ContentPart, EventId, MessageId, ProcessSandboxMode, RunId, Severity, ThreadId,
 };
@@ -136,7 +136,7 @@ async fn run_in_current_dir(args: &ExecArgs) -> Result<i32> {
     let output_schema = load_output_schema(args.output_schema.as_deref())?;
     let audit = security_overrides(&args);
 
-    let (store, ephemeral_path) = open_store(&config, args.ephemeral)?;
+    let (store, ephemeral_path) = open_store(&config, args.ephemeral).await?;
     let result = dispatch(&args, &config, store, output_schema, audit).await;
     if let Some(path) = ephemeral_path {
         remove_database_files(&path);
@@ -338,35 +338,20 @@ async fn apply_configured_posture(
     Ok(())
 }
 
-pub(crate) fn open_store(config: &Config, ephemeral: bool) -> Result<(Store, Option<PathBuf>)> {
-    ensure_sqlite_engine(config)?;
+pub(crate) async fn open_store(config: &Config, ephemeral: bool) -> Result<(Store, Option<PathBuf>)> {
+    let mut surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut cleanup_path = None;
     if ephemeral {
-        let path = std::env::temp_dir().join(format!("phoenix-exec-{}.db", RunId::new().simple()));
-        let store = Store::new(&path)
-            .with_context(|| format!("cannot open temporary database `{}`", path.display()))?;
-        return Ok((store, Some(path)));
+        let temp_dir = std::env::temp_dir().join(format!("phoenix-exec-{}", RunId::new().simple()));
+        surreal.endpoint = phoenix_storage_surrealdb::SurrealEndpoint::Local { path: temp_dir.clone() };
+        cleanup_path = Some(temp_dir);
     }
-    let database = PathBuf::from(&config.database.url);
-    if let Some(parent) = database.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("cannot create `{}`", parent.display()))?;
-    }
-    let store = Store::new(&database)
-        .with_context(|| format!("cannot open database `{}`", database.display()))?;
-    Ok((store, None))
-}
-
-/// Refuse SQLite-backed commands when the operator selected SurrealDB.
-///
-/// This keeps every command using the shared Store constructor from silently writing
-/// SQLite after a SurrealDB selection. SurrealDB-backed commands opt in explicitly.
-pub(crate) fn ensure_sqlite_engine(config: &Config) -> Result<()> {
-    if config.database.engine == DatabaseEngine::Surreal {
-        bail!(
-            "this Phoenix command still requires the SQLite-backed runtime; SurrealDB command coverage is partial and no silent SQLite fallback is allowed"
-        );
-    }
-    Ok(())
+    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local")
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let store = repositories.store_for_owner("local");
+    Ok((store, cleanup_path))
 }
 
 /// Export the run's usage as OTLP metrics when an endpoint is configured.
@@ -400,22 +385,16 @@ async fn export_metrics(config: &Config, run_id: &str, usage: &UsageTotals) {
     }
 }
 
-/// Best-effort removal of an ephemeral database. The agent's spawned stream task may still hold
-/// the last connection for a moment, so retry briefly before giving up.
+/// Best-effort removal of an ephemeral database.
 fn remove_database_files(path: &Path) {
-    let candidates = [
-        path.to_path_buf(),
-        PathBuf::from(format!("{}-wal", path.display())),
-        PathBuf::from(format!("{}-shm", path.display())),
-    ];
     for _ in 0..20 {
-        if candidates.iter().all(|candidate| !candidate.exists()) {
+        if !path.exists() {
             return;
         }
-        for candidate in &candidates {
-            if candidate.exists() {
-                let _ = std::fs::remove_file(candidate);
-            }
+        if path.is_dir() {
+            let _ = std::fs::remove_dir_all(path);
+        } else {
+            let _ = std::fs::remove_file(path);
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }

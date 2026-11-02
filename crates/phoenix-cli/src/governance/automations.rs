@@ -17,27 +17,10 @@ pub async fn run(args: AutomationsArgs) -> Result<()> {
     let config = load_config()?;
     // Running an automation needs AgentRunner and its tool runtime. Schedule management
     // only needs the backend-neutral repository and is supported by SurrealDB.
-    let service = match config.database.engine {
-        DatabaseEngine::Sqlite => {
-            let (store, _) = crate::exec::open_store(&config, false)?;
-            match &args.command {
-                AutomationsSubcommand::Run { .. } => runtime_service(&config, store).await?,
-                _ => AutomationService::new(std::sync::Arc::new(store)),
-            }
-        }
-        DatabaseEngine::Surreal => {
-            if matches!(&args.command, AutomationsSubcommand::Run { .. }) {
-                bail!(
-                    "SurrealDB automations can be managed, but cannot be executed until `phoenix serve` supports the SurrealDB agent runtime"
-                );
-            }
-            let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
-                    .map_err(anyhow::Error::msg)?;
-            let repositories =
-                phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
-            AutomationService::new(repositories.automations.clone())
-        }
+    let (store, _) = crate::exec::open_store(&config, false).await?;
+    let service = match &args.command {
+        AutomationsSubcommand::Run { .. } => runtime_service(&config, store).await?,
+        _ => AutomationService::new(std::sync::Arc::new(store)),
     };
     match args.command {
         AutomationsSubcommand::List { all, json } => list(&service, all, json).await,

@@ -53,7 +53,7 @@ pub fn startup_config() -> Result<()> {
 /// Run the ACP server over stdio.
 pub async fn run() -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _ephemeral) = open_store(&config, false)?;
+    let (store, _ephemeral) = open_store(&config, false).await?;
     let agent = build_agent(&config, store.clone()).await?;
     let backend = PhoenixBackend {
         agent,

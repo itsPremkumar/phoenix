@@ -7,7 +7,7 @@ use phoenix_core::{TaskId, ThreadId};
 /// Run `phoenix board list`.
 pub async fn list(thread: Option<&str>, task: Option<&str>, json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
+    let (store, _) = crate::exec::open_store(&config, false).await?;
     let thread_id = match thread {
         Some(id) => Some(
             id.parse::<ThreadId>()
@@ -67,7 +67,7 @@ pub async fn post(
     content: &str,
 ) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
+    let (store, _) = crate::exec::open_store(&config, false).await?;
     let thread_id = match thread {
         Some(id) => Some(
             id.parse::<ThreadId>()

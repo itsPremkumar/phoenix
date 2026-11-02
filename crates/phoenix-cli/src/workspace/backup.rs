@@ -9,7 +9,7 @@
 //! SQLite engine is not a backup or restore fallback.
 
 use anyhow::{Context, Result};
-use phoenix_config::{Config, ConfigError, DatabaseEngine};
+use phoenix_config::{Config, ConfigError};
 use phoenix_storage_surrealdb::{SurrealConfig, SurrealEndpoint, SurrealEngine};
 use std::path::{Path, PathBuf};
 
@@ -26,12 +26,7 @@ pub async fn run_backup(path: String) -> Result<()> {
 
 /// Back up the engine selected by `config`.
 pub(crate) async fn backup_with_config(config: &Config, target: &Path) -> Result<()> {
-    match config.database.engine {
-        DatabaseEngine::Sqlite => Err(anyhow::anyhow!(
-            "backup requires SurrealDB; the SQLite engine has been removed"
-        )),
-        DatabaseEngine::Surreal => backup_surreal(config, target).await,
-    }
+    backup_surreal(config, target).await
 }
 
 async fn backup_surreal(config: &Config, target: &Path) -> Result<()> {
@@ -85,12 +80,7 @@ fn load_config() -> Result<Config> {
 
 /// Restore the engine selected by `config`.
 pub(crate) async fn restore_with_config(config: &Config, backup: &Path) -> Result<()> {
-    match config.database.engine {
-        DatabaseEngine::Sqlite => Err(anyhow::anyhow!(
-            "restore requires SurrealDB; the SQLite engine has been removed"
-        )),
-        DatabaseEngine::Surreal => restore_surreal(config, backup).await,
-    }
+    restore_surreal(config, backup).await
 }
 
 async fn restore_surreal(config: &Config, backup: &Path) -> Result<()> {

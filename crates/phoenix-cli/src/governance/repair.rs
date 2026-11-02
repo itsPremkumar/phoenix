@@ -5,25 +5,18 @@
 //! This command is that handoff from the terminal.
 
 use anyhow::Result;
-use phoenix_config::{Config, DatabaseEngine};
+use phoenix_config::Config;
 use phoenix_orchestrator::repair;
 use phoenix_storage_surrealdb::RepairRepository;
 use std::sync::Arc;
 
 async fn repository(config: &Config) -> Result<Arc<dyn RepairRepository>> {
-    match config.database.engine {
-        DatabaseEngine::Sqlite => {
-            let (store, _) = crate::exec::open_store(config, false)?;
-            Ok(Arc::new(store))
-        }
-        DatabaseEngine::Surreal => {
-            let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal).map_err(phoenix_core::PhoenixError::Config)?;
-            let repositories =
-                phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
-            Ok(repositories.repair)
-        }
-    }
+    let surreal =
+        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+            .map_err(phoenix_core::PhoenixError::Config)?;
+    let repositories =
+        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+    Ok(repositories.repair)
 }
 
 /// The handoffs waiting for a human.

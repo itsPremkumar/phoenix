@@ -225,7 +225,7 @@ fn list_packages(registry: &Registry, query: Option<&str>, json: bool) -> Result
 /// Report the runtime plugin inventory.
 pub async fn list_linked(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _ephemeral) = crate::exec::open_store(&config, false)?;
+    let (store, _ephemeral) = crate::exec::open_store(&config, false).await?;
     let (_tools, _host, statuses) = crate::setup::build_tooling(&config, store, false)
         .await
         .map_err(|error| anyhow::anyhow!("cannot assemble the plugin host: {error}"))?;

@@ -5,25 +5,17 @@
 //! a message that is waiting.
 
 use anyhow::Result;
-use phoenix_config::{Config, DatabaseEngine};
+use phoenix_config::Config;
 use phoenix_storage_surrealdb::CrossSessionRepository;
 use std::sync::Arc;
 
 async fn repository(config: &Config) -> Result<Arc<dyn CrossSessionRepository>> {
-    match config.database.engine {
-        DatabaseEngine::Sqlite => {
-            let (store, _) = crate::exec::open_store(config, false)?;
-            Ok(Arc::new(store))
-        }
-        DatabaseEngine::Surreal => {
-            let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
-                    .map_err(anyhow::Error::msg)?;
-            let repositories =
-                phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
-            Ok(Arc::clone(&repositories.cross_session))
-        }
-    }
+    let surreal =
+        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+            .map_err(anyhow::Error::msg)?;
+    let repositories =
+        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+    Ok(Arc::clone(&repositories.cross_session))
 }
 
 /// Run `phoenix sessions list`: the sessions this runtime can reach.

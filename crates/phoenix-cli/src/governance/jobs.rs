@@ -12,36 +12,15 @@ pub async fn run(args: JobsArgs) -> Result<()> {
         Err(ConfigError::NotFound(_)) => phoenix_config::Config::default(),
         Err(error) => return Err(error.into()),
     };
-    let scheduler = match config.database.engine {
-        DatabaseEngine::Sqlite => {
-            let store = phoenix_storage_surrealdb::Store::new(std::path::Path::new(&config.database.url))
-                .map_err(|error| anyhow::anyhow!(error.public_message()))?;
-            Scheduler::new(store, crate::setup::scheduler_config(&config))
-        }
-        DatabaseEngine::Surreal => {
-            // This command only manages the durable schedule. Job execution is owned by
-            // `phoenix serve`, which still fails closed for SurrealDB until its agent
-            // runtime and side effects are backend-neutral. Do not run jobs directly
-            // from this CLI path while that runtime gate is in place.
-            if matches!(
-                &args.command,
-                JobsSubcommand::Add { .. } | JobsSubcommand::Resume { .. }
-            ) {
-                bail!(
-                    "SurrealDB scheduled jobs can be inspected or paused, but cannot be dispatched until `phoenix serve` supports the SurrealDB runtime"
-                );
-            }
-            let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
-                    .map_err(anyhow::Error::msg)?;
-            let repositories =
-                phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
-            Scheduler::with_repository(
-                Arc::clone(&repositories.scheduled_jobs),
-                crate::setup::scheduler_config(&config),
-            )
-        }
-    };
+    let surreal =
+        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+            .map_err(anyhow::Error::msg)?;
+    let repositories =
+        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+    let scheduler = Scheduler::with_repository(
+        Arc::clone(&repositories.scheduled_jobs),
+        crate::setup::scheduler_config(&config),
+    );
     match args.command {
         JobsSubcommand::List => {
             let jobs = scheduler

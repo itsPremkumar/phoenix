@@ -402,7 +402,7 @@ pub fn run() -> Result<()> {
 }
 
 async fn run_async(config: Config) -> Result<()> {
-    let (store, _ephemeral) = crate::exec::open_store(&config, false)?;
+    let (store, _ephemeral) = crate::exec::open_store(&config, false).await?;
     let usage_sink = Arc::new(crate::usage::StoreUsageSink::new(store.clone()));
     let models = phoenix_models::build_router(&config, Some(usage_sink), None)
         .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?;

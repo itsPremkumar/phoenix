@@ -5,32 +5,20 @@
 
 use std::sync::Arc;
 
-use phoenix_config::{Config, DatabaseEngine};
-use phoenix_storage_surrealdb::{IdentityRepository, Store};
+use phoenix_config::Config;
+use phoenix_storage_surrealdb::IdentityRepository;
 
 use crate::cli::{AuthArgs, AuthSubcommand};
 
 /// Run the requested authentication command.
 pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
     let config = Config::load()?;
-    let identity: Arc<dyn IdentityRepository> = match config.database.engine {
-        DatabaseEngine::Sqlite => {
-            crate::exec::ensure_sqlite_engine(&config)?;
-            let database = std::path::PathBuf::from(&config.database.url);
-            if let Some(parent) = database.parent().filter(|p| !p.as_os_str().is_empty()) {
-                std::fs::create_dir_all(parent)?;
-            }
-            Arc::new(Store::new(&database)?)
-        }
-        DatabaseEngine::Surreal => {
-            let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
-                    .map_err(anyhow::Error::msg)?;
-            let repositories =
-                phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "cli-auth").await?;
-            repositories.identity
-        }
-    };
+    let surreal =
+        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+            .map_err(anyhow::Error::msg)?;
+    let repositories =
+        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "cli-auth").await?;
+    let identity: Arc<dyn IdentityRepository> = repositories.identity;
     let auth = phoenix_api::auth::AuthService::with_repository(&config, identity.clone())?;
 
     match &args.command {

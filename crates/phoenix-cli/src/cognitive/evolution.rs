@@ -17,8 +17,8 @@ use serde_json::{json, Value};
 ///
 /// The provider layer is built from the same configuration the server uses, so a run uses the
 /// operator's configured cloud or local models.
-fn service(config: &Config) -> Result<EvolutionService> {
-    let (store, _) = crate::exec::open_store(config, false)?;
+async fn service(config: &Config) -> Result<EvolutionService> {
+    let (store, _) = crate::exec::open_store(config, false).await?;
     let evolution = EvolutionConfig::from(&config.evolution);
     evolution
         .validate()
@@ -37,7 +37,7 @@ fn load_config() -> Result<Config> {
 /// List the evolution experiments.
 pub async fn list(json_output: bool) -> Result<()> {
     let config = load_config()?;
-    let service = service(&config)?;
+    let service = service(&config).await?;
     let rows = service
         .registry()
         .store()
@@ -87,7 +87,7 @@ pub async fn list(json_output: bool) -> Result<()> {
 /// Show one experiment.
 pub async fn show(experiment_id: &str) -> Result<()> {
     let config = load_config()?;
-    let service = service(&config)?;
+    let service = service(&config).await?;
     let experiment = service
         .registry()
         .experiment(experiment_id)
@@ -128,7 +128,7 @@ pub async fn show(experiment_id: &str) -> Result<()> {
 /// Show the candidates of an experiment.
 pub async fn candidates(experiment_id: &str) -> Result<()> {
     let config = load_config()?;
-    let service = service(&config)?;
+    let service = service(&config).await?;
     let candidates = service.registry().candidates(experiment_id).await?;
     if candidates.is_empty() {
         println!("This experiment produced no candidates.");
@@ -162,7 +162,7 @@ pub async fn start(
     baseline: Option<&str>,
 ) -> Result<()> {
     let config = load_config()?;
-    let mut service = service(&config)?;
+    let mut service = service(&config).await?;
     let kind = TargetKind::parse(target_kind.trim())
         .ok_or_else(|| anyhow::anyhow!("unknown target kind `{target_kind}`"))?;
     let target = EvolutionTarget::new(kind, target_name.trim().to_string());
@@ -250,7 +250,7 @@ pub async fn approve(
     reason: Option<&str>,
 ) -> Result<()> {
     let config = load_config()?;
-    let service = service(&config)?;
+    let service = service(&config).await?;
     let result = service
         .approve(experiment_id, candidate_id, "operator", reason)
         .await?;
@@ -273,7 +273,7 @@ pub async fn promote(
     reason: Option<&str>,
 ) -> Result<()> {
     let config = load_config()?;
-    let service = service(&config)?;
+    let service = service(&config).await?;
     let result = service
         .promote(experiment_id, candidate_id, "operator", reason)
         .await?;
@@ -298,7 +298,7 @@ pub async fn rollback(
     reason: Option<&str>,
 ) -> Result<()> {
     let config = load_config()?;
-    let service = service(&config)?;
+    let service = service(&config).await?;
     let result = service
         .rollback(experiment_id, version, "operator", reason)
         .await?;
@@ -318,7 +318,7 @@ pub async fn rollback(
 /// Export an experiment's report.
 pub async fn report(experiment_id: &str) -> Result<()> {
     let config = load_config()?;
-    let service = service(&config)?;
+    let service = service(&config).await?;
     let experiment = service
         .registry()
         .experiment(experiment_id)

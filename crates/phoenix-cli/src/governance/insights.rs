@@ -266,31 +266,16 @@ pub async fn run(args: InsightsArgs) -> Result<()> {
         Err(phoenix_config::ConfigError::NotFound(_)) => phoenix_config::Config::default(),
         Err(error) => return Err(error.into()),
     };
-    let records = match config.database.engine {
-        phoenix_config::DatabaseEngine::Sqlite => {
-            let store = phoenix_storage_surrealdb::Store::new(std::path::Path::new(&config.database.url))
-                .map_err(|error| anyhow::anyhow!(error.public_message()))?;
-            phoenix_storage_surrealdb::UsageRepository::list_usage_records(
-                &store,
-                args.run.clone(),
-                args.limit.clamp(1, 500),
-            )
-            .await
-            .map_err(|error| anyhow::anyhow!(error.public_message()))?
-        }
-        phoenix_config::DatabaseEngine::Surreal => {
-            let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
-                    .map_err(anyhow::Error::msg)?;
-            let repositories =
-                phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
-            repositories
-                .usage
-                .list_usage_records(args.run.clone(), args.limit.clamp(1, 500))
-                .await
-                .map_err(|error| anyhow::anyhow!(error.public_message()))?
-        }
-    };
+    let surreal =
+        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+            .map_err(anyhow::Error::msg)?;
+    let repositories =
+        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+    let records = repositories
+        .usage
+        .list_usage_records(args.run.clone(), args.limit.clamp(1, 500))
+        .await
+        .map_err(|error| anyhow::anyhow!(error.public_message()))?;
     let report = build(&records);
     if args.json {
         let payload = serde_json::json!({

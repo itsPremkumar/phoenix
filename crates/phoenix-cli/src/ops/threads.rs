@@ -1,7 +1,7 @@
 //! `phoenix threads` — inspect persisted threads.
 
 use anyhow::{bail, Context, Result};
-use phoenix_config::{Config, ConfigError, DatabaseEngine};
+use phoenix_config::{Config, ConfigError};
 use phoenix_core::ThreadId;
 use phoenix_storage_surrealdb::{ConversationRepository, RunRepository};
 use std::sync::Arc;
@@ -12,26 +12,15 @@ struct ThreadRepositories {
 }
 
 async fn repositories(config: &Config) -> Result<ThreadRepositories> {
-    match config.database.engine {
-        DatabaseEngine::Sqlite => {
-            let (store, _) = crate::exec::open_store(config, false)?;
-            Ok(ThreadRepositories {
-                conversations: Arc::new(store.clone()),
-                runs: Arc::new(store.clone()),
-            })
-        }
-        DatabaseEngine::Surreal => {
-            let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
-                    .map_err(anyhow::Error::msg)?;
-            let repositories =
-                phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
-            Ok(ThreadRepositories {
-                conversations: Arc::clone(&repositories.conversations),
-                runs: Arc::clone(&repositories.runs),
-            })
-        }
-    }
+    let surreal =
+        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+            .map_err(anyhow::Error::msg)?;
+    let repositories =
+        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+    Ok(ThreadRepositories {
+        conversations: Arc::clone(&repositories.conversations),
+        runs: Arc::clone(&repositories.runs),
+    })
 }
 
 fn load_config() -> Result<Config> {

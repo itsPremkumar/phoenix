@@ -10,7 +10,7 @@ use phoenix_storage_surrealdb::effects::EffectVerdict;
 
 pub async fn list(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
+    let (store, _) = crate::exec::open_store(&config, false).await?;
     let summary = store.side_effect_summary().await?;
     let effects = store.list_unaccounted_side_effects(200).await?;
     if json {
@@ -57,7 +57,7 @@ pub async fn reconcile(id: &str, verdict: &str, note: Option<&str>) -> Result<()
         bail!("the verdict must be ok, failed or unknown");
     };
     let config = Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
+    let (store, _) = crate::exec::open_store(&config, false).await?;
     match store.reconcile_side_effect(id, verdict, note).await? {
         Some(effect) => {
             println!(

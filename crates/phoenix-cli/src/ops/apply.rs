@@ -49,7 +49,7 @@ pub async fn run(args: ApplyArgs) -> Result<i32> {
         .parse()
         .map_err(|_| anyhow::anyhow!("`{}` is not a task id", args.task_id))?;
 
-    let (store, _ephemeral) = exec::open_store(&config, false)?;
+    let (store, _ephemeral) = exec::open_store(&config, false).await?;
     let cwd = std::env::current_dir().context("cannot resolve the current directory")?;
     apply_task_diff(&store, task_id, &cwd).await?;
     println!("Successfully applied diff");

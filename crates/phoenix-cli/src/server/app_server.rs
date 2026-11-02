@@ -59,7 +59,7 @@ pub fn client() -> Result<()> {
 #[cfg(not(windows))]
 pub async fn serve_daemon(socket_path: &std::path::Path) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _ephemeral) = open_store(&config, false)?;
+    let (store, _ephemeral) = open_store(&config, false).await?;
     if socket_path.exists() {
         std::fs::remove_file(socket_path)
             .with_context(|| format!("cannot replace the socket {}", socket_path.display()))?;
@@ -124,7 +124,7 @@ pub async fn serve_daemon(socket_path: &std::path::Path) -> Result<()> {
 /// The state every daemon connection needs.
 async fn daemon_state() -> Result<(Config, Store)> {
     let config = Config::load().unwrap_or_default();
-    let (store, _ephemeral) = open_store(&config, false)?;
+    let (store, _ephemeral) = open_store(&config, false).await?;
     Ok((config, store))
 }
 
@@ -199,12 +199,14 @@ where
 /// Run the app server until the client disconnects.
 pub fn run() -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _ephemeral) = open_store(&config, false)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .context("cannot start the app-server runtime")?;
-    runtime.block_on(serve(config, store))
+    runtime.block_on(async {
+        let (store, _ephemeral) = open_store(&config, false).await?;
+        serve(config, store).await
+    })
 }
 
 /// Print the startup requirements as JSON without starting the server.

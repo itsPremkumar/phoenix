@@ -4931,9 +4931,35 @@ impl Store {
     }
     #[allow(unused_variables)]
     pub fn new(path: &std::path::Path) -> phoenix_core::Result<Self> {
-        Err(PhoenixError::Unavailable(
-            "Store::new no longer opens a file database; open SurrealRepositories and use store_for_owner".into(),
-        ))
+        let endpoint = if path.as_os_str().is_empty() || path == std::path::Path::new(":memory:") {
+            crate::config::SurrealEndpoint::Memory
+        } else {
+            crate::config::SurrealEndpoint::Local {
+                path: path.to_path_buf(),
+            }
+        };
+        let cfg = crate::config::SurrealConfig {
+            endpoint,
+            namespace: "phoenix".into(),
+            database: "phoenix".into(),
+            username: None,
+            password: None,
+        };
+        let open_fut = async {
+            let repos = crate::SurrealRepositories::open(&cfg, "local")
+                .await
+                .map_err(|e| phoenix_core::PhoenixError::Internal(e.to_string()))?;
+            Ok(repos.store_for_owner("local"))
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            tokio::task::block_in_place(|| handle.block_on(open_fut))
+        } else {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| phoenix_core::PhoenixError::Internal(e.to_string()))?;
+            rt.block_on(open_fut)
+        }
     }
     #[allow(unused_variables)]
     pub async fn health_check(&self) -> phoenix_core::Result<()> {

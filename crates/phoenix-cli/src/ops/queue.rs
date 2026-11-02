@@ -10,7 +10,7 @@ use phoenix_core::ThreadId;
 /// Run `phoenix queue THREAD_ID MESSAGE` or `phoenix queue --list THREAD_ID`.
 pub async fn run(thread_id: &str, message: Option<String>, list: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _ephemeral) = crate::exec::open_store(&config, false)?;
+    let (store, _ephemeral) = crate::exec::open_store(&config, false).await?;
     let thread: ThreadId = thread_id
         .parse()
         .map_err(|_| anyhow::anyhow!("`{thread_id}` is not a thread id"))?;

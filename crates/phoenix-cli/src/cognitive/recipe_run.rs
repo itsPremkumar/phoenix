@@ -22,7 +22,7 @@ pub async fn run(name: &str, params: &[String], json: bool, thread: Option<&str>
         .map_err(|error| anyhow::anyhow!("{error}"))?;
 
     let config = Config::load().unwrap_or_default();
-    let (store, _ephemeral) = open_store(&config, false)?;
+    let (store, _ephemeral) = open_store(&config, false).await?;
     let thread_id = resolve_thread(&store, thread).await?;
     let agent = build_agent(&config, store.clone()).await?;
     let runner = RecipeRunner::new(agent);
@@ -44,7 +44,7 @@ pub async fn run(name: &str, params: &[String], json: bool, thread: Option<&str>
 /// resume cannot turn a bounded retry policy into an unbounded one.
 pub async fn resume(run_id: &str, json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _ephemeral) = open_store(&config, false)?;
+    let (store, _ephemeral) = open_store(&config, false).await?;
     let agent = build_agent(&config, store.clone()).await?;
     let runner = RecipeRunner::new(agent);
     let outcome = runner.resume(run_id).await?;
@@ -59,7 +59,7 @@ pub async fn resume(run_id: &str, json: bool) -> Result<()> {
 /// List the recorded recipe runs.
 pub async fn runs(thread: Option<&str>, json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _ephemeral) = open_store(&config, false)?;
+    let (store, _ephemeral) = open_store(&config, false).await?;
     let rows = match thread {
         Some(thread) => store.list_recipe_runs_for_thread(thread, 100).await?,
         None => store.list_resumable_recipe_runs(100).await?,

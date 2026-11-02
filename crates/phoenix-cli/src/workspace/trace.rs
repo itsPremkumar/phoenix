@@ -1,7 +1,7 @@
 //! `phoenix trace THREAD_ID` — replay persisted rollout events for a thread.
 
 use anyhow::{Context, Result};
-use phoenix_config::{Config, ConfigError, DatabaseEngine};
+use phoenix_config::{Config, ConfigError};
 use phoenix_core::ThreadId;
 use phoenix_storage_surrealdb::RunRepository;
 use std::sync::Arc;
@@ -12,20 +12,12 @@ pub async fn run(thread_id: &str, json: bool) -> Result<()> {
         Err(ConfigError::NotFound(_)) => Config::default(),
         Err(error) => return Err(error.into()),
     };
-    let repository: Arc<dyn RunRepository> = match config.database.engine {
-        DatabaseEngine::Sqlite => {
-            let (store, _) = crate::exec::open_store(&config, false)?;
-            Arc::new(store)
-        }
-        DatabaseEngine::Surreal => {
-            let surreal =
-                phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
-                    .map_err(anyhow::Error::msg)?;
-            let repositories =
-                phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
-            Arc::clone(&repositories.runs)
-        }
-    };
+    let surreal =
+        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+            .map_err(anyhow::Error::msg)?;
+    let repositories =
+        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+    let repository: Arc<dyn RunRepository> = Arc::clone(&repositories.runs);
     let thread: ThreadId = thread_id
         .parse()
         .with_context(|| format!("`{thread_id}` is not a thread id"))?;

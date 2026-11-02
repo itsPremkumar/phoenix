@@ -198,7 +198,7 @@ async fn service(
         None => None,
     };
 
-    let (store, _) = crate::exec::open_store(config, false)?;
+    let (store, _) = crate::exec::open_store(config, false).await?;
     let store = Arc::new(store);
     let models = phoenix_models::build_router(config, None, None)
         .map_err(|error| anyhow::anyhow!("could not build the provider router: {error}"))?;
@@ -518,6 +518,7 @@ pub async fn check(overrides: Overrides) -> Result<()> {
             config.clone(),
             Arc::new(
                 crate::exec::open_store(&config, false)
+                    .await
                     .map_err(|error| anyhow::anyhow!("{error}"))?
                     .0,
             ),
@@ -981,7 +982,7 @@ pub async fn demo(task: Option<String>, overrides: Overrides) -> Result<()> {
         FileTaskAdapter::new("demo", tasks, paths.base.clone(), substrate, prompts, None)
             .map_err(|error| anyhow::anyhow!("{error}"))?,
     );
-    let (store, _) = crate::exec::open_store(&config, false)?;
+    let (store, _) = crate::exec::open_store(&config, false).await?;
     let service = HarnessService::new(adapter, proposer, settings).with_store(Arc::new(store));
     let result = service
         .run_task(&task_id)

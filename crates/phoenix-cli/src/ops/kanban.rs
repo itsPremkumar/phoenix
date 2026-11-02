@@ -34,7 +34,7 @@ const COLUMNS: &[&str] = &[
 /// Run `phoenix kanban`.
 pub async fn run(args: KanbanArgs) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
+    let (store, _) = crate::exec::open_store(&config, false).await?;
     match args.command {
         KanbanSubcommand::List(args) => list(&store, args).await,
         KanbanSubcommand::Add(args) => add(&store, args).await,

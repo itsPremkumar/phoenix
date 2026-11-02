@@ -50,7 +50,7 @@ pub async fn list(json: bool) -> Result<()> {
 /// so the policy, the approvals and the output bounds still apply.
 pub async fn serve() -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _ephemeral) = crate::exec::open_store(&config, false)?;
+    let (store, _ephemeral) = crate::exec::open_store(&config, false).await?;
     let (tools, _plugin_host, _statuses) =
         crate::setup::build_tooling(&config, store.clone(), false)
             .await

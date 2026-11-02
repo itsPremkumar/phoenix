@@ -8,7 +8,7 @@ use phoenix_config::Config;
 
 pub async fn run(path: &str, json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
+    let (store, _) = crate::exec::open_store(&config, false).await?;
     let path = path.trim();
     if path.is_empty() {
         anyhow::bail!("the path must not be empty");
