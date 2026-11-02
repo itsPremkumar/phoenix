@@ -7,6 +7,14 @@ pub mod routes;
 pub mod server;
 
 pub use plugin::ApiPlugin;
+
+// Domain plugin re-exports:
+pub use phoenix_cognition::{self as cognition_plugin, CognitionPlugin};
+pub use phoenix_company::{self as company_plugin, CompanyPlugin};
+pub use phoenix_evolution::{self as evolution_plugin, EvolutionPlugin};
+pub use phoenix_fleet::{self as fleet_plugin, FleetPlugin};
+pub use phoenix_governance::{self as governance_plugin, GovernancePlugin};
+pub use phoenix_workforce::{self as workforce_plugin, WorkforcePlugin};
 mod background_jobs;
 #[cfg(test)]
 mod approval_tests;
@@ -1461,6 +1469,55 @@ pub fn router_with_extras(
             namespace: "/api/durable".into(),
             router: phoenix_durable_api::router(durable),
         });
+    }
+
+    // Mount core microkernel domain plugins if not already registered by extras
+    if !plugin_routes.iter().any(|r| r.plugin_id == phoenix_workforce::WorkforcePlugin::ID) {
+        let workforce_plugin = phoenix_workforce::WorkforcePlugin::new();
+        if let Ok(routes) = PluginApiRoutes::new(
+            phoenix_workforce::WorkforcePlugin::ID,
+            format!("/api/plugins/{}/v1", phoenix_workforce::WorkforcePlugin::ID),
+            phoenix_workforce::create_router(workforce_plugin.roster()),
+        ) {
+            plugin_routes.push(routes);
+        }
+    }
+    if !plugin_routes.iter().any(|r| r.plugin_id == phoenix_governance::GovernancePlugin::ID) {
+        let gov_plugin = phoenix_governance::GovernancePlugin::new();
+        if let Ok(routes) = PluginApiRoutes::new(
+            phoenix_governance::GovernancePlugin::ID,
+            format!("/api/plugins/{}/v1", phoenix_governance::GovernancePlugin::ID),
+            phoenix_governance::create_router(gov_plugin.estop()),
+        ) {
+            plugin_routes.push(routes);
+        }
+    }
+    if !plugin_routes.iter().any(|r| r.plugin_id == phoenix_company::CompanyPlugin::ID) {
+        if let Ok(routes) = PluginApiRoutes::new(
+            phoenix_company::CompanyPlugin::ID,
+            format!("/api/plugins/{}/v1", phoenix_company::CompanyPlugin::ID),
+            phoenix_company::create_router(),
+        ) {
+            plugin_routes.push(routes);
+        }
+    }
+    if !plugin_routes.iter().any(|r| r.plugin_id == phoenix_fleet::FleetPlugin::ID) {
+        if let Ok(routes) = PluginApiRoutes::new(
+            phoenix_fleet::FleetPlugin::ID,
+            format!("/api/plugins/{}/v1", phoenix_fleet::FleetPlugin::ID),
+            phoenix_fleet::create_router(),
+        ) {
+            plugin_routes.push(routes);
+        }
+    }
+    if !plugin_routes.iter().any(|r| r.plugin_id == phoenix_evolution::EvolutionPlugin::ID) {
+        if let Ok(routes) = PluginApiRoutes::new(
+            phoenix_evolution::EvolutionPlugin::ID,
+            format!("/api/plugins/{}/v1", phoenix_evolution::EvolutionPlugin::ID),
+            phoenix_evolution::create_router(),
+        ) {
+            plugin_routes.push(routes);
+        }
     }
     let app = plugin_routes
         .into_iter()
