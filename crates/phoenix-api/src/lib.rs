@@ -1231,7 +1231,6 @@ pub fn router_with_extras(
         .merge(routes::execution::router())
         .merge(routes::parity::router())
         .merge(memory_routes)
-        .merge(workforce::router())
         .layer(middleware::from_fn(
             move |headers: HeaderMap, request, next: Next| {
                 let static_token = api_token

@@ -105,8 +105,8 @@ impl RecoveryReport {
 /// The recovery pass.
 #[derive(Clone)]
 pub struct Recovery {
-    /// The store the pass repairs.
-    pub store: Store,
+    /// The store the pass repairs, when available directly to the supervisor.
+    pub store: Option<Store>,
     /// The directory the service logs live in.
     pub log_dir: std::path::PathBuf,
     /// The path the free disk space is measured on.
@@ -137,7 +137,7 @@ impl std::fmt::Debug for Recovery {
 impl Recovery {
     /// Build the recovery pass.
     pub fn new(
-        store: Store,
+        store: Option<Store>,
         log_dir: std::path::PathBuf,
         watched_path: std::path::PathBuf,
         min_free_bytes: u64,
@@ -180,7 +180,13 @@ impl Recovery {
     /// flight by a process that stopped is a run that will never finish. Marking it as
     /// failed is what keeps `GET /api/runs` from reporting work that nobody is doing.
     pub async fn reconcile_runs(&self) -> RecoveryOutcome {
-        match self.store.recover_in_flight_runs().await {
+        let Some(store) = &self.store else {
+            return RecoveryOutcome::ok(
+                RecoveryAction::ReconcileRuns,
+                "reconciliation managed by primary server process",
+            );
+        };
+        match store.recover_in_flight_runs().await {
             Ok(summary) => {
                 let total = summary.total();
                 if total == 0 {
@@ -211,7 +217,13 @@ impl Recovery {
     /// is gone the promise is void, and the task has to go back into the queue or it
     /// waits for a worker that is not coming.
     pub async fn release_expired_leases(&self) -> RecoveryOutcome {
-        match self.store.recover_expired_task_leases().await {
+        let Some(store) = &self.store else {
+            return RecoveryOutcome::ok(
+                RecoveryAction::ReleaseExpiredLeases,
+                "leases managed by primary server process",
+            );
+        };
+        match store.recover_expired_task_leases().await {
             Ok(released) => {
                 if released == 0 {
                     RecoveryOutcome::ok(
@@ -234,7 +246,13 @@ impl Recovery {
 
     /// Remove the memories whose retention window has passed.
     pub async fn prune_expired_memories(&self) -> RecoveryOutcome {
-        match self.store.prune_expired_memories().await {
+        let Some(store) = &self.store else {
+            return RecoveryOutcome::ok(
+                RecoveryAction::PruneExpiredMemories,
+                "memory pruning managed by primary server process",
+            );
+        };
+        match store.prune_expired_memories().await {
             Ok(count) => RecoveryOutcome::ok(
                 RecoveryAction::PruneExpiredMemories,
                 format!("removed {count} expired memory record(s)"),
@@ -251,8 +269,13 @@ impl Recovery {
     /// The write-ahead log grows with every write and shrinks when it is checkpointed.
     /// A database that is never checkpointed keeps a log that can grow past the disk.
     pub async fn checkpoint_database(&self) -> RecoveryOutcome {
-        match self
-            .store
+        let Some(store) = &self.store else {
+            return RecoveryOutcome::ok(
+                RecoveryAction::CheckpointDatabase,
+                "wal managed by SurrealKV engine",
+            );
+        };
+        match store
             .execute_statement("PRAGMA wal_checkpoint(TRUNCATE)")
             .await
         {

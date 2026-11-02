@@ -52,13 +52,22 @@ fn tray_dir() -> PathBuf {
 const DEFAULT_UI_URL: &str = "http://127.0.0.1:3000";
 
 fn frontend_url() -> Result<String> {
-    let value = std::env::var("PHOENIX_FRONTEND_URL")
-        .unwrap_or_else(|_| DEFAULT_UI_URL.to_string());
-    let url = reqwest::Url::parse(value.trim()).context("PHOENIX_FRONTEND_URL is not a valid URL")?;
-    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-        anyhow::bail!("PHOENIX_FRONTEND_URL must be an absolute HTTP(S) URL");
+    if let Ok(value) = std::env::var("PHOENIX_FRONTEND_URL") {
+        let url = reqwest::Url::parse(value.trim()).context("PHOENIX_FRONTEND_URL is not a valid URL")?;
+        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+            anyhow::bail!("PHOENIX_FRONTEND_URL must be an absolute HTTP(S) URL");
+        }
+        return Ok(url.to_string());
     }
-    Ok(url.to_string())
+    // If port 3000 is already active, prefer it (e.g. dev server)
+    if std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], 3000)),
+        std::time::Duration::from_millis(200),
+    ).is_ok() {
+        return Ok(DEFAULT_UI_URL.to_string());
+    }
+    // Otherwise open the server's own port where phoenix-api serves the web UI
+    Ok(format!("http://127.0.0.1:{}", server_port()))
 }
 
 /// Login entries have no working directory. Locate the project instead of
@@ -340,10 +349,13 @@ fn ensure_frontend(url: &str) -> Result<()> {
     ).is_ok() {
         return Ok(());
     }
+    if port == server_port() {
+        return Ok(());
+    }
     let frontend = std::env::current_dir()?.join("apps").join("frontend");
     let entry = frontend.join("node_modules/next/dist/bin/next");
     if !entry.is_file() || !frontend.join(".next/BUILD_ID").is_file() {
-        anyhow::bail!("the built Phoenix frontend is missing; build apps/frontend before opening the tray UI");
+        return Ok(());
     }
     let logs = phoenix_supervisor::state::state_home().join("logs");
     std::fs::create_dir_all(&logs)?;

@@ -16,7 +16,6 @@ pub fn router() -> Router<AppState> {
         .merge(auth::router())
         .merge(threads::router())
         .merge(sessions::router())
-        .merge(models::router())
         .merge(policy::router())
         .merge(usage::router())
         .merge(self_status::router())

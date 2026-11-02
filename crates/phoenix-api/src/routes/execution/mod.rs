@@ -33,5 +33,4 @@ pub fn router() -> Router<AppState> {
         .merge(mods::router())
         .merge(operations::router())
         .merge(operator::router())
-        .merge(world::router())
 }

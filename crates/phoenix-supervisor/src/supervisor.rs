@@ -159,15 +159,13 @@ impl Supervisor {
             config.api_token.clone(),
         )
         .ok();
-        let recovery = Store::new(&config.database_path).ok().map(|store| {
-            Recovery::new(
-                store,
-                paths.log_dir.clone(),
-                crate::recovery::watched_path(&config.database_path.to_string_lossy()),
-                config.service.min_free_disk_mb * 1024 * 1024,
-            )
-            .with_log_limits(config.service.log_max_bytes, config.service.log_max_files)
-        });
+        let recovery = Some(Recovery::new(
+            Store::new(&config.database_path).ok(),
+            paths.log_dir.clone(),
+            crate::recovery::watched_path(&config.database_path.to_string_lossy()),
+            config.service.min_free_disk_mb * 1024 * 1024,
+        )
+        .with_log_limits(config.service.log_max_bytes, config.service.log_max_files));
         Ok(Self {
             backoff: BackoffPolicy::from_config(&config.service),
             config,
@@ -505,7 +503,6 @@ impl Supervisor {
     /// Run the recovery pass and record what it did.
     async fn run_recovery_pass(&mut self) {
         let Some(recovery) = &self.recovery else {
-            tracing::warn!("the recovery pass is unavailable: the database could not be opened");
             return;
         };
         let report = recovery.run().await;

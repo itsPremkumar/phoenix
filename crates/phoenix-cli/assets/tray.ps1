@@ -212,6 +212,11 @@ $tray.Icon = $iconActive
 $tray.Text = 'Phoenix - starting'
 $tray.Visible = $true
 $tray.ContextMenuStrip = $context
+$tray.add_MouseClick({
+    if ($_.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
+        Open-PhoenixUi
+    }
+})
 $tray.add_MouseDoubleClick({
     if ($_.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
         Open-PhoenixUi

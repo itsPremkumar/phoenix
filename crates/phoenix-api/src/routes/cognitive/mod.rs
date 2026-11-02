@@ -65,7 +65,6 @@ impl PhoenixPlugin for CognitiveApiPlugin {
 pub fn router() -> Router<AppState> {
     Router::new()
         .merge(plan_mode::router())
-        .merge(memory::router())
         .merge(letta::router())
         .merge(context_windows::router())
         .merge(brain::router())

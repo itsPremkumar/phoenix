@@ -76,7 +76,11 @@ fn supervisor_config(config: &Config, program: PathBuf) -> Result<SupervisorConf
         current_dir: std::env::current_dir().ok(),
         health_base_url: format!("http://{}:{}", config.server.bind, config.server.port),
         api_token: token,
-        database_path: PathBuf::from(&config.database.url),
+        database_path: if config.database.engine == phoenix_config::DatabaseEngine::Surreal {
+            PathBuf::from(config.database.surreal.path.as_deref().unwrap_or("phoenix.surrealdb"))
+        } else {
+            PathBuf::from(&config.database.url)
+        },
         state_home: phoenix_supervisor::state::state_home(),
     })
 }
