@@ -12,8 +12,57 @@ pub mod inventory;
 pub mod quality;
 pub mod repair;
 
+use async_trait::async_trait;
 use axum::Router;
+use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use crate::AppState;
+
+/// Phoenix Governance API Plugin (`phoenix.api.governance`).
+#[derive(Default)]
+pub struct GovernanceApiPlugin;
+
+impl GovernanceApiPlugin {
+    pub const ID: &'static str = "phoenix.api.governance";
+
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+#[async_trait]
+impl PhoenixPlugin for GovernanceApiPlugin {
+    fn manifest(&self) -> PluginManifest {
+        let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
+        manifest.category = Some(PluginCategory::new("safety", "governance"));
+        manifest.capabilities.extend([
+            "governance.audit".into(),
+            "governance.effects".into(),
+            "governance.estop".into(),
+            "governance.invariants".into(),
+            "governance.repair".into(),
+            "governance.quality".into(),
+            "governance.contracts".into(),
+            "governance.evidence".into(),
+        ]);
+        manifest.requested_permissions.insert("safety.estop".into());
+        manifest.requested_permissions.insert("safety.audit".into());
+        manifest
+    }
+
+    async fn activate(&self, _context: PluginContext) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "Governance API plugin activated");
+        Ok(())
+    }
+
+    async fn deactivate(&self) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "Governance API plugin deactivated");
+        Ok(())
+    }
+
+    async fn health_check(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()

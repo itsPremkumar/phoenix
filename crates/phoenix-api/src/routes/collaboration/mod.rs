@@ -14,8 +14,57 @@ pub mod subagent_batches;
 pub mod supervision;
 pub mod teams;
 
+use async_trait::async_trait;
 use axum::Router;
+use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use crate::AppState;
+
+/// Phoenix Collaboration API Plugin (`phoenix.api.collaboration`).
+#[derive(Default)]
+pub struct CollaborationApiPlugin;
+
+impl CollaborationApiPlugin {
+    pub const ID: &'static str = "phoenix.api.collaboration";
+
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+#[async_trait]
+impl PhoenixPlugin for CollaborationApiPlugin {
+    fn manifest(&self) -> PluginManifest {
+        let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
+        manifest.category = Some(PluginCategory::new("agents", "collaboration"));
+        manifest.capabilities.extend([
+            "collaboration.batches".into(),
+            "collaboration.supervision".into(),
+            "collaboration.delegation".into(),
+            "collaboration.groups".into(),
+            "collaboration.teams".into(),
+            "collaboration.council".into(),
+            "collaboration.experts".into(),
+            "collaboration.peers".into(),
+            "collaboration.arena".into(),
+            "collaboration.mesh".into(),
+        ]);
+        manifest
+    }
+
+    async fn activate(&self, _context: PluginContext) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "Collaboration API plugin activated");
+        Ok(())
+    }
+
+    async fn deactivate(&self) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "Collaboration API plugin deactivated");
+        Ok(())
+    }
+
+    async fn health_check(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
