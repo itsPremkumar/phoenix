@@ -249,5 +249,5 @@ test("all 7 policy routes are registered and composed by the Rust API", () => {
     ["GET", "/api/policy/approvals"],
     ["POST", "/api/policy/approvals"],
     ["POST", "/api/policy/approvals/{request_id}/decide"],
-  ], { files: ["routes/policy.rs"], mounts: [coreMount("routes::policy::router()")] });
+  ], { files: ["routes/core/policy.rs"], mounts: [{ file: "routes/core/mod.rs", contribution: "policy::router()" }, coreMount("routes::core::router()")] });
 });

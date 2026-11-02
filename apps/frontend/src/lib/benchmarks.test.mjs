@@ -182,5 +182,5 @@ test("all 3 benchmark routes are registered and composed by the Rust API", () =>
     ["GET", "/api/benchmarks/suites"],
     ["POST", "/api/benchmarks/suites/{name}/run"],
     ["GET", "/api/benchmarks/results"],
-  ], { files: ["routes/operations.rs"], mounts: [coreMount("routes::operations::router()")] });
+  ], { files: ["routes/execution/operations.rs"], mounts: [{ file: "routes/execution/mod.rs", contribution: "operations::router()" }, coreMount("routes::execution::router()")] });
 });
