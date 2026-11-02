@@ -265,7 +265,7 @@ pub fn report(config: &Config) -> Vec<Feature> {
     features.push(Feature {
         name: "image_generation",
         state: match (&config.tools.image_generation, &config.tools.image_model) {
-            (true, Some(model)) => FeatureState::Enabled,
+            (true, Some(_model)) => FeatureState::Enabled,
             (true, None) => FeatureState::Unavailable,
             _ => FeatureState::Available,
         },

@@ -1023,7 +1023,7 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
         let runtime = state.config.providers.iter().find(|provider| provider.id == entry.id);
         let saved_api_key_env = persisted
             .and_then(|record| record.body.get("api_key_env").and_then(Value::as_str));
-        let api_key_env = saved_api_key_env.or(entry.key_env.as_deref());
+        let _api_key_env = saved_api_key_env.or(entry.key_env.as_deref());
         let env_key = saved_api_key_env
             .and_then(|name| std::env::var(name).ok())
             .or_else(|| entry.key_env.as_deref().and_then(|name| std::env::var(name).ok()))

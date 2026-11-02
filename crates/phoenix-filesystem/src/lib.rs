@@ -1,4 +1,5 @@
 //! Phoenix Filesystem Plugin (`phoenix.filesystem`).
+#![allow(dead_code)]
 //!
 //! Provides path-jailed file inspection, modification, directory listing,
 //! and recursive search capabilities as a standalone, reusable plugin.

@@ -271,7 +271,7 @@ fn match_class(pattern: &[char], at: usize, candidate: Option<char>) -> Option<(
     let mut first = true;
     while cursor < pattern.len() {
         if pattern[cursor] == ']' && !first {
-            let Some(candidate) = candidate else {
+            let Some(_candidate) = candidate else {
                 return Some((false, cursor + 1));
             };
             return Some((matched != negated, cursor + 1));

@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::{header, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{get, post};
 
 use axum::{Json, Router};
 use serde_json::{json, Value};

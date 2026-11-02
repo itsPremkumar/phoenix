@@ -26,7 +26,7 @@ use phoenix_identity::Principal;
 use phoenix_storage_surrealdb::AssistantRepository;
 
 use super::{
-    bad, conflict, created, journal, ledger_for, limit_from, load, map_error, new_id, not_found, ok,
+    bad, conflict, created, journal, ledger_for, load, map_error, new_id, not_found, ok,
     record_json, required_str, unavailable,
 };
 use crate::AppState;

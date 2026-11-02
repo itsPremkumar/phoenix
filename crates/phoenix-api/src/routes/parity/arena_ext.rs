@@ -30,7 +30,7 @@ use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 
 use super::{
     bad, conflict, created, journal, ledger_for, load, map_error, mutate_with_state, new_id, not_found,
-    ok, record_json, record_with_events_json, required_str,
+    ok, record_json, required_str,
 };
 use crate::AppState;
 

@@ -1,17 +1,14 @@
 //! Browser WebSocket sessions: short-lived, one-use, Origin-bound capabilities.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use axum::extract::State;
-use axum::http::{header, HeaderMap, StatusCode, Uri};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use phoenix_identity::{Action, Principal, Resource};
 use serde::Deserialize;
 use serde_json::json;
-use sha2::{Digest, Sha256};
+use sha2::Digest;
 
 use crate::AppState;
 

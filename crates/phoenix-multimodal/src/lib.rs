@@ -1,4 +1,5 @@
 //! Phoenix Multimodal Plugin (`phoenix.multimodal`).
+#![allow(unused_imports, unused_assignments, dead_code)]
 //!
 //! Provides computer vision, optical character recognition (OCR),
 //! audio listening, and wake-word detection capabilities.

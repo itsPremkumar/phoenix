@@ -8,7 +8,8 @@ use chrono::{DateTime, Duration, Utc};
 use phoenix_automations::{
     AutomationService, CreateAutomation, DeliveryMode, Payload, Schedule, SessionTarget,
 };
-use phoenix_config::{Config, ConfigError, DatabaseEngine};
+use phoenix_config::{Config, ConfigError};
+pub use phoenix_config::DatabaseEngine;
 
 use crate::cli::{AutomationAddArgs, AutomationsArgs, AutomationsSubcommand};
 

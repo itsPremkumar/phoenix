@@ -1,4 +1,5 @@
 //! Exact-decision reuse.
+#![allow(unused_imports, unused_variables, dead_code)]
 //!
 //! Sometimes a question has already been answered and the answer has not changed. The
 //! agent asks "what does `main.rs` import?" twice in a session; the second answer costs

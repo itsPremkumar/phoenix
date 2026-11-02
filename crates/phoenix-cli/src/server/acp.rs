@@ -14,7 +14,8 @@
 use std::pin::Pin;
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+pub use anyhow::Context;
+use anyhow::Result;
 use futures_util::Stream;
 use phoenix_acp::{
     AcpBackend, AcpError, AcpEvent, AcpEventStream, AcpRole, ContentBlock, Outbound,
@@ -61,7 +62,7 @@ pub async fn run() -> Result<()> {
         cwd: std::env::current_dir().ok(),
     };
 
-    let (tx, rx) = mpsc::unbounded_channel::<Outbound>();
+    let (tx, _rx) = mpsc::unbounded_channel::<Outbound>();
     let server = Arc::new(phoenix_acp::AcpServer::new(Arc::new(backend), tx));
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
@@ -333,7 +334,7 @@ fn stream_events(
                         locations: Vec::new(),
                         raw_input: None,
                         raw_output: structured.map(|value| {
-                            serde_json::json!({ "is_error": is_error })
+                            serde_json::json!({ "is_error": is_error, "output": value })
                         }),
                     });
                 }

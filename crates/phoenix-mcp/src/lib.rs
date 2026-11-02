@@ -1,4 +1,5 @@
 //! Model Context Protocol client over stdio JSON-RPC 2.0.
+#![allow(unused_imports, unused_variables, unused_mut, dead_code)]
 //!
 //! Connects to MCP servers launched as child processes, speaks the MCP
 //! protocol (`initialize`, `tools/list`, `tools/call`), and exposes the

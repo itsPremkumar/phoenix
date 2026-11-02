@@ -1,4 +1,5 @@
 //! Execution environments for Phoenix Durable.
+#![allow(unused_imports, unused_variables, dead_code)]
 //!
 //! Tools never touch the host directly — they go through the conversation's
 //! execution environment. `ProcessEnv` is the local implementation (the

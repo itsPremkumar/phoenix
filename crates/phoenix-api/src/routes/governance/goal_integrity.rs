@@ -5,7 +5,7 @@
 //! states nothing depends on. The audit measures the plan against the goal it claims
 //! to serve and reports what bends — without changing anything.
 
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;

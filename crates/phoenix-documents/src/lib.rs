@@ -1,4 +1,5 @@
 //! Document parsing and generation.
+#![allow(unused_imports, unused_variables, dead_code)]
 //!
 //! Two halves, one idea: **the agent should not have to care what kind of file it is
 //! holding.** A spreadsheet, a PDF, a Word document and a JSON file all carry text, and

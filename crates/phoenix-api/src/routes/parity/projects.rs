@@ -23,9 +23,8 @@
 //! transitions are guarded (`start` requires stopped, `heartbeat` requires running),
 //! so two operators cannot fork a project's lifecycle.
 
-use std::collections::BTreeMap;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -35,8 +34,7 @@ use phoenix_identity::Principal;
 use phoenix_storage_surrealdb::capability_ledger::{CapabilityLedger, LedgerRecord};
 
 use super::{
-    bad, conflict, created, journal, ledger_for, load, map_error, mutate, mutate_and_journal,
-    mutate_with_state, new_id, not_found, ok, record_json, record_with_events_json, required_str,
+    bad, conflict, created, ledger_for, load, map_error, mutate_and_journal, new_id, not_found, ok, record_json, required_str,
 };
 use crate::AppState;
 
@@ -1251,7 +1249,7 @@ async fn self_config_infer(
         Ok(observation) => observation,
         Err(response) => return response,
     };
-    let mut proposal = body.get("proposal").cloned().unwrap_or_else(|| json!({}));
+    let proposal = body.get("proposal").cloned().unwrap_or_else(|| json!({}));
     if !proposal.is_object() {
         return bad("`proposal` must be an object of profile keys");
     }

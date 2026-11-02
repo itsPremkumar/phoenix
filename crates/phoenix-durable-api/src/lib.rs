@@ -1,4 +1,5 @@
 //! HTTP/SSE surface for Phoenix Durable, mounted under `/api/durable/*`.
+#![allow(unused_imports, unused_mut, dead_code)]
 //!
 //! The router state is just `Arc<Harness>`; routes are registered into the
 //! existing `phoenix-api` transport via its `Extras` seam, matching the

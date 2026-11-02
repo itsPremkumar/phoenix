@@ -1,4 +1,5 @@
 //! Phoenix Code Intelligence Plugin (`phoenix.codeintel.core`).
+#![allow(unused_imports, dead_code)]
 
 pub mod ast_grep;
 pub mod code_exec;

@@ -1,4 +1,5 @@
 //! Durable, bounded task scheduling primitives.
+#![allow(unused_imports, unused_variables, dead_code)]
 //!
 //! The scheduler arbitrates task claims and leases. Task execution remains owned by
 //! the agent runtime; a claim alone never marks a task complete.

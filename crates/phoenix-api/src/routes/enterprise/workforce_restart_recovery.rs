@@ -24,16 +24,16 @@
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use phoenix_core::{SwarmState, TaskState};
+use phoenix_core::SwarmState;
 use phoenix_identity::Principal;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::str::FromStr;
 
-use crate::routes::parity::{map_error, not_found, ok};
+use crate::routes::parity::{not_found, ok};
 use crate::{api_error, memory_owner_for_principal, phoenix_error, AppState};
 
 /// A `running` swarm whose row has not moved for this long, and whose live

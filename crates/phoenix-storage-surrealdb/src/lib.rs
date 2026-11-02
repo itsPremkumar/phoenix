@@ -1,4 +1,5 @@
 //! Phoenix persistence: contracts, records, native repositories, connection, schema, and recovery.
+#![allow(unused_imports, unused_mut, unused_variables, dead_code)]
 //!
 //! SurrealDB supplies this crate's runtime datastore. Consumers share repository
 //! dependencies from `SurrealRepositories`; storage never imports service crates.

@@ -7,8 +7,9 @@
 use crate::cli::{RecipeArgs, RecipeSubcommand};
 use anyhow::{bail, Result};
 use phoenix_recipes::{
-    list_recipes, load_recipe_verbatim, read_recipe_file, Recipe, RecipePlan, ValidationReport,
+    list_recipes, load_recipe_verbatim, read_recipe_file, Recipe, ValidationReport,
 };
+pub use phoenix_recipes::RecipePlan;
 
 /// Run `phoenix recipe`.
 pub async fn run(args: RecipeArgs) -> Result<()> {

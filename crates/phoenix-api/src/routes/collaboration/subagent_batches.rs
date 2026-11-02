@@ -1624,7 +1624,7 @@ async fn advance_batch(
         .await?;
     }
 
-    let mut body = record.body.clone();
+    let body = record.body.clone();
     if body.get("paused").and_then(Value::as_bool) == Some(true)
         || body.get("cancel_requested").and_then(Value::as_bool) == Some(true)
     {

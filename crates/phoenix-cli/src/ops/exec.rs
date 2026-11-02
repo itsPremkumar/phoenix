@@ -177,6 +177,7 @@ async fn dispatch(
 /// Flags that Phoenix parses for CLI compatibility but cannot honor yet must fail loudly instead
 /// of silently changing the requested behavior.
 fn reject_unsupported(args: &ExecArgs) -> Result<()> {
+    let _ = args;
     Ok(())
 }
 

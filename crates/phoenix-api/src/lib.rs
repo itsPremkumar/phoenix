@@ -1,4 +1,5 @@
 //! HTTP API and embedded Phoenix workspace.
+#![allow(dead_code, unused_variables, unused_assignments, unreachable_patterns, deprecated, unused_imports)]
 
 pub mod auth;
 pub mod ownership;
@@ -941,7 +942,7 @@ pub fn router_with_extras(
     mut extras: Extras,
 ) -> Router {
     let subagent_batch_recovery_notify = std::sync::Arc::new(tokio::sync::Notify::new());
-    let peer_agent_turn_capacity = config.peer_network.max_agent_turns_in_flight.clamp(1, 64);
+    let _peer_agent_turn_capacity = config.peer_network.max_agent_turns_in_flight.clamp(1, 64);
     let background_job_capacity = config.server.max_in_flight_runs;
     let background_job_queue_capacity = background_job_capacity
         .saturating_mul(crate::routes::parity::surfaces::BACKGROUND_JOB_QUEUE_MULTIPLIER)

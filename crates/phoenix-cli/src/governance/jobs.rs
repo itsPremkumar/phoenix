@@ -2,7 +2,8 @@
 
 use crate::cli::{JobsArgs, JobsSubcommand};
 use anyhow::{bail, Context, Result};
-use phoenix_config::{ConfigError, DatabaseEngine};
+pub use phoenix_config::DatabaseEngine;
+use phoenix_config::ConfigError;
 use phoenix_scheduler::{JobRequest, Scheduler};
 use std::sync::Arc;
 

@@ -22,7 +22,7 @@
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
@@ -559,7 +559,7 @@ async fn commits(
 
 /// The subagents the caller can use.
 async fn list_subagents(State(state): State<AppState>) -> Response {
-    let Some(service) = state.letta.as_ref() else {
+    let Some(_service) = state.letta.as_ref() else {
         return unavailable();
     };
     let catalogue = phoenix_letta::discover_subagents(
@@ -593,7 +593,7 @@ async fn list_subagents(State(state): State<AppState>) -> Response {
 
 /// The custom commands the caller can use.
 async fn list_commands(State(state): State<AppState>) -> Response {
-    let Some(service) = state.letta.as_ref() else {
+    let Some(_service) = state.letta.as_ref() else {
         return unavailable();
     };
     let catalogue = phoenix_letta::commands::discover(
@@ -633,7 +633,7 @@ async fn expand_command(
     Path(name): Path<String>,
     Json(body): Json<ExpandRequest>,
 ) -> Response {
-    let Some(service) = state.letta.as_ref() else {
+    let Some(_service) = state.letta.as_ref() else {
         return unavailable();
     };
     let _ = principal;
@@ -907,7 +907,7 @@ async fn decide_proposal(
 
 /// The mod registry.
 async fn list_mods(State(state): State<AppState>) -> Response {
-    let Some(service) = state.letta.as_ref() else {
+    let Some(_service) = state.letta.as_ref() else {
         return unavailable();
     };
     let registry = phoenix_letta::mods::discover(

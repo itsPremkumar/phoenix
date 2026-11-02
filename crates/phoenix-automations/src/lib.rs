@@ -1,4 +1,5 @@
 //! Phoenix automations: the persisted scheduler.
+#![allow(unused_imports, unused_variables, dead_code)]
 //!
 //! An *automation* is a schedule, a payload and the state of its last run. The subsystem is
 //! the Rust counterpart of OpenClaw 2.0's "Automations" surface: a job persists in SQLite,

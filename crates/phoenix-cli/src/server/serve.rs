@@ -701,6 +701,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
+    let _ = &autopilot_engine;
     let mut extras = phoenix_api::Extras {
         automations: Some(automations),
         capture: capture_sink,
@@ -1127,6 +1128,7 @@ pub fn build_automation_service_with_repositories(
 ) -> phoenix_automations::AutomationService {
     let mut agent =
         phoenix_agent::AgentRunner::new(store.clone(), config.clone(), models, tools.clone())
+            .with_memory_repository(memory_repository)
             .with_goal_repository(goal_repository)
             .with_run_repository(run_repository)
             .with_task_repository(task_repository)

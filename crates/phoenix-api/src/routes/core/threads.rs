@@ -9,7 +9,7 @@ use std::str::FromStr;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, patch, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -1477,7 +1477,7 @@ async fn list_thread_run_events(
         .clone()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
     let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
-    let run = match repository.get_run(run_id).await {
+    let _run = match repository.get_run(run_id).await {
         Ok(Some(run)) if run.thread_id == thread_id.to_string() => run,
         Ok(_) => return api_error(StatusCode::NOT_FOUND, "run not found"),
         Err(error) => return thread_error(error),

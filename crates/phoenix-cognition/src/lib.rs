@@ -1,4 +1,5 @@
 //! The cognition superstructure for Phoenix memory.
+#![allow(unused_imports, unused_variables, unused_assignments, dead_code)]
 //!
 //! Phoenix's durable memory store (`phoenix-memory`, on SurrealDB) keeps records,
 //! hybrid retrieval and consolidation. This crate adds the systems research calls

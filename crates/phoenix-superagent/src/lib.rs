@@ -1,4 +1,5 @@
 //! Phoenix Superagent Plugin.
+#![allow(unused_imports, dead_code)]
 //!
 //! A proactive autonomous engineering superagent implementing the full
 //! DeepSeek Superagent paradigm with SurrealDB multi-model persistence.

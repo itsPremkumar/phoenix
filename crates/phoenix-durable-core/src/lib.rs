@@ -1,4 +1,5 @@
 //! Phoenix Durable core — a crash-safe agent harness for Phoenix.
+#![allow(unused_imports, unused_variables, dead_code)]
 //!
 //! Port of the Pi Durable programming model to Rust: a [`Harness`] opens one
 //! [`StorageBackend`] and runs conversations, documents, submissions, and task

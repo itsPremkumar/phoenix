@@ -1,4 +1,5 @@
 //! Structural code search: a symbol and call-edge graph built from the parse tree.
+#![allow(unused_variables, dead_code)]
 //!
 //! Phoenix's `code_index` tool answers "where is this defined?" with a **regex** over
 //! the sources. A regex finds a line that looks like a definition; it cannot answer

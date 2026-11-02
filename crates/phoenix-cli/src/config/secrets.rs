@@ -43,7 +43,7 @@ pub async fn run(args: SecretsArgs) -> Result<()> {
                 let description = match outcome {
                     phoenix_secrets::ApplyOutcome::Written => "written",
                     phoenix_secrets::ApplyOutcome::Unchanged => "unchanged",
-                    phoenix_secrets::ApplyOutcome::Skipped(reason) => {
+                    phoenix_secrets::ApplyOutcome::Skipped(_reason) => {
                         return Ok(());
                     }
                 };

@@ -1,4 +1,5 @@
 //! The deep research pipeline.
+#![allow(unused_variables, dead_code)]
 //!
 //! A research question is answered in five stages, and every stage is bounded:
 //!

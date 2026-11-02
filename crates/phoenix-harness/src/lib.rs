@@ -1,4 +1,5 @@
 //! Recursive agent harnessing for Phoenix.
+#![allow(unused_imports, unused_mut, unused_variables, dead_code, private_interfaces)]
 //!
 //! This crate is the Rust port of Google's [Harness²](https://github.com/google-research/harness2)
 //! (Apache-2.0): a plug-and-play framework for recursively optimising an agent's **harness** --

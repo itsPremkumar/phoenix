@@ -15,7 +15,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use phoenix_channels::adapters::WebhookAdapter;
-use phoenix_channels::manager::{ChannelConfig, ChannelPrincipal};
+use phoenix_channels::manager::ChannelPrincipal;
 use phoenix_channels::ChannelTarget;
 
 use crate::AppState;

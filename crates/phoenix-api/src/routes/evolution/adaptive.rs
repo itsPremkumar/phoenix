@@ -7,7 +7,7 @@
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::post;
 use axum::{Json, Router};
 use phoenix_orchestrator::contrast::{contrast, ContrastInput};
 use phoenix_orchestrator::parallel::{run_probes, ParallelSettings};

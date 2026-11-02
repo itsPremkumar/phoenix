@@ -1,4 +1,5 @@
 //! Phoenix Company OS Plugin (`phoenix.company.core`).
+#![allow(unused_imports, dead_code)]
 
 pub mod apex;
 pub mod blueprints;

@@ -1,4 +1,5 @@
 //! Self-evolution for Phoenix.
+#![allow(unused_mut, dead_code)]
 //!
 //! This crate re-implements the approach of the Hermes Agent Self-Evolution project (MIT
 //! licensed, © 2026 Nous Research) in Rust, adapted to Phoenix's architecture. The reference

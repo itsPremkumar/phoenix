@@ -5,7 +5,8 @@
 //! the restart it is most likely needed for.
 
 use anyhow::{bail, Result};
-use phoenix_config::{Config, DatabaseEngine};
+pub use phoenix_config::DatabaseEngine;
+use phoenix_config::Config;
 use phoenix_storage_surrealdb::{estop::SCOPE_GLOBAL, EstopRepository};
 use std::sync::Arc;
 

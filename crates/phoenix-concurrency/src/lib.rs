@@ -1,4 +1,5 @@
 //! Phoenix Concurrency & Scheduling Engine (`concurrency.*`)
+#![allow(unused_imports, dead_code)]
 //!
 //! Provides priority task intake with starvation-free aging, dynamic DAG
 //! dependency scheduling, isolated worker pools (CPU, I/O, Model Gateway),

@@ -14,7 +14,7 @@ path = "src/main.rs"
 # running phoenix.exe is locked; isolated validation must not overwrite or stop it.
 [[bin]]
 name = "phoenix-verification"
-path = "src/main.rs"
+path = "src/verification_main.rs"
 required-features = ["verification-runtime"]
 
 [features]

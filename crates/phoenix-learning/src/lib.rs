@@ -1,4 +1,5 @@
 //! The learning loop.
+#![allow(unused_imports, unused_variables, dead_code)]
 //!
 //! Phoenix's agent improves from its own completed turns. This crate holds the parts of
 //! that loop that do not need the agent runtime:

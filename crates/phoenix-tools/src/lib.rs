@@ -1,4 +1,5 @@
 //! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
+#![allow(unused_imports, unused_variables, dead_code)]
 
 pub use phoenix_agent_eye as agent_eye;
 pub use phoenix_artifact as artifact_verify;

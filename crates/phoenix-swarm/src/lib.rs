@@ -1,4 +1,5 @@
 //! Phoenix Swarm — secure, self-organizing multi-worker execution for Phoenix.
+#![allow(unused_imports, unused_mut, unused_variables, dead_code)]
 //!
 //! This crate implements the remaining swarm capabilities called out in the integration
 //! plan: authenticated worker identity, fenced and reclaim-safe task leases, complete

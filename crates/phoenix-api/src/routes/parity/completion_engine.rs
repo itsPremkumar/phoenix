@@ -1202,7 +1202,7 @@ fn expectation_ok(
 }
 
 fn read_text(path: &Path) -> Result<String, String> {
-    let mut file = std::fs::File::open(path).map_err(|error| format!("{error}"))?;
+    let file = std::fs::File::open(path).map_err(|error| format!("{error}"))?;
     let mut buffer = Vec::new();
     file.take(MAX_INSPECT_BYTES as u64)
         .read_to_end(&mut buffer)

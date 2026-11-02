@@ -513,7 +513,8 @@ fn build_config(candidate: &Candidate) -> Result<Config> {
 /// The written document is deliberately narrow: one provider, one model, a loopback listener
 /// and a read-only workspace. Everything else stays at the default, and the operator can widen
 /// it after reading the file.
-fn render_toml(candidate: &Candidate) -> String {
+#[allow(dead_code, private_interfaces)]
+pub(crate) fn render_toml(candidate: &Candidate) -> String {
     render_toml_with(candidate, ".")
 }
 

@@ -1,5 +1,6 @@
 //! Provider-independent model layer: normalized request/response types, provider adapters, a
 //! circuit breaker, a capability registry, and a resilient router.
+#![allow(unused_imports, unused_variables, dead_code)]
 
 pub mod adapters;
 pub mod auxiliary;

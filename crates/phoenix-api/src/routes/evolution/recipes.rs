@@ -13,7 +13,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use phoenix_recipes::{Recipe, RecipePlan};
+use phoenix_recipes::Recipe;
 
 use crate::AppState;
 

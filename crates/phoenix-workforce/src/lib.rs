@@ -1,4 +1,5 @@
 //! Phoenix Workforce Plugin (`phoenix.workforce.core`).
+#![allow(unused_imports, dead_code)]
 //!
 //! Provides agent workforce rosters, specialist councils, and emergency war rooms.
 

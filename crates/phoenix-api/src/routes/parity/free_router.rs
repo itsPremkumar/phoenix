@@ -49,7 +49,7 @@ use phoenix_identity::{Action, Permission, Principal, Resource};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{bad, journal, ledger_for, map_error, ok, unprocessable};
+use super::{journal, ledger_for, map_error, ok, unprocessable};
 use crate::AppState;
 
 /// The ledger record holding one owner's router state.

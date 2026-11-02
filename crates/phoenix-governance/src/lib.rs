@@ -1,4 +1,5 @@
 //! Phoenix Governance & Safety Plugin (`phoenix.governance.core`).
+#![allow(unused_imports, dead_code)]
 //!
 //! Provides tamper-evident audit trails, external side-effects reconciliation,
 //! emergency stop (e-stop) circuit breakers, runtime invariant verification,

@@ -1,4 +1,5 @@
 //! Durable memory for Phoenix agents.
+#![allow(unused_imports, dead_code)]
 //!
 //! Phoenix implements the full set of agent-memory types in one record store, rather
 //! than one service per category. The taxonomy lives in [`MemoryType`], the rules that

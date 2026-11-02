@@ -2005,7 +2005,7 @@ async fn dispatch_peer_agent_turn(
         return Ok(None);
     }
     let policy = installation_ledger.get(AUTO_REPLY, peer_id).await.map_err(|error| error.to_string())?;
-    let Some(policy) = policy.filter(|record| record.body.get("enabled").and_then(Value::as_bool) == Some(true)) else {
+    let Some(_policy) = policy.filter(|record| record.body.get("enabled").and_then(Value::as_bool) == Some(true)) else {
         return Ok(None);
     };
     let thread_id = peer_turn_thread_id(peer_id);

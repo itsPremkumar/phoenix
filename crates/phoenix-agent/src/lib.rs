@@ -1,4 +1,5 @@
 //! Rust-owned bounded agent execution.
+#![allow(unused_imports, unused_variables, unused_assignments, unused_mut, dead_code)]
 //!
 //! Swarms-RS delegation and handoff behavior is adapted here to Phoenix bot profiles and
 //! parent-linked runs. See `THIRD_PARTY_NOTICES.md` for the upstream source and license.

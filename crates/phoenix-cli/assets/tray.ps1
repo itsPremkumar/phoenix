@@ -77,8 +77,7 @@ function New-PhoenixIcon {
     ))
 
     $handle = $bmp.GetHicon()
-    $icon = [System.Drawing.Icon]::FromHandle($handle).Clone()
-    [void][PhoenixTrayIcons]::DestroyIcon($handle)
+    $icon = [System.Drawing.Icon]::FromHandle($handle)
     $graphics.Dispose()
     $bmp.Dispose()
     $disc.Dispose(); $body.Dispose(); $core.Dispose()

@@ -1,5 +1,6 @@
 //! Graph engineering for Phoenix: construction, analysis and retrieval over a
 //! knowledge graph stored in SurrealDB.
+#![allow(unused_imports, unused_variables, dead_code)]
 //!
 //! This crate is the intelligence half of the Phoenix Graph Engine. The storage
 //! half — the SurrealQL schema and the typed repository — lives in

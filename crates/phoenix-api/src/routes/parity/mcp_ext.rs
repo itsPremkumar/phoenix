@@ -17,7 +17,7 @@
 
 use axum::extract::{Path, State};
 use axum::response::Response;
-use axum::routing::{delete, patch, post, put};
+use axum::routing::{delete, post, put};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 

@@ -1,4 +1,5 @@
 //! Phoenix Fleet & Subagent Orchestration Plugin (`phoenix.fleet.core`).
+#![allow(unused_imports, dead_code)]
 
 pub mod batches;
 pub mod router;

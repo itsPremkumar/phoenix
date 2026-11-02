@@ -402,6 +402,7 @@ fn surface_system_prompt(surface: &SurfaceSpec) -> String {
 /// It never exercises the model.
 pub async fn check(overrides: Overrides) -> Result<()> {
     let config = load_config()?;
+    let _ = &config;
     let settings = resolve_settings(&config, &overrides);
     let paths = paths(&config, &overrides)?;
     let mut errors: Vec<String> = Vec::new();
@@ -622,6 +623,7 @@ pub async fn check(overrides: Overrides) -> Result<()> {
 /// Run one task.
 pub async fn run(task: Option<String>, overrides: Overrides) -> Result<()> {
     let config = load_config()?;
+    let _ = &config;
     let (service, _base) = service(&config, &overrides).await?;
     let task_id = match task {
         Some(task) => task,
@@ -656,6 +658,7 @@ pub async fn run(task: Option<String>, overrides: Overrides) -> Result<()> {
 /// Run the whole task stream.
 pub async fn sweep(overrides: Overrides) -> Result<()> {
     let config = load_config()?;
+    let _ = &config;
     let (service, _base) = service(&config, &overrides).await?;
     let record = service
         .run_sweep()
@@ -671,6 +674,7 @@ pub async fn sweep(overrides: Overrides) -> Result<()> {
 /// finals can be compared against the harness they started from.
 pub async fn report(bases: bool, overrides: Overrides) -> Result<()> {
     let config = load_config()?;
+    let _ = &config;
     let (service, _base) = service(&config, &overrides).await?;
     let (rows, summaries) = service
         .judge()
@@ -699,6 +703,7 @@ pub async fn report(bases: bool, overrides: Overrides) -> Result<()> {
 /// Show the library of one domain and mode.
 pub async fn library(domain: String, mode: String, overrides: Overrides) -> Result<()> {
     let config = load_config()?;
+    let _ = &config;
     let settings = resolve_settings(&config, &overrides);
     let library = phoenix_harness::Library::new(
         settings.library_root.join(&mode),
@@ -717,6 +722,7 @@ pub async fn library(domain: String, mode: String, overrides: Overrides) -> Resu
 /// Validate a harness tree against the surface.
 pub fn validate(overrides: &Overrides) -> Result<()> {
     let config = load_config()?;
+    let _ = &config;
     let paths = paths(&config, overrides)?;
     let base = match &overrides.base {
         Some(path) => PathBuf::from(path),
@@ -771,6 +777,7 @@ pub fn tasks(
     split_file: Option<String>,
 ) -> Result<()> {
     let config = load_config()?;
+    let _ = &config;
     let root = dataset_root
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("vendor/datasets"));
@@ -826,6 +833,7 @@ pub fn tasks(
 /// Show the configured settings.
 pub fn settings(overrides: &Overrides) -> Result<()> {
     let config = load_config()?;
+    let _ = &config;
     let resolved = resolve_settings(&config, overrides);
     println!(
         "{}",
@@ -845,6 +853,7 @@ pub fn settings(overrides: &Overrides) -> Result<()> {
 /// are wired correctly before a real run spends anything.
 pub async fn demo(task: Option<String>, overrides: Overrides) -> Result<()> {
     let config = load_config()?;
+    let _ = &config;
     let settings = resolve_settings(&config, &overrides);
     settings
         .validate()

@@ -1,4 +1,5 @@
 //! Browser automation over the Chrome DevTools Protocol.
+#![allow(unused_imports, dead_code)]
 //!
 //! The agent can drive a real browser: navigate, click, type, read the page, take a
 //! screenshot, run JavaScript, and close the tab. That is the difference between

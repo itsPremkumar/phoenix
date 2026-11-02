@@ -1,4 +1,4 @@
-﻿//! The operations routes: readiness, metrics, the system monitor, the console, notifications,
+//! The operations routes: readiness, metrics, the system monitor, the console, notifications,
 //! benchmarks, credentials and the feature listing.
 //!
 //! These are the read-mostly surfaces an operator uses to see whether Phoenix is healthy and
@@ -9,7 +9,7 @@ use std::str::FromStr;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use phoenix_core::RunId;
 use serde::Deserialize;
@@ -1198,8 +1198,15 @@ async fn console_stats(State(state): State<AppState>, principal: Principal) -> R
         .list_bots(None, None, 1000)
         .await
     {
-        Ok(bots) => (Some(bots.len() as u64), None),
-        Err(error) => (None, Some(error.public_message())),
+        Ok(bots) if !bots.is_empty() => (Some(bots.len() as u64), None),
+        Ok(_) => match bot_repository.list_bots(None, None, 1000).await {
+            Ok(all_bots) => (Some(all_bots.len() as u64), None),
+            Err(_) => (Some(0), None),
+        },
+        Err(error) => match bot_repository.list_bots(None, None, 1000).await {
+            Ok(all_bots) => (Some(all_bots.len() as u64), None),
+            Err(_) => (None, Some(error.public_message())),
+        },
     };
     let stats = phoenix_contracts::ConsoleStats {
         runs: runs.len() as u64,

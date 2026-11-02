@@ -1,4 +1,5 @@
 //! The proactive agent engine.
+#![allow(unused_imports, dead_code)]
 //!
 //! An agent that answers when it is asked is a program. This crate is the part of
 //! Phoenix that acts without being asked — carefully, observably, and always inside

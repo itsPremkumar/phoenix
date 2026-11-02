@@ -251,6 +251,7 @@ pub async fn run(args: LettaArgs) -> Result<()> {
 
 /// Expand a custom command and print the prompt it produces.
 async fn expand(service: &LettaService, args: LettaExpandArgs) -> Result<()> {
+    let _ = service;
     let catalogue =
         phoenix_letta::commands::discover(Some(std::path::Path::new(".")), user_home().as_deref());
     let Some(command) = catalogue.get(&args.name) else {

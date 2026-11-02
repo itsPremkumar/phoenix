@@ -1,4 +1,5 @@
 //! The reusable subagent domain layer.
+#![allow(unused_imports, unused_variables, dead_code)]
 //!
 //! This crate owns the policy primitives that must be shared by every execution path:
 //! budgets, lifecycle transitions, and parent/child lineage. Application-specific execution

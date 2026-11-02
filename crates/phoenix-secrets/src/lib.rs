@@ -1,4 +1,5 @@
 //! Declarative credential plans.
+#![allow(unused_variables, dead_code)]
 //!
 //! Phoenix resolves credentials through references — `env:NAME`, `file:/path` and
 //! `phoenix-auth:PROVIDER` — but it had no way to *migrate* a credential that is still lying

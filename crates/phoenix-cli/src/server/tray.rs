@@ -142,13 +142,19 @@ fn ensure_agent(exe: &std::path::Path, port: u16) -> bool {
     ).is_ok() {
         return false;
     }
-    let started = Command::new(exe)
-        .args(["service", "run"])
+    let mut cmd = Command::new(exe);
+    cmd.args(["service", "run"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .is_ok();
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+    }
+    let started = cmd.spawn().is_ok();
     started
 }
 
@@ -202,6 +208,14 @@ fn launch(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
         .stdin(Stdio::null())
         .stdout(std::fs::File::create(dir.join("stdout.log"))?)
         .stderr(std::fs::File::create(dir.join("stderr.log"))?);
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+    }
 
     let agent_started = ensure_agent(exe, port);
 

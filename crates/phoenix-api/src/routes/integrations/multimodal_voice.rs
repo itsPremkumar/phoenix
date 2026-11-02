@@ -23,7 +23,7 @@ use axum::extract::{
     ws::{Message, WebSocket, WebSocketUpgrade},
     FromRequestParts, Request, State,
 };
-use axum::http::{header, request::Parts, StatusCode};
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
@@ -72,7 +72,7 @@ async fn voice_route(State(state): State<AppState>, request: Request) -> Respons
 
     let policy = &state.config.tools.realtime_voice;
     if ACTIVE_VOICE_SESSIONS
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
             (active < policy.max_sessions).then_some(active + 1)
         })
         .is_err()

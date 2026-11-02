@@ -121,7 +121,7 @@ async fn browser_stream(State(state): State<AppState>, request: Request) -> Resp
         }
     }
     if ACTIVE_BROWSER_STREAMS
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
             (active < MAX_ACTIVE_BROWSER_STREAMS).then_some(active + 1)
         })
         .is_err()

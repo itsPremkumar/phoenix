@@ -4,7 +4,8 @@
 //! what was said. The cursor lets an operator read "everything since I last looked".
 
 use anyhow::Result;
-use phoenix_config::{Config, ConfigError, DatabaseEngine};
+use phoenix_config::{Config, ConfigError};
+pub use phoenix_config::DatabaseEngine;
 use phoenix_core::AuditKind;
 use phoenix_storage_surrealdb::AuditReadRepository;
 use std::sync::Arc;

@@ -553,7 +553,7 @@ async fn skill_create(
         .find(|skill| skill.name == skill_name);
     let content = skill_content(&skill_name, &description);
     let (managed, overwritten) = match existing {
-        Some(previous) if !overwrite_granted => {
+        Some(_previous) if !overwrite_granted => {
             return approval_required(
                 "/skill:create",
                 format!(
