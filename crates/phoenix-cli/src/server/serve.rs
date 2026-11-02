@@ -1070,6 +1070,18 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("mounted phoenix.projects.core API routes");
     }
 
+    // Mount Messages & Group Chat Plugin routes
+    let messages_repo = std::sync::Arc::new(phoenix_messages::SurrealMessagesStore::new(store.clone()));
+    let messages_service = std::sync::Arc::new(phoenix_messages::MessagesService::new(messages_repo));
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_messages::MessagesPlugin::ID,
+        "/api/plugins/phoenix.messages.core/v1",
+        phoenix_messages::create_messages_router(messages_service),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.messages.core API routes");
+    }
+
     tracing::info!("startup checkpoint 5: extras configured");
     // Bind the JCode-inspired control-plane features into the runtime lifecycle
     // and start the supervisor that enforces background-run budgets and

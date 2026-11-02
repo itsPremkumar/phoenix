@@ -8226,6 +8226,7 @@ dependencies = [
  "phoenix-letta",
  "phoenix-mcp",
  "phoenix-memory",
+ "phoenix-messages",
  "phoenix-models",
  "phoenix-observability",
  "phoenix-orchestrator",
@@ -9235,6 +9236,25 @@ dependencies = [
 [[package]]
 name = "phoenix-message-types"
 version = "0.1.0"
+
+[[package]]
+name = "phoenix-messages"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
 
 [[package]]
 name = "phoenix-model-catalog"
