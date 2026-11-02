@@ -1,0 +1,22 @@
+[package]
+name = "phoenix-bot"
+description = "Autonomous specialist bot profiles, capabilities, health monitoring, and workforce plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-plugins.workspace = true
+phoenix-core.workspace = true
+phoenix-storage-surrealdb.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true

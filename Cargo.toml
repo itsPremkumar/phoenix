@@ -137,6 +137,7 @@ members = [
     "crates/phoenix-persistence",
     "crates/phoenix-governance",
     "crates/phoenix-workforce",
+    "crates/phoenix-bot",
     "crates/phoenix-fleet",
     "crates/phoenix-company",
     "crates/phoenix-codeintel",
@@ -302,6 +303,7 @@ phoenix-rig-agent = { path = "crates/phoenix-rig-agent" }
 phoenix-json-repair = { path = "crates/phoenix-json-repair" }
 phoenix-governance = { path = "crates/phoenix-governance" }
 phoenix-workforce = { path = "crates/phoenix-workforce" }
+phoenix-bot = { path = "crates/phoenix-bot" }
 phoenix-fleet = { path = "crates/phoenix-fleet" }
 phoenix-company = { path = "crates/phoenix-company" }
 phoenix-codeintel = { path = "crates/phoenix-codeintel" }

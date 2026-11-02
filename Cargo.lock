@@ -7900,6 +7900,7 @@ dependencies = [
  "phoenix-agent",
  "phoenix-apply-patch",
  "phoenix-automations",
+ "phoenix-bot",
  "phoenix-brain",
  "phoenix-browser",
  "phoenix-channels",
@@ -8059,6 +8060,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-bot"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "parking_lot",
+ "phoenix-core",
+ "phoenix-plugins",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-brain"
 version = "0.1.0"
 dependencies = [
@@ -8174,6 +8194,7 @@ dependencies = [
  "phoenix-api",
  "phoenix-apply-patch",
  "phoenix-automations",
+ "phoenix-bot",
  "phoenix-brain",
  "phoenix-browser",
  "phoenix-channels",
@@ -10287,6 +10308,7 @@ dependencies = [
  "axum",
  "chrono",
  "parking_lot",
+ "phoenix-bot",
  "phoenix-core",
  "phoenix-plugins",
  "phoenix-storage-surrealdb",

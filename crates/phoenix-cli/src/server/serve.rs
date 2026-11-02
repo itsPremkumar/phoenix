@@ -982,6 +982,20 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("mounted phoenix.workforce.core API routes");
     }
 
+    // Mount Bot Plugin routes
+    let bot_repo = std::sync::Arc::new(phoenix_bot::SurrealBotStore::new(
+        extras.bot_repository.clone().unwrap_or_else(|| std::sync::Arc::new(store.clone()))
+    ));
+    let bot_service = std::sync::Arc::new(phoenix_bot::BotService::new(bot_repo));
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_bot::PhoenixBotPlugin::ID,
+        "/api/plugins/phoenix.bot.core/v1",
+        phoenix_bot::create_bot_router(bot_service),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.bot.core API routes");
+    }
+
     // Mount Fleet Plugin routes
     if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
         phoenix_fleet::FleetPlugin::ID,

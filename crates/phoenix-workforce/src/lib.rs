@@ -9,6 +9,9 @@ pub mod roster;
 pub mod router;
 pub mod war_room;
 
+pub use phoenix_bot as bot_plugin;
+pub use phoenix_bot::{BotProfile as FullBotProfile, BotService, PhoenixBotPlugin};
+
 use async_trait::async_trait;
 use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use std::sync::Arc;

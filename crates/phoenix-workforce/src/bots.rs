@@ -1,31 +1,4 @@
-//! Workforce bot profile and kill switch state machines.
+//! Workforce bot profile and kill switch state machines, backed by `phoenix-bot`.
 
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BotProfile {
-    pub id: String,
-    pub name: String,
-    pub role: String,
-    pub description: String,
-    pub dispatchable: bool,
-    pub created_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct KillSwitchState {
-    pub engaged: bool,
-    pub reason: Option<String>,
-    pub engaged_at: Option<DateTime<Utc>>,
-}
-
-impl Default for KillSwitchState {
-    fn default() -> Self {
-        Self {
-            engaged: false,
-            reason: None,
-            engaged_at: None,
-        }
-    }
-}
+pub use phoenix_bot::domain::bot::{BotPatch, BotProfile, BotState, BotTransitionRequest};
+pub use phoenix_bot::domain::kill_switch::KillSwitchState;
