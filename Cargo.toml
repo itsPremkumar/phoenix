@@ -146,6 +146,7 @@ members = [
     "crates/phoenix-computer",
     "crates/phoenix-multimodal",
     "crates/phoenix-kanban",
+    "crates/phoenix-projects",
     "crates/phoenix-journal",
     "crates/phoenix-groupchat",
     "crates/phoenix-artifact",
@@ -312,6 +313,7 @@ phoenix-bash = { path = "crates/phoenix-bash" }
 phoenix-computer = { path = "crates/phoenix-computer" }
 phoenix-multimodal = { path = "crates/phoenix-multimodal" }
 phoenix-kanban = { path = "crates/phoenix-kanban" }
+phoenix-projects = { path = "crates/phoenix-projects" }
 phoenix-journal = { path = "crates/phoenix-journal" }
 phoenix-groupchat = { path = "crates/phoenix-groupchat" }
 phoenix-artifact = { path = "crates/phoenix-artifact" }

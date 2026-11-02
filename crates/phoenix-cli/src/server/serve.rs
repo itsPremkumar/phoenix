@@ -1058,6 +1058,18 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("mounted phoenix.kanban API routes");
     }
 
+    // Mount Projects OS Plugin routes
+    let projects_repo = std::sync::Arc::new(phoenix_projects::SurrealProjectStore::new(store.clone()));
+    let projects_service = std::sync::Arc::new(phoenix_projects::ProjectService::new(projects_repo));
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_projects::ProjectsPlugin::ID,
+        "/api/plugins/phoenix.projects.core/v1",
+        phoenix_projects::create_projects_router(projects_service),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.projects.core API routes");
+    }
+
     tracing::info!("startup checkpoint 5: extras configured");
     // Bind the JCode-inspired control-plane features into the runtime lifecycle
     // and start the supervisor that enforces background-run budgets and

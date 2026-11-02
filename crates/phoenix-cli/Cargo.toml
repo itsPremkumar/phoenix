@@ -78,6 +78,7 @@ phoenix-persistence.workspace = true
 phoenix-governance.workspace = true
 phoenix-bot.workspace = true
 phoenix-kanban.workspace = true
+phoenix-projects.workspace = true
 phoenix-workforce.workspace = true
 phoenix-fleet.workspace = true
 phoenix-company.workspace = true

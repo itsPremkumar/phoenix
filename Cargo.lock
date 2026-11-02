@@ -8232,6 +8232,7 @@ dependencies = [
  "phoenix-persistence",
  "phoenix-plugins",
  "phoenix-proactive",
+ "phoenix-projects",
  "phoenix-recipes",
  "phoenix-runtime",
  "phoenix-sandbox",
@@ -9492,6 +9493,25 @@ name = "phoenix-process-hardening"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "phoenix-projects"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
