@@ -386,11 +386,12 @@ export async function fetchPauseState(): Promise<ReadResult<PauseState>> {
         paused[name.trim().toLowerCase()] = reason ?? "paused by an operator";
       }
     }
+    const dataObj = (raw.data && typeof raw.data === "object" ? raw.data : {}) as Record<string, unknown>;
     return {
       ok: true,
       value: {
-        active: asBool(raw.global_kill_switch_active),
-        reason: asString(raw.reason),
+        active: asBool(raw.global_kill_switch_active) ?? asBool(raw.active) ?? asBool(dataObj.active) ?? false,
+        reason: asString(raw.reason) ?? asString(dataObj.reason),
         paused,
       },
     };

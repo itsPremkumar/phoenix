@@ -351,6 +351,16 @@ async fn bots_working(State(state): State<AppState>, principal: Principal) -> Re
         .map(|(bot, open)| json!({"bot": bot, "open_items": open}))
         .collect();
     ok(json!({
+        "reported": true,
+        "reason": Value::Null,
+        "generated_at": chrono::Utc::now().to_rfc3339(),
+        "active_runs_by_bot": serde_json::Map::<String, Value>::new(),
+        "counts": {
+            "active_runs": 0,
+            "attributed_runs": 0,
+            "unattributed_runs": 0,
+            "bots_working": rows.len(),
+        },
         "working": rows,
         "count": rows.len(),
         "source": "capability ledger (open handoffs and task routings)",

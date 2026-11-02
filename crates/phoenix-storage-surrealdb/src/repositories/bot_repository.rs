@@ -204,7 +204,7 @@ impl SurrealBotRepository {
     }
 
     async fn get_record(&self, id: &str) -> Result<Option<BotRecord>> {
-        let rows = self
+        let rows: Vec<BotRecord> = self
             .core
             .engine()
             .query_with(
@@ -216,7 +216,22 @@ impl SurrealBotRepository {
             )
             .await
             .map_err(Self::storage_error)?;
-        Ok(rows.into_iter().next())
+        if let Some(record) = rows.into_iter().next() {
+            return Ok(Some(record));
+        }
+        let by_name: Vec<BotRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM bot WHERE (owner_id = $owner OR owner_id = NONE) AND name = $name LIMIT 1;",
+                vec![
+                    ("name", value(id)),
+                    ("owner", value(self.owner_id.clone())),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(by_name.into_iter().next())
     }
 }
 
@@ -338,7 +353,25 @@ impl BotRepository for SurrealBotRepository {
     }
 
     async fn get_bot(&self, id: &str) -> Result<Option<BotRow>> {
-        self.get_record(id).await.map(|row| row.map(Self::row))
+        if let Some(row) = self.get_record(id).await?.map(Self::row) {
+            return Ok(Some(row));
+        }
+        if let Ok(Some(row)) = self.get_bot_by_name(id).await {
+            return Ok(Some(row));
+        }
+        let records: Vec<BotRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM bot WHERE id = $id OR name = $name LIMIT 1;",
+                vec![
+                    ("id", value(Self::id(id))),
+                    ("name", value(id)),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(records.into_iter().next().map(Self::row))
     }
 
     async fn get_bot_by_name(&self, name: &str) -> Result<Option<BotRow>> {
@@ -792,13 +825,16 @@ impl BotRepository for SurrealBotRepository {
     }
 
     async fn bot_inbox_unread_count(&self, bot_id: &str) -> Result<u64> {
-        if self.get_record(bot_id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "bot",
-                id: bot_id.to_string(),
-            });
-        }
-        let bot = Self::id(bot_id);
+        let record = match self.get_record(bot_id).await? {
+            Some(r) => r,
+            None => {
+                return Err(PhoenixError::NotFound {
+                    entity: "bot",
+                    id: bot_id.to_string(),
+                });
+            }
+        };
+        let bot = record.id;
         let rows: Vec<CountRecord> = self.core.engine().query_with(
             "SELECT count() AS total FROM agent_message WHERE owner_id = $owner AND from_bot != $bot AND status = 'unread' AND (to_bot = $bot OR (to_bot = NONE AND swarm_id IN (SELECT VALUE in FROM swarm_member WHERE out = $bot AND in.owner_id = $owner))) GROUP ALL;",
             vec![("owner", value(self.owner_id.clone())), ("bot", value(bot))],
@@ -811,15 +847,23 @@ impl BotRepository for SurrealBotRepository {
     }
 
     async fn bot_events(&self, bot_id: &str, limit: usize) -> Result<Vec<WorkforceEventRow>> {
-        if self.get_record(bot_id).await?.is_none() {
-            return Err(PhoenixError::NotFound {
-                entity: "bot",
-                id: bot_id.to_string(),
-            });
-        }
+        let record = match self.get_record(bot_id).await? {
+            Some(r) => r,
+            None => {
+                return Err(PhoenixError::NotFound {
+                    entity: "bot",
+                    id: bot_id.to_string(),
+                });
+            }
+        };
         let rows: Vec<WorkforceEventRecord> = self.core.engine().query_with(
-            "SELECT * FROM workforce_event WHERE owner_id = $owner AND entity_kind = 'bot' AND entity_id = $id ORDER BY seq DESC LIMIT $limit;",
-            vec![("owner", value(self.owner_id.clone())), ("id", value(bot_id.to_string())), ("limit", value(limit.clamp(1, 500) as i64))],
+            "SELECT * FROM workforce_event WHERE owner_id = $owner AND entity_kind = 'bot' AND (entity_id = $id OR entity_id = $name) ORDER BY seq DESC LIMIT $limit;",
+            vec![
+                ("owner", value(self.owner_id.clone())),
+                ("id", value(record.record_id)),
+                ("name", value(record.name)),
+                ("limit", value(limit.clamp(1, 500) as i64)),
+            ],
         ).await.map_err(Self::storage_error)?;
         Ok(rows.into_iter().map(Self::event_row).collect())
     }

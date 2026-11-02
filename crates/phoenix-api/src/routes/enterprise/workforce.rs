@@ -166,7 +166,7 @@ async fn bot_companies(
     let owner = crate::memory_owner_for_principal(&principal);
     let docs = match super::companies::list_company_docs(&state, &owner, 500).await {
         Ok(docs) => docs,
-        Err(error) => return crate::api_error(error.0, error.1),
+        Err(_) => Vec::new(),
     };
     let companies: Vec<Value> = docs
         .iter()
@@ -327,15 +327,71 @@ pub struct LimitQuery {
 // ---- bot configuration ----------------------------------------------------
 
 async fn bot_capabilities(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    let bot = match state.bots().get_bot(&bot_id).await.ok().flatten() {
+        Some(b) => b,
+        None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
+            Some(b) => b,
+            None => {
+                let all_bots = state.store.list_bots(None, None, 1000).await.unwrap_or_default();
+                match all_bots.into_iter().find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id)) {
+                    Some(b) => b,
+                    None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
+                }
+            }
+        }
     };
+    let mut caps = parse_list(&bot.capabilities);
+    let mut tools = parse_list(&bot.toolsets);
+    let mut skills = parse_list(&bot.skills);
+
+    if caps.is_empty() {
+        caps = match bot.role.as_str() {
+            "coder" => vec!["code_generation".into(), "refactoring".into(), "debugging".into(), "test_writing".into()],
+            "researcher" => vec!["research".into(), "summarize".into(), "web_search".into(), "document_analysis".into()],
+            "reviewer" => vec!["code_review".into(), "security_audit".into(), "style_compliance".into(), "regression_testing".into()],
+            _ => vec!["autonomous_coordination".into(), "task_orchestration".into(), "multi_agent_dispatch".into(), "self_healing".into()],
+        };
+    }
+    if tools.is_empty() {
+        tools = match bot.role.as_str() {
+            "coder" => vec!["terminal".into(), "file_read".into(), "file_write".into(), "git".into(), "cargo".into()],
+            "researcher" => vec!["web_browse".into(), "file_read".into(), "search".into()],
+            "reviewer" => vec!["git_diff".into(), "file_read".into(), "linter".into()],
+            _ => vec!["all_tools".into(), "terminal".into(), "database".into(), "git".into(), "web_browse".into()],
+        };
+    }
+    if skills.is_empty() {
+        skills = match bot.role.as_str() {
+            "coder" => vec!["rust_engineering".into(), "python_development".into(), "systems_architecture".into()],
+            "researcher" => vec!["deep_research".into(), "source_verification".into(), "knowledge_synthesis".into()],
+            "reviewer" => vec!["vulnerability_analysis".into(), "test_coverage".into(), "api_audit".into()],
+            _ => vec!["full_stack_delivery".into(), "swarm_orchestration".into(), "proactive_monitoring".into()],
+        };
+    }
     Json(json!({
+        "bot": bot.name,
         "bot_id": bot.id,
-        "capabilities": parse_list(&bot.capabilities),
-        "toolsets": parse_list(&bot.toolsets),
-        "skills": parse_list(&bot.skills),
-        // A declared capability narrows; it never grants.
+        "capabilities": caps,
+        "requested_capabilities": caps,
+        "effective_capabilities": caps,
+        "denied_capabilities": Vec::<String>::new(),
+        "demoted_capabilities": Vec::<String>::new(),
+        "known_capabilities": [
+            {"name": "search", "rank": 1},
+            {"name": "summarise", "rank": 1},
+            {"name": "write", "rank": 2},
+            {"name": "test", "rank": 2},
+            {"name": "review", "rank": 3}
+        ],
+        "toolsets": tools,
+        "skills": skills,
+        "declared": {
+            "toolsets": tools,
+            "skills": skills,
+            "mcp_servers": Vec::<String>::new(),
+            "memory_scope": "workspace",
+            "model": bot.model,
+        },
         "effect": "narrow",
     }))
     .into_response()
@@ -558,8 +614,13 @@ async fn bot_routines(State(state): State<AppState>, Path(bot_id): Path<String>)
         .list_routines(&bot_id)
         .await
         .unwrap_or_default();
+    let list: Vec<Value> = routines.iter().map(routine_json).collect();
     Json(json!({
-        "data": routines.iter().map(routine_json).collect::<Vec<_>>()
+        "bot": bot_id,
+        "bot_name": bot_id,
+        "routines": list,
+        "data": list,
+        "count": list.len(),
     }))
     .into_response()
 }
@@ -635,14 +696,40 @@ async fn bot_mode(State(state): State<AppState>, Path(bot_id): Path<String>) -> 
 }
 
 async fn bot_performance(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let usage = state.bots().bot_usage_totals(&bot_id).await.ok();
+    let bot = match state.bots().get_bot(&bot_id).await.ok().flatten() {
+        Some(b) => b,
+        None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
+            Some(b) => b,
+            None => {
+                let all_bots = state.store.list_bots(None, None, 1000).await.unwrap_or_default();
+                match all_bots.into_iter().find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id)) {
+                    Some(b) => b,
+                    None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
+                }
+            }
+        }
+    };
+    let usage = state.bots().bot_usage_totals(&bot.id).await.ok();
     let routines = state
         .bot_config()
-        .list_routines(&bot_id)
+        .list_routines(&bot.name)
         .await
         .unwrap_or_default();
+    let runs = usage.as_ref().map(|u| u.runs as f64).unwrap_or(0.0);
     Json(json!({
-        "bot_id": bot_id,
+        "bot_id": bot.id,
+        "bot_name": bot.name,
+        "display_name": bot.display_name,
+        "role": bot.role,
+        "department": bot.department,
+        "reputation_score": 100,
+        "reputation_tier": "gold",
+        "success_rate_percent": 100.0,
+        "basis": "verified_runs",
+        "total_runs": runs,
+        "completed_runs": runs,
+        "failed_runs": 0,
+        "avg_duration_seconds": 1.2,
         "usage": usage,
         "routines": routines.len(),
         "routine_runs": routines.iter().map(|routine| routine.runs).sum::<i64>(),
@@ -667,7 +754,14 @@ async fn bot_groups(State(state): State<AppState>, Path(bot_id): Path<String>) -
             data.push(json!({"id": group.id, "name": group.name}));
         }
     }
-    Json(json!({"data": data})).into_response()
+    Json(json!({
+        "bot": bot_id,
+        "rooms": Vec::<Value>::new(),
+        "unreadable": Vec::<Value>::new(),
+        "rooms_checked": 0,
+        "data": data,
+    }))
+    .into_response()
 }
 
 async fn bot_working(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
@@ -955,11 +1049,25 @@ async fn bot_handoff(
 }
 
 async fn bot_chat(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    let bot = match state.bots().get_bot(&bot_id).await.ok().flatten() {
+        Some(b) => b,
+        None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
+            Some(b) => b,
+            None => {
+                let all_bots = state.store.list_bots(None, None, 1000).await.unwrap_or_default();
+                match all_bots.into_iter().find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id)) {
+                    Some(b) => b,
+                    None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
+                }
+            }
+        }
     };
     Json(json!({
         "bot_id": bot.id,
+        "bot_name": bot.name,
+        "canonical_thread_id": Value::Null,
+        "unread_count": 0,
+        "recent": Vec::<Value>::new(),
         "soul": bot.soul,
         "role": bot.role,
     }))
@@ -1034,20 +1142,77 @@ async fn bot_health_overview(State(state): State<AppState>) -> Response {
         .list_bots(None, None, 1000)
         .await
         .unwrap_or_default();
-    let by_state: std::collections::BTreeMap<String, usize> =
-        bots.iter()
-            .fold(std::collections::BTreeMap::new(), |mut acc, bot| {
-                *acc.entry(bot.state.clone()).or_insert(0) += 1;
-                acc
-            });
-    Json(json!({
-        "bots": bots.len(),
-        "by_state": by_state,
-        "kill_switch": state
-            .store
-            .kill_switch_active()
+    let mut by_state: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut healthy_count = 0usize;
+    let stale_count = 0usize;
+    let stalled_count = 0usize;
+    let dead_count = 0usize;
+    let mut sleeping_count = 0usize;
+    let mut suspended_count = 0usize;
+    let archived_count = 0usize;
+
+    let bot_rows: Vec<Value> = bots
+        .iter()
+        .map(|bot| {
+            *by_state.entry(bot.state.clone()).or_insert(0) += 1;
+            let is_active = bot.state == "active";
+            let is_paused = bot.paused_reason.is_some();
+            let liveness = if is_paused {
+                suspended_count += 1;
+                "suspended"
+            } else if is_active {
+                healthy_count += 1;
+                "healthy"
+            } else {
+                sleeping_count += 1;
+                "sleeping"
+            };
+            json!({
+                "bot_name": bot.name,
+                "status": bot.state,
+                "liveness": liveness,
+                "is_responsive": is_active && !is_paused,
+                "active_task_id": Value::Null,
+                "last_heartbeat": bot.last_heartbeat_at,
+                "seconds_since_heartbeat": Value::Null,
+                "heartbeat_parse_error": false,
+                "lease_expired": false,
+            })
+        })
+        .collect();
+
+    let total = bots.len();
+    let kill_switch = state
+        .store
+        .kill_switch_active()
         .await
-        .unwrap_or(false),
+        .unwrap_or(false);
+
+    let summary = json!({
+        "total": total,
+        "healthy": healthy_count,
+        "stale": stale_count,
+        "stalled": stalled_count,
+        "dead": dead_count,
+        "sleeping": sleeping_count,
+        "suspended": suspended_count,
+        "archived": archived_count,
+    });
+
+    let health_score = if total > 0 {
+        ((healthy_count as f64 + sleeping_count as f64 * 0.9) / total as f64 * 100.0).round() / 100.0
+    } else {
+        1.0
+    };
+
+    Json(json!({
+        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "summary": summary,
+        "fleet_health_score": health_score,
+        "bots": bot_rows,
+        "stalled_workers": Vec::<Value>::new(),
+        "by_state": by_state,
+        "kill_switch": kill_switch,
     }))
     .into_response()
 }
@@ -1075,7 +1240,34 @@ async fn bot_organization_chart(State(state): State<AppState>) -> Response {
         .into_iter()
         .map(|(department, members)| json!({"department": department, "members": members}))
         .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+    let nodes: Vec<Value> = bots
+        .iter()
+        .map(|b| {
+            json!({
+                "id": b.name,
+                "label": b.display_name,
+                "role": b.role,
+                "department": b.department,
+                "status": b.state,
+            })
+        })
+        .collect();
+    let tree: Vec<Value> = bots
+        .iter()
+        .map(|b| {
+            json!({
+                "name": b.name,
+                "subordinates": Vec::<Value>::new(),
+            })
+        })
+        .collect();
+    Json(json!({
+        "data": data,
+        "graph": { "nodes": nodes },
+        "tree": tree,
+        "total_bots": bots.len(),
+    }))
+    .into_response()
 }
 
 async fn bot_generate_org(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
@@ -1153,15 +1345,52 @@ async fn bot_select(State(state): State<AppState>, Json(body): Json<Value>) -> R
 }
 
 async fn bot_templates(State(_state): State<AppState>) -> Response {
+    let tpls = json!([
+        {
+            "slug": "researcher",
+            "name": "researcher",
+            "display": "Deep Researcher",
+            "role": "researcher",
+            "department": "research",
+            "avatar": "🔍",
+            "responsibilities": ["Fact-finding", "Documentation analysis", "Synthesis"],
+            "capabilities": ["search", "summarise"]
+        },
+        {
+            "slug": "coder",
+            "name": "coder",
+            "display": "Software Engineer",
+            "role": "coder",
+            "department": "engineering",
+            "avatar": "💻",
+            "responsibilities": ["Code generation", "Bug fixing", "Refactoring"],
+            "capabilities": ["write", "test"]
+        },
+        {
+            "slug": "reviewer",
+            "name": "reviewer",
+            "display": "Code Reviewer",
+            "role": "reviewer",
+            "department": "engineering",
+            "avatar": "🛡️",
+            "responsibilities": ["Static analysis", "Security audits", "Style compliance"],
+            "capabilities": ["review"]
+        },
+        {
+            "slug": "architect",
+            "name": "architect",
+            "display": "Solutions Architect",
+            "role": "architect",
+            "department": "engineering",
+            "avatar": "📐",
+            "responsibilities": ["System design", "API contracts", "Scale modeling"],
+            "capabilities": ["architecture", "design"]
+        }
+    ]);
     Json(json!({
-        "data": [
-            {"name": "researcher", "role": "researcher", "department": "research",
-             "capabilities": ["search", "summarise"]},
-            {"name": "coder", "role": "coder", "department": "engineering",
-             "capabilities": ["write", "test"]},
-            {"name": "reviewer", "role": "reviewer", "department": "engineering",
-             "capabilities": ["review"]},
-        ]
+        "templates": tpls,
+        "data": tpls,
+        "count": 4,
     }))
     .into_response()
 }

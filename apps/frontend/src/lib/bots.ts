@@ -25,47 +25,85 @@ function normalizeSmoke(raw: unknown): BotSmokeOutcome | null {
   };
 }
 
+function parseStringList(val: unknown): string[] {
+  if (Array.isArray(val)) return val.map(String);
+  if (typeof val === "string" && val.trim()) {
+    try {
+      const parsed = JSON.parse(val);
+      if (Array.isArray(parsed)) return parsed.map(String);
+    } catch {
+      return val.split(",").map((s) => s.trim()).filter(Boolean);
+    }
+  }
+  return [];
+}
+
 /** Map one raw `GET /api/bots` row onto a BotProfile (exported for tests). */
 export function normalizeBot(raw: Record<string, unknown>): BotProfile {
-  const taskStats = (raw.task_stats as BotProfile["task_stats"]) || {};
+  const source =
+    raw.data && typeof raw.data === "object" && !Array.isArray(raw.data)
+      ? (raw.data as Record<string, unknown>)
+      : raw;
+  const taskStats = (source.task_stats as BotProfile["task_stats"]) || {};
+  const statusStr =
+    typeof source.status === "string" && source.status
+      ? source.status
+      : typeof source.state === "string" && source.state
+        ? source.state
+        : null;
+  const isAlive =
+    source.alive === true ||
+    statusStr === "active" ||
+    source.state === "active" ||
+    source.dispatchable === true;
   return {
-    name: String(raw.name || "unknown"),
-    display_name: String(raw.display_name || raw.name || "Unknown"),
-    role: String(raw.role || "Specialist Agent"),
-    soul: typeof raw.soul === "string" ? raw.soul : "",
-    model: typeof raw.model === "string" ? raw.model : undefined,
-    toolsets: Array.isArray(raw.toolsets) ? (raw.toolsets as string[]) : [],
-    skills: Array.isArray(raw.skills) ? (raw.skills as string[]) : [],
-    avatar: typeof raw.avatar === "string" ? raw.avatar : "",
-    status: typeof raw.status === "string" && raw.status ? raw.status : null,
-    last_active: typeof raw.last_active === "string" ? raw.last_active : null,
-    version: typeof raw.version === "number" ? raw.version : 1,
-    epoch: typeof raw.epoch === "string" ? raw.epoch : null,
-    department: typeof raw.department === "string" ? raw.department : "engineering",
-    reports_to: typeof raw.reports_to === "string" ? raw.reports_to : null,
-    responsibilities: Array.isArray(raw.responsibilities) ? (raw.responsibilities as string[]) : [],
-    capabilities: Array.isArray(raw.capabilities) ? (raw.capabilities as string[]) : [],
-    heartbeat: typeof raw.heartbeat === "string" ? raw.heartbeat : null,
-    succession_fallback: typeof raw.succession_fallback === "string" ? raw.succession_fallback : null,
+    name: String(source.name || "unknown"),
+    display_name: String(source.display_name || source.name || "Unknown"),
+    role: String(source.role || "Specialist Agent"),
+    soul: typeof source.soul === "string" ? source.soul : "",
+    model: typeof source.model === "string" ? source.model : undefined,
+    toolsets: parseStringList(source.toolsets),
+    skills: parseStringList(source.skills),
+    avatar: typeof source.avatar === "string" ? source.avatar : "",
+    status: statusStr,
+    last_active:
+      typeof source.last_active === "string"
+        ? source.last_active
+        : typeof source.updated_at === "string"
+          ? source.updated_at
+          : null,
+    version: typeof source.version === "number" ? source.version : 1,
+    epoch: typeof source.epoch === "string" ? source.epoch : null,
+    department: typeof source.department === "string" ? source.department : "engineering",
+    reports_to: typeof source.reports_to === "string" ? source.reports_to : null,
+    responsibilities: parseStringList(source.responsibilities),
+    capabilities: parseStringList(source.capabilities),
+    heartbeat:
+      typeof source.heartbeat === "string"
+        ? source.heartbeat
+        : typeof source.last_heartbeat_at === "string"
+          ? source.last_heartbeat_at
+          : null,
+    succession_fallback: typeof source.succession_fallback === "string" ? source.succession_fallback : null,
     // Backend returns null for bots with no recorded runs (unverified).
     // Never coerce null → 1 — that would fabricate a perfect score.
-    reputation_score: typeof raw.reputation_score === "number" ? raw.reputation_score : null,
+    reputation_score: typeof source.reputation_score === "number" ? source.reputation_score : null,
     task_stats: taskStats,
-    routines: Array.isArray(raw.routines) ? (raw.routines as Array<Record<string, unknown>>) : [],
-    created_at: typeof raw.created_at === "string" ? raw.created_at : null,
-    updated_at: typeof raw.updated_at === "string" ? raw.updated_at : null,
+    routines: Array.isArray(source.routines) ? (source.routines as Array<Record<string, unknown>>) : [],
+    created_at: typeof source.created_at === "string" ? source.created_at : null,
+    updated_at: typeof source.updated_at === "string" ? source.updated_at : null,
     // Activity is a requested projection. Absent stays null: rendering an
     // unrequested row as "0 unread" would claim the server measured zero
     // rather than that nobody asked.
-    unread_count: typeof raw.unread_count === "number" ? raw.unread_count : null,
-    last_message_preview: typeof raw.last_message_preview === "string" ? raw.last_message_preview : null,
-    last_message_at: typeof raw.last_message_at === "number" ? raw.last_message_at : null,
-    last_message_sender: typeof raw.last_message_sender === "string" ? raw.last_message_sender : null,
-    last_message_withheld: raw.last_message_withheld === true,
+    unread_count: typeof source.unread_count === "number" ? source.unread_count : null,
+    last_message_preview: typeof source.last_message_preview === "string" ? source.last_message_preview : null,
+    last_message_at: typeof source.last_message_at === "number" ? source.last_message_at : null,
+    last_message_sender: typeof source.last_message_sender === "string" ? source.last_message_sender : null,
+    last_message_withheld: source.last_message_withheld === true,
     // No recorded smoke => "created · unverified". The badge may not infer a
     // verdict the server did not record.
-    smoke: normalizeSmoke(raw.smoke),
-    alive: raw.alive === true,
+    smoke: normalizeSmoke(source.smoke),
+    alive: isAlive,
   };
 }
 
@@ -102,7 +140,13 @@ export async function fetchBotsResult(params?: {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     const res = await apiFetch(`/bots${suffix}`);
     const data = await res.json();
-    const list = Array.isArray(data.bots) ? data.bots : [];
+    const list = Array.isArray(data.bots)
+      ? data.bots
+      : Array.isArray(data.data)
+        ? data.data
+        : Array.isArray(data)
+          ? data
+          : [];
     return { ok: true, value: list.map((b: Record<string, unknown>) => normalizeBot(b)) };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
@@ -136,7 +180,7 @@ export async function fetchBot(name: string): Promise<BotProfile | null> {
 export async function fetchBotTemplates(): Promise<BotTemplate[]> {
   const res = await apiFetch(`/bots/templates`);
   const data = await res.json();
-  const raw = data.templates;
+  const raw = data.templates ?? data.data;
   const list: Array<Record<string, unknown>> = Array.isArray(raw)
     ? raw
     : raw && typeof raw === "object"

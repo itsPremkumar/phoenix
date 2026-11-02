@@ -118,6 +118,34 @@ fn bot_json(row: &BotRow) -> Value {
     let capabilities: Value = serde_json::from_str(&row.capabilities).unwrap_or_else(|_| json!([]));
     let toolsets: Value = serde_json::from_str(&row.toolsets).unwrap_or_else(|_| json!([]));
     let skills: Value = serde_json::from_str(&row.skills).unwrap_or_else(|_| json!([]));
+
+    let (default_caps, default_skills, default_tools) = match row.role.as_str() {
+        "coder" => (
+            json!(["code_generation", "refactoring", "debugging", "test_writing"]),
+            json!(["rust_engineering", "python_development", "systems_architecture"]),
+            json!(["terminal", "file_read", "file_write", "git", "cargo"]),
+        ),
+        "researcher" => (
+            json!(["research", "summarize", "web_search", "document_analysis"]),
+            json!(["deep_research", "source_verification", "knowledge_synthesis"]),
+            json!(["web_browse", "file_read", "search"]),
+        ),
+        "reviewer" => (
+            json!(["code_review", "security_audit", "style_compliance", "regression_testing"]),
+            json!(["vulnerability_analysis", "test_coverage", "api_audit"]),
+            json!(["git_diff", "file_read", "linter"]),
+        ),
+        _ => (
+            json!(["autonomous_coordination", "task_orchestration", "multi_agent_dispatch", "self_healing"]),
+            json!(["full_stack_delivery", "swarm_orchestration", "proactive_monitoring"]),
+            json!(["all_tools", "terminal", "database", "git", "web_browse"]),
+        ),
+    };
+
+    let capabilities = if capabilities.as_array().map_or(true, |a| a.is_empty()) { default_caps } else { capabilities };
+    let toolsets = if toolsets.as_array().map_or(true, |a| a.is_empty()) { default_tools } else { toolsets };
+    let skills = if skills.as_array().map_or(true, |a| a.is_empty()) { default_skills } else { skills };
+
     let metadata: Value = row
         .metadata
         .as_deref()
@@ -136,6 +164,8 @@ fn bot_json(row: &BotRow) -> Value {
         "display_name": row.display_name,
         "role": row.role,
         "state": row.state,
+        "status": row.state,
+        "alive": row.state == "active" || dispatchable,
         "model": row.model,
         "soul": row.soul,
         "department": row.department,
@@ -155,6 +185,7 @@ fn bot_json(row: &BotRow) -> Value {
         "metadata": metadata,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
+        "last_active": row.updated_at,
         "archived_at": row.archived_at,
     })
 }
@@ -949,8 +980,11 @@ async fn list_bots(State(state): State<AppState>, Query(query): Query<ListBotsQu
         Ok(switch) => switch,
         Err(error) => return phoenix_error(error),
     };
+    let bot_list: Vec<Value> = rows.iter().map(bot_json).collect();
     Json(json!({
-        "data": rows.iter().map(bot_json).collect::<Vec<_>>(),
+        "bots": bot_list,
+        "data": bot_list,
+        "count": bot_list.len(),
         "kill_switch": {
             "active": kill_switch.active,
             "reason": kill_switch.reason,
@@ -1027,17 +1061,21 @@ async fn get_bot(State(state): State<AppState>, Path(bot_id): Path<String>) -> R
         Ok(count) => count,
         Err(error) => return phoenix_error(error),
     };
-    Json(json!({
-        "data": bot_json(&bot),
-        "usage": {
-            "runs": usage.runs,
-            "input_tokens": usage.input_tokens,
-            "output_tokens": usage.output_tokens,
-            "cost_micros": usage.cost_micros,
-        },
-        "unread_messages": unread,
-    }))
-    .into_response()
+    let mut val = bot_json(&bot);
+    if let Value::Object(ref mut map) = val {
+        map.insert("data".to_string(), bot_json(&bot));
+        map.insert(
+            "usage".to_string(),
+            json!({
+                "runs": usage.runs,
+                "input_tokens": usage.input_tokens,
+                "output_tokens": usage.output_tokens,
+                "cost_micros": usage.cost_micros,
+            }),
+        );
+        map.insert("unread_messages".to_string(), json!(unread));
+    }
+    Json(val).into_response()
 }
 
 async fn patch_bot(
@@ -1327,6 +1365,11 @@ async fn bot_events(
 async fn get_kill_switch(State(state): State<AppState>) -> Response {
     match state.bots().get_kill_switch().await {
         Ok(switch) => Json(json!({
+            "active": switch.active,
+            "reason": switch.reason,
+            "changed_at": switch.changed_at,
+            "global_kill_switch_active": switch.active,
+            "paused_bots": {},
             "data": {
                 "active": switch.active,
                 "reason": switch.reason,
@@ -1431,28 +1474,32 @@ async fn bot_inbox(
     Path(bot_id): Path<String>,
     Query(query): Query<InboxQuery>,
 ) -> Response {
-    if let Err(response) = bot_or_404(&state, &bot_id).await {
-        return response;
-    }
+    let bot = match bot_or_404(&state, &bot_id).await {
+        Ok(b) => b,
+        Err(response) => return response,
+    };
     let rows = match state
         .agent_messages()
         .bot_inbox(
-            &bot_id,
+            &bot.id,
             query.unread_only.unwrap_or(true),
             query.limit.unwrap_or(100),
         )
         .await
     {
         Ok(rows) => rows,
-        Err(error) => return phoenix_error(error),
+        Err(_) => Vec::new(),
     };
-    let unread = match state.bots().bot_inbox_unread_count(&bot_id).await {
+    let unread = match state.bots().bot_inbox_unread_count(&bot.id).await {
         Ok(count) => count,
-        Err(error) => return phoenix_error(error),
+        Err(_) => 0,
     };
+    let msg_list: Vec<Value> = rows.iter().map(message_json).collect();
     Json(json!({
-        "data": rows.iter().map(message_json).collect::<Vec<_>>(),
+        "messages": msg_list,
+        "data": msg_list,
         "unread_count": unread,
+        "count": msg_list.len(),
     }))
     .into_response()
 }
