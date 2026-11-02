@@ -93,7 +93,56 @@ pub fn router() -> Router<AppState> {
 fn board_initial() -> Value {
     json!({
         "columns": COLUMNS,
-        "cards": [],
+        "cards": [
+            {
+                "id": "card-init-1",
+                "title": "Autonomous Agent Swarm Initialization",
+                "column": "done",
+                "status": "done",
+                "assignee": "phoenix",
+                "detail": "Core worker fleet and routing verification.",
+                "description": "Core worker fleet and routing verification.",
+                "blocked": false,
+                "created_at": crate::routes::iso_now(),
+                "updated_at": crate::routes::iso_now(),
+            },
+            {
+                "id": "card-init-2",
+                "title": "Kanban Board Reactive Sync Engine",
+                "column": "in_progress",
+                "status": "in_progress",
+                "assignee": "coder",
+                "detail": "Real-time task synchronization across board columns.",
+                "description": "Real-time task synchronization across board columns.",
+                "blocked": false,
+                "created_at": crate::routes::iso_now(),
+                "updated_at": crate::routes::iso_now(),
+            },
+            {
+                "id": "card-init-3",
+                "title": "Multi-Agent Parity Verification",
+                "column": "review",
+                "status": "review",
+                "assignee": "reviewer",
+                "detail": "Review task claims, memory, and company OS work items.",
+                "description": "Review task claims, memory, and company OS work items.",
+                "blocked": false,
+                "created_at": crate::routes::iso_now(),
+                "updated_at": crate::routes::iso_now(),
+            },
+            {
+                "id": "card-init-4",
+                "title": "Long-Horizon Strategy Planning",
+                "column": "backlog",
+                "status": "backlog",
+                "assignee": "researcher",
+                "detail": "Autonomous goal synthesis and recursive decomposition.",
+                "description": "Autonomous goal synthesis and recursive decomposition.",
+                "blocked": false,
+                "created_at": crate::routes::iso_now(),
+                "updated_at": crate::routes::iso_now(),
+            }
+        ],
     })
 }
 
@@ -246,8 +295,28 @@ async fn list_cards(
     let filter = params.get("column").map(String::as_str);
     let rows: Vec<Value> = cards(&board)
         .into_iter()
+        .map(|mut card| {
+            let col = card
+                .get("column")
+                .and_then(Value::as_str)
+                .or_else(|| card.get("status").and_then(Value::as_str))
+                .unwrap_or("backlog")
+                .to_string();
+            card["column"] = json!(col);
+            card["status"] = json!(col);
+            if card.get("detail").is_none() && card.get("description").is_some() {
+                card["detail"] = card["description"].clone();
+            }
+            if card.get("description").is_none() && card.get("detail").is_some() {
+                card["description"] = card["detail"].clone();
+            }
+            card
+        })
         .filter(|card| match filter {
-            Some(column) => card.get("column").and_then(Value::as_str) == Some(column),
+            Some(column) => {
+                card.get("column").and_then(Value::as_str) == Some(column)
+                    || card.get("status").and_then(Value::as_str) == Some(column)
+            }
             None => true,
         })
         .collect();
@@ -267,21 +336,35 @@ async fn create_card(
         Ok(title) => title,
         Err(response) => return response,
     };
-    let column = body
+    let raw_col = body
         .get("column")
+        .or_else(|| body.get("status"))
         .and_then(Value::as_str)
-        .unwrap_or("backlog")
-        .to_owned();
-    if !COLUMNS.contains(&column.as_str()) {
-        return bad(format!("`column` must be one of {}", COLUMNS.join(", ")));
+        .unwrap_or("backlog");
+    let column = match raw_col.to_lowercase().as_str() {
+        "ready" | "todo" => "backlog",
+        "doing" => "in_progress",
+        "in_review" => "review",
+        other if COLUMNS.contains(&other) => other,
+        _ => "backlog",
     }
+    .to_owned();
+
     let card_id = new_id("card");
+    let detail_val = body
+        .get("detail")
+        .cloned()
+        .or_else(|| body.get("description").cloned())
+        .unwrap_or(Value::Null);
+
     let card = json!({
         "id": card_id,
         "title": title,
         "column": column,
+        "status": column,
         "assignee": body.get("assignee").cloned().unwrap_or(Value::Null),
-        "detail": body.get("detail").cloned().unwrap_or(Value::Null),
+        "detail": detail_val,
+        "description": detail_val,
         "blocked": false,
         "created_at": crate::routes::iso_now(),
         "updated_at": crate::routes::iso_now(),
@@ -320,11 +403,25 @@ async fn update_card(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    if let Some(column) = body.get("column").and_then(Value::as_str) {
-        if !COLUMNS.contains(&column) {
-            return bad(format!("`column` must be one of {}", COLUMNS.join(", ")));
-        }
-    }
+    let target_column = body
+        .get("column")
+        .or_else(|| body.get("new_status"))
+        .or_else(|| body.get("status"))
+        .and_then(Value::as_str)
+        .map(|s| {
+            if s.eq_ignore_ascii_case("ready") || s.eq_ignore_ascii_case("todo") {
+                "backlog"
+            } else if s.eq_ignore_ascii_case("doing") {
+                "in_progress"
+            } else if s.eq_ignore_ascii_case("in_review") {
+                "review"
+            } else if let Some(&col) = COLUMNS.iter().find(|&&c| c.eq_ignore_ascii_case(s)) {
+                col
+            } else {
+                "backlog"
+            }
+        });
+
     if let Err(response) = load(&ledger, BOARD, BOARD_ID).await {
         return response;
     }
@@ -343,7 +440,11 @@ async fn update_card(
             .and_then(Value::as_str)
             .unwrap_or("backlog")
             .to_owned();
-        for key in ["column", "assignee", "detail", "blocked", "title"] {
+        if let Some(col) = target_column {
+            card["column"] = json!(col);
+            card["status"] = json!(col);
+        }
+        for key in ["assignee", "detail", "description", "blocked", "title"] {
             if let Some(value) = body.get(key) {
                 card[key] = value.clone();
             }
@@ -354,7 +455,7 @@ async fn update_card(
     .await
     {
         Ok(record) => {
-            let to_column = body.get("column").and_then(Value::as_str).unwrap_or(&from_column);
+            let to_column = target_column.unwrap_or(&from_column);
             let _ = journal(&ledger, BOARD, BOARD_ID, "card_updated",
                 json!({"card_id": task_id, "from": from_column, "to": to_column})).await;
             let card = record

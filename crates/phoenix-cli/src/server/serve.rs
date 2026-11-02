@@ -1046,6 +1046,18 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("mounted phoenix.evolution.core API routes");
     }
 
+    // Mount Kanban Board Plugin routes
+    let kanban_repo = std::sync::Arc::new(phoenix_kanban::SurrealKanbanStore::new(store.clone()));
+    let kanban_service = std::sync::Arc::new(phoenix_kanban::KanbanService::new(kanban_repo));
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_kanban::KanbanPlugin::ID,
+        "/api/plugins/phoenix.kanban/v1",
+        phoenix_kanban::create_kanban_router(kanban_service),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.kanban API routes");
+    }
+
     tracing::info!("startup checkpoint 5: extras configured");
     // Bind the JCode-inspired control-plane features into the runtime lifecycle
     // and start the supervisor that enforces background-run budgets and

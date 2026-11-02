@@ -1244,14 +1244,48 @@ impl Store {
         &self,
         slug: &str,
     ) -> phoenix_core::Result<Option<crate::companies::CompanyRow>> {
-        unavailable("company_by_slug")
+        let companies = self.list_companies(100).await?;
+        Ok(companies.into_iter().find(|c| c.slug == slug || c.id == slug))
     }
     #[allow(unused_variables)]
     pub async fn list_companies(
         &self,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::companies::CompanyRow>> {
-        unavailable("list_companies")
+        let ids = self
+            .repositories
+            .company_os
+            .list_company_ids(&self.owner_id)
+            .await
+            .unwrap_or_default();
+        let mut rows = Vec::new();
+        for id in ids.into_iter().take(limit) {
+            if let Ok(Some(doc)) = self
+                .repositories
+                .company_os
+                .get_company_doc(&self.owner_id, &id)
+                .await
+            {
+                rows.push(crate::companies::CompanyRow {
+                    id: doc.company_id.clone(),
+                    name: doc.name.clone(),
+                    slug: doc.company_id.clone(),
+                    charter: serde_json::to_string(&doc.charter).unwrap_or_default(),
+                    state: doc.state,
+                    owner_id: Some(doc.owner_id),
+                    created_at: chrono::DateTime::from_timestamp(doc.created_at as i64, 0)
+                        .map(|dt| dt.to_rfc3339())
+                        .unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
+                    updated_at: Some(
+                        chrono::DateTime::from_timestamp(doc.updated_at as i64, 0)
+                            .map(|dt| dt.to_rfc3339())
+                            .unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
+                    ),
+                    archived_at: None,
+                });
+            }
+        }
+        Ok(rows)
     }
     #[allow(unused_variables)]
     pub async fn hire_employee(

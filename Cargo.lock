@@ -8221,6 +8221,7 @@ dependencies = [
  "phoenix-harness",
  "phoenix-hooks",
  "phoenix-identity",
+ "phoenix-kanban",
  "phoenix-learning",
  "phoenix-letta",
  "phoenix-mcp",
@@ -9051,6 +9052,7 @@ name = "phoenix-kanban"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum",
  "chrono",
  "phoenix-core",
  "phoenix-plugin-sdk",
@@ -9062,6 +9064,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

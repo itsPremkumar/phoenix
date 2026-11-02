@@ -1,28 +1,22 @@
 //! Phoenix Kanban Plugin (`phoenix.kanban`).
 //!
 //! Provides task board management, card lifecycle, and progress tracking
-//! as an independent, reusable plugin crate.
+//! as an independent, enterprise-grade plugin crate.
 
+pub mod api;
+pub mod domain;
 pub mod kanban;
+pub mod services;
+pub mod storage;
+
+pub use api::create_kanban_router;
+pub use domain::*;
 pub use kanban::*;
+pub use services::*;
+pub use storage::*;
 
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct KanbanColumn {
-    pub id: String,
-    pub title: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct KanbanCard {
-    pub id: String,
-    pub column_id: String,
-    pub title: String,
-    pub description: Option<String>,
-}
 
 pub struct KanbanPlugin {
     manifest: PluginManifest,
@@ -39,6 +33,9 @@ impl KanbanPlugin {
             "kanban.card.create".into(),
             "kanban.card.move".into(),
             "kanban.card.list".into(),
+            "kanban.card.delete".into(),
+            "kanban.events".into(),
+            "kanban.sync".into(),
         ]);
         manifest.requested_permissions.insert("tools.register".into());
 
