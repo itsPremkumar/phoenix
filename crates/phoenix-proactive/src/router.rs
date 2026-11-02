@@ -1,25 +1,38 @@
 //! Axum HTTP Router for `phoenix.proactive.core` Plugin.
 //!
 //! Exposes namespaced endpoints under `/api/plugins/phoenix.proactive.core/v1/*`.
+//! The inbox endpoints work with or without an engine handle; the v2 surface —
+//! config, attention, feedback, insights, trust, prediction, briefs, the
+//! replay evaluator, the kill switch and manual ticks — requires the engine,
+//! and says so with a 503 rather than pretending.
 
 use axum::{
     extract::{Path, State},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
-use chrono::{Duration, Utc};
 use axum::http::StatusCode;
+use chrono::{Duration, Timelike, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-use crate::inbox::{SuggestionCard, SuggestionInbox};
+use crate::attention::AttentionState;
+use crate::engine::{EngineStatus, MetricSnapshot, ProactiveEngine, TickInput};
+use crate::evals::{self, ReplayCase, ReplayReport};
+use crate::feedback::FeedbackDecision;
+use crate::inbox::SuggestionInbox;
+use crate::insight::InsightStore;
 use crate::mandate::{AutonomyLevel, OperatorMandate};
+use crate::policy::ProactiveConfig;
+use crate::signal::SignalKind;
+use crate::trust::TrustLadder;
 
 #[derive(Clone)]
 pub struct ProactiveApiState {
     pub inbox: Arc<SuggestionInbox>,
+    pub engine: Option<Arc<ProactiveEngine>>,
 }
 
 #[derive(Deserialize)]
@@ -34,17 +47,88 @@ pub struct MandateEvalRequest {
     pub requested_level: AutonomyLevel,
 }
 
+#[derive(Deserialize)]
+pub struct AttentionRequest {
+    pub state: String,
+    #[serde(default)]
+    pub focus_depth: f64,
+}
+
+#[derive(Deserialize)]
+pub struct FeedbackRequest {
+    pub kind: String,
+    pub decision: String,
+    #[serde(default)]
+    pub title: String,
+}
+
+#[derive(Deserialize)]
+pub struct BriefRequest {
+    pub kind: String,
+}
+
+#[derive(Deserialize)]
+pub struct KillSwitchRequest {
+    pub engaged: bool,
+}
+
+#[derive(Deserialize)]
+pub struct ApiTickRequest {
+    #[serde(default)]
+    pub signals: Vec<crate::signal::Signal>,
+    #[serde(default)]
+    pub metrics: Option<MetricSnapshot>,
+    #[serde(default)]
+    pub source_id: Option<String>,
+}
+
+/// The router the CLI already mounts: inbox endpoints only.
 pub fn create_router(inbox: Arc<SuggestionInbox>) -> Router {
-    let state = ProactiveApiState { inbox };
+    create_router_with_engine(inbox, None)
+}
+
+/// The full router, with the engine-backed v2 surface.
+pub fn create_router_with_engine(inbox: Arc<SuggestionInbox>, engine: Option<Arc<ProactiveEngine>>) -> Router {
+    let state = ProactiveApiState { inbox, engine };
 
     Router::new()
         .route("/inbox", get(list_inbox).post(create_suggestion))
         .route("/inbox/{id}/approve", post(approve_suggestion))
         .route("/inbox/{id}/reject", post(reject_suggestion))
         .route("/inbox/{id}/snooze", post(snooze_suggestion))
+        .route("/inbox/{id}/ignore", post(ignore_suggestion))
         .route("/mandates/evaluate", post(evaluate_mandate))
+        .route("/config", get(get_config).put(put_config))
+        .route("/attention", get(get_attention).post(post_attention))
+        .route("/feedback", post(post_feedback))
+        .route("/insights", get(get_insights))
+        .route("/trust", get(get_trust))
+        .route("/predict/{signature}", get(get_prediction))
+        .route("/brief", post(post_brief))
+        .route("/eval/replay", post(post_eval_replay))
+        .route("/status", get(get_status))
+        .route("/kill-switch", post(post_kill_switch))
+        .route("/tick", post(post_tick))
         .with_state(state)
 }
+
+/// The engine handle, or a 503 that says the v2 surface is unavailable.
+// The 503 response is the cold path; boxing it would obscure every handler
+// for a size that axum itself carries around freely.
+#[allow(clippy::result_large_err)]
+fn engine_or_503(state: &ProactiveApiState) -> Result<Arc<ProactiveEngine>, Response> {
+    state.engine.clone().ok_or_else(|| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "the engine handle is not attached to this router" })),
+        )
+            .into_response()
+    })
+}
+
+// ----------------------------------------------------------------------
+// Inbox endpoints (v1, unchanged behavior)
+// ----------------------------------------------------------------------
 
 async fn list_inbox(State(state): State<ProactiveApiState>) -> Response {
     let cards = state.inbox.list_pending().await;
@@ -53,7 +137,7 @@ async fn list_inbox(State(state): State<ProactiveApiState>) -> Response {
 
 async fn create_suggestion(
     State(state): State<ProactiveApiState>,
-    Json(card): Json<SuggestionCard>,
+    Json(card): Json<crate::inbox::SuggestionCard>,
 ) -> Response {
     state.inbox.push(card).await;
     Json(json!({ "status": "created" })).into_response()
@@ -64,12 +148,11 @@ async fn approve_suggestion(
     Path(id): Path<String>,
 ) -> Response {
     match state.inbox.approve(&id).await {
-        Ok(card) => Json(json!(card)).into_response(),
-        Err(err) => (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": err })),
-        )
-            .into_response(),
+        Ok(card) => {
+            record_card_decision(&state, &card, FeedbackDecision::Accept).await;
+            Json(json!(card)).into_response()
+        }
+        Err(err) => (StatusCode::NOT_FOUND, Json(json!({ "error": err }))).into_response(),
     }
 }
 
@@ -78,12 +161,27 @@ async fn reject_suggestion(
     Path(id): Path<String>,
 ) -> Response {
     match state.inbox.reject(&id).await {
-        Ok(()) => Json(json!({ "status": "rejected" })).into_response(),
-        Err(err) => (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": err })),
-        )
-            .into_response(),
+        Ok(()) => {
+            if let Some(card) = state.inbox.list_all().await.into_iter().find(|card| card.id == id) {
+                record_card_decision(&state, &card, FeedbackDecision::Reject).await;
+            }
+            Json(json!({ "status": "rejected" })).into_response()
+        }
+        Err(err) => (StatusCode::NOT_FOUND, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+async fn ignore_suggestion(
+    State(state): State<ProactiveApiState>,
+    Path(id): Path<String>,
+) -> Response {
+    match state.inbox.decide(&id, crate::inbox::SuggestionStatus::Ignored).await {
+        Ok(Some(card)) => {
+            record_card_decision(&state, &card, FeedbackDecision::Ignore).await;
+            Json(json!({ "status": "ignored" })).into_response()
+        }
+        Ok(None) => (StatusCode::NOT_FOUND, Json(json!({ "error": "not found" }))).into_response(),
+        Err(err) => (StatusCode::NOT_FOUND, Json(json!({ "error": err }))).into_response(),
     }
 }
 
@@ -94,18 +192,31 @@ async fn snooze_suggestion(
 ) -> Response {
     let until = Utc::now() + Duration::minutes(req.minutes.max(1));
     match state.inbox.snooze(&id, until).await {
-        Ok(()) => Json(json!({ "snoozed_until": until })).into_response(),
-        Err(err) => (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": err })),
-        )
-            .into_response(),
+        Ok(()) => {
+            if let Some(card) = state.inbox.list_all().await.into_iter().find(|card| card.id == id) {
+                record_card_decision(&state, &card, FeedbackDecision::Snooze).await;
+            }
+            Json(json!({ "snoozed_until": until })).into_response()
+        }
+        Err(err) => (StatusCode::NOT_FOUND, Json(json!({ "error": err }))).into_response(),
     }
 }
 
-async fn evaluate_mandate(
-    Json(req): Json<MandateEvalRequest>,
-) -> Response {
+/// Card decisions flow into learning when the engine is attached: this is the
+/// loop closing through the API surface, exactly as the tools do.
+async fn record_card_decision(state: &ProactiveApiState, card: &crate::inbox::SuggestionCard, decision: FeedbackDecision) {
+    let Some(engine) = state.engine.as_ref() else {
+        return;
+    };
+    let kind = card
+        .signal_kind
+        .as_deref()
+        .and_then(SignalKind::parse)
+        .unwrap_or(SignalKind::Custom);
+    engine.record_feedback(kind, decision, &card.title).await;
+}
+
+async fn evaluate_mandate(Json(req): Json<MandateEvalRequest>) -> Response {
     match req.mandate.authorizes(&req.action_kind, req.requested_level) {
         Ok(()) => Json(json!({ "authorized": true })).into_response(),
         Err(reason) => (
@@ -113,5 +224,241 @@ async fn evaluate_mandate(
             Json(json!({ "authorized": false, "reason": reason })),
         )
             .into_response(),
+    }
+}
+
+// ----------------------------------------------------------------------
+// Engine-backed endpoints (v2)
+// ----------------------------------------------------------------------
+
+async fn get_config(State(state): State<ProactiveApiState>) -> Response {
+    match engine_or_503(&state) {
+        Ok(engine) => {
+            let config = engine.config_handle().read().await.clone();
+            Json(json!(config)).into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+async fn put_config(
+    State(state): State<ProactiveApiState>,
+    Json(config): Json<ProactiveConfig>,
+) -> Response {
+    match engine_or_503(&state) {
+        Ok(engine) => {
+            *engine.config_handle().write().await = config.clone();
+            Json(json!({ "status": "updated", "config": config })).into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+async fn get_attention(State(state): State<ProactiveApiState>) -> Response {
+    match engine_or_503(&state) {
+        Ok(engine) => {
+            let attention = engine.attention().await;
+            Json(json!({
+                "state": attention.state.as_str(),
+                "focus_depth": attention.focus_depth,
+            }))
+            .into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+async fn post_attention(
+    State(state): State<ProactiveApiState>,
+    Json(req): Json<AttentionRequest>,
+) -> Response {
+    match engine_or_503(&state) {
+        Ok(engine) => {
+            let Some(parsed) = AttentionState::parse(&req.state) else {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": format!("unknown attention state `{}`", req.state) })),
+                )
+                    .into_response();
+            };
+            engine.set_attention(parsed, req.focus_depth).await;
+            Json(json!({ "state": parsed.as_str(), "focus_depth": req.focus_depth })).into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+async fn post_feedback(
+    State(state): State<ProactiveApiState>,
+    Json(req): Json<FeedbackRequest>,
+) -> Response {
+    match engine_or_503(&state) {
+        Ok(engine) => {
+            let (Some(kind), Some(decision)) = (
+                SignalKind::parse(&req.kind),
+                FeedbackDecision::parse(&req.decision),
+            ) else {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": "kind and decision must be valid wire names" })),
+                )
+                    .into_response();
+            };
+            engine.record_feedback(kind, decision, &req.title).await;
+            Json(json!({ "recorded": true })).into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+async fn get_insights(State(state): State<ProactiveApiState>) -> Response {
+    match engine_or_503(&state) {
+        Ok(engine) => {
+            let store: InsightStore = engine.insights_snapshot().await;
+            let now = Utc::now();
+            let insights: Vec<Value> = store
+                .live(now)
+                .iter()
+                .map(|insight| {
+                    json!({
+                        "id": insight.id,
+                        "kind": insight.kind.as_str(),
+                        "subject": insight.subject,
+                        "statement": insight.statement,
+                        "confidence": insight.confidence,
+                        "support": insight.support,
+                    })
+                })
+                .collect();
+            Json(json!({ "insights": insights, "count": insights.len() })).into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+async fn get_trust(State(state): State<ProactiveApiState>) -> Response {
+    match engine_or_503(&state) {
+        Ok(engine) => {
+            let trust: TrustLadder = engine.trust_snapshot().await;
+            Json(json!({
+                "levels": trust.levels(),
+                "events": trust.events(),
+            }))
+            .into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+async fn get_prediction(
+    State(state): State<ProactiveApiState>,
+    Path(signature): Path<String>,
+) -> Response {
+    match engine_or_503(&state) {
+        Ok(engine) => {
+            let habits = engine.habits_snapshot().await;
+            let hour = chrono::Local::now().hour();
+            Json(json!({
+                "signature": signature,
+                "strength": habits.strength(&signature),
+                "preferred_hour": habits.preferred_hour(&signature),
+                "moment_score": habits.moment_score(&signature, hour),
+                "next_expected": habits.next_expected_hour(&signature, hour),
+            }))
+            .into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+async fn post_brief(
+    State(state): State<ProactiveApiState>,
+    Json(req): Json<BriefRequest>,
+) -> Response {
+    match engine_or_503(&state) {
+        Ok(engine) => {
+            let Some(kind) = crate::brief::BriefKind::parse(&req.kind) else {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": format!("unknown brief kind `{}`", req.kind) })),
+                )
+                    .into_response();
+            };
+            let brief = engine.generate_brief(kind, &MetricSnapshot::default()).await;
+            Json(json!(brief)).into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+async fn post_eval_replay(
+    State(state): State<ProactiveApiState>,
+    Json(cases): Json<Vec<ReplayCase>>,
+) -> Response {
+    match engine_or_503(&state) {
+        Ok(engine) => {
+            let config = engine.config_handle().read().await.clone();
+            let sensitivity = engine.sensitivity_handle().read().await.clone();
+            let now = chrono::Local::now();
+            let report: ReplayReport = evals::replay(&cases, &config, &sensitivity, now);
+            Json(json!({
+                "report": report,
+                "precision": report.precision(),
+                "recall": report.recall(),
+                "f1": report.f1(),
+                "false_alarm_rate": report.false_alarm_rate(),
+                "accuracy": report.accuracy(),
+                "cases": cases.len(),
+            }))
+            .into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+async fn get_status(State(state): State<ProactiveApiState>) -> Response {
+    match engine_or_503(&state) {
+        Ok(engine) => {
+            let status: EngineStatus = engine.status().await;
+            Json(json!({
+                "engine": status,
+                "kill_switch_engaged": engine.kill_switch_engaged(),
+                "pending_cards": engine.inbox_handle().pending_count().await,
+            }))
+            .into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+async fn post_kill_switch(
+    State(state): State<ProactiveApiState>,
+    Json(req): Json<KillSwitchRequest>,
+) -> Response {
+    match engine_or_503(&state) {
+        Ok(engine) => {
+            engine.set_kill_switch(req.engaged);
+            Json(json!({ "kill_switch_engaged": engine.kill_switch_engaged() })).into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+async fn post_tick(
+    State(state): State<ProactiveApiState>,
+    Json(req): Json<ApiTickRequest>,
+) -> Response {
+    match engine_or_503(&state) {
+        Ok(engine) => {
+            let report = engine
+                .tick_full(TickInput {
+                    signals: req.signals,
+                    metrics: req.metrics.unwrap_or_default(),
+                    source_id: req.source_id,
+                })
+                .await;
+            Json(json!(report)).into_response()
+        }
+        Err(response) => response,
     }
 }

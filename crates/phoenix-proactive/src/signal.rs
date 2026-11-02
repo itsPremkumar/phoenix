@@ -83,6 +83,27 @@ pub enum SignalKind {
     AutomationFailed,
     /// Anything else the installation taught the engine about through a watch.
     Custom,
+    /// A stored deadline is approaching (trigger family T01).
+    DeadlineApproaching,
+    /// A resource crossed its threshold — disk, memory, rate limit (T08).
+    ResourceThreshold,
+    /// A metric left its learned baseline (T09, the anomaly detector).
+    AnomalyDetected,
+    /// A goal's observed state diverged from its desired state (T16).
+    GoalDiscrepancy,
+    /// The predictor expects something to be needed soon (T17).
+    PredictionReady,
+    /// An integrity, permission or sandbox alert (T29). Never acted on
+    /// autonomously: security events ask, they do not act.
+    SecurityAlert,
+    /// A data source went stale, invalid or missing (T30).
+    DataStale,
+    /// A heartbeat or reconciliation sweep did not come back (T03/T07).
+    HeartbeatMissed,
+    /// An authenticated external webhook delivered something (T13).
+    ExternalWebhook,
+    /// A human answered a waiting approval (T26).
+    HumanResponseArrived,
 }
 
 impl SignalKind {
@@ -102,6 +123,46 @@ impl SignalKind {
             SignalKind::BriefDue => "brief_due",
             SignalKind::AutomationFailed => "automation_failed",
             SignalKind::Custom => "custom",
+            SignalKind::DeadlineApproaching => "deadline_approaching",
+            SignalKind::ResourceThreshold => "resource_threshold",
+            SignalKind::AnomalyDetected => "anomaly_detected",
+            SignalKind::GoalDiscrepancy => "goal_discrepancy",
+            SignalKind::PredictionReady => "prediction_ready",
+            SignalKind::SecurityAlert => "security_alert",
+            SignalKind::DataStale => "data_stale",
+            SignalKind::HeartbeatMissed => "heartbeat_missed",
+            SignalKind::ExternalWebhook => "external_webhook",
+            SignalKind::HumanResponseArrived => "human_response_arrived",
+        }
+    }
+
+    /// Parse the wire name, refusing everything else.
+    pub fn parse(value: &str) -> Option<SignalKind> {
+        match value {
+            "run_failed" => Some(SignalKind::RunFailed),
+            "run_completed" => Some(SignalKind::RunCompleted),
+            "run_cancelled" => Some(SignalKind::RunCancelled),
+            "stalled_run" => Some(SignalKind::StalledRun),
+            "approval_waiting" => Some(SignalKind::ApprovalWaiting),
+            "tool_error_spike" => Some(SignalKind::ToolErrorSpike),
+            "budget_exhausted" => Some(SignalKind::BudgetExhausted),
+            "capability_denied" => Some(SignalKind::CapabilityDenied),
+            "watch_triggered" => Some(SignalKind::WatchTriggered),
+            "disk_pressure" => Some(SignalKind::DiskPressure),
+            "brief_due" => Some(SignalKind::BriefDue),
+            "automation_failed" => Some(SignalKind::AutomationFailed),
+            "custom" => Some(SignalKind::Custom),
+            "deadline_approaching" => Some(SignalKind::DeadlineApproaching),
+            "resource_threshold" => Some(SignalKind::ResourceThreshold),
+            "anomaly_detected" => Some(SignalKind::AnomalyDetected),
+            "goal_discrepancy" => Some(SignalKind::GoalDiscrepancy),
+            "prediction_ready" => Some(SignalKind::PredictionReady),
+            "security_alert" => Some(SignalKind::SecurityAlert),
+            "data_stale" => Some(SignalKind::DataStale),
+            "heartbeat_missed" => Some(SignalKind::HeartbeatMissed),
+            "external_webhook" => Some(SignalKind::ExternalWebhook),
+            "human_response_arrived" => Some(SignalKind::HumanResponseArrived),
+            _ => None,
         }
     }
 
@@ -117,13 +178,24 @@ impl SignalKind {
             | SignalKind::ToolErrorSpike
             | SignalKind::WatchTriggered
             | SignalKind::DiskPressure
-            | SignalKind::AutomationFailed => Severity::Notable,
-            SignalKind::ApprovalWaiting | SignalKind::BudgetExhausted => Severity::Urgent,
+            | SignalKind::AutomationFailed
+            | SignalKind::DeadlineApproaching
+            | SignalKind::ResourceThreshold
+            | SignalKind::AnomalyDetected
+            | SignalKind::GoalDiscrepancy
+            | SignalKind::HeartbeatMissed => Severity::Notable,
+            SignalKind::ApprovalWaiting | SignalKind::BudgetExhausted | SignalKind::SecurityAlert => {
+                Severity::Urgent
+            }
             SignalKind::RunCompleted
             | SignalKind::RunCancelled
             | SignalKind::CapabilityDenied
             | SignalKind::BriefDue
-            | SignalKind::Custom => Severity::Info,
+            | SignalKind::Custom
+            | SignalKind::PredictionReady
+            | SignalKind::DataStale
+            | SignalKind::ExternalWebhook
+            | SignalKind::HumanResponseArrived => Severity::Info,
         }
     }
 
@@ -241,5 +313,23 @@ mod tests {
         assert!(SignalKind::RunFailed.autonomous_eligible());
         assert!(!SignalKind::ApprovalWaiting.autonomous_eligible());
         assert!(!SignalKind::RunCompleted.autonomous_eligible());
+    }
+
+    #[test]
+    fn new_trigger_kinds_round_trip_and_keep_the_quiet_defaults() {
+        assert_eq!(SignalKind::parse("anomaly_detected"), Some(SignalKind::AnomalyDetected));
+        assert_eq!(SignalKind::parse("goal_discrepancy"), Some(SignalKind::GoalDiscrepancy));
+        assert_eq!(SignalKind::parse("human_response_arrived"), Some(SignalKind::HumanResponseArrived));
+        assert_eq!(SignalKind::parse("made_up"), None);
+        assert_eq!(SignalKind::SecurityAlert.default_severity(), Severity::Urgent);
+        assert_eq!(SignalKind::PredictionReady.default_severity(), Severity::Info);
+        assert_eq!(SignalKind::GoalDiscrepancy.default_severity(), Severity::Notable);
+    }
+
+    #[test]
+    fn security_alerts_are_never_autonomous() {
+        assert!(!SignalKind::SecurityAlert.autonomous_eligible());
+        assert!(!SignalKind::GoalDiscrepancy.autonomous_eligible());
+        assert!(!SignalKind::AnomalyDetected.autonomous_eligible());
     }
 }

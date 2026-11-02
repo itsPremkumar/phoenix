@@ -13,6 +13,7 @@
 //! verdict of `Act` that the policy cannot honour becomes `Ask` — a card, not an
 //! action. The model advises; the structure decides.
 
+use crate::evidence::{EvidenceItem, EvidenceTrail};
 use crate::feedback::SensitivityModel;
 use crate::item::{Proposal, ProposalKind, Proposals, ReversibilityTier};
 use crate::signal::{Severity, Signal, SignalKind};
@@ -99,6 +100,9 @@ pub struct Judgment {
     pub proposals: Proposals,
     /// Who decided.
     pub judged_by: Judge,
+    /// The evidence trail the judgment stands on. Never empty: a judgment
+    /// without evidence is a hunch, and hunches do not become cards.
+    pub evidence: EvidenceTrail,
 }
 
 /// The model-backed judge as the host provides it.
@@ -237,6 +241,99 @@ impl HeuristicJudge {
                     signal.context.clone(),
                 )],
             ),
+            SignalKind::DeadlineApproaching => Self::ask(
+                signal,
+                "A deadline is close. Decide what happens before it passes.",
+                vec![Proposal::new(
+                    ProposalKind::OpenThread,
+                    "Open what is due",
+                    ReversibilityTier::Safe,
+                    signal.context.clone(),
+                )],
+            ),
+            SignalKind::ResourceThreshold => Self::suggest(
+                signal,
+                vec![Proposal::new(
+                    ProposalKind::OpenThread,
+                    "Inspect the resource trend",
+                    ReversibilityTier::Safe,
+                    signal.context.clone(),
+                )],
+            ),
+            SignalKind::AnomalyDetected => Self::suggest(
+                signal,
+                vec![
+                    Proposal::new(
+                        ProposalKind::OpenThread,
+                        "Inspect the anomaly",
+                        ReversibilityTier::Safe,
+                        signal.context.clone(),
+                    ),
+                    Proposal::new(
+                        ProposalKind::WriteMemory,
+                        "Record the baseline shift for future runs",
+                        ReversibilityTier::Reversible,
+                        signal.context.clone(),
+                    ),
+                ],
+            ),
+            SignalKind::GoalDiscrepancy => Self::ask(
+                signal,
+                "A goal is not holding. Decide: fix the state, or change the goal.",
+                vec![
+                    Proposal::new(
+                        ProposalKind::OpenThread,
+                        "Open the goal",
+                        ReversibilityTier::Safe,
+                        signal.context.clone(),
+                    ),
+                    Proposal::new(
+                        ProposalKind::CreateAutomation,
+                        "Schedule a watch on this goal",
+                        ReversibilityTier::Reversible,
+                        signal.context.clone(),
+                    ),
+                ],
+            ),
+            SignalKind::SecurityAlert => Self::ask(
+                signal,
+                "A security event never acts autonomously. Review it now.",
+                vec![Proposal::new(
+                    ProposalKind::OpenThread,
+                    "Open the security alert",
+                    ReversibilityTier::Safe,
+                    signal.context.clone(),
+                )],
+            ),
+            SignalKind::HeartbeatMissed => Self::suggest(
+                signal,
+                vec![Proposal::new(
+                    ProposalKind::OpenThread,
+                    "Check the missed heartbeat",
+                    ReversibilityTier::Safe,
+                    signal.context.clone(),
+                )],
+            ),
+            SignalKind::PredictionReady => Self::note(
+                signal,
+                "A prediction was formed; the brief will carry it.",
+                vec![],
+            ),
+            SignalKind::DataStale => Self::note(
+                signal,
+                "A data source went stale. Recorded for the brief.",
+                vec![],
+            ),
+            SignalKind::ExternalWebhook => Self::note(
+                signal,
+                "A webhook arrived. Recorded for the brief.",
+                vec![],
+            ),
+            SignalKind::HumanResponseArrived => Self::note(
+                signal,
+                "An approval was answered. Recorded for the brief.",
+                vec![],
+            ),
             SignalKind::WatchTriggered | SignalKind::Custom | SignalKind::BriefDue => {
                 Self::suggest(
                     signal,
@@ -268,6 +365,7 @@ impl HeuristicJudge {
             rationale: "worth a card: the kind and its context say the user will want this soon".into(),
             proposals: Proposals(proposals),
             judged_by: Judge::Heuristic,
+            evidence: evidence_for_signal(signal),
         }
     }
 
@@ -280,6 +378,7 @@ impl HeuristicJudge {
             rationale: why.into(),
             proposals: Proposals(proposals),
             judged_by: Judge::Heuristic,
+            evidence: evidence_for_signal(signal),
         }
     }
 
@@ -292,8 +391,28 @@ impl HeuristicJudge {
             rationale: why.into(),
             proposals: Proposals(proposals),
             judged_by: Judge::Heuristic,
+            evidence: evidence_for_signal(signal),
         }
     }
+}
+
+/// The evidence any judgment about a signal starts with: the signal itself,
+/// weighted by its severity. The trail grows as watches, insights and
+/// predictions reinforce it.
+fn evidence_for_signal(signal: &Signal) -> EvidenceTrail {
+    let mut trail = EvidenceTrail::new();
+    let weight = match signal.severity {
+        Severity::Urgent => 0.9,
+        Severity::Notable => 0.6,
+        Severity::Info => 0.3,
+    };
+    trail.push(EvidenceItem::new(
+        "signal",
+        signal.signature.clone(),
+        signal.summary.clone(),
+        weight,
+    ));
+    trail
 }
 
 /// Build the prompt the model judge receives.
@@ -308,6 +427,25 @@ pub fn build_model_prompt(
     repeat_count: u32,
     recent_declined: &[String],
 ) -> String {
+    build_model_prompt_with_context(
+        signal,
+        sensitivity,
+        repeat_count,
+        recent_declined,
+        "(no insights yet)",
+    )
+}
+
+/// The full prompt, including what the engine has come to believe about the
+/// installation. The insights are context for the model's advice only — the
+/// structural clamps run in code afterwards, whatever the model says.
+pub fn build_model_prompt_with_context(
+    signal: &Signal,
+    sensitivity: &SensitivityModel,
+    repeat_count: u32,
+    recent_declined: &[String],
+    insights_summary: &str,
+) -> String {
     let kind_rules = if signal.kind.autonomous_eligible() {
         "This kind MAY end in \"act\", but only for a proposal of tier `safe` or `reversible`. \
          Anything harder to undo must be \"ask\"."
@@ -320,6 +458,7 @@ pub fn build_model_prompt(
          SIGNAL\nkind: {kind}\nseverity: {severity}\nsummary: {summary}\ndetail: {detail}\n\
          occurrences of this signature recently: {repeats}\n\n\
          WHAT THE USER HAS TAUGHT US\n{sensitivity}\n\n\
+         WHAT THE ENGINE HAS COME TO BELIEVE\n{insights}\n\n\
          RECENTLY DECLINED (do not re-raise without new information)\n{declined}\n\n\
          RULES\n\
          - Answer with ONE JSON object and nothing else.\n\
@@ -343,6 +482,7 @@ pub fn build_model_prompt(
         } else {
             recent_declined.iter().take(10).cloned().collect::<Vec<_>>().join("; ")
         },
+        insights = insights_summary,
         kind_rules = kind_rules,
     )
 }
@@ -429,6 +569,7 @@ pub fn parse_model_verdict(
             .unwrap_or_else(|| "the model judged this worth surfacing".into()),
         proposals,
         judged_by: Judge::Model,
+        evidence: evidence_for_signal(signal),
     }
 }
 
@@ -469,6 +610,7 @@ fn strip_fences(reply: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::feedback::FeedbackDecision;
 
     fn signal(kind: SignalKind) -> Signal {
         let mut signal = Signal::new(kind, "sig:test", "something happened");
@@ -521,11 +663,11 @@ mod tests {
             ]
         })
         .to_string();
-        // ApprovalWaiting is not autonomous-eligible and the model tried to raise
+        // RunCompleted is not autonomous-eligible and the model tried to raise
         // the severity to urgent over an Info signal. Both are clamped.
         let judgment = parse_model_verdict(
             &reply,
-            &signal(SignalKind::ApprovalWaiting),
+            &signal(SignalKind::RunCompleted),
             &SensitivityModel::default(),
             0,
         );
@@ -585,5 +727,54 @@ mod tests {
         );
         assert!(prompt.contains("MAY end in \"act\""));
         assert!(prompt.contains("declined one"));
+    }
+
+    #[test]
+    fn prompt_carries_insights_when_given() {
+        let prompt = build_model_prompt_with_context(
+            &signal(SignalKind::RunFailed),
+            &SensitivityModel::default(),
+            0,
+            &[],
+            "- [failure_pattern] nightly sync fails on tuesdays (confidence 0.70, support 4)",
+        );
+        assert!(prompt.contains("WHAT THE ENGINE HAS COME TO BELIEVE"));
+        assert!(prompt.contains("nightly sync fails on tuesdays"));
+    }
+
+    #[test]
+    fn every_judgment_carries_evidence() {
+        for kind in [
+            SignalKind::RunFailed,
+            SignalKind::SecurityAlert,
+            SignalKind::GoalDiscrepancy,
+            SignalKind::PredictionReady,
+        ] {
+            let judgment = HeuristicJudge::judge(&signal(kind), &SensitivityModel::default(), 0);
+            assert!(!judgment.evidence.is_empty(), "{kind:?} judgment had no evidence");
+        }
+    }
+
+    #[test]
+    fn security_alerts_ask_and_never_act() {
+        let judgment = HeuristicJudge::judge(&signal(SignalKind::SecurityAlert), &SensitivityModel::default(), 0);
+        assert_eq!(judgment.verdict, Verdict::Ask);
+        assert!(judgment.rationale.contains("never acts autonomously"));
+    }
+
+    #[test]
+    fn goal_discrepancy_asks_for_a_decision() {
+        let judgment = HeuristicJudge::judge(&signal(SignalKind::GoalDiscrepancy), &SensitivityModel::default(), 0);
+        assert_eq!(judgment.verdict, Verdict::Ask);
+        assert!(judgment.proposals.0.iter().any(|proposal| proposal.kind == ProposalKind::CreateAutomation));
+    }
+
+    #[test]
+    fn predictions_and_webhooks_stay_quiet_notes() {
+        for kind in [SignalKind::PredictionReady, SignalKind::DataStale, SignalKind::ExternalWebhook, SignalKind::HumanResponseArrived] {
+            let judgment = HeuristicJudge::judge(&signal(kind), &SensitivityModel::default(), 0);
+            assert_eq!(judgment.verdict, Verdict::Note, "{kind:?} should stay a note");
+            assert_eq!(judgment.severity, Severity::Info);
+        }
     }
 }

@@ -3,6 +3,7 @@
 //! Provides the operational interface for the user to review, approve,
 //! dismiss, snooze, or convert recommendations into durable background tasks.
 
+use crate::evidence::EvidenceItem;
 use crate::mandate::AutonomyLevel;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,8 @@ pub enum SuggestionStatus {
     Rejected,
     Snoozed,
     Executed,
+    /// Dismissed without a decision — the most honest signal of all.
+    Ignored,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,6 +35,25 @@ pub struct SuggestionCard {
     pub status: SuggestionStatus,
     pub created_at: DateTime<Utc>,
     pub snoozed_until: Option<DateTime<Utc>>,
+    /// The arbitration priority at emission time, 0..=100.
+    #[serde(default)]
+    pub priority: f64,
+    /// The scoring formula version behind `priority`.
+    #[serde(default)]
+    pub score_version: i64,
+    /// Why this card exists, in one line the user can read.
+    #[serde(default)]
+    pub rationale: String,
+    /// The evidence trail, oldest first. A card without evidence is a hunch.
+    #[serde(default)]
+    pub evidence: Vec<EvidenceItem>,
+    /// When an unreviewed card expires and stops being pending.
+    #[serde(default)]
+    pub expires_at: Option<DateTime<Utc>>,
+    /// The signal kind's wire name the card came from, so feedback attributes
+    /// learning to the right kind. `None` for host-created cards.
+    #[serde(default)]
+    pub signal_kind: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -87,10 +109,11 @@ impl SuggestionInbox {
     pub async fn list_pending(&self) -> Vec<SuggestionCard> {
         let map = self.cards.read().await;
         let now = Utc::now();
-        map.values()
+        let mut cards: Vec<SuggestionCard> = map
+            .values()
             .filter(|c| {
                 if c.status == SuggestionStatus::Pending {
-                    return true;
+                    return c.expires_at.map(|expires| now <= expires).unwrap_or(true);
                 }
                 if c.status == SuggestionStatus::Snoozed {
                     if let Some(until) = c.snoozed_until {
@@ -100,6 +123,53 @@ impl SuggestionInbox {
                 false
             })
             .cloned()
+            .collect();
+        cards.sort_by(|a, b| b.priority.partial_cmp(&a.priority).unwrap_or(std::cmp::Ordering::Equal));
+        cards
+    }
+
+    /// The signatures of pending cards — the gate's duplicate-pending ledger.
+    pub async fn pending_signatures(&self) -> Vec<String> {
+        let map = self.cards.read().await;
+        map.values()
+            .filter(|card| card.status == SuggestionStatus::Pending)
+            .map(|card| card.source_event_id.clone())
             .collect()
+    }
+
+    /// Every card regardless of status, newest first. The API listing.
+    pub async fn list_all(&self) -> Vec<SuggestionCard> {
+        let mut cards: Vec<SuggestionCard> = self.cards.read().await.values().cloned().collect();
+        cards.sort_by_key(|card| std::cmp::Reverse(card.created_at));
+        cards
+    }
+
+    /// Expire unreviewed cards past their expiry. Returns how many expired.
+    pub async fn prune_expired(&self, now: DateTime<Utc>) -> usize {
+        let mut map = self.cards.write().await;
+        let before = map.len();
+        map.retain(|_, card| match card.expires_at {
+            Some(expires) if card.status == SuggestionStatus::Pending => now <= expires,
+            _ => true,
+        });
+        before - map.len()
+    }
+
+    /// How many cards are pending right now.
+    pub async fn pending_count(&self) -> usize {
+        self.list_pending().await.len()
+    }
+
+    /// Record the user's decision as a status change. Returns whether the card
+    /// existed. The engine folds this into learning.
+    pub async fn decide(&self, id: &str, status: SuggestionStatus) -> Result<Option<SuggestionCard>, String> {
+        let mut map = self.cards.write().await;
+        match map.get_mut(id) {
+            Some(card) => {
+                card.status = status;
+                Ok(Some(card.clone()))
+            }
+            None => Err(format!("Card {id} not found")),
+        }
     }
 }

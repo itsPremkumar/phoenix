@@ -22,6 +22,9 @@ pub enum BriefKind {
     Evening,
     /// An on-demand brief, asked for by the operator or an item's action.
     OnDemand,
+    /// The sleep-time consolidation brief: what the engine folded, pruned and
+    /// learned while nobody was watching (the Letta sleep-time pattern).
+    Consolidation,
 }
 
 impl BriefKind {
@@ -31,6 +34,7 @@ impl BriefKind {
             BriefKind::Morning => "morning",
             BriefKind::Evening => "evening",
             BriefKind::OnDemand => "on_demand",
+            BriefKind::Consolidation => "consolidation",
         }
     }
 
@@ -40,6 +44,7 @@ impl BriefKind {
             "morning" => Some(BriefKind::Morning),
             "evening" => Some(BriefKind::Evening),
             "on_demand" => Some(BriefKind::OnDemand),
+            "consolidation" => Some(BriefKind::Consolidation),
             _ => None,
         }
     }
@@ -63,6 +68,10 @@ pub struct BriefInputs {
     pub pending_approvals: u64,
     /// The number of decisions the sensitivity model has recorded.
     pub decisions_recorded: u32,
+    /// What the insight store believes, one line per insight, strongest first.
+    pub insights: Vec<String>,
+    /// Routines the miner is confident enough to offer as automations.
+    pub routine_offers: Vec<String>,
 }
 
 /// The rendered brief.
@@ -92,6 +101,7 @@ pub fn render(kind: BriefKind, inputs: &BriefInputs, now: chrono::DateTime<chron
         BriefKind::Morning => "Phoenix morning brief",
         BriefKind::Evening => "Phoenix evening brief",
         BriefKind::OnDemand => "Phoenix brief",
+        BriefKind::Consolidation => "Phoenix consolidation brief",
     };
     let mut top = format!("## {header}\n\n_{now}_\n");
     if inputs.pending_approvals > 0 {
@@ -166,6 +176,25 @@ pub fn render(kind: BriefKind, inputs: &BriefInputs, now: chrono::DateTime<chron
                 .as_deref()
                 .unwrap_or("never fired");
             section.push_str(&format!("- **{}** — {} (last: {last})\n", rule.name, rule.description));
+        }
+        sections.push(section);
+    }
+
+    if !inputs.insights.is_empty() {
+        let mut section = format!(
+            "### What the engine has learned ({})\n",
+            inputs.insights.len()
+        );
+        for insight in inputs.insights.iter().take(5) {
+            section.push_str(&format!("- {insight}\n"));
+        }
+        sections.push(section);
+    }
+
+    if !inputs.routine_offers.is_empty() {
+        let mut section = String::from("### Worth automating?\n");
+        for offer in inputs.routine_offers.iter().take(5) {
+            section.push_str(&format!("- {offer}\n"));
         }
         sections.push(section);
     }
