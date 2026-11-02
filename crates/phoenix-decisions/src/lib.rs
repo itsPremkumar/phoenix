@@ -35,6 +35,9 @@
 //! numbers are known is how a stale decision reaches a user.
 
 pub mod decisions;
+pub mod plugin;
+
+pub use plugin::DecisionsPlugin;
 
 use chrono::{DateTime, Utc};
 use phoenix_core::{Result, ToolOutput};

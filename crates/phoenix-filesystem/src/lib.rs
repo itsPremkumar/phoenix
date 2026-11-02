@@ -3,6 +3,9 @@
 //! Provides path-jailed file inspection, modification, directory listing,
 //! and recursive search capabilities as a standalone, reusable plugin.
 
+pub mod search;
+pub mod utility;
+
 use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};

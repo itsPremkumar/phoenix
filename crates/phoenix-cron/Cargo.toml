@@ -7,12 +7,15 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 chrono.workspace = true
 phoenix-core.workspace = true
+phoenix-plugin-sdk.workspace = true
 phoenix-storage-surrealdb.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 
 [dependencies.chrono-tz]
 version = "0.10"

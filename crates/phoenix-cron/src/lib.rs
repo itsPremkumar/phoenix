@@ -47,6 +47,9 @@
 //! from `0 0 13 * Fri` ("the 13th, or any Friday").
 
 pub mod cron_tool;
+pub mod plugin;
+
+pub use plugin::CronPlugin;
 
 use chrono::{
     DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc,

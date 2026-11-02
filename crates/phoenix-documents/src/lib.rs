@@ -15,6 +15,9 @@
 pub mod documents;
 pub mod generate;
 pub mod parse;
+pub mod plugin;
+
+pub use plugin::DocumentsPlugin;
 
 pub use generate::{generate, DocumentSpec, GenerateError, OutputFormat, Section};
 pub use parse::{parse_bytes, parse_path, DocumentFormat, ParseError, ParsedDocument};

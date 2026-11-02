@@ -23,6 +23,9 @@
 
 pub mod council;
 pub mod deep_research;
+pub mod plugin;
+
+pub use plugin::ResearchPlugin;
 
 pub use council::{Belief, BeliefStatus, Council, CouncilEngine, Stance, Verdict};
 

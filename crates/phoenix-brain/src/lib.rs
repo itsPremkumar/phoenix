@@ -55,7 +55,10 @@
 
 pub mod brain_tools;
 pub mod commands;
+pub mod plugin;
 pub mod safety;
+
+pub use plugin::BrainPlugin;
 
 use std::path::{Path, PathBuf};
 
