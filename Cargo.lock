@@ -9217,6 +9217,88 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-plugin-tool-bash"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-plugins",
+ "phoenix-tools",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "phoenix-plugin-tool-filesystem"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-plugins",
+ "phoenix-tools",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "phoenix-plugin-tool-multimodal"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-plugins",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "phoenix-plugin-tool-web"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-plugins",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "phoenix-plugin-tool-workflow"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-plugins",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "phoenix-plugins"
 version = "0.1.0"
 dependencies = [
