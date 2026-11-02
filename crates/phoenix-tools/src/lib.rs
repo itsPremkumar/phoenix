@@ -1,23 +1,23 @@
 //! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
 
-pub mod agent_eye;
-pub mod artifact_verify;
+pub use phoenix_agent_eye as agent_eye;
+pub use phoenix_artifact as artifact_verify;
 pub mod ast_grep;
 pub mod audio;
 pub mod automations;
 pub mod browser;
 pub mod wake_word;
-pub mod bot_work_journal;
+pub use phoenix_journal as bot_work_journal;
 pub mod capability;
 pub mod code_exec;
 pub mod code_index;
 pub mod code_mode;
-pub mod computer;
-pub mod computer_windows;
+pub use phoenix_computer as computer;
+pub use phoenix_computer::computer_windows;
 pub mod deep_research;
-pub mod group_chat;
+pub use phoenix_groupchat as group_chat;
 pub mod handlers;
-pub mod kanban;
+pub use phoenix_kanban as kanban;
 pub mod lifecycle;
 pub mod process;
 pub mod repo_map;
@@ -51,6 +51,11 @@ pub use phoenix_bash::*;
 pub use phoenix_computer::*;
 pub use phoenix_multimodal::*;
 pub use phoenix_filesystem::{FilesystemConfig, FilesystemPlugin as StandaloneFilesystemPlugin};
+pub use phoenix_kanban::*;
+pub use phoenix_journal::*;
+pub use phoenix_groupchat::*;
+pub use phoenix_artifact::*;
+pub use phoenix_agent_eye::*;
 pub use tool_search::{ToolSearchConfig, ToolSearchMode, ToolSearchPlan};
 pub use toolsets::{Toolset, ToolsetError, ToolsetRegistry};
 

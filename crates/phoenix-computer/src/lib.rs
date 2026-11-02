@@ -3,6 +3,10 @@
 //! Provides screen inspection, mouse motion, keyboard typing, and window management
 //! as a clean, reusable plugin crate.
 
+pub mod computer;
+pub mod computer_windows;
+pub use computer::*;
+
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
