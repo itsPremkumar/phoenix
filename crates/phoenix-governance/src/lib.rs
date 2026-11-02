@@ -5,8 +5,12 @@
 //! and automated failure repair diagnosis.
 
 pub mod audit;
+pub mod contracts;
 pub mod effects;
 pub mod estop;
+pub mod evidence;
+pub mod goal_integrity;
+pub mod invariants;
 pub mod repair;
 pub mod router;
 

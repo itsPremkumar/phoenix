@@ -2,6 +2,8 @@
 //!
 //! Provides agent workforce rosters, specialist councils, and emergency war rooms.
 
+pub mod bots;
+pub mod councils;
 pub mod roster;
 pub mod router;
 pub mod war_room;
@@ -10,6 +12,8 @@ use async_trait::async_trait;
 use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use std::sync::Arc;
 
+pub use bots::{BotProfile, KillSwitchState};
+pub use councils::{CouncilCase, CouncilRegistry};
 pub use roster::{WorkerSpec, WorkforceRoster};
 pub use router::{create_router, WorkforceApiState};
 pub use war_room::WarRoomSession;

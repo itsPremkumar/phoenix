@@ -1,14 +1,18 @@
 //! Phoenix Company OS Plugin (`phoenix.company.core`).
 
 pub mod apex;
+pub mod blueprints;
 pub mod company;
+pub mod releases;
 pub mod router;
 
 use async_trait::async_trait;
 use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
 pub use apex::ApexDirective;
+pub use blueprints::{BlueprintRegistry, CompanyBlueprint};
 pub use company::{CompanySpec, Department};
+pub use releases::{ReleaseGate, ReleaseTracker};
 pub use router::create_router;
 
 #[derive(Default)]
