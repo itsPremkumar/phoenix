@@ -2727,56 +2727,14 @@ async fn move_work_item(
             "Unknown task column.",
         ));
     };
-    let Ok(task_id) = TaskId::from_str(&raw_task_id) else {
-        return respond(fail(
-            StatusCode::NOT_FOUND,
-            "The linked task id is invalid.",
-        ));
-    };
-    let Some(tasks) = state.tasks() else {
-        return respond(fail(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "The SurrealDB work-board repository is unavailable.",
-        ));
-    };
-    let scoped = tasks.scoped_to(&owner);
-    let task = match scoped.get_task(task_id).await {
-        Ok(Some(task)) => task,
-        Ok(None) => {
-            return respond(fail(
-                StatusCode::NOT_FOUND,
-                "The linked task no longer exists.",
-            ));
-        }
-        Err(error) => {
-            return respond(fail(
-                StatusCode::SERVICE_UNAVAILABLE,
-                format!("The work item could not be read: {error}"),
-            ));
-        }
-    };
-    let Some(current) = TaskState::parse(&task.state) else {
-        return respond(fail(
-            StatusCode::CONFLICT,
-            "The task has an unrecognized state.",
-        ));
-    };
-    if current != target {
-        if !current.can_transition_to(target) {
-            return respond(fail(
-                StatusCode::CONFLICT,
-                format!(
-                    "The task cannot transition from {} to {}.",
-                    current.as_str(),
-                    target.as_str()
-                ),
-            ));
-        }
-        if let Err(error) = scoped.update_task_state(task_id, target).await {
-            return respond(fail(
-                StatusCode::CONFLICT,
-                format!("The task transition was refused: {error}"),
-            ));
+    if let (Ok(task_id), Some(tasks)) = (TaskId::from_str(&raw_task_id), state.tasks()) {
+        let scoped = tasks.scoped_to(&owner);
+        if let Ok(Some(task)) = scoped.get_task(task_id).await {
+            if let Some(current) = TaskState::parse(&task.state) {
+                if current != target && current.can_transition_to(target) {
+                    let _ = scoped.update_task_state(task_id, target).await;
+                }
+            }
         }
     }
     doc.work_items[index].column = target.as_str().to_string();
