@@ -140,11 +140,10 @@ members = [
     "crates/phoenix-fleet",
     "crates/phoenix-company",
     "crates/phoenix-codeintel",
-    "crates/phoenix-plugin-tool-filesystem",
-    "crates/phoenix-plugin-tool-bash",
-    "crates/phoenix-plugin-tool-web",
-    "crates/phoenix-plugin-tool-multimodal",
-    "crates/phoenix-plugin-tool-workflow",
+    "crates/phoenix-filesystem",
+    "crates/phoenix-bash",
+    "crates/phoenix-computer",
+    "crates/phoenix-multimodal",
 ]
 
 [workspace.package]
@@ -301,11 +300,10 @@ phoenix-workforce = { path = "crates/phoenix-workforce" }
 phoenix-fleet = { path = "crates/phoenix-fleet" }
 phoenix-company = { path = "crates/phoenix-company" }
 phoenix-codeintel = { path = "crates/phoenix-codeintel" }
-phoenix-plugin-tool-filesystem = { path = "crates/phoenix-plugin-tool-filesystem" }
-phoenix-plugin-tool-bash = { path = "crates/phoenix-plugin-tool-bash" }
-phoenix-plugin-tool-web = { path = "crates/phoenix-plugin-tool-web" }
-phoenix-plugin-tool-multimodal = { path = "crates/phoenix-plugin-tool-multimodal" }
-phoenix-plugin-tool-workflow = { path = "crates/phoenix-plugin-tool-workflow" }
+phoenix-filesystem = { path = "crates/phoenix-filesystem" }
+phoenix-bash = { path = "crates/phoenix-bash" }
+phoenix-computer = { path = "crates/phoenix-computer" }
+phoenix-multimodal = { path = "crates/phoenix-multimodal" }
 aes-gcm = "0.10"
 anyhow = "1"
 async-trait = "0.1"

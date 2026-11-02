@@ -8008,6 +8008,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-bash"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "phoenix-brain"
 version = "0.1.0"
 dependencies = [
@@ -8272,6 +8287,21 @@ dependencies = [
  "phoenix-storage-surrealdb",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "phoenix-computer"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -8677,6 +8707,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-filesystem"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "walkdir",
+]
+
+[[package]]
 name = "phoenix-fleet"
 version = "0.1.0"
 dependencies = [
@@ -9078,6 +9124,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-multimodal"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "phoenix-notify"
 version = "0.1.0"
 dependencies = [
@@ -9214,88 +9275,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "toml 0.8.23",
-]
-
-[[package]]
-name = "phoenix-plugin-tool-bash"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "phoenix-core",
- "phoenix-plugin-sdk",
- "phoenix-plugins",
- "phoenix-tools",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "phoenix-plugin-tool-filesystem"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "phoenix-core",
- "phoenix-plugin-sdk",
- "phoenix-plugins",
- "phoenix-tools",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "phoenix-plugin-tool-multimodal"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "phoenix-core",
- "phoenix-plugin-sdk",
- "phoenix-plugins",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "phoenix-plugin-tool-web"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "phoenix-core",
- "phoenix-plugin-sdk",
- "phoenix-plugins",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "phoenix-plugin-tool-workflow"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "phoenix-core",
- "phoenix-plugin-sdk",
- "phoenix-plugins",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -9881,16 +9860,20 @@ dependencies = [
  "hex",
  "phoenix-apply-patch",
  "phoenix-automations",
+ "phoenix-bash",
  "phoenix-checkpoint",
  "phoenix-code-mode",
+ "phoenix-computer",
  "phoenix-config",
  "phoenix-core",
  "phoenix-environments",
  "phoenix-execpolicy",
+ "phoenix-filesystem",
  "phoenix-hooks",
  "phoenix-mcp",
  "phoenix-memory",
  "phoenix-models",
+ "phoenix-multimodal",
  "phoenix-office",
  "phoenix-plugin-sdk",
  "phoenix-plugins",
@@ -10099,6 +10082,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "percent-encoding",
+ "phoenix-plugin-sdk",
  "quick-xml 0.42.0",
  "regex",
  "reqwest 0.12.28",

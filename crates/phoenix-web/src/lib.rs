@@ -147,6 +147,48 @@ impl LiveWeb {
     }
 }
 
+/// Phoenix Web Plugin (`phoenix.web`).
+#[derive(Debug, Clone, Default)]
+pub struct WebPlugin;
+
+impl WebPlugin {
+    pub const ID: &'static str = "phoenix.web";
+
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+#[async_trait::async_trait]
+impl phoenix_plugin_sdk::PhoenixPlugin for WebPlugin {
+    fn manifest(&self) -> phoenix_plugin_sdk::PluginManifest {
+        let mut manifest = phoenix_plugin_sdk::PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
+        manifest.category = Some(phoenix_plugin_sdk::PluginCategory::new("tools", "web"));
+        manifest.capabilities.extend([
+            "web.search".into(),
+            "web.fetch".into(),
+            "web.crawl".into(),
+        ]);
+        manifest.requested_permissions.insert("network.http".into());
+        manifest.requested_permissions.insert("tools.register".into());
+        manifest
+    }
+
+    async fn activate(&self, _context: phoenix_plugin_sdk::PluginContext) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "Web plugin activated");
+        Ok(())
+    }
+
+    async fn deactivate(&self) -> Result<(), String> {
+        tracing::info!(plugin = Self::ID, "Web plugin deactivated");
+        Ok(())
+    }
+
+    async fn health_check(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -47,6 +47,10 @@ pub use lifecycle::{
 };
 pub use phoenix_code_mode::{CodeModeConfig, CodeModeMode};
 pub use sandbox::{SandboxBackend, SandboxCapability, SandboxRequest};
+pub use phoenix_bash::*;
+pub use phoenix_computer::*;
+pub use phoenix_multimodal::*;
+pub use phoenix_filesystem::{FilesystemConfig, FilesystemPlugin as StandaloneFilesystemPlugin};
 pub use tool_search::{ToolSearchConfig, ToolSearchMode, ToolSearchPlan};
 pub use toolsets::{Toolset, ToolsetError, ToolsetRegistry};
 
