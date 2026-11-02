@@ -1,20 +1,18 @@
 //! Phoenix Company OS Plugin (`phoenix.company.core`).
-#![allow(unused_imports, dead_code)]
 
-pub mod apex;
-pub mod blueprints;
-pub mod company;
-pub mod releases;
-pub mod router;
+pub mod api;
+pub mod domain;
+pub mod services;
+pub mod storage;
+
+pub use api::create_company_router;
+pub use api::router::create_router;
+pub use domain::*;
+pub use services::*;
+pub use storage::*;
 
 use async_trait::async_trait;
 use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
-
-pub use apex::ApexDirective;
-pub use blueprints::{BlueprintRegistry, CompanyBlueprint};
-pub use company::{CompanySpec, Department};
-pub use releases::{ReleaseGate, ReleaseTracker};
-pub use router::create_router;
 
 #[derive(Default)]
 pub struct CompanyPlugin;
@@ -34,8 +32,11 @@ impl PhoenixPlugin for CompanyPlugin {
         manifest.category = Some(PluginCategory::new("system", "company"));
         manifest.capabilities.extend([
             "company.os".into(),
+            "company.archetypes".into(),
             "company.hierarchy".into(),
+            "company.workforce".into(),
             "company.apex".into(),
+            "company.releases".into(),
         ]);
         manifest.requested_permissions.insert("system.company".into());
         manifest

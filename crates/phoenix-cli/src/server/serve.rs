@@ -1007,10 +1007,12 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Mount Company OS Plugin routes
+    let company_repo = std::sync::Arc::new(phoenix_company::SurrealCompanyStore::new(store.clone()));
+    let company_service = std::sync::Arc::new(phoenix_company::CompanyService::new(company_repo));
     if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
         phoenix_company::CompanyPlugin::ID,
         "/api/plugins/phoenix.company.core/v1",
-        phoenix_company::create_router(),
+        phoenix_company::create_company_router(company_service),
     ) {
         let _ = extras.register_plugin_routes(routes);
         tracing::info!("mounted phoenix.company.core API routes");
