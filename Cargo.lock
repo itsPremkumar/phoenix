@@ -7922,6 +7922,7 @@ dependencies = [
  "phoenix-models",
  "phoenix-observability",
  "phoenix-orchestrator",
+ "phoenix-plugin-sdk",
  "phoenix-plugins",
  "phoenix-recipes",
  "phoenix-research",

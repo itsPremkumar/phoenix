@@ -27,6 +27,7 @@ phoenix-identity.workspace = true
 phoenix-letta.workspace = true
 phoenix-models.workspace = true
 phoenix-plugins.workspace = true
+phoenix-plugin-sdk.workspace = true
 phoenix-skills.workspace = true
 phoenix-learning.workspace = true
 phoenix-scheduler.workspace = true

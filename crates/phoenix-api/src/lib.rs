@@ -2,8 +2,11 @@
 
 pub mod auth;
 pub mod ownership;
+pub mod plugin;
 pub mod routes;
 pub mod server;
+
+pub use plugin::ApiPlugin;
 mod background_jobs;
 #[cfg(test)]
 mod approval_tests;
