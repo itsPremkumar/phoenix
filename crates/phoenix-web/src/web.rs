@@ -11,7 +11,7 @@
 //! offered at all.
 
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
-use phoenix_web::{
+use crate::{
     CrawlOptions, LiveWeb, ProviderId, ProviderKind, SearchMode, SearchOptions, WebOptions,
     archive, providers, search,
 };
@@ -333,7 +333,7 @@ pub async fn extract_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
     let Some(url) = arguments.get("url").and_then(Value::as_str) else {
         return ToolOutput::error("`url` is required");
     };
-    if let Err(reason) = phoenix_web::http::guard::check_url(url) {
+    if let Err(reason) = crate::http::guard::check_url(url) {
         return ToolOutput::error(reason);
     }
     let mut options = web.options().fetch.clone();
@@ -413,7 +413,7 @@ pub async fn extract_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
 }
 
 /// Render the tables of a page as Markdown.
-fn render_tables(tables: &[phoenix_web::extract::Table]) -> String {
+fn render_tables(tables: &[crate::extract::Table]) -> String {
     let mut out = String::new();
     for table in tables {
         if !table.caption.is_empty() {
@@ -465,7 +465,7 @@ pub async fn crawl_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
     let Some(url) = arguments.get("url").and_then(Value::as_str) else {
         return ToolOutput::error("`url` is required");
     };
-    if let Err(reason) = phoenix_web::http::guard::check_url(url) {
+    if let Err(reason) = crate::http::guard::check_url(url) {
         return ToolOutput::error(reason);
     }
     let mut options = CrawlOptions::default();
@@ -522,7 +522,7 @@ pub async fn crawl_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
                 "pages": result.pages.iter().map(|page| json!({
                     "url": page.url,
                     "title": page.title,
-                    "words": phoenix_web::extract::count_words(&page.text),
+                    "words": crate::extract::count_words(&page.text),
                 })).collect::<Vec<_>>(),
                 "feeds": result.feeds.iter().map(|feed| feed.url.clone()).collect::<Vec<_>>(),
                 "sitemaps": result.sitemaps,
@@ -659,15 +659,15 @@ pub async fn browse_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
     let Some(url) = arguments.get("url").and_then(Value::as_str) else {
         return ToolOutput::error("`url` is required");
     };
-    if let Err(reason) = phoenix_web::http::guard::check_url(url) {
+    if let Err(reason) = crate::http::guard::check_url(url) {
         return ToolOutput::error(reason);
     }
-    let options = phoenix_web::FetchOptions {
+    let options = crate::FetchOptions {
         allow_browser: true,
         allow_reader_services: false,
         ..web.options().fetch.clone()
     };
-    match phoenix_web::browser::render(web.client(), url, &options).await {
+    match crate::browser::render(web.client(), url, &options).await {
         Ok(Some(page)) => {
             let structured = json!({
                 "url": page.final_url,

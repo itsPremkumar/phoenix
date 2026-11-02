@@ -24,7 +24,7 @@
 use std::sync::{Arc, Mutex};
 
 use phoenix_core::ToolOutput;
-use phoenix_decisions::{DecisionCache, DecisionKey, DecisionMode, Lookup};
+use crate::{DecisionCache, DecisionKey, DecisionMode, Lookup};
 
 /// The tools whose answers may be reused.
 pub fn is_cacheable(tool: &str) -> bool {
@@ -101,7 +101,7 @@ where
 pub fn new_cache(mode: DecisionMode) -> SharedCache {
     Arc::new(Mutex::new(DecisionCache::new(
         mode,
-        phoenix_decisions::DEFAULT_CAPACITY,
+        crate::DEFAULT_CAPACITY,
     )))
 }
 

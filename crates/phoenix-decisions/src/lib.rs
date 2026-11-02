@@ -34,6 +34,8 @@
 //! *before* anything is served from the cache. Turning on `live` before the shadow
 //! numbers are known is how a stale decision reaches a user.
 
+pub mod decisions;
+
 use chrono::{DateTime, Utc};
 use phoenix_core::{Result, ToolOutput};
 use serde::{Deserialize, Serialize};

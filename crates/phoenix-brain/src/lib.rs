@@ -53,6 +53,7 @@
 //! style belongs in `CODE.md`, a rule about safety belongs in `AGENTS.md`, and a rule that
 //! appears in two files belongs in neither until the duplicate is removed.
 
+pub mod brain_tools;
 pub mod commands;
 pub mod safety;
 

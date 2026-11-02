@@ -30,6 +30,7 @@
 //! * A disabled job is never claimed.
 //! * A webhook delivery must be an `https://` URL.
 
+pub mod automations;
 pub mod cron;
 pub mod job;
 pub mod outcome;

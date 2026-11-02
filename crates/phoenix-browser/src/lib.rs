@@ -42,6 +42,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use futures_util::{SinkExt, StreamExt};
 
+pub mod browser;
 pub mod engine;
 pub mod plugin;
 pub mod router;

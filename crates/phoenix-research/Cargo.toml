@@ -8,6 +8,8 @@ license.workspace = true
 
 [dependencies]
 phoenix-core.workspace = true
+phoenix-models.workspace = true
+phoenix-web.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true

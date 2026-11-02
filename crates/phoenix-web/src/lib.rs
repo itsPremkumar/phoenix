@@ -39,6 +39,10 @@ pub mod providers;
 pub mod robots;
 pub mod search;
 pub mod sitemap;
+pub mod url_policy;
+pub mod web;
+pub mod web_extract;
+pub mod web_search;
 pub mod xml;
 
 #[cfg(feature = "browser")]

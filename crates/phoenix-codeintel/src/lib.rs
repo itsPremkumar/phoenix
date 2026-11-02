@@ -1,7 +1,15 @@
 //! Phoenix Code Intelligence Plugin (`phoenix.codeintel.core`).
 
+pub mod ast_grep;
+pub mod code_exec;
+pub mod code_graph;
+pub mod code_index;
+pub mod repo_map;
+pub mod repo_twin;
 pub mod repomap;
 pub mod router;
+pub mod syntax_guard;
+pub mod test_runner;
 
 use async_trait::async_trait;
 use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};

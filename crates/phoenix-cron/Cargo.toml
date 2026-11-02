@@ -8,7 +8,10 @@ license.workspace = true
 
 [dependencies]
 chrono.workspace = true
+phoenix-core.workspace = true
+phoenix-storage-surrealdb.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [dependencies.chrono-tz]

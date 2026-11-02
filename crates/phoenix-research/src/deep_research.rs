@@ -9,17 +9,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use phoenix_research::{
+use crate::{
     CitationStatus, Completer, CompletionRequest, CompletionResponse, ResearchEngine,
     ResearchError, ResearchLimits, ResearchPass, ResearchRequest, Searcher, Source, SourceContent,
 };
+use phoenix_core::{RiskLevel, ToolSpec};
+use phoenix_web::web_search::{self, SearchBackend};
 use serde_json::{Value, json};
 
-use crate::web_search::{self, SearchBackend};
-
 /// The catalog entry for the research tool.
-pub fn deep_research_spec() -> crate::ToolSpec {
-    crate::ToolSpec::new(
+pub fn deep_research_spec() -> ToolSpec {
+    ToolSpec::new(
         "deep_research",
         "Answer a research question with a staged search: discovery, specific evidence, adversarial contradiction, fact verification and synthesis. The pages the search finds are opened and read before any claim is checked against them, and a page that could not be read stays in the report marked as unread rather than being treated as evidence. Every source carries a deterministic [S1]-style anchor and a status (verified, unsupported, unverified or not_checked), and the gaps in the evidence are reported rather than filled in. The report is written under the thread's output directory.",
         json!({
@@ -34,7 +34,7 @@ pub fn deep_research_spec() -> crate::ToolSpec {
             "required": ["question"],
             "additionalProperties": false
         }),
-        crate::RiskLevel::External,
+        RiskLevel::External,
     )
     .with_timeout_ms(180_000)
     .with_max_output_bytes(64 * 1024)
@@ -132,7 +132,7 @@ impl LiveReader {
 }
 
 #[async_trait]
-impl phoenix_research::Reader for LiveReader {
+impl crate::Reader for LiveReader {
     async fn read(&self, url: &str) -> Result<SourceContent, ResearchError> {
         let page = self
             .web

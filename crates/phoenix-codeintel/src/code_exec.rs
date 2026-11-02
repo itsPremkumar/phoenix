@@ -18,6 +18,12 @@ use serde_json::{Value, json};
 /// The tool's name.
 pub const EXECUTE_CODE_TOOL: &str = "execute_code";
 
+/// The environment variables passed through to code execution.
+pub const SHELL_ENV_ALLOWLIST: &[&str] = &[
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR",
+    "TEMP", "TMP",
+];
+
 /// The largest program accepted, in bytes.
 pub const MAX_CODE_BYTES: usize = 128 * 1024;
 
@@ -202,7 +208,7 @@ async fn run_program(
     // The same allowlist the shell tools use: provider credentials in the service environment
     // must not be visible to model-written code.
     command.env_clear();
-    for key in crate::SHELL_ENV_ALLOWLIST {
+    for key in SHELL_ENV_ALLOWLIST {
         if let Ok(value) = std::env::var(key) {
             command.env(key, value);
         }

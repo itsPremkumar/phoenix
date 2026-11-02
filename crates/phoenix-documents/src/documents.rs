@@ -92,7 +92,7 @@ pub fn generate_document_spec() -> ToolSpec {
 
 /// Read a document from a path.
 pub fn execute_parse(path: &Path) -> ToolOutput {
-    match phoenix_documents::parse_path(path) {
+    match crate::parse_path(path) {
         Ok(document) => {
             if document.text.trim().is_empty() {
                 let mut notes = document.notes.clone();
@@ -141,7 +141,7 @@ pub fn execute_generate(path: &Path, arguments: &Value) -> ToolOutput {
         .get("sections")
         .cloned()
         .unwrap_or_else(|| Value::Array(Vec::new()));
-    let spec = match serde_json::from_value::<phoenix_documents::DocumentSpec>(json!({
+    let spec = match serde_json::from_value::<crate::DocumentSpec>(json!({
         "title": title,
         "sections": sections,
     })) {
@@ -150,12 +150,12 @@ pub fn execute_generate(path: &Path, arguments: &Value) -> ToolOutput {
             return ToolOutput::error(format!("the document specification is malformed: {error}"))
         }
     };
-    match phoenix_documents::generate(path, &spec) {
+    match crate::generate(path, &spec) {
         Ok(()) => {
             let bytes = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
             let structured = json!({
                 "path": path.display().to_string(),
-                "format": phoenix_documents::OutputFormat::of(path).map(|f| f.as_str()),
+                "format": crate::OutputFormat::of(path).map(|f| f.as_str()),
                 "bytes": bytes,
                 "sections": spec.sections.len(),
             });

@@ -367,7 +367,7 @@ impl Browser {
         // The URL policy floors: cloud metadata always, private addresses
         // unless the operator allows them, and secrets in query parameters. A
         // `data:text/html` page has no host, so there is nothing to check.
-        if let Some(error) = crate::url_policy::evaluate_url_safety(url, self.allow_private_urls) {
+        if let Some(error) = phoenix_web::url_policy::evaluate_url_safety(url, self.allow_private_urls) {
             return Err(error.message);
         }
         self.socket.call("Page.enable", json!({}))?;

@@ -10,13 +10,24 @@ license.workspace = true
 phoenix-plugins.workspace = true
 phoenix-core.workspace = true
 phoenix-codegraph.workspace = true
+phoenix-code-mode.workspace = true
+phoenix-unified-exec.workspace = true
+phoenix-security.workspace = true
 phoenix-storage-surrealdb.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 chrono.workspace = true
 parking_lot.workspace = true
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+toml.workspace = true
 tracing.workspace = true
+uuid.workspace = true
+walkdir.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

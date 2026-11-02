@@ -22,6 +22,7 @@
 //! the same pipeline runs against a live search backend or against a recorded fixture.
 
 pub mod council;
+pub mod deep_research;
 
 pub use council::{Belief, BeliefStatus, Council, CouncilEngine, Stance, Verdict};
 

@@ -15,8 +15,6 @@ use std::path::Path;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use serde_json::json;
 
-use crate::catalog::EXTENDED_TOOL_INVENTORY;
-
 /// The catalog entry for the brain-file loader.
 pub fn brain_file_spec() -> ToolSpec {
     ToolSpec::new(
@@ -49,7 +47,7 @@ pub fn brain_file_spec() -> ToolSpec {
 
 /// Load a directive file and return its text.
 pub fn execute_load_brain_file(root: &Path, name: &str) -> ToolOutput {
-    match phoenix_brain::load_brain_file(root, name) {
+    match crate::load_brain_file(root, name) {
         Ok(body) => {
             let structured = json!({"name": name, "bytes": body.len()});
             ToolOutput::ok(body).with_structured(structured)
@@ -60,16 +58,12 @@ pub fn execute_load_brain_file(root: &Path, name: &str) -> ToolOutput {
 
 /// The directive files, named for the prompt inventory.
 pub fn directive_inventory() -> Vec<&'static str> {
-    phoenix_brain::DEFAULT_CONTEXTUAL_FILES.to_vec()
+    crate::DEFAULT_CONTEXTUAL_FILES.to_vec()
 }
 
 /// The tool category the directive loader belongs to.
 pub fn directive_category() -> &'static str {
-    EXTENDED_TOOL_INVENTORY
-        .iter()
-        .find(|(category, _)| *category == "system")
-        .map(|(category, _)| *category)
-        .unwrap_or("system")
+    "system"
 }
 
 #[cfg(test)]

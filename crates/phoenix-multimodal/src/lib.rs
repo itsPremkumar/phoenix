@@ -3,6 +3,13 @@
 //! Provides computer vision, optical character recognition (OCR),
 //! audio listening, and wake-word detection capabilities.
 
+pub mod audio;
+pub mod ocr;
+pub mod vision;
+pub mod wake_word;
+pub mod multimodal_tools;
+pub use multimodal_tools as multimodal;
+
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 

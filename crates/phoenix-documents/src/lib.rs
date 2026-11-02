@@ -12,6 +12,7 @@
 //! generated document reviewable: an operator can read the specification and see exactly
 //! what the file will contain before the file exists.
 
+pub mod documents;
 pub mod generate;
 pub mod parse;
 

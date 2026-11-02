@@ -99,7 +99,7 @@ pub fn browser_spec() -> ToolSpec {
 }
 
 /// Transcribe an audio file.
-pub fn execute_transcribe(
+pub async fn execute_transcribe(
     chain: &phoenix_voice::SttChain,
     audio: &PathBuf,
 ) -> ToolOutput {
@@ -113,7 +113,7 @@ pub fn execute_transcribe(
 }
 
 /// Synthesise speech into a file.
-pub fn execute_synthesize(
+pub async fn execute_synthesize(
     chain: &phoenix_voice::TtsChain,
     text: &str,
     output: &PathBuf,
