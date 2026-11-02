@@ -344,29 +344,15 @@ async fn bot_capabilities(State(state): State<AppState>, Path(bot_id): Path<Stri
     let mut tools = parse_list(&bot.toolsets);
     let mut skills = parse_list(&bot.skills);
 
+    let preset = phoenix_bot::get_role_preset(&bot.role);
     if caps.is_empty() {
-        caps = match bot.role.as_str() {
-            "coder" => vec!["code_generation".into(), "refactoring".into(), "debugging".into(), "test_writing".into()],
-            "researcher" => vec!["research".into(), "summarize".into(), "web_search".into(), "document_analysis".into()],
-            "reviewer" => vec!["code_review".into(), "security_audit".into(), "style_compliance".into(), "regression_testing".into()],
-            _ => vec!["autonomous_coordination".into(), "task_orchestration".into(), "multi_agent_dispatch".into(), "self_healing".into()],
-        };
+        caps = preset.capabilities.iter().map(|s| s.to_string()).collect();
     }
     if tools.is_empty() {
-        tools = match bot.role.as_str() {
-            "coder" => vec!["terminal".into(), "file_read".into(), "file_write".into(), "git".into(), "cargo".into()],
-            "researcher" => vec!["web_browse".into(), "file_read".into(), "search".into()],
-            "reviewer" => vec!["git_diff".into(), "file_read".into(), "linter".into()],
-            _ => vec!["all_tools".into(), "terminal".into(), "database".into(), "git".into(), "web_browse".into()],
-        };
+        tools = preset.toolsets.iter().map(|s| s.to_string()).collect();
     }
     if skills.is_empty() {
-        skills = match bot.role.as_str() {
-            "coder" => vec!["rust_engineering".into(), "python_development".into(), "systems_architecture".into()],
-            "researcher" => vec!["deep_research".into(), "source_verification".into(), "knowledge_synthesis".into()],
-            "reviewer" => vec!["vulnerability_analysis".into(), "test_coverage".into(), "api_audit".into()],
-            _ => vec!["full_stack_delivery".into(), "swarm_orchestration".into(), "proactive_monitoring".into()],
-        };
+        skills = preset.skills.iter().map(|s| s.to_string()).collect();
     }
     Json(json!({
         "bot": bot.name,

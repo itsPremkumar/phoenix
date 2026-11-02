@@ -119,32 +119,22 @@ fn bot_json(row: &BotRow) -> Value {
     let toolsets: Value = serde_json::from_str(&row.toolsets).unwrap_or_else(|_| json!([]));
     let skills: Value = serde_json::from_str(&row.skills).unwrap_or_else(|_| json!([]));
 
-    let (default_caps, default_skills, default_tools) = match row.role.as_str() {
-        "coder" => (
-            json!(["code_generation", "refactoring", "debugging", "test_writing"]),
-            json!(["rust_engineering", "python_development", "systems_architecture"]),
-            json!(["terminal", "file_read", "file_write", "git", "cargo"]),
-        ),
-        "researcher" => (
-            json!(["research", "summarize", "web_search", "document_analysis"]),
-            json!(["deep_research", "source_verification", "knowledge_synthesis"]),
-            json!(["web_browse", "file_read", "search"]),
-        ),
-        "reviewer" => (
-            json!(["code_review", "security_audit", "style_compliance", "regression_testing"]),
-            json!(["vulnerability_analysis", "test_coverage", "api_audit"]),
-            json!(["git_diff", "file_read", "linter"]),
-        ),
-        _ => (
-            json!(["autonomous_coordination", "task_orchestration", "multi_agent_dispatch", "self_healing"]),
-            json!(["full_stack_delivery", "swarm_orchestration", "proactive_monitoring"]),
-            json!(["all_tools", "terminal", "database", "git", "web_browse"]),
-        ),
+    let preset = phoenix_bot::get_role_preset(&row.role);
+    let capabilities = if capabilities.as_array().map_or(true, |a| a.is_empty()) {
+        serde_json::to_value(preset.capabilities).unwrap_or_default()
+    } else {
+        capabilities
     };
-
-    let capabilities = if capabilities.as_array().map_or(true, |a| a.is_empty()) { default_caps } else { capabilities };
-    let toolsets = if toolsets.as_array().map_or(true, |a| a.is_empty()) { default_tools } else { toolsets };
-    let skills = if skills.as_array().map_or(true, |a| a.is_empty()) { default_skills } else { skills };
+    let toolsets = if toolsets.as_array().map_or(true, |a| a.is_empty()) {
+        serde_json::to_value(preset.toolsets).unwrap_or_default()
+    } else {
+        toolsets
+    };
+    let skills = if skills.as_array().map_or(true, |a| a.is_empty()) {
+        serde_json::to_value(preset.skills).unwrap_or_default()
+    } else {
+        skills
+    };
 
     let metadata: Value = row
         .metadata

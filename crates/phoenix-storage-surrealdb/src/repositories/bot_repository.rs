@@ -356,9 +356,6 @@ impl BotRepository for SurrealBotRepository {
         if let Some(row) = self.get_record(id).await?.map(Self::row) {
             return Ok(Some(row));
         }
-        if let Ok(Some(row)) = self.get_bot_by_name(id).await {
-            return Ok(Some(row));
-        }
         let records: Vec<BotRecord> = self
             .core
             .engine()
