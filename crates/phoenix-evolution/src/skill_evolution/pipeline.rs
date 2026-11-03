@@ -9,7 +9,7 @@ use thiserror::Error;
 use tokio::{sync::Semaphore, time::timeout};
 use tokio_util::sync::CancellationToken;
 
-use crate::{resolve_skill_file, validate_skill_candidate, EvolutionRegistry, SkillConstraints};
+use crate::skill_evolution::{resolve_skill_file, validate_skill_candidate, EvolutionRegistry, SkillConstraints};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EvaluationExample {
@@ -139,9 +139,9 @@ impl Default for EvolutionConfig {
 #[derive(Debug, Error)]
 pub enum EvolutionError {
     #[error(transparent)]
-    Safety(#[from] crate::safety::SkillValidationError),
+    Safety(#[from] crate::skill_evolution::safety::SkillValidationError),
     #[error(transparent)]
-    Registry(#[from] crate::registry::RegistryError),
+    Registry(#[from] crate::skill_evolution::registry::RegistryError),
     #[error("evaluation dataset must contain at least two valid examples, including one holdout example")]
     Dataset,
     #[error("invalid evolution limit: {0}")]

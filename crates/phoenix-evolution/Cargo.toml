@@ -1,6 +1,6 @@
 [package]
 name = "phoenix-evolution"
-description = "Evidence-driven self-evolution for Phoenix skills, prompts and tool descriptions"
+description = "Evidence-driven self-evolution for Phoenix skills, prompts and tool descriptions, plus the Hermes-style skill optimizer and the learning loop (the former phoenix-skill-evolution and phoenix-learning crates)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,14 +13,23 @@ phoenix-config.workspace = true
 phoenix-core.workspace = true
 phoenix-models.workspace = true
 phoenix-skills.workspace = true
+# skill_evolution module (former phoenix-skill-evolution)
+phoenix-agent.workspace = true
+phoenix-tools.workspace = true
 async-trait.workspace = true
 axum.workspace = true
+chrono.workspace = true
+hex.workspace = true
+rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 tracing.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

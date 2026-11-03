@@ -3,14 +3,14 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::{resolve_skill_file, validate_skill_candidate, EvolutionRegistry, SkillConstraints};
+use crate::skill_evolution::{resolve_skill_file, validate_skill_candidate, EvolutionRegistry, SkillConstraints};
 
 #[derive(Debug, Error)]
 pub enum PromotionError {
     #[error(transparent)]
-    Registry(#[from] crate::registry::RegistryError),
+    Registry(#[from] crate::skill_evolution::registry::RegistryError),
     #[error(transparent)]
-    Safety(#[from] crate::safety::SkillValidationError),
+    Safety(#[from] crate::skill_evolution::safety::SkillValidationError),
     #[error("current skill changed since this candidate was evaluated; run a new evolution job")]
     Stale,
     #[error("candidate did not meet the configured evaluation improvement threshold")]
@@ -55,7 +55,7 @@ pub async fn promote_candidate(
         return Err(PromotionError::Stale);
     }
     if !candidate.approved {
-        return Err(crate::registry::RegistryError::NotApproved.into());
+        return Err(crate::skill_evolution::registry::RegistryError::NotApproved.into());
     }
     let (file, _) = resolve_skill_file(skill_root, &candidate.target)?;
     let current = std::fs::read_to_string(&file)?;
@@ -106,7 +106,7 @@ pub async fn rollback_promotion(
 ) -> Result<(), PromotionError> {
     let candidate = registry.candidate(candidate_id).await?;
     if !candidate.promoted {
-        return Err(crate::registry::RegistryError::CandidateNotFound(candidate_id.into()).into());
+        return Err(crate::skill_evolution::registry::RegistryError::CandidateNotFound(candidate_id.into()).into());
     }
     let (file, _) = resolve_skill_file(skill_root, &candidate.target)?;
     let current = std::fs::read_to_string(&file)?;
@@ -135,12 +135,12 @@ fn replace_with_backup(
 ) -> Result<(), PromotionError> {
     let root = std::fs::canonicalize(root)?;
     let parent = target.parent().ok_or_else(|| {
-        crate::safety::SkillValidationError::UnsafePath(target.display().to_string())
+        crate::skill_evolution::safety::SkillValidationError::UnsafePath(target.display().to_string())
     })?;
     let parent = std::fs::canonicalize(parent)?;
     if !parent.starts_with(&root) {
         return Err(
-            crate::safety::SkillValidationError::UnsafePath(parent.display().to_string()).into(),
+            crate::skill_evolution::safety::SkillValidationError::UnsafePath(parent.display().to_string()).into(),
         );
     }
     let id_path = Path::new(id);
@@ -149,7 +149,7 @@ fn replace_with_backup(
             .components()
             .all(|c| matches!(c, std::path::Component::Normal(_)))
     {
-        return Err(crate::safety::SkillValidationError::UnsafePath(id.into()).into());
+        return Err(crate::skill_evolution::safety::SkillValidationError::UnsafePath(id.into()).into());
     }
     let mut backup = root.clone();
     for component in [".phoenix", "evolution", "backups"] {
@@ -160,7 +160,7 @@ fn replace_with_backup(
     ensure_directory_without_symlink(&backup)?;
     if !std::fs::canonicalize(&backup)?.starts_with(&root) {
         return Err(
-            crate::safety::SkillValidationError::UnsafePath(backup.display().to_string()).into(),
+            crate::skill_evolution::safety::SkillValidationError::UnsafePath(backup.display().to_string()).into(),
         );
     }
     std::fs::write(backup.join(format!("{skill_name}.md")), old)?;
@@ -197,11 +197,11 @@ fn replace_with_backup(
 fn ensure_directory_without_symlink(path: &Path) -> Result<(), PromotionError> {
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            Err(crate::safety::SkillValidationError::UnsafePath(path.display().to_string()).into())
+            Err(crate::skill_evolution::safety::SkillValidationError::UnsafePath(path.display().to_string()).into())
         }
         Ok(metadata) if metadata.is_dir() => Ok(()),
         Ok(_) => {
-            Err(crate::safety::SkillValidationError::UnsafePath(path.display().to_string()).into())
+            Err(crate::skill_evolution::safety::SkillValidationError::UnsafePath(path.display().to_string()).into())
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             std::fs::create_dir(path)?;

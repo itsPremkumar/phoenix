@@ -36,6 +36,12 @@
 //! 2. **Nothing is promoted without approval, by default.** The active implementation is
 //!    replaced only after an explicit decision, and the previous version is always kept so it
 //!    can be restored.
+//!
+//! The former `phoenix-skill-evolution` crate (the Hermes-style skill optimizer) now lives
+//! here as [`skill_evolution`] (see `docs/CRATE_CONSOLIDATION_PLAN.md`, Tier 2 #5); the old
+//! crate name remains as a compatibility shim. `phoenix-learning` stays a separate crate:
+//! `phoenix-agent` depends on it, and this crate must depend on `phoenix-agent`
+//! (skill_evolution's executor), so absorbing learning here would create a package cycle.
 
 pub mod avo;
 pub mod bundles;
@@ -43,6 +49,7 @@ pub mod candidate;
 pub mod config;
 pub mod constraints;
 pub mod dataset;
+pub mod skill_evolution;
 pub mod engine;
 pub mod error;
 pub mod evaluator;

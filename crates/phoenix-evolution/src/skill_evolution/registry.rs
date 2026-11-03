@@ -11,7 +11,7 @@ use thiserror::Error;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use crate::MetricScore;
+use crate::skill_evolution::MetricScore;
 
 #[derive(Debug, Error)]
 pub enum RegistryError {
