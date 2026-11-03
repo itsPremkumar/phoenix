@@ -5,6 +5,7 @@
 
 pub mod api;
 pub mod domain;
+pub mod forge;
 pub mod presets;
 pub mod services;
 pub mod storage;
@@ -15,6 +16,7 @@ use std::sync::Arc;
 
 pub use api::create_bot_router;
 pub use domain::*;
+pub use forge::*;
 pub use presets::*;
 pub use services::BotService;
 pub use storage::{BotRepository, SurrealBotStore};

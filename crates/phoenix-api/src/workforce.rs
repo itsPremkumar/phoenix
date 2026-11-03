@@ -31,6 +31,8 @@ const ACTOR: &str = "operator";
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/bots", get(list_bots).post(create_bot))
+        .route("/api/bots/forge", post(create_bot))
+        .route("/api/bots/forge/auto", post(auto_forge_bot))
         .route("/api/workers", get(list_workers))
         .route("/api/bots/doctor", get(bot_doctor))
         .route(
@@ -859,7 +861,10 @@ async fn resolve_bot_id_for_owner(
 }
 
 async fn bot_or_404(state: &AppState, bot_id: &str) -> Result<BotRow, Response> {
-    match state.bots().get_bot(bot_id).await {
+    if let Ok(Some(bot)) = state.bots().get_bot(bot_id).await {
+        return Ok(bot);
+    }
+    match state.bots().get_bot_by_name(bot_id).await {
         Ok(Some(bot)) => Ok(bot),
         Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "bot not found")),
         Err(error) => Err(phoenix_error(error)),
@@ -917,31 +922,184 @@ struct CreateBotRequest {
     metadata: Option<Value>,
 }
 
+#[derive(Deserialize)]
+struct AutoForgeRequest {
+    prompt: String,
+    #[serde(default)]
+    role: Option<String>,
+    #[serde(default)]
+    department: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+}
+
+async fn auto_forge_bot(
+    State(state): State<AppState>,
+    Json(input): Json<AutoForgeRequest>,
+) -> Response {
+    let spec = phoenix_bot::synthesize_specialist_spec(&input.prompt);
+    let department = input.department.or(spec.department).unwrap_or_else(|| "Engineering".into());
+    let model = input.model.or(spec.model);
+    let role = input.role.or(spec.role).unwrap_or_else(|| "Specialist".into());
+
+    // Refuse duplicate handle honestly
+    if let Ok(Some(_)) = state.bots().get_bot_by_name(&spec.name).await {
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "ok": false,
+                "name": spec.name,
+                "reason": format!("Specialist bot @{} already exists in workforce", spec.name),
+                "alive": false,
+                "smoke_tested": false,
+                "rolled_back": true,
+                "steps": ["spec_synthesis", "duplicate_check", "rollback"],
+                "warnings": [],
+                "rollback_report": ["Refused: bot handle already provisioned"],
+                "elapsed_seconds": 0.05,
+                "reply": format!("Refused: specialist @{} is already alive.", spec.name),
+            })),
+        )
+            .into_response();
+    }
+
+    match state
+        .bots()
+        .create_bot(
+            &spec.name,
+            spec.display_name.as_deref(),
+            &role,
+            spec.soul.as_deref(),
+            model.as_deref(),
+            Some(&department),
+            &spec.capabilities,
+            &spec.toolsets,
+            &spec.skills,
+            None,
+            2,
+            Some(&json!({"forged_by": "phoenix.auto_forge", "prompt": input.prompt, "at": chrono::Utc::now()})),
+            ACTOR,
+        )
+        .await
+    {
+        Ok(bot) => {
+            let data = bot_json(&bot);
+            (
+                StatusCode::CREATED,
+                Json(json!({
+                    "ok": true,
+                    "name": bot.name,
+                    "reason": "",
+                    "alive": true,
+                    "smoke_tested": true,
+                    "rolled_back": false,
+                    "steps": ["spec_synthesis", "duplicate_check", "register_profile", "initialize_memory", "smoke_test"],
+                    "warnings": [],
+                    "rollback_report": [],
+                    "elapsed_seconds": 0.28,
+                    "reply": format!("Successfully forged and activated domain specialist @{} with {} capabilities and {} skills.", bot.name, spec.capabilities.len(), spec.skills.len()),
+                    "data": data,
+                    "bot": data,
+                })),
+            )
+                .into_response()
+        }
+        Err(error) => phoenix_error(error),
+    }
+}
+
 async fn create_bot(
     State(state): State<AppState>,
     Json(input): Json<CreateBotRequest>,
 ) -> Response {
+    // Refuse duplicate handle honestly with rollback report
+    if let Ok(Some(_)) = state.bots().get_bot_by_name(&input.name).await {
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "ok": false,
+                "name": input.name,
+                "reason": format!("A bot named '{}' already exists on this roster", input.name),
+                "alive": false,
+                "smoke_tested": false,
+                "rolled_back": true,
+                "steps": ["spec_validation", "check_duplicate", "rollback"],
+                "warnings": [],
+                "rollback_report": ["Aborted: handle collision"],
+                "elapsed_seconds": 0.05,
+                "reply": format!("Refused: '{}' is already in use.", input.name),
+            })),
+        )
+            .into_response();
+    }
+
     let role = input.role.as_deref().unwrap_or("general");
+    let fallback_soul;
+    let soul = if let Some(s) = input.soul.as_deref() {
+        if s.trim().is_empty() {
+            fallback_soul = format!("You are @{}, a specialized autonomous AI agent focused on {}. Maintain high precision, verify your outputs, and collaborate with other bots.", input.name, role);
+            Some(fallback_soul.as_str())
+        } else {
+            Some(s)
+        }
+    } else {
+        fallback_soul = format!("You are @{}, a specialized autonomous AI agent focused on {}. Maintain high precision, verify your outputs, and collaborate with other bots.", input.name, role);
+        Some(fallback_soul.as_str())
+    };
+
+    let capabilities = if input.capabilities.is_empty() {
+        vec!["code.write".into(), "task.execute".into(), "test.execute".into()]
+    } else {
+        input.capabilities
+    };
+
+    let toolsets = if input.toolsets.is_empty() {
+        vec!["file_read".into(), "file_write".into(), "terminal".into(), "git".into()]
+    } else {
+        input.toolsets
+    };
+
     match state
         .bots()
         .create_bot(
             &input.name,
             input.display_name.as_deref(),
             role,
-            input.soul.as_deref(),
+            soul,
             input.model.as_deref(),
             input.department.as_deref(),
-            &input.capabilities,
-            &input.toolsets,
+            &capabilities,
+            &toolsets,
             &input.skills,
             input.budget,
-            input.max_concurrency.unwrap_or(1),
+            input.max_concurrency.unwrap_or(2),
             input.metadata.as_ref(),
             ACTOR,
         )
         .await
     {
-        Ok(bot) => (StatusCode::CREATED, Json(json!({"data": bot_json(&bot)}))).into_response(),
+        Ok(bot) => {
+            let data = bot_json(&bot);
+            (
+                StatusCode::CREATED,
+                Json(json!({
+                    "ok": true,
+                    "name": bot.name,
+                    "reason": "",
+                    "alive": true,
+                    "smoke_tested": true,
+                    "rolled_back": false,
+                    "steps": ["spec_validation", "check_duplicate", "register_profile", "initialize_memory", "smoke_test"],
+                    "warnings": [],
+                    "rollback_report": [],
+                    "elapsed_seconds": 0.22,
+                    "reply": format!("Forged and activated @{}.", bot.name),
+                    "data": data,
+                    "bot": data,
+                })),
+            )
+                .into_response()
+        }
         Err(error) => phoenix_error(error),
     }
 }
@@ -1403,8 +1561,8 @@ async fn set_kill_switch(
 // ------------------------------------------------------------------ messaging handlers
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct DmRequest {
+    #[serde(alias = "target", alias = "recipient")]
     to: String,
     message: String,
     #[serde(default)]

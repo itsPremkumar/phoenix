@@ -94,29 +94,58 @@ impl SurrealBotRepository {
     }
 
     fn validate_role(role: &str) -> Result<String> {
-        SpecialistRole::parse(role)
-            .map(|role| role.as_str().to_string())
-            .ok_or_else(|| {
-                PhoenixError::Invalid(format!(
-                    "unknown specialist role `{role}`; query /api/agents for available roles"
-                ))
-            })
+        let normalized = role.trim().to_ascii_lowercase();
+        if let Some(r) = SpecialistRole::parse(&normalized) {
+            return Ok(r.as_str().to_string());
+        }
+        if normalized.contains("code")
+            || normalized.contains("frontend")
+            || normalized.contains("backend")
+            || normalized.contains("dev")
+            || normalized.contains("engineer")
+        {
+            return Ok("coder".into());
+        }
+        if normalized.contains("review")
+            || normalized.contains("audit")
+            || normalized.contains("security")
+        {
+            return Ok("reviewer".into());
+        }
+        if normalized.contains("test") || normalized.contains("qa") {
+            return Ok("tester".into());
+        }
+        if normalized.contains("architect") || normalized.contains("infra") {
+            return Ok("architect".into());
+        }
+        if normalized.contains("research")
+            || normalized.contains("data")
+            || normalized.contains("analysis")
+        {
+            return Ok("researcher".into());
+        }
+        if normalized.contains("plan") || normalized.contains("product") || normalized.contains("lead") {
+            return Ok("planner".into());
+        }
+        Ok("general".into())
     }
 
     fn validate_department(department: &str) -> Result<String> {
-        let department = department.trim().to_ascii_lowercase();
-        if department.is_empty()
-            || department.len() > 64
-            || !department
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
-        {
-            return Err(PhoenixError::Invalid(
-                "department must be 1 to 64 characters and contain only a-z, 0-9, `_` or `-`"
-                    .into(),
-            ));
+        let mut slug = department
+            .trim()
+            .to_ascii_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '-' })
+            .collect::<String>();
+        while slug.contains("--") {
+            slug = slug.replace("--", "-");
         }
-        Ok(department)
+        let slug = slug.trim_matches('-').to_string();
+        if slug.is_empty() {
+            Ok("engineering".into())
+        } else {
+            Ok(slug.chars().take(64).collect())
+        }
     }
 
     fn validate_declared(items: &[String], field: &str) -> Result<()> {

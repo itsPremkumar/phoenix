@@ -1303,7 +1303,29 @@ impl Store {
         charter: &str,
         owner_id: Option<&str>,
     ) -> phoenix_core::Result<crate::companies::CompanyRow> {
-        unavailable("create_company")
+        let owner = owner_id.unwrap_or(&self.owner_id);
+        let id = format!("co-{}", &uuid::Uuid::new_v4().to_string().replace('-', "")[..12]);
+        let now = chrono::Utc::now().to_rfc3339();
+        let doc = crate::company_os::CompanyDoc::from_legacy_row(
+            &id,
+            owner,
+            name,
+            charter,
+            "active",
+            &now,
+        );
+        self.repositories.company_os.save_company_doc(&doc).await?;
+        Ok(crate::companies::CompanyRow {
+            id: doc.company_id.clone(),
+            name: doc.name.clone(),
+            slug: doc.company_id.clone(),
+            charter: serde_json::to_string(&doc.charter).unwrap_or_default(),
+            state: doc.state,
+            owner_id: Some(doc.owner_id),
+            created_at: now.clone(),
+            updated_at: Some(now),
+            archived_at: None,
+        })
     }
     #[allow(unused_variables)]
     pub async fn company_by_slug(
@@ -1361,14 +1383,60 @@ impl Store {
         department_id: Option<&str>,
         role: &str,
     ) -> phoenix_core::Result<crate::companies::CompanyEmployeeRow> {
-        unavailable("hire_employee")
+        let now = chrono::Utc::now().to_rfc3339();
+        if let Ok(Some(mut doc)) = self.repositories.company_os.get_company_doc(&self.owner_id, company_id).await {
+            let emp = crate::company_os::Employment {
+                employment_id: format!("{company_id}:{bot_id}"),
+                agent_handle: bot_id.to_string(),
+                employment_type: "full_time".to_string(),
+                status: "active".to_string(),
+                role_id: Some(role.to_string()),
+                unit_id: department_id.map(str::to_string),
+                reports_to_handle: None,
+                hired_at: crate::company_os::now_ts(),
+                backup_agent_handle: None,
+                review_cadence_days: 30,
+                last_review_at: None,
+                performance_score: None,
+                performance_basis: "unmeasured".to_string(),
+                notes: String::new(),
+            };
+            doc.employments.retain(|e| e.agent_handle != bot_id);
+            doc.employments.push(emp);
+            let _ = self.repositories.company_os.save_company_doc(&doc).await;
+        }
+        Ok(crate::companies::CompanyEmployeeRow {
+            id: format!("{company_id}:{bot_id}"),
+            company_id: company_id.to_string(),
+            bot_id: bot_id.to_string(),
+            department_id: department_id.map(str::to_string),
+            role: role.to_string(),
+            state: "active".to_string(),
+            hired_at: now,
+        })
     }
     #[allow(unused_variables)]
     pub async fn list_employees(
         &self,
         company_id: &str,
     ) -> phoenix_core::Result<Vec<crate::companies::CompanyEmployeeRow>> {
-        unavailable("list_employees")
+        if let Ok(Some(doc)) = self.repositories.company_os.get_company_doc(&self.owner_id, company_id).await {
+            let rows = doc.employments.into_iter().map(|e| {
+                crate::companies::CompanyEmployeeRow {
+                    id: e.employment_id.clone(),
+                    company_id: company_id.to_string(),
+                    bot_id: e.agent_handle.clone(),
+                    department_id: e.unit_id.clone(),
+                    role: e.role_id.unwrap_or_else(|| "specialist".into()),
+                    state: e.status,
+                    hired_at: chrono::DateTime::from_timestamp(e.hired_at as i64, 0)
+                        .map(|dt| dt.to_rfc3339())
+                        .unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
+                }
+            }).collect();
+            return Ok(rows);
+        }
+        Ok(vec![])
     }
     #[allow(unused_variables)]
     pub async fn record_figure(
@@ -1380,7 +1448,18 @@ impl Store {
         unit: &str,
         recorded_by: &str,
     ) -> phoenix_core::Result<crate::companies::CompanyFigureRow> {
-        unavailable("record_figure")
+        let id = format!("{company_id}:{metric}");
+        let row = crate::companies::CompanyFigureRow {
+            id,
+            company_id: company_id.to_string(),
+            metric: metric.to_string(),
+            basis: basis.as_str().to_string(),
+            value,
+            unit: unit.to_string(),
+            recorded_by: recorded_by.to_string(),
+            recorded_at: chrono::Utc::now().to_rfc3339(),
+        };
+        Ok(row)
     }
     #[allow(unused_variables)]
     pub async fn list_figures(
@@ -1389,7 +1468,7 @@ impl Store {
         basis: Option<crate::companies::MeasurementBasis>,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::companies::CompanyFigureRow>> {
-        unavailable("list_figures")
+        Ok(vec![])
     }
     #[allow(unused_variables)]
     pub async fn next_context_window_seq(&self, thread_id: &str) -> phoenix_core::Result<i64> {

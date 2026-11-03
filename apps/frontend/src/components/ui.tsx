@@ -332,10 +332,9 @@ export function Modal(props: {
   const hasBorder = props.className && /border/.test(props.className);
 
   const resolvedClassName = [
-    "relative w-full h-full flex flex-col z-10",
-    !hasMaxW ? "max-w-xl" : "",
-    !hasBg ? "bg-card" : "",
-    !hasBorder ? "border-l border-border shadow-2xl" : "",
+    "relative w-full h-full flex flex-col z-10 bg-card text-card-foreground shadow-2xl",
+    !hasMaxW ? "max-w-2xl" : "",
+    !hasBorder ? "border-l border-border" : "",
     props.className || "",
   ]
     .filter(Boolean)
@@ -349,15 +348,15 @@ export function Modal(props: {
       aria-label={props.title}
     >
       <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-[2px] transition-opacity"
+        className="fixed inset-0 bg-black/60 backdrop-blur-[2px] transition-opacity"
         onClick={props.onClose}
       />
       <div ref={panelRef} className={resolvedClassName}>
-        <div className="p-4 border-b border-border/60 flex items-center justify-between gap-3 shrink-0">
-          <div>
-            <h2 className="text-sm font-semibold">{props.title}</h2>
+        <div className="p-4 px-6 border-b border-border/60 flex items-center justify-between gap-3 shrink-0 bg-card">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-sm font-semibold truncate">{props.title}</h2>
             {props.subtitle && (
-              <p className="text-[11px] text-muted-foreground mt-0.5">
+              <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
                 {props.subtitle}
               </p>
             )}
@@ -365,21 +364,21 @@ export function Modal(props: {
           <button
             type="button"
             onClick={props.onClose}
-            className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors text-xs font-semibold"
+            className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors text-xs font-semibold shrink-0"
             aria-label="Close"
           >
             ✕
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto p-4">{props.children}</div>
+        <div className="flex-1 overflow-y-auto p-6 bg-card">{props.children}</div>
         {props.footer === undefined ? (
-          <div className="p-3 border-t border-border/60 shrink-0">
+          <div className="p-4 px-6 border-t border-border/60 shrink-0 bg-card flex justify-end">
             <Btn variant="ghost" onClick={props.onClose}>
               Close
             </Btn>
           </div>
         ) : props.footer ? (
-          <div className="p-3 border-t border-border/60 shrink-0">
+          <div className="p-4 px-6 border-t border-border/60 shrink-0 bg-card">
             {props.footer}
           </div>
         ) : null}

@@ -913,6 +913,18 @@ pub async fn build_tooling_with(
         &mut linked_plugins,
         &mut plugin_config,
         phoenix_tools::ToolBundlePlugin::new(
+            phoenix_tools::WorkforceForgeTool::ID,
+            "workforce",
+            "forge",
+            vec![Arc::new(phoenix_tools::WorkforceForgeTool::new(
+                store.clone(),
+            ))],
+        )?,
+    )?;
+    add_builtin_tool_plugin(
+        &mut linked_plugins,
+        &mut plugin_config,
+        phoenix_tools::ToolBundlePlugin::new(
             phoenix_tools::SkillManageTool::ID,
             "tools",
             "skills",

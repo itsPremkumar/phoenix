@@ -7728,6 +7728,128 @@ impl PhoenixTool for WorkforceInboxTool {
     }
 }
 
+fn forge_specialist_bot_spec() -> ToolSpec {
+    ToolSpec::new(
+        "forge_specialist_bot",
+        "Forge and activate a new autonomous specialist bot in the Phoenix workforce with its own scoped memory, soul persona, model configuration, skills, tool permissions, and direct inbox. Use when asked to create an agent or specialist for a specific domain (e.g. frontend, backend, devops, security, data science).",
+        json!({
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Unique bot handle (e.g. 'frontend-dev', 'security-auditor'). Must be lowercase alphanumeric with hyphens or underscores."},
+                "role": {"type": "string", "description": "Role specialty title (e.g. 'Senior Frontend UI Specialist')."},
+                "display_name": {"type": "string", "description": "Human-readable display name."},
+                "soul": {"type": "string", "description": "System prompt / persona defining technical instructions, directives, and behavior."},
+                "department": {"type": "string", "description": "Department (e.g. 'Engineering', 'Verification', 'Operations')."},
+                "skills": {"type": "array", "items": {"type": "string"}, "description": "List of specialized domain skills."},
+                "toolsets": {"type": "array", "items": {"type": "string"}, "description": "Allowed toolsets: 'terminal', 'file_read', 'file_write', 'git', 'web_browse', 'database'."},
+                "capabilities": {"type": "array", "items": {"type": "string"}, "description": "Granular capability flags: 'code.write', 'code.review', 'test.execute'."},
+                "model": {"type": "string", "description": "Optional model override."}
+            },
+            "required": ["name", "role"],
+            "additionalProperties": false
+        }),
+        RiskLevel::Mutating,
+    )
+    .with_timeout_ms(15_000)
+    .with_categories(&["workforce", "forge", "agents"])
+}
+
+pub struct WorkforceForgeTool {
+    store: phoenix_storage_surrealdb::Store,
+}
+
+impl WorkforceForgeTool {
+    pub const ID: &'static str = "phoenix.workforce.forge";
+
+    pub fn new(store: phoenix_storage_surrealdb::Store) -> Self {
+        Self { store }
+    }
+}
+
+#[async_trait::async_trait]
+impl PhoenixTool for WorkforceForgeTool {
+    fn plugin_id(&self) -> &str {
+        Self::ID
+    }
+
+    fn spec(&self) -> ToolSpec {
+        forge_specialist_bot_spec()
+    }
+
+    async fn execute(&self, arguments: &Value) -> ToolOutput {
+        let Some(name) = arguments["name"].as_str().map(str::trim) else {
+            return ToolOutput::error("forge_specialist_bot requires a `name` handle");
+        };
+        let Some(role) = arguments["role"].as_str().map(str::trim) else {
+            return ToolOutput::error("forge_specialist_bot requires a `role` description");
+        };
+        let display_name = arguments.get("display_name").and_then(Value::as_str);
+        let soul = arguments.get("soul").and_then(Value::as_str);
+        let department = arguments.get("department").and_then(Value::as_str);
+        let model = arguments.get("model").and_then(Value::as_str);
+        let skills: Vec<String> = arguments.get("skills").and_then(Value::as_array).map(|arr| {
+            arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()
+        }).unwrap_or_else(|| vec!["task_execution".into(), "verification".into()]);
+        let toolsets: Vec<String> = arguments.get("toolsets").and_then(Value::as_array).map(|arr| {
+            arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()
+        }).unwrap_or_else(|| vec!["file_read".into(), "file_write".into(), "terminal".into(), "git".into()]);
+        let capabilities: Vec<String> = arguments.get("capabilities").and_then(Value::as_array).map(|arr| {
+            arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()
+        }).unwrap_or_else(|| vec!["code.write".into(), "task.execute".into()]);
+
+        let soul_fallback;
+        let final_soul = if let Some(s) = soul {
+            if s.trim().is_empty() {
+                soul_fallback = format!("You are @{name}, a specialized autonomous AI agent focused on {role}. Execute tasks with high technical rigor, verify all outputs, and maintain complete auditability.");
+                Some(soul_fallback.as_str())
+            } else {
+                Some(s)
+            }
+        } else {
+            soul_fallback = format!("You are @{name}, a specialized autonomous AI agent focused on {role}. Execute tasks with high technical rigor, verify all outputs, and maintain complete auditability.");
+            Some(soul_fallback.as_str())
+        };
+
+        match self.store.create_bot(
+            name,
+            display_name,
+            role,
+            final_soul,
+            model,
+            department,
+            &capabilities,
+            &toolsets,
+            &skills,
+            None,
+            2,
+            Some(&json!({"forged_by": "phoenix.tool", "at": chrono::Utc::now()})),
+            "phoenix",
+        ).await {
+            Ok(bot) => {
+                ToolOutput::ok(format!(
+                    "Specialist bot @{} ({}) successfully forged and activated in SurrealDB with {} skills and {} toolsets.",
+                    bot.name,
+                    bot.display_name.as_deref().unwrap_or(&bot.name),
+                    bot.skills.len(),
+                    bot.toolsets.len()
+                ))
+                .with_structured(json!({
+                    "ok": true,
+                    "bot_id": bot.id,
+                    "name": bot.name,
+                    "role": bot.role,
+                    "department": bot.department,
+                    "skills": bot.skills,
+                    "toolsets": bot.toolsets,
+                    "capabilities": bot.capabilities,
+                    "alive": true,
+                }))
+            }
+            Err(error) => ToolOutput::error(format!("forge_specialist_bot failed: {error}")),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
