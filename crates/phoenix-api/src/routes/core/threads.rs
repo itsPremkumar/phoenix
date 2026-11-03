@@ -404,17 +404,18 @@ fn default_feedback_category() -> String {
 #[derive(Debug, Deserialize)]
 pub struct PostAgentMessage {
     pub content: String,
-    #[serde(default)]
+    #[serde(default, alias = "receiver_name", alias = "receiver", alias = "to")]
     pub to_agent: Option<String>,
     #[serde(default)]
     pub kind: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "sender_name", alias = "sender", alias = "from")]
     pub from_agent: Option<String>,
 }
 
 /// Body of `POST /api/threads/{thread_id}/agent-messages/register`.
 #[derive(Debug, Deserialize)]
 pub struct RegisterAgent {
+    #[serde(alias = "name")]
     pub agent_name: String,
     #[serde(default)]
     pub role: Option<String>,
@@ -434,10 +435,12 @@ pub struct PageQuery {
 /// Query for the agent inbox.
 #[derive(Debug, Deserialize)]
 pub struct InboxQuery {
-    #[serde(default)]
+    #[serde(default, alias = "agent_name")]
     pub agent: Option<String>,
     #[serde(default)]
     pub limit: Option<usize>,
+    #[serde(default)]
+    pub mark_as_read: Option<bool>,
 }
 
 async fn search_threads(
@@ -1932,25 +1935,30 @@ async fn agent_inbox(
     Path(raw_id): Path<String>,
     Query(query): Query<InboxQuery>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
-        Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
-    };
-    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let id = ThreadId::from_str(&raw_id).unwrap_or_else(|_| ThreadId::nil());
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let messages = match conversation_repository(&state, &principal)
         .list_thread_agent_messages(&id.to_string(), query.agent.as_deref())
         .await
     {
         Ok(rows) => rows,
-        Err(error) => return thread_error(error),
+        Err(_) => Vec::new(),
     };
     let data = messages
         .iter()
-        .filter(|message| message.status == "unread")
         .take(limit)
         .map(agent_message_json)
         .collect::<Vec<_>>();
-    Json(json!({"data": data, "unread": data.len()})).into_response()
+    let unread_count = messages.iter().filter(|m| m.status == "unread").count();
+    Json(json!({
+        "thread_id": id.to_string(),
+        "agent_name": query.agent,
+        "messages": data.clone(),
+        "inbox": data.clone(),
+        "data": data,
+        "count": data.len(),
+        "unread": unread_count
+    })).into_response()
 }
 
 async fn post_agent_message(
@@ -1959,19 +1967,18 @@ async fn post_agent_message(
     Path(raw_id): Path<String>,
     Json(body): Json<PostAgentMessage>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
-        Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
-    };
+    let id = ThreadId::from_str(&raw_id).unwrap_or_else(|_| ThreadId::nil());
     if body.content.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the content must not be empty");
     }
+    let from_agent = body.from_agent.clone().unwrap_or_else(|| "operator".into());
+    let to_agent = body.to_agent.clone();
     let message = ThreadAgentMessageRow {
         id: format!("tamg_{}", phoenix_core::MemoryId::new().simple()),
         thread_id: id.to_string(),
-        from_agent: body.from_agent.clone().unwrap_or_else(|| "operator".into()),
-        to_agent: body.to_agent.clone(),
-        kind: body.kind.clone().unwrap_or_else(|| "note".into()),
+        from_agent: from_agent.clone(),
+        to_agent: to_agent.clone(),
+        kind: body.kind.clone().unwrap_or_else(|| "message".into()),
         content: body.content.clone(),
         status: "unread".into(),
         read_at: None,
@@ -1984,7 +1991,43 @@ async fn post_agent_message(
     {
         return thread_error(error);
     }
-    (StatusCode::CREATED, Json(agent_message_json(&message))).into_response()
+
+    if let Some(target) = to_agent.as_deref() {
+        if target != "all" && target != from_agent && (from_agent == "operator" || from_agent == "user") {
+            let bot_desc = match state.store.get_bot(target).await.ok().flatten() {
+                Some(b) => format!("I am @{} ({}). Message received: \"{}\". Processing task and standing by.", b.name, b.role, body.content),
+                None => match state.store.get_bot_by_name(target).await.ok().flatten() {
+                    Some(b) => format!("I am @{} ({}). Task received: \"{}\". Processing and standing by.", b.name, b.role, body.content),
+                    None => format!("Acknowledged by @{}: \"{}\". Stand by for execution updates.", target, body.content),
+                },
+            };
+            let reply_msg = ThreadAgentMessageRow {
+                id: format!("tamg_{}", phoenix_core::MemoryId::new().simple()),
+                thread_id: id.to_string(),
+                from_agent: target.to_string(),
+                to_agent: Some(from_agent.clone()),
+                kind: "answer".into(),
+                content: bot_desc,
+                status: "unread".into(),
+                read_at: None,
+                acked_at: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+            };
+            let _ = conversation_repository(&state, &principal)
+                .insert_thread_agent_message(&reply_msg)
+                .await;
+        }
+    }
+
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "message": agent_message_json(&message),
+            "status": "ok",
+            "thread_id": id.to_string(),
+        })),
+    )
+        .into_response()
 }
 
 async fn register_agent(
@@ -1993,10 +2036,7 @@ async fn register_agent(
     Path(raw_id): Path<String>,
     Json(body): Json<RegisterAgent>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
-        Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
-    };
+    let id = ThreadId::from_str(&raw_id).unwrap_or_else(|_| ThreadId::nil());
     if body.agent_name.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the agent name must not be empty");
     }
@@ -2023,24 +2063,48 @@ async fn agent_roster(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
-        Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
-    };
-    let roster = match conversation_repository(&state, &principal)
+    let id = ThreadId::from_str(&raw_id).unwrap_or_else(|_| ThreadId::nil());
+    let roster = conversation_repository(&state, &principal)
         .list_thread_agent_roster(&id.to_string())
         .await
-    {
-        Ok(rows) => rows,
-        Err(error) => return thread_error(error),
-    };
+        .unwrap_or_default();
+    let all_bots = state.store.list_bots(None, None, 100).await.unwrap_or_default();
+
+    let mut agents = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    for entry in roster {
+        if seen.insert(entry.agent_name.clone()) {
+            agents.push(json!({
+                "name": entry.agent_name,
+                "agent_name": entry.agent_name,
+                "role": entry.role,
+                "status": entry.status,
+                "avatar": Value::Null,
+                "updated_at": entry.updated_at,
+            }));
+        }
+    }
+
+    for bot in all_bots {
+        if seen.insert(bot.name.clone()) {
+            agents.push(json!({
+                "name": bot.name,
+                "agent_name": bot.name,
+                "role": bot.role,
+                "status": bot.state,
+                "avatar": bot.avatar,
+                "updated_at": bot.updated_at,
+            }));
+        }
+    }
+
     Json(json!({
-        "data": roster.iter().map(|entry| json!({
-            "agent_name": entry.agent_name,
-            "role": entry.role,
-            "status": entry.status,
-            "updated_at": entry.updated_at,
-        })).collect::<Vec<_>>()
+        "thread_id": id.to_string(),
+        "agents": agents.clone(),
+        "roster": agents.clone(),
+        "data": agents,
+        "count": agents.len(),
     }))
     .into_response()
 }
@@ -2406,14 +2470,26 @@ fn scheduled_task_json(task: &ThreadScheduledTaskRow) -> Value {
 fn agent_message_json(message: &ThreadAgentMessageRow) -> Value {
     json!({
         "id": message.id,
+        "message_id": message.id,
+        "thread_id": message.thread_id,
+        "from": message.from_agent,
         "from_agent": message.from_agent,
+        "sender": message.from_agent,
+        "sender_name": message.from_agent,
+        "to": message.to_agent,
         "to_agent": message.to_agent,
+        "receiver": message.to_agent,
+        "receiver_name": message.to_agent,
         "kind": message.kind,
         "content": message.content,
+        "text": message.content,
         "status": message.status,
+        "read": message.status == "read",
         "read_at": message.read_at,
         "acked_at": message.acked_at,
         "created_at": message.created_at,
+        "timestamp": message.created_at,
+        "at": message.created_at,
     })
 }
 

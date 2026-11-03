@@ -592,10 +592,22 @@ export function MessagesSection(props: {
       } else {
         setEventsError(errMsg(eventsRes.reason));
       }
-      if (props.threadId) {
+      let tid = props.threadId;
+      if (!tid) {
+        try {
+          const thrRes = await get<Record<string, unknown>>("/threads");
+          const list = asList(thrRes, ["data", "threads"]);
+          if (list.length > 0 && (list[0] as Record<string, unknown>)?.id) {
+            tid = String((list[0] as Record<string, unknown>).id);
+          }
+        } catch {
+          tid = "default";
+        }
+      }
+      if (tid) {
         const [dmsRes, rosterRes] = await Promise.allSettled([
-          listDmThreads(props.threadId),
-          fetchRoster(props.threadId),
+          listDmThreads(tid),
+          fetchRoster(tid),
         ]);
         if (dmsRes.status === "fulfilled") {
           setDms(dmsRes.value);
@@ -790,6 +802,9 @@ export function MessagesSection(props: {
    */
   useEffect(() => {
     for (const r of rooms) void loadPresence(r.name);
+    if (!sel && rooms.length > 0) {
+      void openRoom(rooms[0].name);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rooms]);
 
