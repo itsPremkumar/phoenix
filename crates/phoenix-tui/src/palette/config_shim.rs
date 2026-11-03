@@ -1,6 +1,6 @@
 //! Local shim for the tiny slice of the upstream config/paths crates that
 //! this port needs: resolving the product home directory (the single call
-//! site is [`crate::user_theme::user_themes_dir`]).
+//! site is [`crate::palette::user_theme::user_themes_dir`]).
 //!
 //! Semantics mirror the source implementation: `$CODEWHALE_HOME` wins when
 //! set (trimmed; `~` expanded; must be absolute), otherwise

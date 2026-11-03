@@ -9,9 +9,9 @@
 
 use ratatui::prelude::*;
 
-use phoenix_tui_style::color::rgb;
+use crate::style::color::rgb;
 
-use crate::swarm_tiles::{SwarmGalleryConfig, SwarmTile, render_swarm_gallery};
+use crate::render::swarm_tiles::{SwarmGalleryConfig, SwarmTile, render_swarm_gallery};
 
 /// Accent color for a member lifecycle status.
 pub fn status_accent(status: &str) -> Color {
@@ -576,7 +576,7 @@ pub fn render_swarm_panel(
     if detail_budget >= 3
         && let Some(tile) = tiles.get(display_index_to_tile_index(&ordered, members, selected))
     {
-        let detail = crate::swarm_tiles::render_single_tile(tile, width, detail_budget);
+        let detail = crate::render::swarm_tiles::render_single_tile(tile, width, detail_budget);
         out.extend(detail);
     }
 

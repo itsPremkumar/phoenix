@@ -29,8 +29,8 @@
 //! would encode what someone thinks the UI looks like; measuring it encodes what
 //! it does look like.
 
-use crate::harmony::Oklab;
-use crate::palette::{ALL_ROLES, Palette, Role};
+use crate::style::harmony::Oklab;
+use crate::style::palette::{ALL_ROLES, Palette, Role};
 
 /// One role's share of the rendered frame, in cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -2,7 +2,7 @@
 //!
 //! "Does this palette look good?" is subjective, but most of what makes a
 //! terminal palette feel *wrong* is measurable. This module scores a
-//! [`Palette`](crate::palette::Palette) on independent, individually
+//! [`Palette`](crate::style::palette::Palette) on independent, individually
 //! explainable criteria and reports both a 0-100 score and the specific
 //! offenders, so `/colors harmony` can tell a user what to fix rather than
 //! just grading them.
@@ -26,7 +26,7 @@
 //! All math is in Oklab, a perceptually uniform space, so "distance" and
 //! "lightness" match what the eye actually reports.
 
-use crate::palette::{ALL_ROLES, Palette, Role, to_hex};
+use crate::style::palette::{ALL_ROLES, Palette, Role, to_hex};
 
 mod generate;
 pub mod graph;
@@ -309,12 +309,12 @@ pub fn analyze(palette: &Palette, background: (u8, u8, u8)) -> HarmonyReport {
 /// Convenience wrapper: analyze the active palette against the active theme's
 /// conventional background.
 pub fn analyze_active() -> HarmonyReport {
-    let background = if crate::theme_mode::is_light_theme() {
+    let background = if crate::style::theme_mode::is_light_theme() {
         (255, 255, 255)
     } else {
         (18, 18, 18)
     };
-    analyze(&crate::palette::palette(), background)
+    analyze(&crate::style::palette::palette(), background)
 }
 
 fn readability(palette: &Palette, background: (u8, u8, u8)) -> Criterion {
@@ -908,7 +908,7 @@ mod tests {
 #[cfg(test)]
 pub(crate) mod calibration {
     use super::*;
-    use crate::palette::parse_hex;
+    use crate::style::palette::parse_hex;
 
     const DARK_BG: (u8, u8, u8) = (18, 18, 18);
 

@@ -79,7 +79,7 @@ fn color_rgb(color: Color) -> Option<(u8, u8, u8)> {
     Some(match color {
         Color::Reset => return None,
         Color::Rgb(r, g, b) => (r, g, b),
-        Color::Indexed(n) => crate::color::indexed_to_rgb(n),
+        Color::Indexed(n) => crate::style::color::indexed_to_rgb(n),
         named => {
             let idx = match named {
                 Color::Black => 0,
@@ -100,7 +100,7 @@ fn color_rgb(color: Color) -> Option<(u8, u8, u8)> {
                 Color::White => 15,
                 _ => return None,
             };
-            crate::color::indexed_to_rgb(idx)
+            crate::style::color::indexed_to_rgb(idx)
         }
     })
 }
@@ -148,7 +148,7 @@ pub(crate) fn readable_light_foreground(color: Color, background: Color) -> Colo
     };
     let mut failing = l;
     let mut passing = endpoint;
-    let mut result = crate::color::rgb(
+    let mut result = crate::style::color::rgb(
         (endpoint * 255.) as u8,
         (endpoint * 255.) as u8,
         (endpoint * 255.) as u8,
@@ -156,7 +156,7 @@ pub(crate) fn readable_light_foreground(color: Color, background: Color) -> Colo
     for _ in 0..12 {
         let candidate = (failing + passing) / 2.;
         let (r, g, b) = hsl_to_rgb(h, s, candidate);
-        let quantized = crate::color::rgb(r, g, b);
+        let quantized = crate::style::color::rgb(r, g, b);
         if contrast(color_rgb(quantized).unwrap(), surface) >= TARGET_TEXT_CONTRAST {
             passing = candidate;
             result = quantized;
@@ -181,7 +181,7 @@ pub fn adapt_foreground_for_theme(color: Color, background: Color) -> Color {
 fn flip_luminance(r: u8, g: u8, b: u8) -> Color {
     let (h, s, l) = rgb_to_hsl(r, g, b);
     let (r2, g2, b2) = hsl_to_rgb(h, s, 1.0 - l);
-    crate::color::rgb(r2, g2, b2)
+    crate::style::color::rgb(r2, g2, b2)
 }
 
 fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
@@ -246,14 +246,14 @@ pub fn adapt_buffer_for_theme(buf: &mut Buffer) {
 /// Final display pipeline. Attribute user overrides on the original colors,
 /// before contrast repair can make distinct muted grays converge to one ink.
 pub fn adapt_buffer_for_display(buf: &mut Buffer) {
-    let palette = crate::palette::configured_palette();
+    let palette = crate::style::palette::configured_palette();
     adapt_buffer_impl(buf, theme_mode(), palette.as_ref());
 }
 
 /// The same ordering for a foreground patched outside a full-frame redraw.
 pub fn adapt_foreground_for_display(color: Color, background: Color) -> Color {
-    if let Some(palette) = crate::palette::configured_palette()
-        && let Some(chosen) = crate::palette::configured_native_color(&palette, color)
+    if let Some(palette) = crate::style::palette::configured_palette()
+        && let Some(chosen) = crate::style::palette::configured_native_color(&palette, color)
     {
         return chosen;
     }
@@ -266,7 +266,7 @@ pub fn adapt_buffer(buf: &mut Buffer, mode: ThemeMode) {
     adapt_buffer_impl(buf, mode, None);
 }
 
-fn adapt_buffer_impl(buf: &mut Buffer, mode: ThemeMode, palette: Option<&crate::palette::Palette>) {
+fn adapt_buffer_impl(buf: &mut Buffer, mode: ThemeMode, palette: Option<&crate::style::palette::Palette>) {
     if mode != ThemeMode::Light && palette.is_none() {
         return;
     }
@@ -278,7 +278,7 @@ fn adapt_buffer_impl(buf: &mut Buffer, mode: ThemeMode, palette: Option<&crate::
         }
         *cache.entry(c).or_insert_with(|| {
             if let Some(chosen) =
-                palette.and_then(|palette| crate::palette::configured_native_color(palette, c))
+                palette.and_then(|palette| crate::style::palette::configured_native_color(palette, c))
             {
                 (chosen, true)
             } else {
@@ -347,7 +347,7 @@ mod tests {
 
     // The theme mode and palette are process-global; the crate-level lock
     // serializes every test that touches them.
-    use crate::STYLE_TEST_LOCK as TEST_LOCK;
+    use crate::style::STYLE_TEST_LOCK as TEST_LOCK;
 
     fn with_light_theme(f: impl FnOnce()) {
         let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -359,7 +359,7 @@ mod tests {
     fn as_rgb(c: Color) -> (u8, u8, u8) {
         match c {
             Color::Rgb(r, g, b) => (r, g, b),
-            Color::Indexed(n) => crate::color::indexed_to_rgb(n),
+            Color::Indexed(n) => crate::style::color::indexed_to_rgb(n),
             other => panic!("expected concrete color, got {other:?}"),
         }
     }
@@ -565,13 +565,13 @@ mod tests {
 
     #[test]
     fn configured_panel_surface_drives_unconfigured_text_contrast() {
-        let mut palette = crate::palette::Palette::default();
-        palette.set(crate::palette::Role::UserBg, (32, 32, 32));
+        let mut palette = crate::style::palette::Palette::default();
+        palette.set(crate::style::palette::Role::UserBg, (32, 32, 32));
         let mut buf = Buffer::empty(Rect::new(0, 0, 1, 1));
         buf.content[0].fg = Color::Rgb(245, 245, 245);
         buf.content[0].bg = Color::Rgb(35, 40, 50);
         adapt_buffer_impl(&mut buf, ThemeMode::Light, Some(&palette));
-        assert_eq!(buf.content[0].bg, crate::color::rgb(32, 32, 32));
+        assert_eq!(buf.content[0].bg, crate::style::color::rgb(32, 32, 32));
         assert!(
             contrast(as_rgb(buf.content[0].fg), as_rgb(buf.content[0].bg)) >= TARGET_TEXT_CONTRAST
         );
@@ -579,16 +579,16 @@ mod tests {
 
     #[test]
     fn explicit_low_contrast_choices_remain_exact_in_both_theme_modes() {
-        let mut palette = crate::palette::Palette::default();
-        palette.set(crate::palette::Role::Dim, (210, 210, 210));
-        palette.set(crate::palette::Role::UserBg, (220, 220, 220));
+        let mut palette = crate::style::palette::Palette::default();
+        palette.set(crate::style::palette::Role::Dim, (210, 210, 210));
+        palette.set(crate::style::palette::Role::UserBg, (220, 220, 220));
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             let mut buf = Buffer::empty(Rect::new(0, 0, 1, 1));
             buf.content[0].fg = Color::Rgb(80, 80, 80);
             buf.content[0].bg = Color::Rgb(35, 40, 50);
             adapt_buffer_impl(&mut buf, mode, Some(&palette));
-            assert_eq!(buf.content[0].fg, crate::color::rgb(210, 210, 210));
-            assert_eq!(buf.content[0].bg, crate::color::rgb(220, 220, 220));
+            assert_eq!(buf.content[0].fg, crate::style::color::rgb(210, 210, 210));
+            assert_eq!(buf.content[0].bg, crate::style::color::rgb(220, 220, 220));
         }
     }
 

@@ -1,13 +1,13 @@
 [package]
 name = "phoenix-tui-session-picker"
+description = "Compatibility shim: moved into phoenix-tui as the module phoenix_tui::session_picker; every public item is re-exported unchanged"
 version = "0.1.0"
-edition = "2021"
-publish = false
-
-[dependencies]
-chrono = { version = "0.4", features = ["serde"] }
-serde = { version = "1", features = ["derive"], optional = true }
+edition.workspace = true
+license.workspace = true
 
 [features]
 default = []
-serde = ["dep:serde"]
+serde = ["phoenix-tui/serde"]
+
+[dependencies]
+phoenix-tui.workspace = true

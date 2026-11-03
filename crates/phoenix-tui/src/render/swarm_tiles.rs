@@ -1,6 +1,6 @@
 //! Gallery / grid layout for live swarm-agent viewports.
 //!
-//! Unlike [`crate::memory_tiles`], which is a ragged masonry bin-packer optimized
+//! Unlike [`crate::render::memory_tiles`], which is a ragged masonry bin-packer optimized
 //! for boxes whose heights are fixed by their content (a memory entry is however
 //! many lines it is), this module lays out a set of *streaming viewports* whose
 //! heights we control. The goals are different:
@@ -18,7 +18,7 @@
 use ratatui::prelude::*;
 use unicode_width::UnicodeWidthStr;
 
-use crate::memory_tiles::split_by_display_width;
+use crate::render::memory_tiles::split_by_display_width;
 
 /// One agent's viewport to render in the gallery.
 #[derive(Clone, Debug)]

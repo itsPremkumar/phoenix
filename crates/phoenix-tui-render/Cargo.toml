@@ -1,11 +1,9 @@
 [package]
 name = "phoenix-tui-render"
+description = "Compatibility shim: moved into phoenix-tui as the module phoenix_tui::render; every public item is re-exported unchanged"
 version = "0.1.0"
-edition = "2024"
-publish = false
+edition.workspace = true
+license.workspace = true
 
 [dependencies]
-chrono = { version = "0.4", features = ["serde"] }
-phoenix-tui-style = { path = "../phoenix-tui-style" }
-ratatui = "0.30"
-unicode-width = "0.2"
+phoenix-tui.workspace = true

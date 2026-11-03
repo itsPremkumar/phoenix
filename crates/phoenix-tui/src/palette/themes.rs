@@ -142,7 +142,7 @@ pub const UI_THEME: UiTheme = UiTheme {
 .with_terminal_native_shell();
 
 /// The underwater theme: the one theme that owns a painted ground. The ocean
-/// ramp (`crate::tui::ocean::OceanRamp`) paints the water column over these
+/// ramp (`crate::palette::tui::ocean::OceanRamp`) paints the water column over these
 /// surfaces; the values below are what shows through before the first paint
 /// and on rows the ramp does not reach. Ink/accent roles match the dark whale
 /// pair so text contrast is identical.
@@ -1424,7 +1424,7 @@ pub fn hex_rgb_string(color: Color) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::{SELECTABLE_THEMES, normalize_theme_name};
+    use crate::palette::ids::{SELECTABLE_THEMES, normalize_theme_name};
 
     #[test]
     fn whale_refresh_keeps_theme_ids_and_default_compatibility() {

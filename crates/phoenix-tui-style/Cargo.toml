@@ -1,9 +1,9 @@
 [package]
 name = "phoenix-tui-style"
+description = "Compatibility shim: moved into phoenix-tui as the module phoenix_tui::style; every public item is re-exported unchanged"
 version = "0.1.0"
-edition = "2024"
-publish = false
+edition.workspace = true
+license.workspace = true
 
 [dependencies]
-ratatui = "0.30"
-tracing = "0.1"
+phoenix-tui.workspace = true

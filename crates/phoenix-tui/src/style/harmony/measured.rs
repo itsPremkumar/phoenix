@@ -7,7 +7,7 @@
 //! [`super::graph`]. See that module for why the graph exists.
 
 use super::{Criterion, DISTINCT_TARGET, Oklab, as_percent, graph};
-use crate::palette::{Palette, Role};
+use crate::style::palette::{Palette, Role};
 
 /// Whether the colors that actually cover the screen span more than one hue.
 ///

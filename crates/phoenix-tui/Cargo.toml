@@ -1,0 +1,40 @@
+[package]
+name = "phoenix-tui"
+description = "Phoenix terminal UI: style/theme, renderer, permission prompts, session picker, usage overlay, visual debug, terminal detection, tool display, terminal workspace, ANSI helpers and the palette (the former phoenix-tui-* , phoenix-terminal-* , phoenix-ansi-escape and phoenix-palette crates)"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[features]
+default = []
+# Compatibility marker: serde is a required dependency (visual_debug and
+# palette use it unconditionally); the former phoenix-tui-session-picker and
+# phoenix-tui-usage-overlay crates exposed it as an optional feature.
+serde = []
+# Palette's ratatui backend: ratatui is a required dependency of several
+# modules (style, render, permissions), so this feature is a compatibility
+# marker only - the backend is always present.
+ratatui = []
+
+[dependencies]
+# style / render / permissions / usage_overlay / terminal_workspace / ansi_escape / palette
+ratatui = { version = "0.30.2", features = ["crossterm", "layout-cache", "underline-color", "unstable-rendered-line-info"] }
+crossterm = "0.29"
+unicode-width = "0.2"
+ansi-to-tui = "8.0.1"
+# usage_overlay
+phoenix-usage-types.workspace = true
+tracing = { version = "0.1.44", features = ["log"] }
+chrono = { version = "0.4", features = ["serde"] }
+anyhow = "1"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.149", features = ["preserve_order", "raw_value"] }
+regex = "1"
+dirs = "7.0.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

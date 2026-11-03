@@ -1,79 +1,79 @@
-use crate::color;
-use crate::color::rgb;
+use crate::style::color;
+use crate::style::color::rgb;
 use ratatui::prelude::*;
 
 pub fn user_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::User)
+    crate::style::palette::role_color(crate::style::palette::Role::User)
 }
 pub fn ai_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::Ai)
+    crate::style::palette::role_color(crate::style::palette::Role::Ai)
 }
 pub fn tool_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::Tool)
+    crate::style::palette::role_color(crate::style::palette::Role::Tool)
 }
 pub fn file_link_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::FileLink)
+    crate::style::palette::role_color(crate::style::palette::Role::FileLink)
 }
 pub fn dim_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::Dim)
+    crate::style::palette::role_color(crate::style::palette::Role::Dim)
 }
 pub fn accent_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::Accent)
+    crate::style::palette::role_color(crate::style::palette::Role::Accent)
 }
 pub fn system_message_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::System)
+    crate::style::palette::role_color(crate::style::palette::Role::System)
 }
 pub fn queued_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::Queued)
+    crate::style::palette::role_color(crate::style::palette::Role::Queued)
 }
 pub fn asap_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::Asap)
+    crate::style::palette::role_color(crate::style::palette::Role::Asap)
 }
 pub fn pending_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::Pending)
+    crate::style::palette::role_color(crate::style::palette::Role::Pending)
 }
 pub fn user_text() -> Color {
-    crate::palette::role_color(crate::palette::Role::UserText)
+    crate::style::palette::role_color(crate::style::palette::Role::UserText)
 }
 pub fn user_bg() -> Color {
-    crate::palette::role_color(crate::palette::Role::UserBg)
+    crate::style::palette::role_color(crate::style::palette::Role::UserBg)
 }
 pub fn ai_text() -> Color {
-    crate::palette::role_color(crate::palette::Role::AiText)
+    crate::style::palette::role_color(crate::style::palette::Role::AiText)
 }
 pub fn header_icon_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::HeaderIcon)
+    crate::style::palette::role_color(crate::style::palette::Role::HeaderIcon)
 }
 pub fn header_name_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::HeaderName)
+    crate::style::palette::role_color(crate::style::palette::Role::HeaderName)
 }
 pub fn header_session_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::HeaderSession)
+    crate::style::palette::role_color(crate::style::palette::Role::HeaderSession)
 }
 
 /// Success / additions accent.
 pub fn success_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::Success)
+    crate::style::palette::role_color(crate::style::palette::Role::Success)
 }
 /// Warning accent.
 pub fn warning_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::Warning)
+    crate::style::palette::role_color(crate::style::palette::Role::Warning)
 }
 /// Error / deletions accent.
 pub fn error_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::Error)
+    crate::style::palette::role_color(crate::style::palette::Role::Error)
 }
 /// Informational accent.
 pub fn info_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::Info)
+    crate::style::palette::role_color(crate::style::palette::Role::Info)
 }
 /// Borders and rules.
 pub fn border_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::Border)
+    crate::style::palette::role_color(crate::style::palette::Role::Border)
 }
 /// Selected-row background.
 pub fn selection_bg_color() -> Color {
-    crate::palette::role_color(crate::palette::Role::SelectionBg)
+    crate::style::palette::role_color(crate::style::palette::Role::SelectionBg)
 }
 
 // Spinner frames for animated status. Keep these single-cell because the fast

@@ -99,6 +99,7 @@ members = [
     "crates/phoenix-acp-macros",
     "crates/phoenix-roaming",
     "crates/phoenix-utils",
+    "crates/phoenix-tui",
     "crates/phoenix-tui-style",
     "crates/phoenix-tui-render",
     "crates/phoenix-tui-permissions",
@@ -290,6 +291,7 @@ phoenix-build-info = { path = "crates/phoenix-build-info" }
 phoenix-install-context = { path = "crates/phoenix-install-context" }
 phoenix-utils-absolute-path = { path = "crates/phoenix-utils-absolute-path" }
 phoenix-utils = { path = "crates/phoenix-utils" }
+phoenix-tui = { path = "crates/phoenix-tui" }
 phoenix-utils-rustls-provider = { path = "crates/phoenix-utils-rustls-provider" }
 phoenix-utils-critical-path = { path = "crates/phoenix-utils-critical-path" }
 phoenix-utils-home-dir = { path = "crates/phoenix-utils-home-dir" }

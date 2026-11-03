@@ -7,7 +7,7 @@
 //! 2. Hundreds of ad hoc `rgb(r, g, b)` literals scattered across widgets.
 //!
 //! Both funnel through this module. Once per frame,
-//! [`crate::theme_mode::adapt_buffer_for_display`] rewrites any buffer color
+//! [`crate::style::theme_mode::adapt_buffer_for_display`] rewrites any buffer color
 //! that is exactly a role's default onto that role's configured color, and maps
 //! ratatui's named colors to the role they conventionally stand for. Ad hoc
 //! `rgb(...)` literals carry no role, so they are not configurable: give a shade
@@ -224,7 +224,7 @@ impl Palette {
     /// Ratatui color for `role`, quantized for 256-color terminals.
     pub fn color(&self, role: Role) -> Color {
         let (r, g, b) = self.rgb(role);
-        crate::color::rgb(r, g, b)
+        crate::style::color::rgb(r, g, b)
     }
 
     /// Whether the user explicitly set `role`.
@@ -344,7 +344,7 @@ pub(crate) fn configured_native_color(palette: &Palette, color: Color) -> Option
     let rgb = match color {
         Color::Reset => return None,
         Color::Rgb(r, g, b) => (r, g, b),
-        Color::Indexed(index) => crate::color::indexed_to_rgb(index),
+        Color::Indexed(index) => crate::style::color::indexed_to_rgb(index),
         named => {
             let mapped = remap_named_with(palette, named);
             return (mapped != named).then_some(mapped);
@@ -364,26 +364,26 @@ pub(crate) fn configured_native_color(palette: &Palette, color: Color) -> Option
         let (r, g, b) = role.default_rgb();
         match color {
             Color::Indexed(index) => {
-                role.default_rgb() == rgb || crate::color::rgb_to_xterm256(r, g, b) == index
+                role.default_rgb() == rgb || crate::style::color::rgb_to_xterm256(r, g, b) == index
             }
             _ => role.default_rgb() == rgb,
         }
     })?;
     let (r, g, b) = palette.rgb(role);
-    Some(crate::color::rgb(r, g, b))
+    Some(crate::style::color::rgb(r, g, b))
 }
 
 /// Resolve a role to a renderable color.
 ///
 /// This deliberately returns the role's *default* color, not the configured
 /// one: substitution happens once per frame in
-/// [`crate::theme_mode::adapt_buffer_for_display`]. Returning the configured
+/// [`crate::style::theme_mode::adapt_buffer_for_display`]. Returning the configured
 /// color here would let
 /// the same cell be remapped twice (once by the accessor, once by the buffer
 /// pass), which compounds the hue/lightness offsets.
 pub fn role_color(role: Role) -> Color {
     let (r, g, b) = role.default_rgb();
-    crate::color::rgb(r, g, b)
+    crate::style::color::rgb(r, g, b)
 }
 
 /// Map a terminal-named color (`Color::White`, `Color::Red`, ...) onto the
@@ -413,7 +413,7 @@ pub fn remap_named_with(palette: &Palette, color: Color) -> Color {
         return color;
     }
     let (r, g, b) = palette.rgb(role);
-    crate::color::rgb(r, g, b)
+    crate::style::color::rgb(r, g, b)
 }
 
 /// Maximum perceptual distance (in oklab units) at which a rendered color is
@@ -425,19 +425,19 @@ const FAMILY_RADIUS: f32 = 0.16;
 ///
 /// Measurement only, for tooling that attributes *rendered frames* back to
 /// roles. Measuring which roles actually cover and touch each other on screen is
-/// what [`crate::harmony::graph`] needs, and hard-coding that layout by hand
+/// what [`crate::style::harmony::graph`] needs, and hard-coding that layout by hand
 /// would encode an assumption about the UI instead of an observation of it. It
 /// is not on the render path and never applies an override.
 pub fn role_for_rendered(color: Color) -> Option<Role> {
     let rgb = match color {
         Color::Rgb(r, g, b) => (r, g, b),
-        Color::Indexed(index) => crate::color::indexed_to_rgb(index),
+        Color::Indexed(index) => crate::style::color::indexed_to_rgb(index),
         _ => return None,
     };
-    let source = crate::harmony::Oklab::from_rgb(rgb);
+    let source = crate::style::harmony::Oklab::from_rgb(rgb);
     let mut best: Option<(f32, Role)> = None;
     for role in ALL_ROLES.iter().copied() {
-        let distance = source.distance(crate::harmony::Oklab::from_rgb(role.default_rgb()));
+        let distance = source.distance(crate::style::harmony::Oklab::from_rgb(role.default_rgb()));
         if distance <= FAMILY_RADIUS && best.is_none_or(|(previous, _)| distance < previous) {
             best = Some((distance, role));
         }
@@ -500,7 +500,7 @@ mod tests {
         let (r, g, b) = Role::Warning.default_rgb();
         assert_eq!(
             configured_native_color(&palette, Color::Rgb(r, g, b)),
-            Some(crate::color::rgb(80, 220, 120))
+            Some(crate::style::color::rgb(80, 220, 120))
         );
         // An amber shade near the warning default is a plain literal, not the role.
         assert_eq!(
@@ -525,10 +525,10 @@ mod tests {
             let mut palette = Palette::default();
             palette.set(role, (1, 2, 3));
             let (r, g, b) = role.default_rgb();
-            let quantized = Color::Indexed(crate::color::rgb_to_xterm256(r, g, b));
+            let quantized = Color::Indexed(crate::style::color::rgb_to_xterm256(r, g, b));
             assert_eq!(
                 configured_native_color(&palette, quantized),
-                Some(crate::color::rgb(1, 2, 3)),
+                Some(crate::style::color::rgb(1, 2, 3)),
                 "{} override dropped for its quantized default",
                 role.key()
             );
@@ -540,7 +540,7 @@ mod tests {
         assert_eq!(
             configured_native_color(
                 &Palette::default(),
-                Color::Indexed(crate::color::rgb_to_xterm256(r, g, b))
+                Color::Indexed(crate::style::color::rgb_to_xterm256(r, g, b))
             ),
             None
         );
@@ -562,13 +562,13 @@ mod tests {
 #[cfg(test)]
 mod buffer_tests {
     use super::*;
-    use crate::theme_mode::{ThemeMode, adapt_buffer_for_display};
+    use crate::style::theme_mode::{ThemeMode, adapt_buffer_for_display};
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
     // The active palette and theme mode are process-global; the crate-level
     // lock serializes every test that touches them.
-    use crate::STYLE_TEST_LOCK as TEST_LOCK;
+    use crate::style::STYLE_TEST_LOCK as TEST_LOCK;
 
     /// Install `palette` for the duration of `body`, always restoring the
     /// default so a failure cannot leak state into another test.
@@ -582,7 +582,7 @@ mod buffer_tests {
         let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _restore = Restore;
         // The assertions compare exact truecolor output; never depend on the runner's COLORTERM.
-        crate::color::pin_truecolor_for_tests();
+        crate::style::color::pin_truecolor_for_tests();
         set_palette(palette);
         body();
     }
@@ -601,7 +601,7 @@ mod buffer_tests {
     #[test]
     fn default_palette_leaves_the_frame_untouched() {
         with_palette(Palette::default(), || {
-            crate::theme_mode::set_theme_mode(ThemeMode::Dark);
+            crate::style::theme_mode::set_theme_mode(ThemeMode::Dark);
             let original = buffer_with(&[
                 Color::Rgb(255, 200, 100),
                 Color::White,
@@ -619,7 +619,7 @@ mod buffer_tests {
         let mut palette = Palette::default();
         palette.set(Role::Error, (10, 80, 240));
         with_palette(palette, || {
-            crate::theme_mode::set_theme_mode(ThemeMode::Dark);
+            crate::style::theme_mode::set_theme_mode(ThemeMode::Dark);
             let mut buf = buffer_with(&[
                 role_color(Role::Error), // the role's own output
                 Color::Red,              // the named stand-in for error
@@ -628,11 +628,11 @@ mod buffer_tests {
             ]);
             adapt_buffer_for_display(&mut buf);
 
-            assert_eq!(buf.content[0].fg, crate::color::rgb(10, 80, 240));
-            assert_eq!(buf.content[1].fg, crate::color::rgb(10, 80, 240));
+            assert_eq!(buf.content[0].fg, crate::style::color::rgb(10, 80, 240));
+            assert_eq!(buf.content[1].fg, crate::style::color::rgb(10, 80, 240));
             assert_eq!(
                 buf.content[2].fg,
-                crate::color::rgb(40, 200, 90),
+                crate::style::color::rgb(40, 200, 90),
                 "an untagged literal must not follow any role"
             );
             assert_eq!(buf.content[3].fg, Color::Reset, "Reset must be preserved");
@@ -646,7 +646,7 @@ mod buffer_tests {
         let mut palette = Palette::default();
         palette.set(Role::Warning, (90, 220, 130));
         with_palette(palette, || {
-            crate::theme_mode::set_theme_mode(ThemeMode::Dark);
+            crate::style::theme_mode::set_theme_mode(ThemeMode::Dark);
             let mut once = buffer_with(&[role_color(Role::Warning)]);
             adapt_buffer_for_display(&mut once);
             let mut twice = once.clone();
@@ -662,7 +662,7 @@ mod buffer_tests {
 #[cfg(test)]
 mod light_theme_interaction {
     use super::*;
-    use crate::theme_mode::{ThemeMode, adapt_buffer_for_display};
+    use crate::style::theme_mode::{ThemeMode, adapt_buffer_for_display};
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
 
@@ -677,20 +677,20 @@ mod light_theme_interaction {
     /// behavior.
     #[test]
     fn configured_colors_survive_the_light_theme_pass() {
-        let _lock = crate::STYLE_TEST_LOCK
+        let _lock = crate::style::STYLE_TEST_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         struct Restore;
         impl Drop for Restore {
             fn drop(&mut self) {
                 set_palette(Palette::default());
-                crate::theme_mode::set_theme_mode(ThemeMode::Dark);
+                crate::style::theme_mode::set_theme_mode(ThemeMode::Dark);
             }
         }
         let _restore = Restore;
         // The buffer pass reads the global theme mode, so set it to the mode
         // being exercised.
-        crate::theme_mode::set_theme_mode(ThemeMode::Light);
+        crate::style::theme_mode::set_theme_mode(ThemeMode::Light);
 
         // A dark red: exactly what a user would pick for errors on white.
         let chosen = (171, 60, 58);
@@ -705,7 +705,7 @@ mod light_theme_interaction {
 
         let rendered = match buf.content[0].fg {
             Color::Rgb(r, g, b) => (r, g, b),
-            Color::Indexed(index) => crate::color::indexed_to_rgb(index),
+            Color::Indexed(index) => crate::style::color::indexed_to_rgb(index),
             other => panic!("expected a concrete color, got {other:?}"),
         };
         assert_eq!(
@@ -734,9 +734,9 @@ mod light_theme_interaction {
             }
             adapt_buffer_for_display(&mut buf);
             for (cell, (_, (r, g, b))) in buf.content.iter().zip(roles) {
-                assert_eq!(cell.fg, crate::color::rgb(r, g, b));
+                assert_eq!(cell.fg, crate::style::color::rgb(r, g, b));
                 if background != Color::Reset {
-                    assert_eq!(cell.bg, crate::color::rgb(232, 235, 238));
+                    assert_eq!(cell.bg, crate::style::color::rgb(232, 235, 238));
                 }
             }
         }
@@ -886,8 +886,8 @@ mod default_palette_is_frozen {
     #[test]
     fn generating_and_scoring_do_not_disturb_the_default() {
         let before = Palette::default();
-        let _generated = crate::harmony::generate_from_seed((138, 180, 248), (18, 18, 18));
-        let _report = crate::harmony::analyze(&before, (18, 18, 18));
+        let _generated = crate::style::harmony::generate_from_seed((138, 180, 248), (18, 18, 18));
+        let _report = crate::style::harmony::analyze(&before, (18, 18, 18));
         assert_eq!(
             Palette::default(),
             before,

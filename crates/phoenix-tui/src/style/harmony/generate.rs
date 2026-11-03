@@ -6,7 +6,7 @@
 //! constraints the scorer measures), never the reverse.
 
 use super::{CONTRAST_TARGET, DISTINCT_TARGET, MUST_DISTINGUISH, Oklab, hue_delta, simulate_cvd};
-use crate::palette::{Palette, Role};
+use crate::style::palette::{Palette, Role};
 
 /// Lightness range in which an sRGB color reads as a color rather than a smudge.
 ///
@@ -464,8 +464,8 @@ fn at_hue(hue: f32, lightness: f32, chroma: f32) -> (u8, u8, u8) {
 #[cfg(test)]
 mod generation {
     use super::*;
-    use crate::harmony::{analyze, calibration};
-    use crate::palette::ALL_ROLES;
+    use crate::style::harmony::{analyze, calibration};
+    use crate::style::palette::ALL_ROLES;
 
     const DARK_BG: (u8, u8, u8) = (18, 18, 18);
     const LIGHT_BG: (u8, u8, u8) = (250, 250, 250);

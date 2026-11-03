@@ -1,18 +1,13 @@
 [package]
 name = "phoenix-tui-usage-overlay"
+description = "Compatibility shim: moved into phoenix-tui as the module phoenix_tui::usage_overlay; every public item is re-exported unchanged"
 version = "0.1.0"
-edition = "2021"
-publish = false
-
-[dependencies]
-anyhow = "1"
-chrono = "0.4"
-crossterm = "0.29"
-phoenix-usage-types = { path = "../phoenix-usage-types" }
-ratatui = "0.30"
-serde = { version = "1", features = ["derive"], optional = true }
-serde_json = "1"
+edition.workspace = true
+license.workspace = true
 
 [features]
 default = []
-serde = ["dep:serde"]
+serde = ["phoenix-tui/serde"]
+
+[dependencies]
+phoenix-tui.workspace = true

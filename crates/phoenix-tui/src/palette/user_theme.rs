@@ -193,7 +193,7 @@ pub fn list_user_theme_options() -> Vec<UserThemeOption> {
 }
 
 pub fn user_themes_dir() -> Result<PathBuf, String> {
-    crate::config_shim::codewhale_home()
+    crate::palette::config_shim::codewhale_home()
         .map(|home| home.join("themes"))
         .map_err(|error| format!("failed to resolve Phoenix themes directory: {error}"))
 }
