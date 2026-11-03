@@ -87,6 +87,17 @@ impl KindStats {
         }
     }
 
+    /// The probability the user accepts a card of this kind, used by
+    /// arbitration's expected-value scoring. Thin data keeps the neutral 0.5
+    /// prior; learned data is clamped away from certainty in both directions,
+    /// because no kind is ever certain.
+    pub fn accept_probability(&self) -> f64 {
+        if self.total() < MIN_OBSERVATIONS {
+            return 0.5;
+        }
+        self.accept_ratio().clamp(0.05, 0.95)
+    }
+
     /// The share of decisions that were ignores, 0..=1, 0 when there are none.
     pub fn ignore_ratio(&self) -> f64 {
         let total = self.total();
@@ -178,6 +189,15 @@ impl SensitivityModel {
         let weight = 1.0 + 0.5 * stats.accept_ratio() - 0.4 * stats.ignore_ratio()
             - 0.2 * (f64::from(stats.rejected) / f64::from(stats.total()));
         weight.clamp(0.5, 2.0)
+    }
+
+    /// The probability the user accepts this kind, per
+    /// [`KindStats::accept_probability`], with the 0.5 prior for unseen kinds.
+    pub fn accept_probability(&self, kind: SignalKind) -> f64 {
+        self.kinds
+            .get(kind.as_str())
+            .map(|stats| stats.accept_probability())
+            .unwrap_or(0.5)
     }
 
     /// Serialize for the state table.

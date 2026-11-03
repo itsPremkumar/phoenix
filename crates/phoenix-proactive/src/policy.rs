@@ -15,16 +15,71 @@ use crate::signal::{Severity, Signal, SignalKind};
 use chrono::Timelike;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AutonomousMode {
     Off,
     ReversibleOnly,
     Full,
 }
 
+impl AutonomousMode {
+    /// The wire name.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AutonomousMode::Off => "off",
+            AutonomousMode::ReversibleOnly => "reversible_only",
+            AutonomousMode::Full => "full",
+        }
+    }
+
+    /// Parse the wire name, refusing everything else.
+    pub fn parse(value: &str) -> Option<AutonomousMode> {
+        match value {
+            "off" => Some(AutonomousMode::Off),
+            "reversible_only" => Some(AutonomousMode::ReversibleOnly),
+            "full" => Some(AutonomousMode::Full),
+            _ => None,
+        }
+    }
+
+    /// Whether this mode permits executing a proposal of the given tier right
+    /// now, without asking. Irreversible work never auto-executes, whatever
+    /// the mode says — that is a structural rule, not a configuration.
+    pub fn permits(&self, tier: crate::item::ReversibilityTier) -> bool {
+        match self {
+            AutonomousMode::Off => false,
+            AutonomousMode::ReversibleOnly => {
+                matches!(tier, crate::item::ReversibilityTier::Safe | crate::item::ReversibilityTier::Reversible)
+            }
+            AutonomousMode::Full => !matches!(tier, crate::item::ReversibilityTier::Irreversible),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum JudgmentMode {
     Heuristic,
     ModelAssisted,
+}
+
+impl JudgmentMode {
+    /// The wire name.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            JudgmentMode::Heuristic => "heuristic",
+            JudgmentMode::ModelAssisted => "model_assisted",
+        }
+    }
+
+    /// Parse the wire name, refusing everything else.
+    pub fn parse(value: &str) -> Option<JudgmentMode> {
+        match value {
+            "heuristic" => Some(JudgmentMode::Heuristic),
+            "model_assisted" => Some(JudgmentMode::ModelAssisted),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -44,6 +99,38 @@ pub struct ProactiveConfig {
     pub severity_floor: Severity,
     pub dedup_window_minutes: u32,
     pub muted_kinds: Vec<SignalKind>,
+    /// The daily attention budget: how many attention-consuming cards the user
+    /// lends the agent per day. The ledger spends it; arbitration respects it.
+    #[serde(default = "default_attention_budget")]
+    pub attention_budget: u32,
+    /// Whether near-miss cards batch into one digest card instead of each
+    /// interrupting alone.
+    #[serde(default = "default_true")]
+    pub batching_enabled: bool,
+    /// The most items one digest batch carries before the rest defer to the
+    /// brief.
+    #[serde(default = "default_digest_max_items")]
+    pub digest_max_items: u32,
+    /// The most model judgments one tick may spend. When the cap is spent,
+    /// judgment falls back to the heuristic table — never to silence.
+    #[serde(default = "default_model_calls_per_tick_cap")]
+    pub model_calls_per_tick_cap: u32,
+    /// Whether the trust ladder moves kinds between autonomy rungs on the
+    /// user's feedback. The operator mandate still clamps everything.
+    #[serde(default = "default_true")]
+    pub trust_ladder_enabled: bool,
+    /// Whether the temporal predictor shapes delivery moments and predictions.
+    #[serde(default = "default_true")]
+    pub predictor_enabled: bool,
+    /// Whether the anomaly detector watches metric streams each tick.
+    #[serde(default = "default_true")]
+    pub anomaly_enabled: bool,
+    /// Whether routine mining offers recurring work as automations.
+    #[serde(default = "default_true")]
+    pub routine_mining_enabled: bool,
+    /// Whether unlabeled observations fold into the insight store.
+    #[serde(default = "default_true")]
+    pub insights_enabled: bool,
 }
 
 impl Default for ProactiveConfig {
@@ -64,8 +151,33 @@ impl Default for ProactiveConfig {
             severity_floor: Severity::Notable,
             dedup_window_minutes: 240,
             muted_kinds: Vec::new(),
+            attention_budget: 12,
+            batching_enabled: true,
+            digest_max_items: 5,
+            model_calls_per_tick_cap: 3,
+            trust_ladder_enabled: true,
+            predictor_enabled: true,
+            anomaly_enabled: true,
+            routine_mining_enabled: true,
+            insights_enabled: true,
         }
     }
+}
+
+fn default_attention_budget() -> u32 {
+    12
+}
+
+fn default_digest_max_items() -> u32 {
+    5
+}
+
+fn default_model_calls_per_tick_cap() -> u32 {
+    3
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// What the gate decided about one signal.
@@ -250,7 +362,7 @@ impl<'a> GatePolicy<'a> {
         let (Some(start), Some(end)) = (parse_hhmm(start), parse_hhmm(end)) else {
             return false;
         };
-        let minute_of_day = (now.time().num_seconds_from_midnight() / 60) as u32;
+        let minute_of_day = now.time().num_seconds_from_midnight() / 60;
         if start <= end {
             minute_of_day >= start && minute_of_day < end
         } else {
@@ -277,23 +389,7 @@ mod tests {
     use chrono::TimeZone;
 
     fn config() -> ProactiveConfig {
-        ProactiveConfig {
-            enabled: true,
-            tick_seconds: 20,
-            min_gap_minutes: 45,
-            max_items_per_day: 4,
-            quiet_start: Some("22:00".into()),
-            quiet_end: Some("08:00".into()),
-            autonomous_mode: phoenix_config::AutonomousMode::ReversibleOnly,
-            autonomous_daily_cap: 8,
-            judgment: phoenix_config::JudgmentMode::Heuristic,
-            brief_enabled: true,
-            brief_times: vec!["09:00".into()],
-            item_ttl_hours: 72,
-            severity_floor: Severity::Notable,
-            dedup_window_minutes: 240,
-            muted_kinds: Vec::new(),
-        }
+        ProactiveConfig::default()
     }
 
     fn signal(severity: Severity) -> Signal {
@@ -304,14 +400,16 @@ mod tests {
 
     fn at(hour: u32, minute: u32) -> chrono::DateTime<chrono::Local> {
         chrono::Local
-            .with_ymd_and_local(2026, 10, 25, hour, minute, 0)
+            .with_ymd_and_hms(2026, 10, 25, hour, minute, 0)
             .single()
             .unwrap()
     }
 
     #[test]
     fn quiet_hours_cross_midnight() {
-        let gate = GatePolicy::new(&config(), &SensitivityModel::default(), false);
+        let cfg = config();
+        let sens = SensitivityModel::default();
+        let gate = GatePolicy::new(&cfg, &sens, false);
         assert!(gate.in_quiet_hours(at(23, 30)));
         assert!(gate.in_quiet_hours(at(3, 0)));
         assert!(gate.in_quiet_hours(at(7, 59)));
@@ -324,20 +422,25 @@ mod tests {
         let mut cfg = config();
         cfg.quiet_start = None;
         cfg.quiet_end = None;
-        let gate = GatePolicy::new(&cfg, &SensitivityModel::default(), false);
+        let sens = SensitivityModel::default();
+        let gate = GatePolicy::new(&cfg, &sens, false);
         assert!(!gate.in_quiet_hours(at(2, 0)));
     }
 
     #[test]
     fn notable_signal_admits_during_the_day() {
-        let gate = GatePolicy::new(&config(), &SensitivityModel::default(), false);
+        let cfg = config();
+        let sens = SensitivityModel::default();
+        let gate = GatePolicy::new(&cfg, &sens, false);
         let decision = gate.decide(&signal(Severity::Notable), at(14, 0), 0, None, &[], &[]);
         assert_eq!(decision.outcome, GateOutcome::Admit);
     }
 
     #[test]
     fn info_signal_defers_to_the_floor() {
-        let gate = GatePolicy::new(&config(), &SensitivityModel::default(), false);
+        let cfg = config();
+        let sens = SensitivityModel::default();
+        let gate = GatePolicy::new(&cfg, &sens, false);
         let decision = gate.decide(&signal(Severity::Info), at(14, 0), 0, None, &[], &[]);
         assert_eq!(
             decision.outcome,
@@ -347,7 +450,9 @@ mod tests {
 
     #[test]
     fn urgent_signal_bypasses_quiet_hours_but_nothing_else() {
-        let gate = GatePolicy::new(&config(), &SensitivityModel::default(), false);
+        let cfg = config();
+        let sens = SensitivityModel::default();
+        let gate = GatePolicy::new(&cfg, &sens, false);
         let decision = gate.decide(&signal(Severity::Urgent), at(3, 0), 0, None, &[], &[]);
         assert_eq!(decision.outcome, GateOutcome::Admit);
 
@@ -357,7 +462,9 @@ mod tests {
 
     #[test]
     fn min_gap_defers() {
-        let gate = GatePolicy::new(&config(), &SensitivityModel::default(), false);
+        let cfg = config();
+        let sens = SensitivityModel::default();
+        let gate = GatePolicy::new(&cfg, &sens, false);
         let last = at(13, 30).to_utc();
         let decision = gate.decide(
             &signal(Severity::Notable),
@@ -372,7 +479,9 @@ mod tests {
 
     #[test]
     fn duplicate_pending_defers_and_duplicate_recent_drops() {
-        let gate = GatePolicy::new(&config(), &SensitivityModel::default(), false);
+        let cfg = config();
+        let sens = SensitivityModel::default();
+        let gate = GatePolicy::new(&cfg, &sens, false);
         let pending = gate.decide(
             &signal(Severity::Notable),
             at(14, 0),
@@ -402,7 +511,9 @@ mod tests {
 
     #[test]
     fn paused_drops_everything() {
-        let gate = GatePolicy::new(&config(), &SensitivityModel::default(), true);
+        let cfg = config();
+        let sens = SensitivityModel::default();
+        let gate = GatePolicy::new(&cfg, &sens, true);
         let decision = gate.decide(&signal(Severity::Urgent), at(14, 0), 0, None, &[], &[]);
         assert_eq!(decision.outcome, GateOutcome::Drop(DropReason::Paused));
     }
@@ -411,7 +522,8 @@ mod tests {
     fn muted_kind_drops_even_urgent() {
         let mut sensitivity = SensitivityModel::default();
         sensitivity.set_muted(SignalKind::RunCompleted, true);
-        let gate = GatePolicy::new(&config(), &sensitivity, false);
+        let cfg = config();
+        let gate = GatePolicy::new(&cfg, &sensitivity, false);
         let mut loud = Signal::new(SignalKind::RunCompleted, "run-done", "done");
         loud.severity = Severity::Urgent;
         let decision = gate.decide(&loud, at(14, 0), 0, None, &[], &[]);
@@ -425,5 +537,49 @@ mod tests {
         assert_eq!(parse_hhmm("24:00"), None);
         assert_eq!(parse_hhmm("ab:cd"), None);
         assert_eq!(parse_hhmm("9"), None);
+    }
+
+    #[test]
+    fn advanced_config_fields_have_serde_defaults() {
+        // A config written before the advanced fields existed still parses.
+        let legacy = serde_json::json!({
+            "enabled": true,
+            "tick_seconds": 20,
+            "min_gap_minutes": 45,
+            "max_items_per_day": 4,
+            "quiet_start": "22:00",
+            "quiet_end": "08:00",
+            "autonomous_mode": "reversible_only",
+            "autonomous_daily_cap": 8,
+            "judgment": "heuristic",
+            "brief_enabled": true,
+            "brief_times": ["09:00"],
+            "item_ttl_hours": 72,
+            "severity_floor": "notable",
+            "dedup_window_minutes": 240,
+            "muted_kinds": [],
+        });
+        let config: ProactiveConfig = serde_json::from_value(legacy).expect("legacy config parses");
+        assert_eq!(config.attention_budget, 12);
+        assert!(config.batching_enabled);
+        assert_eq!(config.digest_max_items, 5);
+        assert_eq!(config.model_calls_per_tick_cap, 3);
+        assert!(config.trust_ladder_enabled && config.predictor_enabled && config.anomaly_enabled);
+        assert!(config.routine_mining_enabled && config.insights_enabled);
+    }
+
+    #[test]
+    fn autonomous_mode_parses_round_trip() {
+        assert_eq!(AutonomousMode::parse("off"), Some(AutonomousMode::Off));
+        assert_eq!(AutonomousMode::parse("reversible_only"), Some(AutonomousMode::ReversibleOnly));
+        assert_eq!(AutonomousMode::parse("full"), Some(AutonomousMode::Full));
+        assert_eq!(AutonomousMode::parse("all_of_it"), None);
+    }
+
+    #[test]
+    fn judgment_mode_parses_round_trip() {
+        assert_eq!(JudgmentMode::parse("heuristic"), Some(JudgmentMode::Heuristic));
+        assert_eq!(JudgmentMode::parse("model_assisted"), Some(JudgmentMode::ModelAssisted));
+        assert_eq!(JudgmentMode::parse("oracle"), None);
     }
 }
