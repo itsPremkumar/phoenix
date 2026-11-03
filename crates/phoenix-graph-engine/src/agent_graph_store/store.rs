@@ -1,9 +1,9 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use crate::AgentGraphStoreResult;
-use crate::ThreadId;
-use crate::ThreadSpawnEdgeStatus;
+use crate::agent_graph_store::AgentGraphStoreResult;
+use crate::agent_graph_store::ThreadId;
+use crate::agent_graph_store::ThreadSpawnEdgeStatus;
 
 /// Future returned by [`AgentGraphStore`] operations.
 pub type AgentGraphStoreFuture<'a, T> =

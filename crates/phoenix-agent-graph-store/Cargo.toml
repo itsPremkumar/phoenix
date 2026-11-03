@@ -1,25 +1,10 @@
 [package]
 name = "phoenix-agent-graph-store"
-description = "Storage-neutral parent/child topology for thread-spawned agents, with a SurrealDB backend"
-version = "0.1.0"
-edition = "2024"
-publish = false
-
-[lib]
-name = "phoenix_agent_graph_store"
-path = "src/lib.rs"
-doctest = false
+description = "Compatibility shim: moved into phoenix-graph-engine as the module phoenix_graph_engine::agent_graph_store; every public item is re-exported unchanged"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
-# The trait is backend-agnostic; the SurrealDB implementation talks to
-# Phoenix's shared storage engine per the house rule that SurrealDB is the
-# application database and every store reaches it through `SurrealEngine`.
-phoenix-storage-surrealdb.workspace = true
-serde = { workspace = true, features = ["derive"] }
-surrealdb.workspace = true
-thiserror.workspace = true
-uuid = { workspace = true, features = ["v4"] }
-
-[dev-dependencies]
-serde_json.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+phoenix-graph-engine.workspace = true

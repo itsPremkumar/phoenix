@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::code_index::Language;
+use crate::codeintel::code_index::Language;
 
 /// The bounds of one map.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -465,7 +465,7 @@ fn candidates_for(entry: &FileEntry, import: &str) -> Vec<String> {
     match entry.language {
         Language::Rust => {
             let spec = import
-                .trim_start_matches("crate::")
+                .trim_start_matches("crate::codeintel::")
                 .trim_start_matches("self::")
                 .trim_start_matches("super::");
             let segments: Vec<&str> = spec.split("::").collect();
@@ -662,10 +662,10 @@ mod tests {
     #[test]
     fn the_imports_of_each_language_are_read() {
         let rust = extract_imports(
-            "use crate::quality::check_plan;\nmod helpers;\n",
+            "use crate::codeintel::quality::check_plan;\nmod helpers;\n",
             Language::Rust,
         );
-        assert!(rust.contains(&"crate::quality::check_plan".to_string()));
+        assert!(rust.contains(&"crate::codeintel::quality::check_plan".to_string()));
         assert!(rust.contains(&"mod:helpers".to_string()));
 
         let python = extract_imports("from a.b import c\nimport d.e\n", Language::Python);
@@ -685,7 +685,7 @@ mod tests {
 
     #[test]
     fn a_comment_is_not_read_as_an_import() {
-        let imports = extract_imports("// use crate::nope::Nope;\n", Language::Rust);
+        let imports = extract_imports("// use crate::codeintel::nope::Nope;\n", Language::Rust);
         assert!(imports.is_empty());
     }
 
@@ -693,7 +693,7 @@ mod tests {
     fn the_map_resolves_the_dependencies_of_a_workspace() {
         let dir = tempdir().unwrap();
         let root = dir.path();
-        write(root, "crates/a/src/lib.rs", "use crate::b::thing;\n");
+        write(root, "crates/a/src/lib.rs", "use crate::codeintel::b::thing;\n");
         write(root, "crates/a/src/b.rs", "pub fn thing() {}\n");
         write(root, "crates/b/src/lib.rs", "pub fn other() {}\n");
         let map = build(root, &[root.to_path_buf()], &MapLimits::default()).unwrap();
@@ -710,8 +710,8 @@ mod tests {
     fn a_cycle_is_reported() {
         let dir = tempdir().unwrap();
         let root = dir.path();
-        write(root, "a.rs", "use crate::b::thing;\n");
-        write(root, "b.rs", "use crate::a::thing;\n");
+        write(root, "a.rs", "use crate::codeintel::b::thing;\n");
+        write(root, "b.rs", "use crate::codeintel::a::thing;\n");
         let map = build(root, &[root.to_path_buf()], &MapLimits::default()).unwrap();
         assert_eq!(map.cycles.len(), 1);
         assert_eq!(map.cycles[0], vec!["a.rs".to_string(), "b.rs".to_string()]);

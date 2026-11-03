@@ -23,12 +23,12 @@ use surrealdb::types::{Datetime, RecordId, SurrealValue};
 use phoenix_storage_surrealdb::engine::SurrealEngine;
 use phoenix_storage_surrealdb::engine::value;
 
-use crate::AgentGraphStore;
-use crate::AgentGraphStoreError;
-use crate::AgentGraphStoreFuture;
-use crate::AgentGraphStoreResult;
-use crate::ThreadId;
-use crate::ThreadSpawnEdgeStatus;
+use crate::agent_graph_store::AgentGraphStore;
+use crate::agent_graph_store::AgentGraphStoreError;
+use crate::agent_graph_store::AgentGraphStoreFuture;
+use crate::agent_graph_store::AgentGraphStoreResult;
+use crate::agent_graph_store::ThreadId;
+use crate::agent_graph_store::ThreadSpawnEdgeStatus;
 
 /// The table holding directional thread-spawn edges.
 pub const THREAD_SPAWN_EDGE_TABLE: &str = "thread_spawn_edge";

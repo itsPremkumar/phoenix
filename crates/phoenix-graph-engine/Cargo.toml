@@ -1,6 +1,6 @@
 [package]
 name = "phoenix-graph-engine"
-description = "Graph engineering platform: 4-graph domains, Graph of Thoughts, HippoRAG associative memory, topologies, and SurrealDB multi-model intelligence"
+description = "Graph engineering platform: 4-graph domains, Graph of Thoughts, HippoRAG associative memory, topologies, and SurrealDB multi-model intelligence, plus the RAG pipeline (vendored Swiftide), tree-sitter code graph, agent topology store and code intelligence (the former phoenix-rag, phoenix-codegraph, phoenix-agent-graph-store and phoenix-codeintel crates)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,15 +14,54 @@ phoenix-core.workspace = true
 phoenix-models.workspace = true
 phoenix-plugins.workspace = true
 phoenix-plugin-sdk.workspace = true
+# codeintel module (former phoenix-codeintel)
+phoenix-code-mode.workspace = true
+phoenix-unified-exec.workspace = true
+phoenix-security.workspace = true
+parking_lot.workspace = true
+regex.workspace = true
+toml.workspace = true
+walkdir.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
 surrealdb.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
+# codegraph module (former phoenix-codegraph)
+[dependencies.tree-sitter]
+version = "0.25"
+default-features = false
+[dependencies.tree-sitter-rust]
+version = "0.24"
+default-features = false
+[dependencies.tree-sitter-python]
+version = "0.25"
+default-features = false
+[dependencies.tree-sitter-javascript]
+version = "0.25"
+default-features = false
+[dependencies.tree-sitter-go]
+version = "0.25"
+default-features = false
+[dependencies.tree-sitter-typescript]
+version = "0.23"
+default-features = false
+
+# rag module (former phoenix-rag; vendor moved with it)
+[dependencies.swiftide-core]
+path = "vendor/swiftide-core"
+version = "0.33"
+[dependencies.swiftide-indexing]
+path = "vendor/swiftide-indexing"
+version = "0.33"
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tempfile.workspace = true

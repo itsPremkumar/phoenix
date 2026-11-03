@@ -21,7 +21,7 @@
 
 use std::path::PathBuf;
 
-use phoenix_codegraph::{CodeGraph, IndexLimits, SymbolKind};
+use crate::codegraph::{CodeGraph, IndexLimits, SymbolKind};
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
 
@@ -147,7 +147,7 @@ pub fn execute(roots: &[PathBuf], arguments: &CodeGraphArguments) -> ToolOutput 
         return ToolOutput::error("`name` is required for this action");
     }
     let limit = arguments.limit.unwrap_or(50).clamp(1, 200);
-    let graph = phoenix_codegraph::index(roots, IndexLimits::default());
+    let graph = crate::codegraph::index(roots, IndexLimits::default());
 
     match arguments.action.as_str() {
         "symbols" => {
@@ -303,7 +303,7 @@ pub fn execute(roots: &[PathBuf], arguments: &CodeGraphArguments) -> ToolOutput 
 
 /// The graph of a set of roots, for a caller that wants it directly.
 pub fn graph_for(roots: &[PathBuf]) -> CodeGraph {
-    phoenix_codegraph::index(roots, IndexLimits::default())
+    crate::codegraph::index(roots, IndexLimits::default())
 }
 
 #[cfg(test)]

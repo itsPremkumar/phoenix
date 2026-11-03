@@ -7,7 +7,7 @@
 //! works, and no provider is hard-depended on.
 //!
 //! ```no_run
-//! # use phoenix_rag::{RagPipeline, SurrealNodeStore};
+//! # use phoenix_graph_engine::rag::{RagPipeline, SurrealNodeStore};
 //! # async fn example(
 //! #     engine: phoenix_storage_surrealdb::engine::SurrealEngine,
 //! #     embedder: impl swiftide_core::EmbeddingModel + 'static,
@@ -28,8 +28,8 @@ use swiftide_indexing::Pipeline;
 use swiftide_indexing::loaders::FileLoader;
 use swiftide_indexing::transformers::{ChunkMarkdown, Embed};
 
-use crate::cache::SurrealNodeCache;
-use crate::store::SurrealNodeStore;
+use crate::rag::cache::SurrealNodeCache;
+use crate::rag::store::SurrealNodeStore;
 
 /// A configured indexing run: load a directory, chunk it, embed it, store it.
 ///

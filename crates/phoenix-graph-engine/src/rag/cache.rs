@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use surrealdb::types::{RecordId, SurrealValue};
 use swiftide_core::{NodeCache, indexing::TextNode};
 
-use crate::error::RagResult;
+use crate::rag::error::RagResult;
 
 /// The SurrealDB table holding the seen-node keys.
 pub const RAG_NODE_CACHE_TABLE: &str = "rag_node_cache";

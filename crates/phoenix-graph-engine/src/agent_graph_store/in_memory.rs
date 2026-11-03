@@ -11,11 +11,11 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
-use crate::AgentGraphStore;
-use crate::AgentGraphStoreFuture;
-use crate::AgentGraphStoreResult;
-use crate::ThreadId;
-use crate::ThreadSpawnEdgeStatus;
+use crate::agent_graph_store::AgentGraphStore;
+use crate::agent_graph_store::AgentGraphStoreFuture;
+use crate::agent_graph_store::AgentGraphStoreResult;
+use crate::agent_graph_store::ThreadId;
+use crate::agent_graph_store::ThreadSpawnEdgeStatus;
 
 /// One persisted edge: the parent, and the edge's lifecycle status.
 type Edge = (ThreadId, ThreadSpawnEdgeStatus);

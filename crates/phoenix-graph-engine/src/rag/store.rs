@@ -32,7 +32,7 @@ use swiftide_core::{
     indexing::{EmbeddedField, IndexingStream, Node},
 };
 
-use crate::error::{RagError, RagResult};
+use crate::rag::error::{RagError, RagResult};
 
 /// The SurrealDB table holding the ingested chunks.
 pub const RAG_NODE_TABLE: &str = "rag_node";

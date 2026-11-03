@@ -21,12 +21,12 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 /// The languages the matcher covers.
-pub const LANGUAGES: &[crate::code_index::Language] = &[
-    crate::code_index::Language::Rust,
-    crate::code_index::Language::TypeScript,
-    crate::code_index::Language::JavaScript,
-    crate::code_index::Language::Python,
-    crate::code_index::Language::Go,
+pub const LANGUAGES: &[crate::codeintel::code_index::Language] = &[
+    crate::codeintel::code_index::Language::Rust,
+    crate::codeintel::code_index::Language::TypeScript,
+    crate::codeintel::code_index::Language::JavaScript,
+    crate::codeintel::code_index::Language::Python,
+    crate::codeintel::code_index::Language::Go,
 ];
 
 /// The shape a pattern matches.
@@ -466,7 +466,7 @@ pub fn rewrite_tree(
                 stack.push(path);
                 continue;
             }
-            if crate::code_index::Language::of(&path).is_none() {
+            if crate::codeintel::code_index::Language::of(&path).is_none() {
                 continue;
             }
             if files >= limits.max_files {

@@ -30,9 +30,12 @@
 //! configured. Embeddings follow the same rule through the
 //! [`embed::HashingEmbedder`] default.
 
+pub mod agent_graph_store;
 pub mod api;
 pub mod ast_graph;
 pub mod chunking;
+pub mod codegraph;
+pub mod codeintel;
 pub mod community;
 pub mod compute;
 pub mod domains;
@@ -47,6 +50,7 @@ pub mod pagerank;
 pub mod pcst;
 pub mod plugin;
 pub mod proactive;
+pub mod rag;
 pub mod report;
 pub mod resolution;
 pub mod router;
