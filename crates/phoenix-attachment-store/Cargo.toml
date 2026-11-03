@@ -1,27 +1,10 @@
 [package]
 name = "phoenix-attachment-store"
-description = "Storage-neutral attachment persistence with a SurrealDB backend"
-version = "0.1.0"
-edition = "2024"
-publish = false
-
-[lib]
-name = "phoenix_attachment_store"
-path = "src/lib.rs"
-doctest = false
+description = "Compatibility shim: moved into phoenix-storage-surrealdb as the module phoenix_storage_surrealdb::attachment_store; every public item is re-exported unchanged"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
-# The ported trait and types in `lib.rs` only need serde and tracing. The
-# SurrealDB implementation in `surreal_store` reaches Phoenix's shared storage
-# engine (`phoenix-storage-surrealdb`), per Phoenix's rule that SurrealDB is
-# the application database and every store talks to it through its engine.
-base64.workspace = true
 phoenix-storage-surrealdb.workspace = true
-serde = { workspace = true, features = ["derive"] }
-serde_json.workspace = true
-surrealdb.workspace = true
-tracing.workspace = true
-uuid = { workspace = true, features = ["v4"] }
-
-[dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt"] }

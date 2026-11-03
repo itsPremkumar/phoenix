@@ -13,10 +13,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-use crate::assembler::{AssemblerConfig, ContextAssembler};
-use crate::context_graph::{ContextDecision, ContextFact};
-use crate::handoff::{SessionHandoffManager, SessionSnapshot};
-use crate::identity::{IdentityResolver, PlatformKind};
+use crate::continuity::assembler::{AssemblerConfig, ContextAssembler};
+use crate::continuity::context_graph::{ContextDecision, ContextFact};
+use crate::continuity::handoff::{SessionHandoffManager, SessionSnapshot};
+use crate::continuity::identity::{IdentityResolver, PlatformKind};
 
 #[derive(Clone)]
 pub struct ContinuityApiState {

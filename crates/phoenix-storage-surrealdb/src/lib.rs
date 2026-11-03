@@ -4,15 +4,26 @@
 //! SurrealDB supplies this crate's runtime datastore. Consumers share repository
 //! dependencies from `SurrealRepositories`; storage never imports service crates.
 //! The compatibility facade is transitional, and remaining parity gaps are explicit.
+//!
+//! The former `phoenix-persistence`, `phoenix-checkpoint`, `phoenix-attachment-store`,
+//! `phoenix-artifact` and `phoenix-continuity` crates now live here as the
+//! [`persistence`], [`checkpoint`], [`attachment_store`], [`artifact`] and
+//! [`continuity`] modules (see `docs/CRATE_CONSOLIDATION_PLAN.md`, Tier 2 #6);
+//! the old crate names remain as compatibility shims.
 
+pub mod attachment_store;
+pub mod artifact;
 pub mod backup;
+pub mod checkpoint;
 pub mod config;
 pub mod connection;
 /// Stable public name for the shared connection layer.
 pub use connection as engine;
+pub mod continuity;
 pub mod error;
 #[path = "schema/execution_schema.rs"]
 mod execution_schema;
+pub mod persistence;
 pub mod records;
 pub mod runtime;
 pub mod schema;

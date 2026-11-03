@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use phoenix_checkpoint::CheckpointStore;
+use crate::checkpoint::CheckpointStore;
 use serde::Deserialize;
 use serde_json::json;
 

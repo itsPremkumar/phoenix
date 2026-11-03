@@ -21,9 +21,9 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
-use phoenix_storage_surrealdb::engine::SurrealEngine;
+use crate::engine::SurrealEngine;
 
-use crate::{
+use crate::attachment_store::{
     AttachmentMetadata, AttachmentStore, AttachmentStoreError, AttachmentStoreErrorKind,
     AttachmentStoreResult, ResolveRequest, UploadFuture, UploadRequest, UploadResult,
 };
@@ -166,7 +166,7 @@ impl AttachmentStore for SurrealAttachmentStore {
     }
 
     #[tracing::instrument(level = "trace", skip_all)]
-    fn resolve<'a>(&'a self, request: ResolveRequest<'a>) -> crate::ResolveFuture<'a> {
+    fn resolve<'a>(&'a self, request: ResolveRequest<'a>) -> crate::attachment_store::ResolveFuture<'a> {
         Box::pin(async move {
             let id = RecordId::new(ATTACHMENT_TABLE, request.file_id.to_string());
             let record: Option<AttachmentRecord> =

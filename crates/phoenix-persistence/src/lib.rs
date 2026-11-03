@@ -1,23 +1,4 @@
-//! Phoenix Persistence Engine (`persistence.*`)
-#![allow(unused_imports, dead_code)]
-//!
-//! Provides write-ahead execution journaling, deterministic workflow checkpoints,
-//! idempotency ledgers, crash recovery coordination, and hierarchical supervision
-//! with exponential backoff and automatic plugin quarantine.
+//! Compatibility shim — moved into [`phoenix_storage_surrealdb::persistence`]
+//! (`docs/CRATE_CONSOLIDATION_PLAN.md`, Tier 2 #6). Adds no code of its own.
 
-pub mod backup;
-pub mod checkpoint;
-pub mod idempotency;
-pub mod journal;
-pub mod plugin;
-pub mod recovery;
-pub mod router;
-pub mod supervisor;
-
-pub use backup::{BackupEngine, BackupManifest};
-pub use checkpoint::{CheckpointStore, WorkflowCheckpoint};
-pub use idempotency::{IdempotencyLedger, IdempotencyRecord};
-pub use journal::{ExecutionJournal, JournalEntry};
-pub use plugin::PersistencePlugin;
-pub use recovery::{RecoveryCoordinator, StaleTaskReport};
-pub use supervisor::{ServiceSupervisor, SupervisionState};
+pub use phoenix_storage_surrealdb::persistence::*;

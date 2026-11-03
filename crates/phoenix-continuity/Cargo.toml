@@ -1,23 +1,10 @@
 [package]
 name = "phoenix-continuity"
+description = "Compatibility shim: moved into phoenix-storage-surrealdb as the module phoenix_storage_surrealdb::continuity; every public item is re-exported unchanged"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Phoenix Continuity Engine: cross-platform identity, context graph, session handoff and context propagation"
 
 [dependencies]
-async-trait.workspace = true
-axum.workspace = true
-chrono.workspace = true
-parking_lot.workspace = true
-phoenix-core.workspace = true
-phoenix-checkpoint.workspace = true
-phoenix-plugin-sdk.workspace = true
 phoenix-storage-surrealdb.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
-tokio.workspace = true
-tracing.workspace = true
-uuid.workspace = true

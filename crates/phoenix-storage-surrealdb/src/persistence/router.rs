@@ -13,12 +13,12 @@ use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 
-use crate::backup::BackupEngine;
-use crate::checkpoint::{CheckpointStore, WorkflowCheckpoint};
-use crate::idempotency::IdempotencyLedger;
-use crate::journal::ExecutionJournal;
-use crate::recovery::RecoveryCoordinator;
-use crate::supervisor::ServiceSupervisor;
+use crate::persistence::backup::BackupEngine;
+use crate::persistence::checkpoint::{CheckpointStore, WorkflowCheckpoint};
+use crate::persistence::idempotency::IdempotencyLedger;
+use crate::persistence::journal::ExecutionJournal;
+use crate::persistence::recovery::RecoveryCoordinator;
+use crate::persistence::supervisor::ServiceSupervisor;
 
 #[derive(Clone)]
 pub struct PersistenceApiState {

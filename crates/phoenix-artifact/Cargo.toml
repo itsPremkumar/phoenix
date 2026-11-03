@@ -1,21 +1,10 @@
 [package]
 name = "phoenix-artifact"
-description = "Artifact verification, checksum proofing, and executable inspection plugin for Phoenix"
+description = "Compatibility shim: moved into phoenix-storage-surrealdb as the module phoenix_storage_surrealdb::artifact; every public item is re-exported unchanged"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-async-trait.workspace = true
-phoenix-core.workspace = true
-phoenix-plugin-sdk.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
-tokio.workspace = true
-tracing.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+phoenix-storage-surrealdb.workspace = true

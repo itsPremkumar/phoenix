@@ -5140,7 +5140,25 @@ impl Store {
             Ok(repos.store_for_owner("local"))
         };
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            tokio::task::block_in_place(|| handle.block_on(open_fut))
+            if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
+                tokio::task::block_in_place(|| handle.block_on(open_fut))
+            } else {
+                std::thread::scope(|s| {
+                    s.spawn(|| {
+                        let rt = tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .map_err(|e| phoenix_core::PhoenixError::Internal(e.to_string()))?;
+                        rt.block_on(open_fut)
+                    })
+                    .join()
+                    .map_err(|_| {
+                        phoenix_core::PhoenixError::Internal(
+                            "Store::new helper thread panicked".into(),
+                        )
+                    })?
+                })
+            }
         } else {
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()

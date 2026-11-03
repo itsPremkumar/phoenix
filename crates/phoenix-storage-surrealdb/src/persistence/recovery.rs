@@ -3,8 +3,8 @@
 //! Scans storage upon startup for stale worker leases, verifies idempotency
 //! records for in-flight tasks, and re-enqueues interrupted jobs without data loss.
 
-use crate::checkpoint::CheckpointStore;
-use crate::idempotency::IdempotencyLedger;
+use crate::persistence::checkpoint::CheckpointStore;
+use crate::persistence::idempotency::IdempotencyLedger;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

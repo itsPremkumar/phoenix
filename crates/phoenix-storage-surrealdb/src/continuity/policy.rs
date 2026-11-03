@@ -3,7 +3,7 @@
 //! Enforces sensitivity boundaries so private discussions are not leaked
 //! into public destination tickets or PRs without explicit authorization.
 
-use crate::context_graph::{ContextEntity, ContextFact, ContextSensitivity};
+use crate::continuity::context_graph::{ContextEntity, ContextFact, ContextSensitivity};
 use serde::{Deserialize, Serialize};
 
 /// Target destination security level.
