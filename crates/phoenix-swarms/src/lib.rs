@@ -1,71 +1,16 @@
-//! `phoenix-swarms` — a Rust port of the [kyegomez/swarms](https://github.com/kyegomez/swarms)
-//! multi-agent orchestration library, embedded in Phoenix.
+//! Compatibility shim — the swarms orchestration surface now lives in
+//! [`phoenix-swarm`](phoenix_swarm) as the module [`phoenix_swarm::swarms`].
 //!
-//! Everything the Python library exposes is reimplemented here as first-class,
-//! typed, async Rust: the autonomous [`agent::SwarmAgent`], the shared
-//! [`conversation::Conversation`] transcript, tool calling with retries and
-//! handoffs ([`tools`]), long-term memory with RAG retrieval ([`memory`]),
-//! durable [`store`] persistence on SurrealDB, and the full catalogue of
-//! multi-agent [`structures`] (sequential/concurrent workflows, flow-DAG
-//! rearrangement, hierarchical direction, mixture-of-agents, majority voting,
-//! group chats, councils, debates, graph workflows, planners, auto-builders,
-//! routers, and more). Existing Phoenix crates are untouched; this crate only
-//! adds the orchestration surface and wires execution through Phoenix's
-//! `ModelRouter` when the `router` feature is enabled.
+//! Every public item of the old `phoenix-swarms` crate is re-exported here
+//! unchanged, so `use phoenix_swarms::...` paths keep compiling: the
+//! autonomous [`agent`](phoenix_swarm::swarms::agent) module, the shared
+//! [`conversation`](phoenix_swarm::swarms::conversation) transcript, tool
+//! calling ([`tools`](phoenix_swarm::swarms::tools)), long-term memory
+//! ([`memory`](phoenix_swarm::swarms::memory)), durable
+//! [`store`](phoenix_swarm::swarms::store) persistence on SurrealDB, the
+//! operator [`api`](phoenix_swarm::swarms::api), and the full catalogue of
+//! multi-agent [`structures`](phoenix_swarm::swarms::structures). This crate
+//! adds no code of its own; it will be retired only when no external caller
+//! remains (see `docs/CRATE_CONSOLIDATION_PLAN.md`, Merge Group 1).
 
-pub mod agent;
-pub mod channels;
-pub mod conversation;
-pub mod error;
-pub mod llm;
-pub mod memory;
-pub mod store;
-pub mod structures;
-pub mod tools;
-pub mod transforms;
-pub mod types;
-
-#[cfg(feature = "server")]
-pub mod api;
-
-// -- Core -------------------------------------------------------------------
-
-pub use agent::{
-    run_agents_concurrently, HandoffRegistry, HandoffTool, StoppingCondition, SwarmAgent,
-    SwarmAgentBuilder,
-};
-pub use channels::{CommsChannel, CommsMessage, FileChannel, QueueChannel};
-pub use conversation::{Conversation, ConversationMessage};
-pub use error::{Result, SwarmsError};
-pub use llm::{
-    extract_json, request_json, LlmRequest, LlmResponse, LlmToolCall, ScriptedLlm, StreamCallback,
-    SwarmLlm, ToolSchema,
-};
-pub use memory::{MemoryHit, StoreMemory, SwarmsMemory};
-pub use store::{
-    AgentRecord, ArtifactRecord, ConversationRecord, MemoryRecord, RunEventRecord, RunState,
-    SwarmRunRecord, SwarmsStore,
-};
-pub use tools::{DeferredCatalog, FunctionTool, SwarmTool, ToolRegistry};
-pub use transforms::{transform_messages, TransformConfig, TransformResult};
-pub use types::{
-    estimate_tokens, generate_id, AgentSpec, ChatTurn, OutputType, SwarmRouterConfig, SwarmType,
-    ToolCallRecord, TurnRole, UsageSnapshot,
-};
-
-// -- Structures -------------------------------------------------------------
-
-pub use structures::util::MULTI_AGENT_COLLAB_PROMPT;
-pub use structures::{agent_from_spec, SwarmContext, SwarmStructure};
-pub use structures::auto_swarm_builder::AutoSwarmBuilder;
-pub use structures::swarm_router::{build_structure, SwarmRouter, SwarmRouterSettings, ROUTER_SUPPORTED};
-#[cfg(feature = "server")]
-pub use api::{plugin_router, router, SwarmsApiState};
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn workspace_compiles() {
-        assert!(true);
-    }
-}
+pub use phoenix_swarm::swarms::*;

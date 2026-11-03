@@ -1,6 +1,6 @@
 [package]
 name = "phoenix-swarm"
-description = "Secure worker identity, fenced task leases, peer messaging, shared context, self-organizing planning, and operator telemetry for Phoenix swarms"
+description = "Secure worker identity, fenced task leases, peer messaging, shared context, self-organizing planning, operator telemetry, and the swarms multi-agent orchestration surface (agents, structures, workflows) for Phoenix swarms"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,9 +17,14 @@ tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 chrono.workspace = true
+regex.workspace = true
+tokio-util.workspace = true
 rusqlite = { workspace = true, optional = true }
 surrealdb = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
+phoenix-models = { workspace = true, optional = true }
+phoenix-config = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
 rand.workspace = true
 hmac.workspace = true
 sha2.workspace = true
@@ -36,10 +41,15 @@ tower-http = { workspace = true, optional = true }
 default = ["sqlite", "surrealdb", "server"]
 ## SQLite-backed durable store.
 sqlite = ["dep:rusqlite"]
-## SurrealDB-backed durable store (parity with SQLite).
+## SurrealDB-backed durable store (parity with SQLite; also backs the swarms store).
 surrealdb = ["dep:surrealdb"]
-## Operator HTTP API (axum).
+## Operator HTTP API (axum; includes the swarms API at /api/plugins/phoenix.swarms/v1).
 server = ["dep:axum", "dep:tower-http"]
+## Adapter that executes swarms agents through the Phoenix ModelRouter (real LLM providers).
+router = ["dep:phoenix-models", "dep:phoenix-config"]
+## Remote HTTP comms channel for swarms agents.
+http = ["dep:reqwest"]
 
 [dev-dependencies]
 tempfile.workspace = true
+tower = { workspace = true, features = ["util"] }

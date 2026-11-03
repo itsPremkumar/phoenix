@@ -34,6 +34,7 @@ pub mod planning;
 pub mod plugin;
 pub mod recovery;
 pub mod storage;
+pub mod swarms;
 pub mod telemetry;
 pub mod types;
 
