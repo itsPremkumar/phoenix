@@ -678,8 +678,31 @@ export function KanbanSection(props: {
       )}
 
       {editing && (
-        <Modal title="Edit task" onClose={() => setEditing(null)}>
-          <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        <Modal
+          title="Edit task"
+          subtitle={
+            editing.serverId
+              ? "Mirrored from the server board, which owns this card's stage"
+              : undefined
+          }
+          className="max-w-2xl bg-card border-l border-border shadow-2xl h-full flex flex-col"
+          onClose={() => setEditing(null)}
+          footer={
+            <div className="flex items-center gap-2 w-full">
+              <Btn onClick={() => void saveEditing(editing)}>Save task</Btn>
+              <Btn variant="ghost" onClick={() => setEditing(null)}>
+                Cancel
+              </Btn>
+              <span className="flex-1" />
+              {!editing.serverId && (
+                <Btn variant="danger" onClick={() => removeEditing(editing)}>
+                  <Trash2 className="size-3.5" /> Delete
+                </Btn>
+              )}
+            </div>
+          }
+        >
+          <div className="space-y-4">
             <Field label="Title">
               <input
                 value={editing?.title ?? ""}
@@ -947,18 +970,6 @@ export function KanbanSection(props: {
               {editing.serverId &&
                 " · mirrored from the server board, which owns this card's stage"}
             </p>
-          </div>
-          <div className="flex gap-2 pt-2">
-            <Btn onClick={() => void saveEditing(editing)}>Save task</Btn>
-            <Btn variant="ghost" onClick={() => setEditing(null)}>
-              Cancel
-            </Btn>
-            <span className="flex-1" />
-            {!editing.serverId && (
-              <Btn variant="danger" onClick={() => removeEditing(editing)}>
-                <Trash2 className="size-3.5" /> Delete
-              </Btn>
-            )}
           </div>
         </Modal>
       )}

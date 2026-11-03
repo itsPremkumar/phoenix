@@ -240,9 +240,13 @@ pub struct CreateProject {
     #[serde(default)]
     pub description: Option<String>,
     #[serde(default)]
+    pub instructions: Option<String>,
+    #[serde(default)]
     pub constitution: Option<Value>,
     #[serde(default)]
-    pub agents: Vec<String>,
+    pub presentation: Option<Value>,
+    #[serde(default)]
+    pub agents: Vec<Value>,
 }
 
 /// Body of `POST /api/projects/{id}/decisions`.
@@ -358,11 +362,32 @@ async fn list_projects(State(state): State<AppState>, principal: Principal) -> R
                 };
                 let _ = repo.create_project(&p1).await;
                 let _ = repo.create_project(&p2).await;
+                let c1 = ProjectCrewRow {
+                    project_id: p1.id.clone(),
+                    agent: "coder".into(),
+                    role: Some("lead".into()),
+                    state: "active".into(),
+                    joined_at: chrono::Utc::now().to_rfc3339(),
+                };
+                let c2 = ProjectCrewRow {
+                    project_id: p2.id.clone(),
+                    agent: "reviewer".into(),
+                    role: Some("lead".into()),
+                    state: "active".into(),
+                    joined_at: chrono::Utc::now().to_rfc3339(),
+                };
+                let _ = put_project_row(&state, &principal, "crew", &c1).await;
+                let _ = put_project_row(&state, &principal, "crew", &c2).await;
                 projects.push(p1);
                 projects.push(p2);
             }
-            Json(json!({"data": projects.iter().map(project_json).collect::<Vec<_>>()}))
-                .into_response()
+            let payload = projects.iter().map(project_json).collect::<Vec<_>>();
+            Json(json!({
+                "data": payload,
+                "projects": payload,
+                "count": projects.len(),
+            }))
+            .into_response()
         }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -380,10 +405,11 @@ async fn create_project(
             "the project name must be 1-128 bytes",
         );
     }
+    let desc = body.description.or(body.instructions);
     let project = ProjectRow {
         id: format!("prj_{}", uuid::Uuid::now_v7().simple()),
         name: name.to_string(),
-        description: body.description.clone(),
+        description: desc.clone(),
         constitution: body
             .constitution
             .as_ref()
@@ -408,11 +434,23 @@ async fn create_project(
         };
         return api_error(status, &message);
     }
-    for agent in &body.agents {
+    for agent_val in &body.agents {
+        let (agent_name, role) = if let Some(s) = agent_val.as_str() {
+            (s.to_string(), None)
+        } else if let Some(obj) = agent_val.as_object() {
+            let name = obj.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let role = obj.get("role").and_then(|v| v.as_str()).map(str::to_string);
+            (name, role)
+        } else {
+            continue;
+        };
+        if agent_name.is_empty() {
+            continue;
+        }
         let row = ProjectCrewRow {
             project_id: project.id.clone(),
-            agent: agent.clone(),
-            role: None,
+            agent: agent_name,
+            role,
             state: "active".into(),
             joined_at: chrono::Utc::now().to_rfc3339(),
         };
@@ -556,24 +594,52 @@ async fn add_agent(
     let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let agent = body.get("agent").and_then(Value::as_str).unwrap_or("");
-    if agent.is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "the agent is required");
+    let default_role = body.get("role").and_then(Value::as_str);
+    let mut added_agents = Vec::new();
+
+    if let Some(agent) = body.get("agent").and_then(Value::as_str) {
+        if !agent.is_empty() {
+            let row = ProjectCrewRow {
+                project_id: project.id.clone(),
+                agent: agent.to_owned(),
+                role: default_role.map(str::to_owned),
+                state: "active".into(),
+                joined_at: chrono::Utc::now().to_rfc3339(),
+            };
+            let _ = put_project_row(&state, &principal, "crew", &row).await;
+            added_agents.push(agent.to_owned());
+        }
     }
-    let role = body.get("role").and_then(Value::as_str);
-    let row = ProjectCrewRow {
-        project_id: project.id.clone(),
-        agent: agent.to_owned(),
-        role: role.map(str::to_owned),
-        state: "active".into(),
-        joined_at: chrono::Utc::now().to_rfc3339(),
-    };
-    if let Err(error) = put_project_row(&state, &principal, "crew", &row).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    if let Some(agents_arr) = body.get("agents").and_then(Value::as_array) {
+        for a in agents_arr {
+            let (name, role) = if let Some(s) = a.as_str() {
+                (s.to_string(), default_role.map(str::to_string))
+            } else if let Some(obj) = a.as_object() {
+                let name = obj.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                let role = obj.get("role").and_then(Value::as_str).map(str::to_string).or_else(|| default_role.map(str::to_string));
+                (name, role)
+            } else {
+                continue;
+            };
+            if !name.is_empty() {
+                let row = ProjectCrewRow {
+                    project_id: project.id.clone(),
+                    agent: name.clone(),
+                    role,
+                    state: "active".into(),
+                    joined_at: chrono::Utc::now().to_rfc3339(),
+                };
+                let _ = put_project_row(&state, &principal, "crew", &row).await;
+                added_agents.push(name);
+            }
+        }
+    }
+    if added_agents.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the agent or agents is required");
     }
     (
         StatusCode::CREATED,
-        Json(json!({"agent": agent, "added": true})),
+        Json(json!({"agents": added_agents, "added": true})),
     )
         .into_response()
 }
@@ -748,11 +814,46 @@ async fn list_presence(
     let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
+    let crew = list_project_rows::<ProjectCrewRow>(&state, &principal, "crew", &project.id)
+        .await
+        .unwrap_or_default();
     let presence =
         list_project_rows::<ProjectPresenceRow>(&state, &principal, "presence", &project.id)
             .await
             .unwrap_or_default();
-    Json(json!({"data": presence.iter().map(presence_json).collect::<Vec<_>>()})).into_response()
+
+    let members: Vec<Value> = crew
+        .iter()
+        .map(|c| {
+            let status = presence
+                .iter()
+                .find(|p| p.agent == c.agent)
+                .map(|p| p.status.clone())
+                .unwrap_or_else(|| "active".into());
+            json!({
+                "project_id": project.id,
+                "bot_name": c.agent,
+                "agent": c.agent,
+                "role_in_project": c.role.as_deref().unwrap_or("worker"),
+                "role": c.role.as_deref().unwrap_or("worker"),
+                "status": status,
+                "current_task_id": Value::Null,
+                "blocked_reason": Value::Null,
+                "joined_at": c.joined_at,
+                "last_activity": c.joined_at,
+            })
+        })
+        .collect();
+
+    let legacy_presence: Vec<Value> = presence.iter().map(presence_json).collect();
+
+    Json(json!({
+        "project_id": project.id,
+        "members": members,
+        "count": members.len(),
+        "data": legacy_presence,
+    }))
+    .into_response()
 }
 
 async fn list_crew(
@@ -2138,8 +2239,12 @@ pub(crate) async fn resolve(
 fn project_json(project: &ProjectRow) -> Value {
     json!({
         "id": project.id,
+        "project_id": project.id,
         "name": project.name,
         "description": project.description,
+        "instructions": project.description.as_deref().unwrap_or(""),
+        "presentation": {},
+        "status": project.state,
         "constitution": serde_json::from_str::<Value>(&project.constitution)
             .unwrap_or(Value::Null),
         "phase": project.phase,

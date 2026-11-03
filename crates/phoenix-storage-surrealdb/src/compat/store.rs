@@ -723,17 +723,46 @@ impl Store {
         role: &str,
         assigned_by: Option<&str>,
     ) -> phoenix_core::Result<crate::bot_led::ProjectMemberRow> {
-        let id = format!("{project_id}:{bot_id}");
-        let row = crate::bot_led::ProjectMemberRow {
-            id,
+        let created_at = chrono::Utc::now().to_rfc3339();
+        // A project has exactly one lead: demote any existing lead first.
+        if role == crate::bot_led::ROLE_LEAD {
+            for m in self.list_project_members(project_id).await? {
+                if m.role == crate::bot_led::ROLE_LEAD && m.bot_id != bot_id {
+                    self.repositories
+                        .projects
+                        .update_domain_row(
+                            "crew",
+                            project_id,
+                            &format!("{project_id}:{}", m.bot_id),
+                            serde_json::json!({"role": crate::bot_led::ROLE_ENGINEER}),
+                        )
+                        .await?;
+                }
+            }
+        }
+        self.repositories
+            .projects
+            .put_domain_row(
+                "crew",
+                serde_json::json!({
+                    "project_id": project_id,
+                    "agent": bot_id,
+                    "role": role,
+                    "state": "active",
+                    "assigned_by": assigned_by,
+                    "joined_at": created_at,
+                }),
+            )
+            .await?;
+        Ok(crate::bot_led::ProjectMemberRow {
+            id: format!("{project_id}:{bot_id}"),
             project_id: project_id.to_string(),
             bot_id: bot_id.to_string(),
             role: role.to_string(),
             state: "active".to_string(),
             assigned_by: assigned_by.map(str::to_string),
-            created_at: chrono::Utc::now().to_rfc3339(),
-        };
-        Ok(row)
+            created_at,
+        })
     }
     #[allow(unused_variables)]
     pub async fn project_lead(
@@ -748,26 +777,30 @@ impl Store {
         &self,
         project_id: &str,
     ) -> phoenix_core::Result<Vec<crate::bot_led::ProjectMemberRow>> {
-        Ok(vec![
-            crate::bot_led::ProjectMemberRow {
-                id: format!("{project_id}:coder"),
-                project_id: project_id.to_string(),
-                bot_id: "coder".to_string(),
-                role: crate::bot_led::ROLE_LEAD.to_string(),
-                state: "active".to_string(),
-                assigned_by: Some("system".to_string()),
-                created_at: chrono::Utc::now().to_rfc3339(),
-            },
-            crate::bot_led::ProjectMemberRow {
-                id: format!("{project_id}:reviewer"),
-                project_id: project_id.to_string(),
-                bot_id: "reviewer".to_string(),
-                role: crate::bot_led::ROLE_REVIEWER.to_string(),
-                state: "active".to_string(),
-                assigned_by: Some("system".to_string()),
-                created_at: chrono::Utc::now().to_rfc3339(),
-            },
-        ])
+        let rows = self
+            .repositories
+            .projects
+            .list_domain_rows("crew", project_id)
+            .await?;
+        let text = |v: &serde_json::Value, k: &str| {
+            v.get(k).and_then(serde_json::Value::as_str).map(str::to_string)
+        };
+        Ok(rows
+            .iter()
+            .filter(|v| text(v, "state").as_deref() != Some("removed"))
+            .filter_map(|v| {
+                let bot_id = text(v, "agent")?;
+                Some(crate::bot_led::ProjectMemberRow {
+                    id: format!("{project_id}:{bot_id}"),
+                    project_id: project_id.to_string(),
+                    role: text(v, "role").unwrap_or_else(|| crate::bot_led::ROLE_ENGINEER.into()),
+                    state: text(v, "state").unwrap_or_else(|| "active".into()),
+                    assigned_by: text(v, "assigned_by"),
+                    created_at: text(v, "joined_at").unwrap_or_default(),
+                    bot_id,
+                })
+            })
+            .collect())
     }
     #[allow(unused_variables)]
     pub async fn remove_project_member(
@@ -775,7 +808,10 @@ impl Store {
         project_id: &str,
         bot_id: &str,
     ) -> phoenix_core::Result<bool> {
-        Ok(true)
+        self.repositories
+            .projects
+            .remove_domain_row("crew", project_id, bot_id)
+            .await
     }
     #[allow(unused_variables)]
     pub async fn set_thread_bot(
@@ -1325,43 +1361,14 @@ impl Store {
         department_id: Option<&str>,
         role: &str,
     ) -> phoenix_core::Result<crate::companies::CompanyEmployeeRow> {
-        let id = format!("{company_id}:{bot_id}");
-        let row = crate::companies::CompanyEmployeeRow {
-            id,
-            company_id: company_id.to_string(),
-            bot_id: bot_id.to_string(),
-            department_id: department_id.map(str::to_string),
-            role: role.to_string(),
-            state: "active".to_string(),
-            hired_at: chrono::Utc::now().to_rfc3339(),
-        };
-        Ok(row)
+        unavailable("hire_employee")
     }
     #[allow(unused_variables)]
     pub async fn list_employees(
         &self,
         company_id: &str,
     ) -> phoenix_core::Result<Vec<crate::companies::CompanyEmployeeRow>> {
-        Ok(vec![
-            crate::companies::CompanyEmployeeRow {
-                id: format!("{company_id}:coder"),
-                company_id: company_id.to_string(),
-                bot_id: "coder".to_string(),
-                department_id: Some("dept-eng".to_string()),
-                role: "role-lead-dev".to_string(),
-                state: "active".to_string(),
-                hired_at: chrono::Utc::now().to_rfc3339(),
-            },
-            crate::companies::CompanyEmployeeRow {
-                id: format!("{company_id}:reviewer"),
-                company_id: company_id.to_string(),
-                bot_id: "reviewer".to_string(),
-                department_id: Some("dept-qa".to_string()),
-                role: "role-qa-lead".to_string(),
-                state: "active".to_string(),
-                hired_at: chrono::Utc::now().to_rfc3339(),
-            },
-        ])
+        unavailable("list_employees")
     }
     #[allow(unused_variables)]
     pub async fn record_figure(
@@ -1373,18 +1380,7 @@ impl Store {
         unit: &str,
         recorded_by: &str,
     ) -> phoenix_core::Result<crate::companies::CompanyFigureRow> {
-        let id = format!("{company_id}:{metric}");
-        let row = crate::companies::CompanyFigureRow {
-            id,
-            company_id: company_id.to_string(),
-            metric: metric.to_string(),
-            basis: basis.as_str().to_string(),
-            value,
-            unit: unit.to_string(),
-            recorded_by: recorded_by.to_string(),
-            recorded_at: chrono::Utc::now().to_rfc3339(),
-        };
-        Ok(row)
+        unavailable("record_figure")
     }
     #[allow(unused_variables)]
     pub async fn list_figures(
@@ -1393,28 +1389,7 @@ impl Store {
         basis: Option<crate::companies::MeasurementBasis>,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::companies::CompanyFigureRow>> {
-        Ok(vec![
-            crate::companies::CompanyFigureRow {
-                id: format!("{company_id}:revenue"),
-                company_id: company_id.to_string(),
-                metric: "active_projects".to_string(),
-                basis: "measured".to_string(),
-                value: 2,
-                unit: "count".to_string(),
-                recorded_by: "system".to_string(),
-                recorded_at: chrono::Utc::now().to_rfc3339(),
-            },
-            crate::companies::CompanyFigureRow {
-                id: format!("{company_id}:velocity"),
-                company_id: company_id.to_string(),
-                metric: "completed_tasks".to_string(),
-                basis: "measured".to_string(),
-                value: 4,
-                unit: "tasks".to_string(),
-                recorded_by: "system".to_string(),
-                recorded_at: chrono::Utc::now().to_rfc3339(),
-            },
-        ])
+        unavailable("list_figures")
     }
     #[allow(unused_variables)]
     pub async fn next_context_window_seq(&self, thread_id: &str) -> phoenix_core::Result<i64> {
@@ -4318,14 +4293,14 @@ impl Store {
     ) -> phoenix_core::Result<()> {
         let val = serde_json::to_value(decision)
             .map_err(|e| phoenix_core::PhoenixError::Storage(e.to_string()))?;
-        self.repositories.projects.put_domain_row("decision", val).await
+        self.repositories.projects.put_domain_row("decisions", val).await
     }
     #[allow(unused_variables)]
     pub async fn list_project_decisions(
         &self,
         project_id: &str,
     ) -> phoenix_core::Result<Vec<crate::projects::ProjectDecisionRow>> {
-        let rows = self.repositories.projects.list_domain_rows("decision", project_id).await?;
+        let rows = self.repositories.projects.list_domain_rows("decisions", project_id).await?;
         rows.into_iter()
             .map(|v| serde_json::from_value(v).map_err(|e| phoenix_core::PhoenixError::Storage(e.to_string())))
             .collect()
@@ -4336,7 +4311,7 @@ impl Store {
         id: &str,
         state: &str,
     ) -> phoenix_core::Result<bool> {
-        Ok(true)
+        unavailable("decide_project_decision")
     }
     #[allow(unused_variables)]
     pub async fn insert_project_lock(
@@ -5801,9 +5776,7 @@ impl Store {
         id: phoenix_core::TaskId,
         owner: Option<&str>,
     ) -> phoenix_core::Result<bool> {
-        let _ = id;
-        let _ = owner;
-        Ok(true)
+        unavailable("assign_task_owner")
     }
     #[allow(unused_variables)]
     pub async fn list_goal_task_dependency_edges(

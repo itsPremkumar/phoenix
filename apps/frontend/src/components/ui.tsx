@@ -318,6 +318,7 @@ export function Modal(props: {
   title: string;
   subtitle?: string;
   className?: string;
+  footer?: React.ReactNode;
   onClose: () => void;
   children: React.ReactNode;
 }) {
@@ -326,6 +327,20 @@ export function Modal(props: {
   useFocusTrap(panelRef, true, props.onClose);
   useScrollLock(true);
 
+  const hasBg = props.className && /bg-/.test(props.className);
+  const hasMaxW = props.className && /max-w-/.test(props.className);
+  const hasBorder = props.className && /border/.test(props.className);
+
+  const resolvedClassName = [
+    "relative w-full h-full flex flex-col z-10",
+    !hasMaxW ? "max-w-xl" : "",
+    !hasBg ? "bg-card" : "",
+    !hasBorder ? "border-l border-border shadow-2xl" : "",
+    props.className || "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
     <div
       className="fixed inset-0 z-50 flex justify-end"
@@ -333,22 +348,41 @@ export function Modal(props: {
       aria-modal="true"
       aria-label={props.title}
     >
-      <div className="absolute inset-0 bg-black/40" onClick={props.onClose} />
-      <div className={`relative w-full ${props.className || ""}`}>
-        <div className="p-4 border-b border-border/60">
-          <h2 className="text-sm font-semibold">{props.title}</h2>
-          {props.subtitle && (
-            <p className="text-[11px] text-muted-foreground mt-0.5">
-              {props.subtitle}
-            </p>
-          )}
+      <div
+        className="absolute inset-0 bg-black/60 backdrop-blur-[2px] transition-opacity"
+        onClick={props.onClose}
+      />
+      <div ref={panelRef} className={resolvedClassName}>
+        <div className="p-4 border-b border-border/60 flex items-center justify-between gap-3 shrink-0">
+          <div>
+            <h2 className="text-sm font-semibold">{props.title}</h2>
+            {props.subtitle && (
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                {props.subtitle}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={props.onClose}
+            className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors text-xs font-semibold"
+            aria-label="Close"
+          >
+            ✕
+          </button>
         </div>
         <div className="flex-1 overflow-y-auto p-4">{props.children}</div>
-        <div className="p-3 border-t border-border/60">
-          <Btn variant="ghost" onClick={props.onClose}>
-            Close
-          </Btn>
-        </div>
+        {props.footer === undefined ? (
+          <div className="p-3 border-t border-border/60 shrink-0">
+            <Btn variant="ghost" onClick={props.onClose}>
+              Close
+            </Btn>
+          </div>
+        ) : props.footer ? (
+          <div className="p-3 border-t border-border/60 shrink-0">
+            {props.footer}
+          </div>
+        ) : null}
       </div>
     </div>
   );
