@@ -10,11 +10,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::decision::Decision;
-use crate::error::{Error, ErrorLocation, Result, TextPosition};
-use crate::policy::{MatchOptions, Policy};
-use crate::reasons::render_command;
-use crate::rule::{
+use crate::execpolicy::decision::Decision;
+use crate::execpolicy::error::{Error, ErrorLocation, Result, TextPosition};
+use crate::execpolicy::policy::{MatchOptions, Policy};
+use crate::execpolicy::reasons::render_command;
+use crate::execpolicy::rule::{
     executable_lookup_key, executable_path_lookup_key, normalize_network_rule_host, NetworkRule,
     NetworkRuleProtocol, PatternToken, PrefixPattern, PrefixRule, RuleRef,
 };

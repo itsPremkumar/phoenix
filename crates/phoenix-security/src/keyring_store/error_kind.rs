@@ -1,7 +1,7 @@
 //! Maps reliable native failures to portable IO kinds without examining error messages.
 //! Ambiguous keyring errors stay Other: NoStorageAccess alone does not prove a locked store.
 
-use crate::CredentialStoreError;
+use crate::keyring_store::CredentialStoreError;
 use std::error::Error;
 use std::io::ErrorKind;
 
@@ -46,6 +46,7 @@ pub(super) fn classify(error: &CredentialStoreError) -> ErrorKind {
     ErrorKind::Other
 }
 
-#[cfg(test)]
-#[path = "error_kind_tests.rs"]
-mod tests;
+// NOTE: the original phoenix-keyring-store crate declared
+// `#[cfg(test)] #[path = "error_kind_tests.rs"]` but the file was never
+// committed (verified in git history), so its test target never compiled.
+// The dangling declaration was removed when the crate moved here.

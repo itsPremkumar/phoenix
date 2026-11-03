@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::Error;
+use crate::execpolicy::error::Error;
 
 /// What a matching rule (or the heuristics fallback) decides for a command.
 ///

@@ -1,8 +1,8 @@
 //! Human-readable reasons for prompt and forbidden decisions, matching Codex's wording.
 
-use crate::decision::Decision;
-use crate::policy::Evaluation;
-use crate::rule::RuleMatch;
+use crate::execpolicy::decision::Decision;
+use crate::execpolicy::policy::Evaluation;
+use crate::execpolicy::rule::RuleMatch;
 
 /// Render a command for display, quoting tokens that contain special characters.
 pub fn render_command(args: &[String]) -> String {

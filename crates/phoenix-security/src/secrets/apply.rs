@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
-use crate::plan::{Plan, PlanTarget, TargetType};
+use crate::secrets::plan::{Plan, PlanTarget, TargetType};
 
 /// Errors raised while applying a plan.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -385,7 +385,7 @@ fn restore(snapshots: &[Snapshot]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::{Plan, PlanTarget, SecretRef, TargetType};
+    use crate::secrets::plan::{Plan, PlanTarget, SecretRef, TargetType};
     use tempfile::tempdir;
 
     fn auth_target(provider: &str, value: &str) -> PlanTarget {

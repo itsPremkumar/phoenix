@@ -7,9 +7,9 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::error::{Error, Result};
-use crate::parser::PolicyParser;
-use crate::policy::Policy;
+use crate::execpolicy::error::{Error, Result};
+use crate::execpolicy::parser::PolicyParser;
+use crate::execpolicy::policy::Policy;
 
 /// The rules directories that apply to one project, lowest precedence first.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -150,7 +150,7 @@ pub fn load_policy_from_dirs(dirs: &[PathBuf]) -> Result<LoadedPolicy> {
 mod tests {
     use super::*;
 
-    use crate::decision::Decision;
+    use crate::execpolicy::decision::Decision;
 
     #[test]
     fn selected_skips_user_and_project_layers_only() {

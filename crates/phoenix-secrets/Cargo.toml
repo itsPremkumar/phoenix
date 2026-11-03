@@ -1,20 +1,10 @@
 [package]
 name = "phoenix-secrets"
-description = "Declarative credential plans: validate, apply, roll back and scrub"
+description = "Compatibility shim: moved into phoenix-security as the module phoenix_security::secrets; every public item is re-exported unchanged"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-async-trait.workspace = true
-chrono.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
-tokio.workspace = true
-tracing.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+phoenix-security.workspace = true

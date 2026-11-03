@@ -11,7 +11,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::permission::Role;
+use crate::identity::permission::Role;
 
 /// Error returned when an identifier string cannot be parsed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

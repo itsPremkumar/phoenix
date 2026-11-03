@@ -15,7 +15,7 @@
 
 use serde::Serialize;
 
-use crate::origin::Origin;
+use crate::trust::origin::Origin;
 
 /// The authority to mint a trusted request.
 ///
@@ -34,7 +34,7 @@ impl MintAuthority {
     /// The policy is the proof: it can only have come from the operator's configuration,
     /// and an unconfigured policy yields no authority at all.
     pub fn from_host_config(
-        policy: &crate::trust::HostTrustPolicy,
+        policy: &crate::trust::trust::HostTrustPolicy,
         configured: bool,
     ) -> Option<Self> {
         if configured && !policy.is_empty() {
@@ -158,7 +158,7 @@ pub fn accept_trusted(request: &TrustedInboundRequest) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::trust::{EffectiveTrustClass, HostTrustPolicy, PolicySource};
+    use crate::trust::trust::{EffectiveTrustClass, HostTrustPolicy, PolicySource};
 
     fn authority() -> MintAuthority {
         let mut policy = HostTrustPolicy::new();

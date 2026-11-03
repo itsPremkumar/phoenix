@@ -10,7 +10,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::principal::Principal;
+use crate::identity::principal::Principal;
 
 /// A protected resource family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -473,12 +473,12 @@ fn parse_permission(value: &str) -> Result<BTreeSet<Permission>, AuthzError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::principal::UserId;
+    use crate::identity::principal::UserId;
 
     fn principal_with(roles: &[Role]) -> Principal {
         Principal {
             id: UserId::new(),
-            kind: crate::principal::PrincipalKind::Session,
+            kind: crate::identity::principal::PrincipalKind::Session,
             email: Some("a@b.c".into()),
             display_name: None,
             roles: roles.iter().copied().collect(),

@@ -1,14 +1,10 @@
 [package]
 name = "phoenix-execpolicy"
-description = "Execpolicy `.rules` engine: prefix/network/host-executable rules with strictest-decision evaluation"
+description = "Compatibility shim: moved into phoenix-security as the module phoenix_security::execpolicy; every public item is re-exported unchanged"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-serde.workspace = true
-serde_json.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
+phoenix-security.workspace = true

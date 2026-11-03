@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::origin::{GateRequirement, Origin};
+use crate::trust::origin::{GateRequirement, Origin};
 
 /// How the operator wants permission prompts handled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,7 +178,7 @@ impl CapabilityOverridePolicy {
     /// than a special case in it.
     pub fn resolve(
         &self,
-        matrix: &crate::origin::OriginGateMatrix,
+        matrix: &crate::trust::origin::OriginGateMatrix,
         capability: &str,
         origin: Origin,
     ) -> GateRequirement {
@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn an_override_replaces_the_matrix_entry() {
-        let mut matrix = crate::origin::OriginGateMatrix::new();
+        let mut matrix = crate::trust::origin::OriginGateMatrix::new();
         matrix.set(
             "memory_read",
             Origin::Automation,

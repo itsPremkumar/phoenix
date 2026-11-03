@@ -20,7 +20,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::mode::SessionMode;
+use crate::trust::mode::SessionMode;
 
 /// What a session does with a message it did not ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

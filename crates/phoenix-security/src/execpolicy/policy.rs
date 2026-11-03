@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::decision::Decision;
-use crate::error::{Error, Result};
-use crate::rule::{
+use crate::execpolicy::decision::Decision;
+use crate::execpolicy::error::{Error, Result};
+use crate::execpolicy::rule::{
     executable_path_lookup_key, normalize_network_rule_host, NetworkRule, NetworkRuleProtocol,
     PatternToken, PrefixPattern, PrefixRule, RuleMatch, RuleRef,
 };
@@ -572,7 +572,7 @@ mod tests {
             .add_prefix_rule(&tokens(&["git", "status"]), Decision::Allow)
             .unwrap();
         policy.set_host_executable_paths(
-            crate::rule::executable_lookup_key("git"),
+            crate::execpolicy::rule::executable_lookup_key("git"),
             vec![PathBuf::from(declared)],
         );
         let options = MatchOptions {

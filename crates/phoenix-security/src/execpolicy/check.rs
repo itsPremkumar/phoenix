@@ -2,8 +2,8 @@
 
 use serde::Serialize;
 
-use crate::decision::Decision;
-use crate::rule::RuleMatch;
+use crate::execpolicy::decision::Decision;
+use crate::execpolicy::rule::RuleMatch;
 
 /// Render the matched rules and the effective decision as Codex's `execpolicy check` JSON.
 ///

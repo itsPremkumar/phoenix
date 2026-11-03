@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::decision::Decision;
-use crate::error::{Error, Result};
+use crate::execpolicy::decision::Decision;
+use crate::execpolicy::error::{Error, Result};
 
 /// Matches a single command token, either a fixed string or one of several allowed
 /// alternatives.
@@ -121,7 +121,7 @@ impl NetworkRuleProtocol {
 }
 
 /// One network rule. Network rules are recorded and validated even though no Phoenix component
-/// consumes them yet; the network tooling slices will read them through [`crate::Policy`].
+/// consumes them yet; the network tooling slices will read them through [`crate::execpolicy::Policy`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NetworkRule {
     pub host: String,

@@ -72,7 +72,7 @@ pub struct CapabilityLease {
     /// The state of the lease.
     pub state: LeaseState,
     /// The origin the lease was issued for.
-    pub origin: crate::origin::Origin,
+    pub origin: crate::trust::origin::Origin,
     /// When the lease was issued.
     pub issued_at: String,
 }
@@ -107,7 +107,7 @@ impl LeaseStore {
         id: impl Into<String>,
         capability: impl Into<String>,
         fingerprint: impl Into<String>,
-        origin: crate::origin::Origin,
+        origin: crate::trust::origin::Origin,
         issued_at: impl Into<String>,
     ) -> CapabilityLease {
         let lease = CapabilityLease {
@@ -206,7 +206,7 @@ impl LeaseStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::origin::Origin;
+    use crate::trust::origin::Origin;
 
     fn store_with_lease() -> (LeaseStore, String) {
         let store = LeaseStore::new();

@@ -1,17 +1,6 @@
 [package]
 name = "phoenix-bwrap"
+description = "Compatibility shell: the bwrap sandbox launcher binary moved into phoenix-security (artifact name 'bwrap' unchanged, built from phoenix-security/src/bin/bwrap.rs); this crate keeps the workspace name with no code"
 version.workspace = true
 edition = "2024"
-license = "Apache-2.0"
-publish = false
-
-[[bin]]
-name = "bwrap"
-path = "src/main.rs"
-
-[target.'cfg(target_os = "linux")'.dependencies]
-libc = "0.2.182"
-
-[build-dependencies]
-cc = "1"
-pkg-config = "0.3"
+license.workspace = true

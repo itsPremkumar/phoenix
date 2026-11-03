@@ -1,9 +1,10 @@
 [package]
 name = "phoenix-process-hardening"
+description = "Compatibility shim: moved into phoenix-security as the module phoenix_security::process_hardening; every public item is re-exported unchanged"
 version.workspace = true
-edition = "2024"
-license = "Apache-2.0"
-publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
-libc = "0.2.182"
+phoenix-security.workspace = true

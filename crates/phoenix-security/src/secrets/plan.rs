@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{is_forbidden_segment, MAX_PLAN_TARGETS};
+use crate::secrets::{is_forbidden_segment, MAX_PLAN_TARGETS};
 
 /// Errors raised while validating a plan.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -310,11 +310,11 @@ impl Plan {
     pub fn read(path: &std::path::Path) -> Result<Self, PlanError> {
         let metadata = std::fs::metadata(path)
             .map_err(|error| PlanError::NotAPlan(format!("{}: {error}", path.display())))?;
-        if metadata.len() as usize > crate::MAX_PLAN_BYTES {
+        if metadata.len() as usize > crate::secrets::MAX_PLAN_BYTES {
             return Err(PlanError::NotAPlan(format!(
                 "{} is larger than {} bytes",
                 path.display(),
-                crate::MAX_PLAN_BYTES
+                crate::secrets::MAX_PLAN_BYTES
             )));
         }
         let text = std::fs::read_to_string(path)
