@@ -705,13 +705,16 @@ fn event_json(row: &WorkforceEventRow) -> Value {
         "entity_kind": row.entity_kind,
         "entity_id": row.entity_id,
         "seq": row.seq,
+        "sequence": row.seq,
         "kind": row.kind,
+        "event_type": row.kind,
         "from_state": row.from_state,
         "to_state": row.to_state,
         "actor": row.actor,
         "message": row.message,
         "payload": payload,
         "created_at": row.created_at,
+        "timestamp": row.created_at,
     })
 }
 
@@ -1504,7 +1507,13 @@ async fn bot_events(
         .await
     {
         Ok(rows) => {
-            Json(json!({"data": rows.iter().map(event_json).collect::<Vec<_>>()})).into_response()
+            let list: Vec<Value> = rows.iter().map(event_json).collect();
+            Json(json!({
+                "events": list,
+                "count": list.len(),
+                "data": list,
+            }))
+            .into_response()
         }
         Err(error) => phoenix_error(error),
     }

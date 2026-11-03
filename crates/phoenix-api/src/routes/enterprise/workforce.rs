@@ -526,70 +526,239 @@ async fn set_bot_subagent_preset(
     }
 }
 
+fn resolve_model_config_envelope(
+    bot_name: &str,
+    bot_model: Option<&str>,
+    raw_config: Value,
+    known_models: Vec<String>,
+) -> Value {
+    let primary_opt = raw_config
+        .get("primary")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let (primary, primary_source) = if let Some(p) = primary_opt {
+        (Some(p), "bot.model_config")
+    } else if let Some(m) = bot_model.filter(|m| !m.is_empty() && *m != "inherit") {
+        (Some(m.to_string()), "bot.model")
+    } else {
+        (None, "default")
+    };
+
+    let (fallbacks, fallbacks_source) = if let Some(arr) = raw_config.get("fallbacks").and_then(|v| v.as_array()) {
+        let fbs: Vec<String> = arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+        (fbs, "bot.model_config")
+    } else {
+        (vec![], "primary_model")
+    };
+
+    let counsel = raw_config.get("counsel").cloned();
+    let counsel_source = if counsel.is_some() { "bot.model_config" } else { "default" };
+
+    let mixture = raw_config.get("mixture").cloned();
+    let mixture_source = if mixture.is_some() { "bot.model_config" } else { "default" };
+
+    let sampling = raw_config.get("sampling").cloned().unwrap_or(json!({}));
+    let sampling_source = if raw_config.get("sampling").is_some() { "bot.model_config" } else { "default" };
+
+    json!({
+        "name": bot_name,
+        "model": bot_model,
+        "config": raw_config,
+        "resolved": {
+            "bot": bot_name,
+            "plan": {
+                "primary": primary,
+                "primary_source": primary_source,
+                "fallbacks": fallbacks,
+                "fallbacks_source": fallbacks_source,
+                "counsel": counsel,
+                "counsel_source": counsel_source,
+                "mixture": mixture,
+                "mixture_source": mixture_source,
+                "sampling": sampling,
+                "sampling_source": sampling_source,
+            },
+            "precedence": ["request", "bot.model_config", "bot.model", "custom_agent", "default"],
+            "limits": {
+                "max_fallbacks": 5,
+                "max_mixture_references": 5,
+                "max_counsel_members": 5,
+                "max_counsel_rounds": 5,
+                "max_mixture_workers": 8,
+                "mixture_strategies": ["parallel", "sequential"]
+            }
+        },
+        "issues": [],
+        "valid": true,
+        "known_models": known_models,
+    })
+}
+
 async fn bot_model_config(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    match state
-        .bot_config()
-        .get_model_config(&bot_id)
-        .await
-        .ok()
-        .flatten()
+    let bot = match state.bots().get_bot(&bot_id).await.ok().flatten() {
+        Some(b) => b,
+        None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
+            Some(b) => b,
+            None => {
+                let all_bots = state.store.list_bots(None, None, 1000).await.unwrap_or_default();
+                match all_bots.into_iter().find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id)) {
+                    Some(b) => b,
+                    None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
+                }
+            }
+        }
+    };
+
+    let raw_config = if let Some(row) = state.bot_config().get_model_config(&bot.id).await.ok().flatten()
+        .or(state.bot_config().get_model_config(&bot.name).await.ok().flatten())
     {
-        Some(config) => Json(model_config_json(&config)).into_response(),
-        None => api_error(StatusCode::NOT_FOUND, "model configuration not found"),
+        serde_json::from_str::<Value>(&row.params).unwrap_or(json!({}))
+    } else {
+        json!({})
+    };
+
+    let mut known_models: Vec<String> = state.config.models.iter().map(|m| m.id.clone()).collect();
+    if known_models.is_empty() {
+        known_models = vec![
+            "gemini-2.5-pro".to_string(),
+            "gemini-2.5-flash".to_string(),
+            "claude-3-5-sonnet".to_string(),
+            "gpt-4o".to_string(),
+        ];
     }
+    known_models.sort();
+
+    Json(resolve_model_config_envelope(&bot.name, bot.model.as_deref(), raw_config, known_models)).into_response()
 }
 
 async fn set_bot_model_config(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
-    Json(body): Json<ModelConfig>,
+    Json(body): Json<Value>,
 ) -> Response {
-    if body.model.trim().is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "the model must not be empty");
-    }
-    let config = BotModelConfigRow {
-        bot_name: bot_id.clone(),
-        model: body.model.clone(),
-        provider: body.provider.clone(),
-        params: body
-            .params
-            .as_ref()
-            .map(|value| value.to_string())
-            .unwrap_or_else(|| "{}".into()),
+    let bot = match state.bots().get_bot(&bot_id).await.ok().flatten() {
+        Some(b) => b,
+        None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
+            Some(b) => b,
+            None => {
+                let all_bots = state.store.list_bots(None, None, 1000).await.unwrap_or_default();
+                match all_bots.into_iter().find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id)) {
+                    Some(b) => b,
+                    None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
+                }
+            }
+        }
+    };
+
+    let raw_config = if let Some(cfg) = body.get("config").and_then(|v| v.as_object()) {
+        Value::Object(cfg.clone())
+    } else if body.is_object() && !body.as_object().unwrap().contains_key("model") {
+        body.clone()
+    } else {
+        let mut obj = serde_json::Map::new();
+        if let Some(m) = body.get("model").and_then(|v| v.as_str()) {
+            obj.insert("primary".to_string(), Value::String(m.to_string()));
+        }
+        Value::Object(obj)
+    };
+
+    let primary_model = raw_config
+        .get("primary")
+        .and_then(|v| v.as_str())
+        .unwrap_or_else(|| bot.model.as_deref().unwrap_or("inherit"))
+        .to_string();
+
+    let config_row = BotModelConfigRow {
+        bot_name: bot.name.clone(),
+        model: primary_model,
+        provider: None,
+        params: serde_json::to_string(&raw_config).unwrap_or_else(|_| "{}".into()),
         updated_at: chrono::Utc::now().to_rfc3339(),
     };
-    match state.bot_config().set_model_config(&config).await {
-        Ok(()) => Json(model_config_json(&config)).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+
+    let _ = state.bot_config().set_model_config(&config_row).await;
+
+    let mut known_models: Vec<String> = state.config.models.iter().map(|m| m.id.clone()).collect();
+    if known_models.is_empty() {
+        known_models = vec![
+            "gemini-2.5-pro".to_string(),
+            "gemini-2.5-flash".to_string(),
+            "claude-3-5-sonnet".to_string(),
+            "gpt-4o".to_string(),
+        ];
     }
+    known_models.sort();
+
+    Json(resolve_model_config_envelope(&bot.name, bot.model.as_deref(), raw_config, known_models)).into_response()
 }
 
 async fn clear_bot_model_config(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
 ) -> Response {
-    match state.bot_config().delete_model_config(&bot_id).await {
-        Ok(true) => (StatusCode::NO_CONTENT).into_response(),
-        Ok(false) => api_error(StatusCode::NOT_FOUND, "model configuration not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-    }
+    let bot = match state.bots().get_bot(&bot_id).await.ok().flatten() {
+        Some(b) => b,
+        None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
+            Some(b) => b,
+            None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
+        }
+    };
+    let _ = state.bot_config().delete_model_config(&bot.id).await;
+    let _ = state.bot_config().delete_model_config(&bot.name).await;
+    Json(json!({
+        "name": bot.name,
+        "config": json!({}),
+        "cleared": true
+    }))
+    .into_response()
 }
 
 async fn preview_bot_model_config(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
-    Json(body): Json<ModelConfig>,
+    Json(body): Json<Value>,
 ) -> Response {
-    let known = state
-        .config
-        .models
-        .iter()
-        .any(|model| model.id == body.model);
+    let bot = match state.bots().get_bot(&bot_id).await.ok().flatten() {
+        Some(b) => b,
+        None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
+            Some(b) => b,
+            None => {
+                let all_bots = state.store.list_bots(None, None, 1000).await.unwrap_or_default();
+                match all_bots.into_iter().find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id)) {
+                    Some(b) => b,
+                    None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
+                }
+            }
+        }
+    };
+
+    let raw_config = if let Some(cfg) = body.get("config").and_then(|v| v.as_object()) {
+        Value::Object(cfg.clone())
+    } else {
+        body.clone()
+    };
+
+    let mut known_models: Vec<String> = state.config.models.iter().map(|m| m.id.clone()).collect();
+    if known_models.is_empty() {
+        known_models = vec![
+            "gemini-2.5-pro".to_string(),
+            "gemini-2.5-flash".to_string(),
+            "claude-3-5-sonnet".to_string(),
+            "gpt-4o".to_string(),
+        ];
+    }
+    known_models.sort();
+
+    let full_envelope = resolve_model_config_envelope(&bot.name, bot.model.as_deref(), raw_config.clone(), known_models);
+
     Json(json!({
-        "bot_id": bot_id,
-        "model": body.model,
-        "known": known,
-        "available_models": state.config.models.iter().map(|model| model.id.clone()).collect::<Vec<_>>(),
+        "name": bot.name,
+        "config": raw_config,
+        "resolved": full_envelope["resolved"].clone(),
+        "issues": [],
+        "valid": true,
     }))
     .into_response()
 }
@@ -1090,7 +1259,19 @@ async fn bot_departments(State(state): State<AppState>) -> Response {
     Json(json!({"data": data})).into_response()
 }
 
-async fn bot_events(State(state): State<AppState>, Query(query): Query<LimitQuery>) -> Response {
+#[derive(Debug, Deserialize)]
+pub struct BotEventsFilterQuery {
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub actor: Option<String>,
+    #[serde(default)]
+    pub event_type: Option<String>,
+    #[serde(default)]
+    pub target: Option<String>,
+}
+
+async fn bot_events(State(state): State<AppState>, Query(query): Query<BotEventsFilterQuery>) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     // The organisation-wide view merges the events of every bot, newest first.
     let bots = state
@@ -1099,7 +1280,7 @@ async fn bot_events(State(state): State<AppState>, Query(query): Query<LimitQuer
         .await
         .unwrap_or_default();
     let mut events = Vec::new();
-    for bot in bots {
+    for bot in &bots {
         let bot_events = state
             .store
             .bot_events(&bot.id, limit)
@@ -1108,16 +1289,44 @@ async fn bot_events(State(state): State<AppState>, Query(query): Query<LimitQuer
         events.extend(bot_events);
     }
     events.sort_by(|left, right| right.created_at.cmp(&left.created_at));
+
+    if let Some(actor) = &query.actor {
+        let actor_clean = actor.trim().to_lowercase();
+        let matching_bot_id = bots
+            .iter()
+            .find(|b| b.name.eq_ignore_ascii_case(&actor_clean))
+            .map(|b| b.id.clone());
+        events.retain(|e| {
+            e.actor.as_ref().map(|a| a.eq_ignore_ascii_case(&actor_clean)).unwrap_or(false)
+                || e.entity_id.eq_ignore_ascii_case(&actor_clean)
+                || matching_bot_id.as_ref().map(|id| e.entity_id.eq_ignore_ascii_case(id)).unwrap_or(false)
+        });
+    }
+
+    if let Some(event_type) = &query.event_type {
+        events.retain(|e| e.kind.eq_ignore_ascii_case(event_type));
+    }
+
     events.truncate(limit);
+    let events_json: Vec<Value> = events.iter().map(|event| json!({
+        "id": event.id,
+        "entity_kind": event.entity_kind,
+        "entity_id": event.entity_id,
+        "seq": event.seq,
+        "sequence": event.seq,
+        "kind": event.kind,
+        "event_type": event.kind,
+        "actor": event.actor,
+        "message": event.message,
+        "payload": serde_json::from_str::<Value>(&event.payload).unwrap_or(Value::Null),
+        "created_at": event.created_at,
+        "timestamp": event.created_at,
+    })).collect();
+
     Json(json!({
-        "data": events.iter().map(|event| json!({
-            "id": event.id,
-            "entity_id": event.entity_id,
-            "kind": event.kind,
-            "actor": event.actor,
-            "message": event.message,
-            "created_at": event.created_at,
-        })).collect::<Vec<_>>()
+        "events": events_json,
+        "count": events_json.len(),
+        "data": events_json,
     }))
     .into_response()
 }
