@@ -1,9 +1,10 @@
 [package]
 name = "phoenix-utils-critical-path"
-version = "0.1.0"
-edition = "2024"
-publish = false
-description = "Critical-path tracking for multi-stage work (vendored from codex-rs utils)"
+description = "Compatibility shim: critical-path attribution moved into phoenix-utils (module phoenix_utils::critical_path); every public item is re-exported unchanged"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 
-[lib]
-doctest = false
+[dependencies]
+phoenix-utils.workspace = true

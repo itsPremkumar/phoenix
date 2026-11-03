@@ -1,7 +1,7 @@
 //! Normalize aliases rooted directly in the trusted filesystem root.
 //! Never resolve mutable components below that root, including missing descendants.
 
-use crate::AbsolutePathBuf;
+use crate::absolute_path::AbsolutePathBuf;
 use std::io;
 use std::path::Path;
 

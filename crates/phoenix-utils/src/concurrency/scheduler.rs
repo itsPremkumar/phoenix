@@ -3,7 +3,7 @@
 //! Validates execution dependencies, unblocks ready tasks as parents succeed,
 //! and prevents deadlock or starvation across concurrent goal DAGs.
 
-use crate::intake::{PriorityLevel, QueuedTask, TaskIntakeQueue};
+use crate::concurrency::intake::{PriorityLevel, QueuedTask, TaskIntakeQueue};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};

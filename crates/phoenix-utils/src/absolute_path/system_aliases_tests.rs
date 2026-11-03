@@ -1,4 +1,4 @@
-use crate::AbsolutePathBuf;
+use crate::absolute_path::AbsolutePathBuf;
 
 #[cfg(target_os = "macos")]
 #[test]

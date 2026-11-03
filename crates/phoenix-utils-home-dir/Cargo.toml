@@ -1,16 +1,10 @@
 [package]
 name = "phoenix-utils-home-dir"
-version = "0.1.0"
-edition = "2024"
-publish = false
-description = "Home directory resolution (vendored from codex-rs utils)"
+description = "Compatibility shim: home-dir resolution moved into phoenix-utils (module phoenix_utils::home_dir); every public item is re-exported unchanged"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
-dirs = "6"
-phoenix-utils-absolute-path = { path = "../phoenix-utils-absolute-path" }
-
-[dev-dependencies]
-tempfile = { workspace = true }
-
-[lib]
-doctest = false
+phoenix-utils.workspace = true

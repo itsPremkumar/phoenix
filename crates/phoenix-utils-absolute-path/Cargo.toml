@@ -1,20 +1,10 @@
 [package]
 name = "phoenix-utils-absolute-path"
-version = "0.1.0"
-edition = "2024"
-publish = false
-description = "Absolute path type with serde/schemars support (vendored from codex-rs utils)"
+description = "Compatibility shim: absolute-path utilities moved into phoenix-utils (module phoenix_utils::absolute_path); every public item is re-exported unchanged"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
-dirs = "6"
-dunce = "1"
-schemars = "1"
-serde = { workspace = true, features = ["derive"] }
-ts-rs = { version = "11", features = ["serde-json-impl", "no-serde-warnings"] }
-
-[dev-dependencies]
-serde_json = { workspace = true }
-tempfile = { workspace = true }
-
-[lib]
-doctest = false
+phoenix-utils.workspace = true

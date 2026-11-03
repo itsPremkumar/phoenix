@@ -1,11 +1,10 @@
 [package]
 name = "phoenix-async-utils"
+description = "Compatibility shim: async helpers moved into phoenix-utils (module phoenix_utils::async_utils); every public item is re-exported unchanged"
 version.workspace = true
-edition = "2024"
-license = "Apache-2.0"
-publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
-rand = "0.9"
-tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "time"] }
-tokio-util = "0.7.18"
+phoenix-utils.workspace = true

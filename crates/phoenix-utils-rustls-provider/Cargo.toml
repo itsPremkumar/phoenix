@@ -1,12 +1,13 @@
 [package]
 name = "phoenix-utils-rustls-provider"
-version = "0.1.0"
-edition = "2024"
-publish = false
-description = "Process-wide rustls crypto provider installation (vendored from codex-rs utils)"
+description = "Compatibility shim: rustls provider moved into phoenix-utils (module phoenix_utils::rustls_provider); every public item is re-exported unchanged"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
-rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
+phoenix-utils.workspace = true
 
 [lib]
 test = false

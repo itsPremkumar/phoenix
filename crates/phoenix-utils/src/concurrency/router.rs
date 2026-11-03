@@ -13,11 +13,11 @@ use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 
-use crate::intake::{QueuedTask, TaskIntakeQueue};
-use crate::leases::LeaseManager;
-use crate::pools::WorkerPoolManager;
-use crate::resources::DynamicBackpressureController;
-use crate::scheduler::DagScheduler;
+use crate::concurrency::intake::{QueuedTask, TaskIntakeQueue};
+use crate::concurrency::leases::LeaseManager;
+use crate::concurrency::pools::WorkerPoolManager;
+use crate::concurrency::resources::DynamicBackpressureController;
+use crate::concurrency::scheduler::DagScheduler;
 
 #[derive(Clone)]
 pub struct ConcurrencyApiState {
