@@ -1,21 +1,4 @@
-//! Live model catalog subsystem for Prime Agent.
-//! Everything the catalog can do is select among transports the client
-//! compiled in; it can never introduce a transport or change what a
-//! request sends. Depends on phoenix-agent-ai and phoenix-agent-types; nothing above pa-agent.
+//! Compatibility shim — moved into [`phoenix_models::model_catalog`]
+//! (`docs/CRATE_CONSOLIDATION_PLAN.md`, Tier 2 #9). Adds no code of its own.
 
-pub mod bundled;
-pub mod cache;
-pub mod compat;
-pub mod fetch;
-pub mod offline;
-pub mod pinning;
-pub mod prime_inference;
-pub mod schema;
-pub mod transports;
-
-mod chain;
-
-pub use chain::{ModelCatalog, PrimeCredentials, RefreshTrigger};
-pub use phoenix_agent_types::ai::Model;
-
-pub const CATALOG_REFRESH_INTERVAL_MS: u64 = 60 * 60_000;
+pub use phoenix_models::model_catalog::*;

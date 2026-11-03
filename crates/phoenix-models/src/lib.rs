@@ -1,5 +1,9 @@
 //! Provider-independent model layer: normalized request/response types, provider adapters, a
-//! circuit breaker, a capability registry, and a resilient router.
+//! circuit breaker, a capability registry, and a resilient router. The former
+//! `phoenix-model-catalog` (live catalog, transport pinning, Prime Inference) and
+//! `phoenix-providers` (the provider adapter suite) crates now live here as
+//! [`model_catalog`] and [`providers`] (see `docs/CRATE_CONSOLIDATION_PLAN.md`,
+//! Tier 2 #9); the old crate names remain as compatibility shims.
 #![allow(unused_imports, unused_variables, dead_code)]
 
 pub mod adapters;
@@ -15,7 +19,9 @@ pub mod images;
 pub mod memo;
 pub mod metadata;
 pub mod mixture;
+pub mod model_catalog;
 pub mod provider;
+pub mod providers;
 pub mod registry;
 pub mod retry;
 pub mod router;
