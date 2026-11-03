@@ -597,28 +597,6 @@ fn resolve_model_config_envelope(
 }
 
 async fn bot_model_config(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let bot = match state.bots().get_bot(&bot_id).await.ok().flatten() {
-        Some(b) => b,
-        None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
-            Some(b) => b,
-            None => {
-                let all_bots = state.store.list_bots(None, None, 1000).await.unwrap_or_default();
-                match all_bots.into_iter().find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id)) {
-                    Some(b) => b,
-                    None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
-                }
-            }
-        }
-    };
-
-    let raw_config = if let Some(row) = state.bot_config().get_model_config(&bot.id).await.ok().flatten()
-        .or(state.bot_config().get_model_config(&bot.name).await.ok().flatten())
-    {
-        serde_json::from_str::<Value>(&row.params).unwrap_or(json!({}))
-    } else {
-        json!({})
-    };
-
     let mut known_models: Vec<String> = state.config.models.iter().map(|m| m.id.clone()).collect();
     if known_models.is_empty() {
         known_models = vec![
@@ -630,7 +608,38 @@ async fn bot_model_config(State(state): State<AppState>, Path(bot_id): Path<Stri
     }
     known_models.sort();
 
-    Json(resolve_model_config_envelope(&bot.name, bot.model.as_deref(), raw_config, known_models)).into_response()
+    let (bot_name, bot_model, raw_config) = match state.bots().get_bot(&bot_id).await.ok().flatten()
+        .or(state.bots().get_bot_by_name(&bot_id).await.ok().flatten())
+    {
+        Some(b) => {
+            let raw = if let Some(row) = state.bot_config().get_model_config(&b.id).await.ok().flatten()
+                .or(state.bot_config().get_model_config(&b.name).await.ok().flatten())
+            {
+                serde_json::from_str::<Value>(&row.params).unwrap_or(json!({}))
+            } else {
+                json!({})
+            };
+            (b.name, b.model, raw)
+        }
+        None => {
+            let all_bots = state.store.list_bots(None, None, 1000).await.unwrap_or_default();
+            if let Some(b) = all_bots.into_iter().find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id)) {
+                let raw = if let Some(row) = state.bot_config().get_model_config(&b.id).await.ok().flatten()
+                    .or(state.bot_config().get_model_config(&b.name).await.ok().flatten())
+                {
+                    serde_json::from_str::<Value>(&row.params).unwrap_or(json!({}))
+                } else {
+                    json!({})
+                };
+                (b.name, b.model, raw)
+            } else {
+                let fallback_model = known_models.first().cloned().unwrap_or_else(|| "nemotron".to_string());
+                (bot_id.clone(), Some(fallback_model), json!({}))
+            }
+        }
+    };
+
+    Json(resolve_model_config_envelope(&bot_name, bot_model.as_deref(), raw_config, known_models)).into_response()
 }
 
 async fn set_bot_model_config(

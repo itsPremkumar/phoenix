@@ -626,16 +626,16 @@ function loadSeen(): Record<string, string> {
   }
 }
 
-export function unreadCount(convId: string, messages: ChatMsg[]): number {
-  if (messages.length === 0) return 0;
+export function unreadCount(convId: string, messages?: ChatMsg[] | null): number {
+  if (!messages || !Array.isArray(messages) || messages.length === 0) return 0;
   const seen = loadSeen()[convId];
   if (!seen) return Math.min(messages.length, 99);
   const idx = messages.findIndex((m) => m.id === seen);
   return idx < 0 ? 0 : messages.length - idx - 1;
 }
 
-export function markSeen(convId: string, messages: ChatMsg[]): void {
-  if (messages.length === 0) return;
+export function markSeen(convId: string, messages?: ChatMsg[] | null): void {
+  if (!messages || !Array.isArray(messages) || messages.length === 0) return;
   try {
     const seen = loadSeen();
     seen[convId] = messages[messages.length - 1].id;

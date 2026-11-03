@@ -903,24 +903,27 @@ export function MessagesSection(props: {
       // not been read yet, which is what is actually true.
       const read = Object.prototype.hasOwnProperty.call(roomMsgs, r.name);
       const msgs = read ? roomMsgs[r.name] : null;
-      const last = msgs && msgs.length > 0 ? msgs[msgs.length - 1] : null;
+      const safeMsgs = Array.isArray(msgs) ? msgs : [];
+      const last = safeMsgs.length > 0 ? safeMsgs[safeMsgs.length - 1] : null;
+      const members = Array.isArray(r.members) ? r.members : [];
       return {
         id: `group:${r.name}`,
         kind: "group" as const,
         title: `# ${r.name}`,
-        subtitle: `${r.members.length} members${r.status ? ` • ${r.status}` : ""}`,
+        subtitle: `${members.length} members${r.status ? ` • ${r.status}` : ""}`,
         lastText: !read
           ? "History not read yet — open the room"
           : last
             ? `${last.sender}: ${last.content.slice(0, 80)}`
             : "No messages yet",
         lastAt: last?.at ?? null,
-        unread: read ? unreadCount(`group:${r.name}`, msgs!) : 0,
-        members: r.members,
+        unread: read && Array.isArray(msgs) ? unreadCount(`group:${r.name}`, safeMsgs) : 0,
+        members: members,
       };
     });
     for (const d of dms) {
-      const last = d.messages[d.messages.length - 1];
+      const dMessages = Array.isArray(d?.messages) ? d.messages : [];
+      const last = dMessages.length > 0 ? dMessages[dMessages.length - 1] : null;
       list.push({
         id: d.id,
         kind: "dm" as const,
@@ -929,7 +932,7 @@ export function MessagesSection(props: {
           roster.find((x) => x.name === d.peer)?.status || "direct thread",
         lastText: last ? last.content.slice(0, 80) : "No messages yet",
         lastAt: last?.at ?? null,
-        unread: unreadCount(d.id, d.messages),
+        unread: unreadCount(d.id, dMessages),
         members: [OPERATOR, d.peer],
       });
     }
