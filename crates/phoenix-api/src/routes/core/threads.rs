@@ -2093,8 +2093,8 @@ async fn agent_roster(
                 "agent_name": bot.name,
                 "role": bot.role,
                 "status": bot.state,
-                "avatar": bot.avatar,
-                "updated_at": bot.updated_at,
+                "avatar": Value::Null,
+                "updated_at": bot.last_heartbeat_at,
             }));
         }
     }
