@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use crate::{
+use crate::automations::{
     AutomationService, CreateAutomation, DeliveryMode, Payload, Schedule, SessionTarget,
 };
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
@@ -285,7 +285,7 @@ impl AutomationManageTool {
     /// The proposal applies to the automation whose turn is running now, and to no other:
     /// a turn that is not an automation cannot pace anything.
     async fn next_check(&self, arguments: &Value) -> Result<Value, String> {
-        let Some(current) = crate::current_automation() else {
+        let Some(current) = crate::automations::current_automation() else {
             return Err(
                 "a next check can only be proposed from inside an automation's own turn".into(),
             );

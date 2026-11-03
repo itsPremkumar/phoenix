@@ -1,6 +1,6 @@
 [package]
 name = "phoenix-scheduler"
-description = "Scheduled jobs: durable storage, at-most-once dispatch and the scheduler loop"
+description = "Scheduled jobs: durable storage, at-most-once dispatch and the scheduler loop, plus the cron tool/plugin and the automations engine (the former phoenix-cron and phoenix-automations crates)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,6 +15,20 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+# cron module (former phoenix-cron)
+async-trait.workspace = true
+phoenix-plugin-sdk.workspace = true
+tracing.workspace = true
+# automations module (former phoenix-automations)
+phoenix-plugins.workspace = true
+axum.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dependencies.chrono-tz]
+version = "0.10"
+default-features = false
+features = ["std"]
 
 [dev-dependencies]
 tempfile.workspace = true

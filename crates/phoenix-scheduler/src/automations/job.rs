@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use phoenix_core::ThreadId;
 use serde::{Deserialize, Serialize};
 
-use crate::schedule::Schedule;
+use crate::automations::schedule::Schedule;
 
 /// The largest a job name may be, in bytes.
 pub const MAX_NAME_BYTES: usize = 120;
@@ -300,7 +300,7 @@ pub struct AutomationJob {
     /// `None` keeps the free-form prompt the job always had. A contract is an opt-in
     /// that moves the failure from 3am to the moment the job is created.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spec: Option<crate::spec::ExecutionSpec>,
+    pub spec: Option<crate::automations::spec::ExecutionSpec>,
     /// When the job was created, as an RFC 3339 timestamp.
     pub created_at: String,
     /// When the job was last changed, as an RFC 3339 timestamp.

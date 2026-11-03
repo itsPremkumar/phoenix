@@ -1,23 +1,10 @@
 [package]
 name = "phoenix-cron"
-description = "Timezone-aware cron expression parsing and next-run computation"
+description = "Compatibility shim: the cron tool/plugin moved into phoenix-scheduler as the module phoenix_scheduler::cron; every public item is re-exported unchanged"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-async-trait.workspace = true
-chrono.workspace = true
-phoenix-core.workspace = true
-phoenix-plugin-sdk.workspace = true
-phoenix-storage-surrealdb.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
-tracing.workspace = true
-
-[dependencies.chrono-tz]
-version = "0.10"
-default-features = false
-features = ["std"]
+phoenix-scheduler.workspace = true

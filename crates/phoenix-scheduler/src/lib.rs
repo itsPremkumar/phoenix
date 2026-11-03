@@ -13,6 +13,10 @@
 //!    recorded as missed.
 //! 3. **Headless ticks never spawn.** A tick that has no gateway behind it refuses to
 //!    dispatch an agent job rather than starting one nobody will see the result of.
+//!
+//! The former `phoenix-cron` and `phoenix-automations` crates now live here as the
+//! [`cron`] and [`automations`] modules (see `docs/CRATE_CONSOLIDATION_PLAN.md`,
+//! Tier 1 #4); the old crate names remain as compatibility shims.
 
 use std::sync::Arc;
 
@@ -24,6 +28,8 @@ use phoenix_storage_surrealdb::{
 };
 use serde::{Deserialize, Serialize};
 
+pub mod automations;
+pub mod cron;
 pub mod schedule;
 pub use schedule::{parse, Schedule, ScheduleError};
 

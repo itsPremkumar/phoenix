@@ -12,7 +12,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::service::{AutomationService, CreateAutomation};
+use crate::automations::service::{AutomationService, CreateAutomation};
 
 #[derive(Clone)]
 pub struct AutomationApiState {

@@ -14,7 +14,7 @@ use chrono::Utc;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
 
-use crate::CronSchedule;
+use crate::cron::CronSchedule;
 use phoenix_storage_surrealdb::{CronJobRow, CronJobUpdate, NewCronJob, Store};
 
 /// The catalog entry for the scheduler tool.
@@ -414,7 +414,7 @@ async fn run_now(store: &Store, arguments: &CronArguments) -> ToolOutput {
     };
     // The run is dispatched by the scheduler loop, which owns the agent runtime. The tool
     // marks the job so the next tick picks it up immediately.
-    let next = crate::CronSchedule::parse(&job.expression, &job.timezone)
+    let next = crate::cron::CronSchedule::parse(&job.expression, &job.timezone)
         .ok()
         .and_then(|schedule| schedule.next_after(Utc::now()))
         .map(|at| at.to_rfc3339());

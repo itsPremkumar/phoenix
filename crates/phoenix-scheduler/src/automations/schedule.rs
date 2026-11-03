@@ -14,7 +14,7 @@
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::cron::{CronError, CronExpr};
+use crate::automations::cron::{CronError, CronExpr};
 
 /// The largest interval a recurring automation may use (one year).
 pub const MAX_INTERVAL_SECONDS: i64 = 365 * 24 * 60 * 60;
@@ -59,7 +59,7 @@ pub enum Schedule {
         /// The stagger window, in seconds.
         ///
         /// `None` means the default: a recurring top-of-hour expression is staggered by
-        /// [`crate::cron::DEFAULT_TOP_OF_HOUR_STAGGER_SECONDS`], anything else is not
+        /// [`crate::automations::cron::DEFAULT_TOP_OF_HOUR_STAGGER_SECONDS`], anything else is not
         /// staggered at all. `Some(0)` means "run exactly on schedule".
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stagger_seconds: Option<u64>,
@@ -112,9 +112,9 @@ impl Schedule {
                 if let Some(seconds) = stagger_seconds {
                     return Some(Duration::seconds(*seconds as i64));
                 }
-                if crate::cron::is_recurring_top_of_hour(expr) {
+                if crate::automations::cron::is_recurring_top_of_hour(expr) {
                     return Some(Duration::seconds(
-                        crate::cron::DEFAULT_TOP_OF_HOUR_STAGGER_SECONDS as i64,
+                        crate::automations::cron::DEFAULT_TOP_OF_HOUR_STAGGER_SECONDS as i64,
                     ));
                 }
                 None

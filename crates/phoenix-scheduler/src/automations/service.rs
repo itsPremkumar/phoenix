@@ -19,12 +19,12 @@ use phoenix_core::{AutomationId, PhoenixError, ThreadId};
 use phoenix_storage_surrealdb::{AutomationRepository, AutomationRow, AutomationRunRow};
 use serde::{Deserialize, Serialize};
 
-use crate::job::{
+use crate::automations::job::{
     AutomationJob, AutomationRun, AutomationState, DeliveryMode, Payload, RunStatus, SessionTarget,
     MAX_AGENT_TIMEOUT_SECONDS, MAX_ARGV_ENTRIES, MAX_ARGV_ENTRY_BYTES, MAX_COMMAND_TIMEOUT_SECONDS,
     MAX_NAME_BYTES, MAX_OUTPUT_BYTES, MAX_PAYLOAD_TEXT_BYTES, MAX_TOOL_ALLOWLIST,
 };
-use crate::schedule::{Schedule, ScheduleError};
+use crate::automations::schedule::{Schedule, ScheduleError};
 
 /// The number of consecutive run failures after which a recurring job is auto-disabled.
 ///
@@ -113,7 +113,7 @@ pub struct CreateAutomation {
     /// A contract that cannot be satisfied is a configuration error, not a job that
     /// fails at 3am.
     #[serde(default)]
-    pub spec: Option<crate::spec::ExecutionSpec>,
+    pub spec: Option<crate::automations::spec::ExecutionSpec>,
 }
 
 /// The outcome of one execution of an automation.
@@ -323,7 +323,7 @@ impl AutomationService {
             Some(next) => job.state.next_run_at = Some(next.to_rfc3339()),
             None => {
                 job.enabled = false;
-                job.state.auto_disabled = Some(crate::job::AutoDisableReason::ScheduleErrors);
+                job.state.auto_disabled = Some(crate::automations::job::AutoDisableReason::ScheduleErrors);
                 job.state.auto_disabled_at = Some(Utc::now().to_rfc3339());
             }
         }
@@ -656,7 +656,7 @@ impl AutomationService {
             && updated.enabled
         {
             updated.enabled = false;
-            updated.state.auto_disabled = Some(crate::job::AutoDisableReason::ConsecutiveFailures);
+            updated.state.auto_disabled = Some(crate::automations::job::AutoDisableReason::ConsecutiveFailures);
             updated.state.auto_disabled_at = Some(Utc::now().to_rfc3339());
             updated.state.next_run_at = None;
         } else if updated.enabled {
@@ -981,11 +981,11 @@ pub fn row_to_job(row: &AutomationRow) -> Result<AutomationJob> {
         pacing: row
             .pacing_json
             .as_deref()
-            .and_then(|json| serde_json::from_str::<crate::job::PacingBounds>(json).ok()),
+            .and_then(|json| serde_json::from_str::<crate::automations::job::PacingBounds>(json).ok()),
         spec: row
             .spec_json
             .as_deref()
-            .and_then(|json| serde_json::from_str::<crate::spec::ExecutionSpec>(json).ok()),
+            .and_then(|json| serde_json::from_str::<crate::automations::spec::ExecutionSpec>(json).ok()),
         created_at: row.created_at.clone(),
         updated_at: row.updated_at.clone(),
     })
@@ -1168,7 +1168,7 @@ mod tests {
         // refused before the job is ever scheduled.
         let dir = tempfile::tempdir().unwrap();
         let service = service(&dir, None);
-        let mut spec = crate::spec::ExecutionSpec::new("Report the open commitments");
+        let mut spec = crate::automations::spec::ExecutionSpec::new("Report the open commitments");
         // The contract permits a capability the job is not allowed to use.
         spec.allowed_capabilities = vec!["shell_exec".to_string()];
         let mut request = request(
@@ -1190,7 +1190,7 @@ mod tests {
     async fn a_job_with_a_valid_contract_is_created_and_keeps_it() {
         let dir = tempfile::tempdir().unwrap();
         let service = service(&dir, None);
-        let mut spec = crate::spec::ExecutionSpec::new("Report the open commitments");
+        let mut spec = crate::automations::spec::ExecutionSpec::new("Report the open commitments");
         spec.no_result_text = Some("No open commitments.".to_string());
         let mut request = request(
             "digest",
@@ -1248,7 +1248,7 @@ mod tests {
         assert!(!stored.enabled);
         assert_eq!(
             stored.state.auto_disabled,
-            Some(crate::job::AutoDisableReason::ConsecutiveFailures)
+            Some(crate::automations::job::AutoDisableReason::ConsecutiveFailures)
         );
         assert!(stored.state.next_run_at.is_none());
     }
@@ -1413,7 +1413,7 @@ mod tests {
             ))
             .await
             .unwrap();
-        job.pacing = crate::job::PacingBounds::new(60, 3600);
+        job.pacing = crate::automations::job::PacingBounds::new(60, 3600);
         let job = service.update(&job).await.unwrap();
 
         // A job without pacing cannot propose a next check.
@@ -1493,7 +1493,7 @@ mod tests {
         let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
         let service = service(&dir, Some(executor));
         // A local endpoint that nothing is listening on.
-        let service = service.with_preflight(vec![crate::service::LocalEndpoint {
+        let service = service.with_preflight(vec![crate::automations::service::LocalEndpoint {
             provider: "ollama".into(),
             base_url: "http://127.0.0.1:1".into(),
             address: "127.0.0.1:1".into(),
@@ -1526,7 +1526,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
         let service = service(&dir, Some(executor));
-        let service = service.with_preflight(vec![crate::service::LocalEndpoint {
+        let service = service.with_preflight(vec![crate::automations::service::LocalEndpoint {
             provider: "ollama".into(),
             base_url: "http://127.0.0.1:1".into(),
             address: "127.0.0.1:1".into(),

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
-use crate::service::AutomationService;
+use crate::automations::service::AutomationService;
 
 pub struct AutomationPlugin {
     manifest: PluginManifest,
