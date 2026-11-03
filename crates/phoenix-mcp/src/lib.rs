@@ -7,10 +7,15 @@
 //! `mcp.<server>.<tool>`.
 //!
 //! The crate also hosts the other half: [`server`] exposes Phoenix's own tools
-//! to another agent over the same protocol.
+//! to another agent over the same protocol. The former `phoenix-mcp-servers`
+//! and `phoenix-mcp-guidance` crates now live here as [`servers`] and
+//! [`guidance`] (see `docs/CRATE_CONSOLIDATION_PLAN.md`, Tier 1 #2); the old
+//! crate names remain as compatibility shims.
 
 pub mod costs;
+pub mod guidance;
 pub mod server;
+pub mod servers;
 pub mod tasks;
 
 use std::collections::HashMap;

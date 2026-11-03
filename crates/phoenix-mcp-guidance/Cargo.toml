@@ -1,10 +1,10 @@
 [package]
 name = "phoenix-mcp-guidance"
+description = "Compatibility shim: bounded MCP server guidance moved into phoenix-mcp as the module phoenix_mcp::guidance; every public item is re-exported unchanged"
 version.workspace = true
-edition = "2024"
-publish = false
-description = "Bounded MCP guidance normalization helpers staged for Phoenix"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
-serde_json = "1"
-tracing = "0.1"
+phoenix-mcp = { workspace = true, default-features = false }
