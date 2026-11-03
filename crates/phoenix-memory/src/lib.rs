@@ -25,6 +25,13 @@
 //!
 //! Retrieved memory is always *data*. It is never an instruction source, and a
 //! retrieved record's relevance is never a truth-confidence score.
+//!
+//! The former `phoenix-brain`, `phoenix-epistemic`, `phoenix-cognition` and
+//! `phoenix-letta` crates now live here as [`brain`], [`epistemics`],
+//! [`cognition_engine`] and [`letta`] (see `docs/CRATE_CONSOLIDATION_PLAN.md`,
+//! Tier 2 #8; the cognition crate is `cognition_engine` because this crate's own
+//! `cognition/` source directory holds the consensus/epistemic/grounding modules).
+//! The old crate names remain as compatibility shims.
 
 use std::sync::Arc;
 
@@ -70,6 +77,11 @@ pub mod service;
 pub mod summarize;
 #[path = "core/types.rs"]
 pub mod types;
+
+pub mod brain;
+pub mod cognition_engine;
+pub mod epistemics;
+pub mod letta;
 
 #[cfg(test)]
 mod tests;
