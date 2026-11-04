@@ -29,11 +29,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock, RwLock};
 
 use async_trait::async_trait;
-use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
-
-use async_trait::async_trait;
 use phoenix_config::DelegationConfig;
-use phoenix_plugins::{PhoenixPlugin, PluginContext, PluginManifest};
+use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use serde_json::{json, Value};
 
 /// The name of the bundled default backend.
