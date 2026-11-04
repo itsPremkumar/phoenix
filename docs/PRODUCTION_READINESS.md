@@ -57,3 +57,16 @@ Historical counts/checks are not certification of the final release candidate.
 - [ ] Migrate surfaces to TanStack Query (incremental)
 - [ ] Split `lib/` into transport/domain/view
 - [ ] Retire compatibility transforms only after native contract parity; `lib/phoenix/proxy.ts` is now a shared browser/Node implementation and must not be deleted merely as obsolete server code
+
+## Autonomous execution — current follow-on gate
+
+See [verified autonomous execution](implementation/VERIFIED_AUTONOMOUS_EXECUTION.md).
+The original five browser cases above do not certify these paths.
+
+- [x] Gate unit semantics at this worktree snapshot: 13 `phoenix-bot` tests passed, including evidence-write failure and preservation of unknown progress; native executor/provider acceptance is not implied
+
+- [ ] Verify the new production Kanban report gate: no executor/model call without a configured trusted verifier; no positive feedback or fabricated progress from an unverified draft
+- [ ] Bind real, owner-scoped ticket/board/attempt/run identities before execution, with the existing task lease, budgets, approval and cancellation machinery
+- [ ] Configure native acceptance collectors and validate actual artifacts/test receipts, rather than treating a `completed` run or model summary as proof
+- [ ] Rerun the six subsequent governed browser scenarios against the frozen candidate: approved writes, refused writes, selected-model continuation, provider cancellation, crash/no-replay recovery, and live role revocation
+- [ ] Apply the same evidence discipline to the other autonomous/assignment/capability workers; the Kanban gate is not certification of all workers

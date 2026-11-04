@@ -77,6 +77,7 @@ pub struct TicketWorker {
     config: TicketWorkerConfig,
     executor: Arc<dyn TicketExecutor>,
     proactive: Option<Arc<ProactiveEngine>>,
+    report_verifier: Option<Arc<dyn super::TicketReportVerifier>>,
 }
 
 impl TicketWorker {
@@ -91,7 +92,15 @@ impl TicketWorker {
             config,
             executor,
             proactive,
+            report_verifier: None,
         }
+    }
+
+    /// Production workers must select a trusted evidence provider. Absence of
+    /// actual acceptance evidence is a blocked result, never successful feedback.
+    pub fn with_report_verifier(mut self, verifier: Arc<dyn super::TicketReportVerifier>) -> Self {
+        self.report_verifier = Some(verifier);
+        self
     }
 
     /// Claim the next eligible `Ready` card on the configured board.
@@ -102,17 +111,19 @@ impl TicketWorker {
             .await
             .map_err(|e| e.to_string())?;
 
-        let candidate = ready.into_iter().find(|card| match card.assignee.as_deref() {
-            Some(assignee) => assignee == self.config.bot_name,
-            None => {
-                self.config.claim_unassigned
-                    && (!self.config.proactive_only
-                        || card
-                            .evidence
-                            .as_deref()
-                            .is_some_and(|ev| ev.contains("proactive_card_id")))
-            }
-        });
+        let candidate = ready
+            .into_iter()
+            .find(|card| match card.assignee.as_deref() {
+                Some(assignee) => assignee == self.config.bot_name,
+                None => {
+                    self.config.claim_unassigned
+                        && (!self.config.proactive_only
+                            || card
+                                .evidence
+                                .as_deref()
+                                .is_some_and(|ev| ev.contains("proactive_card_id")))
+                }
+            });
 
         let Some(card) = candidate else {
             return Ok(None);
@@ -163,13 +174,71 @@ impl TicketWorker {
             evidence: card.evidence.clone(),
         };
 
+        if let Some(verifier) = &self.report_verifier {
+            if let Some(refusal) =
+                super::report_verification::preflight_ticket(verifier.as_ref(), &ticket).await
+            {
+                self.apply_report(&card, refusal).await?;
+                return Ok(true);
+            }
+        }
+
         let report = self.executor.execute(&ticket).await;
         self.apply_report(&card, report).await?;
         Ok(true)
     }
 
     /// Apply a [`WorkerReport`] to the card and record proactive feedback.
-    pub async fn apply_report(&self, card: &KanbanCard, report: WorkerReport) -> Result<(), String> {
+    pub async fn apply_report(
+        &self,
+        card: &KanbanCard,
+        report: WorkerReport,
+    ) -> Result<(), String> {
+        let report = if let Some(verifier) = &self.report_verifier {
+            let ticket = WorkerTicket {
+                card_id: card.id.clone(),
+                board_id: self.config.board_id.clone(),
+                title: card.title.clone(),
+                description: card.description.clone(),
+                evidence: card.evidence.clone(),
+            };
+            let report =
+                super::report_verification::verify_report(verifier.as_ref(), &ticket, report).await;
+            if report.outcome == WorkerOutcome::Ready {
+                // Commit the actual proof before advertising Review. A failed
+                // evidence write must not leave a successful-looking card.
+                self.kanban
+                    .update_card(
+                        &self.config.board_id,
+                        &card.id,
+                        CardPatch {
+                            evidence: report.evidence.clone(),
+                            progress: Some(report.progress),
+                            ..Default::default()
+                        },
+                        &self.config.bot_name,
+                    )
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            if report.outcome == WorkerOutcome::Blocked || report.outcome == WorkerOutcome::Failed {
+                self.kanban
+                    .update_card(
+                        &self.config.board_id,
+                        &card.id,
+                        CardPatch {
+                            progress: Some(None),
+                            ..Default::default()
+                        },
+                        &self.config.bot_name,
+                    )
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            report
+        } else {
+            report
+        };
         let kind = Self::extract_signal_kind(card);
 
         match report.outcome {
@@ -184,19 +253,25 @@ impl TicketWorker {
                     )
                     .await
                     .map_err(|e| e.to_string())?;
-                self.kanban
-                    .update_card(
-                        &self.config.board_id,
-                        &card.id,
-                        CardPatch {
-                            evidence: report.evidence.or_else(|| card.evidence.clone()),
-                            progress: Some(Some(report.progress.unwrap_or(1.0))),
-                            ..Default::default()
-                        },
-                        &self.config.bot_name,
-                    )
-                    .await
-                    .map_err(|e| e.to_string())?;
+                if self.report_verifier.is_none() {
+                    self.kanban
+                        .update_card(
+                            &self.config.board_id,
+                            &card.id,
+                            CardPatch {
+                                evidence: report.evidence.or_else(|| card.evidence.clone()),
+                                progress: Some(
+                                    report
+                                        .progress
+                                        .or_else(|| self.report_verifier.is_none().then_some(1.0)),
+                                ),
+                                ..Default::default()
+                            },
+                            &self.config.bot_name,
+                        )
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
                 if let Some(proactive) = &self.proactive {
                     proactive
                         .record_feedback(kind, FeedbackDecision::Accept, &card.title)

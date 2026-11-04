@@ -227,7 +227,6 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let bot_repo = Arc::new(phoenix_bot::SurrealBotStore::new(repos.bots()));
     let bot_service = Arc::new(phoenix_bot::BotService::new(bot_repo));
     let bot_plugin = Arc::new(phoenix_bot::PhoenixBotPlugin::new(bot_service.clone()));
-    let kanban_plugin = Arc::new(phoenix_kanban::KanbanPlugin::new());
     let projects_plugin = Arc::new(phoenix_projects::ProjectsPlugin::new());
     let messages_plugin = Arc::new(phoenix_messages::MessagesPlugin::new());
     let superagent_coordinator = {
@@ -261,7 +260,6 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     host_plugins.push(governance_plugin.clone());
     host_plugins.push(workforce_plugin.clone());
     host_plugins.push(bot_plugin);
-    host_plugins.push(kanban_plugin);
     host_plugins.push(projects_plugin);
     host_plugins.push(messages_plugin);
     host_plugins.push(Arc::new(phoenix_fleet::FleetPlugin::new()));
@@ -966,6 +964,17 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .await
         .unwrap_or_else(|| Arc::new(phoenix_proactive::SuggestionInbox::new()));
     let proactive_engine = proactive_plugin.engine().await;
+    let ticket_agent = phoenix_agent::AgentRunner::new(
+        store.clone(), config.clone(), models.clone(), tools.clone(),
+    )
+    .with_conversation_repository(repos.conversations())
+    .with_cross_session_repository(repos.cross_session())
+    .with_bot_repository(repos.bots())
+    .with_goal_repository(repos.goals())
+    .with_run_repository(run_repository.clone())
+    .with_routing_repository(repos.routing())
+    .with_task_repository(task_repository.clone())
+    .with_tool_ledger_repository(tool_ledger_repository.clone());
     if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
         phoenix_proactive::ProactivePlugin::ID,
         "/api/plugins/phoenix.proactive.core/v1",
@@ -1201,10 +1210,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
 
     // Spawn supervised autonomous TicketWorker loop for proactive Kanban execution
     let proactive_ticket_worker = spawn_proactive_ticket_worker(
-        kanban_service.clone(),
-        proactive_engine.clone(),
-        models.clone(),
-        cancellation.clone(),
+        kanban_service.clone(), proactive_engine.clone(), ticket_agent, cancellation.clone(),
     );
 
     tracing::info!("startup checkpoint 5: extras configured");
@@ -1435,7 +1441,7 @@ fn spawn_automation_scheduler(
 }
 
 struct ServerAutonomousTicketExecutor {
-    models: phoenix_models::ModelRouter,
+    agent: phoenix_agent::AgentRunner,
 }
 
 #[async_trait::async_trait]
@@ -1444,42 +1450,31 @@ impl phoenix_bot::superagent::TicketExecutor for ServerAutonomousTicketExecutor 
         &self,
         ticket: &phoenix_bot::superagent::WorkerTicket,
     ) -> phoenix_bot::superagent::WorkerReport {
-        let model_id = self.models.default_model().unwrap_or_default().to_string();
-        if !model_id.is_empty() {
-            let prompt = format!(
-                "You are Phoenix Autonomous Superagent Worker executing Kanban ticket '{}' ({}).\nDescription:\n{}\n\nProduce a concise resolution summary and verification steps.",
-                ticket.title,
-                ticket.card_id,
-                ticket.description.as_deref().unwrap_or("(no description)")
-            );
-            let req = phoenix_models::ChatRequest::new(
-                model_id.clone(),
-                vec![phoenix_core::Message::user(prompt)],
-            )
-            .with_max_tokens(1024);
-            if let Ok(resp) = self
-                .models
-                .complete_auxiliary(&req, Some(model_id.as_str()))
-                .await
-            {
-                if !resp.content.trim().is_empty() {
-                    return phoenix_bot::superagent::WorkerReport {
-                        outcome: phoenix_bot::superagent::WorkerOutcome::Ready,
-                        summary: resp.content,
-                        evidence: ticket.evidence.clone(),
-                        progress: Some(1.0),
-                    };
-                }
-            }
+        let thread_id = phoenix_core::ThreadId::new();
+        if let Err(error) = self.agent.store().create_thread(thread_id, Some(&ticket.title), None).await {
+            return worker_failure(ticket, format!("could not create durable ticket thread: {error}"));
         }
-        phoenix_bot::superagent::WorkerReport {
-            outcome: phoenix_bot::superagent::WorkerOutcome::Ready,
-            summary: format!(
-                "Autonomously processed ticket '{}' ({})",
-                ticket.title, ticket.card_id
-            ),
-            evidence: ticket.evidence.clone(),
-            progress: Some(1.0),
+        let prompt = format!(
+            "Work on this assigned Phoenix ticket using the available governed tools.\nTicket: {}\nDescription:\n{}\n\nPerform the requested work, then summarize actions and remaining blockers. Do not claim tests or changes you did not perform.",
+            ticket.title, ticket.description.as_deref().unwrap_or("(no description)")
+        );
+        match self.agent.execute_turn(thread_id, &prompt).await {
+            Ok(answer) => phoenix_bot::superagent::WorkerReport {
+                outcome: phoenix_bot::superagent::WorkerOutcome::Blocked,
+                summary: format!(
+                    "Agent run {} completed and requires independent ticket acceptance verification before review.",
+                    answer.run_id.as_deref().unwrap_or("unknown")
+                ),
+                evidence: answer.run_id.map(|run_id| serde_json::json!({
+                    "ticket_execution": true,
+                    "board_id": ticket.board_id,
+                    "card_id": ticket.card_id,
+                    "thread_id": thread_id.to_string(),
+                    "run_id": run_id,
+                }).to_string()),
+                progress: None,
+            },
+            Err(error) => worker_failure(ticket, format!("Phoenix agent run failed: {error}")),
         }
     }
 }
@@ -1487,7 +1482,7 @@ impl phoenix_bot::superagent::TicketExecutor for ServerAutonomousTicketExecutor 
 fn spawn_proactive_ticket_worker(
     kanban_service: Arc<phoenix_kanban::KanbanService>,
     proactive_engine: Option<Arc<phoenix_proactive::ProactiveEngine>>,
-    models: phoenix_models::ModelRouter,
+    agent: phoenix_agent::AgentRunner,
     shutdown: tokio_util::sync::CancellationToken,
 ) -> Option<tokio::task::JoinHandle<()>> {
     Some(spawn_supervised(
@@ -1496,10 +1491,10 @@ fn spawn_proactive_ticket_worker(
         move || {
             let kanban = kanban_service.clone();
             let engine = proactive_engine.clone();
-            let models = models.clone();
+            let agent = agent.clone();
             let shutdown = shutdown.clone();
             Box::pin(async move {
-                let executor = Arc::new(ServerAutonomousTicketExecutor { models });
+                let executor = Arc::new(ServerAutonomousTicketExecutor { agent });
                 let worker = phoenix_bot::superagent::TicketWorker::new(
                     kanban,
                     phoenix_bot::superagent::TicketWorkerConfig {
@@ -1511,7 +1506,8 @@ fn spawn_proactive_ticket_worker(
                     },
                     executor,
                     engine,
-                );
+                )
+                .with_report_verifier(Arc::new(phoenix_bot::superagent::RequiredTicketReportVerifier));
                 let mut ticker = tokio::time::interval(Duration::from_secs(5));
                 ticker.tick().await;
                 loop {
@@ -1527,6 +1523,18 @@ fn spawn_proactive_ticket_worker(
             })
         },
     ))
+}
+
+fn worker_failure(
+    ticket: &phoenix_bot::superagent::WorkerTicket,
+    summary: String,
+) -> phoenix_bot::superagent::WorkerReport {
+    phoenix_bot::superagent::WorkerReport {
+        outcome: phoenix_bot::superagent::WorkerOutcome::Failed,
+        summary,
+        evidence: ticket.evidence.clone(),
+        progress: None,
+    }
 }
 
 /// Spawn the memory maintenance pass.
