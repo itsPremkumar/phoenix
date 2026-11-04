@@ -890,7 +890,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     };
     extras.mcp_task_worker_available = mcp_task_service.is_some();
     extras.task_worker_available = subagent_worker.is_some();
-    let plugin_health_checker = plugin_host.health_checker();
+    let plugin_health_checker = plugin_host
+        .health_checker()
+        .with_seam_inventory(plugin_host.kernel().seams.inventory());
     extras.plugin_health_checker = Some(match tools.external_plugin_health_checker() {
         Some(external) => plugin_health_checker.merge(external),
         None => plugin_health_checker,

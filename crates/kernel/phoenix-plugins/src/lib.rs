@@ -166,6 +166,7 @@ pub const DEFAULT_PLUGIN_HEALTH_TIMEOUT: std::time::Duration = std::time::Durati
 pub struct PluginHealthChecker {
     plugins: Vec<(String, Arc<dyn PhoenixPlugin>)>,
     external_transports: Vec<(String, Arc<dyn PluginTransport>)>,
+    seam_inventory: Vec<SeamStatus>,
     timeout: std::time::Duration,
 }
 
@@ -174,6 +175,7 @@ impl Default for PluginHealthChecker {
         Self {
             plugins: Vec::new(),
             external_transports: Vec::new(),
+            seam_inventory: Vec::new(),
             timeout: DEFAULT_PLUGIN_HEALTH_TIMEOUT,
         }
     }
@@ -194,8 +196,20 @@ impl PluginHealthChecker {
     pub fn merge(mut self, other: Self) -> Self {
         self.plugins.extend(other.plugins);
         self.external_transports.extend(other.external_transports);
+        self.seam_inventory.extend(other.seam_inventory);
         self.timeout = self.timeout.min(other.timeout);
         self
+    }
+
+    /// Attach the host's registered capability seam inventory to this operator view.
+    pub fn with_seam_inventory(mut self, inventory: Vec<SeamStatus>) -> Self {
+        self.seam_inventory = inventory;
+        self
+    }
+
+    /// Return the registered capability seams captured by this host view.
+    pub fn seam_inventory(&self) -> &[SeamStatus] {
+        &self.seam_inventory
     }
 
     pub(crate) fn with_external_transports(
@@ -704,6 +718,7 @@ impl PluginHost {
                 .map(|active| (active.manifest.id.clone(), active.plugin.clone()))
                 .collect(),
             external_transports: Vec::new(),
+            seam_inventory: Vec::new(),
             timeout: DEFAULT_PLUGIN_HEALTH_TIMEOUT,
         }
     }
@@ -1247,6 +1262,7 @@ mod tests {
                 Arc::new(StuckHealthPlugin),
             )],
             external_transports: Vec::new(),
+            seam_inventory: Vec::new(),
             timeout: std::time::Duration::from_millis(1),
         };
         let result = checker.check().await;

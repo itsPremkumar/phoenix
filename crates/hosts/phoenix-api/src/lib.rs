@@ -2553,14 +2553,21 @@ async fn list_learning_graph(State(state): State<AppState>) -> Json<Value> {
 /// Return the startup plugin inventory plus a live, bounded health result per mounted plugin.
 /// The legacy `data` field remains unchanged; health is an additive sibling field.
 async fn list_plugins(State(state): State<AppState>) -> Json<Value> {
-    let (health, health_available) = match state.plugin_health_checker {
-        Some(checker) => (checker.check().await, true),
-        None => (Vec::new(), false),
+    let (health, health_available, seams, seams_available) = match state.plugin_health_checker {
+        Some(checker) => (
+            checker.check().await,
+            true,
+            checker.seam_inventory().to_vec(),
+            true,
+        ),
+        None => (Vec::new(), false, Vec::new(), false),
     };
     Json(json!({
         "data": state.plugin_statuses,
         "health": health,
         "health_available": health_available,
+        "seams": seams,
+        "seams_available": seams_available,
     }))
 }
 
