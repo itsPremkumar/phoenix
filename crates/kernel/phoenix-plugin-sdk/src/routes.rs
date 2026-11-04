@@ -26,21 +26,45 @@ pub const PLUGIN_NAMESPACE_PREFIX: &str = "/api/plugins/";
 pub struct ApiRouteContribution {
     plugin_id: String,
     namespace: String,
+    required: bool,
     router_type: TypeId,
     router: Arc<dyn Any + Send + Sync>,
 }
 
 impl ApiRouteContribution {
-    /// Describe one route surface owned by `plugin_id` and mounted under `namespace`.
+    /// Describe one optional route surface owned by `plugin_id` and mounted under `namespace`.
     ///
     /// The plugin identity and namespace are validated here, at the seam's definition owner,
     /// so an invalid contribution fails the plugin's activation instead of surfacing as an
     /// unclear mount error in the API host. The router's concrete type is fixed from the
     /// contributed value itself, exactly like a typed service registration.
+    ///
+    /// A namespace is bound to its plugin: it must be `/api/plugins/{plugin_id}` or live
+    /// below it, so a contribution can never claim another plugin's surface.
     pub fn new<T: Any + Send + Sync>(
         plugin_id: impl Into<String>,
         namespace: impl Into<String>,
         router: T,
+    ) -> Result<Self, String> {
+        Self::describe(plugin_id, namespace, router, false)
+    }
+
+    /// Describe one required route surface: the composition declared this surface part of
+    /// what the plugin is for, so the host must abort startup — with rollback — when the
+    /// surface cannot be mounted, instead of reporting the plugin healthy without it.
+    pub fn new_required<T: Any + Send + Sync>(
+        plugin_id: impl Into<String>,
+        namespace: impl Into<String>,
+        router: T,
+    ) -> Result<Self, String> {
+        Self::describe(plugin_id, namespace, router, true)
+    }
+
+    pub(crate) fn describe<T: Any + Send + Sync>(
+        plugin_id: impl Into<String>,
+        namespace: impl Into<String>,
+        router: T,
+        required: bool,
     ) -> Result<Self, String> {
         let plugin_id = plugin_id.into();
         let namespace = namespace.into();
@@ -50,9 +74,17 @@ impl ApiRouteContribution {
         if !crate::validation::is_valid_plugin_namespace(&namespace) {
             return Err(format!("invalid plugin API namespace `{namespace}`"));
         }
+        let bound = format!("{}{}", PLUGIN_NAMESPACE_PREFIX, plugin_id);
+        if namespace != bound && !namespace.starts_with(&format!("{bound}/")) {
+            return Err(format!(
+                "plugin `{plugin_id}` claims namespace `{namespace}` outside its own \
+                 `/api/plugins/{plugin_id}/` surface"
+            ));
+        }
         Ok(Self {
             plugin_id,
             namespace,
+            required,
             router_type: TypeId::of::<T>(),
             router: Arc::new(router),
         })
@@ -64,6 +96,11 @@ impl ApiRouteContribution {
 
     pub fn namespace(&self) -> &str {
         &self.namespace
+    }
+
+    /// Whether the composition treats this surface as part of the plugin's required shape.
+    pub fn required(&self) -> bool {
+        self.required
     }
 
     /// The concrete router this contribution carries, when it matches the host's expected type.
@@ -108,5 +145,50 @@ mod tests {
         )
         .is_err());
         assert!(ApiRouteContribution::new("Bad Id", "/api/plugins/ok/v1", ()).is_err());
+    }
+
+    #[test]
+    fn a_namespace_is_bound_to_its_own_plugin_identity() {
+        // The plugin's own surface, with or without versioned suffixes, is fine.
+        assert!(ApiRouteContribution::new(
+            "phoenix.test.surface",
+            "/api/plugins/phoenix.test.surface/v1",
+            ()
+        )
+        .is_ok());
+        assert!(ApiRouteContribution::new(
+            "phoenix.test.surface",
+            "/api/plugins/phoenix.test.surface",
+            ()
+        )
+        .is_ok());
+        // Another plugin's namespace — even a prefix-neighbour — is rejected.
+        assert!(ApiRouteContribution::new(
+            "phoenix.test.surface",
+            "/api/plugins/phoenix.other.surface/v1",
+            ()
+        )
+        .is_err());
+        assert!(ApiRouteContribution::new(
+            "phoenix.test",
+            "/api/plugins/phoenix.test.extension/v1",
+            ()
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_required_surface_is_distinguishable_from_an_optional_one() {
+        let optional =
+            ApiRouteContribution::new("phoenix.test.surface", "/api/plugins/phoenix.test.surface/v1", ())
+                .unwrap();
+        let required = ApiRouteContribution::new_required(
+            "phoenix.test.surface",
+            "/api/plugins/phoenix.test.surface/v1",
+            (),
+        )
+        .unwrap();
+        assert!(!optional.required());
+        assert!(required.required());
     }
 }

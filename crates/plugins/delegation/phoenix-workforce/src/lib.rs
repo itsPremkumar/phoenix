@@ -129,14 +129,14 @@ impl PhoenixPlugin for WorkforcePlugin {
         let _ = context.register_tool(Arc::new(WorkforceRosterTool {
             roster: self.roster.clone(),
         }));
-        // The roster's HTTP surface is plugin-owned and shares this plugin's own roster; the
-        // API host mounts the contribution behind its shared transport policy.
-        if let Err(error) = context.register_route(
-            format!("/api/plugins/{}/v1", Self::ID),
-            crate::create_router(self.roster.clone()),
-        ) {
-            tracing::warn!(plugin = Self::ID, %error, "the workforce route surface was not mounted");
-        }
+        // The roster's HTTP surface is plugin-owned, required, and shares this plugin's own
+        // roster; a host that cannot mount it fails this activation.
+        context
+            .register_required_route(
+                format!("/api/plugins/{}/v1", Self::ID),
+                crate::create_router(self.roster.clone()),
+            )
+            .map_err(|error| error.to_string())?;
         tracing::info!(plugin = Self::ID, "workforce plugin activated");
         Ok(())
     }

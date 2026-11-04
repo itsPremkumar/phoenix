@@ -48,14 +48,14 @@ impl PhoenixPlugin for CodeIntelPlugin {
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
-        // The code intelligence HTTP surface is plugin-owned; the API host mounts this
-        // contribution behind its shared transport policy.
-        if let Err(error) = context.register_route(
-            format!("/api/plugins/{}/v1", Self::ID),
-            create_router(),
-        ) {
-            tracing::warn!(plugin = Self::ID, %error, "the codeintel route surface was not mounted");
-        }
+        // The code intelligence HTTP surface is plugin-owned and required; a host that cannot
+        // mount it fails this activation instead of hiding the surface.
+        context
+            .register_required_route(
+                format!("/api/plugins/{}/v1", Self::ID),
+                create_router(),
+            )
+            .map_err(|error| error.to_string())?;
         tracing::info!(plugin = Self::ID, "codeintel plugin activated");
         Ok(())
     }

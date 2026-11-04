@@ -191,22 +191,44 @@ impl PluginContext {
         self.backend.register_tool(tool, spec)
     }
 
-    /// Contribute one API route surface to the host (`api.routes` seam).
+    /// Contribute one optional API route surface to the host (`api.routes` seam).
     ///
     /// The plugin owns its router; the host keeps mount authority. The contribution is
     /// attributed to this plugin, validated against the seam's namespace rules, and mounted
     /// by the API host behind its shared transport policy. A host without an HTTP surface
-    /// rejects the contribution.
+    /// rejects the contribution; an optional surface treats that as a warn-and-continue.
     pub fn register_route<T: Any + Send + Sync>(
         &self,
         namespace: impl Into<String>,
         router: T,
     ) -> Result<(), PluginError> {
+        self.describe_route(namespace, router, false)
+    }
+
+    /// Contribute one required API route surface: the surface is part of what this plugin
+    /// is for, so a host that cannot mount it must fail this activation (with rollback)
+    /// rather than report the plugin healthy without its surface. Propagate the error with
+    /// `?` from `activate` to get that behavior.
+    pub fn register_required_route<T: Any + Send + Sync>(
+        &self,
+        namespace: impl Into<String>,
+        router: T,
+    ) -> Result<(), PluginError> {
+        self.describe_route(namespace, router, true)
+    }
+
+    fn describe_route<T: Any + Send + Sync>(
+        &self,
+        namespace: impl Into<String>,
+        router: T,
+        required: bool,
+    ) -> Result<(), PluginError> {
         self.require_permission(crate::routes::ROUTES_REGISTER_PERMISSION)?;
-        let contribution = crate::routes::ApiRouteContribution::new(
+        let contribution = crate::routes::ApiRouteContribution::describe(
             self.owner.clone(),
             namespace,
             router,
+            required,
         )
         .map_err(PluginError::InvalidManifest)?;
         self.backend.register_route(contribution)

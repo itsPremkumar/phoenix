@@ -189,15 +189,15 @@ impl PhoenixPlugin for KanbanPlugin {
             let _ = context.register_tool(Arc::new(KanbanServiceTool {
                 service: Arc::clone(service),
             }));
-            // The board's HTTP surface is plugin-owned: the API host mounts this contribution
-            // behind its shared auth and request-bounds policy. A host without an HTTP surface
-            // reports the contribution as unsupervised, which is the truthful state there.
-            if let Err(error) = context.register_route(
-                format!("/api/plugins/{}/v1", Self::ID),
-                crate::create_kanban_router(Arc::clone(service)),
-            ) {
-                tracing::warn!(plugin = Self::ID, %error, "the kanban route surface was not mounted");
-            }
+            // The board's HTTP surface is plugin-owned and required: the API host mounts this
+            // contribution behind its shared auth and request-bounds policy, and a host that
+            // cannot mount it fails this activation instead of reporting a surfaceless board.
+            context
+                .register_required_route(
+                    format!("/api/plugins/{}/v1", Self::ID),
+                    crate::create_kanban_router(Arc::clone(service)),
+                )
+                .map_err(|error| error.to_string())?;
         }
         tracing::info!(plugin = Self::ID, "Kanban plugin activated");
         Ok(())

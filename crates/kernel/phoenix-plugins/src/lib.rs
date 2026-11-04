@@ -1589,18 +1589,23 @@ mod tests {
                 vec![
                     Arc::new(RouteContributionPlugin {
                         id: "phoenix.test.first",
-                        namespace: "/api/plugins/phoenix.test.shared/v1",
+                        namespace: "/api/plugins/phoenix.test.first/v1",
                     }),
+                    // A namespace is bound to its plugin at the seam, so the second plugin
+                    // cannot even construct a claim on the first plugin's surface.
                     Arc::new(RouteContributionPlugin {
                         id: "phoenix.test.second",
-                        namespace: "/api/plugins/phoenix.test.shared/v1",
+                        namespace: "/api/plugins/phoenix.test.first/v1",
                     }),
                 ],
                 &config,
             )
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("already registered"));
+        assert!(
+            error.to_string().contains("outside its own"),
+            "unexpected error: {error}"
+        );
         // Rollback removes the first plugin's surface too: no half-mounted composition.
         assert!(host.route_contributions().is_empty());
     }

@@ -449,7 +449,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             service,
         )?);
     }
-    let (tools, mut plugin_host, plugin_statuses) = setup::build_tooling_with(
+    let (tools, mut plugin_host, mut plugin_statuses) = setup::build_tooling_with(
         &config,
         store.clone(),
         /*ignore_rules*/ false,
@@ -877,19 +877,31 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // Plugin-contributed API routes: each surface was contributed by its owning plugin through
     // the kernel's `api.routes` seam during activation. The host keeps mount authority and
     // validates identity, namespace and router type before the surface joins the composition.
+    // A required surface that cannot be mounted aborts startup; an optional one leaves the
+    // plugin visibly failed in the status inventory instead of silently healthy.
     for contribution in plugin_host.route_contributions() {
-        match phoenix_api::PluginApiRoutes::from_contribution(contribution) {
-            Ok(routes) => {
-                if let Err(error) = extras.register_plugin_routes(routes) {
-                    tracing::warn!(
-                        %error,
-                        "a plugin route contribution was not mounted"
-                    );
-                }
+        let plugin_id = contribution.plugin_id().to_owned();
+        let required = contribution.required();
+        let mounted =
+            phoenix_api::PluginApiRoutes::from_contribution(contribution)
+                .and_then(|routes| extras.register_plugin_routes(routes));
+        if let Err(error) = mounted {
+            let reason = format!("its API route surface could not be mounted: {error}");
+            if required {
+                return Err(anyhow::anyhow!(
+                    "plugin {plugin_id} is required but {reason}"
+                )
+                .into());
             }
-            Err(error) => {
-                tracing::warn!(%error, "a plugin route contribution was not mountable");
+            if let Some(status) = plugin_statuses.iter_mut().find(|s| s.id == plugin_id) {
+                status.state = phoenix_plugins::PluginState::Failed;
+                status.failure_reason = Some(reason.clone());
             }
+            tracing::warn!(
+                plugin = %plugin_id,
+                %error,
+                "an optional plugin route contribution was not mounted; the plugin is reported failed"
+            );
         }
     }
     // The standalone Swarm router is now contributed by the lifecycle-managed
