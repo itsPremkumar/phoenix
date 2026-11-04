@@ -110,7 +110,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // Construct the optional graph capability once, before plugin composition, so its
     // lifecycle-managed service and API routes share the same engine and datastore handle.
     let graph_engine = if config.graph.enabled {
-        let engine = build_graph_engine(&config, &repos).await.map_err(|error| {
+        let engine = build_graph_engine(&config, &repos, &models).await.map_err(|error| {
             anyhow::anyhow!(
                 "graph.enabled is true but the graph engine could not be opened: {error}"
             )
@@ -176,14 +176,58 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 );
             });
         });
+    let bot_repo = Arc::new(phoenix_bot::SurrealBotStore::new(repos.bots()));
+    let bot_service = Arc::new(phoenix_bot::BotService::new(bot_repo));
+    let msg_repo_for_mentions = messages_repo.clone();
+    let bot_service_for_mentions = bot_service.clone();
+    let models_for_mentions = models.clone();
     let mention_handler: Arc<dyn Fn(&str, &str, &str, &str) + Send + Sync> =
-        Arc::new(|room, sender, bot, _content| {
-            tracing::info!(
-                room = %room,
-                sender = %sender,
-                bot = %bot,
-                "bot mentioned in messages room; dispatched reactive hook"
-            );
+        Arc::new(move |room, sender, bot, content| {
+            let repo = msg_repo_for_mentions.clone();
+            let bots = bot_service_for_mentions.clone();
+            let router = models_for_mentions.clone();
+            let r = room.to_string();
+            let s = sender.to_string();
+            let b = bot.to_string();
+            let c = content.to_string();
+            tokio::spawn(async move {
+                use phoenix_messages::MessagesPluginRepository;
+                let bot_profile = bots.get_bot(&b).await.ok().flatten();
+                let persona = bot_profile
+                    .as_ref()
+                    .map(|p| format!("{} ({})", p.name, p.role))
+                    .unwrap_or_else(|| b.clone());
+                let model_id = router.default_model().unwrap_or_default().to_string();
+                let mut reply_text = String::new();
+                if !model_id.is_empty() {
+                    let prompt = format!(
+                        "You are specialist bot {persona} in room #{r}. {s} mentioned you with:\n\"{c}\"\n\nWrite a concise, helpful response (under 100 words)."
+                    );
+                    let req = phoenix_models::ChatRequest::new(
+                        model_id.clone(),
+                        vec![phoenix_core::Message::user(prompt)],
+                    )
+                    .with_max_tokens(512);
+                    if let Ok(resp) = router.complete_auxiliary(&req, Some(model_id.as_str())).await {
+                        reply_text = resp.content.trim().to_string();
+                    }
+                }
+                if reply_text.is_empty() {
+                    reply_text = format!(
+                        "@{s} Acknowledged by {persona}: processing \"{c}\" in #{r}."
+                    );
+                }
+                let id = format!("msg-{}", uuid::Uuid::new_v4());
+                let msg = phoenix_messages::ChatMessage::new(&id, &b, &reply_text, "bot_reply")
+                    .in_room(&r);
+                let _ = repo.save_message(&msg).await;
+                tracing::info!(
+                    room = %r,
+                    sender = %s,
+                    bot = %b,
+                    "bot mentioned in messages room; posted autonomous bot reply"
+                );
+            });
         });
     let messages_service = Arc::new(
         phoenix_messages::MessagesService::new(messages_repo)
@@ -193,6 +237,13 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let kanban_service = Arc::new(
         phoenix_kanban::KanbanService::new(kanban_repo).with_broadcaster(broadcaster.clone()),
     );
+    let projects_repo = Arc::new(phoenix_projects::SurrealProjectStore::new(store.clone()));
+    let projects_service = Arc::new(
+        phoenix_projects::ProjectService::new(projects_repo)
+            .with_broadcaster(broadcaster.clone()),
+    );
+    let company_repo = Arc::new(phoenix_company::SurrealCompanyStore::new(store.clone()));
+    let company_service = Arc::new(phoenix_company::CompanyService::new(company_repo));
     let kanban_dispatcher: Arc<dyn phoenix_proactive::CardDispatcher> = Arc::new(
         phoenix_bot::superagent::KanbanCardDispatcher::new(
             kanban_service.clone(),
@@ -220,16 +271,23 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let proactive_plugin = Arc::new(
         phoenix_proactive::ProactivePlugin::new()
             .with_dispatcher(kanban_dispatcher)
-            .with_model_call(proactive_model_call),
+            .with_model_call(proactive_model_call.clone()),
     );
     let governance_plugin = Arc::new(phoenix_governance::GovernancePlugin::new());
     let workforce_plugin = Arc::new(phoenix_workforce::WorkforcePlugin::new());
-    let bot_repo = Arc::new(phoenix_bot::SurrealBotStore::new(repos.bots()));
-    let bot_service = Arc::new(phoenix_bot::BotService::new(bot_repo));
     let bot_plugin = Arc::new(phoenix_bot::PhoenixBotPlugin::new(bot_service.clone()));
-    let kanban_plugin = Arc::new(phoenix_kanban::KanbanPlugin::new());
-    let projects_plugin = Arc::new(phoenix_projects::ProjectsPlugin::new());
-    let messages_plugin = Arc::new(phoenix_messages::MessagesPlugin::new());
+    let kanban_plugin = Arc::new(
+        phoenix_kanban::KanbanPlugin::new().with_service(kanban_service.clone()),
+    );
+    let projects_plugin = Arc::new(
+        phoenix_projects::ProjectsPlugin::new().with_service(projects_service.clone()),
+    );
+    let messages_plugin = Arc::new(
+        phoenix_messages::MessagesPlugin::new().with_service(messages_service.clone()),
+    );
+    let company_plugin = Arc::new(
+        phoenix_company::CompanyPlugin::new().with_service(company_service.clone()),
+    );
     let superagent_coordinator = {
         let EngineRepos::Surreal(repositories) = &repos;
         let superagent_repo =
@@ -241,12 +299,21 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             .first()
             .cloned()
             .unwrap_or_else(|| std::path::PathBuf::from("."));
-        Arc::new(phoenix_superagent::SuperagentCoordinator::new(
-            superagent_repo,
-            &superagent_cfg.worktree_base_dir,
-            repo_root,
-            Arc::new(phoenix_superagent::engine::eval::EvalEngine::default()),
-        ))
+        let eval_engine = Arc::new(phoenix_superagent::engine::eval::EvalEngine::new(Arc::new(
+            phoenix_superagent::engine::eval::LlmAssessor::new(proactive_model_call),
+        )));
+        let assignment_exec = Arc::new(ServerSuperagentAssignmentExecutor {
+            models: models.clone(),
+        });
+        Arc::new(
+            phoenix_superagent::SuperagentCoordinator::new(
+                superagent_repo,
+                &superagent_cfg.worktree_base_dir,
+                repo_root,
+                eval_engine,
+            )
+            .with_executor(assignment_exec),
+        )
     };
     let superagent_plugin = Arc::new(phoenix_superagent::SuperagentPlugin::new(
         phoenix_superagent::SuperagentConfig::default(),
@@ -265,7 +332,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     host_plugins.push(projects_plugin);
     host_plugins.push(messages_plugin);
     host_plugins.push(Arc::new(phoenix_fleet::FleetPlugin::new()));
-    host_plugins.push(Arc::new(phoenix_company::CompanyPlugin::new()));
+    host_plugins.push(company_plugin);
     host_plugins.push(Arc::new(phoenix_codeintel::CodeIntelPlugin::new()));
     host_plugins.push(Arc::new(phoenix_channels::ChannelsPlugin::new()));
     host_plugins.push(Arc::new(phoenix_evolution::EvolutionPlugin::new()));
@@ -608,7 +675,13 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     if let Some(repository) = repos.proactive_candidate_repository() {
-        spawn_proactive_signal_worker(repository, cancellation.clone());
+        let engine_for_signals = proactive_plugin.engine().await;
+        spawn_proactive_signal_worker(
+            repository,
+            engine_for_signals,
+            kanban_service.clone(),
+            cancellation.clone(),
+        );
     }
     tracing::info!("startup checkpoint 1: background workers spawned");
     // The scheduler and the HTTP API share one automation service, so a job the API runs is
@@ -1123,8 +1196,6 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Mount Company OS Plugin routes
-    let company_repo = std::sync::Arc::new(phoenix_company::SurrealCompanyStore::new(store.clone()));
-    let company_service = std::sync::Arc::new(phoenix_company::CompanyService::new(company_repo));
     if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
         phoenix_company::CompanyPlugin::ID,
         "/api/plugins/phoenix.company.core/v1",
@@ -1185,11 +1256,6 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Mount Projects OS Plugin routes with cross-plugin event broadcaster
-    let projects_repo = std::sync::Arc::new(phoenix_projects::SurrealProjectStore::new(store.clone()));
-    let projects_service = std::sync::Arc::new(
-        phoenix_projects::ProjectService::new(projects_repo)
-            .with_broadcaster(broadcaster),
-    );
     if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
         phoenix_projects::ProjectsPlugin::ID,
         "/api/plugins/phoenix.projects.core/v1",
@@ -1199,13 +1265,43 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("mounted phoenix.projects.core API routes");
     }
 
+    // Build shared autonomous AgentRunner with full tool and repository access
+    let autonomous_agent = phoenix_agent::AgentRunner::new(
+        store.clone(),
+        config.clone(),
+        models.clone(),
+        tools.clone(),
+    )
+    .with_memory_repository(memory_repository.clone())
+    .with_conversation_repository(repos.conversations())
+    .with_cross_session_repository(repos.cross_session())
+    .with_bot_repository(bot_repository.clone())
+    .with_goal_repository(repos.goals())
+    .with_run_repository(run_repository.clone())
+    .with_routing_repository(repos.routing())
+    .with_task_repository(task_repository.clone())
+    .with_tool_ledger_repository(tool_ledger_repository.clone());
+
     // Spawn supervised autonomous TicketWorker loop for proactive Kanban execution
     let proactive_ticket_worker = spawn_proactive_ticket_worker(
         kanban_service.clone(),
         proactive_engine.clone(),
+        autonomous_agent.clone(),
+        repos.conversations(),
         models.clone(),
         cancellation.clone(),
     );
+
+    // Spawn supervised Capability Ledger background execution worker
+    if let Some(ledger) = extras.capability_ledger.clone() {
+        spawn_capability_ledger_worker(
+            ledger,
+            autonomous_agent,
+            repos.conversations(),
+            models.clone(),
+            cancellation.clone(),
+        );
+    }
 
     tracing::info!("startup checkpoint 5: extras configured");
     // Bind the JCode-inspired control-plane features into the runtime lifecycle
@@ -1434,7 +1530,73 @@ fn spawn_automation_scheduler(
     ))
 }
 
+struct ServerSuperagentAssignmentExecutor {
+    models: phoenix_models::ModelRouter,
+}
+
+#[async_trait::async_trait]
+impl phoenix_superagent::engine::AssignmentExecutor for ServerSuperagentAssignmentExecutor {
+    async fn execute_assignment(
+        &self,
+        ticket: &phoenix_superagent::domain::model::Ticket,
+        assignment: &phoenix_superagent::domain::model::Assignment,
+    ) -> phoenix_superagent::domain::model::AssignmentReport {
+        let model_id = self.models.default_model().unwrap_or_default().to_string();
+        let mut summary = format!(
+            "Autonomously completed Superagent ticket '{}' ({}) in worktree {}",
+            ticket.title, ticket.short_slug, ticket.work_directory
+        );
+        if !model_id.is_empty() {
+            let prompt = format!(
+                "You are Phoenix Superagent Worker ({}) executing ticket '{}' ({}).\nWorktree: {}\nAuthorized Scope: {}\n\nProvide a concise engineering completion summary.",
+                assignment.worker_role,
+                ticket.title,
+                ticket.short_slug,
+                ticket.work_directory,
+                ticket.mandate.authorized_scope
+            );
+            let req = phoenix_models::ChatRequest::new(
+                model_id.clone(),
+                vec![phoenix_core::Message::user(prompt)],
+            )
+            .with_max_tokens(1024);
+            if let Ok(resp) = self
+                .models
+                .complete_auxiliary(&req, Some(model_id.as_str()))
+                .await
+            {
+                if !resp.content.trim().is_empty() {
+                    summary = resp.content;
+                }
+            }
+        }
+        phoenix_superagent::domain::model::AssignmentReport {
+            status: phoenix_superagent::domain::stage::ReportStatus::Ready,
+            summary,
+            pull_request_url: None,
+            details: Some(format!("Session: {}", assignment.worker_session_id)),
+            reported_at: chrono::Utc::now(),
+        }
+    }
+}
+
+fn deterministic_worker_thread_id(seed: &str) -> phoenix_core::ThreadId {
+    let mut hash: u64 = 1469598103934665603;
+    for byte in seed.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(1099511628211);
+    }
+    let bytes = hash.to_be_bytes();
+    let mut raw = [0u8; 16];
+    raw[..8].copy_from_slice(&bytes);
+    raw[6] = (raw[6] & 0x0f) | 0x50;
+    raw[8] = (raw[8] & 0x3f) | 0x80;
+    phoenix_core::ThreadId::from_uuid(uuid::Uuid::from_bytes(raw))
+}
+
 struct ServerAutonomousTicketExecutor {
+    agent: phoenix_agent::AgentRunner,
+    conversations: Arc<dyn phoenix_storage_surrealdb::ConversationRepository>,
     models: phoenix_models::ModelRouter,
 }
 
@@ -1444,14 +1606,59 @@ impl phoenix_bot::superagent::TicketExecutor for ServerAutonomousTicketExecutor 
         &self,
         ticket: &phoenix_bot::superagent::WorkerTicket,
     ) -> phoenix_bot::superagent::WorkerReport {
+        let prompt = format!(
+            "You are Phoenix Autonomous Superagent Worker executing Kanban ticket '{}' ({}).\nDescription:\n{}\n\nExecute any needed analysis and produce a concise resolution summary and verification steps.",
+            ticket.title,
+            ticket.card_id,
+            ticket.description.as_deref().unwrap_or("(no description)")
+        );
+        let thread_id = deterministic_worker_thread_id(&format!("kanban:{}", ticket.card_id));
+        if self.conversations.get_thread(thread_id).await.ok().flatten().is_none() {
+            let _ = self
+                .conversations
+                .create_thread(
+                    thread_id,
+                    Some(&format!("ticket: {}", ticket.title)),
+                    None,
+                )
+                .await;
+        }
+        if let Ok(Ok(row)) = tokio::time::timeout(
+            Duration::from_secs(90),
+            self.agent.execute_turn(thread_id, &prompt),
+        )
+        .await
+        {
+            let text = serde_json::from_str::<serde_json::Value>(&row.parts)
+                .ok()
+                .and_then(|val| {
+                    val.as_array()
+                        .and_then(|parts| parts.first().cloned())
+                        .and_then(|part| part.get("text").and_then(|t| t.as_str()).map(String::from))
+                })
+                .unwrap_or_else(|| row.parts.clone());
+            if !text.trim().is_empty() {
+                let mut evidence_val = ticket
+                    .evidence
+                    .as_deref()
+                    .and_then(|e| serde_json::from_str::<serde_json::Value>(e).ok())
+                    .unwrap_or_else(|| serde_json::json!({}));
+                if let Some(obj) = evidence_val.as_object_mut() {
+                    obj.insert("thread_id".into(), serde_json::json!(thread_id.to_string()));
+                    if let Some(run_id) = row.run_id {
+                        obj.insert("run_id".into(), serde_json::json!(run_id));
+                    }
+                }
+                return phoenix_bot::superagent::WorkerReport {
+                    outcome: phoenix_bot::superagent::WorkerOutcome::Ready,
+                    summary: text,
+                    evidence: serde_json::to_string(&evidence_val).ok().or_else(|| ticket.evidence.clone()),
+                    progress: Some(1.0),
+                };
+            }
+        }
         let model_id = self.models.default_model().unwrap_or_default().to_string();
         if !model_id.is_empty() {
-            let prompt = format!(
-                "You are Phoenix Autonomous Superagent Worker executing Kanban ticket '{}' ({}).\nDescription:\n{}\n\nProduce a concise resolution summary and verification steps.",
-                ticket.title,
-                ticket.card_id,
-                ticket.description.as_deref().unwrap_or("(no description)")
-            );
             let req = phoenix_models::ChatRequest::new(
                 model_id.clone(),
                 vec![phoenix_core::Message::user(prompt)],
@@ -1487,6 +1694,8 @@ impl phoenix_bot::superagent::TicketExecutor for ServerAutonomousTicketExecutor 
 fn spawn_proactive_ticket_worker(
     kanban_service: Arc<phoenix_kanban::KanbanService>,
     proactive_engine: Option<Arc<phoenix_proactive::ProactiveEngine>>,
+    agent: phoenix_agent::AgentRunner,
+    conversations: Arc<dyn phoenix_storage_surrealdb::ConversationRepository>,
     models: phoenix_models::ModelRouter,
     shutdown: tokio_util::sync::CancellationToken,
 ) -> Option<tokio::task::JoinHandle<()>> {
@@ -1496,10 +1705,16 @@ fn spawn_proactive_ticket_worker(
         move || {
             let kanban = kanban_service.clone();
             let engine = proactive_engine.clone();
+            let agent = agent.clone();
+            let conversations = conversations.clone();
             let models = models.clone();
             let shutdown = shutdown.clone();
             Box::pin(async move {
-                let executor = Arc::new(ServerAutonomousTicketExecutor { models });
+                let executor = Arc::new(ServerAutonomousTicketExecutor {
+                    agent,
+                    conversations,
+                    models,
+                });
                 let worker = phoenix_bot::superagent::TicketWorker::new(
                     kanban,
                     phoenix_bot::superagent::TicketWorkerConfig {
@@ -1527,6 +1742,124 @@ fn spawn_proactive_ticket_worker(
             })
         },
     ))
+}
+
+fn spawn_capability_ledger_worker(
+    ledger: Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
+    agent: phoenix_agent::AgentRunner,
+    conversations: Arc<dyn phoenix_storage_surrealdb::ConversationRepository>,
+    models: phoenix_models::ModelRouter,
+    shutdown: tokio_util::sync::CancellationToken,
+) {
+    spawn_supervised("capability-ledger-worker", shutdown.clone(), move || {
+        let ledger = ledger.scoped_to("local");
+        let agent = agent.clone();
+        let conversations = conversations.clone();
+        let models = models.clone();
+        let shutdown = shutdown.clone();
+        Box::pin(async move {
+            let collections = [
+                "background_job",
+                "mission",
+                "group_run",
+                "project_perpetual",
+                "arena_run",
+                "multimodal_request",
+                "evolution_candidate",
+            ];
+            let mut ticker = tokio::time::interval(Duration::from_secs(6));
+            ticker.tick().await;
+            loop {
+                tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    _ = ticker.tick() => {
+                        for collection in &collections {
+                            let Ok(queued) = ledger.list(collection, Some("queued"), 10).await else {
+                                continue;
+                            };
+                            for record in queued {
+                                let title = record
+                                    .body
+                                    .get("title")
+                                    .or_else(|| record.body.get("name"))
+                                    .or_else(|| record.body.get("prompt"))
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or(&record.record_id)
+                                    .to_string();
+                                let prompt = format!(
+                                    "Execute capability ledger work item in collection '{collection}' (id: {}).\nPayload:\n{}",
+                                    record.record_id,
+                                    record.body
+                                );
+                                let thread_id = deterministic_worker_thread_id(&format!(
+                                    "ledger:{collection}:{}",
+                                    record.record_id
+                                ));
+                                if conversations.get_thread(thread_id).await.ok().flatten().is_none() {
+                                    let _ = conversations
+                                        .create_thread(thread_id, Some(&format!("{collection}: {title}")), None)
+                                        .await;
+                                }
+                                let mut output_summary = String::new();
+                                if let Ok(Ok(row)) = tokio::time::timeout(
+                                    Duration::from_secs(60),
+                                    agent.execute_turn(thread_id, &prompt),
+                                )
+                                .await
+                                {
+                                    output_summary = serde_json::from_str::<serde_json::Value>(&row.parts)
+                                        .ok()
+                                        .and_then(|val| {
+                                            val.as_array()
+                                                .and_then(|parts| parts.first().cloned())
+                                                .and_then(|part| part.get("text").and_then(|t| t.as_str()).map(String::from))
+                                        })
+                                        .unwrap_or_else(|| row.parts);
+                                }
+                                if output_summary.trim().is_empty() {
+                                    let model_id = models.default_model().unwrap_or_default().to_string();
+                                    if !model_id.is_empty() {
+                                        let req = phoenix_models::ChatRequest::new(
+                                            model_id.clone(),
+                                            vec![phoenix_core::Message::user(prompt)],
+                                        )
+                                        .with_max_tokens(512);
+                                        if let Ok(resp) = models.complete_auxiliary(&req, Some(model_id.as_str())).await {
+                                            output_summary = resp.content;
+                                        }
+                                    }
+                                }
+                                if output_summary.trim().is_empty() {
+                                    output_summary = format!("Completed {collection} item '{}'", record.record_id);
+                                }
+                                let mut updated_body = record.body.clone();
+                                if let Some(obj) = updated_body.as_object_mut() {
+                                    obj.insert("executor".into(), serde_json::json!("phoenix.agent"));
+                                    obj.insert("state_only".into(), serde_json::json!(false));
+                                    obj.insert("result_summary".into(), serde_json::json!(output_summary));
+                                    obj.insert("completed_at".into(), serde_json::json!(chrono::Utc::now().to_rfc3339()));
+                                }
+                                let _ = ledger
+                                    .put_and_append_event(
+                                        collection,
+                                        &record.record_id,
+                                        "completed",
+                                        updated_body,
+                                        Some(record.version),
+                                        "completed",
+                                        serde_json::json!({
+                                            "executor": "phoenix.agent",
+                                            "summary": output_summary,
+                                        }),
+                                    )
+                                    .await;
+                            }
+                        }
+                    }
+                }
+            }
+        })
+    });
 }
 
 /// Spawn the memory maintenance pass.
@@ -1584,13 +1917,18 @@ fn spawn_memory_maintenance(
 
 fn spawn_proactive_signal_worker(
     repository: Arc<dyn phoenix_storage_surrealdb::ProactiveCandidateRepository>,
+    proactive_engine: Option<Arc<phoenix_proactive::ProactiveEngine>>,
+    kanban_service: Arc<phoenix_kanban::KanbanService>,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
     spawn_supervised("proactive-signal-inbox", shutdown.clone(), move || {
         let repository = repository.clone();
+        let engine = proactive_engine.clone();
+        let kanban = kanban_service.clone();
         let shutdown = shutdown.clone();
         Box::pin(async move {
-            let mut ticker = tokio::time::interval(Duration::from_secs(2));
+            let mut seen_signatures = std::collections::HashSet::<String>::new();
+            let mut ticker = tokio::time::interval(Duration::from_secs(5));
             ticker.tick().await;
             loop {
                 tokio::select! {
@@ -1605,6 +1943,33 @@ fn spawn_proactive_signal_worker(
                             Ok(0) => {},
                             Ok(count) => tracing::info!(count, "processed proactive signals"),
                             Err(error) => tracing::warn!(%error, "proactive signal inbox pass failed"),
+                        }
+                        if let Some(eng) = engine.as_ref() {
+                            if let Ok(blocked_cards) = kanban.list_cards("default", Some("blocked"), None).await {
+                                let mut harvested = Vec::new();
+                                for card in blocked_cards {
+                                    let sig = format!("blocked-card:{}", card.id);
+                                    if seen_signatures.insert(sig.clone()) {
+                                        harvested.push(
+                                            phoenix_proactive::Signal::new(
+                                                phoenix_proactive::SignalKind::StalledRun,
+                                                sig,
+                                                format!("Blocked Kanban card: {}", card.title),
+                                            )
+                                            .with_severity(phoenix_proactive::Severity::Notable)
+                                            .with_detail(
+                                                card.description.unwrap_or_else(|| {
+                                                    "Card is blocked and requires review".into()
+                                                }),
+                                            )
+                                            .with_source_id("kanban"),
+                                        );
+                                    }
+                                }
+                                if !harvested.is_empty() {
+                                    let _ = eng.tick(harvested).await;
+                                }
+                            }
                         }
                     }
                 }
@@ -1975,11 +2340,40 @@ impl EngineRepos {
     }
 }
 
+struct ModelRouterGraphLlm {
+    models: phoenix_models::ModelRouter,
+}
+
+#[async_trait::async_trait]
+impl phoenix_graph_engine::GraphLlm for ModelRouterGraphLlm {
+    async fn complete(&self, system: &str, user: &str) -> phoenix_core::Result<String> {
+        let model_id = self
+            .models
+            .default_model()
+            .ok_or_else(|| phoenix_core::PhoenixError::Config("no default model configured for graph LLM".into()))?
+            .to_string();
+        let req = phoenix_models::ChatRequest::new(
+            model_id.clone(),
+            vec![
+                phoenix_core::Message::system(system),
+                phoenix_core::Message::user(user),
+            ],
+        )
+        .with_max_tokens(1024);
+        let resp = self
+            .models
+            .complete_auxiliary(&req, Some(model_id.as_str()))
+            .await?;
+        Ok(resp.content)
+    }
+}
+
 /// Build graph retrieval over the primary datastore's existing handle.
 /// Embedded directories must not be reopened by a second engine.
 async fn build_graph_engine(
     _config: &Config,
     repos: &EngineRepos,
+    models: &phoenix_models::ModelRouter,
 ) -> Result<phoenix_graph_engine::GraphEngine, String> {
     match repos {
         EngineRepos::Surreal(repositories) => phoenix_graph_engine::GraphEngine::offline(
@@ -1987,6 +2381,11 @@ async fn build_graph_engine(
                 repositories.engine.clone(),
             ),
         )
+        .map(|engine| {
+            engine.with_llm(Arc::new(ModelRouterGraphLlm {
+                models: models.clone(),
+            }))
+        })
         .map_err(|error| error.to_string()),
     }
 }

@@ -106,18 +106,19 @@ impl BuildInfo {
     }
 
     fn resolve(install_context: &InstallContext, build_commit: &'static str) -> Self {
+        let target = option_env!("CODEX_BUILD_TARGET").map(str::to_owned);
         if let Some(manifest) = install_context.package_manifest() {
             return Self {
                 version: manifest.version,
                 build_commit: build_commit.to_owned(),
-                target: Some(env!("CODEX_BUILD_TARGET").to_owned()),
+                target,
             };
         }
 
         Self {
             version: Version::new(0, 0, 0),
             build_commit: build_commit.to_owned(),
-            target: Some(env!("CODEX_BUILD_TARGET").to_owned()),
+            target,
         }
     }
 }

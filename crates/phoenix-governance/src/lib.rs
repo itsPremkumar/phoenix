@@ -16,7 +16,9 @@ pub mod repair;
 pub mod router;
 
 use async_trait::async_trait;
-use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
+use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
+use phoenix_plugins::{PhoenixPlugin, PhoenixTool, PluginCategory, PluginContext, PluginManifest};
+use serde_json::{json, Value};
 use std::sync::Arc;
 
 pub use audit::{AuditRecord, AuditService};
@@ -37,6 +39,7 @@ impl Default for GovernancePlugin {
 
 impl GovernancePlugin {
     pub const ID: &'static str = "phoenix.governance.core";
+    pub const SERVICE: &'static str = "phoenix.governance.estop";
 
     pub fn new() -> Self {
         Self {
@@ -46,6 +49,39 @@ impl GovernancePlugin {
 
     pub fn estop(&self) -> Arc<EstopController> {
         self.estop.clone()
+    }
+}
+
+struct GovernanceEstopTool {
+    estop: Arc<EstopController>,
+}
+
+#[async_trait]
+impl PhoenixTool for GovernanceEstopTool {
+    fn plugin_id(&self) -> &str {
+        GovernancePlugin::ID
+    }
+
+    fn spec(&self) -> ToolSpec {
+        let mut spec = ToolSpec::new(
+            "governance_estop_status",
+            "Check the emergency stop (e-stop) circuit breaker status in Phoenix Governance.",
+            json!({
+                "type": "object",
+                "properties": {}
+            }),
+            RiskLevel::ReadOnly,
+        );
+        spec.timeout_ms = 5_000;
+        spec.max_output_bytes = 2048;
+        spec.categories = vec!["governance".into(), "safety".into()];
+        spec
+    }
+
+    async fn execute(&self, _arguments: &Value) -> ToolOutput {
+        let status = self.estop.status();
+        ToolOutput::ok(format!("E-stop engaged: {}", status.engaged))
+            .with_structured(serde_json::to_value(status).unwrap_or_default())
     }
 }
 
@@ -60,11 +96,19 @@ impl PhoenixPlugin for GovernancePlugin {
             "effects.ledger".into(),
             "repair.taxonomy".into(),
         ]);
-        manifest.requested_permissions.insert("system.governance".into());
+        manifest.requested_permissions.extend([
+            "system.governance".into(),
+            "tools.register".into(),
+            "services.register".into(),
+        ]);
         manifest
     }
 
-    async fn activate(&self, _context: PluginContext) -> Result<(), String> {
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        let _ = context.register_service(Self::SERVICE, self.estop.clone());
+        let _ = context.register_tool(Arc::new(GovernanceEstopTool {
+            estop: self.estop.clone(),
+        }));
         tracing::info!(plugin = Self::ID, "governance plugin activated");
         Ok(())
     }

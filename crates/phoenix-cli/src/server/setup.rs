@@ -1078,9 +1078,11 @@ pub async fn build_tooling_with(
                 | phoenix_messages::MessagesPlugin::ID
         ) {
             let requested = plugin.manifest().requested_permissions;
-            let activation = plugin_config.entry(id).or_default();
+            let activation = plugin_config.entry(id.clone()).or_default();
             activation.grants.extend(requested);
-            linked_plugins.register(plugin)?;
+            if !linked_plugins.contains(&id) {
+                linked_plugins.register(plugin)?;
+            }
         } else if plugin_config.contains_key(&id) {
             linked_plugins.register(plugin)?;
         } else {

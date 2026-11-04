@@ -17,6 +17,11 @@ use crate::engine::{
 };
 use crate::storage::SuperagentRepository;
 
+#[async_trait::async_trait]
+pub trait AssignmentExecutor: Send + Sync {
+    async fn execute_assignment(&self, ticket: &Ticket, assignment: &Assignment) -> AssignmentReport;
+}
+
 #[derive(Clone)]
 pub struct SuperagentCoordinator {
     repo: SuperagentRepository,
@@ -25,6 +30,7 @@ pub struct SuperagentCoordinator {
     slots: Arc<SlotManager>,
     worktree: Arc<WorktreeManager>,
     watchdog: Arc<WatchdogSupervisor>,
+    executor: Option<Arc<dyn AssignmentExecutor>>,
 }
 
 impl SuperagentCoordinator {
@@ -46,7 +52,13 @@ impl SuperagentCoordinator {
             slots,
             worktree,
             watchdog,
+            executor: None,
         }
+    }
+
+    pub fn with_executor(mut self, executor: Arc<dyn AssignmentExecutor>) -> Self {
+        self.executor = Some(executor);
+        self
     }
 
     pub fn repo(&self) -> &SuperagentRepository {
@@ -197,6 +209,23 @@ impl SuperagentCoordinator {
 
         self.repo.create_assignment(&assignment).await?;
         self.repo.update_ticket_stage(ticket_id, TicketStage::Working).await?;
+
+        if let Some(executor) = self.executor.clone() {
+            let coord = self.clone();
+            let tid = ticket_id.to_string();
+            let aid = assignment_id.clone();
+            let assignment_clone = assignment.clone();
+            tokio::spawn(async move {
+                if let Ok(tickets) = coord.repo.list_open_tickets().await {
+                    if let Some(ticket) = tickets.into_iter().find(|t| t.id == tid) {
+                        let report = executor.execute_assignment(&ticket, &assignment_clone).await;
+                        if let Err(err) = coord.handle_worker_report(&tid, &aid, report).await {
+                            warn!(ticket_id = %tid, assignment_id = %aid, %err, "failed to record superagent worker report");
+                        }
+                    }
+                }
+            });
+        }
 
         info!(ticket_id = %ticket_id, assignment_id = %assignment_id, "launched worker assignment");
         Ok(assignment_id)

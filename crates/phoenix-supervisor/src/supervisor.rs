@@ -20,7 +20,6 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use phoenix_config::{RestartPolicy, ServiceConfig};
-use phoenix_storage_surrealdb::Store;
 
 use crate::backoff::BackoffPolicy;
 use crate::health::{HealthProbe, HealthReport, HealthState};
@@ -159,13 +158,19 @@ impl Supervisor {
             config.api_token.clone(),
         )
         .ok();
-        let recovery = Some(Recovery::new(
-            Store::new(&config.database_path).ok(),
-            paths.log_dir.clone(),
-            crate::recovery::watched_path(&config.database_path.to_string_lossy()),
-            config.service.min_free_disk_mb * 1024 * 1024,
-        )
-        .with_log_limits(config.service.log_max_bytes, config.service.log_max_files));
+        // Embedded SurrealKV allows only one process to open the datastore directory.
+        // The supervised `phoenix serve` process owns the datastore and reconciles
+        // runs, leases, and memories directly; the supervisor only rotates logs and
+        // checks disk space so it never locks its own child out of the database.
+        let recovery = Some(
+            Recovery::new(
+                None,
+                paths.log_dir.clone(),
+                crate::recovery::watched_path(&config.database_path.to_string_lossy()),
+                config.service.min_free_disk_mb * 1024 * 1024,
+            )
+            .with_log_limits(config.service.log_max_bytes, config.service.log_max_files),
+        );
         Ok(Self {
             backoff: BackoffPolicy::from_config(&config.service),
             config,

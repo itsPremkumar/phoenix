@@ -3,7 +3,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use crate::absolute_path::AbsolutePathBuf;
+use phoenix_utils_absolute_path::AbsolutePathBuf;
 use semver::Version;
 use serde::Deserialize;
 
@@ -87,7 +87,7 @@ impl InstallContext {
         current_exe: Option<&Path>,
         method_override: Option<InstallMethod>,
     ) -> Self {
-        let codex_home = crate::home_dir::find_codex_home().ok();
+        let codex_home = phoenix_utils_home_dir::find_codex_home().ok();
         Self::from_exe_with_codex_home(
             is_macos,
             current_exe,
@@ -149,12 +149,12 @@ impl InstallContext {
     }
 
     pub fn rg_command(&self) -> PathBuf {
-        if let Some(package_layout) = &self.package_layout
-            && let Some(path_dir) = &package_layout.path_dir
-        {
-            let bundled_rg = path_dir.join(default_rg_command());
-            if bundled_rg.is_file() {
-                return bundled_rg.into_path_buf();
+        if let Some(package_layout) = &self.package_layout {
+            if let Some(path_dir) = &package_layout.path_dir {
+                let bundled_rg = path_dir.join(default_rg_command());
+                if bundled_rg.is_file() {
+                    return bundled_rg.into_path_buf();
+                }
             }
         }
 
@@ -205,12 +205,12 @@ impl InstallContext {
     }
 
     pub fn bundled_resource(&self, file_name: impl AsRef<Path>) -> Option<AbsolutePathBuf> {
-        if let Some(package_layout) = &self.package_layout
-            && let Some(resources_dir) = &package_layout.resources_dir
-        {
-            let resource = resources_dir.join(file_name.as_ref());
-            if resource.is_file() {
-                return Some(resource);
+        if let Some(package_layout) = &self.package_layout {
+            if let Some(resources_dir) = &package_layout.resources_dir {
+                let resource = resources_dir.join(file_name.as_ref());
+                if resource.is_file() {
+                    return Some(resource);
+                }
             }
         }
 
@@ -236,17 +236,19 @@ impl CodexPackageLayout {
         // WinGet preserves a target-qualified executable at the package root.
         // Only recognize that layout when metadata names this exact executable.
         #[cfg(windows)]
-        if let Ok(contents) = std::fs::read(exe_dir.join(PACKAGE_METADATA_FILENAME))
-            && let Ok(metadata) = serde_json::from_slice::<serde_json::Value>(&contents)
-            && metadata["layoutVersion"] == 1
-            && metadata["entrypoint"].as_str().map(OsStr::new) == canonical_exe.file_name()
-        {
-            return Some(Self {
-                resources_dir: existing_dir(exe_dir.join(RESOURCES_DIRNAME)),
-                path_dir: existing_dir(exe_dir.join(PATH_DIRNAME)),
-                package_dir: exe_dir.clone(),
-                bin_dir: exe_dir,
-            });
+        if let Ok(contents) = std::fs::read(exe_dir.join(PACKAGE_METADATA_FILENAME)) {
+            if let Ok(metadata) = serde_json::from_slice::<serde_json::Value>(&contents) {
+                if metadata["layoutVersion"] == 1
+                    && metadata["entrypoint"].as_str().map(OsStr::new) == canonical_exe.file_name()
+                {
+                    return Some(Self {
+                        resources_dir: existing_dir(exe_dir.join(RESOURCES_DIRNAME)),
+                        path_dir: existing_dir(exe_dir.join(PATH_DIRNAME)),
+                        package_dir: exe_dir.clone(),
+                        bin_dir: exe_dir,
+                    });
+                }
+            }
         }
         match exe_dir.file_name() {
             Some(name) if name == OsStr::new(BIN_DIRNAME) => Self::from_package_bin_dir(exe_dir),

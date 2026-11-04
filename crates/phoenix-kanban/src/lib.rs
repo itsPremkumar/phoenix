@@ -15,15 +15,20 @@ pub use kanban::*;
 pub use services::*;
 pub use storage::*;
 
+use std::sync::Arc;
 use async_trait::async_trait;
-use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
+use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
+use phoenix_plugin_sdk::{PhoenixPlugin, PhoenixTool, PluginCategory, PluginContext, PluginManifest};
+use serde_json::{json, Value};
 
 pub struct KanbanPlugin {
     manifest: PluginManifest,
+    service: Option<Arc<KanbanService>>,
 }
 
 impl KanbanPlugin {
     pub const ID: &'static str = "phoenix.kanban";
+    pub const SERVICE: &'static str = "phoenix.kanban.service";
 
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
@@ -37,9 +42,19 @@ impl KanbanPlugin {
             "kanban.events".into(),
             "kanban.sync".into(),
         ]);
-        manifest.requested_permissions.insert("tools.register".into());
+        manifest
+            .requested_permissions
+            .extend(["tools.register".into(), "services.register".into()]);
 
-        Self { manifest }
+        Self {
+            manifest,
+            service: None,
+        }
+    }
+
+    pub fn with_service(mut self, service: Arc<KanbanService>) -> Self {
+        self.service = Some(service);
+        self
     }
 }
 
@@ -49,13 +64,130 @@ impl Default for KanbanPlugin {
     }
 }
 
+struct KanbanServiceTool {
+    service: Arc<KanbanService>,
+}
+
+#[async_trait]
+impl PhoenixTool for KanbanServiceTool {
+    fn plugin_id(&self) -> &str {
+        KanbanPlugin::ID
+    }
+
+    fn spec(&self) -> ToolSpec {
+        let mut spec = ToolSpec::new(
+            "kanban_board_manage",
+            "List, create, move, or update cards on the Phoenix Kanban board.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["list", "create", "move", "metrics"]
+                    },
+                    "board_id": { "type": "string", "default": "default" },
+                    "card_id": { "type": "string" },
+                    "title": { "type": "string" },
+                    "description": { "type": "string" },
+                    "status": {
+                        "type": "string",
+                        "enum": ["backlog", "ready", "in_progress", "blocked", "approval", "review", "done"]
+                    },
+                    "priority": {
+                        "type": "string",
+                        "enum": ["low", "medium", "high", "urgent"]
+                    },
+                    "assignee": { "type": "string" },
+                    "note": { "type": "string" }
+                },
+                "required": ["action"]
+            }),
+            RiskLevel::Mutating,
+        );
+        spec.timeout_ms = 10_000;
+        spec.max_output_bytes = 8192;
+        spec.categories = vec!["kanban".into(), "workflow".into()];
+        spec
+    }
+
+    async fn execute(&self, arguments: &Value) -> ToolOutput {
+        let action = arguments["action"].as_str().unwrap_or("list");
+        let board_id = arguments["board_id"].as_str().unwrap_or("default");
+        match action {
+            "list" => {
+                let status = arguments["status"].as_str();
+                let assignee = arguments["assignee"].as_str();
+                match self.service.list_cards(board_id, status, assignee).await {
+                    Ok(cards) => ToolOutput::ok(format!("Found {} cards on board '{board_id}'", cards.len()))
+                        .with_structured(json!({ "board_id": board_id, "cards": cards })),
+                    Err(err) => ToolOutput::error(format!("Failed to list cards: {err}")),
+                }
+            }
+            "metrics" => match self.service.get_metrics(board_id).await {
+                Ok(metrics) => ToolOutput::ok("Kanban board metrics")
+                    .with_structured(serde_json::to_value(metrics).unwrap_or_default()),
+                Err(err) => ToolOutput::error(format!("Failed to get metrics: {err}")),
+            },
+            "create" => {
+                let Some(title) = arguments["title"].as_str() else {
+                    return ToolOutput::error("title is required for create action");
+                };
+                let description = arguments["description"].as_str().map(String::from);
+                let status = arguments["status"]
+                    .as_str()
+                    .map(CardStatus::parse)
+                    .or(Some(CardStatus::Ready));
+                let priority = arguments["priority"]
+                    .as_str()
+                    .map(CardPriority::parse);
+                let assignee = arguments["assignee"].as_str().map(String::from);
+                match self
+                    .service
+                    .create_card(board_id, title, description, status, assignee, priority, "agent")
+                    .await
+                {
+                    Ok(card) => ToolOutput::ok(format!("Created Kanban card '{}' ({})", card.title, card.id))
+                        .with_structured(serde_json::to_value(card).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to create card: {err}")),
+                }
+            }
+            "move" => {
+                let Some(card_id) = arguments["card_id"].as_str() else {
+                    return ToolOutput::error("card_id is required for move action");
+                };
+                let Some(status_str) = arguments["status"].as_str() else {
+                    return ToolOutput::error("status is required for move action");
+                };
+                let new_status = CardStatus::parse(status_str);
+                let note = arguments["note"].as_str().map(String::from);
+                match self
+                    .service
+                    .move_card(board_id, card_id, new_status, note, "agent")
+                    .await
+                {
+                    Ok(card) => ToolOutput::ok(format!("Moved card '{}' to {}", card.id, card.status))
+                        .with_structured(serde_json::to_value(card).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to move card: {err}")),
+                }
+            }
+            other => ToolOutput::error(format!("Unsupported kanban action: {other}")),
+        }
+    }
+}
+
 #[async_trait]
 impl PhoenixPlugin for KanbanPlugin {
     fn manifest(&self) -> PluginManifest {
         self.manifest.clone()
     }
 
-    async fn activate(&self, _context: PluginContext) -> Result<(), String> {
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        if let Some(service) = &self.service {
+            let _ = context.register_service(Self::SERVICE, Arc::clone(service));
+            let _ = context.register_tool(Arc::new(KanbanServiceTool {
+                service: Arc::clone(service),
+            }));
+        }
         tracing::info!(plugin = Self::ID, "Kanban plugin activated");
         Ok(())
     }

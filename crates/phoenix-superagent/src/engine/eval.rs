@@ -43,6 +43,61 @@ impl Assessor for DefaultAssessor {
     }
 }
 
+pub type ModelAssessorFn = Arc<
+    dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// Real LLM-backed semantic assessor with deterministic heuristic fallback.
+pub struct LlmAssessor {
+    call: ModelAssessorFn,
+    fallback: DefaultAssessor,
+}
+
+impl LlmAssessor {
+    pub fn new(call: ModelAssessorFn) -> Self {
+        Self {
+            call,
+            fallback: DefaultAssessor,
+        }
+    }
+}
+
+#[async_trait]
+impl Assessor for LlmAssessor {
+    async fn assess_candidate(
+        &self,
+        trigger: &Trigger,
+        active_rules: &[PolicyRule],
+    ) -> Result<Option<String>, String> {
+        let enabled: Vec<&PolicyRule> = active_rules.iter().filter(|r| r.enabled).collect();
+        if enabled.is_empty() {
+            return Ok(None);
+        }
+        let rules_text = enabled
+            .iter()
+            .map(|r| format!("- {}: {}", r.id, r.description))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let prompt = format!(
+            "You are Phoenix Superagent Evaluator. Decide if this event matches any enabled proactive rule.\n\nEvent sender: {}\nEvent payload: {}\n\nEnabled rules:\n{}\n\nReply with ONLY the matching rule id, or NONE if no rule applies.",
+            trigger.sender_name,
+            trigger.payload,
+            rules_text
+        );
+        if let Ok(reply) = (self.call)(prompt).await {
+            let trimmed = reply.trim();
+            for rule in &enabled {
+                if trimmed.eq_ignore_ascii_case(&rule.id) || trimmed.contains(&rule.id) {
+                    return Ok(Some(rule.id.clone()));
+                }
+            }
+        }
+        self.fallback.assess_candidate(trigger, active_rules).await
+    }
+}
+
 pub struct EvalEngine {
     assessor: Arc<dyn Assessor>,
 }

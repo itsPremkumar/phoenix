@@ -12,9 +12,9 @@ pub mod watchdog;
 pub mod worktree;
 
 pub use automerge::{AutoMergeValidator, AutoMergeVerdict, PullRequestMetadata};
-pub use coordinator::SuperagentCoordinator;
+pub use coordinator::{AssignmentExecutor, SuperagentCoordinator};
 pub use dispatch::SlotManager;
-pub use eval::{Assessor, DefaultAssessor, EvalEngine};
+pub use eval::{Assessor, DefaultAssessor, EvalEngine, LlmAssessor, ModelAssessorFn};
 pub use feishu::{FeishuConfig, FeishuSource};
 pub use github::{GitHubConfig, GitHubSource};
 pub use intake::{IntakeOutcome, TriggerIntake};

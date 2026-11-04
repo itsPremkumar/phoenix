@@ -12,15 +12,20 @@ pub use domain::*;
 pub use services::*;
 pub use storage::*;
 
+use std::sync::Arc;
 use async_trait::async_trait;
-use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
+use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
+use phoenix_plugin_sdk::{PhoenixPlugin, PhoenixTool, PluginCategory, PluginContext, PluginManifest};
+use serde_json::{json, Value};
 
 pub struct ProjectsPlugin {
     manifest: PluginManifest,
+    service: Option<Arc<ProjectService>>,
 }
 
 impl ProjectsPlugin {
     pub const ID: &'static str = "phoenix.projects.core";
+    pub const SERVICE: &'static str = "phoenix.projects.service";
 
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
@@ -35,10 +40,22 @@ impl ProjectsPlugin {
             "projects.events".into(),
             "projects.approvals".into(),
         ]);
-        manifest.requested_permissions.insert("projects.write".into());
-        manifest.requested_permissions.insert("projects.read".into());
+        manifest.requested_permissions.extend([
+            "projects.write".into(),
+            "projects.read".into(),
+            "tools.register".into(),
+            "services.register".into(),
+        ]);
 
-        Self { manifest }
+        Self {
+            manifest,
+            service: None,
+        }
+    }
+
+    pub fn with_service(mut self, service: Arc<ProjectService>) -> Self {
+        self.service = Some(service);
+        self
     }
 }
 
@@ -48,13 +65,94 @@ impl Default for ProjectsPlugin {
     }
 }
 
+struct ProjectManageTool {
+    service: Arc<ProjectService>,
+}
+
+#[async_trait]
+impl PhoenixTool for ProjectManageTool {
+    fn plugin_id(&self) -> &str {
+        ProjectsPlugin::ID
+    }
+
+    fn spec(&self) -> ToolSpec {
+        let mut spec = ToolSpec::new(
+            "project_manage",
+            "List, inspect, or create projects in Phoenix Project OS.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["list", "get", "create"]
+                    },
+                    "owner_id": { "type": "string", "default": "local" },
+                    "project_id": { "type": "string" },
+                    "name": { "type": "string" },
+                    "instructions": { "type": "string" }
+                },
+                "required": ["action"]
+            }),
+            RiskLevel::Mutating,
+        );
+        spec.timeout_ms = 10_000;
+        spec.max_output_bytes = 8192;
+        spec.categories = vec!["projects".into(), "workspace".into()];
+        spec
+    }
+
+    async fn execute(&self, arguments: &Value) -> ToolOutput {
+        let action = arguments["action"].as_str().unwrap_or("list");
+        let owner_id = arguments["owner_id"].as_str().unwrap_or("local");
+        match action {
+            "list" => match self.service.list_projects(owner_id, None).await {
+                Ok(projects) => ToolOutput::ok(format!("Found {} projects", projects.len()))
+                    .with_structured(json!({ "projects": projects })),
+                Err(err) => ToolOutput::error(format!("Failed to list projects: {err}")),
+            },
+            "get" => {
+                let Some(project_id) = arguments["project_id"].as_str() else {
+                    return ToolOutput::error("project_id is required for get action");
+                };
+                match self.service.get_project(owner_id, project_id).await {
+                    Ok(proj) => ToolOutput::ok(format!("Project '{}'", proj.name))
+                        .with_structured(serde_json::to_value(proj).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to get project: {err}")),
+                }
+            }
+            "create" => {
+                let Some(name) = arguments["name"].as_str() else {
+                    return ToolOutput::error("name is required for create action");
+                };
+                let instructions = arguments["instructions"].as_str().unwrap_or("");
+                match self
+                    .service
+                    .create_project(owner_id, name, instructions, None)
+                    .await
+                {
+                    Ok(proj) => ToolOutput::ok(format!("Created project '{}' ({})", proj.name, proj.id))
+                        .with_structured(serde_json::to_value(proj).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to create project: {err}")),
+                }
+            }
+            other => ToolOutput::error(format!("Unsupported project action: {other}")),
+        }
+    }
+}
+
 #[async_trait]
 impl PhoenixPlugin for ProjectsPlugin {
     fn manifest(&self) -> PluginManifest {
         self.manifest.clone()
     }
 
-    async fn activate(&self, _context: PluginContext) -> Result<(), String> {
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        if let Some(service) = &self.service {
+            let _ = context.register_service(Self::SERVICE, Arc::clone(service));
+            let _ = context.register_tool(Arc::new(ProjectManageTool {
+                service: Arc::clone(service),
+            }));
+        }
         tracing::info!(plugin = Self::ID, "Projects plugin activated");
         Ok(())
     }
