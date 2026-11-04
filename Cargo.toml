@@ -396,3 +396,5 @@ opt-level = 0
 [profile.dev]
 opt-level = 0
 debug = 1
+incremental = true
+codegen-units = 256

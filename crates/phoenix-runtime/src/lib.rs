@@ -10,7 +10,9 @@
 //! package cycle.
 
 pub mod apply;
+pub mod absolute_path;
 pub mod build_info;
+pub mod home_dir;
 pub mod install_context;
 pub mod review;
 pub mod roaming;

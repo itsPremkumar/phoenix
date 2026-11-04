@@ -3,7 +3,7 @@
 //! With no subcommand, `phoenix` starts the local server (historical behavior). `phoenix exec`
 //! runs a single non-interactive turn against the same persisted run lifecycle.
 
-mod cli;
+pub(crate) mod cli;
 pub mod cognitive;
 pub mod config;
 pub mod governance;
@@ -27,7 +27,7 @@ use clap::{CommandFactory, Parser};
 /// the operating system hands out. The main future itself runs as a spawned
 /// task so it executes on a worker thread rather than on the process's small
 /// main stack.
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
     const STACK_BYTES: usize = 32 * 1024 * 1024;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

@@ -2,9 +2,13 @@
 //! autonomous ticket worker loops.
 
 pub mod kanban_dispatch;
+pub mod report_verification;
 pub mod worker_loop;
 
 pub use kanban_dispatch::KanbanCardDispatcher;
+pub use report_verification::{
+    RequiredTicketReportVerifier, TicketReportVerifier, VerifiedTicketReport,
+};
 pub use worker_loop::{
     TicketExecutor, TicketWorker, TicketWorkerConfig, WorkerOutcome, WorkerReport, WorkerTicket,
 };
@@ -32,6 +36,7 @@ mod tests {
     struct InMemoryKanbanRepo {
         cards: Mutex<HashMap<(String, String), KanbanCard>>,
         events: Mutex<Vec<BoardEvent>>,
+        refuse_verified_evidence: std::sync::atomic::AtomicBool,
     }
 
     #[async_trait]
@@ -87,6 +92,18 @@ mod tests {
         }
 
         async fn save_card(&self, board_id: &str, card: &KanbanCard) -> PhoenixResult<()> {
+            if self
+                .refuse_verified_evidence
+                .load(std::sync::atomic::Ordering::Relaxed)
+                && card
+                    .evidence
+                    .as_deref()
+                    .is_some_and(|evidence| evidence.contains("ticket_execution"))
+            {
+                return Err(phoenix_core::PhoenixError::Storage(
+                    "fixture evidence write failure".into(),
+                ));
+            }
             let mut map = self.cards.lock().unwrap();
             map.insert((board_id.to_string(), card.id.clone()), card.clone());
             Ok(())
@@ -153,7 +170,10 @@ mod tests {
         let shadow_card = make_card(true);
         let shadow_ctx =
             DispatchContext::new("run-failed:mig4", "run_failed", "suggest", 80.0, 2, true);
-        assert!(dispatcher.dispatch(&shadow_card, &shadow_ctx).await.is_err());
+        assert!(dispatcher
+            .dispatch(&shadow_card, &shadow_ctx)
+            .await
+            .is_err());
 
         // Suggest + priority 80 -> Ready + Urgent
         let card = make_card(false);
@@ -166,7 +186,10 @@ mod tests {
 
         let cards = service.list_cards("main", None, None).await.unwrap();
         assert_eq!(cards.len(), 2);
-        let ready = cards.iter().find(|c| c.status == CardStatus::Ready).unwrap();
+        let ready = cards
+            .iter()
+            .find(|c| c.status == CardStatus::Ready)
+            .unwrap();
         assert_eq!(ready.priority, CardPriority::Urgent);
         assert!(ready
             .description
@@ -201,7 +224,9 @@ mod tests {
             report: WorkerReport {
                 outcome: WorkerOutcome::Ready,
                 summary: "Patched migration 004 and verified tests".to_string(),
-                evidence: Some("{\"signal_kind\":\"run_failed\",\"commit\":\"abc1234\"}".to_string()),
+                evidence: Some(
+                    "{\"signal_kind\":\"run_failed\",\"commit\":\"abc1234\"}".to_string(),
+                ),
                 progress: Some(1.0),
             },
         });
@@ -305,5 +330,209 @@ mod tests {
             .history
             .iter()
             .any(|h| h.text.contains("failed: compiler error E0308")));
+    }
+
+    struct CountingExecutor(std::sync::atomic::AtomicUsize);
+
+    #[async_trait]
+    impl TicketExecutor for CountingExecutor {
+        async fn execute(&self, _ticket: &WorkerTicket) -> WorkerReport {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            WorkerReport {
+                outcome: WorkerOutcome::Ready,
+                summary: "Unverified model completion claim".into(),
+                evidence: Some("{\"passed\":true}".into()),
+                progress: Some(1.0),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn required_evidence_gate_parks_the_card_without_execution_or_positive_feedback() {
+        let repo = Arc::new(InMemoryKanbanRepo::default());
+        let service = Arc::new(KanbanService::new(repo));
+        let engine = Arc::new(ProactiveEngine::new(
+            Arc::new(SuggestionInbox::new()),
+            Arc::new(RwLock::new(ProactiveConfig::default())),
+            Arc::new(RwLock::new(SensitivityModel::default())),
+        ));
+        let card = service
+            .create_card(
+                "main",
+                "Requires actual work",
+                None,
+                Some(CardStatus::Ready),
+                None,
+                Some(CardPriority::High),
+                "operator",
+            )
+            .await
+            .unwrap();
+        service
+            .update_card(
+                "main",
+                &card.id,
+                phoenix_kanban::CardPatch {
+                    progress: Some(Some(1.0)),
+                    ..Default::default()
+                },
+                "operator",
+            )
+            .await
+            .unwrap();
+        let executor = Arc::new(CountingExecutor(std::sync::atomic::AtomicUsize::new(0)));
+        let before = engine
+            .sensitivity_handle()
+            .read()
+            .await
+            .accept_probability(SignalKind::Custom);
+        let worker = TicketWorker::new(
+            service.clone(),
+            TicketWorkerConfig {
+                board_id: "main".into(),
+                bot_name: "bot-a".into(),
+                claim_unassigned: true,
+                ..Default::default()
+            },
+            executor.clone(),
+            Some(engine.clone()),
+        )
+        .with_report_verifier(Arc::new(RequiredTicketReportVerifier));
+        assert!(worker.work_next().await.unwrap());
+        assert_eq!(executor.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+        let saved = service.list_cards("main", None, None).await.unwrap();
+        assert_eq!(saved[0].status, CardStatus::Blocked);
+        assert_eq!(saved[0].progress, None);
+        assert!(saved[0]
+            .history
+            .iter()
+            .any(|event| event.text.contains("Execution result not verified")));
+        assert_eq!(
+            engine
+                .sensitivity_handle()
+                .read()
+                .await
+                .accept_probability(SignalKind::Custom),
+            before
+        );
+    }
+
+    struct HostReceiptVerifier;
+
+    #[async_trait]
+    impl TicketReportVerifier for HostReceiptVerifier {
+        async fn preflight(&self, _ticket: &WorkerTicket) -> Result<(), String> {
+            Ok(())
+        }
+        async fn verify(
+            &self,
+            ticket: &WorkerTicket,
+            _draft: &WorkerReport,
+        ) -> Result<VerifiedTicketReport, String> {
+            Ok(VerifiedTicketReport {
+                board_id: ticket.board_id.clone(),
+                card_id: ticket.card_id.clone(),
+                run_id: phoenix_core::RunId::new(),
+                checked_criteria: 1,
+                summary: "Host receipt verified".into(),
+                evidence: serde_json::json!({"passed":true,"criterion":"fixture"}),
+                progress: None,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_host_verified_report_preserves_unmeasured_progress_on_the_saved_card() {
+        let repo = Arc::new(InMemoryKanbanRepo::default());
+        let service = Arc::new(KanbanService::new(repo));
+        service
+            .create_card(
+                "main",
+                "Verified task",
+                None,
+                Some(CardStatus::Ready),
+                None,
+                Some(CardPriority::High),
+                "operator",
+            )
+            .await
+            .unwrap();
+        let worker = TicketWorker::new(
+            service.clone(),
+            TicketWorkerConfig {
+                board_id: "main".into(),
+                claim_unassigned: true,
+                ..Default::default()
+            },
+            Arc::new(CountingExecutor(std::sync::atomic::AtomicUsize::new(0))),
+            None,
+        )
+        .with_report_verifier(Arc::new(HostReceiptVerifier));
+        assert!(worker.work_next().await.unwrap());
+        let saved = service.list_cards("main", None, None).await.unwrap();
+        assert_eq!(saved[0].status, CardStatus::Review);
+        assert_eq!(saved[0].progress, None);
+        assert!(saved[0]
+            .evidence
+            .as_deref()
+            .unwrap()
+            .contains("ticket_execution"));
+    }
+
+    #[tokio::test]
+    async fn evidence_write_failure_does_not_promote_a_card_to_review_or_reward_success() {
+        let repo = Arc::new(InMemoryKanbanRepo::default());
+        let service = Arc::new(KanbanService::new(repo.clone()));
+        service
+            .create_card(
+                "main",
+                "Receipt write must succeed",
+                None,
+                Some(CardStatus::Ready),
+                None,
+                Some(CardPriority::High),
+                "operator",
+            )
+            .await
+            .unwrap();
+        repo.refuse_verified_evidence
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let engine = Arc::new(ProactiveEngine::new(
+            Arc::new(SuggestionInbox::new()),
+            Arc::new(RwLock::new(ProactiveConfig::default())),
+            Arc::new(RwLock::new(SensitivityModel::default())),
+        ));
+        let before = engine
+            .sensitivity_handle()
+            .read()
+            .await
+            .accept_probability(SignalKind::Custom);
+        let worker = TicketWorker::new(
+            service.clone(),
+            TicketWorkerConfig {
+                board_id: "main".into(),
+                claim_unassigned: true,
+                ..Default::default()
+            },
+            Arc::new(CountingExecutor(std::sync::atomic::AtomicUsize::new(0))),
+            Some(engine.clone()),
+        )
+        .with_report_verifier(Arc::new(HostReceiptVerifier));
+        assert!(worker
+            .work_next()
+            .await
+            .unwrap_err()
+            .contains("fixture evidence write failure"));
+        let saved = service.list_cards("main", None, None).await.unwrap();
+        assert_eq!(saved[0].status, CardStatus::InProgress);
+        assert_eq!(saved[0].progress, None);
+        assert_eq!(
+            engine
+                .sensitivity_handle()
+                .read()
+                .await
+                .accept_probability(SignalKind::Custom),
+            before
+        );
     }
 }

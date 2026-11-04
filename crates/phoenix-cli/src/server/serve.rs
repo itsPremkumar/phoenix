@@ -1740,7 +1740,10 @@ fn spawn_proactive_ticket_worker(
                     },
                     executor,
                     engine,
-                );
+                )
+                .with_report_verifier(Arc::new(
+                    phoenix_bot::superagent::RequiredTicketReportVerifier,
+                ));
                 let mut ticker = tokio::time::interval(Duration::from_secs(15));
                 ticker.tick().await;
                 loop {

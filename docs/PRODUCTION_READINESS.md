@@ -100,3 +100,22 @@ actually exercised.
 - [ ] This fix is **not deployed**. The running install still uses the prebuilt
   `main` binary, and `phoenix doctor` still reports the always-on service as
   registered but not running (last exit `exit code 1 after 156s`).
+
+## Autonomous execution — current follow-on gate
+
+See [verified autonomous execution](implementation/VERIFIED_AUTONOMOUS_EXECUTION.md).
+The earlier browser and packaging cases do not certify governed ticket work.
+
+- [x] The worker has a fail-closed host evidence gate. If no trusted verifier is
+  configured, it parks the ticket before calling the executor; unverified
+  progress and positive feedback are not accepted. This is gate behavior, not a
+  working evidence provider.
+- [x] The server currently selects `RequiredTicketReportVerifier`, so autonomous
+  Kanban execution is intentionally blocked until a durable, owner-scoped
+  verification provider is implemented and configured.
+- [ ] Bind board/card/attempt/run identities to authorized assignments and use
+  the existing lease, budgets, approval, cancellation, and durable run journal.
+- [ ] Add native acceptance collectors that verify actual artifacts or test
+  receipts; model prose and a completed run cannot certify success.
+- [ ] Run the six governed browser scenarios and apply the same evidence gate to
+  other autonomous workers.

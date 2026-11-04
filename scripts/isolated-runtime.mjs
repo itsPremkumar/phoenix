@@ -12,6 +12,7 @@ import { ROOT, inspectRepository } from "./production-inventory.mjs";
 import { requireFreshVerificationDirectory, verificationFrontendArtifact } from "./frontend-artifact.mjs";
 export { verificationFrontendArtifact } from "./frontend-artifact.mjs";
 import { modelRequestObservation, scriptedReply, writeScriptedResponse } from "./scripted-provider.mjs";
+import { requireVerificationBinary } from "./verification-binary.mjs";
 
 export function fixtureEnvironment(inherited, { home, temporary, plugins, configPath, token, frontendUrl, dist, frontendDirectory }) {
   const environment = { ...inherited };
@@ -95,8 +96,7 @@ const frontendArtifact = verificationFrontendArtifact(ROOT, process.env.PHOENIX_
 if (frontendArtifact.sourceFingerprint !== inspectRepository(ROOT).verification_input_fingerprint) {
   throw new Error("Verification inputs changed since the frontend artifact was built; rebuild a fresh dedicated artifact");
 }
-const binary = join(ROOT, "target/debug", process.platform === "win32" ? "phoenix-verification.exe" : "phoenix-verification");
-if (!existsSync(binary)) throw new Error("Build the opt-in fixture binary: cargo build -p phoenix-cli --bin phoenix-verification --features verification-runtime --locked -j 1");
+const binary = requireVerificationBinary(ROOT, process.env.CARGO_TARGET_DIR);
 const temporaryRoot = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Temp", "opencode") : join(tmpdir(), "opencode");
 mkdirSync(temporaryRoot, { recursive: true });
 const directory = join(temporaryRoot, `phoenix-runtime-fixture-${randomUUID()}`);
