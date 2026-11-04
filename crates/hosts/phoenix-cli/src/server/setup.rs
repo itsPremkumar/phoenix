@@ -735,17 +735,10 @@ pub async fn build_tooling_with(
         ));
         let activation = plugin_config.entry("phoenix.experts.panel".into()).or_default();
         activation.grants.insert("services.register".into());
-        if activation.enabled {
-            expert_panel.initialize(phoenix_agent::experts::default_panel()).await?;
-        }
-        let plugin = phoenix_plugins::SharedServicePlugin::new(
-            "phoenix.experts.panel",
-            env!("CARGO_PKG_VERSION"),
-            "experts",
-            "routing_catalog",
-            "phoenix.experts.panel",
+        let plugin = phoenix_agent::ExpertPanelPlugin::new(
             expert_panel,
-        )?;
+            phoenix_agent::experts::default_panel(),
+        );
         linked_plugins.register(Arc::new(plugin))?;
     }
     if !delegation_registry_supplied {

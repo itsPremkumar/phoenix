@@ -136,14 +136,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         audit_repository.clone(),
         "local",
     ));
-    host_plugins.push(Arc::new(phoenix_plugins::SharedServicePlugin::new(
-        phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID,
-        env!("CARGO_PKG_VERSION"),
-        "observability",
-        "audit",
-        phoenix_storage_surrealdb::AuditRecorder::SERVICE,
-        audit_recorder,
-    )?));
+    host_plugins.push(Arc::new(
+        phoenix_storage_surrealdb::AuditRecorderPlugin::new(audit_recorder),
+    ));
     if let Some(engine) = graph_engine.as_ref() {
         host_plugins.push(Arc::new(phoenix_graph_engine::GraphPlugin::new(engine.clone())));
     } else if config
@@ -337,34 +332,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     host_plugins.push(Arc::new(phoenix_channels::ChannelsPlugin::new()));
     host_plugins.push(Arc::new(phoenix_evolution::EvolutionPlugin::new()));
     let bot_directory = Arc::new(phoenix_agent::BotDirectory::new(repos.bots()));
-    host_plugins.push(Arc::new(phoenix_plugins::SharedServicePlugin::new(
-        "phoenix.bots.directory",
-        env!("CARGO_PKG_VERSION"),
-        "bots",
-        "directory",
-        "phoenix.bots.directory",
+    host_plugins.push(Arc::new(phoenix_agent::BotDirectoryPlugin::new(
         bot_directory,
-    )?));
+    )));
     let expert_panel = Arc::new(phoenix_agent::experts::ExpertPanelService::new(
         repos.experts(),
     ));
-    if config
-        .plugins
-        .get("phoenix.experts.panel")
-        .is_none_or(|activation| activation.enabled)
-    {
-        expert_panel
-            .initialize(phoenix_agent::experts::default_panel())
-            .await?;
-    }
-    host_plugins.push(Arc::new(phoenix_plugins::SharedServicePlugin::new(
-        "phoenix.experts.panel",
-        env!("CARGO_PKG_VERSION"),
-        "experts",
-        "routing_catalog",
-        "phoenix.experts.panel",
+    host_plugins.push(Arc::new(phoenix_agent::ExpertPanelPlugin::new(
         expert_panel,
-    )?));
+        phoenix_agent::experts::default_panel(),
+    )));
     let memory_service = Arc::new(
         phoenix_memory::MemoryService::with_repository(memory_repository.clone())
             .with_configured_policy(&config.memory)

@@ -53,7 +53,7 @@ pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
 };
-pub use bots::BotDirectory;
+pub use bots::{BotDirectory, BotDirectoryPlugin};
 pub use bot_modes::{BotBehaviorMode, BotBehaviorModePlugin, BotBehaviorModeRegistry, StaticBotBehaviorMode};
 pub use phoenix_subagents::{
     SubagentExtension, SubagentExtensionInfo, SubagentExtensionKind, SubagentExtensionPlugin,
@@ -62,6 +62,7 @@ pub use phoenix_subagents::{
 pub use roles::SpecialistRoleExtension;
 pub use middleware::{AgentMiddleware, MiddlewareContext, MiddlewareRunGuard, MiddlewareStack, ToolGate};
 pub use middleware::AgentMiddlewareRegistry;
+pub use experts::ExpertPanelPlugin;
 pub use middleware_builtins::{
     InputSanitizationMiddleware, LoopDetectionMiddleware, SubagentLimitMiddleware,
     SystemMessageCoalescingMiddleware, TokenBudgetMiddleware,

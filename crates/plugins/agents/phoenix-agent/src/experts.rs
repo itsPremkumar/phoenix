@@ -12,6 +12,8 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use async_trait::async_trait;
+use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use serde::{Deserialize, Serialize};
 
 /// One expert of the panel.
@@ -163,6 +165,49 @@ impl ExpertPanelService {
             enabled: expert.enabled,
             ordinal,
         }
+    }
+}
+
+/// Lifecycle adapter for the durable expert catalog and its one-time defaults.
+pub struct ExpertPanelPlugin {
+    manifest: PluginManifest,
+    service: Arc<ExpertPanelService>,
+    defaults: ExpertPanel,
+}
+
+impl ExpertPanelPlugin {
+    pub const ID: &'static str = "phoenix.experts.panel";
+    pub const SERVICE: &'static str = "phoenix.experts.panel";
+
+    pub fn new(service: Arc<ExpertPanelService>, defaults: ExpertPanel) -> Self {
+        let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
+        manifest.category = Some(PluginCategory::new("experts", "routing_catalog"));
+        manifest.capabilities.push("experts.routing_catalog".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
+        Self {
+            manifest,
+            service,
+            defaults,
+        }
+    }
+}
+
+#[async_trait]
+impl PhoenixPlugin for ExpertPanelPlugin {
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
+    }
+
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        self.service
+            .initialize(self.defaults.clone())
+            .await
+            .map_err(|error| error.to_string())?;
+        context
+            .register_service(Self::SERVICE, self.service.clone())
+            .map_err(|error| error.to_string())
     }
 }
 
