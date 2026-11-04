@@ -54,10 +54,14 @@ pub use approvals::{
     ReviewDecision,
 };
 pub use bots::{BotDirectory, BotDirectoryPlugin};
-pub use bot_modes::{BotBehaviorMode, BotBehaviorModePlugin, BotBehaviorModeRegistry, StaticBotBehaviorMode};
+pub use bot_modes::{
+    BotBehaviorMode, BotBehaviorModePlugin, BotBehaviorModeRegistry,
+    BotBehaviorModeRegistryPlugin, StaticBotBehaviorMode,
+};
 pub use phoenix_subagents::{
     SubagentExtension, SubagentExtensionInfo, SubagentExtensionKind, SubagentExtensionPlugin,
-    SubagentExtensionRegistry, SubagentPresetDefinition, SubagentRoleDefinition,
+    SubagentExtensionRegistry, SubagentExtensionRegistryPlugin, SubagentPresetDefinition,
+    SubagentRoleDefinition,
 };
 pub use roles::SpecialistRoleExtension;
 pub use middleware::{AgentMiddleware, MiddlewareContext, MiddlewareRunGuard, MiddlewareStack, ToolGate};

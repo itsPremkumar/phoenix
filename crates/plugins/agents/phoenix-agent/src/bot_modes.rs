@@ -12,7 +12,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use phoenix_plugins::{PhoenixPlugin, PluginContext, PluginManifest};
+use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
 const MAX_MODE_ID_BYTES: usize = 64;
 const MAX_MODE_INSTRUCTION_BYTES: usize = 4096;
@@ -53,6 +53,9 @@ pub struct BotBehaviorModeRegistry {
 }
 
 impl BotBehaviorModeRegistry {
+    pub const PLUGIN_ID: &'static str = "phoenix.bots.mode_registry";
+    pub const SERVICE: &'static str = "phoenix.bots.mode_registry";
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -98,6 +101,40 @@ impl BotBehaviorModeRegistry {
             .keys()
             .cloned()
             .collect()
+    }
+}
+
+/// Lifecycle owner for the host-local bot behavior mode catalog.
+pub struct BotBehaviorModeRegistryPlugin {
+    manifest: PluginManifest,
+    registry: Arc<BotBehaviorModeRegistry>,
+}
+
+impl BotBehaviorModeRegistryPlugin {
+    pub fn new(registry: Arc<BotBehaviorModeRegistry>) -> Self {
+        let mut manifest = PluginManifest::new(
+            BotBehaviorModeRegistry::PLUGIN_ID,
+            env!("CARGO_PKG_VERSION"),
+        );
+        manifest.category = Some(PluginCategory::new("bots", "mode_registry"));
+        manifest.capabilities.push("bots.mode_registry".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
+        Self { manifest, registry }
+    }
+}
+
+#[async_trait]
+impl PhoenixPlugin for BotBehaviorModeRegistryPlugin {
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
+    }
+
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        context
+            .register_service(BotBehaviorModeRegistry::SERVICE, self.registry.clone())
+            .map_err(|error| error.to_string())
     }
 }
 

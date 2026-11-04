@@ -29,6 +29,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock, RwLock};
 
 use async_trait::async_trait;
+use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
+
+use async_trait::async_trait;
 use phoenix_config::DelegationConfig;
 use phoenix_plugins::{PhoenixPlugin, PluginContext, PluginManifest};
 use serde_json::{json, Value};
@@ -446,6 +449,9 @@ pub struct DelegationRegistry {
 }
 
 impl DelegationRegistry {
+    pub const PLUGIN_ID: &'static str = "phoenix.subagents.provider_registry";
+    pub const SERVICE: &'static str = "phoenix.subagents.provider_registry";
+
     pub fn new() -> Self {
         let registry = Self::default();
         registry.register(Arc::new(DefaultDelegationProvider));
@@ -598,6 +604,42 @@ impl DelegationRegistry {
         self.get(name).ok_or_else(|| {
             DelegationRouteError(format!("{} No subagent was started.", info.reason))
         })
+    }
+}
+
+/// Lifecycle owner for the host-local delegation provider catalog.
+pub struct DelegationRegistryPlugin {
+    manifest: PluginManifest,
+    registry: Arc<DelegationRegistry>,
+}
+
+impl DelegationRegistryPlugin {
+    pub fn new(registry: Arc<DelegationRegistry>) -> Self {
+        let mut manifest = PluginManifest::new(
+            DelegationRegistry::PLUGIN_ID,
+            env!("CARGO_PKG_VERSION"),
+        );
+        manifest.category = Some(PluginCategory::new("subagents", "provider_registry"));
+        manifest
+            .capabilities
+            .push("subagents.provider_registry".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
+        Self { manifest, registry }
+    }
+}
+
+#[async_trait]
+impl PhoenixPlugin for DelegationRegistryPlugin {
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
+    }
+
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        context
+            .register_service(DelegationRegistry::SERVICE, self.registry.clone())
+            .map_err(|error| error.to_string())
     }
 }
 

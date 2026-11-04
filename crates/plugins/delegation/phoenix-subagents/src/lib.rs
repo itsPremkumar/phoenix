@@ -299,6 +299,9 @@ pub struct SubagentExtensionRegistry {
 }
 
 impl SubagentExtensionRegistry {
+    pub const PLUGIN_ID: &'static str = "phoenix.subagents.extension_registry";
+    pub const SERVICE: &'static str = "phoenix.subagents.extension_registry";
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -384,6 +387,45 @@ impl SubagentExtensionRegistry {
     }
 }
 
+/// Lifecycle owner for the host-local subagent extension catalog.
+pub struct SubagentExtensionRegistryPlugin {
+    manifest: phoenix_plugins::PluginManifest,
+    registry: std::sync::Arc<SubagentExtensionRegistry>,
+}
+
+impl SubagentExtensionRegistryPlugin {
+    pub fn new(registry: std::sync::Arc<SubagentExtensionRegistry>) -> Self {
+        let mut manifest = phoenix_plugins::PluginManifest::new(
+            SubagentExtensionRegistry::PLUGIN_ID,
+            env!("CARGO_PKG_VERSION"),
+        );
+        manifest.category = Some(phoenix_plugins::PluginCategory::new(
+            "subagents",
+            "extension_registry",
+        ));
+        manifest
+            .capabilities
+            .push("subagents.extension_registry".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
+        Self { manifest, registry }
+    }
+}
+
+#[async_trait::async_trait]
+impl phoenix_plugins::PhoenixPlugin for SubagentExtensionRegistryPlugin {
+    fn manifest(&self) -> phoenix_plugins::PluginManifest {
+        self.manifest.clone()
+    }
+
+    async fn activate(&self, context: phoenix_plugins::PluginContext) -> Result<(), String> {
+        context
+            .register_service(SubagentExtensionRegistry::SERVICE, self.registry.clone())
+            .map_err(|error| error.to_string())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubagentExtensionInfo {
@@ -404,8 +446,8 @@ pub struct SubagentExtensionPlugin {
 }
 
 impl SubagentExtensionPlugin {
-    pub const REGISTRY_SERVICE: &'static str = "phoenix.subagents.extension_registry";
-    pub const REGISTRY_PLUGIN: &'static str = "phoenix.subagents.extension_registry";
+    pub const REGISTRY_SERVICE: &'static str = SubagentExtensionRegistry::SERVICE;
+    pub const REGISTRY_PLUGIN: &'static str = SubagentExtensionRegistry::PLUGIN_ID;
 
     pub fn new(extension: std::sync::Arc<dyn SubagentExtension>) -> Result<Self, String> {
         validate_extension(extension.as_ref())?;

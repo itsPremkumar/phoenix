@@ -83,7 +83,7 @@ crates/
 │   ├── observability/                    # logs, traces, metrics, audit contracts
 │   ├── network/                          # HTTP client, websocket transport, protocol helpers
 │   ├── config/                           # if config remains separate from kernel contracts
-│   └── utilities/                        # narrowly scoped general-purpose support packages
+│   └── utilities/                        # naaarrowly scoped general-purpose support packages
 │
 ├── contracts/                            # provider-neutral contracts grouped by domain
 │   ├── models/                            # model request/response/capability/usage types

@@ -563,16 +563,20 @@ pub async fn build_tooling_with(
         .any(|plugin| plugin.manifest().id == phoenix_memory::MemoryPlugin::ID);
     let delegation_registry_supplied = extra_plugins
         .iter()
-        .any(|plugin| plugin.manifest().id == "phoenix.subagents.provider_registry");
+        .any(|plugin| {
+            plugin.manifest().id == phoenix_agent::delegation::DelegationRegistry::PLUGIN_ID
+        });
     let subagent_extensions_supplied = extra_plugins
         .iter()
-        .any(|plugin| plugin.manifest().id == "phoenix.subagents.extension_registry");
+        .any(|plugin| {
+            plugin.manifest().id == phoenix_agent::SubagentExtensionRegistry::PLUGIN_ID
+        });
     let letta_plugin_supplied = extra_plugins
         .iter()
         .any(|plugin| plugin.manifest().id == phoenix_letta::LettaPlugin::ID);
     let expert_panel_supplied = extra_plugins
         .iter()
-        .any(|plugin| plugin.manifest().id == "phoenix.experts.panel");
+        .any(|plugin| plugin.manifest().id == phoenix_agent::ExpertPanelPlugin::ID);
     let audit_plugin_supplied = extra_plugins.iter().any(|plugin| {
         plugin.manifest().id == phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID
     });
@@ -733,7 +737,9 @@ pub async fn build_tooling_with(
         let expert_panel = Arc::new(phoenix_agent::experts::ExpertPanelService::new(
             Arc::new(store.clone()),
         ));
-        let activation = plugin_config.entry("phoenix.experts.panel".into()).or_default();
+        let activation = plugin_config
+            .entry(phoenix_agent::ExpertPanelPlugin::ID.into())
+            .or_default();
         activation.grants.insert("services.register".into());
         let plugin = phoenix_agent::ExpertPanelPlugin::new(
             expert_panel,
@@ -742,49 +748,30 @@ pub async fn build_tooling_with(
         linked_plugins.register(Arc::new(plugin))?;
     }
     if !delegation_registry_supplied {
-        add_builtin_service_plugin(
+        add_builtin_plugin(
             &mut linked_plugins,
             &mut plugin_config,
-            phoenix_plugins::SharedServicePlugin::new(
-                "phoenix.subagents.provider_registry",
-                env!("CARGO_PKG_VERSION"),
-                "subagents",
-                "provider_registry",
-                "phoenix.subagents.provider_registry",
+            phoenix_agent::delegation::DelegationRegistryPlugin::new(
                 // Each plugin host owns its provider catalog. The global handle remains for
                 // compatibility-only AgentRunner constructors, but must not couple server
                 // instances or let one host's plugin lifecycle mutate another's routes.
                 Arc::new(phoenix_agent::delegation::DelegationRegistry::new()),
-            )?,
+            ),
         )?;
     }
     if !subagent_extensions_supplied {
         let extensions = Arc::new(phoenix_agent::SubagentExtensionRegistry::new());
-        add_builtin_service_plugin(
+        add_builtin_plugin(
             &mut linked_plugins,
             &mut plugin_config,
-            phoenix_plugins::SharedServicePlugin::new(
-                "phoenix.subagents.extension_registry",
-                env!("CARGO_PKG_VERSION"),
-                "subagents",
-                "extension_registry",
-                "phoenix.subagents.extension_registry",
-                extensions,
-            )?,
+            phoenix_agent::SubagentExtensionRegistryPlugin::new(extensions),
         )?;
     }
     let bot_modes = Arc::new(phoenix_agent::BotBehaviorModeRegistry::new());
-    add_builtin_service_plugin(
+    add_builtin_plugin(
         &mut linked_plugins,
         &mut plugin_config,
-        phoenix_plugins::SharedServicePlugin::new(
-            "phoenix.bots.mode_registry",
-            env!("CARGO_PKG_VERSION"),
-            "bots",
-            "mode_registry",
-            "phoenix.bots.mode_registry",
-            bot_modes.clone(),
-        )?,
+        phoenix_agent::BotBehaviorModeRegistryPlugin::new(bot_modes.clone()),
     )?;
     // Built-in behavior modes contribute bounded prompt focus only. They never alter host tools,
     // permissions, budgets, or approval requirements, and bot profiles must opt into a mode.
@@ -826,7 +813,7 @@ pub async fn build_tooling_with(
         let activation = plugin_config.entry(manifest.id).or_default();
         activation
             .accessible_services
-            .insert("phoenix.subagents.extension_registry".into());
+            .insert(phoenix_agent::SubagentExtensionRegistry::SERVICE.into());
         linked_plugins.register(Arc::new(plugin))?;
     }
     for role in phoenix_agent::SpecialistRoleExtension::BUILT_INS {
@@ -837,7 +824,7 @@ pub async fn build_tooling_with(
         let activation = plugin_config.entry(manifest.id).or_default();
         activation
             .accessible_services
-            .insert("phoenix.subagents.extension_registry".into());
+            .insert(phoenix_agent::SubagentExtensionRegistry::SERVICE.into());
         linked_plugins.register(Arc::new(plugin))?;
     }
     if !config.security.workspace_roots.is_empty()
@@ -991,10 +978,10 @@ pub async fn build_tooling_with(
             activation.grants.insert("services.register".into());
             linked_plugins.register(plugin)?;
         } else if id == phoenix_memory::MemoryPlugin::ID
-            || id == "phoenix.bots.directory"
-            || id == "phoenix.bots.mode_registry"
-            || id == "phoenix.subagents.provider_registry"
-            || id == "phoenix.subagents.extension_registry"
+            || id == phoenix_agent::BotDirectoryPlugin::ID
+            || id == phoenix_agent::BotBehaviorModeRegistry::PLUGIN_ID
+            || id == phoenix_agent::delegation::DelegationRegistry::PLUGIN_ID
+            || id == phoenix_agent::SubagentExtensionRegistry::PLUGIN_ID
         {
             let activation = plugin_config.entry(id).or_default();
             // These selected runtime services back existing agent functionality. Activate them
@@ -1013,7 +1000,7 @@ pub async fn build_tooling_with(
             // contribution by default, but honor an explicit plugin disable in operator config.
             plugin_config.entry(id).or_default();
             linked_plugins.register(plugin)?;
-        } else if id == "phoenix.experts.panel" {
+        } else if id == phoenix_agent::ExpertPanelPlugin::ID {
             let activation = plugin_config.entry(id).or_default();
             activation.grants.insert("services.register".into());
             linked_plugins.register(plugin)?;
@@ -1032,7 +1019,7 @@ pub async fn build_tooling_with(
             let activation = plugin_config.entry(id).or_default();
             activation
                 .accessible_services
-                .insert("phoenix.subagents.extension_registry".into());
+                .insert(phoenix_agent::SubagentExtensionRegistry::SERVICE.into());
             linked_plugins.register(plugin)?;
         } else if matches!(
             id.as_str(),
@@ -1098,13 +1085,13 @@ pub async fn build_tooling_with(
         "phoenix.scheduler.service",
     )?);
     let bot_modes = plugin_host.service::<phoenix_agent::BotBehaviorModeRegistry>(
-        "phoenix.bots.mode_registry",
+        phoenix_agent::BotBehaviorModeRegistry::SERVICE,
     )?;
     let delegation_registry = plugin_host.service::<phoenix_agent::delegation::DelegationRegistry>(
-        "phoenix.subagents.provider_registry",
+        phoenix_agent::delegation::DelegationRegistry::SERVICE,
     )?;
     let subagent_extensions = plugin_host.service::<phoenix_agent::SubagentExtensionRegistry>(
-        "phoenix.subagents.extension_registry",
+        phoenix_agent::SubagentExtensionRegistry::SERVICE,
     )?;
     let mut tools = phoenix_tools::ToolRegistry::plugin_host(&tool_policy)?;
     tools = tools.with_runtime_service(plugin_host.service::<phoenix_storage_surrealdb::AuditRecorder>(
@@ -1257,10 +1244,15 @@ pub async fn build_tooling_with(
         )?;
         tools = tools.with_runtime_service(service)?;
     }
-    match plugin_host.service::<phoenix_agent::experts::ExpertPanelService>("phoenix.experts.panel") {
+    match plugin_host.service::<phoenix_agent::experts::ExpertPanelService>(
+        phoenix_agent::ExpertPanelPlugin::SERVICE,
+    ) {
         Ok(service) => tools = tools.with_runtime_service(service)?,
         Err(error) => {
-            tools = tools.with_unavailable_plugin("phoenix.experts.panel", error.to_string())?;
+            tools = tools.with_unavailable_plugin(
+                phoenix_agent::ExpertPanelPlugin::ID,
+                error.to_string(),
+            )?;
             tracing::warn!(%error, "expert catalog plugin unavailable; expert routes will report this explicitly");
         }
     }

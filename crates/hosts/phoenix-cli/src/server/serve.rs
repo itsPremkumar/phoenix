@@ -480,7 +480,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         })
         .transpose()?;
     let bot_repository = plugin_host
-        .service::<phoenix_agent::BotDirectory>("phoenix.bots.directory")?
+        .service::<phoenix_agent::BotDirectory>(phoenix_agent::BotDirectoryPlugin::SERVICE)?
         .repository();
     // The plugin mounted (and therefore activated) above; re-acquire the
     // harness handle for the API surface and the supervised host loop.
