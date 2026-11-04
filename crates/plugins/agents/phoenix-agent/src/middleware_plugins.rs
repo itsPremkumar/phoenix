@@ -19,6 +19,40 @@ use crate::middleware_builtins::{
 
 type FactoryBuilder = Arc<dyn Fn(&Value) -> Result<AgentMiddlewareFactory, String> + Send + Sync>;
 
+/// Lifecycle owner for the service used by middleware contribution plugins.
+pub struct AgentMiddlewareRegistryPlugin {
+    manifest: PluginManifest,
+    registry: Arc<AgentMiddlewareRegistry>,
+}
+
+impl AgentMiddlewareRegistryPlugin {
+    pub fn new(registry: Arc<AgentMiddlewareRegistry>) -> Self {
+        let mut manifest = PluginManifest::new(
+            AgentMiddlewareRegistry::PLUGIN_ID,
+            env!("CARGO_PKG_VERSION"),
+        );
+        manifest.category = Some(PluginCategory::new("agent", "middleware_registry"));
+        manifest.capabilities.push("agent.middleware.registry".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
+        Self { manifest, registry }
+    }
+}
+
+#[async_trait::async_trait]
+impl PhoenixPlugin for AgentMiddlewareRegistryPlugin {
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
+    }
+
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        context
+            .register_service(AgentMiddlewareRegistry::SERVICE, self.registry.clone())
+            .map_err(|error| error.to_string())
+    }
+}
+
 /// Lifecycle-managed middleware contribution.
 pub struct AgentMiddlewarePlugin {
     manifest: PluginManifest,

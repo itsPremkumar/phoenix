@@ -706,17 +706,12 @@ pub async fn build_tooling_with(
         phoenix_scheduler::SchedulerPlugin::new(scheduler),
     )?;
     let middleware_registry = Arc::new(phoenix_agent::AgentMiddlewareRegistry::default());
-    add_builtin_service_plugin(
+    add_builtin_plugin(
         &mut linked_plugins,
         &mut plugin_config,
-        phoenix_plugins::SharedServicePlugin::new(
-            phoenix_agent::AgentMiddlewareRegistry::PLUGIN_ID,
-            env!("CARGO_PKG_VERSION"),
-            "agent",
-            "middleware_registry",
-            phoenix_agent::AgentMiddlewareRegistry::SERVICE,
+        phoenix_agent::middleware_plugins::AgentMiddlewareRegistryPlugin::new(
             middleware_registry.clone(),
-        )?,
+        ),
     )?;
     for plugin in phoenix_agent::middleware_plugins::AgentMiddlewarePlugin::builtin_plugins(
         middleware_registry.clone(),
