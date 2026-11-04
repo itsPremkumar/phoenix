@@ -30,7 +30,9 @@ use serde::{Deserialize, Serialize};
 
 pub mod automations;
 pub mod cron;
+pub mod plugin;
 pub mod schedule;
+pub use plugin::SchedulerPlugin;
 pub use schedule::{parse, Schedule, ScheduleError};
 
 /// The scheduler settings.

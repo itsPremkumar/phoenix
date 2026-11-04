@@ -705,17 +705,10 @@ pub async fn build_tooling_with(
             linked_plugins.register(plugin)?;
         }
     }
-    add_builtin_service_plugin(
+    add_builtin_plugin(
         &mut linked_plugins,
         &mut plugin_config,
-        phoenix_plugins::SharedServicePlugin::new(
-            "phoenix.orchestration.scheduler",
-            env!("CARGO_PKG_VERSION"),
-            "orchestration",
-            "scheduler",
-            "phoenix.scheduler.service",
-            scheduler,
-        )?,
+        phoenix_scheduler::SchedulerPlugin::new(scheduler),
     )?;
     let middleware_registry = Arc::new(phoenix_agent::AgentMiddlewareRegistry::default());
     add_builtin_service_plugin(
@@ -1352,6 +1345,23 @@ where
     // permission requested by the adapter. No tool or data access permission is implied.
     activation.enabled = true;
     activation.grants.insert("services.register".into());
+    plugins.register(Arc::new(plugin))
+}
+
+fn add_builtin_plugin<P>(
+    plugins: &mut phoenix_plugins::PluginSet,
+    config: &mut std::collections::BTreeMap<String, phoenix_plugins::PluginActivation>,
+    plugin: P,
+) -> Result<(), phoenix_plugins::PluginError>
+where
+    P: phoenix_plugins::PhoenixPlugin + 'static,
+{
+    let manifest = phoenix_plugins::PhoenixPlugin::manifest(&plugin);
+    let activation = config.entry(manifest.id.clone()).or_default();
+    activation.enabled = true;
+    activation
+        .grants
+        .extend(manifest.requested_permissions.iter().cloned());
     plugins.register(Arc::new(plugin))
 }
 
