@@ -92,9 +92,20 @@ impl phoenix_plugins::PhoenixPlugin for EvolutionPlugin {
         ]);
         manifest.requested_permissions.insert("cognition.evolution".into());
         manifest
+            .requested_permissions
+            .insert("routes.register".into());
+        manifest
     }
 
-    async fn activate(&self, _context: phoenix_plugins::PluginContext) -> std::result::Result<(), String> {
+    async fn activate(&self, context: phoenix_plugins::PluginContext) -> std::result::Result<(), String> {
+        // The evidence-driven evolution HTTP surface is plugin-owned; the API host mounts this
+        // contribution behind its shared transport policy.
+        if let Err(error) = context.register_route(
+            format!("/api/plugins/{}/v1", Self::ID),
+            crate::create_router(),
+        ) {
+            tracing::warn!(plugin = Self::ID, %error, "the evolution route surface was not mounted");
+        }
         tracing::info!(plugin = Self::ID, "evolution plugin activated");
         Ok(())
     }

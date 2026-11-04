@@ -38,11 +38,24 @@ impl PhoenixPlugin for CodeIntelPlugin {
             "codeintel.repomap".into(),
             "codeintel.ast".into(),
         ]);
-        manifest.requested_permissions.insert("developer.codeintel".into());
+        manifest
+            .requested_permissions
+            .insert("developer.codeintel".into());
+        manifest
+            .requested_permissions
+            .insert("routes.register".into());
         manifest
     }
 
-    async fn activate(&self, _context: PluginContext) -> Result<(), String> {
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        // The code intelligence HTTP surface is plugin-owned; the API host mounts this
+        // contribution behind its shared transport policy.
+        if let Err(error) = context.register_route(
+            format!("/api/plugins/{}/v1", Self::ID),
+            create_router(),
+        ) {
+            tracing::warn!(plugin = Self::ID, %error, "the codeintel route surface was not mounted");
+        }
         tracing::info!(plugin = Self::ID, "codeintel plugin activated");
         Ok(())
     }

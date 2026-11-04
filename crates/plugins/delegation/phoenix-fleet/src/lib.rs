@@ -35,9 +35,20 @@ impl PhoenixPlugin for FleetPlugin {
         ]);
         manifest.requested_permissions.insert("agents.fleet".into());
         manifest
+            .requested_permissions
+            .insert("routes.register".into());
+        manifest
     }
 
-    async fn activate(&self, _context: PluginContext) -> Result<(), String> {
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        // The fleet supervision HTTP surface is plugin-owned; the API host mounts this
+        // contribution behind its shared transport policy.
+        if let Err(error) = context.register_route(
+            format!("/api/plugins/{}/v1", Self::ID),
+            crate::create_router(),
+        ) {
+            tracing::warn!(plugin = Self::ID, %error, "the fleet route surface was not mounted");
+        }
         tracing::info!(plugin = Self::ID, "fleet plugin activated");
         Ok(())
     }

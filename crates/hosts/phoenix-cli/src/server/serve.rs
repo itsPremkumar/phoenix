@@ -1170,47 +1170,12 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // plugins through the kernel's `api.routes` seam during activation.
 
     // Mount Fleet Plugin routes
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_fleet::FleetPlugin::ID,
-        "/api/plugins/phoenix.fleet.core/v1",
-        phoenix_fleet::create_router(),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.fleet.core API routes");
-    }
+    // The fleet, code intelligence, messaging channels and evolution route surfaces are
+    // contributed by their lifecycle-managed plugins through the kernel's `api.routes` seam
+    // during activation.
 
     // The Company OS route surface is contributed by its lifecycle-managed plugin through the
     // kernel's `api.routes` seam during activation.
-
-    // Mount Code Intelligence Plugin routes
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_codeintel::CodeIntelPlugin::ID,
-        "/api/plugins/phoenix.codeintel.core/v1",
-        phoenix_codeintel::create_router(),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.codeintel.core API routes");
-    }
-
-    // Mount Messaging Channels Plugin routes
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_channels::ChannelsPlugin::ID,
-        "/api/plugins/phoenix.channels.core/v1",
-        phoenix_channels::router::create_router(),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.channels.core API routes");
-    }
-
-    // Mount Evidence-Driven Evolution Plugin routes
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_evolution::EvolutionPlugin::ID,
-        "/api/plugins/phoenix.evolution.core/v1",
-        phoenix_evolution::create_router(),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.evolution.core API routes");
-    }
 
     // Messages, kanban and projects route surfaces are contributed by their lifecycle-managed
     // plugins through the kernel's `api.routes` seam during activation.
