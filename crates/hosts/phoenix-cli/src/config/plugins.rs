@@ -20,27 +20,9 @@ use phoenix_plugins::{PluginState, PluginStatus, Registry};
 
 use crate::cli::{PluginsArgs, PluginsSubcommand};
 
-/// The registry root.
-///
-/// The registry lives beside the Phoenix home so it survives a workspace change, and falls
-/// back to the working directory when no home is configured.
-pub fn registry_root() -> std::path::PathBuf {
-    if let Ok(home) = std::env::var("PHOENIX_HOME") {
-        return std::path::PathBuf::from(home).join("plugins");
-    }
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        return std::path::PathBuf::from(appdata)
-            .join("phoenix")
-            .join("plugins");
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        return std::path::PathBuf::from(home)
-            .join(".config")
-            .join("phoenix")
-            .join("plugins");
-    }
-    std::path::PathBuf::from(".phoenix").join("plugins")
-}
+/// The registry root, moved to `phoenix-host-composition` with the composition root it
+/// serves; the CLI keeps the same import path for its existing users.
+pub use phoenix_host_composition::registry_root;
 
 /// Run `phoenix plugins`.
 pub async fn run(args: PluginsArgs) -> Result<()> {

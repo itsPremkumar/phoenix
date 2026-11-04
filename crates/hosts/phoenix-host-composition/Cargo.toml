@@ -1,0 +1,50 @@
+[package]
+name = "phoenix-host-composition"
+description = "Phoenix host composition root: assembles the linked plugin host, tool policy and tool registry from operator configuration"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-agent.workspace = true
+phoenix-bot.workspace = true
+phoenix-channels.workspace = true
+phoenix-cognition.workspace = true
+phoenix-company.workspace = true
+phoenix-config.workspace = true
+phoenix-continuity.workspace = true
+phoenix-concurrency.workspace = true
+phoenix-core.workspace = true
+phoenix-evolution.workspace = true
+phoenix-execpolicy.workspace = true
+phoenix-fleet.workspace = true
+phoenix-governance.workspace = true
+phoenix-graph-engine.workspace = true
+phoenix-kanban.workspace = true
+phoenix-letta.workspace = true
+phoenix-memory.workspace = true
+phoenix-messages.workspace = true
+phoenix-models.workspace = true
+phoenix-orchestrator.workspace = true
+phoenix-persistence.workspace = true
+phoenix-plugins.workspace = true
+phoenix-proactive.workspace = true
+phoenix-projects.workspace = true
+phoenix-sandbox.workspace = true
+phoenix-codeintel.workspace = true
+phoenix-scheduler.workspace = true
+phoenix-storage-surrealdb.workspace = true
+phoenix-subagents = { workspace = true, features = ["surreal"] }
+phoenix-superagent.workspace = true
+phoenix-swarm.workspace = true
+phoenix-tools.workspace = true
+phoenix-trust.workspace = true
+phoenix-workforce.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -21,6 +21,7 @@ required-features = ["verification-runtime"]
 verification-runtime = []
 
 [dependencies]
+phoenix-host-composition.workspace = true
 phoenix-storage-surrealdb.workspace = true
 axum.workspace = true
 tracing-subscriber.workspace = true
