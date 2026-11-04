@@ -115,7 +115,7 @@ pub use self::approval_repository::ApprovalRepository;
 pub use self::artifact_repository::ArtifactRepository;
 pub use self::assistant_repository::AssistantRepository;
 pub use self::audit::AuditRow;
-pub use self::audit_recorder::AuditRecorder;
+pub use self::audit_recorder::{AuditRecorder, AuditRecorderPlugin};
 pub use self::audit_repository::AuditReadRepository;
 pub use self::automations::{
     AutomationReceiptRow, AutomationRepository, AutomationRow, AutomationRunRow,

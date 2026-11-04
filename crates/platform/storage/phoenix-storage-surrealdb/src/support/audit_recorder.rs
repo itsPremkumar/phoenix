@@ -2,6 +2,7 @@
 
 use crate::AuditReadRepository;
 use phoenix_core::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
+use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
@@ -160,5 +161,40 @@ impl AuditRecorder {
             event = event.with_run(run_id);
         }
         self.record(event).await;
+    }
+}
+
+/// Plugin boundary that exposes the primary-store audit recorder to host services.
+pub struct AuditRecorderPlugin {
+    manifest: PluginManifest,
+    service: Arc<AuditRecorder>,
+}
+
+impl AuditRecorderPlugin {
+    pub fn new(service: Arc<AuditRecorder>) -> Self {
+        let mut manifest = PluginManifest::new(AuditRecorder::PLUGIN_ID, env!("CARGO_PKG_VERSION"));
+        manifest.category = Some(PluginCategory::new("observability", "audit"));
+        manifest.capabilities.push("audit.record".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
+        Self { manifest, service }
+    }
+
+    pub fn service(&self) -> &Arc<AuditRecorder> {
+        &self.service
+    }
+}
+
+#[async_trait::async_trait]
+impl PhoenixPlugin for AuditRecorderPlugin {
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
+    }
+
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        context
+            .register_service(AuditRecorder::SERVICE, self.service.clone())
+            .map_err(|error| error.to_string())
     }
 }

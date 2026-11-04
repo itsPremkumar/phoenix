@@ -684,17 +684,12 @@ pub async fn build_tooling_with(
     let mut plugin_config = config.plugins.clone();
     let mut linked_plugins = phoenix_plugins::PluginSet::new();
     if !audit_plugin_supplied {
-        add_builtin_service_plugin(
+        add_builtin_plugin(
             &mut linked_plugins,
             &mut plugin_config,
-            phoenix_plugins::SharedServicePlugin::new(
-                phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID,
-                env!("CARGO_PKG_VERSION"),
-                "observability",
-                "audit",
-                phoenix_storage_surrealdb::AuditRecorder::SERVICE,
-                Arc::new(phoenix_storage_surrealdb::AuditRecorder::new(store.clone())),
-            )?,
+            phoenix_storage_surrealdb::AuditRecorderPlugin::new(Arc::new(
+                phoenix_storage_surrealdb::AuditRecorder::new(store.clone()),
+            )),
         )?;
     }
     if let Some(memory) = tool_policy.memory.clone() {
