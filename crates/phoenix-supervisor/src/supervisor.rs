@@ -325,7 +325,6 @@ impl Supervisor {
                             }
                         }
                         if last_health.elapsed() >= health_interval {
-                            last_health = Instant::now();
                             // A server that is still starting up is not an unhealthy
                             // server. The grace period keeps the first probe from
                             // counting a slow start as a failure.
@@ -353,6 +352,7 @@ impl Supervisor {
                                     }
                                 }
                             }
+                            last_health = Instant::now();
                         }
                         if let Some(interval) = recovery_interval {
                             if last_recovery.elapsed() >= interval {

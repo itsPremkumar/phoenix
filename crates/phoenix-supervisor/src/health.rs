@@ -113,6 +113,12 @@ impl HealthProbe {
         if report.status_code == Some(404) {
             return self.probe_route("/api/health").await;
         }
+        if report.state == HealthState::Unreachable {
+            let live = self.probe_route("/api/live").await;
+            if live.state == HealthState::Healthy {
+                return live;
+            }
+        }
         report
     }
 

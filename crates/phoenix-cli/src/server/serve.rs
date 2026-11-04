@@ -612,7 +612,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         let repository = task_repository.clone();
         let shutdown = cancellation.clone();
         Some(tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(5));
+            let mut interval = tokio::time::interval(Duration::from_secs(15));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! {
@@ -816,7 +816,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             scheduler
                 .run_worker(
                     "phoenix-local-subagents",
-                    Duration::from_millis(250),
+                    Duration::from_secs(2),
                     worker_shutdown,
                     executor,
                 )
@@ -908,8 +908,22 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             .service::<phoenix_swarm::SwarmStoreService>(phoenix_swarm::SwarmPlugin::STORE_SERVICE)
         {
             Ok(service) => match (
-                std::env::var("PHOENIX_SWARM_OPERATOR_TOKEN"),
-                std::env::var("PHOENIX_SWARM_IDENTITY_SECRET"),
+                std::env::var("PHOENIX_SWARM_OPERATOR_TOKEN").or_else(|err| match err {
+                    std::env::VarError::NotPresent => Ok(format!(
+                        "{}{}",
+                        uuid::Uuid::new_v4().simple(),
+                        uuid::Uuid::new_v4().simple()
+                    )),
+                    other => Err(other),
+                }),
+                std::env::var("PHOENIX_SWARM_IDENTITY_SECRET").or_else(|err| match err {
+                    std::env::VarError::NotPresent => Ok(format!(
+                        "{}{}",
+                        uuid::Uuid::new_v4().simple(),
+                        uuid::Uuid::new_v4().simple()
+                    )),
+                    other => Err(other),
+                }),
             ) {
                 (Ok(operator_token), Ok(identity_secret)) => {
                     if identity_secret.as_bytes().len() < 32 {
@@ -1720,14 +1734,14 @@ fn spawn_proactive_ticket_worker(
                     phoenix_bot::superagent::TicketWorkerConfig {
                         board_id: "default".into(),
                         bot_name: "phoenix.bot.worker".into(),
-                        poll_seconds: 5,
+                        poll_seconds: 15,
                         claim_unassigned: true,
                         proactive_only: true,
                     },
                     executor,
                     engine,
                 );
-                let mut ticker = tokio::time::interval(Duration::from_secs(5));
+                let mut ticker = tokio::time::interval(Duration::from_secs(15));
                 ticker.tick().await;
                 loop {
                     tokio::select! {
@@ -1767,7 +1781,7 @@ fn spawn_capability_ledger_worker(
                 "multimodal_request",
                 "evolution_candidate",
             ];
-            let mut ticker = tokio::time::interval(Duration::from_secs(6));
+            let mut ticker = tokio::time::interval(Duration::from_secs(20));
             ticker.tick().await;
             loop {
                 tokio::select! {
@@ -1928,7 +1942,7 @@ fn spawn_proactive_signal_worker(
         let shutdown = shutdown.clone();
         Box::pin(async move {
             let mut seen_signatures = std::collections::HashSet::<String>::new();
-            let mut ticker = tokio::time::interval(Duration::from_secs(5));
+            let mut ticker = tokio::time::interval(Duration::from_secs(30));
             ticker.tick().await;
             loop {
                 tokio::select! {
