@@ -234,7 +234,7 @@ detects a candidate that *drops* content (a regression) very well, but it cannot
 an improvement: the baseline already matches it best. To demonstrate an improvement, use a
 **golden** dataset, whose requirements are written independently of the artifact, or a
 provider-generated dataset. This is covered by the tests in
-`crates/phoenix-evolution/tests/end_to_end.rs`.
+`crates/plugins/learning/phoenix-evolution/tests/end_to_end.rs`.
 
 ## 9. Upstream guardrails and where they live in Phoenix
 

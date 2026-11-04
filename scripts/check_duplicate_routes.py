@@ -11,7 +11,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-ROOT = Path("crates/phoenix-api/src")
+ROOT = Path("crates/hosts/phoenix-api/src")
 METHOD_RE = re.compile(r"\b(get|post|put|delete|patch|any)\s*\(")
 ROUTE_RE = re.compile(r"\.route\(\s*\"([^\"]+)\"\s*,\s*(.+?)\)\s*$", re.S)
 

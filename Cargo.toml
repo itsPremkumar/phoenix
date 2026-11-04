@@ -2,158 +2,158 @@
 resolver = "2"
 exclude = ["apps/frontend/src-tauri"]
 members = [
-    "crates/phoenix-core",
-    "crates/phoenix-storage-surrealdb",
-    "crates/phoenix-arch-tests",
-    "crates/phoenix-trust",
-    "crates/phoenix-config",
-    "crates/phoenix-cron",
-    "crates/phoenix-channels",
-    "crates/phoenix-codegraph",
-    "crates/phoenix-documents",
-    "crates/phoenix-voice",
-    "crates/phoenix-browser",
-    "crates/phoenix-decisions",
-    "crates/phoenix-epistemic",
-    "crates/phoenix-brain",
-    "crates/phoenix-evolution",
-    "crates/phoenix-extensions",
-    "crates/phoenix-events",
-    "crates/phoenix-skill-evolution",
-    "crates/phoenix-identity",
-    "crates/phoenix-security",
-    "crates/phoenix-observability",
-    "crates/phoenix-models",
-    "crates/phoenix-memory",
-    "crates/phoenix-pipeline",
-    "crates/phoenix-apply-patch",
-    "crates/phoenix-execpolicy",
-    "crates/phoenix-unified-exec",
-    "crates/phoenix-sandbox",
-    "crates/phoenix-code-mode",
-    "crates/phoenix-tools",
-    "crates/phoenix-skills",
-    "crates/phoenix-office",
-    "crates/phoenix-learning",
-    "crates/phoenix-plugins",
-    "crates/phoenix-plugin-sdk",
-    "crates/phoenix-mcp",
-    "crates/phoenix-hooks",
-    "crates/phoenix-python",
-    "crates/phoenix-a2a",
-    "crates/phoenix-acp",
-    "crates/phoenix-runtime",
-    "crates/phoenix-scheduler",
-    "crates/phoenix-environments",
-    "crates/phoenix-evals",
-    "crates/phoenix-gateway",
-    "crates/phoenix-agent",
-    "crates/phoenix-checkpoint",
-    "crates/phoenix-contracts",
-    "crates/phoenix-orchestrator",
-    "crates/phoenix-recipes",
-    "crates/phoenix-research",
-    "crates/phoenix-web",
-    "crates/phoenix-automations",
-    "crates/phoenix-secrets",
-    "crates/phoenix-api",
-    "crates/phoenix-cli",
-    "crates/phoenix-harness",
-    "crates/phoenix-graph-engine",
-    "crates/phoenix-letta",
-    "crates/phoenix-vitals",
-    "crates/phoenix-supervisor",
-    "crates/phoenix-swarm",
-    "crates/phoenix-swarms",
-    "crates/phoenix-subagents",
-    "crates/phoenix-agent-runtime",
-    "crates/phoenix-agent-types",
-    "crates/phoenix-ansi-escape",
-    "crates/phoenix-async-utils",
-    "crates/phoenix-bwrap",
-    "crates/phoenix-collaboration-mode-templates",
-    "crates/phoenix-command-analysis",
-    "crates/phoenix-diagnostics",
-    "crates/phoenix-experimental-api-macros",
-    "crates/phoenix-file-search",
-    "crates/phoenix-file-watcher",
-    "crates/phoenix-keyring-store",
-    "crates/phoenix-mcp-guidance",
-    "crates/phoenix-otel-trace-websocket",
-    "crates/phoenix-process-hardening",
-    "crates/phoenix-sanitization",
-    "crates/phoenix-tcp-tunnel",
-    "crates/phoenix-terminal-detection",
-    "crates/phoenix-terminal-tool-display",
-    "crates/phoenix-terminal-workspace",
-    "crates/phoenix-update-core",
-    "crates/phoenix-usage-types",
-    "crates/phoenix-provider-types",
-    "crates/phoenix-providers",
-    "crates/phoenix-context-management",
-    "crates/phoenix-agent-engine",
-    "crates/phoenix-agent-sdk",
-    "crates/phoenix-sdk-types",
-    "crates/phoenix-mcp-servers",
-    "crates/phoenix-download-manager",
-    "crates/phoenix-acp-macros",
-    "crates/phoenix-roaming",
-    "crates/phoenix-utils",
-    "crates/phoenix-tui",
-    "crates/phoenix-tui-style",
-    "crates/phoenix-tui-render",
-    "crates/phoenix-tui-permissions",
-    "crates/phoenix-tui-session-picker",
-    "crates/phoenix-tui-usage-overlay",
-    "crates/phoenix-tui-visual-debug",
-    "crates/phoenix-message-types",
-    "crates/phoenix-agent-telemetry",
-    "crates/phoenix-agent-ai",
-    "crates/phoenix-model-catalog",
-    "crates/phoenix-agent-terminal-ui",
-    "crates/phoenix-http-client",
-    "crates/phoenix-core-plugin-common",
-    "crates/phoenix-direct-tool-timing",
-    "crates/phoenix-build-info",
-    "crates/phoenix-install-context",
-    "crates/phoenix-utils-absolute-path",
-    "crates/phoenix-utils-rustls-provider",
-    "crates/phoenix-utils-critical-path",
-    "crates/phoenix-utils-home-dir",
-    "crates/phoenix-attachment-store",
-    "crates/phoenix-agent-graph-store",
-    "crates/phoenix-message-history",
-    "crates/phoenix-workflow",
-    "crates/phoenix-workflow-js",
-    "crates/phoenix-lane",
-    "crates/phoenix-palette",
-    "crates/phoenix-localization",
-    "crates/phoenix-notify",
-    "crates/phoenix-rag",
-    "crates/phoenix-rig-agent",
-    "crates/phoenix-json-repair",
-    "crates/phoenix-superagent",
-    "crates/phoenix-continuity",
-    "crates/phoenix-concurrency",
-    "crates/phoenix-proactive",
-    "crates/phoenix-persistence",
-    "crates/phoenix-governance",
-    "crates/phoenix-workforce",
-    "crates/phoenix-bot",
-    "crates/phoenix-fleet",
-    "crates/phoenix-company",
-    "crates/phoenix-codeintel",
-    "crates/phoenix-filesystem",
-    "crates/phoenix-bash",
-    "crates/phoenix-computer",
-    "crates/phoenix-multimodal",
-    "crates/phoenix-kanban",
-    "crates/phoenix-projects",
-    "crates/phoenix-messages",
-    "crates/phoenix-journal",
-    "crates/phoenix-groupchat",
-    "crates/phoenix-artifact",
-    "crates/phoenix-agent-eye",
+    "crates/kernel/phoenix-core",
+    "crates/platform/storage/phoenix-storage-surrealdb",
+    "crates/kernel/phoenix-arch-tests",
+    "crates/compat/security/phoenix-trust",
+    "crates/kernel/phoenix-config",
+    "crates/compat/scheduling/phoenix-cron",
+    "crates/plugins/protocols/phoenix-channels",
+    "crates/compat/memory/graph/phoenix-codegraph",
+    "crates/plugins/tools/phoenix-documents",
+    "crates/plugins/tools/phoenix-voice",
+    "crates/plugins/tools/phoenix-browser",
+    "crates/plugins/governance/phoenix-decisions",
+    "crates/compat/learning/phoenix-epistemic",
+    "crates/compat/memory/phoenix-brain",
+    "crates/plugins/learning/phoenix-evolution",
+    "crates/plugins/protocols/phoenix-extensions",
+    "crates/kernel/phoenix-events",
+    "crates/compat/learning/phoenix-skill-evolution",
+    "crates/compat/security/phoenix-identity",
+    "crates/platform/security/phoenix-security",
+    "crates/platform/observability/phoenix-observability",
+    "crates/plugins/models/phoenix-models",
+    "crates/plugins/memory/phoenix-memory",
+    "crates/plugins/scheduling/phoenix-pipeline",
+    "crates/plugins/tools/phoenix-apply-patch",
+    "crates/compat/security/phoenix-execpolicy",
+    "crates/plugins/tools/phoenix-unified-exec",
+    "crates/platform/security/phoenix-sandbox",
+    "crates/plugins/tools/phoenix-code-mode",
+    "crates/plugins/tools/phoenix-tools",
+    "crates/plugins/tools/phoenix-skills",
+    "crates/plugins/tools/phoenix-office",
+    "crates/plugins/learning/phoenix-learning",
+    "crates/kernel/phoenix-plugins",
+    "crates/kernel/phoenix-plugin-sdk",
+    "crates/plugins/tools/phoenix-mcp",
+    "crates/plugins/governance/phoenix-hooks",
+    "crates/plugins/tools/phoenix-python",
+    "crates/plugins/protocols/phoenix-a2a",
+    "crates/plugins/protocols/phoenix-acp",
+    "crates/platform/runtime/phoenix-runtime",
+    "crates/plugins/scheduling/phoenix-scheduler",
+    "crates/plugins/tools/phoenix-environments",
+    "crates/plugins/governance/phoenix-evals",
+    "crates/plugins/protocols/phoenix-gateway",
+    "crates/plugins/agents/phoenix-agent",
+    "crates/compat/storage/phoenix-checkpoint",
+    "crates/kernel/phoenix-contracts",
+    "crates/plugins/delegation/phoenix-orchestrator",
+    "crates/plugins/scheduling/phoenix-recipes",
+    "crates/plugins/learning/phoenix-research",
+    "crates/hosts/phoenix-web",
+    "crates/compat/scheduling/phoenix-automations",
+    "crates/compat/security/phoenix-secrets",
+    "crates/hosts/phoenix-api",
+    "crates/hosts/phoenix-cli",
+    "crates/plugins/learning/phoenix-harness",
+    "crates/plugins/memory/phoenix-graph-engine",
+    "crates/compat/memory/phoenix-letta",
+    "crates/plugins/diagnostics/phoenix-vitals",
+    "crates/hosts/phoenix-supervisor",
+    "crates/plugins/delegation/phoenix-swarm",
+    "crates/compat/delegation/phoenix-swarms",
+    "crates/plugins/delegation/phoenix-subagents",
+    "crates/plugins/agents/phoenix-agent-runtime",
+    "crates/contracts/phoenix-agent-types",
+    "crates/compat/desktop/phoenix-ansi-escape",
+    "crates/compat/runtime/phoenix-async-utils",
+    "crates/compat/security/phoenix-bwrap",
+    "crates/platform/utilities/phoenix-collaboration-mode-templates",
+    "crates/plugins/tools/phoenix-command-analysis",
+    "crates/plugins/diagnostics/phoenix-diagnostics",
+    "crates/platform/utilities/phoenix-experimental-api-macros",
+    "crates/plugins/tools/phoenix-file-search",
+    "crates/plugins/tools/phoenix-file-watcher",
+    "crates/compat/security/phoenix-keyring-store",
+    "crates/compat/tools/phoenix-mcp-guidance",
+    "crates/platform/observability/phoenix-otel-trace-websocket",
+    "crates/compat/security/phoenix-process-hardening",
+    "crates/platform/security/phoenix-sanitization",
+    "crates/platform/network/phoenix-tcp-tunnel",
+    "crates/compat/desktop/phoenix-terminal-detection",
+    "crates/compat/desktop/phoenix-terminal-tool-display",
+    "crates/compat/desktop/phoenix-terminal-workspace",
+    "crates/compat/runtime/phoenix-update-core",
+    "crates/contracts/phoenix-usage-types",
+    "crates/contracts/phoenix-provider-types",
+    "crates/compat/models/phoenix-providers",
+    "crates/plugins/agents/phoenix-context-management",
+    "crates/plugins/agents/phoenix-agent-engine",
+    "crates/plugins/agents/phoenix-agent-sdk",
+    "crates/contracts/phoenix-sdk-types",
+    "crates/compat/tools/phoenix-mcp-servers",
+    "crates/platform/runtime/phoenix-download-manager",
+    "crates/plugins/protocols/phoenix-acp-macros",
+    "crates/compat/runtime/phoenix-roaming",
+    "crates/platform/runtime/phoenix-utils",
+    "crates/plugins/desktop/phoenix-tui",
+    "crates/compat/desktop/phoenix-tui-style",
+    "crates/compat/desktop/phoenix-tui-render",
+    "crates/compat/desktop/phoenix-tui-permissions",
+    "crates/compat/desktop/phoenix-tui-session-picker",
+    "crates/compat/desktop/phoenix-tui-usage-overlay",
+    "crates/compat/desktop/phoenix-tui-visual-debug",
+    "crates/contracts/phoenix-message-types",
+    "crates/plugins/agents/phoenix-agent-telemetry",
+    "crates/plugins/agents/phoenix-agent-ai",
+    "crates/compat/models/phoenix-model-catalog",
+    "crates/plugins/desktop/phoenix-agent-terminal-ui",
+    "crates/platform/network/phoenix-http-client",
+    "crates/platform/utilities/phoenix-core-plugin-common",
+    "crates/plugins/tools/phoenix-direct-tool-timing",
+    "crates/compat/runtime/phoenix-build-info",
+    "crates/compat/runtime/phoenix-install-context",
+    "crates/compat/runtime/phoenix-utils-absolute-path",
+    "crates/compat/runtime/phoenix-utils-rustls-provider",
+    "crates/compat/runtime/phoenix-utils-critical-path",
+    "crates/compat/runtime/phoenix-utils-home-dir",
+    "crates/compat/storage/phoenix-attachment-store",
+    "crates/compat/memory/graph/phoenix-agent-graph-store",
+    "crates/plugins/memory/phoenix-message-history",
+    "crates/plugins/scheduling/phoenix-workflow",
+    "crates/plugins/scheduling/phoenix-workflow-js",
+    "crates/plugins/scheduling/phoenix-lane",
+    "crates/compat/desktop/phoenix-palette",
+    "crates/plugins/desktop/phoenix-localization",
+    "crates/plugins/diagnostics/phoenix-notify",
+    "crates/compat/memory/phoenix-rag",
+    "crates/plugins/agents/phoenix-rig-agent",
+    "crates/plugins/agents/phoenix-json-repair",
+    "crates/plugins/proactive/phoenix-superagent",
+    "crates/compat/storage/phoenix-continuity",
+    "crates/compat/delegation/phoenix-concurrency",
+    "crates/plugins/proactive/phoenix-proactive",
+    "crates/compat/storage/phoenix-persistence",
+    "crates/plugins/governance/phoenix-governance",
+    "crates/plugins/delegation/phoenix-workforce",
+    "crates/plugins/work/phoenix-bot",
+    "crates/plugins/delegation/phoenix-fleet",
+    "crates/plugins/work/phoenix-company",
+    "crates/compat/memory/graph/phoenix-codeintel",
+    "crates/plugins/tools/phoenix-filesystem",
+    "crates/plugins/tools/phoenix-bash",
+    "crates/plugins/tools/phoenix-computer",
+    "crates/plugins/tools/phoenix-multimodal",
+    "crates/plugins/work/phoenix-kanban",
+    "crates/plugins/work/phoenix-projects",
+    "crates/plugins/work/phoenix-messages",
+    "crates/plugins/memory/phoenix-journal",
+    "crates/plugins/work/phoenix-groupchat",
+    "crates/compat/storage/phoenix-artifact",
+    "crates/plugins/agents/phoenix-agent-eye",
 ]
 
 [workspace.package]
@@ -165,165 +165,165 @@ repository = "https://github.com/itsPremkumar/phoenix"
 authors = ["Phoenix Contributors"]
 
 [workspace.dependencies]
-phoenix-code-mode = { path = "crates/phoenix-code-mode" }
-phoenix-core = { path = "crates/phoenix-core" }
-phoenix-storage-surrealdb = { path = "crates/phoenix-storage-surrealdb" }
-phoenix-arch-tests = { path = "crates/phoenix-arch-tests" }
-phoenix-trust = { path = "crates/phoenix-trust" }
-phoenix-config = { path = "crates/phoenix-config" }
-phoenix-cron = { path = "crates/phoenix-cron" }
-phoenix-channels = { path = "crates/phoenix-channels" }
-phoenix-codegraph = { path = "crates/phoenix-codegraph" }
-phoenix-documents = { path = "crates/phoenix-documents" }
-phoenix-voice = { path = "crates/phoenix-voice" }
-phoenix-browser = { path = "crates/phoenix-browser" }
-phoenix-decisions = { path = "crates/phoenix-decisions" }
-phoenix-epistemic = { path = "crates/phoenix-epistemic" }
-phoenix-brain = { path = "crates/phoenix-brain" }
-phoenix-evolution = { path = "crates/phoenix-evolution" }
-phoenix-extensions = { path = "crates/phoenix-extensions" }
-phoenix-events = { path = "crates/phoenix-events" }
-phoenix-skill-evolution = { path = "crates/phoenix-skill-evolution" }
-phoenix-identity = { path = "crates/phoenix-identity" }
-phoenix-security = { path = "crates/phoenix-security" }
-phoenix-subagents = { path = "crates/phoenix-subagents" }
-phoenix-observability = { path = "crates/phoenix-observability" }
-phoenix-models = { path = "crates/phoenix-models" }
-phoenix-memory = { path = "crates/phoenix-memory" }
-phoenix-pipeline = { path = "crates/phoenix-pipeline" }
-phoenix-apply-patch = { path = "crates/phoenix-apply-patch" }
-phoenix-execpolicy = { path = "crates/phoenix-execpolicy" }
-phoenix-unified-exec = { path = "crates/phoenix-unified-exec" }
-phoenix-sandbox = { path = "crates/phoenix-sandbox" }
-phoenix-tools = { path = "crates/phoenix-tools" }
-phoenix-skills = { path = "crates/phoenix-skills" }
-phoenix-office = { path = "crates/phoenix-office" }
-phoenix-learning = { path = "crates/phoenix-learning" }
-phoenix-scheduler = { path = "crates/phoenix-scheduler" }
-phoenix-environments = { path = "crates/phoenix-environments" }
-phoenix-evals = { path = "crates/phoenix-evals" }
-phoenix-gateway = { path = "crates/phoenix-gateway" }
-phoenix-plugins = { path = "crates/phoenix-plugins" }
-phoenix-plugin-sdk = { path = "crates/phoenix-plugin-sdk" }
-phoenix-superagent = { path = "crates/phoenix-superagent" }
-phoenix-mcp = { path = "crates/phoenix-mcp" }
-phoenix-hooks = { path = "crates/phoenix-hooks" }
-phoenix-python = { path = "crates/phoenix-python" }
-phoenix-a2a = { path = "crates/phoenix-a2a" }
-phoenix-acp = { path = "crates/phoenix-acp" }
-phoenix-runtime = { path = "crates/phoenix-runtime" }
-phoenix-agent = { path = "crates/phoenix-agent" }
-phoenix-cognition = { path = "crates/phoenix-cognition" }
-phoenix-checkpoint = { path = "crates/phoenix-checkpoint" }
-phoenix-contracts = { path = "crates/phoenix-contracts" }
-phoenix-research = { path = "crates/phoenix-research" }
-phoenix-web = { path = "crates/phoenix-web" }
-phoenix-orchestrator = { path = "crates/phoenix-orchestrator" }
-phoenix-recipes = { path = "crates/phoenix-recipes" }
-phoenix-automations = { path = "crates/phoenix-automations" }
-phoenix-secrets = { path = "crates/phoenix-secrets" }
-phoenix-api = { path = "crates/phoenix-api" }
-phoenix-harness = { path = "crates/phoenix-harness" }
-phoenix-graph-engine = { path = "crates/phoenix-graph-engine" }
-phoenix-continuity = { path = "crates/phoenix-continuity" }
-phoenix-concurrency = { path = "crates/phoenix-concurrency" }
-phoenix-proactive = { path = "crates/phoenix-proactive" }
-phoenix-persistence = { path = "crates/phoenix-persistence" }
-phoenix-letta = { path = "crates/phoenix-letta" }
-phoenix-vitals = { path = "crates/phoenix-vitals" }
-phoenix-supervisor = { path = "crates/phoenix-supervisor" }
-phoenix-swarm = { path = "crates/phoenix-swarm" }
-phoenix-swarms = { path = "crates/phoenix-swarms" }
-phoenix-durable-core = { path = "crates/phoenix-durable-core" }
-phoenix-durable-storage = { path = "crates/phoenix-durable-storage" }
-phoenix-durable-env = { path = "crates/phoenix-durable-env" }
-phoenix-durable-agent = { path = "crates/phoenix-durable-agent" }
-phoenix-durable-ext = { path = "crates/phoenix-durable-ext" }
-phoenix-durable-plugin = { path = "crates/phoenix-durable-plugin" }
-phoenix-durable-api = { path = "crates/phoenix-durable-api" }
-phoenix-agent-runtime = { path = "crates/phoenix-agent-runtime" }
-phoenix-agent-types = { path = "crates/phoenix-agent-types" }
-phoenix-ansi-escape = { path = "crates/phoenix-ansi-escape" }
-phoenix-async-utils = { path = "crates/phoenix-async-utils" }
-phoenix-bwrap = { path = "crates/phoenix-bwrap" }
-phoenix-collaboration-mode-templates = { path = "crates/phoenix-collaboration-mode-templates" }
-phoenix-command-analysis = { path = "crates/phoenix-command-analysis" }
-phoenix-diagnostics = { path = "crates/phoenix-diagnostics" }
-phoenix-experimental-api-macros = { path = "crates/phoenix-experimental-api-macros" }
-phoenix-file-search = { path = "crates/phoenix-file-search" }
-phoenix-file-watcher = { path = "crates/phoenix-file-watcher" }
-phoenix-keyring-store = { path = "crates/phoenix-keyring-store" }
-phoenix-mcp-guidance = { path = "crates/phoenix-mcp-guidance" }
-phoenix-otel-trace-websocket = { path = "crates/phoenix-otel-trace-websocket" }
-phoenix-process-hardening = { path = "crates/phoenix-process-hardening" }
-phoenix-sanitization = { path = "crates/phoenix-sanitization" }
-phoenix-tcp-tunnel = { path = "crates/phoenix-tcp-tunnel" }
-phoenix-terminal-detection = { path = "crates/phoenix-terminal-detection" }
-phoenix-terminal-tool-display = { path = "crates/phoenix-terminal-tool-display" }
-phoenix-terminal-workspace = { path = "crates/phoenix-terminal-workspace" }
-phoenix-update-core = { path = "crates/phoenix-update-core" }
-phoenix-usage-types = { path = "crates/phoenix-usage-types" }
-phoenix-provider-types = { path = "crates/phoenix-provider-types" }
-phoenix-providers = { path = "crates/phoenix-providers" }
-phoenix-context-management = { path = "crates/phoenix-context-management" }
-phoenix-agent-engine = { path = "crates/phoenix-agent-engine" }
-phoenix-agent-sdk = { path = "crates/phoenix-agent-sdk" }
-phoenix-sdk-types = { path = "crates/phoenix-sdk-types" }
-phoenix-mcp-servers = { path = "crates/phoenix-mcp-servers" }
-phoenix-download-manager = { path = "crates/phoenix-download-manager" }
-phoenix-acp-macros = { path = "crates/phoenix-acp-macros" }
-phoenix-roaming = { path = "crates/phoenix-roaming" }
-phoenix-tui-style = { path = "crates/phoenix-tui-style" }
-phoenix-tui-render = { path = "crates/phoenix-tui-render" }
-phoenix-tui-permissions = { path = "crates/phoenix-tui-permissions" }
-phoenix-tui-session-picker = { path = "crates/phoenix-tui-session-picker" }
-phoenix-tui-usage-overlay = { path = "crates/phoenix-tui-usage-overlay" }
-phoenix-tui-visual-debug = { path = "crates/phoenix-tui-visual-debug" }
-phoenix-message-types = { path = "crates/phoenix-message-types" }
-phoenix-agent-telemetry = { path = "crates/phoenix-agent-telemetry" }
-phoenix-agent-ai = { path = "crates/phoenix-agent-ai" }
-phoenix-model-catalog = { path = "crates/phoenix-model-catalog" }
-phoenix-agent-terminal-ui = { path = "crates/phoenix-agent-terminal-ui" }
-phoenix-http-client = { path = "crates/phoenix-http-client" }
-phoenix-core-plugin-common = { path = "crates/phoenix-core-plugin-common" }
-phoenix-direct-tool-timing = { path = "crates/phoenix-direct-tool-timing" }
-phoenix-build-info = { path = "crates/phoenix-build-info" }
-phoenix-install-context = { path = "crates/phoenix-install-context" }
-phoenix-utils-absolute-path = { path = "crates/phoenix-utils-absolute-path" }
-phoenix-utils = { path = "crates/phoenix-utils" }
-phoenix-tui = { path = "crates/phoenix-tui" }
-phoenix-utils-rustls-provider = { path = "crates/phoenix-utils-rustls-provider" }
-phoenix-utils-critical-path = { path = "crates/phoenix-utils-critical-path" }
-phoenix-utils-home-dir = { path = "crates/phoenix-utils-home-dir" }
-phoenix-attachment-store = { path = "crates/phoenix-attachment-store" }
-phoenix-agent-graph-store = { path = "crates/phoenix-agent-graph-store" }
-phoenix-message-history = { path = "crates/phoenix-message-history" }
-phoenix-workflow = { path = "crates/phoenix-workflow" }
-phoenix-workflow-js = { path = "crates/phoenix-workflow-js" }
-phoenix-lane = { path = "crates/phoenix-lane" }
-phoenix-palette = { path = "crates/phoenix-palette" }
-phoenix-localization = { path = "crates/phoenix-localization" }
-phoenix-notify = { path = "crates/phoenix-notify" }
-phoenix-rag = { path = "crates/phoenix-rag" }
-phoenix-rig-agent = { path = "crates/phoenix-rig-agent" }
-phoenix-json-repair = { path = "crates/phoenix-json-repair" }
-phoenix-governance = { path = "crates/phoenix-governance" }
-phoenix-workforce = { path = "crates/phoenix-workforce" }
-phoenix-bot = { path = "crates/phoenix-bot" }
-phoenix-fleet = { path = "crates/phoenix-fleet" }
-phoenix-company = { path = "crates/phoenix-company" }
-phoenix-codeintel = { path = "crates/phoenix-codeintel" }
-phoenix-filesystem = { path = "crates/phoenix-filesystem" }
-phoenix-bash = { path = "crates/phoenix-bash" }
-phoenix-computer = { path = "crates/phoenix-computer" }
-phoenix-multimodal = { path = "crates/phoenix-multimodal" }
-phoenix-kanban = { path = "crates/phoenix-kanban" }
-phoenix-projects = { path = "crates/phoenix-projects" }
-phoenix-messages = { path = "crates/phoenix-messages" }
-phoenix-journal = { path = "crates/phoenix-journal" }
-phoenix-groupchat = { path = "crates/phoenix-groupchat" }
-phoenix-artifact = { path = "crates/phoenix-artifact" }
-phoenix-agent-eye = { path = "crates/phoenix-agent-eye" }
+phoenix-code-mode = { path = "crates/plugins/tools/phoenix-code-mode" }
+phoenix-core = { path = "crates/kernel/phoenix-core" }
+phoenix-storage-surrealdb = { path = "crates/platform/storage/phoenix-storage-surrealdb" }
+phoenix-arch-tests = { path = "crates/kernel/phoenix-arch-tests" }
+phoenix-trust = { path = "crates/compat/security/phoenix-trust" }
+phoenix-config = { path = "crates/kernel/phoenix-config" }
+phoenix-cron = { path = "crates/compat/scheduling/phoenix-cron" }
+phoenix-channels = { path = "crates/plugins/protocols/phoenix-channels" }
+phoenix-codegraph = { path = "crates/compat/memory/graph/phoenix-codegraph" }
+phoenix-documents = { path = "crates/plugins/tools/phoenix-documents" }
+phoenix-voice = { path = "crates/plugins/tools/phoenix-voice" }
+phoenix-browser = { path = "crates/plugins/tools/phoenix-browser" }
+phoenix-decisions = { path = "crates/plugins/governance/phoenix-decisions" }
+phoenix-epistemic = { path = "crates/compat/learning/phoenix-epistemic" }
+phoenix-brain = { path = "crates/compat/memory/phoenix-brain" }
+phoenix-evolution = { path = "crates/plugins/learning/phoenix-evolution" }
+phoenix-extensions = { path = "crates/plugins/protocols/phoenix-extensions" }
+phoenix-events = { path = "crates/kernel/phoenix-events" }
+phoenix-skill-evolution = { path = "crates/compat/learning/phoenix-skill-evolution" }
+phoenix-identity = { path = "crates/compat/security/phoenix-identity" }
+phoenix-security = { path = "crates/platform/security/phoenix-security" }
+phoenix-subagents = { path = "crates/plugins/delegation/phoenix-subagents" }
+phoenix-observability = { path = "crates/platform/observability/phoenix-observability" }
+phoenix-models = { path = "crates/plugins/models/phoenix-models" }
+phoenix-memory = { path = "crates/plugins/memory/phoenix-memory" }
+phoenix-pipeline = { path = "crates/plugins/scheduling/phoenix-pipeline" }
+phoenix-apply-patch = { path = "crates/plugins/tools/phoenix-apply-patch" }
+phoenix-execpolicy = { path = "crates/compat/security/phoenix-execpolicy" }
+phoenix-unified-exec = { path = "crates/plugins/tools/phoenix-unified-exec" }
+phoenix-sandbox = { path = "crates/platform/security/phoenix-sandbox" }
+phoenix-tools = { path = "crates/plugins/tools/phoenix-tools" }
+phoenix-skills = { path = "crates/plugins/tools/phoenix-skills" }
+phoenix-office = { path = "crates/plugins/tools/phoenix-office" }
+phoenix-learning = { path = "crates/plugins/learning/phoenix-learning" }
+phoenix-scheduler = { path = "crates/plugins/scheduling/phoenix-scheduler" }
+phoenix-environments = { path = "crates/plugins/tools/phoenix-environments" }
+phoenix-evals = { path = "crates/plugins/governance/phoenix-evals" }
+phoenix-gateway = { path = "crates/plugins/protocols/phoenix-gateway" }
+phoenix-plugins = { path = "crates/kernel/phoenix-plugins" }
+phoenix-plugin-sdk = { path = "crates/kernel/phoenix-plugin-sdk" }
+phoenix-superagent = { path = "crates/plugins/proactive/phoenix-superagent" }
+phoenix-mcp = { path = "crates/plugins/tools/phoenix-mcp" }
+phoenix-hooks = { path = "crates/plugins/governance/phoenix-hooks" }
+phoenix-python = { path = "crates/plugins/tools/phoenix-python" }
+phoenix-a2a = { path = "crates/plugins/protocols/phoenix-a2a" }
+phoenix-acp = { path = "crates/plugins/protocols/phoenix-acp" }
+phoenix-runtime = { path = "crates/platform/runtime/phoenix-runtime" }
+phoenix-agent = { path = "crates/plugins/agents/phoenix-agent" }
+phoenix-cognition = { path = "crates/compat/memory/phoenix-cognition" }
+phoenix-checkpoint = { path = "crates/compat/storage/phoenix-checkpoint" }
+phoenix-contracts = { path = "crates/kernel/phoenix-contracts" }
+phoenix-research = { path = "crates/plugins/learning/phoenix-research" }
+phoenix-web = { path = "crates/hosts/phoenix-web" }
+phoenix-orchestrator = { path = "crates/plugins/delegation/phoenix-orchestrator" }
+phoenix-recipes = { path = "crates/plugins/scheduling/phoenix-recipes" }
+phoenix-automations = { path = "crates/compat/scheduling/phoenix-automations" }
+phoenix-secrets = { path = "crates/compat/security/phoenix-secrets" }
+phoenix-api = { path = "crates/hosts/phoenix-api" }
+phoenix-harness = { path = "crates/plugins/learning/phoenix-harness" }
+phoenix-graph-engine = { path = "crates/plugins/memory/phoenix-graph-engine" }
+phoenix-continuity = { path = "crates/compat/storage/phoenix-continuity" }
+phoenix-concurrency = { path = "crates/compat/delegation/phoenix-concurrency" }
+phoenix-proactive = { path = "crates/plugins/proactive/phoenix-proactive" }
+phoenix-persistence = { path = "crates/compat/storage/phoenix-persistence" }
+phoenix-letta = { path = "crates/compat/memory/phoenix-letta" }
+phoenix-vitals = { path = "crates/plugins/diagnostics/phoenix-vitals" }
+phoenix-supervisor = { path = "crates/hosts/phoenix-supervisor" }
+phoenix-swarm = { path = "crates/plugins/delegation/phoenix-swarm" }
+phoenix-swarms = { path = "crates/compat/delegation/phoenix-swarms" }
+phoenix-durable-core = { path = "crates/experimental/durable/phoenix-durable-core" }
+phoenix-durable-storage = { path = "crates/experimental/durable/phoenix-durable-storage" }
+phoenix-durable-env = { path = "crates/experimental/durable/phoenix-durable-env" }
+phoenix-durable-agent = { path = "crates/experimental/durable/phoenix-durable-agent" }
+phoenix-durable-ext = { path = "crates/experimental/durable/phoenix-durable-ext" }
+phoenix-durable-plugin = { path = "crates/experimental/durable/phoenix-durable-plugin" }
+phoenix-durable-api = { path = "crates/experimental/durable/phoenix-durable-api" }
+phoenix-agent-runtime = { path = "crates/plugins/agents/phoenix-agent-runtime" }
+phoenix-agent-types = { path = "crates/contracts/phoenix-agent-types" }
+phoenix-ansi-escape = { path = "crates/compat/desktop/phoenix-ansi-escape" }
+phoenix-async-utils = { path = "crates/compat/runtime/phoenix-async-utils" }
+phoenix-bwrap = { path = "crates/compat/security/phoenix-bwrap" }
+phoenix-collaboration-mode-templates = { path = "crates/platform/utilities/phoenix-collaboration-mode-templates" }
+phoenix-command-analysis = { path = "crates/plugins/tools/phoenix-command-analysis" }
+phoenix-diagnostics = { path = "crates/plugins/diagnostics/phoenix-diagnostics" }
+phoenix-experimental-api-macros = { path = "crates/platform/utilities/phoenix-experimental-api-macros" }
+phoenix-file-search = { path = "crates/plugins/tools/phoenix-file-search" }
+phoenix-file-watcher = { path = "crates/plugins/tools/phoenix-file-watcher" }
+phoenix-keyring-store = { path = "crates/compat/security/phoenix-keyring-store" }
+phoenix-mcp-guidance = { path = "crates/compat/tools/phoenix-mcp-guidance" }
+phoenix-otel-trace-websocket = { path = "crates/platform/observability/phoenix-otel-trace-websocket" }
+phoenix-process-hardening = { path = "crates/compat/security/phoenix-process-hardening" }
+phoenix-sanitization = { path = "crates/platform/security/phoenix-sanitization" }
+phoenix-tcp-tunnel = { path = "crates/platform/network/phoenix-tcp-tunnel" }
+phoenix-terminal-detection = { path = "crates/compat/desktop/phoenix-terminal-detection" }
+phoenix-terminal-tool-display = { path = "crates/compat/desktop/phoenix-terminal-tool-display" }
+phoenix-terminal-workspace = { path = "crates/compat/desktop/phoenix-terminal-workspace" }
+phoenix-update-core = { path = "crates/compat/runtime/phoenix-update-core" }
+phoenix-usage-types = { path = "crates/contracts/phoenix-usage-types" }
+phoenix-provider-types = { path = "crates/contracts/phoenix-provider-types" }
+phoenix-providers = { path = "crates/compat/models/phoenix-providers" }
+phoenix-context-management = { path = "crates/plugins/agents/phoenix-context-management" }
+phoenix-agent-engine = { path = "crates/plugins/agents/phoenix-agent-engine" }
+phoenix-agent-sdk = { path = "crates/plugins/agents/phoenix-agent-sdk" }
+phoenix-sdk-types = { path = "crates/contracts/phoenix-sdk-types" }
+phoenix-mcp-servers = { path = "crates/compat/tools/phoenix-mcp-servers" }
+phoenix-download-manager = { path = "crates/platform/runtime/phoenix-download-manager" }
+phoenix-acp-macros = { path = "crates/plugins/protocols/phoenix-acp-macros" }
+phoenix-roaming = { path = "crates/compat/runtime/phoenix-roaming" }
+phoenix-tui-style = { path = "crates/compat/desktop/phoenix-tui-style" }
+phoenix-tui-render = { path = "crates/compat/desktop/phoenix-tui-render" }
+phoenix-tui-permissions = { path = "crates/compat/desktop/phoenix-tui-permissions" }
+phoenix-tui-session-picker = { path = "crates/compat/desktop/phoenix-tui-session-picker" }
+phoenix-tui-usage-overlay = { path = "crates/compat/desktop/phoenix-tui-usage-overlay" }
+phoenix-tui-visual-debug = { path = "crates/compat/desktop/phoenix-tui-visual-debug" }
+phoenix-message-types = { path = "crates/contracts/phoenix-message-types" }
+phoenix-agent-telemetry = { path = "crates/plugins/agents/phoenix-agent-telemetry" }
+phoenix-agent-ai = { path = "crates/plugins/agents/phoenix-agent-ai" }
+phoenix-model-catalog = { path = "crates/compat/models/phoenix-model-catalog" }
+phoenix-agent-terminal-ui = { path = "crates/plugins/desktop/phoenix-agent-terminal-ui" }
+phoenix-http-client = { path = "crates/platform/network/phoenix-http-client" }
+phoenix-core-plugin-common = { path = "crates/platform/utilities/phoenix-core-plugin-common" }
+phoenix-direct-tool-timing = { path = "crates/plugins/tools/phoenix-direct-tool-timing" }
+phoenix-build-info = { path = "crates/compat/runtime/phoenix-build-info" }
+phoenix-install-context = { path = "crates/compat/runtime/phoenix-install-context" }
+phoenix-utils-absolute-path = { path = "crates/compat/runtime/phoenix-utils-absolute-path" }
+phoenix-utils = { path = "crates/platform/runtime/phoenix-utils" }
+phoenix-tui = { path = "crates/plugins/desktop/phoenix-tui" }
+phoenix-utils-rustls-provider = { path = "crates/compat/runtime/phoenix-utils-rustls-provider" }
+phoenix-utils-critical-path = { path = "crates/compat/runtime/phoenix-utils-critical-path" }
+phoenix-utils-home-dir = { path = "crates/compat/runtime/phoenix-utils-home-dir" }
+phoenix-attachment-store = { path = "crates/compat/storage/phoenix-attachment-store" }
+phoenix-agent-graph-store = { path = "crates/compat/memory/graph/phoenix-agent-graph-store" }
+phoenix-message-history = { path = "crates/plugins/memory/phoenix-message-history" }
+phoenix-workflow = { path = "crates/plugins/scheduling/phoenix-workflow" }
+phoenix-workflow-js = { path = "crates/plugins/scheduling/phoenix-workflow-js" }
+phoenix-lane = { path = "crates/plugins/scheduling/phoenix-lane" }
+phoenix-palette = { path = "crates/compat/desktop/phoenix-palette" }
+phoenix-localization = { path = "crates/plugins/desktop/phoenix-localization" }
+phoenix-notify = { path = "crates/plugins/diagnostics/phoenix-notify" }
+phoenix-rag = { path = "crates/compat/memory/phoenix-rag" }
+phoenix-rig-agent = { path = "crates/plugins/agents/phoenix-rig-agent" }
+phoenix-json-repair = { path = "crates/plugins/agents/phoenix-json-repair" }
+phoenix-governance = { path = "crates/plugins/governance/phoenix-governance" }
+phoenix-workforce = { path = "crates/plugins/delegation/phoenix-workforce" }
+phoenix-bot = { path = "crates/plugins/work/phoenix-bot" }
+phoenix-fleet = { path = "crates/plugins/delegation/phoenix-fleet" }
+phoenix-company = { path = "crates/plugins/work/phoenix-company" }
+phoenix-codeintel = { path = "crates/compat/memory/graph/phoenix-codeintel" }
+phoenix-filesystem = { path = "crates/plugins/tools/phoenix-filesystem" }
+phoenix-bash = { path = "crates/plugins/tools/phoenix-bash" }
+phoenix-computer = { path = "crates/plugins/tools/phoenix-computer" }
+phoenix-multimodal = { path = "crates/plugins/tools/phoenix-multimodal" }
+phoenix-kanban = { path = "crates/plugins/work/phoenix-kanban" }
+phoenix-projects = { path = "crates/plugins/work/phoenix-projects" }
+phoenix-messages = { path = "crates/plugins/work/phoenix-messages" }
+phoenix-journal = { path = "crates/plugins/memory/phoenix-journal" }
+phoenix-groupchat = { path = "crates/plugins/work/phoenix-groupchat" }
+phoenix-artifact = { path = "crates/compat/storage/phoenix-artifact" }
+phoenix-agent-eye = { path = "crates/plugins/agents/phoenix-agent-eye" }
 aes-gcm = "0.10"
 anyhow = "1"
 async-trait = "0.1"

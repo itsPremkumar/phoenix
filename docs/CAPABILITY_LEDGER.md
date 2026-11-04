@@ -27,13 +27,13 @@ with the four guarantees every capability needs:
 
 Fail-closed is part of the contract: if the ledger is not configured, routes answer
 **503** with `"durable": false`. There is no fallback to SQLite and no in-memory
-substitute, per the storage rule in `crates/phoenix-storage-surrealdb/src/lib.rs`.
+substitute, per the storage rule in `crates/platform/storage/phoenix-storage-surrealdb/src/lib.rs`.
 
 ---
 
 ## 2. Schema
 
-Defined once in `crates/phoenix-storage-surrealdb/src/schema.rs` (idempotent
+Defined once in `crates/platform/storage/phoenix-storage-surrealdb/src/schema.rs` (idempotent
 `DEFINE ... IF NOT EXISTS`, applied when the engine opens) and mirrored as a reversible
 migration in `migrations/surreal/`:
 
@@ -83,7 +83,7 @@ sessions are read from the ledger by `routes/apex.rs` itself.
 
 ## 3. Route modules
 
-All under `crates/phoenix-api/src/routes/parity/`, merged by `parity::router()`.
+All under `crates/hosts/phoenix-api/src/routes/parity/`, merged by `parity::router()`.
 
 | Module | Capability | Collections |
 |---|---|---|
@@ -146,7 +146,7 @@ Revert the original ledger schema (destructive - take a backup first):
 surreal sql --endpoint http://127.0.0.1:8000 --ns phoenix --db phoenix --file migrations\surreal\0072_capability_ledger.down.surql
 ```
 
-`crates/phoenix-storage-surrealdb/tests/capability_ledger.rs` contains an up -> down ->
+`crates/platform/storage/phoenix-storage-surrealdb/tests/capability_ledger.rs` contains an up -> down ->
 up test that proves the down migration removes the data and the up migration restores a
 usable, uniquely-indexed schema.
 

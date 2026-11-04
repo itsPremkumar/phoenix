@@ -30,7 +30,7 @@ The memory crate's implementation has been moved into feature folders. `#[path]`
 declarations in `phoenix-memory/src/lib.rs` preserve its existing public module paths:
 
 ```text
-crates/phoenix-memory/src/
+crates/plugins/memory/phoenix-memory/src/
   core/                          # records, policy and service
   retrieval/                     # hybrid retrieval and retrieval benchmark
   context/                       # context selection and budget
@@ -44,7 +44,7 @@ The higher-order cognition source is separately organized by feature inside
 `phoenix-cognition/src/`, also preserving the public module paths:
 
 ```text
-crates/phoenix-cognition/src/
+crates/compat/utilities/phoenix-cognition/src/
   core/           # stable domain types and CognitionService facade
   context/        # query-aware compression and bounded context helpers
   graph/          # entity graph, causality, communities, hierarchy

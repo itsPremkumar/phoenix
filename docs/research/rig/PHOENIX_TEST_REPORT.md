@@ -205,7 +205,7 @@ Other work in this repository ran several `cargo` processes against the same
    newer than this work's sources, so Cargo considered the crate fresh and did not rebuild it.
    The symptom was `error[E0432]: unresolved import phoenix_core::FallbackMode` from
    `phoenix-config`, even though the export was present in
-   `crates/phoenix-core/src/lib.rs`.
+   `crates/kernel/phoenix-core/src/lib.rs`.
 
    Diagnosis: the compiled `rmeta` was checked byte-for-byte and contained `ModelDescriptor`
    but not `fallback_mode` or `UnsupportedCapability`, proving it was built from a different
@@ -281,8 +281,8 @@ and must not be replaced by a mock pass in this report.
 
 The baseline was measured at `a7df9f1`. While the implementation was in progress, `HEAD` in
 this repository moved to `74af406` ("Merge the OpenClaw parity branch, and renumber the RSI
-migration"), which changed `crates/phoenix-agent/src/lib.rs`, `crates/phoenix-api/src/lib.rs`,
-`crates/phoenix-tools/*`, `crates/phoenix-security/*` and added `crates/phoenix-automations`.
+migration"), which changed `crates/plugins/agents/phoenix-agent/src/lib.rs`, `crates/hosts/phoenix-api/src/lib.rs`,
+`crates/plugins/tools/phoenix-tools/*`, `crates/platform/security/phoenix-security/*` and added `crates/compat/scheduling/phoenix-automations`.
 
 Later still, a further merge (`MERGE_HEAD` `78807ed`, 19 remote commits) was started in the
 same working tree by other work. It is still in progress and reports two unresolved paths,
@@ -356,12 +356,12 @@ measurement in section 1 is kept as the first observation of the same commands.
 
 While the final checks were running, another merge was started in this working tree
 (`MERGE_HEAD` `78807ed`, 19 remote commits). It left three files with conflict markers:
-`README.md`, `docs/FEATURE_PARITY_MATRIX.md` and `crates/phoenix-cli/src/setup.rs`. The last
+`README.md`, `docs/FEATURE_PARITY_MATRIX.md` and `crates/hosts/phoenix-cli/src/setup.rs`. The last
 one broke the build (`error: encountered diff marker`, `phoenix-cli` failed to compile).
 
 The conflicts were resolved rather than left in place:
 
-- `crates/phoenix-cli/src/setup.rs` — the incoming side added the execpolicy network-rule
+- `crates/hosts/phoenix-cli/src/setup.rs` — the incoming side added the execpolicy network-rule
   plumbing (`network_hosts`, `merge_network_hosts`), which the merged file calls from
   `build_sandbox_policy`; the local side carried the `load_registry_packages` doc comment
   that the conflict split in half. The resolution keeps both, and repairs the stray `///`

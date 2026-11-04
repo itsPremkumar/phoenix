@@ -117,8 +117,8 @@ Use application validation even when SurrealDB enforces schema types. Define uni
 
 ## How this maps to Phoenix's current repository
 
-- Existing Phoenix memory implementation: `crates/phoenix-memory` has typed memory, owner/scope policy, retrieval, decay, consolidation, confidence and proposals over the SQLite `phoenix_storage::Store`.
-- Existing SurrealDB work: `crates/phoenix-storage-surrealdb` has a pinned Rust SDK, SurrealKV config, draft schemas, a Surreal-specific memory store, graph relations, traces, and export/import helpers.
+- Existing Phoenix memory implementation: `crates/plugins/memory/phoenix-memory` has typed memory, owner/scope policy, retrieval, decay, consolidation, confidence and proposals over the SQLite `phoenix_storage::Store`.
+- Existing SurrealDB work: `crates/platform/storage/phoenix-storage-surrealdb` has a pinned Rust SDK, SurrealKV config, draft schemas, a Surreal-specific memory store, graph relations, traces, and export/import helpers.
 - Missing integration: `phoenix-memory` and API routes still consume SQLite `Store`; frontend calls the SQLite-backed API. The SurrealDB memory store is not the `MemoryService` backend. Port policy/domain operations via a tested repository interface instead of bypassing `MemoryService` and rewriting the UI around raw DB records.
 - Current `memory_vector` schema assumes a fixed 384 dimension. This must agree with every embedder actually used; model versioning and separate indexes/tables or a controlled migration are required for a different dimension.
 - Existing schema/query claims need runtime fixtures: BM25, HNSW use, graph fetch/join, RRF return shapes, record conversion, expiry counts and trace semantics. Product docs are not proof that Phoenix's SurrealQL strings currently work.

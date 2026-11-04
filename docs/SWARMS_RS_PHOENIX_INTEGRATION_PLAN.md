@@ -164,6 +164,6 @@ Focused affected suites, re-run individually after the final changes: `phoenix-a
 - Swarms architecture README: <https://github.com/The-Swarm-Corporation/swarms-rs/blob/ee1e74cb6e2c94775db88dddb311f2235e3fe9e3/README.md>
 - Framework manifest: <https://github.com/The-Swarm-Corporation/swarms-rs/blob/ee1e74cb6e2c94775db88dddb311f2235e3fe9e3/swarms-rs/Cargo.toml>
 - Phoenix roadmap: [`IMPLEMENTATION_ROADMAP.md`](IMPLEMENTATION_ROADMAP.md)
-- Phoenix workforce API: `crates/phoenix-api/src/workforce.rs`
-- Phoenix orchestration: `crates/phoenix-orchestrator/src/lib.rs`
+- Phoenix workforce API: `crates/hosts/phoenix-api/src/workforce.rs`
+- Phoenix orchestration: `crates/plugins/delegation/phoenix-orchestrator/src/lib.rs`
 - Phoenix durable plan/claim store: `crates/phoenix-storage/src/store.rs`

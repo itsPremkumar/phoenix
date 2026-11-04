@@ -5,7 +5,7 @@
 measured. Nothing in this plan is implemented.
 
 **Date:** 2026-10-22
-**Scope:** `crates/phoenix-storage`, `crates/phoenix-skill-evolution`, `crates/phoenix-config`,
+**Scope:** `crates/phoenix-storage`, `crates/compat/learning/phoenix-skill-evolution`, `crates/kernel/phoenix-config`,
 the `[database]` configuration section, and `crates/phoenix-storage/tests/`.
 
 **Supersedes:** nothing. **Amends:** `docs/adr/ADR-003-sqlite-only-store.md` only if the
@@ -630,7 +630,7 @@ semantics and the engine makes it impossible to tell which one caused a regressi
 A rollback must be a configuration change, not a rebuild.
 
 ```toml
-# crates/phoenix-config/src/lib.rs — extends DatabaseConfig (line 1812)
+# crates/kernel/phoenix-config/src/lib.rs — extends DatabaseConfig (line 1812)
 
 /// Which engine opens the database file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -698,7 +698,7 @@ ending up with a corrupt search index.
   `BEGIN CONCURRENT` when `mvcc` is set.
 - `phoenix doctor` reports the active engine, whether MVCC is on, which full-text flavour the
   file uses, and runs the UTF-8 scan.
-- `crates/phoenix-skill-evolution/src/registry.rs` opens its **own** database file through its
+- `crates/compat/learning/phoenix-skill-evolution/src/registry.rs` opens its **own** database file through its
   own `rusqlite` connection. It is isolated and can stay on `rusqlite` through the
   transition. Port it later, as its own change.
 
@@ -767,7 +767,7 @@ item, not a cutover surprise.
 - Track Turso upstream. The triggers worth watching for are: the **1.0 release**, the **HNSW
   vector index**, and a **stable** Tantivy full-text search.
 - When the HNSW vector index ships, re-evaluate the semantic half of
-  `crates/phoenix-memory`. The current implementation computes cosine similarity in Rust over
+  `crates/plugins/memory/phoenix-memory`. The current implementation computes cosine similarity in Rust over
   stored BLOBs (`memory_records.rs:170`); an approximate index would be an independent win.
 - Add Turso to `THIRD_PARTY_NOTICES.md`. Turso is MIT, the same licence as SQLite, so
   licensing is not an obstacle.

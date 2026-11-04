@@ -41,7 +41,7 @@ Five steps, per surface:
 1. **Name the contract.** The shape the UI reads, with `Option` for every
    field the server may not report. An absent field is `None`, never a
    guessed default; an unknown enum value is carried verbatim.
-2. **Put the contract in `crates/phoenix-contracts`.** One module per
+2. **Put the contract in `crates/kernel/phoenix-contracts`.** One module per
    surface, with the rules and their unit tests. The crate has no
    dependency on the runtime: it is the shape, not the plumbing.
 3. **Make the route publish it.** The handler builds the contract and
@@ -57,7 +57,7 @@ Five steps, per surface:
 
 ## The first surfaces
 
-`crates/phoenix-contracts` now holds:
+`crates/kernel/phoenix-contracts` now holds:
 
 | Module | What it owns |
 | --- | --- |

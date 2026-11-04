@@ -14,10 +14,10 @@ function fixture(t) {
     writeFileSync(file, text);
     return file;
   };
-  const manifest = put("crates/phoenix-core/Cargo.toml", '[package]\nname = "phoenix-core"\nversion = "0.1.0"\n');
-  put("crates/phoenix-core/src/lib.rs", 'pub trait Example {}\n#[test]\nfn checked() {}\n');
-  put("crates/phoenix-brain-agent/Cargo.toml", '[package]\nname = "phoenix-brain-agent"\nversion = "0.1.0"\n');
-  put("crates/phoenix-brain-agent/src/lib.rs", 'pub const ID: &str = "phoenix.brain.fixture";\n');
+  const manifest = put("crates/kernel/phoenix-core/Cargo.toml", '[package]\nname = "phoenix-core"\nversion = "0.1.0"\n');
+  put("crates/kernel/phoenix-core/src/lib.rs", 'pub trait Example {}\n#[test]\nfn checked() {}\n');
+  put("crates/experimental/phoenix-brain-agent/Cargo.toml", '[package]\nname = "phoenix-brain-agent"\nversion = "0.1.0"\n');
+  put("crates/experimental/phoenix-brain-agent/src/lib.rs", 'pub const ID: &str = "phoenix.brain.fixture";\n');
   put("apps/frontend/package.json", JSON.stringify({ scripts: { test: "node --test src/lib/*.test.mjs" } }));
   put("apps/frontend/src/lib/simple.test.mjs", "// fixture\n");
   put("apps/frontend/src/lib/phoenix/phoenix.test.mjs", "// nested suite\n");
@@ -77,7 +77,7 @@ test("an unrecognized frontend discovery command stays unknown, not fully covere
 
 test("oversized source is reported as skipped and never claimed inspected", (t) => {
   const data = fixture(t);
-  data.put("crates/phoenix-core/src/large.rs", "x".repeat(2048));
+  data.put("crates/kernel/phoenix-core/src/large.rs", "x".repeat(2048));
   const report = collectInventory({ ...data, maximumSourceBytes: 1024 });
   assert.ok(report.skipped_paths.some((item) => item.path.endsWith("large.rs")));
   assert.equal(report.summary.rust_files_inspected, 2);
@@ -86,7 +86,7 @@ test("oversized source is reported as skipped and never claimed inspected", (t) 
 
 test("reports contain evidence locations, not unrelated source literals or secrets", (t) => {
   const data = fixture(t);
-  data.put("crates/phoenix-core/src/private.rs", 'const TEST_SECRET: &str = "do-not-publish-this-value";\n');
+  data.put("crates/kernel/phoenix-core/src/private.rs", 'const TEST_SECRET: &str = "do-not-publish-this-value";\n');
   const report = collectInventory(data);
   const json = JSON.stringify(report);
   assert.doesNotMatch(json, /do-not-publish-this-value/);
@@ -124,7 +124,7 @@ test("build configuration, frontend locks, and bundled prompt edits invalidate e
     [".cargo/config.toml", "[profile.test]\ndebug = 0\n"],
     ["rust-toolchain.toml", "[toolchain]\nchannel = 'stable'\n"],
     ["apps/frontend/pnpm-lock.yaml", "lockfileVersion: '9.0'\n"],
-    ["crates/phoenix-brain-agent/docs/prompt.md", "Changed bundled context\n"],
+    ["crates/experimental/phoenix-brain-agent/docs/prompt.md", "Changed bundled context\n"],
   ]) {
     data.put(path, text);
     const current = collectInventory(data).verification_input_fingerprint;

@@ -2,7 +2,7 @@
 
 - Status: proposed
 - Date: 2026-10-22
-- Scope: `crates/phoenix-storage`, `crates/phoenix-skill-evolution`, the `[database]`
+- Scope: `crates/phoenix-storage`, `crates/compat/learning/phoenix-skill-evolution`, the `[database]`
   configuration section, and `crates/phoenix-storage/tests/`
 
 **Evidence:** `docs/TURSO_FEASIBILITY_REPORT.md` — Turso 0.8.3 was installed and run against

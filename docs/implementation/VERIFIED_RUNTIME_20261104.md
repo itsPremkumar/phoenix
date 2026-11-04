@@ -32,17 +32,17 @@ the server had started successfully.
 **Root cause.** This machine sets `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy` and
 `https_proxy` to `http://127.0.0.1:60692`. A plain `curl` to a healthy local
 Phoenix server returned **502** from that proxy; `curl --noproxy '*'` to the same
-listener returned **200**. `crates/phoenix-supervisor/src/health.rs` built its
+listener returned **200**. `crates/hosts/phoenix-supervisor/src/health.rs` built its
 `reqwest` client with `Client::builder()` and no proxy bypass, so the supervisor
 sent its loopback readiness check through the environment proxy. Phoenix binds
-only to loopback (`crates/phoenix-cli/src/server/service.rs` builds
+only to loopback (`crates/hosts/phoenix-cli/src/server/service.rs` builds
 `http://{server.bind}:{server.port}`), so a proxy can never reach that listener.
 Every probe reported `Unreachable` and the supervisor restarted a healthy server.
 
 **Fix.** `HealthProbe::new` now calls `.no_proxy()` on the client builder. No
 public API, config field or persisted shape changed.
 
-**Regression guard.** `crates/phoenix-supervisor/tests/health_probe_no_proxy.rs`
+**Regression guard.** `crates/hosts/phoenix-supervisor/tests/health_probe_no_proxy.rs`
 runs in its own test binary (proxy settings are process-wide env state). It starts
 a loopback stand-in server and a stand-in proxy that answers 502, sets both
 spellings of `HTTP_PROXY`/`ALL_PROXY`, clears `NO_PROXY`, then asserts the probe
@@ -64,9 +64,9 @@ Restoring `.no_proxy()` returned `test result: ok. 1 passed; 0 failed`. The
 guard therefore detects the original defect instead of passing vacuously.
 
 **Change-scope review.** Every `HealthProbe::new` caller in the workspace was
-audited. `crates/phoenix-cli/src/server/service.rs` builds
+audited. `crates/hosts/phoenix-cli/src/server/service.rs` builds
 `http://{server.bind}:{server.port}` both for the supervisor config (line 77)
-and for the CLI status probe (line 426); `crates/phoenix-supervisor/src/supervisor.rs`
+and for the CLI status probe (line 426); `crates/hosts/phoenix-supervisor/src/supervisor.rs`
 consumes that value; the remaining callers are `127.0.0.1` test stand-ins. No
 caller probes a remote endpoint, so ignoring environment proxies cannot silently
 change a non-local probe. `HealthProbe` is publicly re-exported from
@@ -114,7 +114,7 @@ supervisor can probe without a rotating secret; `/api/health` is authenticated.
 `KNOWN_ISSUES.md` previously claimed the static browser workspace had no login
 surface. That is stale: `apps/frontend/src/components/BrowserSessionGate.tsx`
 and `apps/frontend/src/lib/auth-session.ts` drive owner setup, login, session
-checks and logout, and `is_public_auth_route` in `crates/phoenix-api/src/lib.rs`
+checks and logout, and `is_public_auth_route` in `crates/hosts/phoenix-api/src/lib.rs`
 keeps the `/api/v1/auth/*` bootstrap routes reachable before an account exists.
 A third isolated instance (`[auth] enabled = true`, `secure_cookies = false`
 for plain HTTP, fresh datastore, port 8184) exercised the exact HTTP contract
@@ -135,7 +135,7 @@ that the React gate uses:
 
 The 403 is intentional origin protection, not a defect (the same assertion is
 made by `browser_cookie_login_origin_guards_revocation_and_stale_cookie_reauthentication`
-in `crates/phoenix-api/src/routes/core/auth.rs`). This verifies the HTTP contract
+in `crates/hosts/phoenix-api/src/routes/core/auth.rs`). This verifies the HTTP contract
 the React gate consumes; it does **not** verify a rendered browser sign-in, so
 the six governed browser scenarios remain open.
 
@@ -157,7 +157,7 @@ is left open below.
 | Frontend unit discovery | `node --test --test-concurrency=1 <all 186 *.test.mjs>` | **3,123 pass, 0 fail, 0 skipped, 0 todo** (~297 s) |
 | Supervisor crate tests | `cargo test -p phoenix-supervisor --locked -j 1 -- --test-threads=1` | **exit 0** — 10 unit tests pass, 1 integration test (the proxy regression) passes, 0 doc tests, 0 failures |
 | Proxy regression negative control | same test with `.no_proxy()` temporarily removed | exit 101 — `Degraded` / `the server answered 502`; restoring `.no_proxy()` → pass |
-| Rust formatting, touched files | `rustfmt --edition 2021 --check crates/phoenix-supervisor/src/health.rs crates/phoenix-supervisor/tests/health_probe_no_proxy.rs` | **exit 0** |
+| Rust formatting, touched files | `rustfmt --edition 2021 --check crates/hosts/phoenix-supervisor/src/health.rs crates/hosts/phoenix-supervisor/tests/health_probe_no_proxy.rs` | **exit 0** |
 | Workspace formatting | `cargo fmt --all -- --check` | exit 1 — **already red on clean `main`**, see below |
 | Workspace Cargo gates | `cargo check --workspace --all-targets --locked -j 1`, `cargo test --workspace --locked -j 1 --no-fail-fast`, `cargo clippy --workspace --all-targets --locked -j 1` | **not completed** — blocked by the shared build-directory lock, see below |
 

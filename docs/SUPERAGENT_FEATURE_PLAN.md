@@ -144,8 +144,8 @@ Legend: ✅ exists (reuse as-is) · 🟡 partial (extend) · ❌ missing (add, a
 
 ## Phase 0 — Wire what exists: "Phoenix Super-agent v0" (no new crates)
 **Goal: a proactive signal becomes a Kanban card, a bot claims it, works it, moves the card, reports back.**
-1. New module `crates/phoenix-proactive/src/dispatch.rs`: map an admitted `Judgment` (verdict Suggest/Ask) → create a **Kanban card** (via `phoenix-kanban` service, actor = `bot_name`) with `priority` from arbitration, description = title+body+evidence, column = workflow stage (new columns: `queued → working → awaiting-person → done`).
-2. New module `crates/phoenix-bot/src/worker_loop.rs` (or `phoenix-bot` service extension): a routine that claims cards (via `phoenix-swarm` lease so fencing/identity are preserved), runs the bot's session on the ticket (prepare command → worktree), moves the card (`working`), reports via proactive `record_feedback` + card update (`awaiting-person` on blocked/failed/question, `done` on ready).
+1. New module `crates/plugins/proactive/phoenix-proactive/src/dispatch.rs`: map an admitted `Judgment` (verdict Suggest/Ask) → create a **Kanban card** (via `phoenix-kanban` service, actor = `bot_name`) with `priority` from arbitration, description = title+body+evidence, column = workflow stage (new columns: `queued → working → awaiting-person → done`).
+2. New module `crates/plugins/work/phoenix-bot/src/worker_loop.rs` (or `phoenix-bot` service extension): a routine that claims cards (via `phoenix-swarm` lease so fencing/identity are preserved), runs the bot's session on the ticket (prepare command → worktree), moves the card (`working`), reports via proactive `record_feedback` + card update (`awaiting-person` on blocked/failed/question, `done` on ready).
 3. Engine hook: `ProactiveEngine` gains an optional `Dispatcher` trait (serde-free trait object, default = no-op) called for emitted cards — phoenix-cli passes the Kanban dispatcher. No engine behavior changes when absent.
 
 ## Phase 1 — Authorization parity

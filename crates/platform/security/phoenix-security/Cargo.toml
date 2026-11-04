@@ -1,0 +1,57 @@
+[package]
+name = "phoenix-security"
+description = "Permission policy, secret handling, path jails and egress guards, plus trust classes, credential plans, OS keyring, principals/identity, the execpolicy rules engine, process hardening and the bwrap sandbox launcher (the former phoenix-trust, phoenix-secrets, phoenix-keyring-store, phoenix-identity, phoenix-execpolicy, phoenix-process-hardening and phoenix-bwrap crates)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "bwrap"
+path = "./src/bin/bwrap.rs"
+
+[dependencies]
+cap-fs-ext.workspace = true
+cap-std.workspace = true
+phoenix-core.workspace = true
+phoenix-plugin-sdk.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+rand.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+url.workspace = true
+# trust / secrets / identity modules
+chrono.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+argon2 = { version = "0.5", features = ["password-hash"] }
+hmac.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+uuid.workspace = true
+base64.workspace = true
+# keyring_store module (per-OS keyring backends; base + target feature
+# supersets exactly as the original phoenix-keyring-store declared them)
+keyring = { version = "3.6", default-features = false, features = ["crypto-rust"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["crypto-rust", "linux-native-async-persistent"] }
+secret-service = "4"
+libc = "0.2.182"
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["crypto-rust", "apple-native"] }
+security-framework = "3"
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["crypto-rust", "windows-native"] }
+[target.'cfg(any(target_os = "freebsd", target_os = "openbsd"))'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["crypto-rust", "sync-secret-service"] }
+
+[build-dependencies]
+# bwrap binary
+cc = "1"
+pkg-config = "0.3"
+
+[dev-dependencies]
+tempfile.workspace = true

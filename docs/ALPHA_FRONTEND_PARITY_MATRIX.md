@@ -2,7 +2,7 @@
 
 > Generated from measured code, not from intent. `alpha` side = every API path literal
 > the shared frontend (`alpha/frontend/src`) references; `phoenix` side = every axum
-> route registered in `crates/phoenix-api/src`.
+> route registered in `crates/hosts/phoenix-api/src`.
 
 ## How status is derived
 
@@ -528,7 +528,7 @@ response and repeated in the limitations section.
 # 1. every path literal the frontend uses
 node tools/extract-frontend-endpoints.mjs '<alpha>\frontend\src' alpha-frontend-endpoints.json
 # 2. every route Phoenix registers
-node tools/extract-phoenix-routes.mjs '<phoenix>\crates\phoenix-api\src' phoenix-routes.json
+node tools/extract-phoenix-routes.mjs '<phoenix>\crates\hosts\phoenix-api\src' phoenix-routes.json
 # 3. the diff
 node tools/diff-endpoints.mjs alpha-frontend-endpoints.json phoenix-routes.json endpoint-diff.json
 ```

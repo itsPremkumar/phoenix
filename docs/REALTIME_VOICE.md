@@ -2,7 +2,7 @@
 
 Phoenix exposes the existing `GET /api/multimodal/voice` status contract and accepts a
 WebSocket upgrade on that same path. The transport is implemented in
-`crates/phoenix-api/src/routes/multimodal_voice.rs`; configured provider execution reuses
+`crates/hosts/phoenix-api/src/routes/multimodal_voice.rs`; configured provider execution reuses
 `phoenix-tools::audio::transcribe`.
 
 ## Configuration

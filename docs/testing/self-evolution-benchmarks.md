@@ -9,10 +9,10 @@ by hand.
 
 | Suite | Location | What it covers |
 | --- | --- | --- |
-| Unit | `crates/phoenix-evolution/src/*.rs` (`mod tests`) | The constraint validator, the fitness composite and the length penalty, the judgement parser, the skill parser and reassembler, the path validation, the dataset split, the golden dataset parser, the candidate selection, the Pareto front, the promotion gate, the rollback manager, the scheduler, the configuration validation. |
+| Unit | `crates/plugins/learning/phoenix-evolution/src/*.rs` (`mod tests`) | The constraint validator, the fitness composite and the length penalty, the judgement parser, the skill parser and reassembler, the path validation, the dataset split, the golden dataset parser, the candidate selection, the Pareto front, the promotion gate, the rollback manager, the scheduler, the configuration validation. |
 | Unit | `crates/phoenix-storage/src/evolution.rs` (`mod tests`) | The persistence: experiments, candidates, evaluations, examples, traces, versions, decisions, the rollback that keeps the history, and the restart recovery. |
-| Integration | `crates/phoenix-evolution/tests/end_to_end.rs` | The whole workflow against a real SQLite database: run, persist, approve, promote, roll back, reject, survive a restart, and run two experiments on one target without interfering. |
-| Integration | `crates/phoenix-config` | The `[evolution]` validation. |
+| Integration | `crates/plugins/learning/phoenix-evolution/tests/end_to_end.rs` | The whole workflow against a real SQLite database: run, persist, approve, promote, roll back, reject, survive a restart, and run two experiments on one target without interfering. |
+| Integration | `crates/kernel/phoenix-config` | The `[evolution]` validation. |
 
 ### 1.1 The requirements and where they are tested
 

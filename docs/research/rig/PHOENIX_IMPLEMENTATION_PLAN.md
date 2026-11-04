@@ -47,13 +47,13 @@ Acceptance: baseline is reproducible from the documented commands; no source cha
 
 Files:
 
-- `crates/phoenix-core/src/model.rs` — `FallbackMode`, `ModelDescriptor.fallback_mode`.
-- `crates/phoenix-core/src/error.rs` — `UnsupportedCapability`.
-- `crates/phoenix-core/src/failure.rs` — classification for the new error.
-- `crates/phoenix-core/src/lib.rs` — re-export `FallbackMode`.
-- `crates/phoenix-config/src/lib.rs` — retry, fallback and agent-limit fields, defaults,
+- `crates/kernel/phoenix-core/src/model.rs` — `FallbackMode`, `ModelDescriptor.fallback_mode`.
+- `crates/kernel/phoenix-core/src/error.rs` — `UnsupportedCapability`.
+- `crates/kernel/phoenix-core/src/failure.rs` — classification for the new error.
+- `crates/kernel/phoenix-core/src/lib.rs` — re-export `FallbackMode`.
+- `crates/kernel/phoenix-config/src/lib.rs` — retry, fallback and agent-limit fields, defaults,
   validation.
-- `crates/phoenix-api/src/lib.rs` — map `UnsupportedCapability` to HTTP 400.
+- `crates/hosts/phoenix-api/src/lib.rs` — map `UnsupportedCapability` to HTTP 400.
 
 Acceptance: old TOML still loads; invalid values produce path-specific validation errors;
 `FallbackMode` serializes as `disabled`/`configured`.
@@ -64,8 +64,8 @@ Acceptance: old TOML still loads; invalid values produce path-specific validatio
 
 Files:
 
-- `crates/phoenix-models/src/retry.rs` (new).
-- `crates/phoenix-models/src/lib.rs` — export `RetryPolicy`.
+- `crates/plugins/models/phoenix-models/src/retry.rs` (new).
+- `crates/plugins/models/phoenix-models/src/lib.rs` — export `RetryPolicy`.
 
 Behavior: exponential base, max delay, full-jitter band, `retry-after` precedence, attempt
 counting, pure delay math.
@@ -82,9 +82,9 @@ provider call.
 
 Files:
 
-- `crates/phoenix-models/src/capabilities.rs` (new).
-- `crates/phoenix-models/src/lib.rs` — export inspect/enforce/report types.
-- `crates/phoenix-models/src/router.rs` — enforce before dispatch for completion and stream.
+- `crates/plugins/models/phoenix-models/src/capabilities.rs` (new).
+- `crates/plugins/models/phoenix-models/src/lib.rs` — export inspect/enforce/report types.
+- `crates/plugins/models/phoenix-models/src/router.rs` — enforce before dispatch for completion and stream.
 
 Behavior: tri-state interpretation, context/output checks, strict vs permissive, no silent
 feature removal.
@@ -101,8 +101,8 @@ Acceptance: provider `complete_calls` counter stays at zero when a capability is
 
 Files:
 
-- `crates/phoenix-models/src/router.rs`.
-- `crates/phoenix-models/src/registry.rs` — infer `FallbackMode` from legacy `fallbacks`.
+- `crates/plugins/models/phoenix-models/src/router.rs`.
+- `crates/plugins/models/phoenix-models/src/registry.rs` — infer `FallbackMode` from legacy `fallbacks`.
 
 Behavior:
 
@@ -125,7 +125,7 @@ Acceptance: no silent fallback; every switch is visible in a trace and a log.
 
 Files:
 
-- `crates/phoenix-agent/src/lib.rs`.
+- `crates/plugins/agents/phoenix-agent/src/lib.rs`.
 
 Behavior:
 
@@ -152,8 +152,8 @@ fails with a typed error.
 
 Files:
 
-- `crates/phoenix-agent/src/middleware.rs` (new).
-- `crates/phoenix-agent/src/lib.rs` — field, builder methods, loop integration.
+- `crates/plugins/agents/phoenix-agent/src/middleware.rs` (new).
+- `crates/plugins/agents/phoenix-agent/src/lib.rs` — field, builder methods, loop integration.
 
 Behavior: ordered model-request/response and tool-call/result callbacks; first denial wins;
 denied calls are reported to the model, never dispatched.
@@ -181,8 +181,8 @@ approvals or policy.
 
 Files:
 
-- `crates/phoenix-models/src/structured.rs` (new).
-- `crates/phoenix-models/src/lib.rs` — exports.
+- `crates/plugins/models/phoenix-models/src/structured.rs` (new).
+- `crates/plugins/models/phoenix-models/src/lib.rs` — exports.
 
 Behavior: schema format builder, request builder, one-fence extraction, typed parse with
 `PhoenixError::Invalid`.
@@ -197,7 +197,7 @@ Acceptance: parsing is deterministic and never silently repairs malformed JSON.
 
 Files:
 
-- `crates/phoenix-agent/src/lib.rs` — `observe_route`.
+- `crates/plugins/agents/phoenix-agent/src/lib.rs` — `observe_route`.
 
 Behavior: `model.routing` durable event when fallback was used or more than one attempt
 occurred; structured payload is the trace. Existing run events are unchanged.

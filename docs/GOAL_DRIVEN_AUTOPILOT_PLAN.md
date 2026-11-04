@@ -8,7 +8,7 @@ Phoenix already has every *primitive* for autonomous goal pursuit, but nothing
 connects them. Today:
 
 1. **Planning is one-shot and blind** — `POST /api/goals/{id}/plan/generate`
-   (`crates/phoenix-api/src/lib.rs:3027`) runs a single tool-less model call and
+   (`crates/hosts/phoenix-api/src/lib.rs:3027`) runs a single tool-less model call and
    hopes for valid JSON. The planner does not know which tools, models, roles or
    capacity the system actually has. No cycle check happens at write time.
 2. **Goals need hand-holding** — plan application returns

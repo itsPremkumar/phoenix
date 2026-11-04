@@ -11,9 +11,9 @@ This log is updated as work progresses. Newest entries at the bottom.
 
 ### Architecture discovered
 
-**Server**: `phoenix serve` (default command of the `phoenix` binary, `crates/phoenix-cli/src/main.rs:62`, `crates/phoenix-cli/src/serve.rs:12`). Binds loopback only; default `127.0.0.1:8181`. Config from `phoenix.toml` (`PHOENIX_CONFIG` env or CWD).
+**Server**: `phoenix serve` (default command of the `phoenix` binary, `crates/hosts/phoenix-cli/src/main.rs:62`, `crates/hosts/phoenix-cli/src/serve.rs:12`). Binds loopback only; default `127.0.0.1:8181`. Config from `phoenix.toml` (`PHOENIX_CONFIG` env or CWD).
 
-**The core gap**: `serve.rs:13-22` hard-refuses `database.engine = "surreal"`. The SurrealDB adapter layer is complete for 18 repository contracts (`SurrealRepositories`, `crates/phoenix-storage-surrealdb/src/runtime.rs:34-143`), and the API was explicitly designed with injection seams for it (`Extras`, `crates/phoenix-api/src/lib.rs:322-362`) — but nothing wires them together in the serving path. Everything runs on SQLite today.
+**The core gap**: `serve.rs:13-22` hard-refuses `database.engine = "surreal"`. The SurrealDB adapter layer is complete for 18 repository contracts (`SurrealRepositories`, `crates/platform/storage/phoenix-storage-surrealdb/src/runtime.rs:34-143`), and the API was explicitly designed with injection seams for it (`Extras`, `crates/hosts/phoenix-api/src/lib.rs:322-362`) — but nothing wires them together in the serving path. Everything runs on SQLite today.
 
 **Seam coverage (handler-level fallbacks already exist)**:
 - `conversation_repository` — threads/transcripts; used by `create_thread`/`add_message`/`stream_message` + `AgentRunner::with_conversation_repository` (`lib.rs:607-609`). Per-principal scoping via `scoped_to()` (Surreal impls exist for conversation/run/task/memory).
@@ -21,14 +21,14 @@ This log is updated as work progresses. Newest entries at the bottom.
 - `run_repository`, `memory_repository`, `tool_ledger_repository`, `approval_repository`, `usage_repository`, `audit_repository`, `scheduled_job_repository`, `identity_repository`, `ownership_repository`, `session_search_repository`, `context_window_repository`, `goal_contract_repository`, `automations`.
 - Default owner in single-operator (auth off) mode: `"local-user"` (`memory_owner_for_principal`, `lib.rs:198-206`).
 
-**Surreal engine** (`crates/phoenix-storage-surrealdb`): surrealdb crate 3.3.4, features `kv-surrealkv` (embedded dir), `kv-mem`, `protocol-ws` (remote server). Schema applied idempotently on open (SCHEMAFULL tables, HNSW vector index dim 384, full-text analyzer, changefeeds). Config: `[database.surreal]` `namespace`/`database`/`path` (embedded) XOR `endpoint` (ws) + `username`/`password`.
+**Surreal engine** (`crates/platform/storage/phoenix-storage-surrealdb`): surrealdb crate 3.3.4, features `kv-surrealkv` (embedded dir), `kv-mem`, `protocol-ws` (remote server). Schema applied idempotently on open (SCHEMAFULL tables, HNSW vector index dim 384, full-text analyzer, changefeeds). Config: `[database.surreal]` `namespace`/`database`/`path` (embedded) XOR `endpoint` (ws) + `username`/`password`.
 
 **Still SQLite-only** (documented limitation of this pass):
-- Workforce/bots/swarms routes (`crates/phoenix-api/src/workforce.rs` — 20+ direct `state.store` calls, no seam; `SwarmRepository` has no Surreal impl).
+- Workforce/bots/swarms routes (`crates/hosts/phoenix-api/src/workforce.rs` — 20+ direct `state.store` calls, no seam; `SwarmRepository` has no Surreal impl).
 - Inherent `Store` surfaces beyond the traits: boards, brain, epistemic, cron, queue, war rooms, projects, etc.
 - `phoenix exec` CLI gate (exec.rs:364) — separate path, stays SQLite.
 
-**LLM providers** (`crates/phoenix-models`): open_ai_compatible, anthropic, gemini, ollama. `[[providers]]` needs `enabled = true`. Keys resolve from `env:NAME`. Local probe: no Ollama (port 11434 dead; `ANTHROPIC_BASE_URL` points there but nothing listens), **OpenRouter reachable and key present (`OPENROUTER_API_KEY`)** → use `kind = "open_ai_compatible"`, `base_url = "https://openrouter.ai/api/v1"`.
+**LLM providers** (`crates/plugins/models/phoenix-models`): open_ai_compatible, anthropic, gemini, ollama. `[[providers]]` needs `enabled = true`. Keys resolve from `env:NAME`. Local probe: no Ollama (port 11434 dead; `ANTHROPIC_BASE_URL` points there but nothing listens), **OpenRouter reachable and key present (`OPENROUTER_API_KEY`)** → use `kind = "open_ai_compatible"`, `base_url = "https://openrouter.ai/api/v1"`.
 
 **Frontends**: `apps/frontend` = Next.js operator UI on port 3000, talks to the backend through a server-side relay (`apps/frontend/src/app/api/[...path]/route.ts` → `PHOENIX_API_URL`, default `http://127.0.0.1:8181`). `apps/web` = light Vite UI served by the Rust server at `/` (needs `vite build` → `apps/web/dist`). `scripts/dev-web.ps1` runs both.
 
@@ -53,15 +53,15 @@ This log is updated as work progresses. Newest entries at the bottom.
 
 **Code changes (branch `feature/agent-e2e`)**:
 
-1. `crates/phoenix-api/src/lib.rs`:
+1. `crates/hosts/phoenix-api/src/lib.rs`:
    - New `HealthProbe` trait (`check() -> BoxFuture<Result<(), String>>`); `Extras.health_probe` + `AppState.health_probe` fields (derives keep existing constructors compatible); `/api/health` and `/api/ready` call the probe first and answer 503 on failure.
-2. `crates/phoenix-cli/src/serve.rs`:
+2. `crates/hosts/phoenix-cli/src/serve.rs`:
    - The `engine = "surreal"` hard gate is gone. Surreal mode opens `SurrealRepositories::open(SurrealConfig::from_phoenix_database(...), "local-user")` and logs the endpoint/namespace/database.
    - All repository locals (memory, tasks, runs, tool ledger, usage, audit, approvals, scheduled jobs, automations) select the Surreal adapter when present, SQLite `Store` otherwise.
    - `Extras` injection now carries conversations, session search, context windows, goal contracts, identity, ownership, plus the health probe (`SurrealHealthProbe` wrapping `SurrealEngine::health_check`).
    - Startup reconciliation for Surreal runs: `reconcile_interrupted_runs` marks non-terminal runs as Cancelled (if cancellation was requested) or Failed (`interrupted` classification) through the `RunRepository` contract. Note: the SQLite path additionally recognizes *resumable* root chats; the Surreal path does not yet (documented gap).
    - The subagent `AgentRunner` gets the same Surreal repository overrides as the API runner (conversations, runs, tasks, tool ledger).
-3. `crates/phoenix-cli/src/migrate_surreal.rs` (new): `phoenix migrate-surreal` — copies the SQLite file into the configured SurrealDB engine via the already-implemented `migrate_sqlite()`, printing moved/archived/skipped tables. Wired into `cli.rs` + `main.rs`.
+3. `crates/hosts/phoenix-cli/src/migrate_surreal.rs` (new): `phoenix migrate-surreal` — copies the SQLite file into the configured SurrealDB engine via the already-implemented `migrate_sqlite()`, printing moved/archived/skipped tables. Wired into `cli.rs` + `main.rs`.
 4. `phoenix.toml.example`: `[database] engine` comment rewritten to document the SurrealDB hybrid runtime and the cutover command.
 
 **Runtime setup**: `runs/e2e/phoenix.toml` (gitignored dir) — engine=surreal, embedded SurrealKV at `runs/e2e/phoenix.surrealdb`, OpenRouter provider (`openai/gpt-4o-mini`, key from `OPENROUTER_API_KEY` env), auth off, port 8181. A repo-level smoke script now covers the loop: `scripts/e2e-smoke.sh`.

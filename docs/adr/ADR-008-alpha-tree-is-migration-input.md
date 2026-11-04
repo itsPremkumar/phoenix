@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-10-19
-- Scope: `crates/phoenix-config`, `crates/phoenix-storage`, the migration tooling
+- Scope: `crates/kernel/phoenix-config`, `crates/phoenix-storage`, the migration tooling
 
 ## Context
 

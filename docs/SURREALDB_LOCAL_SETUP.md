@@ -1,10 +1,10 @@
 # SurrealDB local setup: what runs today
 
 **Status checked:** 2026-10-27 against `phoenix.toml.example`,
-`crates/phoenix-cli/src/serve.rs`, `crates/phoenix-cli/src/exec.rs`,
-`crates/phoenix-cli/src/memory.rs`, `crates/phoenix-storage-surrealdb/src/config.rs`,
-`crates/phoenix-storage-surrealdb/src/repair_repository.rs`,
-`crates/phoenix-api/src/lib.rs`, and
+`crates/hosts/phoenix-cli/src/serve.rs`, `crates/hosts/phoenix-cli/src/exec.rs`,
+`crates/hosts/phoenix-cli/src/memory.rs`, `crates/platform/storage/phoenix-storage-surrealdb/src/config.rs`,
+`crates/platform/storage/phoenix-storage-surrealdb/src/repair_repository.rs`,
+`crates/hosts/phoenix-api/src/lib.rs`, and
 `apps/frontend/next.config.mjs`.
 
 This page separates the partially migrated server runtime from standalone
@@ -196,8 +196,8 @@ cargo run -p phoenix-cli -- plugins verify phoenix.example.plugin
 
 The command accepts `--root` and `--catalog` when the plugin is outside the
 default local plugin directory. Linked Rust plugins are registered by the
-application composition in `crates/phoenix-cli/src/setup.rs` or
-`crates/phoenix-cli/src/serve.rs`; their manifests declare stable IDs,
+application composition in `crates/hosts/phoenix-cli/src/setup.rs` or
+`crates/hosts/phoenix-cli/src/serve.rs`; their manifests declare stable IDs,
 categories, dependencies and requested permissions. Their host configuration
 belongs in `phoenix.toml` under `[plugins."<plugin-id>"]`. External process
 plugins instead live in their own directory with `plugin.toml` and should be
@@ -348,7 +348,7 @@ reporting success.
 ## 4. What the browser memory view reads
 
 `apps/frontend/src/lib/memory.ts` calls the routes served by
-`crates/phoenix-api/src/routes/memory.rs`:
+`crates/hosts/phoenix-api/src/routes/memory.rs`:
 
 | UI action | Route |
 | --- | --- |

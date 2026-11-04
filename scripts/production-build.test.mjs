@@ -10,7 +10,7 @@ const read = (path) => readFileSync(join(ROOT, path), "utf8");
 test("both root image entrypoints build the current workspace and actual CLI binary", () => {
   const production = read("Dockerfile.production");
   assert.equal(read("Dockerfile"), production, "default and production Dockerfiles must not drift");
-  assert.match(read("crates/phoenix-cli/Cargo.toml"), /\[\[bin\]\]\s+name = "phoenix"/);
+  assert.match(read("crates/hosts/phoenix-cli/Cargo.toml"), /\[\[bin\]\]\s+name = "phoenix"/);
   assert.match(production, /--release --locked -p phoenix-cli --bin phoenix -j 1/);
   assert.match(production, /target\/release\/phoenix \/usr\/local\/bin\/phoenix/);
   assert.doesNotMatch(production, /phoenix-storage\/|target\/release\/phoenix-cli|fn main\(\)/);

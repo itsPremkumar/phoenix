@@ -184,8 +184,8 @@ recorded so a future decision is deliberate rather than accidental.
 
 | Decision | Phoenix files | Tests |
 | --- | --- | --- |
-| Capability negotiation | `crates/phoenix-models/src/capabilities.rs`, `router.rs` | `phoenix-models` capability/router tests |
-| Retry policy | `crates/phoenix-models/src/retry.rs`, `router.rs` | `retry::tests`, router retry test |
+| Capability negotiation | `crates/plugins/models/phoenix-models/src/capabilities.rs`, `router.rs` | `phoenix-models` capability/router tests |
+| Retry policy | `crates/plugins/models/phoenix-models/src/retry.rs`, `router.rs` | `retry::tests`, router retry test |
 | Explicit fallback | `phoenix-core/src/model.rs`, `registry.rs`, `router.rs` | fallback configured/disabled tests |
 | Execution limits | `phoenix-config/src/lib.rs`, `phoenix-agent/src/lib.rs` | config validation, step-limit and tool-error tests |
 | Middleware | `phoenix-agent/src/middleware.rs`, `lib.rs` | middleware unit tests |

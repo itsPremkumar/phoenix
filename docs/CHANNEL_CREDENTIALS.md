@@ -4,7 +4,7 @@
 
 `POST /api/channels/{provider}/runtime-config` accepts the existing frontend request
 shape, `{ "values": { ... } }`, for Telegram, Discord and Slack. Required field names
-are allowlisted in `crates/phoenix-api/src/routes/parity/channels_ext.rs`. Secret values
+are allowlisted in `crates/hosts/phoenix-api/src/routes/parity/channels_ext.rs`. Secret values
 are encrypted with AES-256-GCM before they are written to the owner's
 `channel_runtime` record in the SurrealDB capability ledger. The encrypted record
 contains an algorithm identifier, nonce, ciphertext and AAD version. The authenticated
@@ -74,7 +74,7 @@ values, because Phoenix cannot safely infer which user's vault should own them.
 
 ## Generic credential API
 
-`POST /api/credentials/submit` in `crates/phoenix-api/src/routes/operations.rs` is a
+`POST /api/credentials/submit` in `crates/hosts/phoenix-api/src/routes/operations.rs` is a
 generic credential surface. It now encrypts the submitted value with the same AES-256-GCM
 key and stores it in the caller's owner-scoped SurrealDB `credential_vault` ledger before
 returning `stored: true` and a `credential_ref`. A failed encryption or database write

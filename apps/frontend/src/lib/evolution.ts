@@ -1,7 +1,7 @@
 import { get, send, asList, pick } from "./http";
 
 // Evolution client: preserved Gateway wire contract, served through the Phoenix relay.
-// Rust routes: crates/phoenix-api/src/routes/parity/{evolution_ext,surfaces}.rs (/api/evolution).
+// Rust routes: crates/hosts/phoenix-api/src/routes/parity/{evolution_ext,surfaces}.rs (/api/evolution).
 
 /** One persisted ledger event as recorded by alpha.evolution.engine (event/candidate_id/at/reason...). */
 export interface EvolutionLedgerEvent {

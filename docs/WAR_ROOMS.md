@@ -42,7 +42,7 @@ There is no automated reverse export yet.
 ## Relevant source
 
 - `crates/phoenix-storage/src/war_rooms.rs`
-- `crates/phoenix-storage-surrealdb/src/war_room_repository.rs`
-- `crates/phoenix-api/src/routes/war_rooms.rs`
+- `crates/platform/storage/phoenix-storage-surrealdb/src/war_room_repository.rs`
+- `crates/hosts/phoenix-api/src/routes/war_rooms.rs`
 - `migrations/surreal/0074_war_rooms.up.surql`
 - `migrations/surreal/0074_war_rooms.down.surql`

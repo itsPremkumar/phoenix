@@ -241,7 +241,7 @@ A separate **`phoenix-plugin-wasm`** adapter crate is optional later, so Wasmtim
 The following is a target layout, not a list of existing files:
 
 ```text
-crates/phoenix-plugin-sdk/src/
+crates/kernel/phoenix-plugin-sdk/src/
   manifest.rs        versioned descriptors, dependencies, resource declarations
   context.rs         scoped registration and capability access contracts
   lifecycle.rs       plugin/factory interfaces and state/error vocabulary
@@ -249,7 +249,7 @@ crates/phoenix-plugin-sdk/src/
   effects.rs         registration/task/subscription ownership
   metadata.rs        bounded configuration, command, and UI metadata
 
-crates/phoenix-plugins/src/
+crates/kernel/phoenix-plugins/src/
   kernel/            validation, dependency plan, activation, rollback, shutdown
   composition/       profiles, bundle patches, deterministic compiled plans
   registries/        services, tools, observers, commands, surfaces, factories
@@ -257,7 +257,7 @@ crates/phoenix-plugins/src/
   diagnostics/       desired/applied state, health, compatibility, redaction
   lib.rs             compatibility re-exports and small public facade
 
-crates/phoenix-cli/src/composition/
+crates/hosts/phoenix-cli/src/composition/
   catalog.rs         reviewed linked factories available in this binary
   legacy.rs          current phoenix.toml -> composition compatibility adapter
   profiles.rs        command-to-surface profile selection
@@ -598,7 +598,7 @@ These groups cover the **93 metadata-reported packages**. Names are exact packag
 | Carriers and support | `phoenix-runtime`, `phoenix-cli`, `phoenix-api`, `phoenix-diagnostics`, `phoenix-turso-bench`, `phoenix-ansi-escape`, `phoenix-collaboration-mode-templates`, `phoenix-keyring-store`, `phoenix-otel-trace-websocket`, `phoenix-tcp-tunnel`, `phoenix-terminal-detection`, `phoenix-terminal-tool-display`, `phoenix-terminal-workspace`, `phoenix-update-core`, `phoenix-usage-types`, `phoenix-experimental-api-macros` | Thin application surfaces and reusable support libraries; optional transport/observer providers only where justified |
 | Storage contracts/compatibility | `phoenix-storage` | Separate repository contracts from concrete SQLite access; retain explicit compatibility |
 
-`crates/phoenix-storage-surrealdb` and other directories outside that metadata inventory require build-membership/reachability decisions. Do not label a directory active just because it exists. Regenerate this classification after manifest repair.
+`crates/platform/storage/phoenix-storage-surrealdb` and other directories outside that metadata inventory require build-membership/reachability decisions. Do not label a directory active just because it exists. Regenerate this classification after manifest repair.
 
 ## 11. Agent loop, tools, and event history
 
@@ -1282,18 +1282,18 @@ For this planning task, the deliverable is this Markdown plan. No Rust source, r
 ### Phoenix source references
 
 - [Workspace manifest](../../Cargo.toml) and [toolchain selection](../../rust-toolchain.toml).
-- [CLI manifest](../../crates/phoenix-cli/Cargo.toml), [server assembly](../../crates/phoenix-cli/src/serve.rs), [tooling composition](../../crates/phoenix-cli/src/setup.rs), [configuration watcher](../../crates/phoenix-cli/src/config_watch.rs).
-- [Linked plugin API/kernel](../../crates/phoenix-plugins/src/lib.rs), [provider registry](../../crates/phoenix-plugins/src/capability_registry.rs).
-- [Process host](../../crates/phoenix-plugins/src/host.rs), [external manifests](../../crates/phoenix-plugins/src/manifest.rs), [catalog verification](../../crates/phoenix-plugins/src/catalog.rs).
-- [Declarative registry](../../crates/phoenix-plugins/src/registry.rs), [declarative adapter](../../crates/phoenix-plugins/src/declarative.rs).
-- [Current agent](../../crates/phoenix-agent/src/lib.rs), [separate Prime Agent runtime](../../crates/phoenix-agent-runtime/src/lib.rs), [lifecycle helpers](../../crates/phoenix-runtime/src/lib.rs).
-- [Model provider contract](../../crates/phoenix-models/src/provider.rs), [router construction](../../crates/phoenix-models/src/router.rs).
-- [Tool registry/bundles](../../crates/phoenix-tools/src/lib.rs), [typed invocation/outcome](../../crates/phoenix-tools/src/lifecycle.rs).
-- [Memory plugin family](../../crates/phoenix-memory/src/plugins/plugin.rs), [subagent plugin adapters](../../crates/phoenix-subagents/src/plugin.rs).
-- [Event-log implementation](../../crates/phoenix-events/src/log.rs), [event exports](../../crates/phoenix-events/src/lib.rs).
-- [API state, route contributions, and plugin inventory](../../crates/phoenix-api/src/lib.rs).
+- [CLI manifest](../../crates/hosts/phoenix-cli/Cargo.toml), [server assembly](../../crates/hosts/phoenix-cli/src/serve.rs), [tooling composition](../../crates/hosts/phoenix-cli/src/setup.rs), [configuration watcher](../../crates/hosts/phoenix-cli/src/config_watch.rs).
+- [Linked plugin API/kernel](../../crates/kernel/phoenix-plugins/src/lib.rs), [provider registry](../../crates/kernel/phoenix-plugins/src/capability_registry.rs).
+- [Process host](../../crates/kernel/phoenix-plugins/src/host.rs), [external manifests](../../crates/kernel/phoenix-plugins/src/manifest.rs), [catalog verification](../../crates/kernel/phoenix-plugins/src/catalog.rs).
+- [Declarative registry](../../crates/kernel/phoenix-plugins/src/registry.rs), [declarative adapter](../../crates/kernel/phoenix-plugins/src/declarative.rs).
+- [Current agent](../../crates/plugins/agents/phoenix-agent/src/lib.rs), [separate Prime Agent runtime](../../crates/plugins/agents/phoenix-agent-runtime/src/lib.rs), [lifecycle helpers](../../crates/platform/runtime/phoenix-runtime/src/lib.rs).
+- [Model provider contract](../../crates/plugins/models/phoenix-models/src/provider.rs), [router construction](../../crates/plugins/models/phoenix-models/src/router.rs).
+- [Tool registry/bundles](../../crates/plugins/tools/phoenix-tools/src/lib.rs), [typed invocation/outcome](../../crates/plugins/tools/phoenix-tools/src/lifecycle.rs).
+- [Memory plugin family](../../crates/plugins/memory/phoenix-memory/src/plugins/plugin.rs), [subagent plugin adapters](../../crates/plugins/delegation/phoenix-subagents/src/plugin.rs).
+- [Event-log implementation](../../crates/kernel/phoenix-events/src/log.rs), [event exports](../../crates/kernel/phoenix-events/src/lib.rs).
+- [API state, route contributions, and plugin inventory](../../crates/hosts/phoenix-api/src/lib.rs).
 - [Frontend integration client](../../apps/frontend/src/lib/integration.ts), [actual frontend scripts](../../apps/frontend/package.json), [frontend source guidance](../AGENTS.md).
-- [Surreal adapter manifest](../../crates/phoenix-storage-surrealdb/Cargo.toml), [accepted primary database ADR](../adr/ADR-012-surrealdb-primary-database.md).
+- [Surreal adapter manifest](../../crates/platform/storage/phoenix-storage-surrealdb/Cargo.toml), [accepted primary database ADR](../adr/ADR-012-surrealdb-primary-database.md).
 - [Existing plugin-first architecture ledger](PLUGIN_FIRST_PLATFORM.md), [modular implementation plan](../PHOENIX_MODULAR_PLATFORM_IMPLEMENTATION_PLAN.md), [earlier plugin research](../PLUGIN_SYSTEM_RESEARCH.md).
 
 ### External architecture references

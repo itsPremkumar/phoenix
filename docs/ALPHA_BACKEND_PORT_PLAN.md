@@ -234,7 +234,7 @@ updated.
   [`ADR-009`](adr/ADR-009-retired-alpha-surface.md)
 - **Refactor `phoenix-api`**: split `lib.rs` into `routes/` modules + `state.rs`; introduce
   `AppState` (Arc-wrapped service registry) so routes stop reaching into globals. — **partial**
-- `crates/phoenix-api`: add a shared `Domain` enum + `RouteContract` so both API and CLI can
+- `crates/hosts/phoenix-api`: add a shared `Domain` enum + `RouteContract` so both API and CLI can
   enumerate capabilities.
 
 **Delivered so far**
@@ -260,7 +260,7 @@ static bearer token with no identity, so no route can enforce per-resource owner
 listener must stay loopback-only.
 
 **Delivered**
-- **New crate `crates/phoenix-identity/`** — `Principal` (with `User`/`Session`/`Pat`/`Service`/
+- **New crate `crates/compat/security/phoenix-identity/`** — `Principal` (with `User`/`Session`/`Pat`/`Service`/
   `Anonymous` kinds), `UserId`/`SessionId`/`TokenId` identifiers, `Resource`/`Action`/`Permission`/
   `Role`, and `RbacPolicy`. The policy is compiled from configuration and **fails closed**: an
   unknown role, resource or action is a configuration error, and a principal with no roles holds
@@ -272,14 +272,14 @@ listener must stay loopback-only.
   `personal_access_tokens` repositories, plus `crates/phoenix-storage/src/ownership.rs` for the
   owner scope. Migration `0013_identity.sql` and `0014_owner_scope.sql` add the tables and the
   `owner_id` column to threads, goals, tasks, bots, swarms and memories.
-- **New `crates/phoenix-api/src/auth.rs`** — `AuthService` resolves a principal from a personal
+- **New `crates/hosts/phoenix-api/src/auth.rs`** — `AuthService` resolves a principal from a personal
   access token, a browser session cookie, or the configured static service token. A presented but
   invalid credential is a hard failure and never falls back to a weaker identity. The session
   signing key is generated on first use and persisted in the `kv` table.
-- **New `crates/phoenix-api/src/routes/auth.rs`** — `GET/POST /api/v1/auth/*` (setup-status,
+- **New `crates/hosts/phoenix-api/src/routes/auth.rs`** — `GET/POST /api/v1/auth/*` (setup-status,
   providers, roles, initialize, register, login, logout, me, change-password, pats) and
   `GET/PUT /api/user-profile`.
-- **New `crates/phoenix-api/src/ownership.rs`** — one central guard that resolves the resource
+- **New `crates/hosts/phoenix-api/src/ownership.rs`** — one central guard that resolves the resource
   family from the request path, so ownership is enforced once instead of in every handler. A
   foreign resource answers `403`; a missing one answers `404`.
 - **CLI** — `phoenix auth {status,init,login,token,tokens,revoke,whoami}`, and a `phoenix doctor`
@@ -298,7 +298,7 @@ listener must stay loopback-only.
 - Every `/api/*` route resolves a principal; unauthenticated → `401`, wrong owner → `403`.
 - Ownership tests: user A cannot read user B's thread; the owner can.
 - Sessions, personal access tokens, revocation, password change and logout are covered by tests
-  in `crates/phoenix-api/tests/identity.rs`.
+  in `crates/hosts/phoenix-api/tests/identity.rs`.
 - `phoenix auth init` claims pre-identity rows, so an existing installation is never orphaned.
 
 ---
@@ -580,7 +580,7 @@ matters for a project this size.
 promptbreeder, protected paths, shadow mode, cooldown/budget, dynamic tool synthesis. Phoenix
 already has a *versioned bot-soul proposal* slice — extend it to a general promotion pipeline.
 
-**Self-evolution — IMPLEMENTED (native Rust subsystem).** `crates/phoenix-evolution/`
+**Self-evolution — IMPLEMENTED (native Rust subsystem).** `crates/plugins/learning/phoenix-evolution/`
 delivers the candidate generation → benchmark → gate → promote/rollback pipeline natively,
 ported from the Hermes Agent Self-Evolution reference (MIT, © 2026 Nous Research) and
 adapted to Phoenix's provider, storage and configuration layers. It covers skill files,
@@ -743,11 +743,11 @@ Phase 9  hardening/release
 | 2 | Write the parity diff script; record the baseline | `scripts/alpha_route_parity.py` | **done** — baseline: 962 Alpha routes, 89 Phoenix routes, 43 covered (4.5%) |
 | 3 | Split `phoenix-api/src/lib.rs` into `routes/` + `state.rs` | 12 route modules, no behaviour change | **partial** — `routes/auth.rs` + `routes/mod.rs` exist; the rest of the split is still open |
 | 4 | Introduce `AppState`; add a `Principal` placeholder extractor | `phoenix-api/src/state.rs` | **done** — `AppState` is public with an `auth` service; `Principal` and `RequireAuth` extractors are in `lib.rs` |
-| 4–5 | `phoenix-identity` skeleton: `Principal`, `Permission`, `AuthContext` | new crate | **done** — `crates/phoenix-identity/` with principals, RBAC, Argon2id and signed tokens |
+| 4–5 | `phoenix-identity` skeleton: `Principal`, `Permission`, `AuthContext` | new crate | **done** — `crates/compat/security/phoenix-identity/` with principals, RBAC, Argon2id and signed tokens |
 | 6 | Migration `0013_identity.sql` + `0014_owner_scope.sql`; migration runner with backups | `phoenix migrate` | **partial** — both migrations exist and are applied by the existing runner; checksums, backups and an explicit `phoenix migrate` command are still open |
 | 7 | `phoenix-config`: Alpha `config.yaml` importer (v63/v66 union) | `phoenix config import` | todo |
 | 8 | `/api/v1/auth/*` routes; `require_permission` extractor | 13 auth routes | **done** — 14 method+path pairs, including `/api/user-profile` |
-| 9 | Ownership test suite (A cannot touch B) | `phoenix-api` integration tests | **done** — `crates/phoenix-api/tests/identity.rs` (8 tests) plus 6 storage ownership tests |
+| 9 | Ownership test suite (A cannot touch B) | `phoenix-api` integration tests | **done** — `crates/hosts/phoenix-api/tests/identity.rs` (8 tests) plus 6 storage ownership tests |
 | 10 | `phoenix-pipeline` skeleton: `ModelHook`/`ToolHook`/`LifecycleHook` + registry + 3 hooks | new crate, contract tests green | todo |
 
 **Definition of "done" for any phase:** implementation + contract tests + conformance evidence +
@@ -763,7 +763,7 @@ No phase is complete on compilation alone.
 - Route count derived by booting `create_app()` (`backend/app/gateway/app.py:1033`) and walking
   `app.routes` — authoritative, includes prefixes and path params. Conditional mounts
   (`/api/graph/*`, `/api/webhooks/github`) are not mounted by default and are excluded from the 962.
-- Phoenix current surface: `crates/phoenix-api/src/lib.rs` + `crates/phoenix-api/src/workforce.rs` —
+- Phoenix current surface: `crates/hosts/phoenix-api/src/lib.rs` + `crates/hosts/phoenix-api/src/workforce.rs` —
   **62 registered route paths / 75 method+path pairs** — and the 12 SQL migrations in `migrations/`.
 - Phoenix status documents: `docs/FEATURE_PARITY_MATRIX.md`, `docs/IMPLEMENTATION_ROADMAP.md`,
   `docs/ALPHA_BACKEND_ANALYSIS.md`, `docs/KNOWN_ISSUES.md`, `docs/ROOT_PROMPT_ACCEPTANCE.md`.

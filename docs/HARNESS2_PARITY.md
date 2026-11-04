@@ -1,7 +1,7 @@
 # Harness² — recursive agent harnessing in Phoenix
 
 Phoenix ports [google-research/harness2](https://github.com/google-research/harness2) (Apache-2.0)
-into Rust, as `crates/phoenix-harness`. This note records what the port covers, what it
+into Rust, as `crates/plugins/learning/phoenix-harness`. This note records what the port covers, what it
 changes, and what it does not.
 
 The port keeps the reference implementation's **algorithm**, its **prompts**, its **evidence
@@ -71,22 +71,22 @@ not a result. `phoenix_harness::report::render` says so in its output.
 
 | Reference module | Phoenix module | Notes |
 |---|---|---|
-| `core/tree.py` | `crates/phoenix-harness/src/tree.rs` | The editable surface: read, validate, write, diff, diversity. The omitted-is-inherited edit contract is preserved. |
-| `core/prompts.py` | `crates/phoenix-harness/src/prompts.rs` | Both prompt packs (`adapt` and `tts`), with the same wording. |
-| `core/context.py` | `crates/phoenix-harness/src/context.rs` | The evidence tree, the answer-key tripwire and the grader-verdict tripwire. |
-| `core/spec.py` | `crates/phoenix-harness/src/spec.rs` | The benchmark seam: `BenchSpec`, `BenchPrompts`, `ChannelSpec`, `RunView`, `Score`, the two traits. |
-| `core/ledger.py` | `crates/phoenix-harness/src/ledger.rs` | `R = 4k`, `P = 3k`, the duplicate-label check. |
-| `core/library.py` | `crates/phoenix-harness/src/library.rs` | The per-domain experience library and its `INDEX.md`. |
-| `core/recursion.py` | `crates/phoenix-harness/src/recursion.rs` | `run_parallel` and `run_sequential`, the stage retry, the tree acceptance. |
-| `core/selection.py` | `crates/phoenix-harness/src/selection.rs` | The blind selection, the deterministic id shuffle, the reflection, the rendered evidence. |
-| `core/judge.py` | `crates/phoenix-harness/src/judge.rs` | Measurement after the selection committed. A judge failure is `None`, never a zero. |
-| `core/report.py`, `core/schedule.py` | `crates/phoenix-harness/src/report.rs` | The namespace, the seeded stream order, the drivers, the summary, the resume. |
-| `core/proposer.py` | `crates/phoenix-harness/src/proposer.rs` | The improving session, the audit trail, the content-addressed cache, and all three channels: `PhoenixProposer`, `ClaudeCliProposer`, `OpenCodeProposer`. |
-| `substrate/` | `crates/phoenix-harness/src/substrate/` | Three substrates: `PhoenixSubstrate`, `OpenCodeSubstrate` (three install modes, the bun argv, the permission fence, the event renderer), `CodexSubstrate` (the `codex_root` mode, the `codex exec` argv, the thread-item renderer). |
-| `preflight.py`, `cli/check.py` | `crates/phoenix-cli/src/harness.rs` | `phoenix harness check` -- the readiness probe, before any model call. |
-| `benchmarks/tasks.py` | `crates/phoenix-harness/src/benchmarks.rs` | Task discovery for JobBench, LAB and WorkBuddy, and the train/test split. |
-| — | `crates/phoenix-harness/src/benchmark.rs` | The file-based benchmark: tasks from JSON, a base harness from a directory. |
-| — | `crates/phoenix-harness/src/service.rs` | The service the CLI and the API share. |
+| `core/tree.py` | `crates/plugins/learning/phoenix-harness/src/tree.rs` | The editable surface: read, validate, write, diff, diversity. The omitted-is-inherited edit contract is preserved. |
+| `core/prompts.py` | `crates/plugins/learning/phoenix-harness/src/prompts.rs` | Both prompt packs (`adapt` and `tts`), with the same wording. |
+| `core/context.py` | `crates/plugins/learning/phoenix-harness/src/context.rs` | The evidence tree, the answer-key tripwire and the grader-verdict tripwire. |
+| `core/spec.py` | `crates/plugins/learning/phoenix-harness/src/spec.rs` | The benchmark seam: `BenchSpec`, `BenchPrompts`, `ChannelSpec`, `RunView`, `Score`, the two traits. |
+| `core/ledger.py` | `crates/plugins/learning/phoenix-harness/src/ledger.rs` | `R = 4k`, `P = 3k`, the duplicate-label check. |
+| `core/library.py` | `crates/plugins/learning/phoenix-harness/src/library.rs` | The per-domain experience library and its `INDEX.md`. |
+| `core/recursion.py` | `crates/plugins/learning/phoenix-harness/src/recursion.rs` | `run_parallel` and `run_sequential`, the stage retry, the tree acceptance. |
+| `core/selection.py` | `crates/plugins/learning/phoenix-harness/src/selection.rs` | The blind selection, the deterministic id shuffle, the reflection, the rendered evidence. |
+| `core/judge.py` | `crates/plugins/learning/phoenix-harness/src/judge.rs` | Measurement after the selection committed. A judge failure is `None`, never a zero. |
+| `core/report.py`, `core/schedule.py` | `crates/plugins/learning/phoenix-harness/src/report.rs` | The namespace, the seeded stream order, the drivers, the summary, the resume. |
+| `core/proposer.py` | `crates/plugins/learning/phoenix-harness/src/proposer.rs` | The improving session, the audit trail, the content-addressed cache, and all three channels: `PhoenixProposer`, `ClaudeCliProposer`, `OpenCodeProposer`. |
+| `substrate/` | `crates/plugins/learning/phoenix-harness/src/substrate/` | Three substrates: `PhoenixSubstrate`, `OpenCodeSubstrate` (three install modes, the bun argv, the permission fence, the event renderer), `CodexSubstrate` (the `codex_root` mode, the `codex exec` argv, the thread-item renderer). |
+| `preflight.py`, `cli/check.py` | `crates/hosts/phoenix-cli/src/harness.rs` | `phoenix harness check` -- the readiness probe, before any model call. |
+| `benchmarks/tasks.py` | `crates/plugins/learning/phoenix-harness/src/benchmarks.rs` | Task discovery for JobBench, LAB and WorkBuddy, and the train/test split. |
+| — | `crates/plugins/learning/phoenix-harness/src/benchmark.rs` | The file-based benchmark: tasks from JSON, a base harness from a directory. |
+| — | `crates/plugins/learning/phoenix-harness/src/service.rs` | The service the CLI and the API share. |
 
 ### The adapter seam, in full
 
@@ -345,7 +345,7 @@ run is refused before it can spend anything.
 | The `claude_cli` and `opencode` proposer channels | ported | Both are implemented: `ClaudeCliProposer` and `OpenCodeProposer`, with the upstream's argv, environment and reply contracts. |
 | The OpenCode and Codex **substrates** | ported | `OpenCodeSubstrate` and `CodexSubstrate`, with their install modes, their CLI contracts and their trajectory renderers. |
 | The reference's `runmark.py` trial markers | ported in part | The harness fingerprint is ported (`report::harness_fingerprint`), and the resume path checks it before reusing a cached selection. The reference's on-disk completion markers are not, because Phoenix's runs are recorded in SQLite instead. |
-| The reference's `demo.py` | ported | `phoenix harness demo` runs the whole loop against a simulated rollout. The end-to-end test in `crates/phoenix-harness/tests/end_to_end.rs` exercises the same loop deterministically. |
+| The reference's `demo.py` | ported | `phoenix harness demo` runs the whole loop against a simulated rollout. The end-to-end test in `crates/plugins/learning/phoenix-harness/tests/end_to_end.rs` exercises the same loop deterministically. |
 | The reference's `bridge.py` (a Vertex AI Responses endpoint for Codex) | not ported | It is a deployment convenience for one specific cloud setup, not part of the method. Phoenix's own provider layer covers the same ground. |
 
 ---
@@ -376,7 +376,7 @@ The port is covered by 79 tests, all passing:
   identity, the evidence layout, the leak tripwires, the id shuffle, the library, the surface
   specifications, the three substrates, the three channels, the benchmark discovery and the
   settings.
-- 7 end-to-end tests in `crates/phoenix-harness/tests/end_to_end.rs`, which run the whole
+- 7 end-to-end tests in `crates/plugins/learning/phoenix-harness/tests/end_to_end.rs`, which run the whole
   method against a deterministic adapter: the base rollouts, the candidates, the compositions,
   the blind selection, the reflection, the library write, and the resume. The adapter's
   scoring is **harness-dependent** on purpose — a harness that carries the `doc_review`

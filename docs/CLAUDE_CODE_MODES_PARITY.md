@@ -38,15 +38,15 @@ The wire names are Claude Code's, byte for byte. An operator who has written
 
 | Piece | File |
 |---|---|
-| The modes, the resolution rules, the fold | `crates/phoenix-trust/src/mode.rs` |
-| The cross-session messaging policy | `crates/phoenix-trust/src/messaging.rs` |
-| The fold into a tool decision | `crates/phoenix-tools/src/lib.rs` (`fold_mode`, `decision_in_mode`) |
-| The mode on an invocation | `crates/phoenix-tools/src/lifecycle.rs` (`ToolInvocation::mode`) |
+| The modes, the resolution rules, the fold | `crates/compat/security/phoenix-trust/src/mode.rs` |
+| The cross-session messaging policy | `crates/compat/security/phoenix-trust/src/messaging.rs` |
+| The fold into a tool decision | `crates/plugins/tools/phoenix-tools/src/lib.rs` (`fold_mode`, `decision_in_mode`) |
+| The mode on an invocation | `crates/plugins/tools/phoenix-tools/src/lifecycle.rs` (`ToolInvocation::mode`) |
 | The mode on a session | `crates/phoenix-storage/src/threads.rs` (`thread_mode`, `set_thread_mode`) |
-| The mode in a turn | `crates/phoenix-agent/src/lib.rs` (`session_mode`, `resolve_mode_switch`) |
-| The mode in the API | `crates/phoenix-api/src/routes/threads.rs` (`/mode`), `routes/sessions.rs` (`/modes`) |
-| The mode on the command line | `crates/phoenix-cli/src/cli.rs` (`--permission-mode`) |
-| The mode in the configuration | `crates/phoenix-config/src/lib.rs` (`PermissionsConfig`) |
+| The mode in a turn | `crates/plugins/agents/phoenix-agent/src/lib.rs` (`session_mode`, `resolve_mode_switch`) |
+| The mode in the API | `crates/hosts/phoenix-api/src/routes/threads.rs` (`/mode`), `routes/sessions.rs` (`/modes`) |
+| The mode on the command line | `crates/hosts/phoenix-cli/src/cli.rs` (`--permission-mode`) |
+| The mode in the configuration | `crates/kernel/phoenix-config/src/lib.rs` (`PermissionsConfig`) |
 
 ### The two invariants
 
@@ -294,7 +294,7 @@ Naming these is part of the contract. A reader should not have to guess.
 
 | Area | Where |
 |---|---|
-| The modes, the resolution, the fold | `crates/phoenix-trust/src/mode.rs` |
-| The messaging policy | `crates/phoenix-trust/src/messaging.rs` |
+| The modes, the resolution, the fold | `crates/compat/security/phoenix-trust/src/mode.rs` |
+| The messaging policy | `crates/compat/security/phoenix-trust/src/messaging.rs` |
 | The registry and the message plane | `crates/phoenix-storage/src/cross_session.rs` |
-| The hook catalogue | `crates/phoenix-hooks/src/lib.rs` |
+| The hook catalogue | `crates/plugins/governance/phoenix-hooks/src/lib.rs` |

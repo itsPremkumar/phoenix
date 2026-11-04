@@ -51,7 +51,7 @@ Earlier successful tests and agent turns remain historical evidence. All release
 1. **Extend the existing host.** Do not introduce a competing plugin framework or duplicate agent loop.
 2. **Pluginize capability boundaries, not every file.** IDs, DTOs, parsers, and pure helpers remain libraries. Identity, authorization, admission, and resource enforcement remain mandatory host guards.
 3. **One persistence authority.** Production plugins use the shared SurrealDB repositories. No SQLite, Turso, or in-memory persistence fallback in production.
-4. **Central storage ownership.** Contracts, DTOs, queries, schemas, connections, migrations, and recovery belong in `crates/phoenix-storage-surrealdb/`, without reverse dependencies on application services.
+4. **Central storage ownership.** Contracts, DTOs, queries, schemas, connections, migrations, and recovery belong in `crates/platform/storage/phoenix-storage-surrealdb/`, without reverse dependencies on application services.
 5. **Preserve behavior and data.** Keep API paths, tool names, configuration compatibility, conversation history, and user edits. Do not discard a feature to make checks pass.
 6. **Fail honestly.** Disabled, missing, incompatible, failed, and unverified capabilities must not appear healthy or return fabricated successful results.
 7. **Keep trust boundaries real.** Reviewed linked Rust, declarative packages, external processes, and future Wasm have different guarantees. No arbitrary DLL/SO loading or install-time execution.

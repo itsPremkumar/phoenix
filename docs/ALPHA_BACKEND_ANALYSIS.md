@@ -132,5 +132,5 @@ Before adding more tools, close the service ownership boundary: owner-scoped per
 - Alpha root `AGENTS.md` and `backend/AGENTS.md` for topology and lifecycle ownership.
 - Alpha `backend/app/gateway/routers/` and `backend/packages/harness/alpha/` for source layout and route families.
 - Alpha `docs/PRODUCTION_READINESS_INVENTORY.md` for implemented/partial/unverified distinctions.
-- Phoenix `crates/phoenix-api/src/lib.rs`, `crates/phoenix-agent/src/lib.rs`, `crates/phoenix-storage/src/store.rs`, `crates/phoenix-security/`, and `migrations/0001_init.sql` for present functionality.
+- Phoenix `crates/hosts/phoenix-api/src/lib.rs`, `crates/plugins/agents/phoenix-agent/src/lib.rs`, `crates/phoenix-storage/src/store.rs`, `crates/platform/security/phoenix-security/`, and `migrations/0001_init.sql` for present functionality.
 - Phoenix workspace verification cited above; it does not establish Alpha parity or cover the remaining operational gaps.

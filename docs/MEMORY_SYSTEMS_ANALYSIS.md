@@ -165,7 +165,7 @@ If you want one flat list of *named memory types* an agentic system can implemen
 ---
 
 ### Sources (all in-repo)
-- `crates/phoenix-memory/src/types.rs` — `MemoryType` enum (27 variants)
+- `crates/plugins/memory/phoenix-memory/src/types.rs` — `MemoryType` enum (27 variants)
 - `crates/phoenix-storage/src/cognitive.rs` — `Tier` enum (5 cognitive tiers)
 - `docs/phoenix-ai-agent-complete-feature-master-list.md` — §1.1 "Types of memory" (13 functional types)
 - `docs/LETTA_CODE_LAYER.md` — MemGPT-style blocks, MemFS, dreaming

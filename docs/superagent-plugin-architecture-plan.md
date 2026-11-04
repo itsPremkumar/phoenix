@@ -2,7 +2,7 @@
 **Full Recreation of DeepSeek's `dsh-superagent-prototype` & `deepseek-harness` in Rust with SurrealDB**
 
 - **Document Version:** 2.0.0 (Implementation Complete)
-- **Target Platform:** Phoenix Modular Agent Platform (`crates/phoenix-superagent`, `crates/phoenix-plugin-sdk`, `crates/phoenix-storage-surrealdb`)
+- **Target Platform:** Phoenix Modular Agent Platform (`crates/plugins/proactive/phoenix-superagent`, `crates/kernel/phoenix-plugin-sdk`, `crates/platform/storage/phoenix-storage-surrealdb`)
 - **Language / Database:** Rust 2021 Edition / SurrealDB 3.x (Multi-Model: Document, Graph, Live Queries)
 - **Status:** Fully Implemented & Verified
 
@@ -27,14 +27,14 @@ DeepSeek's `dsh-superagent-prototype` (`Exploring Super-agent Design: Towards a 
    - Graph edge topology: `subscribes`, `follows`, `delegates_to`.
    - Real-time `LIVE SELECT` streaming for zero-polling WebSocket updates to UI and peer agents.
 5. **Phoenix Plugin Kernel v2 Compliant:**
-   - Packaged as a standalone plugin under `crates/phoenix-superagent`, registering tools as reversible effects, mounting capability seams, and hooking into waterfall turn loops.
+   - Packaged as a standalone plugin under `crates/plugins/proactive/phoenix-superagent`, registering tools as reversible effects, mounting capability seams, and hooking into waterfall turn loops.
 
 ---
 
-## 2. Complete Crate Architecture (`crates/phoenix-superagent`)
+## 2. Complete Crate Architecture (`crates/plugins/proactive/phoenix-superagent`)
 
 ```
-crates/phoenix-superagent/
+crates/plugins/proactive/phoenix-superagent/
 ├── Cargo.toml
 └── src/
     ├── lib.rs                          # PhoenixPlugin implementation, manifest, and lifecycle
@@ -254,6 +254,6 @@ DEFINE INDEX IF NOT EXISTS idx_sub_ticket_thread ON TABLE superagent_subscriptio
 
 ## 5. Verification & Code Quality
 
-- **Crate:** `crates/phoenix-superagent`
+- **Crate:** `crates/plugins/proactive/phoenix-superagent`
 - **Compiler Status:** `cargo check -p phoenix-superagent --lib` completed with **0 errors, 0 warnings**.
 - **Integration Test Status:** `cargo check -p phoenix-superagent --tests` completed with **0 errors, 0 warnings**.

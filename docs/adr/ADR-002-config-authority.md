@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-10-19
-- Scope: `crates/phoenix-config`
+- Scope: `crates/kernel/phoenix-config`
 
 ## Context
 

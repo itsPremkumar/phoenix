@@ -4,7 +4,7 @@ ACP is how an *editor* talks to an *agent*. The editor is the client; Phoenix is
 agent. The editor creates a session, sends prompts, receives streamed updates, and
 answers the permission questions Phoenix asks.
 
-Phoenix implements ACP in [`crates/phoenix-acp/`](../../crates/phoenix-acp) and serves it
+Phoenix implements ACP in [`crates/plugins/protocols/phoenix-acp/`](../../crates/plugins/protocols/phoenix-acp) and serves it
 with `phoenix acp`.
 
 ## The transport
@@ -186,7 +186,7 @@ pub trait AcpBackend: Send + Sync + 'static {
 The protocol layer knows nothing about threads, runs or providers. That is what makes it
 testable: a scripted backend exercises the whole protocol — the dispatch, the streamed
 updates, the permission round-trip — without a database, a provider or a sandbox. The
-Phoenix binding lives in [`crates/phoenix-cli/src/acp.rs`](../../crates/phoenix-cli/src/acp.rs),
+Phoenix binding lives in [`crates/hosts/phoenix-cli/src/acp.rs`](../../crates/hosts/phoenix-cli/src/acp.rs),
 where the data is.
 
 ## What it does not do

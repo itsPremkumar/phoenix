@@ -2,8 +2,8 @@
 
 > **Mode:** Plan only. No existing code is modified or deleted. This document defines a
 > brand-new, self-contained `memory/` folder at the project root that *adds* an advanced,
-> plugin-based, reusable memory framework. Existing `crates/phoenix-memory`,
-> `crates/phoenix-letta`, and `crates/phoenix-storage-surrealdb` are **referenced for
+> plugin-based, reusable memory framework. Existing `crates/plugins/memory/phoenix-memory`,
+> `crates/compat/utilities/phoenix-letta`, and `crates/platform/storage/phoenix-storage-surrealdb` are **referenced for
 > design parity**, never rewritten.
 
 ---

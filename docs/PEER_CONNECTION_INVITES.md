@@ -67,9 +67,9 @@ not rewritten by this feature.
 
 ## Implementation locations
 
-- URI grammar and ledger CAS: `crates/phoenix-api/src/routes/parity/peer_invite.rs`
-- HTTP handlers and peer pairing integration: `crates/phoenix-api/src/routes/parity/peer_network.rs`
+- URI grammar and ledger CAS: `crates/hosts/phoenix-api/src/routes/parity/peer_invite.rs`
+- HTTP handlers and peer pairing integration: `crates/hosts/phoenix-api/src/routes/parity/peer_network.rs`
 - Active invite code lookup: `crates/phoenix-storage/src/peer_repository.rs` and
-  `crates/phoenix-storage-surrealdb/src/peer_repository.rs`
-- API response and epoch integration coverage: `crates/phoenix-api/src/routes/parity/peer_invite.rs`
-  and `crates/phoenix-api/tests/surreal_peers.rs`
+  `crates/platform/storage/phoenix-storage-surrealdb/src/peer_repository.rs`
+- API response and epoch integration coverage: `crates/hosts/phoenix-api/src/routes/parity/peer_invite.rs`
+  and `crates/hosts/phoenix-api/tests/surreal_peers.rs`

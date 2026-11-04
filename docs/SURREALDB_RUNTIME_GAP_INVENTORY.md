@@ -10,7 +10,7 @@ The most important structural blocker is the concrete `Store` in `phoenix_api::A
 
 ## Serve composition: current wiring
 
-Evidence: `crates/phoenix-cli/src/serve.rs`.
+Evidence: `crates/hosts/phoenix-cli/src/serve.rs`.
 
 | Startup/runtime concern | Current code path | Cutover status |
 |---|---|---|
@@ -26,11 +26,11 @@ Evidence: `crates/phoenix-cli/src/serve.rs`.
 | Agent/subagent | `AgentRunner::new(store.clone(), ...)` with selected repositories added afterward; `AgentTaskExecutor::new(..., store.clone())`. | Partial repository injection; the runtime objects retain SQLite dependencies. |
 | API extras | Memory, run, task and tool-ledger are supplied, but are SQLite-backed. Conversation, context-window, goal-contract, identity, ownership and usage are `None` (around lines 224–240). | Surreal-capable seams are not wired for most of these domains. |
 
-The automation helper documents the limit directly: its executor still receives the host runtime store for operations whose repositories have not been ported. `crates/phoenix-cli/src/automation_runtime.rs` confirms `RuntimeExecutor` stores a concrete `Store` and uses it to resolve/create threads and insert messages. `crates/phoenix-cli/src/usage.rs` has `StoreUsageSink::with_repository`, but serve currently calls `new(Store)`.
+The automation helper documents the limit directly: its executor still receives the host runtime store for operations whose repositories have not been ported. `crates/hosts/phoenix-cli/src/automation_runtime.rs` confirms `RuntimeExecutor` stores a concrete `Store` and uses it to resolve/create threads and insert messages. `crates/hosts/phoenix-cli/src/usage.rs` has `StoreUsageSink::with_repository`, but serve currently calls `new(Store)`.
 
 ## Existing SurrealDB adapters and their live wiring
 
-`crates/phoenix-storage-surrealdb/src/runtime.rs` composes the currently implemented adapters over one `SurrealEngine`; `crates/phoenix-storage-surrealdb/src/lib.rs` exports them. `crates/phoenix-api/src/lib.rs` has optional `Extras` for many, but the CLI wiring above does not provide a Surreal composition.
+`crates/platform/storage/phoenix-storage-surrealdb/src/runtime.rs` composes the currently implemented adapters over one `SurrealEngine`; `crates/platform/storage/phoenix-storage-surrealdb/src/lib.rs` exports them. `crates/hosts/phoenix-api/src/lib.rs` has optional `Extras` for many, but the CLI wiring above does not provide a Surreal composition.
 
 | Feature | Surreal adapter present | API/repository injection available | Current limitation |
 |---|---|---|---|
@@ -119,7 +119,7 @@ proof that the agent UI can use it.
 
 ### Thread route repository coverage
 
-`crates/phoenix-api/src/routes/threads.rs` now uses the injected, principal-scoped
+`crates/hosts/phoenix-api/src/routes/threads.rs` now uses the injected, principal-scoped
 `ConversationRepository` for thread search/content search, detail/update/move/delete, message
 listing and pagination, thread state/history, thread goals, compaction/undo, branch creation, and
 queued-message draining. Each corresponding `state.store` occurrence in those paths is the
@@ -188,9 +188,9 @@ SQLite by design.
 
 ### API state and all-route dependency
 
-`crates/phoenix-api/src/lib.rs` defines `AppState.store: Store` and constructs `AgentRunner::new(store.clone(), ...)` inside `router_with_extras`. Its `scheduler()` method also constructs `phoenix_scheduler::Scheduler` directly from Store. That makes Store a mandatory API/runtime object even when optional repositories are supplied.
+`crates/hosts/phoenix-api/src/lib.rs` defines `AppState.store: Store` and constructs `AgentRunner::new(store.clone(), ...)` inside `router_with_extras`. Its `scheduler()` method also constructs `phoenix_scheduler::Scheduler` directly from Store. That makes Store a mandatory API/runtime object even when optional repositories are supplied.
 
-The direct-call scan `rg -n "state\\.store\\." crates/phoenix-api/src/lib.rs crates/phoenix-api/src/routes` finds Store calls across the API root and many route modules. High-density groups include:
+The direct-call scan `rg -n "state\\.store\\." crates/hosts/phoenix-api/src/lib.rs crates/hosts/phoenix-api/src/routes` finds Store calls across the API root and many route modules. High-density groups include:
 
 | Feature family | Direct Store call sites to port or route through repositories |
 |---|---|
@@ -207,19 +207,19 @@ Some API handlers now select an injected repository for the main operation and s
 
 ### Runtime crates outside the API
 
-* `crates/phoenix-scheduler/src/lib.rs`: `Scheduler` can now own `ScheduledJobRepository`, but the live `AppState::scheduler()` still calls the SQLite compatibility constructor; CLI serve must inject the Surreal adapter after the wider runtime is ready.
-* `crates/phoenix-orchestrator/src/lib.rs`: `TaskScheduler` stores `Store` alongside `TaskRepository`; fallback paths query assignment, dispatch blockers, swarm budgets and dependency results through Store. `AgentTaskExecutor` accepts Store for workforce/run/thread operations. `crates/phoenix-orchestrator/src/scheduler.rs` separately owns Store for cron jobs.
-* `crates/phoenix-cli/src/automation_runtime.rs`: concrete Store for automation thread/message persistence.
-* `crates/phoenix-cli/src/usage.rs`: Store constructor exists alongside repository constructor; the live serve path uses the Store constructor.
-* `crates/phoenix-cli/src/setup.rs` (called by serve): tooling setup is passed Store. Inspect/port its persisted tool permissions and related startup state before cutover.
-* `crates/phoenix-agent/src/lib.rs`: `AgentRunner::new` requires Store. Repository setters cover memory, conversation, context windows, runs, tasks, goal loops, tool ledger, and cross-session messaging; child-run activity now reads through `RunRepository`. The thread goal-loop API and interactive/scheduled agent continuation loops use the injected owner-scoped `GoalRepository`; SQLite remains their compatibility fallback. Other agent state and operations still depend on Store, and CLI serve currently supplies SQLite adapters.
+* `crates/plugins/scheduling/phoenix-scheduler/src/lib.rs`: `Scheduler` can now own `ScheduledJobRepository`, but the live `AppState::scheduler()` still calls the SQLite compatibility constructor; CLI serve must inject the Surreal adapter after the wider runtime is ready.
+* `crates/plugins/delegation/phoenix-orchestrator/src/lib.rs`: `TaskScheduler` stores `Store` alongside `TaskRepository`; fallback paths query assignment, dispatch blockers, swarm budgets and dependency results through Store. `AgentTaskExecutor` accepts Store for workforce/run/thread operations. `crates/plugins/delegation/phoenix-orchestrator/src/scheduler.rs` separately owns Store for cron jobs.
+* `crates/hosts/phoenix-cli/src/automation_runtime.rs`: concrete Store for automation thread/message persistence.
+* `crates/hosts/phoenix-cli/src/usage.rs`: Store constructor exists alongside repository constructor; the live serve path uses the Store constructor.
+* `crates/hosts/phoenix-cli/src/setup.rs` (called by serve): tooling setup is passed Store. Inspect/port its persisted tool permissions and related startup state before cutover.
+* `crates/plugins/agents/phoenix-agent/src/lib.rs`: `AgentRunner::new` requires Store. Repository setters cover memory, conversation, context windows, runs, tasks, goal loops, tool ledger, and cross-session messaging; child-run activity now reads through `RunRepository`. The thread goal-loop API and interactive/scheduled agent continuation loops use the injected owner-scoped `GoalRepository`; SQLite remains their compatibility fallback. Other agent state and operations still depend on Store, and CLI serve currently supplies SQLite adapters.
 
 ## Separate persistence that a Surreal engine switch would not automatically absorb
 
 These are separate from `phoenix_storage::Store`; they should be explicitly included or excluded in the product persistence boundary rather than treated as migrated automatically:
 
-* `crates/phoenix-api/src/routes/checkpoints.rs` opens `phoenix_checkpoint::CheckpointStore` on filesystem roots.
-* `crates/phoenix-cli/src/serve.rs` calls `phoenix_letta::service_from_config`, whose stateful-agent service has its own configured store/memory root.
+* `crates/hosts/phoenix-api/src/routes/checkpoints.rs` opens `phoenix_checkpoint::CheckpointStore` on filesystem roots.
+* `crates/hosts/phoenix-cli/src/serve.rs` calls `phoenix_letta::service_from_config`, whose stateful-agent service has its own configured store/memory root.
 * The skill curator and skill library read/write skill files through filesystem paths (`phoenix_skills::SkillLibrary`). Some skill metadata is additionally persisted in Store through API routes.
 
 ## Dependency-aware migration order

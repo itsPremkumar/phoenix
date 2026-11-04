@@ -89,7 +89,7 @@ const read = (path) => readFileSync(path, "utf8");
 const portable = (path) => relative(ROOT, path).replaceAll("\\", "/");
 
 export function inventory({ reference = false } = {}) {
-  const facadePath = "crates/phoenix-storage-surrealdb/src/compat/store.rs";
+  const facadePath = "crates/platform/storage/phoenix-storage-surrealdb/src/compat/store.rs";
   const facade = rustFunctions(read(join(ROOT, facadePath)));
   const names = new Set(facade.map((row) => row.operation));
   const callers = new Map();
@@ -103,7 +103,7 @@ export function inventory({ reference = false } = {}) {
         if (names.has(call[1])) add(callers, call[1], `${location}:${text.slice(0, call.index).split("\n").length}`);
       }
     }
-    if (location.startsWith("crates/phoenix-storage-surrealdb/src/repositories/")) {
+    if (location.startsWith("crates/platform/storage/phoenix-storage-surrealdb/src/repositories/")) {
       for (const row of rustFunctions(text)) add(native, row.operation, `${location}:${row.line}`);
     }
   }
@@ -116,11 +116,11 @@ export function inventory({ reference = false } = {}) {
     candidate_native_methods: native.get(row.operation) ?? [],
   }));
   const tables = new Map();
-  const schema = files(join(ROOT, "crates/phoenix-storage-surrealdb/src/schema"), ".rs").map(read).join("\n");
+  const schema = files(join(ROOT, "crates/platform/storage/phoenix-storage-surrealdb/src/schema"), ".rs").map(read).join("\n");
   for (const match of schema.matchAll(/DEFINE\s+TABLE\s+(?:(?:IF\s+NOT\s+EXISTS|OVERWRITE)\s+)?(\w+)/g)) {
     tables.set(match[1], (tables.get(match[1]) ?? 0) + 1);
   }
-  const contract = read(join(ROOT, "crates/phoenix-storage-surrealdb/src/contracts/memory_repository.rs"));
+  const contract = read(join(ROOT, "crates/platform/storage/phoenix-storage-surrealdb/src/contracts/memory_repository.rs"));
   const macro = contract.split("memory_contract! {")[1] ?? "";
   const memoryNames = new Set([...macro.matchAll(/^\s*(\w+)\(&self/gm)].map((match) => match[1]));
   for (const row of rustFunctions(contract)) if (row.operation !== "scoped_to") memoryNames.add(row.operation);

@@ -115,12 +115,12 @@ phoenix/
 A plugin implements `PhoenixPlugin`: `manifest()` + `activate(context)`; record
 effects with `context.record_effect(...)`, register listeners on
 `kernel.events`, take roles on `kernel.seams`, spawn background loops only via
-`context.spawn_task` (host-supervised). Follow `crates/phoenix-proactive/src/plugin.rs`
+`context.spawn_task` (host-supervised). Follow `crates/plugins/proactive/phoenix-proactive/src/plugin.rs`
 as the reference.
 
 ### Proactive engine (initiating work without a prompt)
 
-`crates/phoenix-proactive`, design in `docs/PROACTIVE_AGENT.md` +
+`crates/plugins/proactive/phoenix-proactive`, design in `docs/PROACTIVE_AGENT.md` +
 `docs/SUPERAGENT_FEATURE_PLAN.md`. One tick passes six layers, cheapest first:
 
 1. **Signals** — closed `SignalKind` vocabulary + 32 `TriggerFamily`s with
@@ -190,7 +190,7 @@ platforms are plugins; DM pairing). A channel conversation is a Phoenix thread.
 
 ### Graph engineering (GraphRAG as living infrastructure)
 
-`crates/phoenix-graph-engine`, design in `docs/GRAPH_ENGINEERING.md` and
+`crates/plugins/memory/phoenix-graph-engine`, design in `docs/GRAPH_ENGINEERING.md` and
 `docs/PHOENIX_GRAPH_ENGINEERING_SURREALDB_MASTER_PLAN.md`. Pipeline:
 ingest (chunk → extract → merge-upsert → bi-temporal) → analyze (degrees →
 PageRank → Leiden communities → reports) → search. Search modes: `local`
@@ -235,7 +235,7 @@ an embedding model can be replaced without touching records.
 Pinned `surrealdb = "=3.3.5"` with features `kv-surrealkv`, `kv-mem`,
 `protocol-ws`, `rustls`, `parse`, `cjk`. Rules:
 
-- **All tables are declared in one place** — `crates/phoenix-storage-surrealdb/src/schema/mod.rs`
+- **All tables are declared in one place** — `crates/platform/storage/phoenix-storage-surrealdb/src/schema/mod.rs`
   (`schema.rs`). Typed repositories in `src/repositories/` own the SurrealQL;
   domain traits stay in `phoenix-core`.
 - **Use the engine's features instead of hand-rolling**: `RELATE` / `TYPE

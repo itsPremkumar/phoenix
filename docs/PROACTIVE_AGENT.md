@@ -1,9 +1,9 @@
 # The Proactive Agent, as Phoenix implements it
 
-**Crate:** `crates/phoenix-proactive` · **Branch:** `feature/proactive-advanced` · **Date:** 2026-11-02
+**Crate:** `crates/plugins/proactive/phoenix-proactive` · **Branch:** `feature/proactive-advanced` · **Date:** 2026-11-02
 **Companion research:** `.research/proactive-ai-agent-research.md` (state-of-the-art survey with citations, accessed 2026-11-02)
 
-This document is what `crates/phoenix-proactive/src/lib.rs` points to when it says the design is
+This document is what `crates/plugins/proactive/phoenix-proactive/src/lib.rs` points to when it says the design is
 "written down in `docs/PROACTIVE_AGENT.md`". It explains what the engine does, why each layer
 exists, which research it borrows from, and how to operate it.
 

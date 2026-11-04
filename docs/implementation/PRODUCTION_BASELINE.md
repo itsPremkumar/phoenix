@@ -101,7 +101,7 @@ delete old backups, or build over the production frontend artifact.
 
 ## Isolated recovery fixtures
 
-`crates/phoenix-storage-surrealdb/tests/backup_restore.rs` uses uniquely named,
+`crates/platform/storage/phoenix-storage-surrealdb/tests/backup_restore.rs` uses uniquely named,
 disposable directories and the real embedded SurrealKV engine. There are no operator
 paths, provider credentials, or external requests in the fixtures.
 

@@ -1,6 +1,6 @@
 # Proactive AI Agents: State of the Art Research for `phoenix-proactive`
 
-**Date:** 2026-11-02 · **Scope:** public-web state of the art, structured as a citable feature taxonomy to drive advanced implementation of the Rust crate `crates/phoenix-proactive`.
+**Date:** 2026-11-02 · **Scope:** public-web state of the art, structured as a citable feature taxonomy to drive advanced implementation of the Rust crate `crates/plugins/proactive/phoenix-proactive`.
 **Method:** primary-source verification (arXiv abstracts/HTML, official vendor blogs/docs, GitHub repos) with secondary corroboration where primary pages block fetching. Evidence tiers: **[T1]** primary paper/repo, **[T2]** official vendor docs/blog, **[T3]** dated secondary press/analysis. Negative and unverified findings are flagged explicitly (§7).
 
 ---
@@ -122,7 +122,7 @@ Scheduled briefs/digests aggregating non-urgent signals (AWS digest runner [T2];
 
 ## 6. Implementation mapping for `phoenix-proactive`
 
-Existing verified contracts this plan builds on: `Signal/SignalKind/Severity`, `GateOutcome::{Admit,Defer,Drop}` + `ProactiveConfig`, `Verdict::{Ignore,Note,Suggest,Ask,Act}` + `Judge` + clamp rules, `ProactiveItem/Proposal/ProposalKind/ReversibilityTier`, `FeedbackDecision` + `SensitivityModel` (MIN_OBSERVATIONS=5), `AutonomyLevel L0–L5` + `OperatorMandate::authorizes`, `WatchRule/WatchMetric/WatchOp`, `Brief/BriefKind/BriefInputs`, `ChangefeedConsumer`, `PhoenixEventEnvelope`, `SuggestionInbox/SuggestionCard/SuggestionStatus`, `ProactiveEngine/TickSummary` [T1, `crates/phoenix-proactive/src/*`].
+Existing verified contracts this plan builds on: `Signal/SignalKind/Severity`, `GateOutcome::{Admit,Defer,Drop}` + `ProactiveConfig`, `Verdict::{Ignore,Note,Suggest,Ask,Act}` + `Judge` + clamp rules, `ProactiveItem/Proposal/ProposalKind/ReversibilityTier`, `FeedbackDecision` + `SensitivityModel` (MIN_OBSERVATIONS=5), `AutonomyLevel L0–L5` + `OperatorMandate::authorizes`, `WatchRule/WatchMetric/WatchOp`, `Brief/BriefKind/BriefInputs`, `ChangefeedConsumer`, `PhoenixEventEnvelope`, `SuggestionInbox/SuggestionCard/SuggestionStatus`, `ProactiveEngine/TickSummary` [T1, `crates/plugins/proactive/phoenix-proactive/src/*`].
 
 Features ranked by expected impact on real users (attention saved, trust earned, risk removed). Each has a one-line module-level implementation suggestion and citations.
 
@@ -185,4 +185,4 @@ Features ranked by expected impact on real users (attention saved, trust earned,
 19. Run The Prompts, "ChatGPT's Scheduled Tasks Feature" (Jan 22, 2025) — https://runtheprompts.com/resources/chatgpt-info/gpt-scheduled-tasks-reminder-feature
 20. The Verge, "iOS 18.4 is out now with Apple Intelligence-powered priority notifications" (Mar 31, 2025) — https://www.theverge.com/news/639849/apple-ios-18-4-intelligence-priority-notifications
 
-**[T1] Local primary source** — `crates/phoenix-proactive/src/{lib,signal,policy,judgment,item,feedback,mandate,watch,brief,engine,inbox,router,changefeed,envelope,plugin}.rs` (read: lib.rs, policy.rs head, judgment.rs head, feedback.rs head, mandate.rs head).
+**[T1] Local primary source** — `crates/plugins/proactive/phoenix-proactive/src/{lib,signal,policy,judgment,item,feedback,mandate,watch,brief,engine,inbox,router,changefeed,envelope,plugin}.rs` (read: lib.rs, policy.rs head, judgment.rs head, feedback.rs head, mandate.rs head).

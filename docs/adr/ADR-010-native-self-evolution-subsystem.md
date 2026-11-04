@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-10-20
-- Scope: `crates/phoenix-evolution`, the `[evolution]` configuration section, the
+- Scope: `crates/plugins/learning/phoenix-evolution`, the `[evolution]` configuration section, the
   `/api/evolution` routes, the `phoenix evolution` commands, and migration
   `0023_self_evolution.sql`
 
@@ -33,7 +33,7 @@ Three questions had to be answered before any of that could exist in Phoenix.
 
 ### 1. A native crate, not a wrapper and not a separate project
 
-`crates/phoenix-evolution` is a workspace member that depends on `phoenix-models`,
+`crates/plugins/learning/phoenix-evolution` is a workspace member that depends on `phoenix-models`,
 `phoenix-skills`, `phoenix-storage`, `phoenix-core` and `phoenix-config`. It calls
 `ModelRouter` for every model interaction, so it inherits the configured cloud and local
 models, the circuit breaker, the retry path and the usage accounting. It reads and writes

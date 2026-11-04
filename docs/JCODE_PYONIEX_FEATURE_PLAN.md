@@ -70,12 +70,12 @@ This is a product and architecture analysis, not a claim that every documented J
 
 Pyoniex is already a large Rust workspace. Relevant existing modules include:
 
-- **Agent and execution:** `crates/phoenix-agent`, `crates/phoenix-runtime`, `crates/phoenix-harness`, `crates/phoenix-orchestrator`, `crates/phoenix-pipeline`.
-- **Workforce:** `crates/phoenix-api/src/workforce.rs`, `crates/phoenix-orchestrator/src/`, `crates/phoenix-events`, persisted bots, task planning, workers, swarms, inbox/DM, kill switch and verifier-gated task review.
-- **Tools and policy:** `crates/phoenix-tools`, `crates/phoenix-toolsets`, `crates/phoenix-execpolicy`, `crates/phoenix-sandbox`, `crates/phoenix-security`, `crates/phoenix-approvals` (agent approvals module is under `phoenix-agent`).
-- **Integrations:** `crates/phoenix-mcp`, `crates/phoenix-plugins`, `crates/phoenix-skills`, provider abstractions in `crates/phoenix-models`.
-- **Memory and intelligence:** `crates/phoenix-memory`, `crates/phoenix-brain`, `crates/phoenix-codegraph`, `crates/phoenix-epistemic`, `crates/phoenix-learning`, `crates/phoenix-research`.
-- **Operator surfaces:** `apps/frontend`, `apps/web`, `crates/phoenix-api`, `crates/phoenix-web`, `crates/phoenix-cli`.
+- **Agent and execution:** `crates/plugins/agents/phoenix-agent`, `crates/platform/runtime/phoenix-runtime`, `crates/plugins/learning/phoenix-harness`, `crates/plugins/delegation/phoenix-orchestrator`, `crates/plugins/scheduling/phoenix-pipeline`.
+- **Workforce:** `crates/hosts/phoenix-api/src/workforce.rs`, `crates/plugins/delegation/phoenix-orchestrator/src/`, `crates/kernel/phoenix-events`, persisted bots, task planning, workers, swarms, inbox/DM, kill switch and verifier-gated task review.
+- **Tools and policy:** `crates/plugins/tools/phoenix-tools`, `crates/phoenix-toolsets`, `crates/compat/security/phoenix-execpolicy`, `crates/platform/security/phoenix-sandbox`, `crates/platform/security/phoenix-security`, `crates/phoenix-approvals` (agent approvals module is under `phoenix-agent`).
+- **Integrations:** `crates/plugins/tools/phoenix-mcp`, `crates/kernel/phoenix-plugins`, `crates/plugins/tools/phoenix-skills`, provider abstractions in `crates/plugins/models/phoenix-models`.
+- **Memory and intelligence:** `crates/plugins/memory/phoenix-memory`, `crates/compat/utilities/phoenix-brain`, `crates/compat/graph/phoenix-codegraph`, `crates/compat/learning/phoenix-epistemic`, `crates/plugins/learning/phoenix-learning`, `crates/plugins/learning/phoenix-research`.
+- **Operator surfaces:** `apps/frontend`, `apps/web`, `crates/hosts/phoenix-api`, `crates/hosts/phoenix-web`, `crates/hosts/phoenix-cli`.
 
 The repository README and docs report a working early foundation and explicitly describe several boundaries: swarm budget checks may not stop an already-running provider call from overshooting; the worker parks output for explicit verification; task roles guide prompts rather than adding privileges; shell execution requires an explicit trusted-local configuration and is not OS isolation; and interactive approval/session grants are currently in-memory. The roadmap below treats these as concrete gaps to close, not as accusations that the corresponding feature does not exist.
 

@@ -1,6 +1,6 @@
 # The Phoenix Memory Matrix — a complete agentic-memory superstructure
 
-Branch: `feature/cognition-memory` · Crate: `crates/phoenix-cognition` · Store: SurrealDB 3.3.4 (SurrealKV)
+Branch: `feature/cognition-memory` · Crate: `crates/compat/utilities/phoenix-cognition` · Store: SurrealDB 3.3.4 (SurrealKV)
 
 ## Status
 
@@ -111,7 +111,7 @@ Added by this branch:
   by `owner_id` in the query layer, as today).
 
 What SurrealDB cannot do, Phoenix runs as **its own in-process engines** (per the storage
-rule in `crates/phoenix-storage-surrealdb/src/lib.rs`: SurrealDB stores the data, custom
+rule in `crates/platform/storage/phoenix-storage-surrealdb/src/lib.rs`: SurrealDB stores the data, custom
 code computes what SurrealQL cannot express):
 
 1. Personalized PageRank (`hippo.rs`) — reads the fact graph in one query, walks in Rust.
@@ -123,7 +123,7 @@ code computes what SurrealQL cannot express):
 6. Trigram fuzzy entity matching (`graph.rs`) — no risky new analyzer syntax; Rust
    trigram similarity over names fetched by normalized-prefix candidates.
 
-## 3. Crate layout: `crates/phoenix-cognition`
+## 3. Crate layout: `crates/compat/utilities/phoenix-cognition`
 
 ```
 phoenix-cognition/
@@ -155,7 +155,7 @@ phoenix-cognition/
   src/tests/…           unit tests; tests/ integration with SurrealEngine::open_in_memory
 ```
 
-Dependency-boundary entries are added to `crates/phoenix-arch-tests/boundaries.toml`
+Dependency-boundary entries are added to `crates/kernel/phoenix-arch-tests/boundaries.toml`
 (`phoenix-cognition → phoenix-config, phoenix-core, phoenix-memory, phoenix-models,
 phoenix-storage-surrealdb`) and `phoenix-agent` gains `phoenix-cognition`.
 

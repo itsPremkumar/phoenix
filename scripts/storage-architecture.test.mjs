@@ -14,7 +14,7 @@ function sources(directory) {
 }
 
 test("the storage package has no reverse dependency on application services", () => {
-  const manifest = readFileSync(join(root, "crates/phoenix-storage-surrealdb/Cargo.toml"), "utf8");
+  const manifest = readFileSync(join(root, "crates/platform/storage/phoenix-storage-surrealdb/Cargo.toml"), "utf8");
   const dependencies = [...manifest.matchAll(/^(phoenix-[\w-]+)(?:\.|\s*=)/gm)].map((match) => match[1]);
   assert.deepEqual(dependencies.sort(), ["phoenix-core", "phoenix-identity"]);
 });
@@ -27,7 +27,7 @@ test("the workspace no longer declares a second storage package", () => {
 });
 
 test("native storage does not link an alternate database driver", () => {
-  const manifest = readFileSync(join(root, "crates/phoenix-storage-surrealdb/Cargo.toml"), "utf8");
+  const manifest = readFileSync(join(root, "crates/platform/storage/phoenix-storage-surrealdb/Cargo.toml"), "utf8");
   assert.doesNotMatch(manifest, /^(rusqlite|sqlx|libsql|turso|diesel)(?:\.|\s*=)/m);
 });
 

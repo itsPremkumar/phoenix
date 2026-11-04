@@ -156,7 +156,7 @@ Docs: <https://surrealdb.com/docs/learn/data-models/graph/graph-traversal>,
 
 **Crate layout** (follows Phoenix's storage rule — SurrealDB is the only store):
 
-* `crates/phoenix-storage-surrealdb` — the schema (`schema.rs`, the single
+* `crates/platform/storage/phoenix-storage-surrealdb` — the schema (`schema.rs`, the single
   place tables are declared) and `graph_repository.rs`, the typed SurrealQL
   operations. Hybrid candidate queries run **inside** the database
   (`search::rrf` of BM25 + KNN), so only fused results cross the wire.
@@ -164,7 +164,7 @@ Docs: <https://surrealdb.com/docs/learn/data-models/graph/graph-traversal>,
   (LLM + offline heuristic), merge semantics, temporal reasoning, Leiden
   communities, PageRank/PPR, community reports, the four search modes, and
   the `GraphEngine` facade.
-* `crates/phoenix-api` — `/api/graph/*` routes.
+* `crates/hosts/phoenix-api` — `/api/graph/*` routes.
 
 **Pluggable providers**: extraction and report narration go through two small
 traits (`GraphLlm`, `Embedder` from `phoenix-models`). A rule-based

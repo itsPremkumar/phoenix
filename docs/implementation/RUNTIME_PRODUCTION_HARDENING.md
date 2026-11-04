@@ -22,7 +22,7 @@ and the live backend are not test fixtures.
 
 ## Shared dispatch/budget implementation
 
-`crates/phoenix-storage-surrealdb/src/repositories/task_dispatch.rs` is the shared
+`crates/platform/storage/phoenix-storage-surrealdb/src/repositories/task_dispatch.rs` is the shared
 storage-owned query/check implementation. Claim admission evaluates it within the
 claim transaction; task-repository diagnostics and persisted goal-budget reads use
 the same definitions. The orchestrator checks both assigned and unassigned work

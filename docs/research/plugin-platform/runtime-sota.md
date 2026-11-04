@@ -16,13 +16,13 @@ This matters because two of the seven questions are already partly answered by c
 
 | Fact | Evidence |
 |---|---|
-| In-process trait, lifecycle = manifest → validate_settings → activate → health_check → deactivate | `crates/phoenix-plugin-sdk/src/plugin.rs:38-56` — `pub trait PhoenixPlugin: Send + Sync`, `async fn activate(&self, context: PluginContext)` |
-| Construction is separate and preflighted | `crates/phoenix-plugin-sdk/src/plugin.rs:59` — `pub trait PluginFactory` |
-| SDK explicitly disclaims being a native ABI | `crates/phoenix-plugin-sdk/src/lib.rs:4` — "are not a stable native-library ABI and grant no operating-system isolation" |
-| Manifest carries `api_version: u32` | `crates/phoenix-plugins/src/manifest.rs:28-31`, `crates/phoenix-plugin-sdk/src/manifest.rs:8` (`PLUGIN_API_VERSION: u32 = 1`) |
-| Six known permission labels | `crates/phoenix-plugins/src/manifest.rs:34-41` — `tools.register`, `services.read`, `services.provide`, `network.egress`, `filesystem.read`, `filesystem.write` |
-| Permissions are declarative only, not enforced as OS grants | `crates/phoenix-plugins/src/manifest.rs:85-90` — "validates these names but does not enforce them as OS sandbox grants" |
-| **A cross-process host already exists** | `crates/phoenix-plugins/src/host.rs:14-19` — JSON-RPC 2.0 over stdio: `initialize` / `tools/list` / `tools/call`; `StdioTransport` at `host.rs:121`; child spawn at `host.rs:173-188`; `Drop` kills child at `host.rs:503` |
+| In-process trait, lifecycle = manifest → validate_settings → activate → health_check → deactivate | `crates/kernel/phoenix-plugin-sdk/src/plugin.rs:38-56` — `pub trait PhoenixPlugin: Send + Sync`, `async fn activate(&self, context: PluginContext)` |
+| Construction is separate and preflighted | `crates/kernel/phoenix-plugin-sdk/src/plugin.rs:59` — `pub trait PluginFactory` |
+| SDK explicitly disclaims being a native ABI | `crates/kernel/phoenix-plugin-sdk/src/lib.rs:4` — "are not a stable native-library ABI and grant no operating-system isolation" |
+| Manifest carries `api_version: u32` | `crates/kernel/phoenix-plugins/src/manifest.rs:28-31`, `crates/kernel/phoenix-plugin-sdk/src/manifest.rs:8` (`PLUGIN_API_VERSION: u32 = 1`) |
+| Six known permission labels | `crates/kernel/phoenix-plugins/src/manifest.rs:34-41` — `tools.register`, `services.read`, `services.provide`, `network.egress`, `filesystem.read`, `filesystem.write` |
+| Permissions are declarative only, not enforced as OS grants | `crates/kernel/phoenix-plugins/src/manifest.rs:85-90` — "validates these names but does not enforce them as OS sandbox grants" |
+| **A cross-process host already exists** | `crates/kernel/phoenix-plugins/src/host.rs:14-19` — JSON-RPC 2.0 over stdio: `initialize` / `tools/list` / `tools/call`; `StdioTransport` at `host.rs:121`; child spawn at `host.rs:173-188`; `Drop` kills child at `host.rs:503` |
 | It landed 2026-10-20 | commit `5f6baa6` "feat(plugins): the external plugin host, the catalog and the tool proxy" |
 | Repo already forbids dylibs as a general boundary | `docs/PLUGIN_SYSTEM_RESEARCH.md:29` — "Do not use `libloading`/native dylibs as a general-purpose plugin boundary" |
 | Phase 4 is literally this document's question | `docs/PLUGIN_SYSTEM_RESEARCH.md:57` — "choose one versioned WASM ABI (evaluate Extism versus direct Wasmtime)" |
@@ -422,7 +422,7 @@ filesystem and network authority as your user account. If the plugin is genuinel
 *combined* with an OS sandbox (seccomp/landlock/bwrap/AppContainer) to mean anything — which is a per-platform
 engineering project, not a library call.
 
-**Relevance to Phoenix:** `crates/phoenix-plugins/src/host.rs` already implements the stdio half of this (spawn, JSON-RPC
+**Relevance to Phoenix:** `crates/kernel/phoenix-plugins/src/host.rs` already implements the stdio half of this (spawn, JSON-RPC
 framing, `tools/list`/`tools/call`, kill-on-drop, process-tree tracking). That is the right home for *native* plugins that
 need real system access; it is not a sufficient boundary for hostile code.
 
@@ -574,7 +574,7 @@ Concretely:
    and tool descriptors as real WIT records so the types are checked by `bindgen!` rather than by string comparison.
 2. **ABI versioning.** Map `PLUGIN_API_VERSION: u32 = 1` (`manifest.rs:8`) onto the WIT package version. WIT's
    semver-in-package-name gives you the same fail-closed check you already implement at
-   `crates/phoenix-plugins/src/manifest.rs:204` (`if manifest.api_version != SUPPORTED_API_VERSION`) but enforced by
+   `crates/kernel/phoenix-plugins/src/manifest.rs:204` (`if manifest.api_version != SUPPORTED_API_VERSION`) but enforced by
    linker resolution instead of a runtime comparison.
 3. **WASI target: 0.2 now, 0.3 additive.** Build plugins to `wasm32-wasip2`. Rationale, from `wasi.dev`: 0.2 is "Stable,
    superseded by 0.3" but "most other toolchains still target WASI 0.2", while "Wasmtime 46 and later runs 0.3
@@ -624,10 +624,10 @@ protocol by any shipping agent platform.
 ## Sources
 
 **Phoenix (primary, this workspace)**
-- `crates/phoenix-plugin-sdk/src/plugin.rs:38-70` — `PhoenixPlugin`, `PluginFactory`, `PhoenixTool`
-- `crates/phoenix-plugin-sdk/src/lib.rs:1-8` — "not a stable native-library ABI"
-- `crates/phoenix-plugins/src/manifest.rs:28-41,85-90,204` — `SUPPORTED_API_VERSION`, `KNOWN_PERMISSIONS`, enforcement gap
-- `crates/phoenix-plugins/src/host.rs:14-19,121,173-188,335,503` — existing JSON-RPC/stdio process host
+- `crates/kernel/phoenix-plugin-sdk/src/plugin.rs:38-70` — `PhoenixPlugin`, `PluginFactory`, `PhoenixTool`
+- `crates/kernel/phoenix-plugin-sdk/src/lib.rs:1-8` — "not a stable native-library ABI"
+- `crates/kernel/phoenix-plugins/src/manifest.rs:28-41,85-90,204` — `SUPPORTED_API_VERSION`, `KNOWN_PERMISSIONS`, enforcement gap
+- `crates/kernel/phoenix-plugins/src/host.rs:14-19,121,173-188,335,503` — existing JSON-RPC/stdio process host
 - `docs/PLUGIN_SYSTEM_RESEARCH.md:29,57` — dylib prohibition; phase-4 "Extism vs Wasmtime" question
 - commit `5f6baa6` (2026-10-20) — external plugin host landed after the research doc
 

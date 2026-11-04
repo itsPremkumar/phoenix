@@ -28,8 +28,8 @@ Next.js / React operator UI (apps/frontend)
   -> provider, tool, protocol and external-service adapters
 ```
 
-- **Composition and executable:** `crates/phoenix-cli` owns CLI commands and service assembly. `src/serve.rs` checks loopback binding/auth constraints, selects database engine from config, performs startup recovery, constructs model/tool/agent/API services and workers, and serves HTTP.
-- **HTTP/API:** `crates/phoenix-api` uses Axum. `src/routes/` contains feature route families (auth, threads, sessions, memory, graph, projects, workflows, workforce, plugins, skills, automation, cron, protocols and many others). `AppState` and `Extras` carry shared services and optional repository interfaces. Some feature handlers still use the compatibility `Store` directly.
+- **Composition and executable:** `crates/hosts/phoenix-cli` owns CLI commands and service assembly. `src/serve.rs` checks loopback binding/auth constraints, selects database engine from config, performs startup recovery, constructs model/tool/agent/API services and workers, and serves HTTP.
+- **HTTP/API:** `crates/hosts/phoenix-api` uses Axum. `src/routes/` contains feature route families (auth, threads, sessions, memory, graph, projects, workflows, workforce, plugins, skills, automation, cron, protocols and many others). `AppState` and `Extras` carry shared services and optional repository interfaces. Some feature handlers still use the compatibility `Store` directly.
 - **Agent and execution:** `phoenix-agent` owns the primary agent loop and tool/model/memory interaction. Supporting crates include `phoenix-runtime`, `phoenix-orchestrator`, `phoenix-supervisor`, `phoenix-pipeline`, `phoenix-harness`, `phoenix-swarm`, `phoenix-scheduler`, `phoenix-automations`, `phoenix-cron`, `phoenix-checkpoint` and workflow/recipe crates.
 - **Models and tools:** `phoenix-models` owns descriptors, provider routing, retries, capability checks and provider adapters. `phoenix-tools` supplies a large tool catalog and handlers; execution, policy, patching, sandbox, browser, document, code graph and web behavior live in focused crates.
 - **Persistence:** `phoenix-storage-surrealdb` owns the embedded/server SurrealDB engine, schema, repositories, migration/import and backup surfaces. `phoenix-storage` owns repository contracts and a SQLite compatibility `Store`. New durable application data should use SurrealDB. SQLite remains for compatibility/import/fixtures/transition paths, not a peer primary database.
@@ -51,11 +51,11 @@ This groups every current workspace crate into navigation families. “Module”
 | Product capabilities | `phoenix-documents`, `phoenix-office`, `phoenix-letta`, `phoenix-codegraph`, `phoenix-graphrag` |
 | Executable / user interfaces | `phoenix-cli`, `apps/frontend`, `apps/web`; `apps/backend` is documented as non-running source pins |
 
-The `crates/phoenix-api/src/routes/` list is the authoritative route-module index. The plugin and feature inventory should eventually be generated from workspace manifests plus runtime registrations so that source presence is not confused with activated functionality.
+The `crates/hosts/phoenix-api/src/routes/` list is the authoritative route-module index. The plugin and feature inventory should eventually be generated from workspace manifests plus runtime registrations so that source presence is not confused with activated functionality.
 
 ## 3. Existing plugin and extension architecture
 
-`crates/phoenix-plugins` currently contains several related but distinct mechanisms:
+`crates/kernel/phoenix-plugins` currently contains several related but distinct mechanisms:
 
 | Mechanism | Current purpose and trust boundary |
 |---|---|
@@ -96,7 +96,7 @@ Every capability should be cataloged with a stable category and subcategory. Onl
 
 1. **Primary DB versus runtime parity:** ADR-012 is accepted, root `phoenix.toml` selects `engine = "surreal"`, and `serve.rs` has a Surreal branch. Yet `serve.rs` also opens SQLite `Store` and passes it into legacy composition/tooling, and the Surreal storage crate documents incomplete runtime parity. This is the highest-priority integration gap.
 2. **Plugin coverage:** `PluginHost` is real but not universal. Models, most storage, memory, schedulers, API route contributions and UI metadata are not all composed as plugin contributions. Existing abstractions should be extended, not replaced wholesale.
-3. **Storage duplication:** root `memory/`, `crates/phoenix-memory`, `phoenix-letta`, graph/memory repositories and SQLite compatibility have overlapping concepts. Build a call-site/data ownership map before consolidation; only consolidate after semantic parity and migration evidence.
+3. **Storage duplication:** root `memory/`, `crates/plugins/memory/phoenix-memory`, `phoenix-letta`, graph/memory repositories and SQLite compatibility have overlapping concepts. Build a call-site/data ownership map before consolidation; only consolidate after semantic parity and migration evidence.
 4. **Large composition modules:** CLI serve/setup, `phoenix-api/src/lib.rs`, route modules, tool catalog and compatibility `Store` carry broad wiring/domain responsibilities. Extract domain services incrementally behind the existing traits; preserve route and DTO behavior.
 5. **Migration management:** `migrations/` contains SQLite SQL history with repeated numeric prefixes. Surreal schema is extensive and uses `IF NOT EXISTS`, which is not a substitute for versioned changes to already-defined fields/indexes. Establish checksummed per-engine migration history and restore procedures before schema changes.
 6. **Configuration drift:** root local config selects Surreal, while `phoenix.toml.example` currently selects SQLite. Reconcile examples/defaults with explicit compatibility/import instructions; never silently select an alternate engine on connection failure.
@@ -110,7 +110,7 @@ Do not move all files into a new tree as a first step. The target is a logical s
 
 ```text
 contracts/                 versioned plugin, API, event and domain contracts
-crates/phoenix-core/        shared IDs, errors and policy-neutral domain types
+crates/kernel/phoenix-core/        shared IDs, errors and policy-neutral domain types
 crates/phoenix-*/           focused domain services and adapters
   plugin-sdk/               (future only if justified) stable author-facing helpers
   plugins/                  host, manifests, catalog and runtime adapters
@@ -273,7 +273,7 @@ External catalog-backed plugin verification is available as `phoenix plugins ver
 | Prior plugin kernel test status | `cargo test -p phoenix-plugins` on 2026-10-26, before the latest CLI/agent/subagent edits | Passed at that earlier revision: 61 tests, 0 failures; it is not evidence for the current working tree. |
 | Prior plugin consumer compile status | `cargo check -p phoenix-tools -p phoenix-durable-plugin` on 2026-10-26, before the latest edits | Blocked at that earlier revision by compile errors in `phoenix-config` and `phoenix-storage/src/proactive.rs`; current consumers remain unverified. |
 | Workspace format status | `cargo fmt --all -- --check` on 2026-10-26 | Reported formatting differences across numerous unrelated files; workspace-wide formatting was not applied. Current edits have not been formatted or compiled. |
-| Build prerequisite repair | Root `Cargo.toml` lacked the workspace dependency referenced by `phoenix-agent`; added `phoenix-cognition = { path = "crates/phoenix-cognition" }` so workspace manifests parse. |
+| Build prerequisite repair | Root `Cargo.toml` lacked the workspace dependency referenced by `phoenix-agent`; added `phoenix-cognition = { path = "crates/compat/utilities/phoenix-cognition" }` so workspace manifests parse. |
 
 Known limitations include legacy Store dependencies in Surreal mode, incomplete feature-wide plugin composition, duplicate/overlapping memory implementations, migration history differences between engines, compile blockers recorded above, and lack of a completed full Windows E2E/recovery run. The current implementation is a set of additive source slices for lifecycle composition, selected tool bundles, bot services/modes, delegation routing, and live preset/role contributions. It does not complete platform-wide pluginification or prove runtime compatibility until the current tree is built and exercised.
 

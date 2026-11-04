@@ -184,19 +184,19 @@ The following files were modified in the working tree by the user before or duri
 and were left untouched by the integration:
 
 - `crates/phoenix-storage/src/store.rs`
-- `crates/phoenix-security/src/path.rs`
-- `crates/phoenix-tools/src/lib.rs`
-- `crates/phoenix-unified-exec/Cargo.toml`
-- `crates/phoenix-unified-exec/src/lib.rs`
-- `crates/phoenix-unified-exec/src/capture.rs` (new, user)
-- `crates/phoenix-unified-exec/src/process.rs` (new, user)
+- `crates/platform/security/phoenix-security/src/path.rs`
+- `crates/plugins/tools/phoenix-tools/src/lib.rs`
+- `crates/plugins/tools/phoenix-unified-exec/Cargo.toml`
+- `crates/plugins/tools/phoenix-unified-exec/src/lib.rs`
+- `crates/plugins/tools/phoenix-unified-exec/src/capture.rs` (new, user)
+- `crates/plugins/tools/phoenix-unified-exec/src/process.rs` (new, user)
 - `docs/IRONCLAW_FEATURE_PLAN.md` (new, user)
 
 The transient `phoenix-unified-exec` compile error observed during the run was resolved by the
 user's concurrent edit, not by this work.
 
 The only edit made to a user-owned file was a one-line import of
-`cap_fs_ext::OpenOptionsSyncExt` in `crates/phoenix-security/src/fs_ops.rs`. That file is new
+`cap_fs_ext::OpenOptionsSyncExt` in `crates/platform/security/phoenix-security/src/fs_ops.rs`. That file is new
 user work and uses `OpenOptions::nonblock`, which requires the extension trait to be in scope.
 The import changes no behavior; it only restores compilation. It was added after the user's
 concurrent edit removed it, and the final workspace check passed with it in place.
@@ -219,7 +219,7 @@ cargo test -p phoenix-agent --doc              # passed
 ```
 
 Another merge, started in this working tree by other work, left conflict markers in
-`README.md`, `docs/FEATURE_PARITY_MATRIX.md` and `crates/phoenix-cli/src/setup.rs`; the last
+`README.md`, `docs/FEATURE_PARITY_MATRIX.md` and `crates/hosts/phoenix-cli/src/setup.rs`; the last
 one broke the build. The conflicts were resolved (keeping both sides' accurate content) and
 the workspace check passes with no exclusions. The same merge also brought two routers that
 both claimed `GET /api/memory/health`; the agent-memory handler keeps the path the

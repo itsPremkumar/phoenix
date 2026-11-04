@@ -2,7 +2,7 @@
 **Rust-First, Graph-Engineered, Proactive, SurrealDB-Backed Autonomous Agent Platform**
 
 - **Document Version:** 3.0.0 (Master Engineering Blueprint)
-- **Target Platform:** Phoenix Platform (`crates/phoenix-superagent`, `crates/phoenix-plugin-sdk`, `crates/phoenix-storage-surrealdb`)
+- **Target Platform:** Phoenix Platform (`crates/plugins/proactive/phoenix-superagent`, `crates/kernel/phoenix-plugin-sdk`, `crates/platform/storage/phoenix-storage-surrealdb`)
 - **Desktop / Frontend:** Tauri 2 / React + Vite + TypeScript (Tailwind + Lucide + Shadcn)
 - **State & Knowledge Substrate:** SurrealDB 3.x (Document + Graph RELATE + Vector / Full-Text + Live Queries)
 - **Plugin Sandbox & Execution:** WASM / WASI (Wasmtime) + Isolated Native Processes (`bwrap`) + Remote MCP / A2A Services

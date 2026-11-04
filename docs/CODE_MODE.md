@@ -135,11 +135,11 @@ actually asks for enter the context.
 
 | Piece | File |
 | --- | --- |
-| The sandboxed runtime | [`crates/phoenix-code-mode/src/javascript.rs`](../crates/phoenix-code-mode/src/javascript.rs) |
-| The tool catalogue | [`crates/phoenix-code-mode/src/catalog.rs`](../crates/phoenix-code-mode/src/catalog.rs) |
-| The static read of a program | [`crates/phoenix-code-mode/src/scan.rs`](../crates/phoenix-code-mode/src/scan.rs) |
-| The tool itself | [`crates/phoenix-tools/src/code_mode.rs`](../crates/phoenix-tools/src/code_mode.rs) |
-| The configuration | [`crates/phoenix-config/src/lib.rs`](../crates/phoenix-config/src/lib.rs) (`CodeModeSettings`) |
+| The sandboxed runtime | [`crates/plugins/tools/phoenix-code-mode/src/javascript.rs`](../crates/plugins/tools/phoenix-code-mode/src/javascript.rs) |
+| The tool catalogue | [`crates/plugins/tools/phoenix-code-mode/src/catalog.rs`](../crates/plugins/tools/phoenix-code-mode/src/catalog.rs) |
+| The static read of a program | [`crates/plugins/tools/phoenix-code-mode/src/scan.rs`](../crates/plugins/tools/phoenix-code-mode/src/scan.rs) |
+| The tool itself | [`crates/plugins/tools/phoenix-tools/src/code_mode.rs`](../crates/plugins/tools/phoenix-tools/src/code_mode.rs) |
+| The configuration | [`crates/kernel/phoenix-config/src/lib.rs`](../crates/kernel/phoenix-config/src/lib.rs) (`CodeModeSettings`) |
 
 The engine crate depends on nothing but `phoenix-core`, so the JavaScript runtime cannot
 reach the tool registry, the store or the network. The registry wires it up and keeps the

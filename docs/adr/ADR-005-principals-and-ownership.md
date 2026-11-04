@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-10-19
-- Scope: `crates/phoenix-identity`, `crates/phoenix-api`, `crates/phoenix-storage`
+- Scope: `crates/compat/security/phoenix-identity`, `crates/hosts/phoenix-api`, `crates/phoenix-storage`
 
 ## Context
 
@@ -19,7 +19,7 @@ session cookies, a config-compiled RBAC provider that fails closed, and three is
 
 Phoenix implements principals and ownership **before** the service is exposed to a network.
 
-- `crates/phoenix-identity` owns principals, roles, resources, actions and permissions. It has
+- `crates/compat/security/phoenix-identity` owns principals, roles, resources, actions and permissions. It has
   no knowledge of HTTP, SQL or storage.
 - The role policy is compiled from configuration and **fails closed**: an unknown role,
   resource or action is a configuration error, not a silent allow. A principal with no roles

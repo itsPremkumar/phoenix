@@ -70,7 +70,7 @@ whose body is empty — the runtime's own routing miss — into the `501` above.
 ## The contract layer
 
 The runtime publishes the shapes the UI reads, in
-[`crates/phoenix-contracts/`](../crates/phoenix-contracts/). A surface whose
+[`crates/kernel/phoenix-contracts/`](../crates/kernel/phoenix-contracts/). A surface whose
 contract and whose stored rows differ only in their names is a mapping the
 server does; a surface whose fact the runtime does not store is a missing
 feature, and the plan for those is in

@@ -33,7 +33,7 @@ structured response schema, sub-recipes and a retry policy with post-run success
 A recipe is templated with its parameters, then run as an agent session. The reference
 implementation's schema is in `crates/goose/src/recipe/`.
 
-**Phoenix's implementation.** [`crates/phoenix-recipes/`](../crates/phoenix-recipes) — a
+**Phoenix's implementation.** [`crates/plugins/scheduling/phoenix-recipes/`](../crates/plugins/scheduling/phoenix-recipes) — a
 new crate with five modules:
 
 | Module | What it does |
@@ -81,7 +81,7 @@ new crate with five modules:
 
 **Where it surfaces.** `phoenix recipe list|show|validate|render|plan|run|create`; the
 HTTP routes `/api/recipes`, `/api/recipes/{name}`, `…/validate`, `…/plan` and `…/render`;
-and the runner in [`crates/phoenix-agent/src/recipes.rs`](../crates/phoenix-agent/src/recipes.rs).
+and the runner in [`crates/plugins/agents/phoenix-agent/src/recipes.rs`](../crates/plugins/agents/phoenix-agent/src/recipes.rs).
 
 ### 2. The Agent Client Protocol
 
@@ -91,7 +91,7 @@ and the runner in [`crates/phoenix-agent/src/recipes.rs`](../crates/phoenix-agen
 `session/delete`, `session/fork`, `session/close`, streamed `session/update` notifications
 and an agent-initiated `session/request_permission` request.
 
-**Phoenix's implementation.** [`crates/phoenix-acp/`](../crates/phoenix-acp) — a new crate
+**Phoenix's implementation.** [`crates/plugins/protocols/phoenix-acp/`](../crates/plugins/protocols/phoenix-acp) — a new crate
 with four modules: `protocol` (the wire types), `rpc` (the JSON-RPC envelope and the
 newline-delimited framing), `server` (the dispatch) and `transport` (the stdio loop).
 
@@ -100,7 +100,7 @@ newline-delimited framing), `server` (the dispatch) and `transport` (the stdio l
 * *The protocol is separated from the work.* The `AcpBackend` trait is the seam. The
   protocol layer knows nothing about threads, runs or providers, so it is testable
   without a database and the ACP crate has three dependencies. The Phoenix binding lives
-  in [`crates/phoenix-cli/src/acp.rs`](../crates/phoenix-cli/src/acp.rs), where the data is.
+  in [`crates/hosts/phoenix-cli/src/acp.rs`](../crates/hosts/phoenix-cli/src/acp.rs), where the data is.
 * *The method set is the part Phoenix answers.* The reference implementation exposes
   ninety-six `_goose/unstable/*` extensions; those are Goose's own, and Phoenix does not
   implement them. The standard methods are implemented, and the unsupported ones answer
@@ -126,7 +126,7 @@ rejection is usually a terse "invalid schema" that names nothing. Goose normaliz
 schema in `crates/goose/src/agents/tool_schema_normalize.rs`.
 
 **Phoenix's implementation.**
-[`crates/phoenix-models/src/schema.rs`](../crates/phoenix-models/src/schema.rs), applied
+[`crates/plugins/models/phoenix-models/src/schema.rs`](../crates/plugins/models/phoenix-models/src/schema.rs), applied
 once in the provider adapter, before dispatch.
 
 **What changed, and why.**

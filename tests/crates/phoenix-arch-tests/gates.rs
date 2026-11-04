@@ -107,7 +107,7 @@ fn no_crate_is_over_its_composition_budget() {
         over.is_empty(),
         "crates over their composition budget:\n  {}\n\
          Split the crate, or raise its budget deliberately in \
-         `crates/phoenix-arch-tests/composition_budget.toml`.",
+         `crates/kernel/phoenix-arch-tests/composition_budget.toml`.",
         over.join("\n  ")
     );
 }
@@ -146,7 +146,7 @@ fn no_file_gained_a_panic() {
 #[test]
 fn the_affected_area_planner_classifies_the_workspace() {
     let planner = workspace_planner();
-    let plan = affected::plan(&planner, &["crates/phoenix-core/src/lib.rs".to_string()]);
+    let plan = affected::plan(&planner, &["crates/kernel/phoenix-core/src/lib.rs".to_string()]);
     assert!(plan.is_actionable());
     assert!(plan.packages.contains("phoenix-core"));
 }

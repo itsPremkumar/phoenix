@@ -15,7 +15,7 @@ Three static tools, no build required:
 
 ```powershell
 node tools/extract-frontend-endpoints.mjs '<alpha>\frontend\src' alpha-frontend-endpoints.json
-node tools/extract-phoenix-routes.mjs '<phoenix>\crates\phoenix-api\src' phoenix-routes.json
+node tools/extract-phoenix-routes.mjs '<phoenix>\crates\hosts\phoenix-api\src' phoenix-routes.json
 node tools/diff-endpoints.mjs alpha-frontend-endpoints.json phoenix-routes.json endpoint-diff.json
 ```
 
@@ -101,7 +101,7 @@ channel status type in `channel_connections`.
 
 ## 3. Tests authored but not run
 
-`crates/phoenix-storage-surrealdb/tests/capability_ledger.rs`:
+`crates/platform/storage/phoenix-storage-surrealdb/tests/capability_ledger.rs`:
 
 | Test | Assertion |
 |---|---|
@@ -112,19 +112,19 @@ channel status type in `channel_connections`.
 | `collection_and_id_validation_rejects_unsafe_names` | unsafe collection/id rejected |
 | `reversible_migration_drops_and_restores_the_schema` | down removes data, up restores a usable unique-indexed schema |
 
-`crates/phoenix-api/tests/alpha_goal_contracts.rs` adds an API-level flow against the
+`crates/hosts/phoenix-api/tests/alpha_goal_contracts.rs` adds an API-level flow against the
 in-memory SurrealDB capability ledger: reject unknown request fields, create/list/detail a
 contract, version and approve plans, reject draft and repeated approvals, create an attempt,
 advance it through `running` and `succeeded`, and reject illegal transitions. This test is
 authored but has not been run.
 
-`crates/phoenix-api/src/routes/commands.rs` now includes unit cases for lifecycle
+`crates/hosts/phoenix-api/src/routes/commands.rs` now includes unit cases for lifecycle
 command selection, negated verification requests, and phase-hint selection. They are
 authored but have not been run. Explicit slash input dispatches through the same command
 handler as `/api/commands/execute`; natural-language matches still report the missing
 intent-specific handler and execute no work. No runtime result is claimed here.
 
-`crates/phoenix-api/src/routes/subagent_batches.rs` now validates Alpha's 1–100 batch
+`crates/hosts/phoenix-api/src/routes/subagent_batches.rs` now validates Alpha's 1–100 batch
 list and 1–500 item page limits instead of silently clamping them, and emits the
 batch-specific JSONL download filename while rejecting unsafe ID characters in the
 header. Manual retries now reset the per-attempt counter, matching Alpha, and retain
@@ -133,7 +133,7 @@ were authored; they have not been run. The ledger provides transactional
 record-plus-event writes and version checks, but the documented native subagent
 runtime, automatic lease recovery, and supervised scheduler parity gaps remain.
 
-`crates/phoenix-api/src/routes/parity/office.rs` now routes configured TTS calls to
+`crates/hosts/phoenix-api/src/routes/parity/office.rs` now routes configured TTS calls to
 `phoenix-tools::audio::synthesize`, returns binary WAV plus Alpha-compatible engine/tier
 headers, validates the request and voice ID, and reports TTS configuration in the frontend's
 capability matrix without probing provider reachability. Unconfigured providers return a
@@ -206,7 +206,7 @@ verify frontend calls against the live Phoenix server.
 
 ## 4. Pre-existing issues observed
 
-1. `crates/phoenix-api/src/routes/groups.rs` called `reclaim_group_claim`, which does not
+1. `crates/hosts/phoenix-api/src/routes/groups.rs` called `reclaim_group_claim`, which does not
    exist on `GroupGraphRepository` - the API crate could not compile from a clean tree.
    Repaired by composing the two methods the trait does expose. The repair also fixes the
    semantics: the version found in the tree when this session started released the claim
@@ -238,7 +238,7 @@ call. This pass measures Alpha's **entire declared route table** (`backend/route
 958 method/path pairs) with method awareness.
 
 ```powershell
-node tools/diff-full-surface.mjs '<alpha>\backend\routes.json' '<phoenix>\crates\phoenix-api\src' full-surface-diff.json
+node tools/diff-full-surface.mjs '<alpha>\backend\routes.json' '<phoenix>\crates\hosts\phoenix-api\src' full-surface-diff.json
 node tools/generate-full-surface-doc.mjs full-surface-diff.json docs/ALPHA_FULL_SURFACE_MATRIX.md
 ```
 
@@ -257,7 +257,7 @@ Per-area breakdown and the full backlog: `docs/ALPHA_FULL_SURFACE_MATRIX.md`.
 ## 7. Static integrity checks (executed, no build)
 
 ```powershell
-node tools/check-duplicate-routes.mjs '<phoenix>\crates\phoenix-api\src'
+node tools/check-duplicate-routes.mjs '<phoenix>\crates\hosts\phoenix-api\src'
 ```
 
 | Check | Result |
@@ -522,7 +522,7 @@ stronger property - the record is never returned - which holds for both outcomes
 
 ## 13. Supervision source pass (not yet verified)
 
-`crates/phoenix-api/src/routes/supervision.rs` now accepts authenticated worker heartbeats,
+`crates/hosts/phoenix-api/src/routes/supervision.rs` now accepts authenticated worker heartbeats,
 persists owner-scoped worker snapshots through the SurrealDB capability ledger, detects frozen
 progress across three consecutive beats, and evaluates
 leases in fleet/anomaly reads. The frontend's flat fleet map and reserved observation keys
@@ -542,7 +542,7 @@ The supervision source was tightened so frozen-progress detection does not span 
 changes, a returning heartbeat resolves stale lease incidents, and a recovery request alone
 does not resolve an anomaly.
 
-`crates/phoenix-api/src/routes/apex.rs` now fences a `starting` dispatch that has no
+`crates/hosts/phoenix-api/src/routes/apex.rs` now fences a `starting` dispatch that has no
 durable run after 60 seconds. Its dispatch is marked failed with `run_status: unknown`,
 `recovery_required: true`, and `automatic_retry: false`, atomically with its audit event
 in the SurrealDB ledger. The session remains active with a failed dispatch projection so
@@ -706,8 +706,8 @@ run because it is destructive.
 
 | Piece | Location |
 |---|---|
-| `phoenix tray [--install|--uninstall|--status|--open|--quiet]` | `crates/phoenix-cli/src/tray.rs`, `cli.rs`, `main.rs` |
-| Notification-area host (WinForms `NotifyIcon`, live health, menu, drawn icon) | `crates/phoenix-cli/assets/tray.ps1` (embedded via `include_str!`) |
+| `phoenix tray [--install|--uninstall|--status|--open|--quiet]` | `crates/hosts/phoenix-cli/src/tray.rs`, `cli.rs`, `main.rs` |
+| Notification-area host (WinForms `NotifyIcon`, live health, menu, drawn icon) | `crates/hosts/phoenix-cli/assets/tray.ps1` (embedded via `include_str!`) |
 | Autostart registration | `HKCU\...\Run\PhoenixTray` = `"<exe>" tray` |
 | Agent autostart | Task Scheduler task `com.phoenix.agent` (ONLOGON) |
 
@@ -739,7 +739,7 @@ the screen) and behaviour across a real sign-out/sign-in.
    the file behind, so `phoenix service run` refused to start forever with
    `the supervisor <pid> is already running (lock: ...)` - which is exactly what blocked
    the scheduled task (exit code 1). The lock is now reclaimed when the recorded pid is
-   not alive (`crates/phoenix-supervisor/src/state.rs`).
+   not alive (`crates/hosts/phoenix-supervisor/src/state.rs`).
 2. **Task Scheduler had no working directory.** The registered action ran in
    `C:\Windows\System32`, where Phoenix cannot find `.phoenix` (config, datastore, logs).
    Registration now pins the working directory and the config path, and the installed task

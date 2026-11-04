@@ -1071,7 +1071,7 @@ Read-only viewer deployments (e.g., a separate UI process) connect with `read_on
 
 ## 26. Host integration: `phoenix serve`
 
-`crates/phoenix-cli/src/serve.rs` additions (after tooling build, before router assembly):
+`crates/hosts/phoenix-cli/src/serve.rs` additions (after tooling build, before router assembly):
 
 ```rust
 // 1. Config: if [plugins."phoenix.durable"].enabled → build backend

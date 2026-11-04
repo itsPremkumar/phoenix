@@ -47,7 +47,7 @@ stages, with each stage independently useful and evaluated before broader autono
 - Durable schedule and automation services with run history and owner scoping.
 - Persisted goals, tasks, dependencies, conditional routes, task leases, and swarm execution.
 - SurrealDB primary engine, schema, typed repository adapters, ownership adapter, and runtime
-  composition in `crates/phoenix-storage-surrealdb`.
+  composition in `crates/platform/storage/phoenix-storage-surrealdb`.
 - API extension seam in `phoenix-api::Extras`, configured by the selected repository bundle
   in `phoenix-cli/src/serve.rs`.
 - The research-grounded trigger/agent taxonomy, policy boundaries, failure modes, and phase

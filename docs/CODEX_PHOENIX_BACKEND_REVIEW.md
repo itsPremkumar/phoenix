@@ -20,12 +20,12 @@ The inspected Codex checkout's root `LICENSE` is Apache License 2.0 and its root
 ## Phoenix baseline inspected
 
 - Workspace and crate boundaries: `Cargo.toml`; core/domain, security, config, tools, agent, API, and storage crate manifests.
-- Security policy and path resolution: `crates/phoenix-security/src/policy.rs`, `crates/phoenix-security/src/path.rs`.
-- Tool registration, filesystem operations and process execution: `crates/phoenix-tools/src/lib.rs`.
-- Agent run lifecycle and cancellation: `crates/phoenix-agent/src/lib.rs`.
-- Configuration validation and secret handling: `crates/phoenix-config/src/lib.rs`.
-- Persisted events and SQLite sequencing: `crates/phoenix-storage/src/store.rs`; event model in `crates/phoenix-core/src/event.rs`.
-- API authentication and event snapshot endpoint: `crates/phoenix-api/src/lib.rs`.
+- Security policy and path resolution: `crates/platform/security/phoenix-security/src/policy.rs`, `crates/platform/security/phoenix-security/src/path.rs`.
+- Tool registration, filesystem operations and process execution: `crates/plugins/tools/phoenix-tools/src/lib.rs`.
+- Agent run lifecycle and cancellation: `crates/plugins/agents/phoenix-agent/src/lib.rs`.
+- Configuration validation and secret handling: `crates/kernel/phoenix-config/src/lib.rs`.
+- Persisted events and SQLite sequencing: `crates/phoenix-storage/src/store.rs`; event model in `crates/kernel/phoenix-core/src/event.rs`.
+- API authentication and event snapshot endpoint: `crates/hosts/phoenix-api/src/lib.rs`.
 - Existing architecture, constraints, and known issues: `docs/PHOENIX_ARCHITECTURE.md`, `docs/KNOWN_ISSUES.md`, and the prior `docs/CODEX_RUST_RESEARCH.md`.
 
 ## Candidate mapping

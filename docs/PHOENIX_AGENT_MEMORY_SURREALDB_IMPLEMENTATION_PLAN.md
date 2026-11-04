@@ -265,8 +265,8 @@ These commands use the configured SurrealDB path/endpoint and create a persisten
 
 ### Present in Rust today
 
-- `crates/phoenix-memory` already provides `MemoryService`, 24 typed memory categories, secret scrubbing, consent/scope/retention policy, typed writes, keyed updates and deduplication, a local embedder, hybrid retrieval, context budgeting, consolidation/proposals/conflicts, temporal relation helpers, decay, backup, health, and benchmarks.
-- `crates/phoenix-storage-surrealdb` already has the pinned SurrealDB 3.3.4 SDK, SurrealKV and in-memory engines, schema drafts, `SurrealMemoryStore` methods for records/vectors/recall/traces/relations, core record sketches, SQLite import helpers, and logical export/restore helpers.
+- `crates/plugins/memory/phoenix-memory` already provides `MemoryService`, 24 typed memory categories, secret scrubbing, consent/scope/retention policy, typed writes, keyed updates and deduplication, a local embedder, hybrid retrieval, context budgeting, consolidation/proposals/conflicts, temporal relation helpers, decay, backup, health, and benchmarks.
+- `crates/platform/storage/phoenix-storage-surrealdb` already has the pinned SurrealDB 3.3.4 SDK, SurrealKV and in-memory engines, schema drafts, `SurrealMemoryStore` methods for records/vectors/recall/traces/relations, core record sketches, SQLite import helpers, and logical export/restore helpers.
 - The frontend already has Memory UI/API clients over Phoenix's HTTP routes.
 
 ### Gaps to close before calling the SurrealDB memory path integrated

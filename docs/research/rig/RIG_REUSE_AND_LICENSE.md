@@ -74,10 +74,10 @@ New Phoenix files:
 
 | File | Provenance |
 | --- | --- |
-| `crates/phoenix-models/src/capabilities.rs` | Phoenix-authored; concept informed by Rig catalog/option validation |
-| `crates/phoenix-models/src/retry.rs` | Phoenix-authored; concept informed by Rig retryability and `retry-after` handling |
-| `crates/phoenix-models/src/structured.rs` | Phoenix-authored; concept informed by Rig structured-output contract |
-| `crates/phoenix-agent/src/middleware.rs` | Phoenix-authored; lifecycle informed by Rig agent hooks |
+| `crates/plugins/models/phoenix-models/src/capabilities.rs` | Phoenix-authored; concept informed by Rig catalog/option validation |
+| `crates/plugins/models/phoenix-models/src/retry.rs` | Phoenix-authored; concept informed by Rig retryability and `retry-after` handling |
+| `crates/plugins/models/phoenix-models/src/structured.rs` | Phoenix-authored; concept informed by Rig structured-output contract |
+| `crates/plugins/agents/phoenix-agent/src/middleware.rs` | Phoenix-authored; lifecycle informed by Rig agent hooks |
 | `docs/research/rig/*.md` | Phoenix-authored research notes; quote only the upstream license and metadata |
 
 Modified Phoenix files retain their existing provenance and authorship. No new

@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-10-19
-- Scope: `crates/phoenix-storage`, `crates/phoenix-memory`
+- Scope: `crates/phoenix-storage`, `crates/plugins/memory/phoenix-memory`
 
 ## Context
 

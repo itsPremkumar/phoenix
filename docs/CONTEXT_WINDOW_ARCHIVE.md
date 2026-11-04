@@ -238,10 +238,10 @@ retrieve_enabled = true
 |---|---|
 | The schema | `migrations/0048_context_windows.sql` |
 | The rows and the queries | `crates/phoenix-storage/src/context_windows.rs` |
-| The capture and the lineage | `crates/phoenix-agent/src/context_archive.rs` |
-| The turn integration | `crates/phoenix-agent/src/lib.rs` — `run_loop` |
-| The read-back tools | `crates/phoenix-agent/src/lib.rs` — `resolve_context_archive` |
-| The HTTP routes | `crates/phoenix-api/src/routes/context_windows.rs` |
-| The command line | `crates/phoenix-cli/src/context.rs` |
+| The capture and the lineage | `crates/plugins/agents/phoenix-agent/src/context_archive.rs` |
+| The turn integration | `crates/plugins/agents/phoenix-agent/src/lib.rs` — `run_loop` |
+| The read-back tools | `crates/plugins/agents/phoenix-agent/src/lib.rs` — `resolve_context_archive` |
+| The HTTP routes | `crates/hosts/phoenix-api/src/routes/context_windows.rs` |
+| The command line | `crates/hosts/phoenix-cli/src/context.rs` |
 | The browser panel | `apps/web/src/pages/Sessions.tsx` |
-| The configuration | `crates/phoenix-config/src/lib.rs` — `ContextArchiveConfig` |
+| The configuration | `crates/kernel/phoenix-config/src/lib.rs` — `ContextArchiveConfig` |

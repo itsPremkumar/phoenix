@@ -2,7 +2,7 @@
 
 > Generated from code: Alpha's declared route table
 > (`alpha/backend/routes.json`, every `[method, path]` the FastAPI app mounts)
-> against every axum route registered in `phoenix/crates/phoenix-api/src`.
+> against every axum route registered in `phoenix/crates/hosts/phoenix-api/src`.
 > Method-aware: `GET /x` and `POST /x` are different rows.
 
 ## Totals
@@ -79,6 +79,6 @@ implies (PATCH semantics, DELETE authorization). Listed so the work is explicit.
 ## Regenerating
 
 ```powershell
-node tools/diff-full-surface.mjs '<alpha>\backend\routes.json' '<phoenix>\crates\phoenix-api\src' full-surface-diff.json
+node tools/diff-full-surface.mjs '<alpha>\backend\routes.json' '<phoenix>\crates\hosts\phoenix-api\src' full-surface-diff.json
 node tools/generate-full-surface-doc.mjs full-surface-diff.json docs/ALPHA_FULL_SURFACE_MATRIX.md
 ```

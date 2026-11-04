@@ -1,7 +1,7 @@
 import { get, send, asList, pick } from "./http";
 
 // Workshop client: preserved Gateway wire contract, served through the Phoenix relay.
-// Rust routes: crates/phoenix-api/src/routes/skills.rs and routes/parity/tail.rs (/api/skills/workshop).
+// Rust routes: crates/hosts/phoenix-api/src/routes/skills.rs and routes/parity/tail.rs (/api/skills/workshop).
 
 /** Evidence reference record as normalized by _normalize_evidence ({"ref": ...} plus caller keys). */
 export interface WorkshopEvidence {

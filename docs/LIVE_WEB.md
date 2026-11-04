@@ -5,12 +5,12 @@ document says what it reaches, how it behaves, and what it costs.
 
 The cost is zero. That is not a marketing line: every source in the catalogue is
 reachable anonymously, and the catalogue is a first-class object
-(`crates/phoenix-web/src/providers.rs`) so the claim can be checked rather than
+(`crates/hosts/phoenix-web/src/providers.rs`) so the claim can be checked rather than
 believed.
 
 ## What is in the box
 
-`crates/phoenix-web` is the stack. It is a crate rather than a module in
+`crates/hosts/phoenix-web` is the stack. It is a crate rather than a module in
 `phoenix-tools` because the stack is useful on its own: it has no dependency on the
 tool registry, the policy or the model router, and it can be driven from a script, a
 test or another agent.
@@ -107,7 +107,7 @@ The tables and the structured data are the ones that turn a page into a dataset.
 ## Being a good citizen
 
 Every source on the free web is shared infrastructure. The client in
-`crates/phoenix-web/src/http.rs` is where the manners live, so no backend has to
+`crates/hosts/phoenix-web/src/http.rs` is where the manners live, so no backend has to
 remember them:
 
 - **The request identifies itself.** A descriptive user agent is the default, because the

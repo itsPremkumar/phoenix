@@ -11,15 +11,15 @@ list and the deliberate omissions are in
 
 | Piece | Where |
 |---|---|
-| The cron parser | `crates/phoenix-automations/src/cron.rs` |
-| The schedule kinds | `crates/phoenix-automations/src/schedule.rs` |
-| The job, payload, delivery and state | `crates/phoenix-automations/src/job.rs` |
-| The decision layer | `crates/phoenix-automations/src/service.rs` |
+| The cron parser | `crates/compat/scheduling/phoenix-automations/src/cron.rs` |
+| The schedule kinds | `crates/compat/scheduling/phoenix-automations/src/schedule.rs` |
+| The job, payload, delivery and state | `crates/compat/scheduling/phoenix-automations/src/job.rs` |
+| The decision layer | `crates/compat/scheduling/phoenix-automations/src/service.rs` |
 | The persistence | `crates/phoenix-storage/src/automations.rs`, `migrations/0027_automations.sql` |
-| The HTTP surface | `crates/phoenix-api/src/routes/automations.rs` |
-| The runtime executor | `crates/phoenix-cli/src/automation_runtime.rs` |
-| The scheduler loop | `crates/phoenix-cli/src/serve.rs` |
-| The agent tool | `crates/phoenix-tools/src/automations.rs` |
+| The HTTP surface | `crates/hosts/phoenix-api/src/routes/automations.rs` |
+| The runtime executor | `crates/hosts/phoenix-cli/src/automation_runtime.rs` |
+| The scheduler loop | `crates/hosts/phoenix-cli/src/serve.rs` |
+| The agent tool | `crates/plugins/tools/phoenix-tools/src/automations.rs` |
 
 ## Schedules
 

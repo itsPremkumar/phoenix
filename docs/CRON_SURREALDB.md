@@ -23,8 +23,8 @@ The `POST /api/cron/jobs/{job_id}/run` endpoint only recalculates and stores the
 
 The targeted implementation coverage is in:
 
-- `crates/phoenix-storage-surrealdb/tests/cron_repository.rs` for CRUD, due selection, run counters/history, deletion, and owner isolation.
-- `crates/phoenix-api/tests/surreal_cron.rs` for API CRUD and the SurrealDB-versus-SQLite persistence boundary.
+- `crates/platform/storage/phoenix-storage-surrealdb/tests/cron_repository.rs` for CRUD, due selection, run counters/history, deletion, and owner isolation.
+- `crates/hosts/phoenix-api/tests/surreal_cron.rs` for API CRUD and the SurrealDB-versus-SQLite persistence boundary.
 
 When no other Cargo build is holding the workspace lock, run:
 

@@ -18,16 +18,16 @@ The reference checkout lives in `letta-reference/` and is not part of the build.
 
 | Module | What it does |
 |---|---|
-| `crates/phoenix-letta/src/blocks.rs` | **Memory blocks** — named, bounded, versioned pieces of the agent's standing context. |
-| `crates/phoenix-letta/src/memfs.rs` | **MemFS** — the memory filesystem: blocks projected to Markdown, an index, a hierarchy, and the constraints that keep the context finite. |
-| `crates/phoenix-letta/src/git.rs` | **The memory repository** — a git repository behind the filesystem, so memory has a history and a diff. |
-| `crates/phoenix-letta/src/subagents.rs` | **Subagents** — seven built-in kinds and file-defined custom ones. |
-| `crates/phoenix-letta/src/commands.rs` | **Custom commands** — Markdown files that become prompts. |
-| `crates/phoenix-letta/src/search.rs` | **Message search** — full-text, vector and hybrid search over the transcript. |
-| `crates/phoenix-letta/src/dreaming.rs` | **Dreaming** — the background consolidation pass, with proposals. |
-| `crates/phoenix-letta/src/mods.rs` | **Mods** — the harness's extension points, with granted capabilities. |
-| `crates/phoenix-letta/src/frontmatter.rs` | The header format the memory files and the subagent files share. |
-| `crates/phoenix-letta/src/glob.rs` | The repo-relative glob the read-only rules and the per-file limits use. |
+| `crates/compat/utilities/phoenix-letta/src/blocks.rs` | **Memory blocks** — named, bounded, versioned pieces of the agent's standing context. |
+| `crates/compat/utilities/phoenix-letta/src/memfs.rs` | **MemFS** — the memory filesystem: blocks projected to Markdown, an index, a hierarchy, and the constraints that keep the context finite. |
+| `crates/compat/utilities/phoenix-letta/src/git.rs` | **The memory repository** — a git repository behind the filesystem, so memory has a history and a diff. |
+| `crates/compat/utilities/phoenix-letta/src/subagents.rs` | **Subagents** — seven built-in kinds and file-defined custom ones. |
+| `crates/compat/utilities/phoenix-letta/src/commands.rs` | **Custom commands** — Markdown files that become prompts. |
+| `crates/compat/utilities/phoenix-letta/src/search.rs` | **Message search** — full-text, vector and hybrid search over the transcript. |
+| `crates/compat/utilities/phoenix-letta/src/dreaming.rs` | **Dreaming** — the background consolidation pass, with proposals. |
+| `crates/compat/utilities/phoenix-letta/src/mods.rs` | **Mods** — the harness's extension points, with granted capabilities. |
+| `crates/compat/utilities/phoenix-letta/src/frontmatter.rs` | The header format the memory files and the subagent files share. |
+| `crates/compat/utilities/phoenix-letta/src/glob.rs` | The repo-relative glob the read-only rules and the per-file limits use. |
 
 ---
 
@@ -304,7 +304,7 @@ manifest would teach the operator that the declaration is not meaningful.
 ## The database
 
 Everything in the layer lives in **SurrealDB**, which is Phoenix's primary store.
-The tables are declared in `crates/phoenix-letta/src/schema.rs`:
+The tables are declared in `crates/compat/utilities/phoenix-letta/src/schema.rs`:
 
 | Table | What it holds |
 |---|---|
@@ -325,7 +325,7 @@ The tables are declared in `crates/phoenix-letta/src/schema.rs`:
 
 Phoenix's core storage crate is being ported from SQLite to SurrealDB one
 repository at a time, and that port is somebody else's work. The Letta layer does
-not wait for it: it opens its own engine (`crates/phoenix-letta/src/engine.rs`),
+not wait for it: it opens its own engine (`crates/compat/utilities/phoenix-letta/src/engine.rs`),
 applies the tables it needs, and works.
 
 Two things follow from that:

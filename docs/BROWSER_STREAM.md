@@ -42,8 +42,8 @@ Binary client controls are unsupported.
 ## Integration status
 
 Backend routes and the shared session mechanism are now implemented in
-`crates/phoenix-api/src/routes/browser_stream.rs`, `crates/phoenix-tools/src/lib.rs`, and
-`crates/phoenix-tools/src/browser.rs`. The current Phoenix frontend has no live-frame WebSocket
+`crates/hosts/phoenix-api/src/routes/browser_stream.rs`, `crates/plugins/tools/phoenix-tools/src/lib.rs`, and
+`crates/plugins/tools/phoenix-tools/src/browser.rs`. The current Phoenix frontend has no live-frame WebSocket
 consumer, so a browser UI cannot yet render this protocol. Backend compilation, automated
 tests, database tests, and browser-to-frontend runtime verification have not been run under
 the current code-first instruction. The transport keeps browser handles in memory; SurrealDB

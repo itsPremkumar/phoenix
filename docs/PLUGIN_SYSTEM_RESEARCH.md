@@ -30,17 +30,17 @@ In-process native plugins have the host process's authority. Phoenix therefore t
 
 ## Implemented in this slice
 
-`crates/phoenix-plugins/` provides a reusable in-process plugin contract, manifest/API version validation, dependency ordering, permission grant validation, typed named services, explicit per-plugin service visibility, lifecycle status, and rollback/shutdown. The CLI loads its statically linked filesystem plugin through this host using TOML activation settings, and exposes the startup status snapshot at `GET /api/plugins`. The filesystem plugin contributes `PhoenixTool` implementations through `tools.register`; `phoenix-tools` applies the same policy, timeout and total text/structured-output bounds used by built-ins, and attributes each tool to its plugin. Context-aware tools can receive trusted owner, thread, run and call identity through `PhoenixToolContext`, separately from model arguments; existing tools keep the legacy `execute` contract through the default adapter. Unknown configured plugin IDs fail startup. Source tests cover dependency order, reverse teardown, service cleanup, rejected grants, activation failure, dependency cycles, configuration parsing/rejection, filesystem plugin mounting, the status endpoint and contextual tool dispatch; the latest contextual tests have not been compiled or run.
+`crates/kernel/phoenix-plugins/` provides a reusable in-process plugin contract, manifest/API version validation, dependency ordering, permission grant validation, typed named services, explicit per-plugin service visibility, lifecycle status, and rollback/shutdown. The CLI loads its statically linked filesystem plugin through this host using TOML activation settings, and exposes the startup status snapshot at `GET /api/plugins`. The filesystem plugin contributes `PhoenixTool` implementations through `tools.register`; `phoenix-tools` applies the same policy, timeout and total text/structured-output bounds used by built-ins, and attributes each tool to its plugin. Context-aware tools can receive trusted owner, thread, run and call identity through `PhoenixToolContext`, separately from model arguments; existing tools keep the legacy `execute` contract through the default adapter. Unknown configured plugin IDs fail startup. Source tests cover dependency order, reverse teardown, service cleanup, rejected grants, activation failure, dependency cycles, configuration parsing/rejection, filesystem plugin mounting, the status endpoint and contextual tool dispatch; the latest contextual tests have not been compiled or run.
 
 The host is an extension foundation. Phoenix's existing provider, tool, storage and API implementations have not all been converted to independently selectable plugins yet. There is no external plugin directory loader, signature/allowlist manager, hot reload, UI manager, WASM runtime, cross-process plugin protocol, or plugin data migration lifecycle yet; none is claimed complete.
 
 ### The package registry
 
 The operator-lifecycle phase (step 5) has a bounded first slice: a **package registry** of
-*declarative* plugins. `crates/phoenix-plugins/src/registry.rs` owns a directory of packages,
+*declarative* plugins. `crates/kernel/phoenix-plugins/src/registry.rs` owns a directory of packages,
 each with a `phoenix-plugin.json` manifest that is validated against the same rules as a
 linked plugin. `phoenix plugins packages|search|install|enable|disable|remove` is the whole
-lifecycle, and `crates/phoenix-plugins/src/declarative.rs` mounts an enabled package as a
+lifecycle, and `crates/kernel/phoenix-plugins/src/declarative.rs` mounts an enabled package as a
 real plugin whose tools are bounded HTTP requests.
 
 The restriction is deliberate. A declarative package carries no native code, so installing one

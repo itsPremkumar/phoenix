@@ -85,12 +85,12 @@ needs a human looking at the screen), and the behaviour after a real sign-out/si
 
 | File | Role |
 |---|---|
-| `crates/phoenix-cli/src/tray.rs` | `phoenix tray`: autostart registration (`reg.exe`), stale-safe health probe, agent start, script deployment, detached host launch |
-| `crates/phoenix-cli/assets/tray.ps1` | the notification-area host (WinForms `NotifyIcon`, menu, live health, icon drawing) |
-| `crates/phoenix-cli/src/cli.rs` | `Tray(TrayArgs)` command surface |
-| `crates/phoenix-cli/src/main.rs` | dispatch |
-| `crates/phoenix-supervisor/src/state.rs` | stale-lock reclamation |
-| `crates/phoenix-cli/src/service.rs` | service registration; pins the working directory for the Task Scheduler action |
+| `crates/hosts/phoenix-cli/src/tray.rs` | `phoenix tray`: autostart registration (`reg.exe`), stale-safe health probe, agent start, script deployment, detached host launch |
+| `crates/hosts/phoenix-cli/assets/tray.ps1` | the notification-area host (WinForms `NotifyIcon`, menu, live health, icon drawing) |
+| `crates/hosts/phoenix-cli/src/cli.rs` | `Tray(TrayArgs)` command surface |
+| `crates/hosts/phoenix-cli/src/main.rs` | dispatch |
+| `crates/hosts/phoenix-supervisor/src/state.rs` | stale-lock reclamation |
+| `crates/hosts/phoenix-cli/src/service.rs` | service registration; pins the working directory for the Task Scheduler action |
 
 ## Why the host is PowerShell
 

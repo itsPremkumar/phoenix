@@ -35,17 +35,17 @@ side effects, persistence, and response meaning are preserved.
 
 ### Phoenix implementation target
 
-- `crates/phoenix-cli` owns process startup and composition.
-- `crates/phoenix-api` owns Axum route contracts and request authorization.
+- `crates/hosts/phoenix-cli` owns process startup and composition.
+- `crates/hosts/phoenix-api` owns Axum route contracts and request authorization.
 - Domain crates own execution and business logic (`phoenix-agent`,
   `phoenix-memory`, `phoenix-subagents`, `phoenix-swarm`,
   `phoenix-orchestrator` and related crates).
-- `crates/phoenix-storage-surrealdb` owns Phoenix's primary SurrealDB
+- `crates/platform/storage/phoenix-storage-surrealdb` owns Phoenix's primary SurrealDB
   repositories and schema; `crates/phoenix-storage` contains compatibility
   interfaces and legacy SQLite facilities. A newly ported durable feature must
   use the selected SurrealDB repository in Surreal mode. It must not silently
   persist into SQLite just because a legacy route already does.
-- `crates/phoenix-plugins` owns plugin activation, lifecycle, permissions,
+- `crates/kernel/phoenix-plugins` owns plugin activation, lifecycle, permissions,
   contribution registration, and health. Optional Alpha-inspired capability
   families should follow those boundaries instead of adding another global
   singleton.
@@ -279,7 +279,7 @@ Examples of confirmed contract gaps or non-equivalent APIs:
   Phoenix `from`/`to` state-transition request remains supported as a
   compatibility path.
 - Alpha's system command handlers are now native Phoenix handlers in
-  `crates/phoenix-api/src/routes/command_handlers.rs`, merged into the catalog
+  `crates/hosts/phoenix-api/src/routes/command_handlers.rs`, merged into the catalog
   the `/api/commands/*` routes serve and dispatched from `POST
   /api/commands/execute` with Alpha's two-token spellings (`/skill create`)
   normalised to the colon forms. Each keeps Alpha's
@@ -408,7 +408,7 @@ backend used the configured embedded SurrealDB datastore.
   explicit evidence status. Alpha's provider catalog and MoA slash-command
   integration are still unimplemented.
 - Group coordination: **implemented in source, not verified** in
-  `crates/phoenix-api/src/routes/group_coordination.rs`, which serves Alpha's
+  `crates/hosts/phoenix-api/src/routes/group_coordination.rs`, which serves Alpha's
   five-route contract: `GET /api/groups/{name}/coordination` (activity, claims
   and conflicts in one read), `POST /api/groups/{name}/coordination/claims`
   (take or renew), `.../coordination/claims/{claim_id}/release`,
@@ -535,7 +535,7 @@ backend used the configured embedded SurrealDB datastore.
 - Alpha command handlers/autotrigger/phase transitions and full command
   registry: **not implemented**.
 - Policy routes: **implemented, runtime-wide integration incomplete** in
-  `crates/phoenix-api/src/routes/policy.rs` (7 routes).
+  `crates/hosts/phoenix-api/src/routes/policy.rs` (7 routes).
   `POST /api/policy/evaluate` evaluates operator policies before the built-in
   fail-closed table and reports the rule that decided. Policies and approval
   requests are durable JSON documents in the primary datastore's `kv` area,
@@ -543,7 +543,7 @@ backend used the configured embedded SurrealDB datastore.
   auto-approve another account's action. These route tests do not establish
   integration with every runtime side effect or policy enforcement point.
 - Unified execution mode and cognitive plan mode: **route implementation present** in
-  `crates/phoenix-api/src/routes/plan_mode.rs` (6 routes). The mode is stored in
+  `crates/hosts/phoenix-api/src/routes/plan_mode.rs` (6 routes). The mode is stored in
   the primary datastore and is only reported as `persisted` after it has been
   read back. The planner is a deterministic port of Alpha's eight-dimension
   evaluator, including the swarm-benefit estimator and its refusal wording. Two
@@ -553,7 +553,7 @@ backend used the configured embedded SurrealDB datastore.
   not wired runs as one labelled single-agent fallback with
   `details.degraded = true` instead of claiming the subsystem ran.
 - War room operator surface: **partially ported** in
-  `crates/phoenix-api/src/routes/war_rooms.rs`. Runtime reads and writes use the
+  `crates/hosts/phoenix-api/src/routes/war_rooms.rs`. Runtime reads and writes use the
   SurrealDB repository when SurrealDB is configured. Existing SQLite rooms and
   contributions are copied idempotently on startup and left in place. The new
   SurrealDB records are installation-local (`owner_id = "local"`), so per-user
@@ -561,7 +561,7 @@ backend used the configured embedded SurrealDB datastore.
   implemented. Reverting to SQLite will not include records created after the
   copy; back up both stores before changing engines. No automatic reverse export
   exists. This code has not been compiled or integration-tested.
-- Run feedback: **route implementation present** in `crates/phoenix-api/src/routes/threads.rs` (3
+- Run feedback: **route implementation present** in `crates/hosts/phoenix-api/src/routes/threads.rs` (3
   routes: `PUT`/`DELETE` on a run's feedback and `GET /api/runs/{run_id}/feedback`).
 - Additional frontend API coverage: thread-scoped run-message pages now validate
   run ownership and thread membership before returning bounded cursor-compatible
@@ -574,7 +574,7 @@ backend used the configured embedded SurrealDB datastore.
   set and writes the new positions in a transaction for both SQLite compatibility
   and SurrealDB primary storage.
 - Supervision fleet: **partially ported** in
-  `crates/phoenix-api/src/routes/supervision.rs`. Owner-scoped SurrealDB heartbeat records,
+  `crates/hosts/phoenix-api/src/routes/supervision.rs`. Owner-scoped SurrealDB heartbeat records,
   lease evaluation, three-beat frozen-progress detection, anomaly reads, and recovery-request
   audit records are present. Recent beats are bounded in each worker snapshot; registration,
   anomaly changes and recovery requests are journalled. Phoenix does not ship an out-of-band worker process, restart

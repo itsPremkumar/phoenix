@@ -27,7 +27,7 @@ the answer is wrong or the side effect never happens.
 
 | # | Gap | Where | Status |
 |---|---|---|---|
-| 0.1 | Swarm detail answered `{data, members, tasks:<aggregate>}` instead of Alpha's plan document, so the board read no status/objective/tasks | `crates/phoenix-api/src/workforce.rs` `get_swarm` | **fixed** (2026-10-30) |
+| 0.1 | Swarm detail answered `{data, members, tasks:<aggregate>}` instead of Alpha's plan document, so the board read no status/objective/tasks | `crates/hosts/phoenix-api/src/workforce.rs` `get_swarm` | **fixed** (2026-10-30) |
 | 0.2 | `/metrics` had no `telemetry` and read SQLite directly | `routes/workforce.rs` `swarm_metrics` | **fixed** |
 | 0.3 | `/events` returned `{data:[...]}` with `kind`/`seq`; `/events/stream` returned JSON instead of SSE | `workforce.rs` `swarm_events`, `routes/workforce.rs` | **fixed** |
 | 0.4 | Queued channel replies were never delivered: `flush_outbox` had no caller | `routes/channels.rs` (webhook inbound) | **fixed** |

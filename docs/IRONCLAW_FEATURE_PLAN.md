@@ -210,7 +210,7 @@ Nine worktrees. Only **3 branches** carry work not in `main`.
 | ID | Idea | Lands in | Size |
 |---|---|---|---|
 | **F-45** | **CI pipeline + affected-area PR test planner** — a path classifier that selects the affected packages/lanes, **widens to exhaustive** when a path is global or unclassifiable, and **fails loudly** on an unclassified path. Merge-queue is the authority | `.github/workflows/`, `scripts/ci/plan.py` | L |
-| **F-46** | **Architecture dependency-boundary tests** — a declared layer matrix enforced by a test that fails on an illegal edge; ratchets that only ever get stricter | `crates/phoenix-arch-tests/` | L |
+| **F-46** | **Architecture dependency-boundary tests** — a declared layer matrix enforced by a test that fails on an illegal edge; ratchets that only ever get stricter | `crates/kernel/phoenix-arch-tests/` | L |
 | **F-47** | **Per-crate composition budget gate** — a byte/line budget per crate, failing when a crate grows past it | `scripts/ci/composition_budget.toml` + check | S |
 | **F-48** | **No-panics scanner with a baseline ratchet** — `unwrap`/`expect`/`panic!` outside tests, with an explicit, shrinking baseline file | `scripts/ci/check_no_panics.py` | M |
 | **F-49** | **Critical mutation gate** — `cargo-mutants` on a manifest of critical paths, run as a merge-queue gate | `scripts/ci/mutation/` | M |
@@ -272,7 +272,7 @@ Wave 3 (extensions/channels) → Wave 5 (events + trace)
 **Step 1.1 — Skill activation engine** (F-01..F-04, F-30)
 
 ```
-crates/phoenix-skills/src/
+crates/plugins/tools/phoenix-skills/src/
   activation.rs   ActivationCriteria, enforce_limits(), ReDoS budget
   scoring.rs      ActivationStrategy, score(), whole-word matcher
   trust.rs        SkillTrust { Installed = 0, Trusted = 1 }
@@ -289,7 +289,7 @@ crates/phoenix-skills/src/
 **Step 1.2 — The office crate** (F-06..F-08)
 
 ```
-crates/phoenix-office/src/
+crates/plugins/tools/phoenix-office/src/
   layout.rs     workspace path conventions, slug rules (lowercase, hyphen, ≤50 chars)
   signal.rs     Signal { immediacy, destination, obligation_type }
   commitment.rs Commitment { status, urgency, due, stale_after, owner, delegated_to, resolution_path }
@@ -322,7 +322,7 @@ Port each IronClaw `SKILL.md` to Phoenix conventions:
 **Step 2.1 — `phoenix-trust`** (F-11..F-14, F-17, F-18)
 
 ```
-crates/phoenix-trust/src/
+crates/compat/security/phoenix-trust/src/
   trust.rs     EffectiveTrustClass (FirstParty/System crate-private), AuthorityCeiling, TrustPolicy
   origin.rs    OriginGateMatrix { loop_run, product, automation }, fold-to-Forbidden
   lease.rs     CapabilityLease { Active, Claimed, Dispatching, Consumed }, CAS store
@@ -340,7 +340,7 @@ crates/phoenix-trust/src/
 **Step 2.2 — Encrypted secrets** (F-15, F-16)
 
 ```
-crates/phoenix-secrets/src/
+crates/compat/security/phoenix-secrets/src/
   crypto.rs     AES-256-GCM, HKDF-SHA256 per-secret derivation, AAD = scope|account|session
   store.rs      EncryptedSecretStore, 32-byte salt, 12-byte nonce, 16-byte tag
   keychain.rs   OS keychain provider (Windows Credential Manager / macOS Keychain / Secret Service)
@@ -388,7 +388,7 @@ crates/phoenix-wasm/src/
 **Step 3.3 — Channel contract** (F-23, F-24, F-66)
 
 ```
-crates/phoenix-extensions/src/channel.rs
+crates/plugins/protocols/phoenix-extensions/src/channel.rs
   reply.rs       ReplySink (the one sink every channel's reply surface binds)
   ingress.rs     ChannelIngress: route, method, body limit, verification recipe
   egress.rs      ChannelEgress: scheme, host, methods, credential handle, path patterns

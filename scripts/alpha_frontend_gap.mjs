@@ -3,7 +3,7 @@
 //
 // Inputs:
 //   contracts/alpha-parity.md   Alpha's route list (method | path | tier | status)
-//   crates/phoenix-api/src/**   Phoenix's registered Axum routes
+//   crates/hosts/phoenix-api/src/**   Phoenix's registered Axum routes
 //   apps/frontend/src/**        the shared Next.js frontend
 //
 // Output: pending Alpha routes that the frontend references, grouped by capability family.
@@ -49,7 +49,7 @@ for (const line of readFileSync(join(ROOT, 'contracts/alpha-parity.md'), 'utf8')
 
 // --- Phoenix routes ---------------------------------------------------------
 const phoenix = new Set();
-for (const file of walk(join(ROOT, 'crates/phoenix-api/src'))) {
+for (const file of walk(join(ROOT, 'crates/hosts/phoenix-api/src'))) {
   if (!file.endsWith('.rs')) continue;
   const text = readFileSync(file, 'utf8');
   for (const match of text.matchAll(/\.route\(\s*"([^"]+)"/g)) {
@@ -76,8 +76,8 @@ for (const file of walk(join(ROOT, 'crates/phoenix-api/src'))) {
 // Alpha has two deliberate double-mount families. Resolve them to Phoenix's canonical
 // route only when the real composition code proves that the alias is mounted/redirected;
 // do not count an arbitrary similarly named handler as coverage.
-const apiComposition = readFileSync(join(ROOT, 'crates/phoenix-api/src/lib.rs'), 'utf8');
-const gatewayAliasSource = readFileSync(join(ROOT, 'crates/phoenix-api/src/routes/parity/gateway_aliases.rs'), 'utf8');
+const apiComposition = readFileSync(join(ROOT, 'crates/hosts/phoenix-api/src/lib.rs'), 'utf8');
+const gatewayAliasSource = readFileSync(join(ROOT, 'crates/hosts/phoenix-api/src/routes/parity/gateway_aliases.rs'), 'utf8');
 const hasGatewayCommandMount = apiComposition.includes('.nest("/api/gateway", routes::commands::router())');
 const hasGatewayEnterpriseRedirect =
   gatewayAliasSource.includes('"/api/gateway/enterprise/{*rest}"') &&

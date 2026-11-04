@@ -1,7 +1,7 @@
 import { get, send, asList, pick } from "./http";
 
 // Policy client: preserved Gateway wire contract, served through the Phoenix relay.
-// Rust routes: crates/phoenix-api/src/routes/policy.rs (/api/policy).
+// Rust routes: crates/hosts/phoenix-api/src/routes/policy.rs (/api/policy).
 
 /** ApprovalPolicy.to_dict() — an operator-added policy row. */
 export interface PolicyRule {

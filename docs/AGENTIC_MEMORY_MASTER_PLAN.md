@@ -1,6 +1,6 @@
 # The Phoenix Agentic Memory Master Plan — every memory form, at the most advanced level
 
-Branch: `feature/cognition-memory` · Crate: `crates/phoenix-cognition` · Store: SurrealDB 3.3.4 (SurrealKV)
+Branch: `feature/cognition-memory` · Crate: `crates/compat/utilities/phoenix-cognition` · Store: SurrealDB 3.3.4 (SurrealKV)
 Predecessor: [MEMORY_MATRIX_PLAN.md](MEMORY_MATRIX_PLAN.md) (phase 1, shipped in this branch).
 
 This plan covers the complete researched landscape of agentic memory — the

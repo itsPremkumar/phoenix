@@ -70,8 +70,8 @@ Full source read of all 29 crates by two independent exploration passes, plus `d
 
 **Verified by source, not assumed:**
 
-- `crates/phoenix-a2a/src/lib.rs` → 1 line: `// crates/phoenix-a2a/src`
-- `crates/phoenix-python/src/lib.rs` → 1 line: `// crates/phoenix-python/src`
+- `crates/plugins/protocols/phoenix-a2a/src/lib.rs` → 1 line: `// crates/plugins/protocols/phoenix-a2a/src`
+- `crates/plugins/tools/phoenix-python/src/lib.rs` → 1 line: `// crates/plugins/tools/phoenix-python/src`
 - No cron expression parser anywhere in `crates/` (grep → 0 hits)
 - `phoenix_models::adapters` streaming parsers: `stream_openai`, `stream_anthropic`, `stream_ollama` — **no Gemini streaming**
 - `phoenix_memory::MemoryService::consolidate()` → stub, always returns 0
@@ -217,10 +217,10 @@ Each spec: **Source** (OpenCrabs file) → **Gap** → **Design** (Phoenix) → 
 **Source:** `src/cron/schedule_util.rs`
 **Gap:** `grep -r "cron" crates/` → 0 parser hits. `thread_scheduled_tasks.kind='cron'` and `workflow_triggers.kind='cron'` rows store `{"expression":"0 3 * * *"}` that nothing evaluates.
 
-**Design:** New crate `crates/phoenix-cron`.
+**Design:** New crate `crates/compat/scheduling/phoenix-cron`.
 
 ```rust
-// crates/phoenix-cron/src/lib.rs
+// crates/compat/scheduling/phoenix-cron/src/lib.rs
 pub struct CronSchedule { expr: String, tz: chrono_tz::Tz, fields: CronFields }
 pub struct CronFields { minute: u64, hour: u64, dom: u64, month: u64, dow: u64 }
 
@@ -256,7 +256,7 @@ pub enum CronError { Empty, TooManyFields(&'static str), BadField{field:&'static
 **Source:** `src/cron/{mod,scheduler,pipeline,trigger,send_scope}.rs`
 **Gap:** no scheduler, no job store, no fire path.
 
-**Design:** `crates/phoenix-cron` gains `scheduler.rs`; job state lives in Phoenix's existing SQLite (ADR-003: SQLite-only).
+**Design:** `crates/compat/scheduling/phoenix-cron` gains `scheduler.rs`; job state lives in Phoenix's existing SQLite (ADR-003: SQLite-only).
 
 **New migration `0028_cron_jobs.sql`:**
 ```sql
@@ -363,7 +363,7 @@ catch_up = false            # fire missed runs on restart?
 **Source:** `src/brain/prompt_builder.rs`, `src/brain/agent/context.rs`, `src/brain/brain_sections.rs`, `src/brain/tools/load_brain_file.rs`
 **Gap:** none of this exists.
 
-**Design:** new crate `crates/phoenix-brain`.
+**Design:** new crate `crates/compat/utilities/phoenix-brain`.
 
 ```
 $PHOENIX_HOME/brain/
@@ -400,7 +400,7 @@ $PHOENIX_HOME/brain/
 
 **New types:**
 ```rust
-// crates/phoenix-brain/src/lib.rs
+// crates/compat/utilities/phoenix-brain/src/lib.rs
 pub enum BrainFileRole { Core, Contextual }
 pub struct BrainFile { pub name: String, pub role: BrainFileRole, pub path: PathBuf, pub owns: String, pub bytes: usize }
 pub struct BrainContext { pub files: Vec<BrainFile>, pub missing: Vec<String> }
@@ -445,7 +445,7 @@ index_only_contextual = true         # false = inject full content (OpenCrabs-of
 **Source:** `src/brain/commands.rs`, `src/brain/tools/slash_command.rs`
 **Gap:** Phoenix TUI has 7 hardcoded commands (`/help /clear /model /approvals /diff /quit /exit`); there is no extensible catalog, no user-defined commands, and no API for them.
 
-**Design:** `crates/phoenix-brain` gains `commands.rs`. Commands live in `$PHOENIX_HOME/commands.toml`:
+**Design:** `crates/compat/utilities/phoenix-brain` gains `commands.rs`. Commands live in `$PHOENIX_HOME/commands.toml`:
 ```toml
 [[commands]]
 name = "security-audit"
@@ -470,7 +470,7 @@ review_gate = true                # present output and wait for explicit approva
 
 **Measured benefit (OpenCrabs' own numbers):** all ~95 tool schemas cost ~20k tokens per request. Tiering to a ~24-tool core cuts that dramatically.
 
-**Design:** `crates/phoenix-tools` gains `catalog.rs`:
+**Design:** `crates/plugins/tools/phoenix-tools` gains `catalog.rs`:
 ```rust
 pub const CORE_TOOLS: &[&str] = &[
     "fs_read", "fs_write", "apply_patch", "fs_list_dir", "fs_find", "fs_grep",
@@ -518,7 +518,7 @@ tool_search_max_results = 5
 **Source:** `src/brain/tools/dynamic/{mod,loader,tool}.rs`
 **Gap:** Phoenix's extensibility is MCP (stdio servers) and in-process Rust plugins. A user cannot declare a tool in a file.
 
-**Design:** `crates/phoenix-tools` gains `dynamic.rs`.
+**Design:** `crates/plugins/tools/phoenix-tools` gains `dynamic.rs`.
 ```toml
 [[tools.dynamic]]
 name = "jira_create_issue"
@@ -569,9 +569,9 @@ CREATE TABLE feedback_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 **Writers:** `phoenix-agent` records every tool outcome (success/failure/error_kind) — it already builds a `ToolOutcome` with `decision` and `is_error`, so this is nearly free. A `user_correction` detector (§F-24b) records corrections. A `provider_error` writer hooks `phoenix_models`' `UsageRecord.error_kind` (already populated!).
 
-**Reader:** `crates/phoenix-evolution` gains a `FeedbackSource` trait so the evolution engine can consume the ledger as a *dataset source* alongside `synthetic` and `golden`:
+**Reader:** `crates/plugins/learning/phoenix-evolution` gains a `FeedbackSource` trait so the evolution engine can consume the ledger as a *dataset source* alongside `synthetic` and `golden`:
 ```rust
-// crates/phoenix-evolution/src/dataset.rs
+// crates/plugins/learning/phoenix-evolution/src/dataset.rs
 pub enum DatasetSource { Synthetic, Golden, FeedbackLedger }
 ```
 **CLI:** `phoenix feedback list|stats|analyze`.
@@ -587,7 +587,7 @@ All five run in `phoenix-agent`'s `run_loop` before/after the model call, and al
 
 | ID | Detector | OpenCrabs source | Phoenix design |
 |---|---|---|---|
-| F-24a | **Phantom tool call** — the model claims it called a tool it did not call | `phantom.rs` + `phantom_lang/{en,es,fr,id,pt,ru}.toml` | New `crates/phoenix-agent/src/selfheal/phantom.rs`. Multi-language pattern packs (6 TOML files) detect false completion claims. On first detection: inject a correction message and retry the turn. On second: fail the turn. |
+| F-24a | **Phantom tool call** — the model claims it called a tool it did not call | `phantom.rs` + `phantom_lang/{en,es,fr,id,pt,ru}.toml` | New `crates/plugins/agents/phoenix-agent/src/selfheal/phantom.rs`. Multi-language pattern packs (6 TOML files) detect false completion claims. On first detection: inject a correction message and retry the turn. On second: fail the turn. |
 | F-25 | **Gaslighting preamble** — leading paragraphs that disclaim capability | `gaslighting.rs` | `selfheal/gaslighting.rs` — strip leading paragraphs matching refusal patterns before the answer is persisted. |
 | F-26 | **Text repetition** — output repeats itself | `repetition.rs` | Wire the existing `phoenix_pipeline::LoopDetectionHook` into the agent, OR implement natively: detect n-gram repetition ratio > 0.6 over the streamed delta → cancel the stream and retry once. |
 | F-27 | **Tool loop** — same tool+args 4–8× | `tool_repeat.rs` | Same: wire `LoopDetectionHook`, break after N repeats. Phoenix already has `repetition_key(tool, &Value)`. |
@@ -596,7 +596,7 @@ All five run in `phoenix-agent`'s `run_loop` before/after the model call, and al
 
 **Wiring plan (F-26/F-27 concretely):** `phoenix-agent`'s `run_loop` currently has no hook pipeline. Add:
 ```rust
-// crates/phoenix-agent/src/selfheal/mod.rs
+// crates/plugins/agents/phoenix-agent/src/selfheal/mod.rs
 pub trait SelfHealDetector: Send + Sync {
     fn name(&self) -> &'static str;
     fn inspect(&self, ctx: &SelfHealContext) -> Option<SelfHealAction>;
@@ -640,7 +640,7 @@ This makes Phoenix's compaction scale with the model's actual window instead of 
 #### F-32 — Decision cache (L1 exact-decision reuse)
 
 **Source:** `src/decisions/{mod,normalize,report}.rs` + `db/repository/decision_cache.rs` + `db/repository/decision_stats.rs`; tool `decide_cached`.
-**Design:** new crate `crates/phoenix-decisions`.
+**Design:** new crate `crates/plugins/governance/phoenix-decisions`.
 ```rust
 pub struct DecisionKey { pub canonical_hash: [u8;32], pub model_id: String, pub prompt_digest: String }
 pub enum DecisionMode { Off, Shadow, Live }
@@ -665,7 +665,7 @@ impl DecisionCache {
 **Source:** `src/brain/tools/epistemic.rs`
 **Gap:** Phoenix's `MemoryItem` has `confidence` and `salience` but **no decay, no contradiction detection, no verify, no belief-level source attribution**.
 
-**Design:** new crate `crates/phoenix-epistemic` (or a `beliefs` module in `phoenix-memory`).
+**Design:** new crate `crates/compat/learning/phoenix-epistemic` (or a `beliefs` module in `phoenix-memory`).
 ```rust
 pub enum Confidence { Contradicted, Uncertain, Inferred, Verified }   // same ordering as OpenCrabs
 pub struct Belief { pub key: String, pub value: String, pub confidence: Confidence,
@@ -730,7 +730,7 @@ CREATE TABLE brain_proposals (
 
 **Source:** `src/channels/{manager,factory,session_init,session_resolve,respond_to_scope,single_flight,transport_ready,owner_alert,target_resolver,background_work,bg_resume,commands,greeting,group_history,model_menu,question_common,typing_tick}.rs` (17 non-provider files)
 
-**Design:** new crate `crates/phoenix-channels`.
+**Design:** new crate `crates/plugins/protocols/phoenix-channels`.
 
 ```rust
 pub trait ChannelAdapter: Send + Sync {
@@ -863,12 +863,12 @@ groups = { "12345" = { respond_to = "all", allowed_users = [] } }
 
 | ID | Feature | Phoenix design | Deps |
 |---|---|---|---|
-| F-46 | **Voice STT** | New crate `crates/phoenix-voice`. `SpeechToText` trait with impls: `OpenAiCompatibleStt` (`/v1/audio/transcriptions`), `GroqStt`, `VoiceboxStt` (2 s liveness probe before each request), `LocalWhisperStt` (whisper.cpp via `whisper-rs`; Tiny 75 MB / Base 142 MB / Small 466 MB / Medium 1.5 GB). One entry point; `[providers.stt] fallback_chain` provides auto-failover (e.g. local → Groq → OpenAI). | `whisper-rs` (optional feature), `reqwest` |
+| F-46 | **Voice STT** | New crate `crates/plugins/tools/phoenix-voice`. `SpeechToText` trait with impls: `OpenAiCompatibleStt` (`/v1/audio/transcriptions`), `GroqStt`, `VoiceboxStt` (2 s liveness probe before each request), `LocalWhisperStt` (whisper.cpp via `whisper-rs`; Tiny 75 MB / Base 142 MB / Small 466 MB / Medium 1.5 GB). One entry point; `[providers.stt] fallback_chain` provides auto-failover (e.g. local → Groq → OpenAI). | `whisper-rs` (optional feature), `reqwest` |
 | F-47 | **Voice TTS** | Same crate. `TextToSpeech` trait: `OpenAiTts` (`/v1/audio/speech`), `OpenAiCompatibleTts`, `VoiceboxTts` (async `/generate` → poll `/generate/{id}/status` → fetch), `LocalPiperTts` (Python venv). All outputs normalized to **OGG/Opus** via `ensure_opus` before delivery so every channel gets a consistent format. | `reqwest`, optional `piper` |
 | F-48 | **Fallback chains** | `[providers.stt] fallback_chain = ["local_whisper", "groq"]`, `[providers.tts] fallback_chain = [...]`. A dead engine fails fast to the next. | — |
-| F-49 | **Browser automation** | New crate `crates/phoenix-browser`. CDP over WebSocket to a Chromium-based browser. 9 verbs: `navigate`, `click`, `type`, `eval`, `content`, `screenshot`, `wait`, `find`, `close` + `shadow` DOM support. Auto-detect Chromium binaries; **never** Firefox. Browser process is started under the OS sandbox with a temp profile, and network egress is constrained to the CDP port. | `tokio-tungstenite`, `headless_chrome` (optional) |
-| F-50 | **Web scrape** | `crates/phoenix-browser` or `phoenix-tools::web_scrape`. `fetch` → `clean` (boilerplate strip) → `extract` (main content) → `to_markdown` → `export`. Plus `sitemap` discovery. SSRF-checked via the existing `EgressPolicy`. | `scraper`/`readability` |
-| F-51 | **Document parsing** | New crate `crates/phoenix-documents`. `parse_document(path)` → text for PDF (`pdf-extract`), DOC (`rwml`), DOCX (`quick-xml` streaming), XLSX/XLSM/XLSB/XLS/ODS (`calamine` — all five Excel variants + ODS), CSV (`csv`), HTML, TXT, MD, JSON, XML. Spreadsheets → readable tables with sheet headers. Legacy binary `.ppt` is explicitly **out of scope** (by design). | `pdf-extract`, `calamine`, `quick-xml`, `csv`, `rwml` |
+| F-49 | **Browser automation** | New crate `crates/plugins/tools/phoenix-browser`. CDP over WebSocket to a Chromium-based browser. 9 verbs: `navigate`, `click`, `type`, `eval`, `content`, `screenshot`, `wait`, `find`, `close` + `shadow` DOM support. Auto-detect Chromium binaries; **never** Firefox. Browser process is started under the OS sandbox with a temp profile, and network egress is constrained to the CDP port. | `tokio-tungstenite`, `headless_chrome` (optional) |
+| F-50 | **Web scrape** | `crates/plugins/tools/phoenix-browser` or `phoenix-tools::web_scrape`. `fetch` → `clean` (boilerplate strip) → `extract` (main content) → `to_markdown` → `export`. Plus `sitemap` discovery. SSRF-checked via the existing `EgressPolicy`. | `scraper`/`readability` |
+| F-51 | **Document parsing** | New crate `crates/plugins/tools/phoenix-documents`. `parse_document(path)` → text for PDF (`pdf-extract`), DOC (`rwml`), DOCX (`quick-xml` streaming), XLSX/XLSM/XLSB/XLS/ODS (`calamine` — all five Excel variants + ODS), CSV (`csv`), HTML, TXT, MD, JSON, XML. Spreadsheets → readable tables with sheet headers. Legacy binary `.ppt` is explicitly **out of scope** (by design). | `pdf-extract`, `calamine`, `quick-xml`, `csv`, `rwml` |
 | F-52 | **Document generation** | `generate_document(format, spec)` → XLSX (live Excel formulas), DOCX, PDF natively; PPTX via `python-pptx` when present. Per-format styling: brand colors, page headers/footers with logo + page numbers, zebra tables, frozen headers, autofilters, number formats, PowerPoint brand templates. Image blocks embed PNG/JPEG inline (optional caption in PDF/DOCX). | `rust_xlsxwriter`, `docx-rs`, `printpdf` |
 | F-53 | **Video analysis** | `analyze_video` → Gemini multimodal (`inline` ≤ 18 MB; resumable Files API for larger). Non-Gemini providers get a frame-extraction fallback (ffmpeg → `analyze_image` per frame) — a roadmap item upstream; port the Gemini path now, the fallback later. | `reqwest`, `ffmpeg` (optional) |
 | F-54 | **PDF → page images** | `pdf_to_images` via `poppler` (`pdftoppm`). Enables vision models to read scanned PDFs. `phoenix doctor` detects poppler and reports it as a capability. | `poppler` (system dep) |
@@ -921,7 +921,7 @@ sandboxed = true
 | F-41 | **Daily logs** | `$PHOENIX_HOME/memory/YYYY-MM-DD.md` — an auto-written summary per day of every turn. Gives Phoenix a human-readable daily trace that survives DB compaction. | After a turn, the day's log contains the turn summary; the log rotates at midnight; the log is retrievable by `memory_search`. |
 | F-42 | **Embedding modes** | `[memory] embedding_mode = "local" \| "api" \| "fts_only"`. Local = `embeddinggemma-300M` (768-dim, offline) via `candle`/`ort`; API = any OpenAI-compatible `/v1/embeddings`; FTS-only = no embeddings (VPS-friendly, ~0 RAM). **Auto-detect VPS** (no `/proc` + low RAM + container markers) and default to `fts_only`. | In `fts_only` mode, zero embedding calls and no embedding dependency is loaded; in `api` mode, a failure degrades to `fts_only` rather than erroring the turn. |
 | F-43 | **Real consolidation** | Replace the stub `consolidate()`: (1) dedupe near-identical memories; (2) merge related `semantic` items; (3) promote `episodic` → `semantic` after N recalls; (4) expire `working` items; (5) decay epistemic beliefs (F-33). | `consolidate()` returns a non-zero count on a seeded corpus; running it twice is idempotent; a promoted belief is retrievable with higher salience. |
-| F-44 | **Code graph** | New crate `crates/phoenix-codegraph` using **tree-sitter** (Rust, TS/JS, Python, Go grammars). Extracts symbols (fn/struct/enum/trait/impl/class/interface/type/const/module), **call edges** (caller→callee, file:line), and imports. Replaces the regex heuristic in `phoenix-tools::code_index`. Port OpenCrabs' four extractor fixes: receiver-qualified callee normalization, enum-variant noise filtering (`Some`/`Ok`/`Err`/`None`), test-name de-ranking, and nested-call/impl recursion. | "Who calls `foo`?" returns exact callers with file:line; "find duplicate implementations" finds 3/3; a 1,900-file repo indexes in < 30 s. |
+| F-44 | **Code graph** | New crate `crates/compat/graph/phoenix-codegraph` using **tree-sitter** (Rust, TS/JS, Python, Go grammars). Extracts symbols (fn/struct/enum/trait/impl/class/interface/type/const/module), **call edges** (caller→callee, file:line), and imports. Replaces the regex heuristic in `phoenix-tools::code_index`. Port OpenCrabs' four extractor fixes: receiver-qualified callee normalization, enum-variant noise filtering (`Some`/`Ok`/`Err`/`None`), test-name de-ranking, and nested-call/impl recursion. | "Who calls `foo`?" returns exact callers with file:line; "find duplicate implementations" finds 3/3; a 1,900-file repo indexes in < 30 s. |
 | F-45 | **Recall benchmark harness** | `crates/phoenix-eval` (or extend `benchmarks/`) — a fixture-scored recall/precision harness (12 positive + 12 negative queries) plus a 6-language variant (en/ru/es/pt/fr/id) and a live-corpus check. Reports precision@2, recall@2, FPR, and "% of memory injected". | `cargo bench -p phoenix-eval --bench memory` prints the table; a regression below threshold fails CI. |
 | F-80 | **Security eval harness** | Docker-based prompt-injection suite (`attacks.jsonl`) run against the agent + tools. | A documented attack corpus produces a pass/fail report; the `security-audit` skill and `phoenix-security` policies are exercised. |
 
@@ -986,7 +986,7 @@ daily_logs = true
 | # | Item |
 |---|---|
 | 0.1 | Create the branch `feature/opencrabs-parity` from `main` |
-| 0.2 | Add `crates/phoenix-cron`, `crates/phoenix-brain` (empty, with Cargo.toml + lib skeleton) to the workspace |
+| 0.2 | Add `crates/compat/scheduling/phoenix-cron`, `crates/compat/utilities/phoenix-brain` (empty, with Cargo.toml + lib skeleton) to the workspace |
 | 0.3 | Add the config sections `[scheduler]`, `[brain]`, `[channels]`, `[providers.stt]`, `[providers.tts]`, `[browser]`, `[memory].embedding_mode` — all `#[serde(default)]` so existing `phoenix.toml` files keep working |
 | 0.4 | Extend `phoenix-core::EventKind` with the new events: `ModelFallback`, `SelfHeal`, `CronFired`, `ChannelMessage`, `CacheHit`, `BrainProposal` |
 | 0.5 | Add `docs/FEATURE_PARITY_MATRIX.md` rows for every new F-ID; keep the existing rule: *"Never promote `IN_PROGRESS` to `VERIFIED` without source-based acceptance evidence."* |
@@ -1379,7 +1379,7 @@ Every F-ID must ship with:
 2. **Integration tests** against the real SQLite store (in a temp DB), not mocks.
 3. **A contract test** for anything crossing a crate boundary.
 4. **A CLI smoke test** for every new command.
-5. **An HTTP route test** for every new route, including the **unauthorized** and **wrong-owner** cases (Phoenix's existing pattern in `crates/phoenix-api/tests/`).
+5. **An HTTP route test** for every new route, including the **unauthorized** and **wrong-owner** cases (Phoenix's existing pattern in `crates/hosts/phoenix-api/tests/`).
 
 ### 11.2 Specific high-value test suites
 

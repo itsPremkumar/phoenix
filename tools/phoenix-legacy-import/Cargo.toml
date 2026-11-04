@@ -11,8 +11,8 @@ publish = false
 [dependencies]
 anyhow = "1"
 chrono = "0.4"
-phoenix-core = { path = "../../crates/phoenix-core" }
-phoenix-storage-surrealdb = { path = "../../crates/phoenix-storage-surrealdb" }
+phoenix-core = { path = "../../crates/kernel/phoenix-core" }
+phoenix-storage-surrealdb = { path = "../../crates/platform/storage/phoenix-storage-surrealdb" }
 rusqlite = { version = "0.32", features = ["bundled", "chrono", "serde_json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

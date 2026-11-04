@@ -10,12 +10,12 @@ It is the companion to `docs/architecture/self-evolution.md` (how it works) and
 
 | Path | What it is |
 | --- | --- |
-| `crates/phoenix-evolution/` | The whole subsystem. A new workspace member. |
+| `crates/plugins/learning/phoenix-evolution/` | The whole subsystem. A new workspace member. |
 | `migrations/0023_self_evolution.sql` | The seven tables that hold the experiment history. |
 | `crates/phoenix-storage/src/evolution.rs` | The typed repository over those tables. |
-| `crates/phoenix-config/src/lib.rs` | The `[evolution]` section and its validation. |
-| `crates/phoenix-api/src/routes/evolution.rs` | The HTTP surface. |
-| `crates/phoenix-cli/src/evolution.rs` | The command-line surface. |
+| `crates/kernel/phoenix-config/src/lib.rs` | The `[evolution]` section and its validation. |
+| `crates/hosts/phoenix-api/src/routes/evolution.rs` | The HTTP surface. |
+| `crates/hosts/phoenix-cli/src/evolution.rs` | The command-line surface. |
 | `examples/evolution/*.json` | Sample golden and regression datasets. |
 | `docs/architecture/self-evolution.md` | The design. |
 | `docs/research/hermes-self-evolution-analysis.md` | The reference analysis. |

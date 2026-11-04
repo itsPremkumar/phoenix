@@ -43,14 +43,14 @@ that carry a *runtime* contract — as opposed to packaging, native apps, or UI 
 |---|---|---|
 | **Automations scheduler** (`src/cron`) | No scheduler at all. `phoenix-orchestrator` schedules *goal tasks* (DAG work), and `phoenix-evolution` has a job scheduler, but nothing schedules a *prompt* or a *command* on a wall-clock or cron cadence. | **Large — the flagship gap.** |
 | **Onboarding with credential detection** | `phoenix.toml.example` is hand-edited. `phoenix doctor` validates but never discovers. | **Medium.** |
-| **Plugin lifecycle management** | `crates/phoenix-plugins` is a *linked* kernel: manifests, dependencies, grants, rollback. There is no registry, no install/remove, no persisted enable/disable. | **Medium.** |
+| **Plugin lifecycle management** | `crates/kernel/phoenix-plugins` is a *linked* kernel: manifests, dependencies, grants, rollback. There is no registry, no install/remove, no persisted enable/disable. | **Medium.** |
 | **Memory import / export** | `GET/POST /api/memory`, `DELETE /api/memory/{id}`, search, proposals. No import from an external file, no export. | **Small.** |
 | **Cron timezone support** | n/a | Phoenix ships no tz database; UTC-only cron is an accepted, documented limitation. |
 | Channel gateway, native apps, canvas, voice, computer use, cloud multiplayer | Not present | **Out of scope** — these need a hosted/mobile surface Phoenix does not have. |
 | Sessions on SQLite | Already done (`threads`, `messages`, `runs` on SQLite) | Closed. |
 | Approvals bound to the exact call | Already done (`call_bound_approvals.sql`, session grants) | Closed. |
-| Model catalog / provider order | Already done (`crates/phoenix-models` registry + router) | Closed. |
-| Skills create → validate → call | Already done (`crates/phoenix-skills`, `skill_manage`) | Closed. |
+| Model catalog / provider order | Already done (`crates/plugins/models/phoenix-models` registry + router) | Closed. |
+| Skills create → validate → call | Already done (`crates/plugins/tools/phoenix-skills`, `skill_manage`) | Closed. |
 | Self-evolution with measured promotion | Already done, and ahead of upstream | Closed. |
 
 **Conclusion.** The single most important OpenClaw 2.0 capability Phoenix does not have is the
@@ -65,7 +65,7 @@ search, install, enable, disable, and remove plugins from the Control UI").
 
 ## 3. What this branch implements
 
-### 3.1 `crates/phoenix-automations` — the Automations subsystem (new crate)
+### 3.1 `crates/compat/scheduling/phoenix-automations` — the Automations subsystem (new crate)
 
 Ported contracts, in Phoenix's idiom:
 
@@ -186,13 +186,13 @@ reported rather than silently skipped. The HTTP surface already had
 
 ### 5.1 Automated
 
-* `crates/phoenix-automations/src/cron.rs` — parser and next-occurrence tests, including the
+* `crates/compat/scheduling/phoenix-automations/src/cron.rs` — parser and next-occurrence tests, including the
   Vixie `OR` case and the `+` modifier.
-* `crates/phoenix-automations/src/service.rs` — lifecycle, backoff and auto-disable tests.
+* `crates/compat/scheduling/phoenix-automations/src/service.rs` — lifecycle, backoff and auto-disable tests.
 * `crates/phoenix-storage/src/automations.rs` — persistence round-trip and due-claim tests.
-* `crates/phoenix-api/tests/automations.rs` — HTTP contract tests.
-* `crates/phoenix-cli/src/onboard.rs` — detection and verification tests.
-* `crates/phoenix-plugins/src/registry.rs` — manifest validation and lifecycle tests.
+* `crates/hosts/phoenix-api/tests/automations.rs` — HTTP contract tests.
+* `crates/hosts/phoenix-cli/src/onboard.rs` — detection and verification tests.
+* `crates/kernel/phoenix-plugins/src/registry.rs` — manifest validation and lifecycle tests.
 
 `cargo test --workspace` passes with no failures.
 
@@ -260,15 +260,15 @@ value:
 
 | Recommendation | Where | What it is |
 |---|---|---|
-| **Provider capture** | `crates/phoenix-models/src/capture.rs`, `crates/phoenix-security/src/capture.rs` | A redacted record of the exact provider exchange, plus a coverage report naming the seams that are *not* recorded. Opt-in. || **Audit stream** | `crates/phoenix-core/src/audit.rs`, `crates/phoenix-storage/src/audit.rs` | A metadata-only, cursor-addressable, append-only record of what Phoenix did, with a stable outcome vocabulary. |
-| **Secrets plan** | `crates/phoenix-secrets/` | A declarative credential plan: validate everything first, dry run, snapshot, apply, roll back, scrub the plaintext. |
-| **Stagger** | `crates/phoenix-automations/src/cron.rs` | A recurring top-of-hour cron is staggered by up to five minutes, with the offset derived from the job's identity. |
-| **Pacing** | `crates/phoenix-automations/src/job.rs`, `service.rs` | A job with pacing bounds may propose its own next check; the proposal is clamped and honoured only after a successful run. |
+| **Provider capture** | `crates/plugins/models/phoenix-models/src/capture.rs`, `crates/platform/security/phoenix-security/src/capture.rs` | A redacted record of the exact provider exchange, plus a coverage report naming the seams that are *not* recorded. Opt-in. || **Audit stream** | `crates/kernel/phoenix-core/src/audit.rs`, `crates/phoenix-storage/src/audit.rs` | A metadata-only, cursor-addressable, append-only record of what Phoenix did, with a stable outcome vocabulary. |
+| **Secrets plan** | `crates/compat/security/phoenix-secrets/` | A declarative credential plan: validate everything first, dry run, snapshot, apply, roll back, scrub the plaintext. |
+| **Stagger** | `crates/compat/scheduling/phoenix-automations/src/cron.rs` | A recurring top-of-hour cron is staggered by up to five minutes, with the offset derived from the job's identity. |
+| **Pacing** | `crates/compat/scheduling/phoenix-automations/src/job.rs`, `service.rs` | A job with pacing bounds may propose its own next check; the proposal is clamped and honoured only after a successful run. |
 | **Run receipts** | `migrations/0028_automation_receipts.sql` | A consumed occurrence is never replayed, so a crash cannot run a one-shot twice. |
-| **Local endpoint preflight** | `crates/phoenix-automations/src/service.rs` | A run that needs a model is skipped, with a reason, when the local provider is not answering. |
-| **The silent token** | `crates/phoenix-cli/src/automation_runtime.rs` | A command that prints only `NO_REPLY` produces a result nobody should see. |
-| **Interim acknowledgement** | `crates/phoenix-agent/src/interim.rs` | A reply that is only "on it" is not a result; the model is asked once more for the actual answer. |
-| **Onboarding wizard** | `crates/phoenix-cli/src/onboard.rs` | `phoenix onboard --wizard` walks the setup one question at a time, with the plugin capability consent. |
+| **Local endpoint preflight** | `crates/compat/scheduling/phoenix-automations/src/service.rs` | A run that needs a model is skipped, with a reason, when the local provider is not answering. |
+| **The silent token** | `crates/hosts/phoenix-cli/src/automation_runtime.rs` | A command that prints only `NO_REPLY` produces a result nobody should see. |
+| **Interim acknowledgement** | `crates/plugins/agents/phoenix-agent/src/interim.rs` | A reply that is only "on it" is not a result; the model is asked once more for the actual answer. |
+| **Onboarding wizard** | `crates/hosts/phoenix-cli/src/onboard.rs` | `phoenix onboard --wizard` walks the setup one question at a time, with the plugin capability consent. |
 
 The ones that remain open are the ones that need a surface Phoenix does not
 have: the channel gateway, the native apps, the canvas, the voice stack, the

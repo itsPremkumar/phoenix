@@ -3,7 +3,7 @@
 > Goal: every advanced subagent / multi-agent feature found across the field
 > (Anthropic, OpenAI Agents SDK, Microsoft/Azure, LangGraph, AutoGen/AG2,
 > CrewAI, Google ADK, and the academic MAS taxonomy), classified by:
-> 1. **Already covered** by `crates/phoenix-subagents` today.
+> 1. **Already covered** by `crates/plugins/delegation/phoenix-subagents` today.
 > 2. **Net-new** — the advanced features to implement in reusable + plugin form.
 > 3. The exact Phoenix extension point each plugs into.
 >

@@ -1,7 +1,7 @@
 # Phoenix plugin kernel v2: reversible effects, typed events, capability seams
 
 **Date:** 2026-11-01
-**Scope:** `crates/phoenix-plugin-sdk`, `crates/phoenix-plugins`
+**Scope:** `crates/kernel/phoenix-plugin-sdk`, `crates/kernel/phoenix-plugins`
 **Status:** implemented and tested (see [Verification](#verification)); the *absence* list in
 [Not implemented](#not-implemented) is part of the contract.
 
@@ -254,7 +254,7 @@ impl PhoenixPlugin for MyPlugin {
 cargo test -p phoenix-plugin-sdk -p phoenix-plugins --offline
 ```
 
-Covered by unit tests in the new modules and by `crates/phoenix-plugins/tests/kernel.rs`:
+Covered by unit tests in the new modules and by `crates/kernel/phoenix-plugins/tests/kernel.rs`:
 
 | Behaviour | Test |
 | --- | --- |

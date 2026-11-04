@@ -8,7 +8,7 @@
 
 ### Lightweight SDK and compatibility
 
-`crates/phoenix-plugin-sdk` owns the v1 manifest, activation, lifecycle, tool,
+`crates/kernel/phoenix-plugin-sdk` owns the v1 manifest, activation, lifecycle, tool,
 context, error, and typed service-key contracts. Existing `phoenix_plugins::*`
 imports re-export the same types, rather than maintaining incompatible duplicates.
 The SDK's only Phoenix dependency is `phoenix-core`; it contains no database,

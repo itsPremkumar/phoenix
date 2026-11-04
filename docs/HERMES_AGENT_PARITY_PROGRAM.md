@@ -10,7 +10,7 @@
 
 Phoenix is a Rust-first rebuild of Alpha with a Codex-parity program
 (`docs/CODEX_PARITY_PROGRAM.md`) and a native self-evolution subsystem
-(`crates/phoenix-evolution/`, ported from `hermes-agent-self-evolution`).
+(`crates/plugins/learning/phoenix-evolution/`, ported from `hermes-agent-self-evolution`).
 
 Hermes Agent is a different and much larger reference. It is a complete
 self-improving agent runtime: a learning loop, a procedural-memory library, a
@@ -186,7 +186,7 @@ evidence, and the risk. Phases are ordered so that each one unblocks the next.
 safer way to see it. Nothing else can grow the tool list without H0.
 
 **H0.1 — Toolset system.**
-New `crates/phoenix-tools/src/toolsets.rs`.
+New `crates/plugins/tools/phoenix-tools/src/toolsets.rs`.
 - `Toolset { name, description, tools: Vec<String>, includes: Vec<String> }`
 - `ToolsetRegistry` with recursive resolution, cycle detection, memoisation.
 - Config: `[toolsets.<name>] enabled = true/false`, `[tools] enabled_toolsets = [...]`.
@@ -196,7 +196,7 @@ New `crates/phoenix-tools/src/toolsets.rs`.
   `web`, `skills`, `orchestration`, `research`.
 
 **H0.2 — Progressive tool disclosure.**
-New `crates/phoenix-tools/src/tool_search.rs`.
+New `crates/plugins/tools/phoenix-tools/src/tool_search.rs`.
 - Replace deferrable tools in the model-visible array with three bridge tools:
   `tool_search(query)`, `tool_describe(name)`, `tool_call(name, arguments)`.
 - The catalogue is rebuilt from live tool specs on every assembly — never
@@ -207,7 +207,7 @@ New `crates/phoenix-tools/src/tool_search.rs`.
 
 **H0.3 — Tool registry unification.**
 - Move the 18 built-ins from an inline `match` in
-  `crates/phoenix-tools/src/lib.rs:1045` into a `ToolHandler` trait object
+  `crates/plugins/tools/phoenix-tools/src/lib.rs:1045` into a `ToolHandler` trait object
   table. This is the choke point every future tool plugs into.
 
 **H0.4 — Output spill.**
@@ -217,7 +217,7 @@ New `crates/phoenix-tools/src/tool_search.rs`.
   blow the context window.
 
 **H0.5 — Context files.**
-New `crates/phoenix-agent/src/context_files.rs`.
+New `crates/plugins/agents/phoenix-agent/src/context_files.rs`.
 - Load `AGENTS.md`, `SOUL.md`, `.cursorrules`, `CLAUDE.md` from the **CWD
   only**, at session start, capped by `context_file_max_chars` and by the
   model's context window.
@@ -251,7 +251,7 @@ New `crates/phoenix-agent/src/context_files.rs`.
 **Goal.** Close the loop: the agent learns from its own completed turns.
 
 **H1.1 — Background review fork.**
-New `crates/phoenix-learning/src/review.rs` (new crate `phoenix-learning`).
+New `crates/plugins/learning/phoenix-learning/src/review.rs` (new crate `phoenix-learning`).
 - After a turn completes, spawn a **forked** `AgentRunner` that replays the
   conversation snapshot and asks: "should any skill or memory be saved or
   updated?"
@@ -266,7 +266,7 @@ New `crates/phoenix-learning/src/review.rs` (new crate `phoenix-learning`).
   `background_review_max_turns`.
 
 **H1.2 — `/learn` — skill authoring from experience.**
-New `crates/phoenix-learning/src/learn.rs`.
+New `crates/plugins/learning/phoenix-learning/src/learn.rs`.
 - One prompt turns "a code dir, a doc URL, 'what we just did', pasted notes"
   into a reusable skill.
 - Embeds the authoring standard: frontmatter rules (description ≤ 60 chars,
@@ -401,7 +401,7 @@ the fork proposes only; every write still passes the existing approval gate
   together and one alone.
 
 **Risk.** Worktree isolation touches the git plumbing Phoenix already has
-(`crates/phoenix-cli/src/worktree.rs`); reuse it rather than reimplementing.
+(`crates/hosts/phoenix-cli/src/worktree.rs`); reuse it rather than reimplementing.
 
 ---
 
@@ -410,7 +410,7 @@ the fork proposes only; every write still passes the existing approval gate
 **Goal.** Make long conversations cheap and correct.
 
 **H3.1 — Two-layer compaction.**
-New `crates/phoenix-agent/src/compaction.rs`.
+New `crates/plugins/agents/phoenix-agent/src/compaction.rs`.
 - Layer 1 (hygiene): compress at 85% of the context window.
 - Layer 2 (agent): compress at a configurable threshold (default 50%).
 - **Prune first, then summarize**: drop stale tool results with no LLM call,
@@ -456,11 +456,11 @@ New `crates/phoenix-agent/src/compaction.rs`.
 **Goal.** Make adding a provider a data change, not a code change.
 
 **H4.1 — `ProviderProfile` registry.**
-New `crates/phoenix-models/src/profile.rs`.
+New `crates/plugins/models/phoenix-models/src/profile.rs`.
 - A declarative profile: identity, auth type, endpoints, wire API, aliases,
   capabilities, health-check support, model listing.
 - A registry keyed by `(scope, name)`. Built-in profiles shipped as data
-  (TOML/JSON) under `crates/phoenix-models/profiles/`.
+  (TOML/JSON) under `crates/plugins/models/phoenix-models/profiles/`.
 - The four existing kinds (`open_ai_compatible`, `anthropic`, `gemini`,
   `ollama`) become profiles.
 - User profiles override built-ins (last-writer-wins, like Hermes).
@@ -505,7 +505,7 @@ Keep the enum and add the profile *alongside* it rather than replacing it.
   (`"every monday 9am"`), 5-field cron, ISO one-shot.
 
 **H5.2 — Scheduler.**
-New `crates/phoenix-scheduler/` (new crate).
+New `crates/plugins/scheduling/phoenix-scheduler/` (new crate).
 - **At-most-once per occurrence**: advance `next_run_at` and stamp the
   pending slot in the *same* write, before dispatch. A recovery scan that
   finds the stamp with a dead owner restores the instant exactly once.
@@ -780,53 +780,53 @@ because H1's session-search work is a prerequisite for H10's evals.
 
 | Phase | State | Where |
 |---|---|---|
-| H0.1 toolset system | done | `crates/phoenix-tools/src/toolsets.rs` |
-| H0.2 tool search | done | `crates/phoenix-tools/src/tool_search.rs` |
-| H0.3 handler table | done | `crates/phoenix-tools/src/handlers.rs` |
-| H0.4 output spill | done | `crates/phoenix-tools/src/spill.rs` |
-| H0.5 context files | done | `crates/phoenix-agent/src/context_files.rs` |
-| H0.6 personalities | done | `crates/phoenix-agent/src/personality.rs` |
-| H1.1 review fork | done | `crates/phoenix-agent/src/lib.rs`, `run_review_fork` |
-| H1.2 `/learn` | done | `crates/phoenix-learning/src/learn.rs` |
-| H1.3 curator + backups | done | `crates/phoenix-learning/src/curator.rs` |
-| H1.4 nudges + MEMORY/USER | done | `crates/phoenix-learning/src/{nudge,store}.rs` |
+| H0.1 toolset system | done | `crates/plugins/tools/phoenix-tools/src/toolsets.rs` |
+| H0.2 tool search | done | `crates/plugins/tools/phoenix-tools/src/tool_search.rs` |
+| H0.3 handler table | done | `crates/plugins/tools/phoenix-tools/src/handlers.rs` |
+| H0.4 output spill | done | `crates/plugins/tools/phoenix-tools/src/spill.rs` |
+| H0.5 context files | done | `crates/plugins/agents/phoenix-agent/src/context_files.rs` |
+| H0.6 personalities | done | `crates/plugins/agents/phoenix-agent/src/personality.rs` |
+| H1.1 review fork | done | `crates/plugins/agents/phoenix-agent/src/lib.rs`, `run_review_fork` |
+| H1.2 `/learn` | done | `crates/plugins/learning/phoenix-learning/src/learn.rs` |
+| H1.3 curator + backups | done | `crates/plugins/learning/phoenix-learning/src/curator.rs` |
+| H1.4 nudges + MEMORY/USER | done | `crates/plugins/learning/phoenix-learning/src/{nudge,store}.rs` |
 | H1.5 FTS5 session search | done | `migrations/0026_session_search.sql` |
-| H1.6 learning graph | done | `crates/phoenix-learning/src/graph.rs` |
-| H2.1 unified `delegate_task` | done | `crates/phoenix-agent/src/lib.rs` |
-| H2.2 batch delegation | done | `crates/phoenix-agent/src/lib.rs` |
+| H1.6 learning graph | done | `crates/plugins/learning/phoenix-learning/src/graph.rs` |
+| H2.1 unified `delegate_task` | done | `crates/plugins/agents/phoenix-agent/src/lib.rs` |
+| H2.2 batch delegation | done | `crates/plugins/agents/phoenix-agent/src/lib.rs` |
 | H2.3 background delegation | done | the `delegation_slots` queue, `spawn`/`collect_subagent` |
 | H2.4 per-subagent model | done | bot model, then `subagent_model`/`subagent_provider` |
 | H2.5 `output_schema` | done | a check, not a gate |
 | H2.6 worktree isolation | done | `[orchestrator] delegation_worktree` |
-| H3.1 two-layer compaction | done | `crates/phoenix-agent/src/compaction.rs` |
-| H3.3 model metadata | done | `crates/phoenix-models/src/metadata.rs` |
+| H3.1 two-layer compaction | done | `crates/plugins/agents/phoenix-agent/src/compaction.rs` |
+| H3.3 model metadata | done | `crates/plugins/models/phoenix-models/src/metadata.rs` |
 | H3.5 prompt-cache stability | done | the stable prefix is built once per turn |
-| H4.1 provider profiles | done | `crates/phoenix-config/src/profile.rs` (26 profiles) |
-| H5.1 `cronjob_manage` | done | `crates/phoenix-tools/src/lib.rs` |
-| H5.2 scheduler | done | `crates/phoenix-scheduler/` |
+| H4.1 provider profiles | done | `crates/kernel/phoenix-config/src/profile.rs` (26 profiles) |
+| H5.1 `cronjob_manage` | done | `crates/plugins/tools/phoenix-tools/src/lib.rs` |
+| H5.2 scheduler | done | `crates/plugins/scheduling/phoenix-scheduler/` |
 | H5.3 goal loop | done | `crates/phoenix-storage/src/goals.rs` |
-| H5.4 checkpoints | done | `crates/phoenix-checkpoint/` |
-| H5.5 verification recipes | done | `crates/phoenix-orchestrator/src/acceptance.rs` |
-| H5.5 kanban verbs | done | `crates/phoenix-cli/src/kanban.rs` |
-| H6.1 `cronjob_manage` | done | `crates/phoenix-tools/src/lib.rs` |
-| H6.2 utility catalogue | done | `crates/phoenix-tools/src/utility.rs` (13 tools) |
-| H6.3 browser toolset | done | `crates/phoenix-tools/src/browser.rs` (15 tools) |
-| H6.4 code/vision/audio tools | done | `crates/phoenix-tools/src/{code_exec,vision,audio}.rs` |
-| H6.5 kanban toolset | done | `crates/phoenix-tools/src/kanban.rs` (13 tools) |
-| H6.6 process control | done | `crates/phoenix-tools/src/process.rs` |
-| H7.1 environment trait | done | `crates/phoenix-environments/src/lib.rs` |
+| H5.4 checkpoints | done | `crates/compat/storage/phoenix-checkpoint/` |
+| H5.5 verification recipes | done | `crates/plugins/delegation/phoenix-orchestrator/src/acceptance.rs` |
+| H5.5 kanban verbs | done | `crates/hosts/phoenix-cli/src/kanban.rs` |
+| H6.1 `cronjob_manage` | done | `crates/plugins/tools/phoenix-tools/src/lib.rs` |
+| H6.2 utility catalogue | done | `crates/plugins/tools/phoenix-tools/src/utility.rs` (13 tools) |
+| H6.3 browser toolset | done | `crates/plugins/tools/phoenix-tools/src/browser.rs` (15 tools) |
+| H6.4 code/vision/audio tools | done | `crates/plugins/tools/phoenix-tools/src/{code_exec,vision,audio}.rs` |
+| H6.5 kanban toolset | done | `crates/plugins/tools/phoenix-tools/src/kanban.rs` (13 tools) |
+| H6.6 process control | done | `crates/plugins/tools/phoenix-tools/src/process.rs` |
+| H7.1 environment trait | done | `crates/plugins/tools/phoenix-environments/src/lib.rs` |
 | H7.2 Docker backend | done | the network is off by default |
-| H7.3 SSH / Singularity backends | done | `crates/phoenix-environments/src/lib.rs` |
-| H8.1 external plugin manifest | done | `crates/phoenix-plugins/src/manifest.rs` |
-| H8.2 process plugin host | done | `crates/phoenix-plugins/src/host.rs` |
+| H7.3 SSH / Singularity backends | done | `crates/plugins/tools/phoenix-environments/src/lib.rs` |
+| H8.1 external plugin manifest | done | `crates/kernel/phoenix-plugins/src/manifest.rs` |
+| H8.2 process plugin host | done | `crates/kernel/phoenix-plugins/src/host.rs` |
 | H9.1 React web app | done | `apps/web/` |
-| H9.2 TUI | done | `crates/phoenix-cli/src/tui.rs` |
-| H9.3 ACP adapter | done | `crates/phoenix-a2a/`, `phoenix acp` |
-| H9.4 gateway contracts | done | `crates/phoenix-cli/src/app_server.rs` |
-| H9.5 i18n | done | `crates/phoenix-core/src/i18n.rs` |
-| H10.1 batch runner + compressor | done | `crates/phoenix-evals/src/{batch,compress}.rs` |
-| H10.2 `/insights` | done | `crates/phoenix-cli/src/insights.rs` |
-| H10.4 evals harness | done | `crates/phoenix-evals/` (7 harnesses) |
+| H9.2 TUI | done | `crates/hosts/phoenix-cli/src/tui.rs` |
+| H9.3 ACP adapter | done | `crates/plugins/protocols/phoenix-a2a/`, `phoenix acp` |
+| H9.4 gateway contracts | done | `crates/hosts/phoenix-cli/src/app_server.rs` |
+| H9.5 i18n | done | `crates/kernel/phoenix-core/src/i18n.rs` |
+| H10.1 batch runner + compressor | done | `crates/plugins/governance/phoenix-evals/src/{batch,compress}.rs` |
+| H10.2 `/insights` | done | `crates/hosts/phoenix-cli/src/insights.rs` |
+| H10.4 evals harness | done | `crates/plugins/governance/phoenix-evals/` (7 harnesses) |
 
 Every phase is delivered. The row-by-row evidence lives in
 [`docs/HERMES_AGENT_FEATURE_MATRIX.md`](HERMES_AGENT_FEATURE_MATRIX.md), under

@@ -123,7 +123,7 @@ $release = @{
             title = "Persist the completion API"
             objective = "Store scopes, contracts, tasks, gates, dispatches and evidence in SurrealDB."
             state = "waiting"
-            expected_outputs = @("crates/phoenix-api/src/routes/parity/completion.rs")
+            expected_outputs = @("crates/hosts/phoenix-api/src/routes/parity/completion.rs")
         },
         @{
             task_id = "task-ui"
@@ -229,7 +229,7 @@ if ($releaseScope -and $releaseScope.scope.status -in @("planning", "draft")) {
         Invoke-Api -Method POST -Path "/api/completion/scopes/scope-demo-release/dispatches/$dispatchId/confirm" -Body @{ handle = "relay-run-42" } | Out-Null
         Invoke-Api -Method POST -Path "/api/completion/scopes/scope-demo-release/dispatches/$dispatchId/return" -Body @{
             reason = "Committed the ledger handlers"
-            artifacts = @(@{ path = "crates/phoenix-api/src/routes/parity/completion.rs"; note = "handler module" })
+            artifacts = @(@{ path = "crates/hosts/phoenix-api/src/routes/parity/completion.rs"; note = "handler module" })
         } | Out-Null
         Write-Host "  recorded dispatch $dispatchId" -ForegroundColor DarkGray
     } catch {

@@ -8,7 +8,7 @@
  * The rules that depend only on server data moved to the server, where the
  * data is: the urgency ladder and its rank, the badge label, the newest-first
  * order and the operator's filter all live in
- * `crates/phoenix-contracts/src/notifications.rs`, and the server publishes the
+ * `crates/kernel/phoenix-contracts/src/notifications.rs`, and the server publishes the
  * list it has already ordered and filtered. What stayed here is what the
  * server cannot know: the local clock, the operator's calendar, the toast
  * stack, and the sound.
@@ -113,7 +113,7 @@ const PRIORITY_DEFAULTS: Record<string, boolean> = { low: false, normal: true, h
  * what happened, so it stays here.
  *
  * The badge label, the newest-first order and the operator's filter moved to
- * the server (`crates/phoenix-contracts`), which publishes the list already
+ * the server (`crates/kernel/phoenix-contracts`), which publishes the list already
  * ordered and filtered. The server also publishes the badge, so the browser
  * does not have to invent the "99+" rule.
  */

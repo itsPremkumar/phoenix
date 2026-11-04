@@ -29,7 +29,7 @@ This roadmap follows the root prompt `PHOENIX — alpha from pyton to rust.txt`.
 
 ### Identity, tenancy, and ownership (Phase 1 slice — implemented)
 
-- [x] Add `crates/phoenix-identity/` with principals, roles, resources, actions, and a compiled fail-closed RBAC policy.
+- [x] Add `crates/compat/security/phoenix-identity/` with principals, roles, resources, actions, and a compiled fail-closed RBAC policy.
 - [x] Hash passwords with Argon2id (19 MiB, t=2, p=1) and store them only as PHC strings; enforce a bounded strength policy.
 - [x] Sign session and personal access tokens with HMAC-SHA256 and constant-time comparison; store only keyed hashes.
 - [x] Persist `users`, `sessions`, and `personal_access_tokens` (migration `0013_identity.sql`); generate the session signing key on first use.

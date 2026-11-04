@@ -70,7 +70,7 @@ function pathsIn(source) {
 /** The routes the runtime declares. */
 function phoenixRoutes() {
   const routes = new Set();
-  const sourceRoot = path.join(repoRoot, "crates/phoenix-api/src");
+  const sourceRoot = path.join(repoRoot, "crates/hosts/phoenix-api/src");
   for (const file of walk(sourceRoot, /\.rs$/)) {
     const source = readFileSync(file, "utf8");
     for (const match of source.matchAll(/\.route\(\s*"([^"]+)"/g)) {

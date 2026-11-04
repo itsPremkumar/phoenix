@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-10-22
-- Scope: `crates/phoenix-storage-surrealdb`, the `[database]` configuration section,
+- Scope: `crates/platform/storage/phoenix-storage-surrealdb`, the `[database]` configuration section,
   `crates/phoenix-storage`, and the durability of every Phoenix record
 
 **Supersedes:** `docs/adr/ADR-003-sqlite-only-store.md`, for the *primary* store. SQLite
@@ -10,7 +10,7 @@ remains the migration source and the store for the repositories that have not be
 ported yet, and `docs/adr/ADR-003` is not withdrawn until the last of them has moved.
 
 **Evidence:** `docs/TURSO_FEASIBILITY_REPORT.md` and the schema and feature validation
-recorded in `crates/phoenix-storage-surrealdb/src/schema.rs`. Every claim below was
+recorded in `crates/platform/storage/phoenix-storage-surrealdb/src/schema.rs`. Every claim below was
 executed against SurrealDB 3.3.4.
 
 ---
@@ -46,7 +46,7 @@ Two of Phoenix's subsystems were built by hand because SQLite could not do them.
   says so explicitly. The plan is to move to an approximate index when local
   measurements justify it, and to evaluate a vetted extension when they do.
 * **Hybrid retrieval.** A keyword index and a vector index are ranked separately and
-  fused with reciprocal rank fusion, in Rust, in `crates/phoenix-memory`.
+  fused with reciprocal rank fusion, in Rust, in `crates/plugins/memory/phoenix-memory`.
 
 Both were written knowing the engine would not do them.
 
@@ -129,7 +129,7 @@ The order is not a matter of taste. It follows the data.
 
 ### 2. The schema is defined once, in SurrealQL, and it is idempotent
 
-`crates/phoenix-storage-surrealdb/src/schema.rs` is the only place a table, a field or
+`crates/platform/storage/phoenix-storage-surrealdb/src/schema.rs` is the only place a table, a field or
 an index is declared. Every statement is idempotent, because the schema is applied on
 every open.
 
@@ -256,5 +256,5 @@ on it.
 - `docs/TURSO_FEASIBILITY_REPORT.md` — the measured evidence for the comparison
 - `docs/TURSO_ADOPTION_PLAN.md` — the staged plan, and the seams it defines
 - `docs/STORAGE_ARCHITECTURE_PLAN.md` — the storage inventory this decision revises
-- `crates/phoenix-storage-surrealdb/src/schema.rs` — the schema, and the three
+- `crates/platform/storage/phoenix-storage-surrealdb/src/schema.rs` — the schema, and the three
   properties that were established by running it

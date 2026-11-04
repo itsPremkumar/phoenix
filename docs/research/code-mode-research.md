@@ -115,7 +115,7 @@ to call one, and the host answers the request the same way it answers a model re
 
 ### The runtime is its own crate
 
-`crates/phoenix-code-mode` depends on `phoenix-core` and nothing else. It cannot reach the
+`crates/plugins/tools/phoenix-code-mode` depends on `phoenix-core` and nothing else. It cannot reach the
 tool registry, the store, the network or the filesystem. The registry wires it up.
 
 ### A program is decided by the tools it names
