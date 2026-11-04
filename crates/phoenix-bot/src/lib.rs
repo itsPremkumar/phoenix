@@ -9,6 +9,7 @@ pub mod forge;
 pub mod presets;
 pub mod services;
 pub mod storage;
+pub mod superagent;
 
 use async_trait::async_trait;
 use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};

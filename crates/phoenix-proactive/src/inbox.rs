@@ -54,6 +54,13 @@ pub struct SuggestionCard {
     /// learning to the right kind. `None` for host-created cards.
     #[serde(default)]
     pub signal_kind: Option<String>,
+    /// Whether this card was recorded in shadow (`Observe`) mode and therefore
+    /// must not trigger external execution or dispatching.
+    #[serde(default)]
+    pub shadow: bool,
+    /// The policy version active when this card was created.
+    #[serde(default)]
+    pub policy_version: u64,
 }
 
 #[derive(Debug, Clone)]

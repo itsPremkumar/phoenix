@@ -49,6 +49,38 @@ impl Severity {
     }
 }
 
+/// Whether a signal carries explicit operator/human authorization or was
+/// inferred from ambient observation (such as a bot comment, CI status, or
+/// passive watch).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Strength {
+    /// Direct human request or explicit operator trigger.
+    #[default]
+    Explicit,
+    /// Inferred from ambient signals, bot notifications, or passive telemetry.
+    Inferred,
+}
+
+impl Strength {
+    /// The wire name.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Strength::Explicit => "explicit",
+            Strength::Inferred => "inferred",
+        }
+    }
+
+    /// Parse the wire name, refusing everything else.
+    pub fn parse(value: &str) -> Option<Strength> {
+        match value {
+            "explicit" => Some(Strength::Explicit),
+            "inferred" => Some(Strength::Inferred),
+            _ => None,
+        }
+    }
+}
+
 /// The kinds of signal the engine reacts to.
 ///
 /// The set is closed: a signal source that has something new to say gets a new kind
@@ -240,6 +272,13 @@ pub struct Signal {
     /// Structured context the judgment and the actions may read.
     #[serde(default)]
     pub context: serde_json::Value,
+    /// Optional identifier of the source instance that emitted this signal
+    /// (matched against [`crate::policy::AdmissionRule::source_id`]).
+    #[serde(default)]
+    pub source_id: Option<String>,
+    /// Authorization strength of this signal (defaults to [`Strength::Explicit`]).
+    #[serde(default)]
+    pub strength: Strength,
 }
 
 impl Signal {
@@ -254,6 +293,8 @@ impl Signal {
             owner_id: None,
             occurred_at: chrono::Utc::now().to_rfc3339(),
             context: serde_json::Value::Null,
+            source_id: None,
+            strength: Strength::Explicit,
         }
     }
 
@@ -281,6 +322,23 @@ impl Signal {
     /// Attach structured context.
     pub fn with_context(mut self, context: serde_json::Value) -> Self {
         self.context = context;
+        self
+    }
+
+    /// Attach the originating source identifier for admission-table matching.
+    pub fn with_source_id(mut self, source_id: impl Into<String>) -> Self {
+        self.source_id = Some(source_id.into());
+        self
+    }
+
+    /// Set the signal's authorization strength. Strength can be lowered from
+    /// [`Strength::Explicit`] to [`Strength::Inferred`], but an inferred signal
+    /// can never be raised back to explicit.
+    pub fn with_strength(mut self, strength: Strength) -> Self {
+        if self.strength == Strength::Inferred {
+            return self;
+        }
+        self.strength = strength;
         self
     }
 }
@@ -331,5 +389,22 @@ mod tests {
         assert!(!SignalKind::SecurityAlert.autonomous_eligible());
         assert!(!SignalKind::GoalDiscrepancy.autonomous_eligible());
         assert!(!SignalKind::AnomalyDetected.autonomous_eligible());
+    }
+
+    #[test]
+    fn strength_defaults_explicit_and_can_only_be_lowered() {
+        let s = Signal::new(SignalKind::RunFailed, "sig-1", "failed");
+        assert_eq!(s.strength, Strength::Explicit);
+        assert_eq!(s.source_id, None);
+
+        let lowered = s
+            .with_source_id("github")
+            .with_strength(Strength::Inferred)
+            .with_strength(Strength::Explicit);
+        assert_eq!(lowered.source_id.as_deref(), Some("github"));
+        assert_eq!(lowered.strength, Strength::Inferred);
+        assert_eq!(Strength::parse("explicit"), Some(Strength::Explicit));
+        assert_eq!(Strength::parse("inferred"), Some(Strength::Inferred));
+        assert_eq!(Strength::parse("other"), None);
     }
 }

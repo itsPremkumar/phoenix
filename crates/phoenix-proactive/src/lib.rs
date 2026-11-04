@@ -63,6 +63,7 @@ pub mod arbitration;
 pub mod attention;
 pub mod brief;
 pub mod changefeed;
+pub mod dispatch;
 pub mod engine;
 pub mod envelope;
 pub mod evidence;
@@ -89,6 +90,7 @@ pub use arbitration::{arbitrate, ArbitrationOutput, Candidate, Scored, SCORE_VER
 pub use attention::{AttentionContext, AttentionLedger, AttentionState};
 pub use brief::{Brief, BriefKind, BriefInputs};
 pub use changefeed::ChangefeedConsumer;
+pub use dispatch::{CardDispatcher, DispatchContext, RecordingDispatcher};
 pub use engine::{EngineStatus, EventSink, MetricSnapshot, ProactiveEngine, TickInput, TickReport, TickSummary};
 pub use envelope::{EventActor, PhoenixEventEnvelope};
 pub use evidence::{EvidenceItem, EvidenceTrail};
@@ -104,10 +106,13 @@ pub use judgment::{Judgment, Judge, ModelCall, Verdict};
 pub use mandate::{AutonomyLevel, OperatorMandate};
 pub use phoenix_storage_surrealdb::proactive::{KindDecisionCounts, RunOutcome, WaitingApproval};
 pub use plugin::ProactivePlugin;
-pub use policy::{DeferralReason, DropReason, GateOutcome, GatePolicy, ProactiveConfig};
+pub use policy::{
+    AdmissionRule, AutonomousMode, Cell, DeferralReason, DropReason, GateOutcome, GatePolicy,
+    JudgmentMode, ProactiveConfig,
+};
 pub use predict::{HabitModel, HourHistogram, Prediction, WeekdayHistogram};
 pub use routine::{RoutineCandidate, RoutineMiner};
-pub use signal::{Severity, Signal, SignalKind};
+pub use signal::{Severity, Signal, SignalKind, Strength};
 pub use trigger::{TriggerFamily, TriggerRegistration, TriggerRegistry, TriggerSource};
 pub use trust::{TrustEvent, TrustLadder};
 pub use watch::{WatchMetric, WatchOp, WatchRule};

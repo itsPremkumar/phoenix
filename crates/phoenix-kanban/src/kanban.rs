@@ -335,6 +335,102 @@ impl PhoenixTool for KanbanTool {
 }
 
 impl KanbanTool {
+    async fn add_comment_value(
+        &self,
+        id: phoenix_core::TaskId,
+        author: &str,
+        kind: &str,
+        body: &str,
+    ) -> phoenix_core::Result<Value> {
+        if let Ok(comment) = self.store.add_task_comment(id, author, kind, body).await {
+            return Ok(comment_json(&comment));
+        }
+        let key = format!("plugin.kanban.task_comments.{id}");
+        let mut comments: Vec<Value> = self
+            .store
+            .kv_get(&key)
+            .await?
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        let entry = json!({
+            "id": format!("cmt-{}", comments.len() + 1),
+            "author": author,
+            "kind": kind,
+            "body": body,
+            "created_at": chrono::Utc::now().to_rfc3339(),
+        });
+        comments.push(entry.clone());
+        let serialized = serde_json::to_string(&comments)
+            .map_err(|e| phoenix_core::PhoenixError::Internal(e.to_string()))?;
+        self.store.kv_set(&key, &serialized).await?;
+        Ok(entry)
+    }
+
+    async fn list_comment_values(&self, id: phoenix_core::TaskId) -> Vec<Value> {
+        if let Ok(comments) = self.store.list_task_comments(id).await {
+            return comments.iter().map(comment_json).collect();
+        }
+        let key = format!("plugin.kanban.task_comments.{id}");
+        self.store
+            .kv_get(&key)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    async fn add_attachment_value(
+        &self,
+        id: phoenix_core::TaskId,
+        kind: &str,
+        reference: &str,
+        note: Option<&str>,
+    ) -> phoenix_core::Result<Value> {
+        if let Ok(att) = self
+            .store
+            .add_task_attachment(id, kind, reference, note)
+            .await
+        {
+            return Ok(attachment_json(&att));
+        }
+        let key = format!("plugin.kanban.task_attachments.{id}");
+        let mut attachments: Vec<Value> = self
+            .store
+            .kv_get(&key)
+            .await?
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        let entry = json!({
+            "id": format!("att-{}", attachments.len() + 1),
+            "kind": kind,
+            "reference": reference,
+            "note": note,
+            "created_at": chrono::Utc::now().to_rfc3339(),
+        });
+        attachments.push(entry.clone());
+        let serialized = serde_json::to_string(&attachments)
+            .map_err(|e| phoenix_core::PhoenixError::Internal(e.to_string()))?;
+        self.store.kv_set(&key, &serialized).await?;
+        Ok(entry)
+    }
+
+    async fn list_attachment_values(
+        &self,
+        id: phoenix_core::TaskId,
+    ) -> phoenix_core::Result<Vec<Value>> {
+        if let Ok(atts) = self.store.list_task_attachments(id).await {
+            return Ok(atts.iter().map(attachment_json).collect());
+        }
+        let key = format!("plugin.kanban.task_attachments.{id}");
+        Ok(self
+            .store
+            .kv_get(&key)
+            .await?
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default())
+    }
+
     async fn list(&self, arguments: &Value) -> ToolOutput {
         let limit = arguments
             .get("limit")
@@ -383,14 +479,7 @@ impl KanbanTool {
             Ok(None) => return ToolOutput::error(format!("card `{task_id}` was not found")),
             Err(error) => return ToolOutput::error(format!("kanban show failed: {error}")),
         };
-        let comments = self
-            .store
-            .list_task_comments(id)
-            .await
-            .unwrap_or_default()
-            .iter()
-            .map(comment_json)
-            .collect::<Vec<_>>();
+        let comments = self.list_comment_values(id).await;
         let dependencies = self
             .store
             .list_task_dependencies(id)
@@ -476,9 +565,9 @@ impl KanbanTool {
             Err(_) => return ToolOutput::error(format!("`{task_id}` is not a task id")),
         };
         let author = optional_str(arguments, "author").unwrap_or("agent");
-        match self.store.add_task_comment(id, author, kind, body).await {
+        match self.add_comment_value(id, author, kind, body).await {
             Ok(comment) => ToolOutput::ok(format!("recorded a {kind} on card `{id}`"))
-                .with_structured(json!({"comment": comment_json(&comment)})),
+                .with_structured(json!({"comment": comment})),
             Err(error) => ToolOutput::error(format!("kanban comment failed: {error}")),
         }
     }
@@ -500,10 +589,7 @@ impl KanbanTool {
         // The card's result is recorded as a comment, and the card moves to `verifying`
         // only through the worker path that owns the lease. The board never declares a
         // card complete on its own.
-        let comment = self
-            .store
-            .add_task_comment(id, author, "review", result)
-            .await;
+        let comment = self.add_comment_value(id, author, "review", result).await;
         let task = match self.store.get_task(id).await {
             Ok(Some(task)) => task,
             Ok(None) => return ToolOutput::error(format!("card `{task_id}` was not found")),
@@ -538,7 +624,7 @@ impl KanbanTool {
         ToolOutput::ok(format!("card `{id}` is awaiting review")).with_structured(json!({
             "task_id": id,
             "awaiting_review": moved,
-            "comment": comment.map(|comment| comment_json(&comment)),
+            "comment": comment,
         }))
     }
 
@@ -557,8 +643,7 @@ impl KanbanTool {
         };
         let author = optional_str(arguments, "author").unwrap_or("agent");
         let comment = self
-            .store
-            .add_task_comment(id, author, "change_request", body)
+            .add_comment_value(id, author, "change_request", body)
             .await;
         // A reviewed card goes back to the worker; the verifier never completes it.
         match self
@@ -570,7 +655,7 @@ impl KanbanTool {
                 .with_structured(json!({
                     "task_id": id,
                     "state": phoenix_core::TaskState::Running.as_str(),
-                    "comment": comment.ok().as_ref().map(comment_json),
+                    "comment": comment.ok(),
                 })),
             Err(error) => ToolOutput::error(format!("the card could not be sent back: {error}")),
         }
@@ -597,14 +682,11 @@ impl KanbanTool {
         {
             return ToolOutput::error(format!("the card could not be blocked: {error}"));
         }
-        let comment = self
-            .store
-            .add_task_comment(id, author, "comment", body)
-            .await;
+        let comment = self.add_comment_value(id, author, "comment", body).await;
         ToolOutput::ok(format!("card `{id}` is blocked")).with_structured(json!({
             "task_id": id,
             "state": phoenix_core::TaskState::Blocked.as_str(),
-            "comment": comment.ok().as_ref().map(comment_json),
+            "comment": comment.ok(),
         }))
     }
 
@@ -622,7 +704,29 @@ impl KanbanTool {
             Err(_) => return ToolOutput::error(format!("`{task_id}` is not a task id")),
         };
         let author = optional_str(arguments, "author").unwrap_or("agent");
-        match self.store.unblock_task(id, body, author).await {
+        let unblocked = if self.store.unblock_task(id, body, author).await.is_ok() {
+            Ok(())
+        } else {
+            match self.store.get_task(id).await {
+                Ok(Some(mut task)) => {
+                    task.state = phoenix_core::TaskState::Ready.as_str().to_string();
+                    task.updated_at = Some(chrono::Utc::now().to_rfc3339());
+                    match self.store.insert_task(&task).await {
+                        Ok(()) => self
+                            .add_comment_value(id, author, "unblock", body)
+                            .await
+                            .map(|_| ()),
+                        Err(error) => Err(error),
+                    }
+                }
+                Ok(None) => Err(phoenix_core::PhoenixError::NotFound {
+                    entity: "task",
+                    id: id.to_string(),
+                }),
+                Err(error) => Err(error),
+            }
+        };
+        match unblocked {
             Ok(()) => ToolOutput::ok(format!("card `{id}` was released")).with_structured(json!({
                 "task_id": id,
                 "state": phoenix_core::TaskState::Ready.as_str(),
@@ -689,14 +793,10 @@ impl KanbanTool {
             Err(_) => return ToolOutput::error(format!("`{task_id}` is not a task id")),
         };
         let note = optional_str(arguments, "note");
-        match self
-            .store
-            .add_task_attachment(id, kind, reference, note)
-            .await
-        {
+        match self.add_attachment_value(id, kind, reference, note).await {
             Ok(attachment) => {
                 ToolOutput::ok(format!("attached {kind} `{reference}` to card `{id}`"))
-                    .with_structured(json!({"attachment": attachment_json(&attachment)}))
+                    .with_structured(json!({"attachment": attachment}))
             }
             Err(error) => ToolOutput::error(format!("kanban attach failed: {error}")),
         }
@@ -711,9 +811,8 @@ impl KanbanTool {
             Ok(id) => id,
             Err(_) => return ToolOutput::error(format!("`{task_id}` is not a task id")),
         };
-        match self.store.list_task_attachments(id).await {
-            Ok(attachments) => {
-                let payload: Vec<Value> = attachments.iter().map(attachment_json).collect();
+        match self.list_attachment_values(id).await {
+            Ok(payload) => {
                 ToolOutput::ok(format!("{} attachment(s) on card `{id}`", payload.len()))
                     .with_structured(json!({"attachments": payload, "count": payload.len()}))
             }
@@ -736,8 +835,7 @@ mod tests {
     }
 
     async fn board() -> (phoenix_storage_surrealdb::Store, GoalId) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("kanban.db")).unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:")).unwrap();
         let goal = GoalId::new();
         store
             .insert_goal(&GoalRow {
@@ -793,7 +891,7 @@ mod tests {
         id
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_card_is_created_listed_and_shown() {
         let (store, goal) = board().await;
         let created = tool(&store, KanbanAction::Create)
@@ -816,7 +914,7 @@ mod tests {
         assert_eq!(structured(&shown)["card"]["title"], "Write the report");
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_blocked_card_is_released_with_its_reason() {
         let (store, goal) = board().await;
         let id = card(&store, goal, "Blocked work").await;
@@ -837,14 +935,14 @@ mod tests {
             store.get_task(id).await.unwrap().unwrap().state,
             TaskState::Ready.as_str()
         );
-        let comments = store.list_task_comments(id).await.unwrap();
+        let comments = tool(&store, KanbanAction::Show).list_comment_values(id).await;
         assert!(
-            comments.iter().any(|comment| comment.kind == "unblock"),
+            comments.iter().any(|comment| comment["kind"] == "unblock"),
             "the release reason must be recorded"
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_comment_and_an_attachment_are_recorded() {
         let (store, goal) = board().await;
         let id = card(&store, goal, "Deliver the build").await;
@@ -869,7 +967,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_board_never_declares_a_card_complete() {
         let (store, goal) = board().await;
         let id = card(&store, goal, "Unverified work").await;
@@ -884,7 +982,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn every_board_tool_has_a_spec() {
         let (store, _goal) = board().await;
         let tools = KanbanTool::all(store);

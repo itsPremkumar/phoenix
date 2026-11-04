@@ -40,6 +40,8 @@ pub struct SuperagentPlugin {
 }
 
 impl SuperagentPlugin {
+    pub const ID: &'static str = "phoenix.superagent";
+
     pub fn new(config: SuperagentConfig, coordinator: Arc<SuperagentCoordinator>) -> Self {
         Self {
             config,
@@ -55,14 +57,16 @@ impl SuperagentPlugin {
 #[async_trait]
 impl PhoenixPlugin for SuperagentPlugin {
     fn manifest(&self) -> PluginManifest {
-        let mut manifest = PluginManifest::new("phoenix.superagent", "1.0.0");
+        let mut manifest = PluginManifest::new(Self::ID, "1.0.0");
         manifest.category = Some(PluginCategory::new("orchestration", "superagent"));
         manifest.capabilities = vec![
             "orchestration.superagent".into(),
             "proactive.autonomous".into(),
             "git.worktree.isolation".into(),
         ];
-        manifest.dependencies = vec!["phoenix.storage.surrealdb".into()];
+        manifest
+            .requested_permissions
+            .extend(["tools.register".into(), "tasks.spawn".into()]);
         manifest
     }
 

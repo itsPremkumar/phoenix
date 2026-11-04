@@ -34,6 +34,7 @@ use crate::anomaly::{AnomalyDetector, AnomalyReport};
 use crate::arbitration::{arbitrate, Candidate};
 use crate::attention::{AttentionContext, AttentionLedger, AttentionState};
 use crate::brief::{render, Brief, BriefInputs, BriefKind};
+use crate::dispatch::{CardDispatcher, DispatchContext};
 use crate::evidence::{EvidenceItem, EvidenceTrail};
 use crate::envelope::PhoenixEventEnvelope;
 use crate::feedback::{FeedbackDecision, SensitivityModel};
@@ -49,7 +50,7 @@ use crate::mandate::AutonomyLevel;
 use crate::policy::{AutonomousMode, GateOutcome, GatePolicy, JudgmentMode, ProactiveConfig};
 use crate::predict::HabitModel;
 use crate::routine::RoutineMiner;
-use crate::signal::{Severity, Signal, SignalKind};
+use crate::signal::{Severity, Signal, SignalKind, Strength};
 use crate::trigger::TriggerRegistry;
 use crate::trust::TrustLadder;
 use crate::watch::WatchRule;
@@ -135,6 +136,15 @@ pub struct EngineStatus {
     /// The attention state the host last reported.
     #[serde(default)]
     pub attention_state: String,
+    /// Non-shadow cards handed to the external dispatcher (e.g. Kanban).
+    #[serde(default)]
+    pub dispatched: u64,
+    /// Dispatcher calls that returned an error.
+    #[serde(default)]
+    pub dispatch_failures: u64,
+    /// Cards recorded in shadow (`Observe`) mode without dispatching.
+    #[serde(default)]
+    pub shadow_cards: u64,
 }
 
 /// One tick's full report.
@@ -199,6 +209,7 @@ pub struct ProactiveEngine {
     predicted_today: RwLock<(String, HashSet<String>)>,
 
     model_call: RwLock<Option<ModelCall>>,
+    dispatcher: RwLock<Option<Arc<dyn CardDispatcher>>>,
     event_sink: RwLock<Option<EventSink>>,
     workspace_id: RwLock<String>,
 }
@@ -228,6 +239,9 @@ impl ProactiveEngine {
                 anomalies_raised: 0,
                 trust_changes: 0,
                 attention_state: AttentionState::Available.as_str().to_string(),
+                dispatched: 0,
+                dispatch_failures: 0,
+                shadow_cards: 0,
             })),
             tick_counter: AtomicU64::new(0),
             attention: RwLock::new(AttentionContext::default()),
@@ -250,6 +264,7 @@ impl ProactiveEngine {
             offered_routines: RwLock::new(HashSet::new()),
             predicted_today: RwLock::new((String::new(), HashSet::new())),
             model_call: RwLock::new(None),
+            dispatcher: RwLock::new(None),
             event_sink: RwLock::new(None),
             workspace_id: RwLock::new("local".to_string()),
         }
@@ -305,6 +320,11 @@ impl ProactiveEngine {
     /// heuristics.
     pub async fn attach_model_call(&self, model_call: Option<ModelCall>) {
         *self.model_call.write().await = model_call;
+    }
+
+    /// Attach (or detach) the external card dispatcher (e.g. Kanban board).
+    pub async fn set_dispatcher(&self, dispatcher: Option<Arc<dyn CardDispatcher>>) {
+        *self.dispatcher.write().await = dispatcher;
     }
 
     /// Attach (or detach) the event sink.
@@ -621,9 +641,43 @@ impl ProactiveEngine {
         drop(ledger_guard);
 
         let mut emitted = 0usize;
+        let mut dispatched_this_tick = 0u64;
+        let mut dispatch_failures_this_tick = 0u64;
+        let mut shadow_this_tick = 0u64;
+        let dispatcher = self.dispatcher.read().await.clone();
         for (candidate, scored) in &output.emitted {
-            let card = self.card_from_candidate(candidate, scored.priority, scored.score_version, now_utc, &cfg);
-            self.inbox.push(card).await;
+            let shadow = matches!(cfg.autonomous_mode, AutonomousMode::Observe)
+                && candidate.signal.strength == Strength::Inferred;
+            let mut card = self.card_from_candidate(candidate, scored.priority, scored.score_version, now_utc, &cfg);
+            card.shadow = shadow;
+            self.inbox.push(card.clone()).await;
+            if shadow {
+                shadow_this_tick += 1;
+            } else if let Some(dispatcher) = dispatcher.as_ref() {
+                let ctx = DispatchContext::new(
+                    candidate.signal.signature.clone(),
+                    candidate.signal.kind.as_str(),
+                    candidate.judgment.verdict.as_str(),
+                    scored.priority,
+                    cfg.policy_version,
+                    false,
+                );
+                match dispatcher.dispatch(&card, &ctx).await {
+                    Ok(()) => {
+                        dispatched_this_tick += 1;
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            dispatcher = dispatcher.name(),
+                            card_id = %card.id,
+                            signature = %candidate.signal.signature,
+                            %error,
+                            "proactive card dispatch failed; inbox card preserved"
+                        );
+                        dispatch_failures_this_tick += 1;
+                    }
+                }
+            }
             self.ledger.write().await.record_interruption(now_utc);
             *self.last_delivered_at.write().await = Some(now_utc);
             self.bump_daily_card().await;
@@ -634,6 +688,7 @@ impl ProactiveEngine {
                     "signature": candidate.signal.signature,
                     "verdict": candidate.judgment.verdict.as_str(),
                     "priority": scored.priority,
+                    "shadow": shadow,
                 }),
                 format!("emit:{}:{}", candidate.signal.signature, now_utc),
             )
@@ -715,6 +770,9 @@ impl ProactiveEngine {
             status.signals_processed += signals_evaluated as u64;
             status.suggestions_emitted += emitted as u64;
             status.cards_batched += batched as u64;
+            status.dispatched += dispatched_this_tick;
+            status.dispatch_failures += dispatch_failures_this_tick;
+            status.shadow_cards += shadow_this_tick;
             if brief.is_some() {
                 status.briefs_rendered += 1;
             }
@@ -1026,6 +1084,8 @@ impl ProactiveEngine {
             evidence: candidate.judgment.evidence.items().to_vec(),
             expires_at: Some(now + Duration::hours(i64::from(cfg.item_ttl_hours))),
             signal_kind: Some(candidate.signal.kind.as_str().to_string()),
+            shadow: false,
+            policy_version: cfg.policy_version,
         }
     }
 
@@ -1069,6 +1129,8 @@ impl ProactiveEngine {
             evidence: evidence_trail.items().to_vec(),
             expires_at: Some(now + Duration::hours(i64::from(cfg.item_ttl_hours))),
             signal_kind: None,
+            shadow: false,
+            policy_version: cfg.policy_version,
         }
     }
 
@@ -1202,7 +1264,7 @@ impl ProactiveEngine {
 /// granted explicitly, never earned by feedback.
 fn autonomy_ceiling(mode: &AutonomousMode) -> AutonomyLevel {
     match mode {
-        AutonomousMode::Off => AutonomyLevel::L2Recommend,
+        AutonomousMode::Off | AutonomousMode::Observe => AutonomyLevel::L2Recommend,
         AutonomousMode::ReversibleOnly | AutonomousMode::Full => AutonomyLevel::L4BoundedExecute,
     }
 }
@@ -1428,5 +1490,62 @@ mod tests {
         assert_eq!(first.len(), 1);
         let second = engine.evaluate_watches(&hot, Utc::now()).await;
         assert!(second.is_empty(), "cooldown must hold");
+    }
+
+    #[tokio::test]
+    async fn dispatcher_receives_non_shadow_emitted_cards() {
+        let engine = engine();
+        let recorder = Arc::new(crate::dispatch::RecordingDispatcher::new());
+        engine
+            .set_dispatcher(Some(recorder.clone() as Arc<dyn CardDispatcher>))
+            .await;
+        let report = engine.tick(vec![failed_run("run-failed:d1")]).await;
+        assert_eq!(report.summary.suggestions_created, 1);
+        let entries = recorder.entries().await;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].1.signature, "run-failed:d1");
+        assert_eq!(entries[0].1.signal_kind, "run_failed");
+        assert_eq!(entries[0].1.verdict, "suggest");
+        assert_eq!(entries[0].1.policy_version, 1);
+        assert!(!entries[0].1.shadow);
+        let status = engine.status().await;
+        assert_eq!(status.dispatched, 1);
+        assert_eq!(status.dispatch_failures, 0);
+        assert_eq!(status.shadow_cards, 0);
+    }
+
+    #[tokio::test]
+    async fn observe_mode_with_inferred_signal_marks_shadow_and_skips_dispatch() {
+        let engine = engine();
+        engine.config_handle().write().await.autonomous_mode = AutonomousMode::Observe;
+        let recorder = Arc::new(crate::dispatch::RecordingDispatcher::new());
+        engine
+            .set_dispatcher(Some(recorder.clone() as Arc<dyn CardDispatcher>))
+            .await;
+        let inferred = failed_run("run-failed:shadow-1").with_strength(Strength::Inferred);
+        let report = engine.tick(vec![inferred]).await;
+        assert_eq!(report.summary.suggestions_created, 1);
+        assert!(recorder.is_empty().await);
+        let pending = engine.inbox_handle().list_pending().await;
+        assert_eq!(pending.len(), 1);
+        assert!(pending[0].shadow);
+        let status = engine.status().await;
+        assert_eq!(status.dispatched, 0);
+        assert_eq!(status.shadow_cards, 1);
+    }
+
+    #[tokio::test]
+    async fn failing_dispatcher_is_non_fatal_and_increments_failure_counter() {
+        let engine = engine();
+        let recorder = Arc::new(crate::dispatch::RecordingDispatcher::failing("kanban down"));
+        engine
+            .set_dispatcher(Some(recorder.clone() as Arc<dyn CardDispatcher>))
+            .await;
+        let report = engine.tick(vec![failed_run("run-failed:dfail")]).await;
+        assert_eq!(report.summary.suggestions_created, 1);
+        let status = engine.status().await;
+        assert_eq!(status.dispatched, 0);
+        assert_eq!(status.dispatch_failures, 1);
+        assert_eq!(engine.inbox_handle().list_pending().await.len(), 1);
     }
 }

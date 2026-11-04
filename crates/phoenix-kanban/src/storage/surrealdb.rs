@@ -9,15 +9,17 @@ use phoenix_storage_surrealdb::Store;
 use crate::domain::{default_columns, BoardEvent, KanbanBoard, KanbanCard};
 use super::repository::KanbanRepository;
 
-/// Storage adapter for Kanban board and cards.
+/// Storage adapter for Kanban board and cards backed by SurrealDB.
 pub struct SurrealKanbanStore {
-    #[allow(dead_code)]
     store: Store,
     in_memory_cards: Arc<RwLock<Vec<KanbanCard>>>,
     in_memory_events: Arc<RwLock<Vec<BoardEvent>>>,
 }
 
 impl SurrealKanbanStore {
+    const CARDS_KEY: &'static str = "plugin.kanban.cards.v1";
+    const EVENTS_KEY: &'static str = "plugin.kanban.events.v1";
+
     pub fn new(store: Store) -> Self {
         Self {
             store,
@@ -26,10 +28,38 @@ impl SurrealKanbanStore {
         }
     }
 
-    /// Seed default tasks if empty to give an out-of-the-box working experience.
+    async fn flush_cards(&self, cards: &[KanbanCard]) {
+        if let Ok(serialized) = serde_json::to_string(cards) {
+            let _ = self.store.kv_set(Self::CARDS_KEY, &serialized).await;
+        }
+    }
+
+    async fn flush_events(&self, events: &[BoardEvent]) {
+        if let Ok(serialized) = serde_json::to_string(events) {
+            let _ = self.store.kv_set(Self::EVENTS_KEY, &serialized).await;
+        }
+    }
+
+    /// Seed default tasks if empty to give an out-of-the-box working experience,
+    /// hydrating from SurrealDB first when persisted cards exist.
     pub async fn ensure_seed_cards(&self, board_id: &str) -> Result<()> {
         let mut cards = self.in_memory_cards.write().await;
         if cards.is_empty() {
+            if let Ok(Some(raw)) = self.store.kv_get(Self::CARDS_KEY).await {
+                if let Ok(persisted) = serde_json::from_str::<Vec<KanbanCard>>(&raw) {
+                    if !persisted.is_empty() {
+                        *cards = persisted;
+                        if let Ok(Some(raw_events)) = self.store.kv_get(Self::EVENTS_KEY).await {
+                            if let Ok(persisted_events) =
+                                serde_json::from_str::<Vec<BoardEvent>>(&raw_events)
+                            {
+                                *self.in_memory_events.write().await = persisted_events;
+                            }
+                        }
+                        return Ok(());
+                    }
+                }
+            }
             let mut c1 = KanbanCard::new(
                 "card-sys-init",
                 "Initialize Autonomous Agent Swarm & System Diagnostics",
@@ -67,6 +97,7 @@ impl SurrealKanbanStore {
             c4.project_name = Some("Intelligence".into());
 
             cards.extend([c1, c2, c3, c4]);
+            self.flush_cards(&cards).await;
 
             let mut events = self.in_memory_events.write().await;
             events.push(BoardEvent::new(
@@ -74,6 +105,7 @@ impl SurrealKanbanStore {
                 "system",
                 format!("Kanban board '{board_id}' initialized with starter cards"),
             ));
+            self.flush_events(&events).await;
         }
         Ok(())
     }
@@ -121,23 +153,28 @@ impl KanbanRepository for SurrealKanbanStore {
     }
 
     async fn get_card(&self, card_id: &str) -> Result<Option<KanbanCard>> {
+        self.ensure_seed_cards("default").await?;
         let cards = self.in_memory_cards.read().await;
         Ok(cards.iter().find(|c| c.id == card_id).cloned())
     }
 
-    async fn save_card(&self, _board_id: &str, card: &KanbanCard) -> Result<()> {
+    async fn save_card(&self, board_id: &str, card: &KanbanCard) -> Result<()> {
+        self.ensure_seed_cards(board_id).await?;
         let mut cards = self.in_memory_cards.write().await;
         if let Some(idx) = cards.iter().position(|c| c.id == card.id) {
             cards[idx] = card.clone();
         } else {
             cards.insert(0, card.clone());
         }
+        self.flush_cards(&cards).await;
         Ok(())
     }
 
     async fn delete_card(&self, card_id: &str) -> Result<()> {
+        self.ensure_seed_cards("default").await?;
         let mut cards = self.in_memory_cards.write().await;
         cards.retain(|c| c.id != card_id);
+        self.flush_cards(&cards).await;
         Ok(())
     }
 
@@ -147,11 +184,31 @@ impl KanbanRepository for SurrealKanbanStore {
         if events.len() > 500 {
             events.truncate(500);
         }
+        self.flush_events(&events).await;
         Ok(())
     }
 
     async fn list_events(&self, limit: usize) -> Result<Vec<BoardEvent>> {
         let events = self.in_memory_events.read().await;
         Ok(events.iter().take(limit).cloned().collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::CardStatus;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn surreal_kanban_store_persists_cards_across_reloads() {
+        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+        let repo_a = SurrealKanbanStore::new(store.clone());
+        let card = KanbanCard::new("card-persisted-1", "Persisted SurrealDB Card", CardStatus::Ready);
+        repo_a.save_card("default", &card).await.unwrap();
+
+        let repo_b = SurrealKanbanStore::new(store);
+        let loaded = repo_b.get_card("card-persisted-1").await.unwrap();
+        assert!(loaded.is_some());
+        assert_eq!(loaded.unwrap().title, "Persisted SurrealDB Card");
     }
 }

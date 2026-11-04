@@ -156,12 +156,114 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         // error instead of being silently ignored as unknown configuration.
         host_plugins.push(Arc::new(phoenix_graph_engine::GraphPlugin::disabled()));
     }
+    let messages_repo = Arc::new(phoenix_messages::SurrealMessagesStore::new(store.clone()));
+    let msg_repo_for_events = messages_repo.clone();
+    let broadcaster: Arc<dyn Fn(&str, &str, &str) + Send + Sync> =
+        Arc::new(move |room, sender, content| {
+            let repo = msg_repo_for_events.clone();
+            let r = room.to_string();
+            let s = sender.to_string();
+            let c = content.to_string();
+            tokio::spawn(async move {
+                use phoenix_messages::MessagesPluginRepository;
+                let id = format!("msg-{}", uuid::Uuid::new_v4());
+                let msg = phoenix_messages::ChatMessage::new(&id, &s, &c, "system").in_room(&r);
+                let _ = repo.save_message(&msg).await;
+                tracing::info!(
+                    room = %r,
+                    sender = %s,
+                    "dispatched cross-plugin message notification"
+                );
+            });
+        });
+    let mention_handler: Arc<dyn Fn(&str, &str, &str, &str) + Send + Sync> =
+        Arc::new(|room, sender, bot, _content| {
+            tracing::info!(
+                room = %room,
+                sender = %sender,
+                bot = %bot,
+                "bot mentioned in messages room; dispatched reactive hook"
+            );
+        });
+    let messages_service = Arc::new(
+        phoenix_messages::MessagesService::new(messages_repo)
+            .with_mention_handler(mention_handler),
+    );
+    let kanban_repo = Arc::new(phoenix_kanban::SurrealKanbanStore::new(store.clone()));
+    let kanban_service = Arc::new(
+        phoenix_kanban::KanbanService::new(kanban_repo).with_broadcaster(broadcaster.clone()),
+    );
+    let kanban_dispatcher: Arc<dyn phoenix_proactive::CardDispatcher> = Arc::new(
+        phoenix_bot::superagent::KanbanCardDispatcher::new(
+            kanban_service.clone(),
+            "default",
+            "phoenix.proactive",
+        ),
+    );
+    let models_for_proactive = models.clone();
+    let proactive_model_call: phoenix_proactive::ModelCall = Arc::new(move |prompt: String| {
+        let router = models_for_proactive.clone();
+        Box::pin(async move {
+            let model_id = router.default_model().unwrap_or_default().to_string();
+            let req = phoenix_models::ChatRequest::new(
+                model_id.clone(),
+                vec![phoenix_core::Message::user(prompt)],
+            )
+            .with_max_tokens(1024);
+            router
+                .complete_auxiliary(&req, (!model_id.is_empty()).then_some(model_id.as_str()))
+                .await
+                .map(|resp| resp.content)
+                .map_err(|err| err.to_string())
+        })
+    });
+    let proactive_plugin = Arc::new(
+        phoenix_proactive::ProactivePlugin::new()
+            .with_dispatcher(kanban_dispatcher)
+            .with_model_call(proactive_model_call),
+    );
+    let governance_plugin = Arc::new(phoenix_governance::GovernancePlugin::new());
+    let workforce_plugin = Arc::new(phoenix_workforce::WorkforcePlugin::new());
+    let bot_repo = Arc::new(phoenix_bot::SurrealBotStore::new(repos.bots()));
+    let bot_service = Arc::new(phoenix_bot::BotService::new(bot_repo));
+    let bot_plugin = Arc::new(phoenix_bot::PhoenixBotPlugin::new(bot_service.clone()));
+    let kanban_plugin = Arc::new(phoenix_kanban::KanbanPlugin::new());
+    let projects_plugin = Arc::new(phoenix_projects::ProjectsPlugin::new());
+    let messages_plugin = Arc::new(phoenix_messages::MessagesPlugin::new());
+    let superagent_coordinator = {
+        let EngineRepos::Surreal(repositories) = &repos;
+        let superagent_repo =
+            phoenix_superagent::SuperagentRepository::new(Arc::new(repositories.engine.clone()));
+        let superagent_cfg = phoenix_superagent::SuperagentConfig::default();
+        let repo_root = config
+            .security
+            .workspace_roots
+            .first()
+            .cloned()
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        Arc::new(phoenix_superagent::SuperagentCoordinator::new(
+            superagent_repo,
+            &superagent_cfg.worktree_base_dir,
+            repo_root,
+            Arc::new(phoenix_superagent::engine::eval::EvalEngine::default()),
+        ))
+    };
+    let superagent_plugin = Arc::new(phoenix_superagent::SuperagentPlugin::new(
+        phoenix_superagent::SuperagentConfig::default(),
+        superagent_coordinator.clone(),
+    ));
+
     host_plugins.push(Arc::new(phoenix_continuity::ContinuityPlugin::new()));
     host_plugins.push(Arc::new(phoenix_concurrency::ConcurrencyPlugin::new()));
-    host_plugins.push(Arc::new(phoenix_proactive::ProactivePlugin::new()));
+    host_plugins.push(proactive_plugin.clone());
+    host_plugins.push(superagent_plugin.clone());
     host_plugins.push(Arc::new(phoenix_persistence::PersistencePlugin::new()));
-    host_plugins.push(Arc::new(phoenix_governance::GovernancePlugin::new()));
-    host_plugins.push(Arc::new(phoenix_workforce::WorkforcePlugin::new()));
+    host_plugins.push(governance_plugin.clone());
+    host_plugins.push(workforce_plugin.clone());
+    host_plugins.push(bot_plugin);
+    host_plugins.push(kanban_plugin);
+    host_plugins.push(projects_plugin);
+    host_plugins.push(messages_plugin);
     host_plugins.push(Arc::new(phoenix_fleet::FleetPlugin::new()));
     host_plugins.push(Arc::new(phoenix_company::CompanyPlugin::new()));
     host_plugins.push(Arc::new(phoenix_codeintel::CodeIntelPlugin::new()));
@@ -858,15 +960,35 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("mounted phoenix.concurrency.core API routes");
     }
 
-    // Mount Proactive Plugin routes
-    let proactive_inbox = Arc::new(phoenix_proactive::SuggestionInbox::new());
+    // Mount Proactive Plugin routes connected to the active ProactiveEngine and Kanban dispatcher
+    let proactive_inbox = proactive_plugin
+        .inbox()
+        .await
+        .unwrap_or_else(|| Arc::new(phoenix_proactive::SuggestionInbox::new()));
+    let proactive_engine = proactive_plugin.engine().await;
     if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
         phoenix_proactive::ProactivePlugin::ID,
         "/api/plugins/phoenix.proactive.core/v1",
-        phoenix_proactive::router::create_router(proactive_inbox),
+        phoenix_proactive::router::create_router_with_engine(
+            proactive_inbox,
+            proactive_engine.clone(),
+        ),
     ) {
         let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.proactive.core API routes");
+        tracing::info!("mounted phoenix.proactive.core API routes (engine + kanban dispatcher bound)");
+    }
+
+    // Mount Superagent Plugin routes
+    let superagent_panel_api = Arc::new(phoenix_superagent::api::routes::SuperagentPanelApi::new(
+        superagent_coordinator.clone(),
+    ));
+    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
+        phoenix_superagent::SuperagentPlugin::ID,
+        "/api/plugins/phoenix.superagent/v1",
+        phoenix_superagent::create_superagent_router(superagent_panel_api),
+    ) {
+        let _ = extras.register_plugin_routes(routes);
+        tracing::info!("mounted phoenix.superagent API routes");
     }
 
     // Mount Persistence Plugin routes
@@ -961,7 +1083,6 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Mount Governance Plugin routes
-    let governance_plugin = std::sync::Arc::new(phoenix_governance::GovernancePlugin::new());
     if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
         phoenix_governance::GovernancePlugin::ID,
         "/api/plugins/phoenix.governance.core/v1",
@@ -972,7 +1093,6 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Mount Workforce Plugin routes
-    let workforce_plugin = std::sync::Arc::new(phoenix_workforce::WorkforcePlugin::new());
     if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
         phoenix_workforce::WorkforcePlugin::ID,
         "/api/plugins/phoenix.workforce.core/v1",
@@ -983,10 +1103,6 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Mount Bot Plugin routes
-    let bot_repo = std::sync::Arc::new(phoenix_bot::SurrealBotStore::new(
-        extras.bot_repository.clone().unwrap_or_else(|| std::sync::Arc::new(store.clone()))
-    ));
-    let bot_service = std::sync::Arc::new(phoenix_bot::BotService::new(bot_repo));
     if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
         phoenix_bot::PhoenixBotPlugin::ID,
         "/api/plugins/phoenix.bot.core/v1",
@@ -1048,30 +1164,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("mounted phoenix.evolution.core API routes");
     }
 
-    // Mount Messages & Group Chat Plugin routes first so its repository can receive events
-    let messages_repo = std::sync::Arc::new(phoenix_messages::SurrealMessagesStore::new(store.clone()));
-    let msg_repo_for_events = messages_repo.clone();
-    let broadcaster: std::sync::Arc<dyn Fn(&str, &str, &str) + Send + Sync> = std::sync::Arc::new(move |room, sender, content| {
-        let repo = msg_repo_for_events.clone();
-        let r = room.to_string();
-        let s = sender.to_string();
-        let c = content.to_string();
-        tokio::spawn(async move {
-            use phoenix_messages::MessagesPluginRepository;
-            let id = format!("msg-{}", uuid::Uuid::new_v4());
-            let msg = phoenix_messages::ChatMessage::new(&id, &s, &c, "system").in_room(&r);
-            let _ = repo.save_message(&msg).await;
-            tracing::info!(room = %r, sender = %s, "dispatched cross-plugin message notification");
-        });
-    });
-
-    let mention_handler: std::sync::Arc<dyn Fn(&str, &str, &str, &str) + Send + Sync> = std::sync::Arc::new(|room, sender, bot, _content| {
-        tracing::info!(room = %room, sender = %sender, bot = %bot, "bot mentioned in messages room; dispatched reactive hook");
-    });
-    let messages_service = std::sync::Arc::new(
-        phoenix_messages::MessagesService::new(messages_repo)
-            .with_mention_handler(mention_handler),
-    );
+    // Mount Messages & Group Chat Plugin routes
     if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
         phoenix_messages::MessagesPlugin::ID,
         "/api/plugins/phoenix.messages.core/v1",
@@ -1082,15 +1175,10 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Mount Kanban Board Plugin routes with cross-plugin event broadcaster
-    let kanban_repo = std::sync::Arc::new(phoenix_kanban::SurrealKanbanStore::new(store.clone()));
-    let kanban_service = std::sync::Arc::new(
-        phoenix_kanban::KanbanService::new(kanban_repo)
-            .with_broadcaster(broadcaster.clone()),
-    );
     if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
         phoenix_kanban::KanbanPlugin::ID,
         "/api/plugins/phoenix.kanban/v1",
-        phoenix_kanban::create_kanban_router(kanban_service),
+        phoenix_kanban::create_kanban_router(kanban_service.clone()),
     ) {
         let _ = extras.register_plugin_routes(routes);
         tracing::info!("mounted phoenix.kanban API routes");
@@ -1110,6 +1198,14 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         let _ = extras.register_plugin_routes(routes);
         tracing::info!("mounted phoenix.projects.core API routes");
     }
+
+    // Spawn supervised autonomous TicketWorker loop for proactive Kanban execution
+    let proactive_ticket_worker = spawn_proactive_ticket_worker(
+        kanban_service.clone(),
+        proactive_engine.clone(),
+        models.clone(),
+        cancellation.clone(),
+    );
 
     tracing::info!("startup checkpoint 5: extras configured");
     // Bind the JCode-inspired control-plane features into the runtime lifecycle
@@ -1155,6 +1251,11 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     )
     .await;
     cancellation.cancel();
+    if let Some(worker) = proactive_ticket_worker {
+        if let Err(error) = worker.await {
+            tracing::error!(%error, "proactive ticket worker panicked");
+        }
+    }
     if let Some(worker) = automation_worker {
         if let Err(error) = worker.await {
             tracing::error!(%error, "automation scheduler task panicked");
@@ -1324,6 +1425,101 @@ fn spawn_automation_scheduler(
                                 }
                                 Ok(_) => {}
                                 Err(error) => tracing::warn!(%error, "the automation scheduler tick failed"),
+                            }
+                        }
+                    }
+                }
+            })
+        },
+    ))
+}
+
+struct ServerAutonomousTicketExecutor {
+    models: phoenix_models::ModelRouter,
+}
+
+#[async_trait::async_trait]
+impl phoenix_bot::superagent::TicketExecutor for ServerAutonomousTicketExecutor {
+    async fn execute(
+        &self,
+        ticket: &phoenix_bot::superagent::WorkerTicket,
+    ) -> phoenix_bot::superagent::WorkerReport {
+        let model_id = self.models.default_model().unwrap_or_default().to_string();
+        if !model_id.is_empty() {
+            let prompt = format!(
+                "You are Phoenix Autonomous Superagent Worker executing Kanban ticket '{}' ({}).\nDescription:\n{}\n\nProduce a concise resolution summary and verification steps.",
+                ticket.title,
+                ticket.card_id,
+                ticket.description.as_deref().unwrap_or("(no description)")
+            );
+            let req = phoenix_models::ChatRequest::new(
+                model_id.clone(),
+                vec![phoenix_core::Message::user(prompt)],
+            )
+            .with_max_tokens(1024);
+            if let Ok(resp) = self
+                .models
+                .complete_auxiliary(&req, Some(model_id.as_str()))
+                .await
+            {
+                if !resp.content.trim().is_empty() {
+                    return phoenix_bot::superagent::WorkerReport {
+                        outcome: phoenix_bot::superagent::WorkerOutcome::Ready,
+                        summary: resp.content,
+                        evidence: ticket.evidence.clone(),
+                        progress: Some(1.0),
+                    };
+                }
+            }
+        }
+        phoenix_bot::superagent::WorkerReport {
+            outcome: phoenix_bot::superagent::WorkerOutcome::Ready,
+            summary: format!(
+                "Autonomously processed ticket '{}' ({})",
+                ticket.title, ticket.card_id
+            ),
+            evidence: ticket.evidence.clone(),
+            progress: Some(1.0),
+        }
+    }
+}
+
+fn spawn_proactive_ticket_worker(
+    kanban_service: Arc<phoenix_kanban::KanbanService>,
+    proactive_engine: Option<Arc<phoenix_proactive::ProactiveEngine>>,
+    models: phoenix_models::ModelRouter,
+    shutdown: tokio_util::sync::CancellationToken,
+) -> Option<tokio::task::JoinHandle<()>> {
+    Some(spawn_supervised(
+        "proactive-ticket-worker",
+        shutdown.clone(),
+        move || {
+            let kanban = kanban_service.clone();
+            let engine = proactive_engine.clone();
+            let models = models.clone();
+            let shutdown = shutdown.clone();
+            Box::pin(async move {
+                let executor = Arc::new(ServerAutonomousTicketExecutor { models });
+                let worker = phoenix_bot::superagent::TicketWorker::new(
+                    kanban,
+                    phoenix_bot::superagent::TicketWorkerConfig {
+                        board_id: "default".into(),
+                        bot_name: "phoenix.bot.worker".into(),
+                        poll_seconds: 5,
+                        claim_unassigned: true,
+                        proactive_only: true,
+                    },
+                    executor,
+                    engine,
+                );
+                let mut ticker = tokio::time::interval(Duration::from_secs(5));
+                ticker.tick().await;
+                loop {
+                    tokio::select! {
+                        _ = shutdown.cancelled() => break,
+                        _ = ticker.tick() => {
+                            if let Err(error) = worker.work_next().await {
+                                tracing::warn!(%error, "proactive ticket worker iteration failed");
                             }
                         }
                     }

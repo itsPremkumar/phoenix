@@ -390,7 +390,10 @@ export async function fetchPauseState(): Promise<ReadResult<PauseState>> {
     return {
       ok: true,
       value: {
-        active: asBool(raw.global_kill_switch_active) ?? asBool(raw.active) ?? asBool(dataObj.active) ?? false,
+        active:
+          asBool(raw.global_kill_switch_active) ??
+          asBool(raw.active) ??
+          asBool(dataObj.active),
         reason: asString(raw.reason) ?? asString(dataObj.reason),
         paused,
       },

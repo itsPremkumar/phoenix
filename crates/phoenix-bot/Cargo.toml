@@ -9,6 +9,8 @@ license.workspace = true
 [dependencies]
 phoenix-plugins.workspace = true
 phoenix-core.workspace = true
+phoenix-kanban.workspace = true
+phoenix-proactive.workspace = true
 phoenix-storage-surrealdb.workspace = true
 async-trait.workspace = true
 axum.workspace = true

@@ -11,13 +11,14 @@
 //! bound.
 
 use crate::feedback::SensitivityModel;
-use crate::signal::{Severity, Signal, SignalKind};
+use crate::signal::{Severity, Signal, SignalKind, Strength};
 use chrono::Timelike;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AutonomousMode {
     Off,
+    Observe,
     ReversibleOnly,
     Full,
 }
@@ -27,6 +28,7 @@ impl AutonomousMode {
     pub fn as_str(&self) -> &'static str {
         match self {
             AutonomousMode::Off => "off",
+            AutonomousMode::Observe => "observe",
             AutonomousMode::ReversibleOnly => "reversible_only",
             AutonomousMode::Full => "full",
         }
@@ -36,6 +38,7 @@ impl AutonomousMode {
     pub fn parse(value: &str) -> Option<AutonomousMode> {
         match value {
             "off" => Some(AutonomousMode::Off),
+            "observe" => Some(AutonomousMode::Observe),
             "reversible_only" => Some(AutonomousMode::ReversibleOnly),
             "full" => Some(AutonomousMode::Full),
             _ => None,
@@ -47,13 +50,44 @@ impl AutonomousMode {
     /// the mode says — that is a structural rule, not a configuration.
     pub fn permits(&self, tier: crate::item::ReversibilityTier) -> bool {
         match self {
-            AutonomousMode::Off => false,
+            AutonomousMode::Off | AutonomousMode::Observe => false,
             AutonomousMode::ReversibleOnly => {
                 matches!(tier, crate::item::ReversibilityTier::Safe | crate::item::ReversibilityTier::Reversible)
             }
             AutonomousMode::Full => !matches!(tier, crate::item::ReversibilityTier::Irreversible),
         }
     }
+}
+
+/// What an admission-table cell does with a signal from a matched source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cell {
+    Admit,
+    Defer,
+    Drop,
+}
+
+fn cell_admit() -> Cell {
+    Cell::Admit
+}
+
+fn cell_defer() -> Cell {
+    Cell::Defer
+}
+
+/// Per-source admission rule mapping signal [`Strength`] (`Explicit` vs
+/// `Inferred`) to a gate [`Cell`].
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AdmissionRule {
+    pub id: String,
+    pub source_id: String,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default = "cell_admit")]
+    pub explicit_cell: Cell,
+    #[serde(default = "cell_defer")]
+    pub inferred_cell: Cell,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -131,6 +165,12 @@ pub struct ProactiveConfig {
     /// Whether unlabeled observations fold into the insight store.
     #[serde(default = "default_true")]
     pub insights_enabled: bool,
+    /// Monotonic policy version stamped onto mandates and cards.
+    #[serde(default = "default_policy_version")]
+    pub policy_version: u64,
+    /// Per-source admission table evaluated before deduplication.
+    #[serde(default)]
+    pub admission: Vec<AdmissionRule>,
 }
 
 impl Default for ProactiveConfig {
@@ -160,8 +200,14 @@ impl Default for ProactiveConfig {
             anomaly_enabled: true,
             routine_mining_enabled: true,
             insights_enabled: true,
+            policy_version: 1,
+            admission: Vec::new(),
         }
     }
+}
+
+fn default_policy_version() -> u64 {
+    1
 }
 
 fn default_attention_budget() -> u32 {
@@ -206,6 +252,8 @@ pub enum DeferralReason {
     QuietHours,
     /// The learned sensitivity for this kind says speak less.
     Quieted,
+    /// Deferred by the source's admission table rule.
+    Admission,
 }
 
 /// Why a signal was not even kept for the brief.
@@ -217,6 +265,8 @@ pub enum DropReason {
     Muted,
     /// The same signature was delivered inside the dedup window.
     DuplicateRecent,
+    /// Dropped by the source's admission table rule.
+    AdmissionDenied,
 }
 
 /// One admission attempt's full result, for the engine's accounting.
@@ -246,6 +296,9 @@ impl GateDecision {
             DeferralReason::DailyCap => "the daily card budget is spent; kept for the brief".into(),
             DeferralReason::QuietHours => "quiet hours; kept for the brief".into(),
             DeferralReason::Quieted => "learned sensitivity says speak less; kept for the brief".into(),
+            DeferralReason::Admission => {
+                "admission table defers this source/strength; kept for the brief".into()
+            }
         };
         GateDecision {
             outcome: GateOutcome::Defer(reason),
@@ -259,6 +312,9 @@ impl GateDecision {
             DropReason::Muted => "the kind is muted".into(),
             DropReason::DuplicateRecent => {
                 "the same thing was delivered inside the dedup window".into()
+            }
+            DropReason::AdmissionDenied => {
+                "admission table denies this source/strength; recorded".into()
             }
         };
         GateDecision {
@@ -311,8 +367,26 @@ impl<'a> GatePolicy<'a> {
         if self.paused {
             return GateDecision::drop(DropReason::Paused);
         }
-        if self.sensitivity.is_muted(signal.kind) {
+        if self.sensitivity.is_muted(signal.kind) || self.config.muted_kinds.contains(&signal.kind) {
             return GateDecision::drop(DropReason::Muted);
+        }
+        if let Some(source_id) = signal.source_id.as_deref() {
+            if let Some(rule) = self
+                .config
+                .admission
+                .iter()
+                .find(|rule| rule.source_id == source_id)
+            {
+                let cell = match signal.strength {
+                    Strength::Explicit => rule.explicit_cell,
+                    Strength::Inferred => rule.inferred_cell,
+                };
+                match cell {
+                    Cell::Drop => return GateDecision::drop(DropReason::AdmissionDenied),
+                    Cell::Defer => return GateDecision::defer(DeferralReason::Admission),
+                    Cell::Admit => {}
+                }
+            }
         }
         let dedup_cutoff =
             now.naive_local() - chrono::Duration::minutes(self.config.dedup_window_minutes as i64);
@@ -566,14 +640,77 @@ mod tests {
         assert_eq!(config.model_calls_per_tick_cap, 3);
         assert!(config.trust_ladder_enabled && config.predictor_enabled && config.anomaly_enabled);
         assert!(config.routine_mining_enabled && config.insights_enabled);
+        assert_eq!(config.policy_version, 1);
+        assert!(config.admission.is_empty());
     }
 
     #[test]
     fn autonomous_mode_parses_round_trip() {
         assert_eq!(AutonomousMode::parse("off"), Some(AutonomousMode::Off));
+        assert_eq!(AutonomousMode::parse("observe"), Some(AutonomousMode::Observe));
         assert_eq!(AutonomousMode::parse("reversible_only"), Some(AutonomousMode::ReversibleOnly));
         assert_eq!(AutonomousMode::parse("full"), Some(AutonomousMode::Full));
         assert_eq!(AutonomousMode::parse("all_of_it"), None);
+        assert!(!AutonomousMode::Observe.permits(crate::item::ReversibilityTier::Safe));
+    }
+
+    #[test]
+    fn admission_table_evaluates_source_and_strength() {
+        let mut cfg = config();
+        cfg.admission.push(AdmissionRule {
+            id: "gh-1".to_string(),
+            source_id: "github".to_string(),
+            scope: None,
+            explicit_cell: Cell::Admit,
+            inferred_cell: Cell::Drop,
+        });
+        cfg.admission.push(AdmissionRule {
+            id: "ci-1".to_string(),
+            source_id: "ci".to_string(),
+            scope: None,
+            explicit_cell: Cell::Admit,
+            inferred_cell: Cell::Defer,
+        });
+        let sens = SensitivityModel::default();
+        let gate = GatePolicy::new(&cfg, &sens, false);
+
+        // No source_id -> unchanged
+        let plain = gate.decide(&signal(Severity::Notable), at(14, 0), 0, None, &[], &[]);
+        assert_eq!(plain.outcome, GateOutcome::Admit);
+
+        // Explicit github -> Admit
+        let gh_explicit = signal(Severity::Notable)
+            .with_source_id("github")
+            .with_strength(Strength::Explicit);
+        assert_eq!(
+            gate.decide(&gh_explicit, at(14, 0), 0, None, &[], &[]).outcome,
+            GateOutcome::Admit
+        );
+
+        // Inferred github -> Drop(AdmissionDenied)
+        let gh_inferred = signal(Severity::Notable)
+            .with_source_id("github")
+            .with_strength(Strength::Inferred);
+        assert_eq!(
+            gate.decide(&gh_inferred, at(14, 0), 0, None, &[], &[]).outcome,
+            GateOutcome::Drop(DropReason::AdmissionDenied)
+        );
+
+        // Inferred ci -> Defer(Admission)
+        let ci_inferred = signal(Severity::Notable)
+            .with_source_id("ci")
+            .with_strength(Strength::Inferred);
+        assert_eq!(
+            gate.decide(&ci_inferred, at(14, 0), 0, None, &[], &[]).outcome,
+            GateOutcome::Defer(DeferralReason::Admission)
+        );
+
+        // Serde defaults for AdmissionRule
+        let parsed: AdmissionRule =
+            serde_json::from_value(serde_json::json!({"id": "a", "source_id": "github"}))
+                .expect("parses minimal admission rule");
+        assert_eq!(parsed.explicit_cell, Cell::Admit);
+        assert_eq!(parsed.inferred_cell, Cell::Defer);
     }
 
     #[test]

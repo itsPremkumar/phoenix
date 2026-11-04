@@ -25,9 +25,11 @@ use serde_json::{json, Value};
 use tokio::sync::RwLock;
 
 use crate::attention::AttentionState;
+use crate::dispatch::CardDispatcher;
 use crate::engine::{MetricSnapshot, ProactiveEngine, TickInput};
 use crate::feedback::{FeedbackDecision, SensitivityModel};
 use crate::inbox::{SuggestionInbox, SuggestionStatus};
+use crate::judgment::ModelCall;
 use crate::policy::ProactiveConfig;
 use crate::signal::SignalKind;
 
@@ -66,6 +68,8 @@ struct ActiveProactive {
 pub struct ProactivePlugin {
     active: RwLock<Option<ActiveProactive>>,
     stopping: Arc<AtomicBool>,
+    dispatcher: Option<Arc<dyn CardDispatcher>>,
+    model_call: Option<ModelCall>,
 }
 
 impl Default for ProactivePlugin {
@@ -76,12 +80,40 @@ impl Default for ProactivePlugin {
 
 impl ProactivePlugin {
     pub const ID: &'static str = "phoenix.proactive.core";
+    pub const INBOX_SERVICE: &'static str = "phoenix.proactive.inbox";
+    pub const ENGINE_SERVICE: &'static str = "phoenix.proactive.engine";
 
     pub fn new() -> Self {
         ProactivePlugin {
             active: RwLock::new(None),
             stopping: Arc::new(AtomicBool::new(false)),
+            dispatcher: None,
+            model_call: None,
         }
+    }
+
+    /// Attach a [`CardDispatcher`] (such as the Kanban dispatcher) to be wired
+    /// into the [`ProactiveEngine`] upon plugin activation.
+    pub fn with_dispatcher(mut self, dispatcher: Arc<dyn CardDispatcher>) -> Self {
+        self.dispatcher = Some(dispatcher);
+        self
+    }
+
+    /// Attach a [`ModelCall`] judge to be wired into the [`ProactiveEngine`]
+    /// upon plugin activation.
+    pub fn with_model_call(mut self, model_call: ModelCall) -> Self {
+        self.model_call = Some(model_call);
+        self
+    }
+
+    /// Returns the active [`ProactiveEngine`] once activated.
+    pub async fn engine(&self) -> Option<Arc<ProactiveEngine>> {
+        self.active.read().await.as_ref().map(|a| Arc::clone(&a.engine))
+    }
+
+    /// Returns the active [`SuggestionInbox`] once activated.
+    pub async fn inbox(&self) -> Option<Arc<SuggestionInbox>> {
+        self.active.read().await.as_ref().map(|a| Arc::clone(&a.inbox))
     }
 
     /// Validate settings without activating — also called by the host before
@@ -149,6 +181,12 @@ impl PhoenixPlugin for ProactivePlugin {
             Arc::clone(&sensitivity),
         ));
         engine.set_attention_budget(settings.attention_budget).await;
+        if let Some(dispatcher) = &self.dispatcher {
+            engine.set_dispatcher(Some(Arc::clone(dispatcher))).await;
+        }
+        if let Some(model_call) = &self.model_call {
+            engine.attach_model_call(Some(Arc::clone(model_call))).await;
+        }
 
         // Visibility registrations: denied grants are logged, not fatal.
         if let Err(error) = context.register_service("phoenix.proactive.inbox", Arc::clone(&inbox)) {

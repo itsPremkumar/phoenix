@@ -329,3 +329,171 @@ export async function fetchGoalPlanAnalysis(goalId: string): Promise<unknown> {
   );
   return payload?.workflow ?? null;
 }
+
+// ---------------------------------------------------------------------------
+// Proactive Plugin v2 Engine & Superagent Coordinator API (`/plugins/phoenix.proactive.core/v1`)
+// ---------------------------------------------------------------------------
+
+export type ProactiveAutonomousMode = "off" | "observe" | "reversible_only" | "full";
+export type ProactiveJudgmentMode = "policy_only" | "heuristic" | "model_assisted";
+export type ProactiveAttentionState =
+  | "available"
+  | "focused"
+  | "in_meeting"
+  | "sleeping"
+  | "away"
+  | "do_not_disturb";
+
+export interface ProactiveAdmissionRule {
+  source_id?: string | null;
+  strength?: "explicit" | "inferred" | null;
+  kind?: string | null;
+  cell: "admit" | "defer" | "drop";
+}
+
+export interface ProactiveEngineConfig {
+  enabled: boolean;
+  judgment_mode: ProactiveJudgmentMode;
+  autonomous_mode: ProactiveAutonomousMode;
+  max_suggestions_per_hour: number;
+  cooldown_minutes: number;
+  model_calls_per_tick: number;
+  policy_version?: number;
+  admission?: ProactiveAdmissionRule[];
+}
+
+export interface ProactiveEngineStatus {
+  enabled: boolean;
+  kill_switch: boolean;
+  judgment_mode: ProactiveJudgmentMode;
+  autonomous_mode: ProactiveAutonomousMode;
+  attention_state: ProactiveAttentionState;
+  ticks_run: number;
+  signals_observed: number;
+  cards_emitted: number;
+  cards_digested: number;
+  autonomous_actions: number;
+  dropped_by_gate: number;
+  deferred_by_gate: number;
+  model_judgments: number;
+  dispatched?: number;
+  dispatch_failures?: number;
+  shadow_cards?: number;
+  pending_cards: number;
+  insights_stored: number;
+  anomalies_last_tick: number;
+}
+
+export interface ProactiveTrustRecord {
+  kind: string;
+  level: string;
+  consecutive_accepts: number;
+  rejects: number;
+}
+
+export interface ProactiveInsight {
+  id: string;
+  kind: string;
+  subject: string;
+  summary: string;
+  confidence: number;
+  updated_at: string;
+}
+
+export interface ProactivePluginCard {
+  id: string;
+  title: string;
+  body: string;
+  rationale: string;
+  priority_tier: string;
+  verdict: string;
+  status: string;
+  shadow?: boolean;
+  policy_version?: number;
+  created_at: string;
+}
+
+export interface SuperagentOverview {
+  needs_person: Array<{
+    id: string;
+    slug: string;
+    title: string;
+    stage: string;
+    domain: string;
+    updated_at: string;
+  }>;
+  active_worker_slots: number;
+  active_human_slots: number;
+  max_worker_slots: number;
+  total_open_tickets: number;
+}
+
+const PROACTIVE_PLUGIN_BASE = "/plugins/phoenix.proactive.core/v1";
+const SUPERAGENT_PLUGIN_BASE = "/plugins/phoenix.superagent/v1";
+
+export async function fetchProactiveEngineStatus(): Promise<ProactiveEngineStatus | null> {
+  return await get<ProactiveEngineStatus>(`${PROACTIVE_PLUGIN_BASE}/status`);
+}
+
+export async function fetchProactiveEngineConfig(): Promise<ProactiveEngineConfig | null> {
+  return await get<ProactiveEngineConfig>(`${PROACTIVE_PLUGIN_BASE}/config`);
+}
+
+export async function updateProactiveEngineConfig(
+  config: ProactiveEngineConfig,
+): Promise<ProactiveEngineConfig | null> {
+  return await send<ProactiveEngineConfig>(`${PROACTIVE_PLUGIN_BASE}/config`, "PUT", config);
+}
+
+export async function setProactiveKillSwitch(engaged: boolean): Promise<void> {
+  await send(`${PROACTIVE_PLUGIN_BASE}/kill-switch`, "POST", { engaged });
+}
+
+export async function setProactiveAttention(state: ProactiveAttentionState): Promise<void> {
+  await send(`${PROACTIVE_PLUGIN_BASE}/attention`, "PUT", { state });
+}
+
+export async function fetchProactiveTrust(): Promise<ProactiveTrustRecord[]> {
+  const payload = await get<{ records?: ProactiveTrustRecord[] }>(
+    `${PROACTIVE_PLUGIN_BASE}/trust`,
+  );
+  return Array.isArray(payload?.records) ? payload.records : [];
+}
+
+export async function fetchProactiveInsights(): Promise<ProactiveInsight[]> {
+  const payload = await get<unknown>(`${PROACTIVE_PLUGIN_BASE}/insights`);
+  return rows<ProactiveInsight>(payload);
+}
+
+export async function fetchProactivePluginInbox(): Promise<ProactivePluginCard[]> {
+  const payload = await get<unknown>(`${PROACTIVE_PLUGIN_BASE}/inbox`);
+  return rows<ProactivePluginCard>(payload);
+}
+
+export async function triggerProactiveTick(input: {
+  kind: string;
+  severity: "info" | "notable" | "urgent";
+  summary: string;
+  detail: string;
+  strength?: "explicit" | "inferred";
+  source_id?: string;
+}): Promise<unknown> {
+  return await send(`${PROACTIVE_PLUGIN_BASE}/tick`, "POST", {
+    signals: [
+      {
+        kind: input.kind,
+        severity: input.severity,
+        summary: input.summary,
+        detail: input.detail,
+        signature: `${input.kind}:${input.summary.toLowerCase().slice(0, 32)}`,
+        source_id: input.source_id ?? "operator.console",
+        strength: input.strength ?? "explicit",
+      },
+    ],
+  });
+}
+
+export async function fetchSuperagentOverview(): Promise<SuperagentOverview | null> {
+  return await get<SuperagentOverview>(`${SUPERAGENT_PLUGIN_BASE}/overview`);
+}
+

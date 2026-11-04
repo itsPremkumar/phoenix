@@ -243,11 +243,17 @@ async fn get_config(State(state): State<ProactiveApiState>) -> Response {
 
 async fn put_config(
     State(state): State<ProactiveApiState>,
-    Json(config): Json<ProactiveConfig>,
+    Json(mut config): Json<ProactiveConfig>,
 ) -> Response {
     match engine_or_503(&state) {
         Ok(engine) => {
-            *engine.config_handle().write().await = config.clone();
+            let handle = engine.config_handle();
+            let mut guard = handle.write().await;
+            if config.policy_version <= guard.policy_version {
+                config.policy_version = guard.policy_version.saturating_add(1);
+            }
+            *guard = config.clone();
+            drop(guard);
             Json(json!({ "status": "updated", "config": config })).into_response()
         }
         Err(response) => response,

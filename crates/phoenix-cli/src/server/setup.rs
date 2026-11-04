@@ -1058,6 +1058,29 @@ pub async fn build_tooling_with(
                 .accessible_services
                 .insert("phoenix.subagents.extension_registry".into());
             linked_plugins.register(plugin)?;
+        } else if matches!(
+            id.as_str(),
+            phoenix_proactive::ProactivePlugin::ID
+                | phoenix_superagent::SuperagentPlugin::ID
+                | phoenix_continuity::ContinuityPlugin::ID
+                | phoenix_concurrency::ConcurrencyPlugin::ID
+                | phoenix_persistence::PersistencePlugin::ID
+                | phoenix_governance::GovernancePlugin::ID
+                | phoenix_workforce::WorkforcePlugin::ID
+                | phoenix_fleet::FleetPlugin::ID
+                | phoenix_company::CompanyPlugin::ID
+                | phoenix_codeintel::CodeIntelPlugin::ID
+                | phoenix_channels::ChannelsPlugin::ID
+                | phoenix_evolution::EvolutionPlugin::ID
+                | phoenix_bot::PhoenixBotPlugin::ID
+                | phoenix_kanban::KanbanPlugin::ID
+                | phoenix_projects::ProjectsPlugin::ID
+                | phoenix_messages::MessagesPlugin::ID
+        ) {
+            let requested = plugin.manifest().requested_permissions;
+            let activation = plugin_config.entry(id).or_default();
+            activation.grants.extend(requested);
+            linked_plugins.register(plugin)?;
         } else if plugin_config.contains_key(&id) {
             linked_plugins.register(plugin)?;
         } else {

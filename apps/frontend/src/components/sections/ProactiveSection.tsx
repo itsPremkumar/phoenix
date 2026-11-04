@@ -27,6 +27,12 @@ import {
   type ProactiveSignalEvent,
   type ProactiveSignalReceipt,
   type GoalTaskPreview,
+  type ProactiveAttentionState,
+  type ProactiveAutonomousMode,
+  type ProactiveEngineConfig,
+  type ProactiveEngineStatus,
+  type ProactiveJudgmentMode,
+  type SuperagentOverview,
   activatePlan,
   approvePlan,
   candidateDecision,
@@ -41,12 +47,19 @@ import {
   fetchMetrics,
   fetchNotificationPreferences,
   fetchNotificationReceipts,
+  fetchProactiveEngineConfig,
+  fetchProactiveEngineStatus,
   fetchSignalEvents,
   fetchSignals,
+  fetchSuperagentOverview,
   promoteCandidate,
   recordOutcome,
   retrySignal,
   saveNotificationPreferences,
+  setProactiveAttention,
+  setProactiveKillSwitch,
+  triggerProactiveTick,
+  updateProactiveEngineConfig,
 } from "@/lib/proactive";
 
 /**
@@ -112,6 +125,13 @@ export function ProactiveSection() {
   const [signals, setSignals] = useState<ProactiveSignalReceipt[]>([]);
   const [preferences, setPreferences] = useState<ProactiveNotificationPreferences | null>(null);
   const [receipts, setReceipts] = useState<ProactiveNotificationReceipt[]>([]);
+  const [engineStatus, setEngineStatus] = useState<ProactiveEngineStatus | null>(null);
+  const [engineConfig, setEngineConfig] = useState<ProactiveEngineConfig | null>(null);
+  const [superagentOverview, setSuperagentOverview] = useState<SuperagentOverview | null>(null);
+  const [tickSummary, setTickSummary] = useState("Investigate recurring CI build failure on main");
+  const [tickDetail, setTickDetail] = useState("Detected 3 consecutive CI failures on main; dispatch autonomous diagnosis ticket.");
+  const [tickKind, setTickKind] = useState("automation_failed");
+  const [tickStrength, setTickStrength] = useState<"explicit" | "inferred">("explicit");
 
   const [events, setEvents] = useState<Record<string, ProactiveCandidateEvent[]>>({});
   const [goalEvents, setGoalEvents] = useState<Record<string, ProactiveGoalEvent[]>>({});
@@ -162,6 +182,9 @@ export function ProactiveSection() {
       refresh("signals", fetchSignals(), (value) => setSignals(value ?? [])),
       refresh("notification policy", fetchNotificationPreferences(), (value) => setPreferences(value)),
       refresh("notification receipts", fetchNotificationReceipts(), (value) => setReceipts(value ?? [])),
+      refresh("proactive engine status", fetchProactiveEngineStatus(), (value) => setEngineStatus(value)),
+      refresh("proactive engine config", fetchProactiveEngineConfig(), (value) => setEngineConfig(value)),
+      refresh("superagent overview", fetchSuperagentOverview(), (value) => setSuperagentOverview(value)),
     ]);
     setRefreshedAt(new Date().toISOString());
     setLoaded(true);
@@ -351,6 +374,188 @@ export function ProactiveSection() {
     >
       {error && <ErrorBox message={error} />}
       {notice && <Notice message={notice} tone="success" />}
+
+      {/* Proactive Engine & Superagent Coordinator Live Control Panel */}
+      <div className="rounded-2xl border border-border/60 bg-card p-3 space-y-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-semibold">Proactive Engine &amp; Superagent Dispatcher</h3>
+            {engineStatus && (
+              <Badge tone={engineStatus.kill_switch ? "red" : engineStatus.enabled ? "green" : "gray"}>
+                {engineStatus.kill_switch ? "kill-switch active" : engineStatus.enabled ? "online" : "paused"}
+              </Badge>
+            )}
+            {engineConfig?.policy_version !== undefined && (
+              <Badge tone="blue">policy v{engineConfig.policy_version}</Badge>
+            )}
+          </div>
+          <span className="text-[11px] text-muted-foreground">
+            Plugin-backed gate, judgment, shadow evaluation, and Kanban ticket dispatch (`phoenix.proactive.core`).
+          </span>
+        </div>
+
+        {engineStatus && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+            <StatCard label="Ticks Run" value={String(engineStatus.ticks_run)} />
+            <StatCard label="Signals Seen" value={String(engineStatus.signals_observed)} />
+            <StatCard label="Cards Emitted" value={String(engineStatus.cards_emitted)} />
+            <StatCard label="Kanban Dispatched" value={String(engineStatus.dispatched ?? 0)} />
+            <StatCard label="Shadow Cards" value={String(engineStatus.shadow_cards ?? 0)} />
+            <StatCard label="Dispatch Failures" value={String(engineStatus.dispatch_failures ?? 0)} />
+            <StatCard label="Autonomous Acts" value={String(engineStatus.autonomous_actions)} />
+            <StatCard
+              label="Superagent Slots"
+              value={
+                superagentOverview
+                  ? `${superagentOverview.active_worker_slots}/${superagentOverview.max_worker_slots}`
+                  : "0/4"
+              }
+            />
+          </div>
+        )}
+
+        {engineConfig && (
+          <div className="flex flex-wrap items-end gap-2 pt-1 border-t border-border/40">
+            <Field label="Autonomous Mode">
+              <select
+                className={`${inputCls} w-40`}
+                value={engineConfig.autonomous_mode}
+                onChange={(e) =>
+                  setEngineConfig({
+                    ...engineConfig,
+                    autonomous_mode: e.target.value as ProactiveAutonomousMode,
+                  })
+                }
+              >
+                <option value="off">Off (Suggest Only)</option>
+                <option value="observe">Observe (Shadow Mode)</option>
+                <option value="reversible_only">Reversible Only</option>
+                <option value="full">Full Autonomous</option>
+              </select>
+            </Field>
+            <Field label="Judgment Mode">
+              <select
+                className={`${inputCls} w-40`}
+                value={engineConfig.judgment_mode}
+                onChange={(e) =>
+                  setEngineConfig({
+                    ...engineConfig,
+                    judgment_mode: e.target.value as ProactiveJudgmentMode,
+                  })
+                }
+              >
+                <option value="policy_only">Policy Only</option>
+                <option value="heuristic">Heuristic</option>
+                <option value="model_assisted">Model Assisted</option>
+              </select>
+            </Field>
+            {engineStatus && (
+              <Field label="Attention State">
+                <select
+                  className={`${inputCls} w-36`}
+                  value={engineStatus.attention_state}
+                  onChange={(e) => {
+                    const next = e.target.value as ProactiveAttentionState;
+                    void act("attention-state", `Attention updated to ${next}.`, async () => {
+                      await setProactiveAttention(next);
+                    });
+                  }}
+                >
+                  <option value="available">Available</option>
+                  <option value="focused">Focused</option>
+                  <option value="in_meeting">In Meeting</option>
+                  <option value="sleeping">Sleeping</option>
+                  <option value="away">Away</option>
+                  <option value="do_not_disturb">Do Not Disturb</option>
+                </select>
+              </Field>
+            )}
+            <Btn
+              disabled={busy !== null}
+              onClick={() =>
+                void act("engine-config", "Proactive engine configuration updated.", async () => {
+                  const updated = await updateProactiveEngineConfig(engineConfig);
+                  if (updated) setEngineConfig(updated);
+                })
+              }
+            >
+              Save Engine Policy
+            </Btn>
+            {engineStatus && (
+              <Btn
+                variant={engineStatus.kill_switch ? "primary" : "danger"}
+                disabled={busy !== null}
+                onClick={() =>
+                  void act(
+                    "kill-switch",
+                    engineStatus.kill_switch
+                      ? "Proactive kill-switch disengaged."
+                      : "Proactive kill-switch engaged.",
+                    async () => {
+                      await setProactiveKillSwitch(!engineStatus.kill_switch);
+                    },
+                  )
+                }
+              >
+                {engineStatus.kill_switch ? "Resume Engine" : "Engage Kill-Switch"}
+              </Btn>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-end gap-2 pt-2 border-t border-border/40">
+          <Field label="Signal Kind">
+            <select
+              className={`${inputCls} w-44`}
+              value={tickKind}
+              onChange={(e) => setTickKind(e.target.value)}
+            >
+              <option value="automation_failed">automation_failed</option>
+              <option value="goal_stalled">goal_stalled</option>
+              <option value="ProviderDegraded">ProviderDegraded</option>
+              <option value="RoutineCandidate">RoutineCandidate</option>
+              <option value="AnomalyDetected">AnomalyDetected</option>
+            </select>
+          </Field>
+          <Field label="Strength">
+            <select
+              className={`${inputCls} w-28`}
+              value={tickStrength}
+              onChange={(e) => setTickStrength(e.target.value as "explicit" | "inferred")}
+            >
+              <option value="explicit">explicit</option>
+              <option value="inferred">inferred</option>
+            </select>
+          </Field>
+          <Field label="Signal Summary">
+            <input
+              className={`${inputCls} w-64`}
+              value={tickSummary}
+              onChange={(e) => setTickSummary(e.target.value)}
+            />
+          </Field>
+          <Btn
+            disabled={busy !== null || !tickSummary.trim()}
+            onClick={() =>
+              void act(
+                "proactive-tick",
+                "Signal evaluated through ProactiveEngine and dispatched to Kanban.",
+                async () => {
+                  await triggerProactiveTick({
+                    kind: tickKind,
+                    severity: "urgent",
+                    summary: tickSummary,
+                    detail: tickDetail,
+                    strength: tickStrength,
+                  });
+                },
+              )
+            }
+          >
+            Emit Signal &amp; Dispatch Ticket
+          </Btn>
+        </div>
+      </div>
 
       {/* Notification policy */}
       <div className="rounded-2xl border border-border/60 bg-card p-3 space-y-2">
