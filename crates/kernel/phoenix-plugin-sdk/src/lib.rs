@@ -13,6 +13,7 @@ pub mod kernel;
 pub mod manifest;
 pub mod plan;
 pub mod plugin;
+pub mod routes;
 pub mod seams;
 pub mod validation;
 
@@ -41,6 +42,8 @@ pub use plan::plan_activation;
 pub use plugin::{
     Cleanup, PhoenixPlugin, PhoenixTool, PhoenixToolContext, PluginFactory, PluginTask,
 };
+pub use routes::{ApiRouteContribution, PLUGIN_NAMESPACE_PREFIX, ROUTES_REGISTER_PERMISSION};
 pub use validation::{
-    is_valid_plugin_id, risk_level, validate_manifest, validate_service_name, validate_tool_spec,
+    is_valid_plugin_id, is_valid_plugin_namespace, risk_level, validate_manifest,
+    validate_service_name, validate_tool_spec,
 };

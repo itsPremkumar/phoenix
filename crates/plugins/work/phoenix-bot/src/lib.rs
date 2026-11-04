@@ -150,6 +150,7 @@ impl PhoenixPlugin for PhoenixBotPlugin {
             "agents.bot".into(),
             "tools.register".into(),
             "services.register".into(),
+            "routes.register".into(),
         ]);
         manifest
     }
@@ -159,6 +160,14 @@ impl PhoenixPlugin for PhoenixBotPlugin {
         let _ = context.register_tool(Arc::new(BotFleetTool {
             service: self.service.clone(),
         }));
+        // The bot fleet's HTTP surface is plugin-owned; the API host mounts this contribution
+        // behind its shared transport policy.
+        if let Err(error) = context.register_route(
+            format!("/api/plugins/{}/v1", Self::ID),
+            crate::create_bot_router(self.service.clone()),
+        ) {
+            tracing::warn!(plugin = Self::ID, %error, "the bot route surface was not mounted");
+        }
         tracing::info!(plugin = Self::ID, "phoenix bot plugin activated");
         Ok(())
     }

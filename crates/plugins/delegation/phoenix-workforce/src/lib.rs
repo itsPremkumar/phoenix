@@ -119,6 +119,7 @@ impl PhoenixPlugin for WorkforcePlugin {
             "agents.workforce".into(),
             "tools.register".into(),
             "services.register".into(),
+            "routes.register".into(),
         ]);
         manifest
     }
@@ -128,6 +129,14 @@ impl PhoenixPlugin for WorkforcePlugin {
         let _ = context.register_tool(Arc::new(WorkforceRosterTool {
             roster: self.roster.clone(),
         }));
+        // The roster's HTTP surface is plugin-owned and shares this plugin's own roster; the
+        // API host mounts the contribution behind its shared transport policy.
+        if let Err(error) = context.register_route(
+            format!("/api/plugins/{}/v1", Self::ID),
+            crate::create_router(self.roster.clone()),
+        ) {
+            tracing::warn!(plugin = Self::ID, %error, "the workforce route surface was not mounted");
+        }
         tracing::info!(plugin = Self::ID, "workforce plugin activated");
         Ok(())
     }

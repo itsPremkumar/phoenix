@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 use crate::scope::PluginScope;
 use crate::{
     Cleanup, ContextBackend, ErasedService, PhoenixTool, PluginError, PluginKernel, PluginTask,
-    ServiceStore, ToolStore,
+    RouteStore, ServiceStore, ToolStore,
 };
 
 pub(crate) struct ScopedContext {
@@ -16,6 +16,7 @@ pub(crate) struct ScopedContext {
     pub scope: Arc<PluginScope>,
     pub services: Arc<RwLock<ServiceStore>>,
     pub tools: Arc<RwLock<ToolStore>>,
+    pub routes: Arc<RwLock<RouteStore>>,
     pub kernel: PluginKernel,
 }
 
@@ -110,6 +111,44 @@ impl ContextBackend for ScopedContext {
         names
     }
 
+    fn register_route(
+        &self,
+        contribution: crate::ApiRouteContribution,
+    ) -> Result<(), PluginError> {
+        let mut contribution = Some(contribution);
+        let result = self.scope.with_active(|| {
+            let mut routes = self
+                .routes
+                .write()
+                .unwrap_or_else(|error| error.into_inner());
+            let contribution = contribution.take().expect("route contribution taken once");
+            // One route surface per plugin identity and per namespace keeps the mount plan
+            // unambiguous: the API host can never pick between two owners for one surface.
+            if let Some(existing) = routes
+                .iter()
+                .find(|existing| existing.plugin_id() == contribution.plugin_id())
+            {
+                return Err(PluginError::DuplicateService {
+                    service: format!("route surface {}", existing.namespace()),
+                    owner: existing.plugin_id().to_owned(),
+                });
+            }
+            if let Some(existing) = routes
+                .iter()
+                .find(|existing| existing.namespace() == contribution.namespace())
+            {
+                return Err(PluginError::DuplicateService {
+                    service: existing.namespace().to_owned(),
+                    owner: existing.plugin_id().to_owned(),
+                });
+            }
+            routes.push(contribution);
+            Ok(())
+        });
+        drop(contribution);
+        result
+    }
+
     fn cancellation(&self) -> CancellationToken {
         self.scope.cancellation()
     }
@@ -141,6 +180,7 @@ impl Drop for ActivationGuard {
             &self.context.owner,
             &self.context.services,
             &self.context.tools,
+            &self.context.routes,
         );
     }
 }
@@ -149,6 +189,7 @@ pub(crate) fn remove_registrations(
     owner: &str,
     services: &RwLock<ServiceStore>,
     tools: &RwLock<ToolStore>,
+    routes: &RwLock<RouteStore>,
 ) {
     let removed_services = {
         let mut store = services.write().unwrap_or_else(|error| error.into_inner());
@@ -175,4 +216,8 @@ pub(crate) fn remove_registrations(
             .collect::<Vec<_>>()
     };
     drop(removed_tools);
+    // Route contributions are reversed with the same ownership rule as services and tools:
+    // a plugin that did not finish activating leaves no surface behind.
+    let mut surfaces = routes.write().unwrap_or_else(|error| error.into_inner());
+    surfaces.retain(|contribution| contribution.plugin_id() != owner);
 }

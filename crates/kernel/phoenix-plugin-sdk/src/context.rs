@@ -53,6 +53,19 @@ pub trait ContextBackend: Send + Sync {
             "this context does not supervise tasks".into(),
         ))
     }
+
+    /// Accept one plugin API route contribution (`api.routes` seam).
+    ///
+    /// Hosts without an HTTP surface reject the contribution, exactly like they reject
+    /// unsupervised tasks; a plugin contributes routes only where the host can mount them.
+    fn register_route(
+        &self,
+        _contribution: crate::routes::ApiRouteContribution,
+    ) -> Result<(), PluginError> {
+        Err(PluginError::InvalidManifest(
+            "this context does not supervise API route contributions".into(),
+        ))
+    }
 }
 
 /// Typed identity for a linked service. Type erasure stays inside the backend.
@@ -176,6 +189,27 @@ impl PluginContext {
             )));
         }
         self.backend.register_tool(tool, spec)
+    }
+
+    /// Contribute one API route surface to the host (`api.routes` seam).
+    ///
+    /// The plugin owns its router; the host keeps mount authority. The contribution is
+    /// attributed to this plugin, validated against the seam's namespace rules, and mounted
+    /// by the API host behind its shared transport policy. A host without an HTTP surface
+    /// rejects the contribution.
+    pub fn register_route<T: Any + Send + Sync>(
+        &self,
+        namespace: impl Into<String>,
+        router: T,
+    ) -> Result<(), PluginError> {
+        self.require_permission(crate::routes::ROUTES_REGISTER_PERMISSION)?;
+        let contribution = crate::routes::ApiRouteContribution::new(
+            self.owner.clone(),
+            namespace,
+            router,
+        )
+        .map_err(PluginError::InvalidManifest)?;
+        self.backend.register_route(contribution)
     }
 
     pub fn service<T: Any + Send + Sync>(&self, name: &str) -> Result<Arc<T>, PluginError> {

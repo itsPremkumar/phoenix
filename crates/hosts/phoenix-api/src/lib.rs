@@ -892,6 +892,30 @@ impl PluginApiRoutes {
     pub fn namespace(&self) -> &str {
         &self.namespace
     }
+
+    /// Adopt a route contribution made through the kernel's `api.routes` seam.
+    ///
+    /// The plugin owns its router and contributed it during activation; the host keeps mount
+    /// authority and re-validates the identity and namespace here, so a surface that reached
+    /// this host through any other path still passes the same rules.
+    pub fn from_contribution(
+        contribution: phoenix_plugins::ApiRouteContribution,
+    ) -> Result<Self, String> {
+        let router = contribution
+            .downcast_router::<Router>()
+            .ok_or_else(|| {
+                format!(
+                    "plugin {} contributed an unsupported router type for namespace {}",
+                    contribution.plugin_id(),
+                    contribution.namespace(),
+                )
+            })?;
+        Self::new(
+            contribution.plugin_id(),
+            contribution.namespace(),
+            (*router).clone(),
+        )
+    }
 }
 
 impl Extras {

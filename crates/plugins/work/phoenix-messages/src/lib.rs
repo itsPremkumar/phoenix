@@ -44,6 +44,7 @@ impl MessagesPlugin {
             "messages.read".into(),
             "tools.register".into(),
             "services.register".into(),
+            "routes.register".into(),
         ]);
 
         Self {
@@ -156,6 +157,14 @@ impl PhoenixPlugin for MessagesPlugin {
             let _ = context.register_tool(Arc::new(MessagesRoomTool {
                 service: Arc::clone(service),
             }));
+            // The rooms and group-chat HTTP surface is plugin-owned; the API host mounts this
+            // contribution behind its shared transport policy.
+            if let Err(error) = context.register_route(
+                format!("/api/plugins/{}/v1", Self::ID),
+                crate::create_messages_router(Arc::clone(service)),
+            ) {
+                tracing::warn!(plugin = Self::ID, %error, "the messages route surface was not mounted");
+            }
         }
         tracing::info!(plugin = Self::ID, "Messages plugin activated");
         Ok(())

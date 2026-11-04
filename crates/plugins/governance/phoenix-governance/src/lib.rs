@@ -100,6 +100,7 @@ impl PhoenixPlugin for GovernancePlugin {
             "system.governance".into(),
             "tools.register".into(),
             "services.register".into(),
+            "routes.register".into(),
         ]);
         manifest
     }
@@ -109,6 +110,14 @@ impl PhoenixPlugin for GovernancePlugin {
         let _ = context.register_tool(Arc::new(GovernanceEstopTool {
             estop: self.estop.clone(),
         }));
+        // The emergency-stop HTTP surface is plugin-owned and shares this plugin's own
+        // controller; the API host mounts the contribution behind its shared transport policy.
+        if let Err(error) = context.register_route(
+            format!("/api/plugins/{}/v1", Self::ID),
+            crate::create_router(self.estop.clone()),
+        ) {
+            tracing::warn!(plugin = Self::ID, %error, "the governance route surface was not mounted");
+        }
         tracing::info!(plugin = Self::ID, "governance plugin activated");
         Ok(())
     }

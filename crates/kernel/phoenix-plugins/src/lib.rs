@@ -54,13 +54,13 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 pub use phoenix_plugin_sdk::{
-    is_valid_plugin_id, plan_activation, risk_level, validate_manifest, validate_service_name,
-    validate_tool_spec, Cleanup, ContextBackend, Dispatch, EffectDescriptor, EffectId, EffectKind,
-    EffectLimits, ErasedService, EventHandler, EventLimits, Forward, PhoenixPlugin, PhoenixTool,
-    PhoenixToolContext, PluginActivation, PluginCategory, PluginContext, PluginError,
-    PluginFactory, PluginHealth, PluginKernel, PluginManifest, PluginState, PluginStatus,
-    PluginTask, PluginEvent, SeamBinding, SeamDefinition, SeamStatus, ServiceKey, UnwindReport,
-    PLUGIN_API_VERSION,
+    is_valid_plugin_id, is_valid_plugin_namespace, plan_activation, risk_level, validate_manifest,
+    validate_service_name, validate_tool_spec, ApiRouteContribution, Cleanup, ContextBackend,
+    Dispatch, EffectDescriptor, EffectId, EffectKind, EffectLimits, ErasedService, EventHandler,
+    EventLimits, Forward, PhoenixPlugin, PhoenixTool, PhoenixToolContext, PluginActivation,
+    PluginCategory, PluginContext, PluginError, PluginFactory, PluginHealth, PluginKernel,
+    PluginManifest, PluginState, PluginStatus, PluginTask, PluginEvent, ROUTES_REGISTER_PERMISSION,
+    SeamBinding, SeamDefinition, SeamStatus, ServiceKey, UnwindReport, PLUGIN_API_VERSION,
 };
 
 pub mod declarative;
@@ -296,6 +296,8 @@ impl PluginHealthChecker {
 
 type ServiceStoreKey = (String, TypeId);
 type ToolStore = HashMap<String, (String, Arc<dyn PhoenixTool>)>;
+/// Route contributions collected through the `api.routes` seam, in activation order.
+pub(crate) type RouteStore = Vec<ApiRouteContribution>;
 
 #[derive(Default)]
 struct ServiceStore {
@@ -307,6 +309,7 @@ struct ServiceStore {
 pub struct PluginHost {
     services: Arc<RwLock<ServiceStore>>,
     tools: Arc<RwLock<ToolStore>>,
+    routes: Arc<RwLock<RouteStore>>,
     active: Vec<ActivePlugin>,
     pending: Option<ActivePlugin>,
     statuses: Vec<PluginStatus>,
@@ -469,6 +472,7 @@ impl Drop for ActivePlugin {
             &self.manifest.id,
             &self.backend.services,
             &self.backend.tools,
+            &self.backend.routes,
         );
     }
 }
@@ -484,6 +488,7 @@ impl PluginHost {
         Self {
             services: Arc::new(RwLock::new(ServiceStore::default())),
             tools: Arc::new(RwLock::new(HashMap::new())),
+            routes: Arc::new(RwLock::new(Vec::new())),
             active: Vec::new(),
             pending: None,
             statuses: Vec::new(),
@@ -611,6 +616,7 @@ impl PluginHost {
                 scope: scope.clone(),
                 services: self.services.clone(),
                 tools: self.tools.clone(),
+                routes: self.routes.clone(),
                 kernel: self.kernel.clone(),
             });
             let context = PluginContext::from_backend(id.clone(), activation, backend.clone());
@@ -732,6 +738,17 @@ impl PluginHost {
             .collect()
     }
 
+    /// The API route surfaces contributed through the `api.routes` seam, in activation order.
+    ///
+    /// The host application mounts them behind its shared transport policy; a contribution
+    /// whose router does not match the host's router type is reported by the mount path.
+    pub fn route_contributions(&self) -> Vec<ApiRouteContribution> {
+        self.routes
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
     pub async fn shutdown(&mut self) -> Result<(), PluginError> {
         let mut first_error = None;
         if let Some(pending) = self.pending.take() {
@@ -817,7 +834,7 @@ impl PluginHost {
     }
 
     fn remove_services(&self, owner: &str) {
-        scoped_context::remove_registrations(owner, &self.services, &self.tools);
+        scoped_context::remove_registrations(owner, &self.services, &self.tools, &self.routes);
     }
 
     async fn rollback(&mut self) {
@@ -1486,6 +1503,124 @@ mod tests {
         assert!(matches!(
             host.mount(Vec::new(), &config).await,
             Err(PluginError::UnknownPluginConfiguration(id)) if id == "typo.plugin"
+        ));
+    }
+
+    struct RouteContributionPlugin {
+        id: &'static str,
+        namespace: &'static str,
+    }
+
+    #[async_trait]
+    impl PhoenixPlugin for RouteContributionPlugin {
+        fn manifest(&self) -> PluginManifest {
+            let mut manifest = PluginManifest::new(self.id, "1.0.0");
+            manifest
+                .requested_permissions
+                .insert("routes.register".into());
+            manifest
+        }
+        async fn activate(&self, context: PluginContext) -> Result<(), String> {
+            context
+                .register_route(self.namespace, format!("router-for-{}", self.id))
+                .map_err(|error| error.to_string())
+        }
+        async fn deactivate(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_route_contribution_is_collected_and_attributed_to_its_plugin() {
+        let mut host = PluginHost::new();
+        let config = BTreeMap::from([(
+            "phoenix.test.surface".into(),
+            PluginActivation {
+                grants: BTreeSet::from(["routes.register".into()]),
+                ..Default::default()
+            },
+        )]);
+        host.mount(
+            vec![Arc::new(RouteContributionPlugin {
+                id: "phoenix.test.surface",
+                namespace: "/api/plugins/phoenix.test.surface/v1",
+            })],
+            &config,
+        )
+        .await
+        .unwrap();
+        let contributions = host.route_contributions();
+        assert_eq!(contributions.len(), 1);
+        assert_eq!(contributions[0].plugin_id(), "phoenix.test.surface");
+        assert_eq!(
+            contributions[0].namespace(),
+            "/api/plugins/phoenix.test.surface/v1"
+        );
+        // The contribution carries its router for the API host to downcast.
+        let router = contributions[0]
+            .downcast_router::<String>()
+            .expect("the contributed router type");
+        assert_eq!(router.as_str(), "router-for-phoenix.test.surface");
+        host.shutdown().await.unwrap();
+        assert!(host.route_contributions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_second_plugin_cannot_claim_the_same_route_namespace() {
+        let mut host = PluginHost::new();
+        let config = BTreeMap::from([
+            (
+                "phoenix.test.first".into(),
+                PluginActivation {
+                    grants: BTreeSet::from(["routes.register".into()]),
+                    ..Default::default()
+                },
+            ),
+            (
+                "phoenix.test.second".into(),
+                PluginActivation {
+                    grants: BTreeSet::from(["routes.register".into()]),
+                    ..Default::default()
+                },
+            ),
+        ]);
+        let error = host
+            .mount(
+                vec![
+                    Arc::new(RouteContributionPlugin {
+                        id: "phoenix.test.first",
+                        namespace: "/api/plugins/phoenix.test.shared/v1",
+                    }),
+                    Arc::new(RouteContributionPlugin {
+                        id: "phoenix.test.second",
+                        namespace: "/api/plugins/phoenix.test.shared/v1",
+                    }),
+                ],
+                &config,
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("already registered"));
+        // Rollback removes the first plugin's surface too: no half-mounted composition.
+        assert!(host.route_contributions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_route_contribution_requires_an_explicit_grant() {
+        let mut host = PluginHost::new();
+        let error = host
+            .mount(
+                vec![Arc::new(RouteContributionPlugin {
+                    id: "phoenix.test.ungranted",
+                    namespace: "/api/plugins/phoenix.test.ungranted/v1",
+                })],
+                &BTreeMap::new(),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            PluginError::PermissionDenied { permission, .. } if permission == "routes.register"
         ));
     }
 }

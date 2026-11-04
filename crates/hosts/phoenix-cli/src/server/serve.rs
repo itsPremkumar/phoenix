@@ -874,6 +874,24 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         Some(external) => plugin_health_checker.merge(external),
         None => plugin_health_checker,
     });
+    // Plugin-contributed API routes: each surface was contributed by its owning plugin through
+    // the kernel's `api.routes` seam during activation. The host keeps mount authority and
+    // validates identity, namespace and router type before the surface joins the composition.
+    for contribution in plugin_host.route_contributions() {
+        match phoenix_api::PluginApiRoutes::from_contribution(contribution) {
+            Ok(routes) => {
+                if let Err(error) = extras.register_plugin_routes(routes) {
+                    tracing::warn!(
+                        %error,
+                        "a plugin route contribution was not mounted"
+                    );
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "a plugin route contribution was not mountable");
+            }
+        }
+    }
     // The standalone Swarm router is now contributed by the lifecycle-managed
     // Swarm plugin to Phoenix's main API composition. Its worker credential scheme
     // is independent from the core API bearer token, so the plugin router owns auth.
@@ -1148,35 +1166,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("mounted phoenix.security.core API routes");
     }
 
-    // Mount Governance Plugin routes
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_governance::GovernancePlugin::ID,
-        "/api/plugins/phoenix.governance.core/v1",
-        phoenix_governance::create_router(governance_plugin.estop()),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.governance.core API routes");
-    }
-
-    // Mount Workforce Plugin routes
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_workforce::WorkforcePlugin::ID,
-        "/api/plugins/phoenix.workforce.core/v1",
-        phoenix_workforce::create_router(workforce_plugin.roster()),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.workforce.core API routes");
-    }
-
-    // Mount Bot Plugin routes
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_bot::PhoenixBotPlugin::ID,
-        "/api/plugins/phoenix.bot.core/v1",
-        phoenix_bot::create_bot_router(bot_service),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.bot.core API routes");
-    }
+    // Governance and workforce route surfaces are contributed by their lifecycle-managed
+    // plugins through the kernel's `api.routes` seam during activation.
 
     // Mount Fleet Plugin routes
     if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
@@ -1188,15 +1179,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("mounted phoenix.fleet.core API routes");
     }
 
-    // Mount Company OS Plugin routes
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_company::CompanyPlugin::ID,
-        "/api/plugins/phoenix.company.core/v1",
-        phoenix_company::create_company_router(company_service),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.company.core API routes");
-    }
+    // The Company OS route surface is contributed by its lifecycle-managed plugin through the
+    // kernel's `api.routes` seam during activation.
 
     // Mount Code Intelligence Plugin routes
     if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
@@ -1228,35 +1212,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("mounted phoenix.evolution.core API routes");
     }
 
-    // Mount Messages & Group Chat Plugin routes
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_messages::MessagesPlugin::ID,
-        "/api/plugins/phoenix.messages.core/v1",
-        phoenix_messages::create_messages_router(messages_service),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.messages.core API routes");
-    }
-
-    // Mount Kanban Board Plugin routes with cross-plugin event broadcaster
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_kanban::KanbanPlugin::ID,
-        "/api/plugins/phoenix.kanban/v1",
-        phoenix_kanban::create_kanban_router(kanban_service.clone()),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.kanban API routes");
-    }
-
-    // Mount Projects OS Plugin routes with cross-plugin event broadcaster
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_projects::ProjectsPlugin::ID,
-        "/api/plugins/phoenix.projects.core/v1",
-        phoenix_projects::create_projects_router(projects_service),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.projects.core API routes");
-    }
+    // Messages, kanban and projects route surfaces are contributed by their lifecycle-managed
+    // plugins through the kernel's `api.routes` seam during activation.
 
     // Build shared autonomous AgentRunner with full tool and repository access
     let autonomous_agent = phoenix_agent::AgentRunner::new(

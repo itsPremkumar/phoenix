@@ -16,6 +16,30 @@ pub fn is_valid_plugin_id(id: &str) -> bool {
         })
 }
 
+/// Whether `namespace` is a mountable plugin API namespace.
+///
+/// The rules mirror the API host's surface validation: every plugin surface lives under
+/// `/api/plugins/`, uses only lowercase, digit, `-`, `_` and `.` path parts, and cannot
+/// escape its namespace.
+pub fn is_valid_plugin_namespace(namespace: &str) -> bool {
+    namespace.starts_with(crate::routes::PLUGIN_NAMESPACE_PREFIX)
+        && namespace.len() <= 256
+        && !namespace.ends_with('/')
+        && !namespace.contains("//")
+        && namespace.split('/').skip(1).all(|part| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && part.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || byte == b'-'
+                        || byte == b'_'
+                        || byte == b'.'
+                })
+        })
+}
+
 pub fn risk_level(value: &str) -> Option<phoenix_core::RiskLevel> {
     use phoenix_core::RiskLevel;
     match value {

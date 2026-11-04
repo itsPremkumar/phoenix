@@ -137,6 +137,7 @@ impl PhoenixPlugin for CompanyPlugin {
             "system.company".into(),
             "tools.register".into(),
             "services.register".into(),
+            "routes.register".into(),
         ]);
         manifest
     }
@@ -147,6 +148,14 @@ impl PhoenixPlugin for CompanyPlugin {
             let _ = context.register_tool(Arc::new(CompanyManageTool {
                 service: Arc::clone(service),
             }));
+            // The Company OS HTTP surface is plugin-owned; the API host mounts this
+            // contribution behind its shared transport policy.
+            if let Err(error) = context.register_route(
+                format!("/api/plugins/{}/v1", Self::ID),
+                crate::create_company_router(Arc::clone(service)),
+            ) {
+                tracing::warn!(plugin = Self::ID, %error, "the company route surface was not mounted");
+            }
         }
         tracing::info!(plugin = Self::ID, "company plugin activated");
         Ok(())
