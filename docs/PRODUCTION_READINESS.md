@@ -24,12 +24,13 @@ Historical counts/checks are not certification of the final release candidate.
 - [x] ErrorBoundary wraps the app (no white-screen on component failure)
 - [x] TanStack Query provider wired (incremental migration of surfaces)
 - [x] Complete frontend unit discovery passes at the recorded snapshot: 3,078 tests, no failures/skips, including nested/extra suites
+- [x] Re-run at the 2026-11-04 snapshot: 3,123 tests pass, 0 failures/skips/todo across all 186 `*.test.mjs`; `tsc --noEmit` exits 0
 - [x] Isolated Playwright fixture exercises the Vite assets served by Axum: five core browser cases passed
 - [ ] Bundle size review (index chunk ~1.3 MB; consider code-splitting)
 
 ## Backend (Rust)
 - [x] Axum serves static dist/ with SPA fallback
-- [ ] Health/readiness probes verified (`/api/health`, `/api/ready`)
+- [x] Health/readiness probes verified (`/api/health`, `/api/ready`, `/api/live`) — see [the 2026-11-04 runtime verification](implementation/VERIFIED_RUNTIME_20261104.md)
 - [ ] Graceful shutdown tested
 - [ ] SurrealDB backup/restore documented
 - [ ] Rate limiting / request size limits reviewed
@@ -57,3 +58,45 @@ Historical counts/checks are not certification of the final release candidate.
 - [ ] Migrate surfaces to TanStack Query (incremental)
 - [ ] Split `lib/` into transport/domain/view
 - [ ] Retire compatibility transforms only after native contract parity; `lib/phoenix/proxy.ts` is now a shared browser/Node implementation and must not be deleted merely as obsolete server code
+
+## 2026-11-04 runtime verification (bounded, not release certification)
+
+Exact commands, outputs and disposable fixtures are recorded in
+[VERIFIED_RUNTIME_20261104.md](implementation/VERIFIED_RUNTIME_20261104.md).
+A compiling build is not a verified behaviour; the items below are the ones
+actually exercised.
+
+- [x] **Fixed:** on machines with `HTTP_PROXY` set, the always-on supervisor
+  restarted a healthy server because `HealthProbe::new` sent loopback readiness
+  checks through the environment proxy. The probe now bypasses proxies, and a
+  regression test with a stand-in proxy proves it is never contacted.
+- [x] Live isolated instance: `/api/health`, `/api/ready`, `/api/live`, `/` and
+  nine further `/api/*` routes answer 200; unserved paths give a distinguishable
+  404/405; an unimplemented graph capability answers 501.
+- [x] Auth enforcement verified with `[auth] enabled = true`: unauthenticated
+  `/api/*` → 401, service token → 200, wrong token → 401; readiness/liveness stay
+  open so the supervisor can probe without a rotating secret.
+- [x] Browser session sign-in verified end-to-end at the HTTP layer with
+  `[auth] enabled = true`: owner initialize → cookie login → authenticated
+  `/api/*` reads → CSRF-guarded logout → `401`. The stale "no login surface" note
+  in `KNOWN_ISSUES.md` was corrected. A real-browser sign-in E2E remains open.
+- [ ] Authentication is still **off by default** and was deliberately not switched
+  on in the operator's config: enabling it changes the access contract for every
+  existing unauthenticated caller and requires an owner account, a machine token
+  for non-browser clients and a `secure_cookies` decision over plain HTTP. Keep
+  the "Auth: machine token or session cookie required in production" box above
+  open until that operator decision is made and a rendered browser sign-in is
+  tested.
+- [ ] Fresh-install cold start measured at ~87 s against a 30 s shipped default
+  `service.startup_grace_seconds` (the operator config overrides it to 60 s), so a
+  first boot on shipped defaults can be restarted once before the server answers.
+- [ ] Graceful shutdown, supervised restart against the rebuilt binary, live
+  provider acceptance, backup/restore on a populated datastore, the six governed
+  browser scenarios and the 20 root-prompt release criteria remain open.
+- [ ] Workspace-wide `cargo check` / `cargo test` / `cargo clippy` were **not
+  completed**: other sessions held the shared `target/` build lock for the whole
+  verification window. The changed crate's tests and formatting pass; see the
+  verification doc for exact results and re-run commands.
+- [ ] This fix is **not deployed**. The running install still uses the prebuilt
+  `main` binary, and `phoenix doctor` still reports the always-on service as
+  registered but not running (last exit `exit code 1 after 156s`).

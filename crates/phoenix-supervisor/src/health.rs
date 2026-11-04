@@ -86,7 +86,14 @@ impl HealthProbe {
     /// answers without it, and a probe that works without a credential is a probe that
     /// keeps working.
     pub fn new(base_url: &str, timeout: Duration, token: Option<String>) -> Result<Self, String> {
+        // Phoenix only ever binds to loopback, so this probe always talks to a
+        // private listener on this machine. A default reqwest client honours
+        // HTTP_PROXY / ALL_PROXY from the environment and would send the request
+        // to a proxy that cannot reach 127.0.0.1 of this host. The probe would
+        // then report "unreachable" and the supervisor would restart a healthy
+        // server. Never proxy a loopback health check.
         let client = reqwest::Client::builder()
+            .no_proxy()
             .timeout(timeout)
             .connect_timeout(timeout)
             .build()
