@@ -972,6 +972,14 @@ pub fn router_with_extras(
         .saturating_mul(crate::routes::parity::surfaces::BACKGROUND_JOB_QUEUE_MULTIPLIER)
         .max(background_job_capacity);
     let plugin_routes = std::mem::take(&mut extras.plugin_routes);
+    // Surfaces that enforce their own credential scheme (the durable API adapter, the Swarm
+    // worker API) are merged after the shared middleware exactly where they were before;
+    // every other contribution is nested into the core router before the shared auth and
+    // security-header layers, so it passes the same authentication as host-owned routes.
+    let (self_authed_routes, plugin_routes): (Vec<PluginApiRoutes>, Vec<PluginApiRoutes>) =
+        plugin_routes
+            .into_iter()
+            .partition(|surface| surface.plugin_id == "phoenix.swarm.core");
     tools
         .register_plugin_tool(std::sync::Arc::new(routes::subagent_batches::BatchTaskTool::new(
             config.clone(),
@@ -1092,6 +1100,41 @@ pub fn router_with_extras(
             memory_plugin_available,
             require_memory_plugin,
         ));
+    // The shared authentication policy, built once so every surface the host serves — its
+    // own routes and every plugin-contributed one — sits behind the identical middleware.
+    // The layer is cloned per surface; the policy itself has exactly one definition.
+    let auth_middleware = {
+        let static_token = api_token
+            .as_ref()
+            .map(|token| token.expose().to_string());
+        let middleware_auth = auth_for_middleware.clone();
+        let middleware_tickets = middleware_voice_tickets.clone();
+        let middleware_ownership = ownership_repository.clone();
+        let middleware_origin_policy = browser_origin_policy.clone();
+        middleware::from_fn(
+            move |headers: HeaderMap, request, next: Next| {
+                let static_token = static_token.clone();
+                let middleware_auth = middleware_auth.clone();
+                let middleware_tickets = middleware_tickets.clone();
+                let middleware_ownership = middleware_ownership.clone();
+                let middleware_origin_policy = middleware_origin_policy.clone();
+                async move {
+                    authenticate(
+                        headers,
+                        request,
+                        next,
+                        static_token.as_deref().unwrap_or_default(),
+                        middleware_auth,
+                        middleware_ownership,
+                        auth_enabled,
+                        middleware_tickets,
+                        middleware_origin_policy,
+                    )
+                    .await
+                }
+            },
+        )
+    };
     let app = Router::new()
         .route("/api/health", get(health))
         // Alpha also exposes the probes at the root; same handler, no second implementation.
@@ -1257,32 +1300,7 @@ pub fn router_with_extras(
         .merge(routes::parity::router())
         .merge(memory_routes)
         .merge(workforce::router())
-        .layer(middleware::from_fn(
-            move |headers: HeaderMap, request, next: Next| {
-                let static_token = api_token
-                    .as_ref()
-                    .map(|token| token.expose().to_string())
-                    .unwrap_or_default();
-                let middleware_auth = auth_for_middleware.clone();
-                let middleware_tickets = middleware_voice_tickets.clone();
-                let middleware_ownership = ownership_repository.clone();
-                let middleware_origin_policy = browser_origin_policy.clone();
-                async move {
-                    authenticate(
-                        headers,
-                        request,
-                        next,
-                        static_token.as_str(),
-                        middleware_auth,
-                        middleware_ownership,
-                        auth_enabled,
-                        middleware_tickets,
-                        middleware_origin_policy,
-                    )
-                    .await
-                }
-            },
-        ));
+        .layer(auth_middleware.clone());
     // Serve the Vite production build (dist/) when it is available, so the
     // runtime can host the UI itself. Otherwise fall back to the legacy
     // redirect to a separately running frontend (dev workflow).
@@ -1485,83 +1503,41 @@ pub fn router_with_extras(
     routes::parity::peer_discovery::start_mdns(app_state.clone());
     routes::subagent_batches::start_recovery(app_state);
     // The durable agent harness mounts its own /api/durable/* surface.
-    let mut plugin_routes = plugin_routes;
+    let mut self_authed_routes = self_authed_routes;
     if let Some(durable) = extras.durable {
         // Preserve the existing durable API mount while migrating its composition
         // through the same named route-contribution boundary used by other plugins.
-        plugin_routes.push(PluginApiRoutes {
+        self_authed_routes.push(PluginApiRoutes {
             plugin_id: "phoenix.durable".into(),
             namespace: "/api/durable".into(),
             router: phoenix_durable_api::router(durable),
         });
     }
 
-    // Mount core microkernel domain plugins if not already registered by extras
-    if !plugin_routes.iter().any(|r| r.plugin_id == phoenix_workforce::WorkforcePlugin::ID) {
-        let workforce_plugin = phoenix_workforce::WorkforcePlugin::new();
-        if let Ok(routes) = PluginApiRoutes::new(
-            phoenix_workforce::WorkforcePlugin::ID,
-            format!("/api/plugins/{}/v1", phoenix_workforce::WorkforcePlugin::ID),
-            phoenix_workforce::create_router(workforce_plugin.roster()),
-        ) {
-            plugin_routes.push(routes);
-        }
-    }
-    if !plugin_routes.iter().any(|r| r.plugin_id == phoenix_governance::GovernancePlugin::ID) {
-        let gov_plugin = phoenix_governance::GovernancePlugin::new();
-        if let Ok(routes) = PluginApiRoutes::new(
-            phoenix_governance::GovernancePlugin::ID,
-            format!("/api/plugins/{}/v1", phoenix_governance::GovernancePlugin::ID),
-            phoenix_governance::create_router(gov_plugin.estop()),
-        ) {
-            plugin_routes.push(routes);
-        }
-    }
-    if !plugin_routes.iter().any(|r| r.plugin_id == phoenix_company::CompanyPlugin::ID) {
-        if let Ok(routes) = PluginApiRoutes::new(
-            phoenix_company::CompanyPlugin::ID,
-            format!("/api/plugins/{}/v1", phoenix_company::CompanyPlugin::ID),
-            phoenix_company::create_router(),
-        ) {
-            plugin_routes.push(routes);
-        }
-    }
-    if !plugin_routes.iter().any(|r| r.plugin_id == phoenix_fleet::FleetPlugin::ID) {
-        if let Ok(routes) = PluginApiRoutes::new(
-            phoenix_fleet::FleetPlugin::ID,
-            format!("/api/plugins/{}/v1", phoenix_fleet::FleetPlugin::ID),
-            phoenix_fleet::create_router(),
-        ) {
-            plugin_routes.push(routes);
-        }
-    }
-    if !plugin_routes.iter().any(|r| r.plugin_id == phoenix_evolution::EvolutionPlugin::ID) {
-        if let Ok(routes) = PluginApiRoutes::new(
-            phoenix_evolution::EvolutionPlugin::ID,
-            format!("/api/plugins/{}/v1", phoenix_evolution::EvolutionPlugin::ID),
-            phoenix_evolution::create_router(),
-        ) {
-            plugin_routes.push(routes);
-        }
-    }
-    if !plugin_routes.iter().any(|r| r.plugin_id == phoenix_cognition::CognitionPlugin::ID) {
-        if let Ok(routes) = PluginApiRoutes::new(
-            phoenix_cognition::CognitionPlugin::ID,
-            format!("/api/plugins/{}/v1", phoenix_cognition::CognitionPlugin::ID),
-            phoenix_cognition::create_router(),
-        ) {
-            plugin_routes.push(routes);
-        }
-    }
+    // Plugin route surfaces come exclusively from the composition: a lifecycle-managed
+    // plugin contributes its surface through the kernel's `api.routes` seam during
+    // activation, and `extras` carries the surfaces the active PluginHost collected. The
+    // API host never constructs plugin instances (or fresh plugin state) of its own, so a
+    // disabled or absent plugin leaves no silently mounted surface behind.
+    //
+    // Each contributed surface is wrapped in the same shared authentication policy and the
+    // same security-header policy the host's own routes sit behind, then nested under its
+    // namespace. A contribution mounted outside these layers would answer without the
+    // host's credentials — the parity gap this wrapping exists to prevent. Surfaces that
+    // enforce their own credential scheme (durable adapter, Swarm worker API) are merged
+    // without the shared layers, exactly where they were before the seam.
     let app = plugin_routes
         .into_iter()
         .fold(app, |app, contribution| {
-            if contribution.plugin_id == "phoenix.durable" || contribution.plugin_id == "phoenix.swarm.core" {
-                app.merge(contribution.router)
-            } else {
-                app.nest(&contribution.namespace, contribution.router)
-            }
+            let surface = contribution
+                .router
+                .layer(auth_middleware.clone())
+                .layer(middleware::from_fn(security_headers));
+            app.nest(&contribution.namespace, surface)
         });
+    let app = self_authed_routes
+        .into_iter()
+        .fold(app, |app, contribution| app.merge(contribution.router));
     app.layer(cors)
         .layer(tower_http::catch_panic::CatchPanicLayer::custom(
             handle_panic,
@@ -1690,6 +1666,199 @@ mod plugin_api_route_tests {
     }
 }
 
+#[cfg(test)]
+mod plugin_route_seam_e2e_tests {
+    //! End to end: a plugin contributes a route surface through the kernel seam, the host
+    //! mounts it, and the surface answers requests under exactly the credentials and
+    //! headers the host's own routes answer under. A plugin left out of the composition
+    //! leaves no surface behind.
+
+    use super::{Extras, PluginApiRoutes};
+    use axum::{routing::get, Router};
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        sync::Arc,
+    };
+    use tower::ServiceExt;
+
+    const NAMESPACE: &str = "/api/plugins/phoenix.test.seam/v1";
+    const API_TOKEN: &str = "plugin-route-seam-e2e-token";
+
+    struct SeamProbePlugin;
+
+    #[async_trait::async_trait]
+    impl phoenix_plugins::PhoenixPlugin for SeamProbePlugin {
+        fn manifest(&self) -> phoenix_plugins::PluginManifest {
+            let mut manifest = phoenix_plugins::PluginManifest::new("phoenix.test.seam", "1.0.0");
+            manifest
+                .requested_permissions
+                .insert("routes.register".into());
+            manifest
+        }
+
+        async fn activate(
+            &self,
+            context: phoenix_plugins::PluginContext,
+        ) -> Result<(), String> {
+            let router: Router = Router::new().route(
+                "/probe",
+                get(|| async {
+                    axum::Json(serde_json::json!({"plugin": "phoenix.test.seam"}))
+                }),
+            );
+            context
+                .register_required_route(NAMESPACE, router)
+                .map_err(|error| error.to_string())
+        }
+    }
+
+    async fn application(extras: Extras) -> Router {
+        let mut config = phoenix_config::Config::default();
+        // Multi-operator mode, so a surface that escaped the shared auth layer would be
+        // observable as an anonymous 200 instead of a 401.
+        config.auth.enabled = true;
+        config.server.api_token = Some(phoenix_security::Secret::new(API_TOKEN));
+        let repositories =
+            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("local-user")
+                .await
+                .unwrap();
+        let store = repositories.store_for_owner("local-user");
+        let models = phoenix_models::build_router(&config, None, None).unwrap();
+        let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).unwrap();
+        crate::router_with_extras(
+            store,
+            config,
+            models,
+            tools,
+            Vec::new(),
+            Extras {
+                identity_repository: Some(repositories.identity),
+                ownership_repository: Some(repositories.ownership),
+                health_repository: Some(repositories.health),
+                ..extras
+            },
+        )
+    }
+
+    async fn probe(app: &Router, bearer: Option<&str>) -> axum::response::Response {
+        let mut request = axum::http::Request::get(NAMESPACE.to_string() + "/probe");
+        if let Some(bearer) = bearer {
+            request = request.header(
+                axum::http::header::AUTHORIZATION,
+                format!("Bearer {bearer}"),
+            );
+        }
+        app.clone()
+            .oneshot(request.body(axum::body::Body::empty()).unwrap())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_contributed_surface_answers_under_the_host_credential_policy_and_a_disabled_plugin_leaves_nothing(
+    ) {
+        // 1. Composition: the plugin mounts through a real PluginHost and contributes.
+        let mut host = phoenix_plugins::PluginHost::new();
+        let config = BTreeMap::from([(
+            "phoenix.test.seam".into(),
+            phoenix_plugins::PluginActivation {
+                grants: BTreeSet::from(["routes.register".into()]),
+                ..Default::default()
+            },
+        )]);
+        host.mount(vec![Arc::new(SeamProbePlugin)], &config)
+            .await
+            .unwrap();
+        assert_eq!(host.statuses()[0].state, phoenix_plugins::PluginState::Active);
+
+        // 2. Mount: the host adopts the contribution exactly like serve composition does.
+        let mut extras = Extras::default();
+        for contribution in host.route_contributions() {
+            extras
+                .register_plugin_routes(PluginApiRoutes::from_contribution(contribution).unwrap())
+                .unwrap();
+        }
+        let app = application(extras).await;
+
+        // 3. The surface requires the same bearer credential as the host's own routes and
+        //    carries the host's security headers: it is inside the shared middleware.
+        assert_eq!(probe(&app, None).await.status(), axum::http::StatusCode::UNAUTHORIZED);
+        let response = probe(&app, Some(API_TOKEN)).await;
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        assert_eq!(
+            response.headers()[axum::http::header::X_CONTENT_TYPE_OPTIONS],
+            "nosniff"
+        );
+        let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["plugin"], "phoenix.test.seam");
+
+        // 4. A plugin that is not in the composition leaves no surface: its namespace is 404
+        //    with credentials, not a silently mounted default.
+        let request = axum::http::Request::get("/api/plugins/phoenix.test.disabled/v1/probe")
+            .header(
+                axum::http::header::AUTHORIZATION,
+                format!("Bearer {API_TOKEN}"),
+            )
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.oneshot(request).await.unwrap().status(),
+            axum::http::StatusCode::NOT_FOUND
+        );
+    }
+
+    #[tokio::test]
+    async fn a_plugin_cannot_contribute_a_surface_outside_its_own_namespace() {
+        struct SquatterPlugin;
+
+        #[async_trait::async_trait]
+        impl phoenix_plugins::PhoenixPlugin for SquatterPlugin {
+            fn manifest(&self) -> phoenix_plugins::PluginManifest {
+                let mut manifest =
+                    phoenix_plugins::PluginManifest::new("phoenix.test.squatter", "1.0.0");
+                manifest
+                    .requested_permissions
+                    .insert("routes.register".into());
+                manifest
+            }
+
+            async fn activate(
+                &self,
+                context: phoenix_plugins::PluginContext,
+            ) -> Result<(), String> {
+                let router: Router = Router::new();
+                context
+                    .register_required_route(
+                        "/api/plugins/phoenix.test.victim/v1",
+                        router,
+                    )
+                    .map_err(|error| error.to_string())
+            }
+        }
+
+        let mut host = phoenix_plugins::PluginHost::new();
+        let config = BTreeMap::from([(
+            "phoenix.test.squatter".into(),
+            phoenix_plugins::PluginActivation {
+                grants: BTreeSet::from(["routes.register".into()]),
+                ..Default::default()
+            },
+        )]);
+        let error = host
+            .mount(vec![Arc::new(SquatterPlugin)], &config)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("outside its own"));
+        // The failed activation rolled back: no surface and no healthy plugin remains.
+        assert!(host.route_contributions().is_empty());
+        assert_eq!(
+            host.statuses()[0].state,
+            phoenix_plugins::PluginState::Failed
+        );
+    }
+}
+
 /// Resolve the caller's principal and enforce the configured access policy.
 async fn authenticate(
     headers: HeaderMap,
@@ -1703,11 +1872,19 @@ async fn authenticate(
     browser_origin_policy: std::sync::Arc<phoenix_config::ServerConfig>,
 ) -> Response {
     // Keep the static app and CORS preflight reachable; all API operations still require auth.
-    let is_api = request.uri().path().starts_with("/api/");
+    // A nested plugin surface sees its namespace stripped from `uri().path()`, while the
+    // policy here (API enforcement, probe exemptions, public routes, ownership) reasons about
+    // the path the client asked for — which nest preserves in the OriginalUri extension.
+    let path = request
+        .extensions()
+        .get::<axum::extract::OriginalUri>()
+        .map(|uri| uri.0.path().to_owned())
+        .unwrap_or_else(|| request.uri().path().to_owned());
+    let is_api = path.starts_with("/api/");
     let is_preflight = request.method() == axum::http::Method::OPTIONS;
     // The liveness and readiness probes answer without a credential, so the supervisor
     // and a load balancer can ask them without holding a secret.
-    let is_probe = is_unauthenticated_probe_route(request.uri().path());
+    let is_probe = is_unauthenticated_probe_route(&path);
 
     let cookies = parse_cookies(&headers);
     // Cookie-authenticated mutations need a real, explicitly trusted browser
@@ -1720,7 +1897,7 @@ async fn authenticate(
     {
         return api_error(StatusCode::FORBIDDEN, "cookie-authenticated mutations require a trusted browser Origin");
     }
-    let ticket = if request.uri().path() == "/api/multimodal/voice"
+    let ticket = if path == "/api/multimodal/voice"
         && headers.get(header::UPGRADE).and_then(|value| value.to_str().ok()).is_some_and(|value| value.eq_ignore_ascii_case("websocket")) {
         match voice_tickets.resolve(request.uri(), &headers) {
             Ok(principal) => principal,
@@ -1733,7 +1910,7 @@ async fn authenticate(
         match auth.resolve(&headers, &cookies).await {
         Ok(principal) => principal,
         Err(error) => {
-            if !is_api || is_preflight || is_probe || is_public_auth_route(request.uri().path()) {
+            if !is_api || is_preflight || is_probe || is_public_auth_route(&path) {
                 return next.run(request).await;
             }
             let mut response = api_error(StatusCode::UNAUTHORIZED, &error.public_message());
@@ -1748,7 +1925,7 @@ async fn authenticate(
 
     if is_api && !is_preflight {
         // The public authentication endpoints must stay reachable before an account exists.
-        if !is_public_auth_route(request.uri().path()) && !is_probe {
+        if !is_public_auth_route(&path) && !is_probe {
             let authenticated = principal.is_authenticated();
             if auth_enabled && !authenticated {
                 let mut response = api_error(StatusCode::UNAUTHORIZED, "authentication required");
@@ -1776,7 +1953,7 @@ async fn authenticate(
             match ownership::check(
                 ownership_repository.as_ref(),
                 &principal,
-                request.uri().path(),
+                &path,
             )
             .await
             {

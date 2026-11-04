@@ -147,7 +147,9 @@ fn socket_address(server: &phoenix_config::ServerConfig) -> Result<url::Url, ()>
 mod tests {
     use super::*;
     use axum::body::{to_bytes, Body};
+    use axum::http::Uri;
     use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
     use tower::ServiceExt;
 
     const ORIGIN: &str = "http://127.0.0.1:3001";
@@ -440,7 +442,7 @@ mod tests {
         let token = tickets
             .issue(Principal::anonymous(), "http://localhost:3000".into())
             .unwrap();
-        assert!(!tickets.entries.lock().unwrap().contains_key(&token));
+        assert!(!tickets.contains_plaintext(&token));
         assert!(tickets.consume(&token, "http://localhost:3000").is_some());
         assert!(tickets.consume(&token, "http://localhost:3000").is_none());
         let token = tickets
@@ -452,18 +454,12 @@ mod tests {
 
     #[test]
     fn expired_and_duplicate_tickets_fail_closed_and_capacity_is_bounded() {
-        let tickets = VoiceTickets {
-            lifetime: Duration::ZERO,
-            ..Default::default()
-        };
+        let tickets = VoiceTickets::default().with_lifetime(Duration::ZERO);
         let token = tickets
             .issue(Principal::anonymous(), "http://localhost".into())
             .unwrap();
         assert!(tickets.consume(&token, "http://localhost").is_none());
-        let tickets = VoiceTickets {
-            capacity: 1,
-            ..Default::default()
-        };
+        let tickets = VoiceTickets::default().with_capacity(1);
         let token = tickets
             .issue(Principal::anonymous(), "http://localhost".into())
             .unwrap();

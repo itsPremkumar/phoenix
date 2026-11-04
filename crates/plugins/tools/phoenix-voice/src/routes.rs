@@ -42,6 +42,27 @@ impl VoiceTickets {
         format!("{:x}", Sha256::digest(token.as_bytes()))
     }
 
+    /// Scale the ticket lifetime; a zero lifetime issues immediately expired tickets.
+    pub fn with_lifetime(mut self, lifetime: Duration) -> Self {
+        self.lifetime = lifetime;
+        self
+    }
+
+    /// Scale how many live tickets the store accepts before refusing issuance.
+    pub fn with_capacity(mut self, capacity: usize) -> Self {
+        self.capacity = capacity;
+        self
+    }
+
+    /// Whether the raw token string sits in the store. Tickets are kept as digests, so a
+    /// `true` means a plaintext token leaked into the store; tests assert this stays false.
+    pub fn contains_plaintext(&self, token: &str) -> bool {
+        self.entries
+            .lock()
+            .map(|entries| entries.contains_key(token))
+            .unwrap_or(false)
+    }
+
     pub fn issue(&self, principal: Principal, origin: String) -> Option<String> {
         let now = Instant::now();
         let mut entries = self.entries.lock().ok()?;
