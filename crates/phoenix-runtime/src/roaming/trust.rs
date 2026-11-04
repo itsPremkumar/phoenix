@@ -4,7 +4,7 @@
 //! Trust is a **mutual, public-key allowlist**. A peer is identified by the key
 //! iroh's QUIC-TLS handshake authenticated, and is admitted only if that key is
 //! on this node's allowlist. There is no bearer/token mode: sharing a
-//! [`crate::ConnectionCard`] grants nothing until the recipient explicitly
+//! [`crate::roaming::ConnectionCard`] grants nothing until the recipient explicitly
 //! accepts the sender's key. An accepted peer gets goose's full ACP surface.
 //!
 //! This is deliberately local, unsigned admin state: it lives on the host under

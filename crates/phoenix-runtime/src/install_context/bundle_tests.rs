@@ -1,6 +1,6 @@
 //! Ensure a provisioned CLI still discovers its outer package and install method.
 
-use crate::*;
+use crate::install_context::*;
 use std::fs;
 
 #[test]

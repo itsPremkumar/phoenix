@@ -1,18 +1,9 @@
 [package]
 name = "phoenix-build-info"
+description = "Compatibility shim: moved into phoenix-runtime as the module phoenix_runtime::build_info; every public item is re-exported unchanged"
 version = "0.1.0"
-edition = "2024"
-publish = false
-description = "Build metadata for the running installation (ported from codex-rs)"
+edition.workspace = true
+license.workspace = true
 
 [dependencies]
-phoenix-install-context = { path = "../phoenix-install-context" }
-semver = { version = "1", features = ["serde"] }
-serde = { workspace = true, features = ["derive"] }
-sha2 = { workspace = true }
-
-[lib]
-doctest = false
-
-[dev-dependencies]
-serde_json = { workspace = true }
+phoenix-runtime.workspace = true

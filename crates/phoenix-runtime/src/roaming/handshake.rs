@@ -5,7 +5,7 @@
 //! public key that iroh's QUIC-TLS handshake already authenticated
 //! (`connection.remote_id()`), and the host authorizes purely by whether that
 //! key is on its allowlist. Trust is mutual and key-based: you exchange
-//! [`crate::ConnectionCard`]s out of band and each side chooses to accept the
+//! [`crate::roaming::ConnectionCard`]s out of band and each side chooses to accept the
 //! other.
 //!
 //! Flow:

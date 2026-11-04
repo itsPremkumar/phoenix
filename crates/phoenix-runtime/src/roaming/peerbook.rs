@@ -1,6 +1,6 @@
 //! A user-managed address book of remote nodes you can connect to.
 //!
-//! Unlike [`crate::Directory`] (which records connections that actually
+//! Unlike [`crate::roaming::Directory`] (which records connections that actually
 //! happened), the [`PeerBook`] holds saved remotes you *may* connect to,
 //! addressed by a friendly nickname. Each entry stores the remote's
 //! [`ConnectionCard`] — its public identity and how to reach it. A card is
@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::card::ConnectionCard;
-use crate::error::RoamingError;
+use crate::roaming::card::ConnectionCard;
+use crate::roaming::error::RoamingError;
 
 /// A single saved remote node.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -106,7 +106,7 @@ impl PeerBook {
 
     /// Read-modify-write the peer book under a cross-process advisory lock.
     ///
-    /// Mirrors [`crate::TrustBook::update`]: atomic replacement protects
+    /// Mirrors [`crate::roaming::TrustBook::update`]: atomic replacement protects
     /// readers from partial JSON but not writers from lost updates — two
     /// concurrent `goose roam peers`/pairing commands each load the whole
     /// book, mutate, and save, so the last writer clobbers the other's add,
@@ -163,7 +163,7 @@ fn write_file(path: &Path, contents: &[u8]) -> Result<(), RoamingError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identity::RoamingIdentity;
+    use crate::roaming::identity::RoamingIdentity;
 
     fn make_card() -> String {
         let host = RoamingIdentity::generate();

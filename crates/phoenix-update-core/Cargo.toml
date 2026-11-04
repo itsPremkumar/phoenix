@@ -1,11 +1,9 @@
 [package]
 name = "phoenix-update-core"
-version.workspace = true
-edition = "2024"
-publish = false
+description = "Compatibility shim: moved into phoenix-runtime as the module phoenix_runtime::update_core; every public item is re-exported unchanged"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
 
 [dependencies]
-anyhow = "1"
-serde = { version = "1", features = ["derive"] }
-semver = "1"
-sha2 = "0.10"
+phoenix-runtime.workspace = true

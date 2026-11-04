@@ -1,16 +1,9 @@
 [package]
 name = "phoenix-install-context"
+description = "Compatibility shim: moved into phoenix-runtime as the module phoenix_runtime::install_context; every public item is re-exported unchanged"
 version = "0.1.0"
-edition = "2024"
-publish = false
-description = "Installation context discovery (ported from codex-rs)"
+edition.workspace = true
+license.workspace = true
 
 [dependencies]
-phoenix-utils-absolute-path = { path = "../phoenix-utils-absolute-path" }
-semver = { version = "1", features = ["serde"] }
-serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
-phoenix-utils-home-dir = { path = "../phoenix-utils-home-dir" }
-
-[lib]
-doctest = false
+phoenix-runtime.workspace = true

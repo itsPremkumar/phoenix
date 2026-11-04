@@ -1,6 +1,6 @@
 [package]
 name = "phoenix-runtime"
-description = "Application lifecycle, wiring, supervision and recovery"
+description = "Application lifecycle, wiring, supervision and recovery, plus the roaming transport, self-update, installation context and build metadata (the former phoenix-roaming, phoenix-update-core, phoenix-install-context and phoenix-build-info crates)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,10 +18,22 @@ phoenix-python.workspace = true
 phoenix-security.workspace = true
 phoenix-skills.workspace = true
 phoenix-tools.workspace = true
+# install_context / build_info modules (former phoenix-install-context / phoenix-build-info)
+phoenix-utils-absolute-path.workspace = true
+phoenix-utils-home-dir.workspace = true
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha1.workspace = true
+sha2.workspace = true
+semver = { version = "1", features = ["serde"] }
+anyhow = "1"
+base64.workspace = true
+futures = "0.3"
+fs2 = "0.4"
+# roaming module (former phoenix-roaming; iroh-based p2p transport)
+iroh = { version = "1", features = ["tls-aws-lc-rs"] }
+iroh-relay = "1"
 tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
