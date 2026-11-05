@@ -379,7 +379,9 @@ impl SessionUi {
         let Some(model) = self.current_model_entry(view) else {
             return true;
         };
-        model.input.contains(&phoenix_agent_types::ai::ModelInput::Image)
+        model
+            .input
+            .contains(&phoenix_agent_types::ai::ModelInput::Image)
     }
 
     /// Submit a prompt (the Enter path): the user message arrives back as a `message_start` event
@@ -743,8 +745,12 @@ impl SessionUi {
                     content: None,
                     images: order.images.clone(),
                     streaming_behavior: Some(match order.behavior {
-                        SubmitBehavior::Steer => phoenix_agent_types::daemon::StreamingBehavior::Steer,
-                        SubmitBehavior::FollowUp => phoenix_agent_types::daemon::StreamingBehavior::FollowUp,
+                        SubmitBehavior::Steer => {
+                            phoenix_agent_types::daemon::StreamingBehavior::Steer
+                        }
+                        SubmitBehavior::FollowUp => {
+                            phoenix_agent_types::daemon::StreamingBehavior::FollowUp
+                        }
                     }),
                     queue_if_busy: Some(true),
                     expand_prompt_templates: None,

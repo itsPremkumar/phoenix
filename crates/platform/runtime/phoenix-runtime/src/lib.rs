@@ -9,8 +9,8 @@
 //! this crate depends on `phoenix-config`, so absorbing it here would create a
 //! package cycle.
 
-pub mod apply;
 pub mod absolute_path;
+pub mod apply;
 pub mod build_info;
 pub mod home_dir;
 pub mod install_context;

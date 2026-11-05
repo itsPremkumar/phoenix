@@ -70,7 +70,11 @@ impl WorkflowRun<'_> {
 
     /// A named knob from the request parameters, as a string.
     pub fn param(&self, name: &str) -> Option<&str> {
-        self.ctx.request.parameters.get(name).and_then(Value::as_str)
+        self.ctx
+            .request
+            .parameters
+            .get(name)
+            .and_then(Value::as_str)
     }
 
     /// A named knob from the request parameters, as JSON.
@@ -157,7 +161,16 @@ impl WorkflowRun<'_> {
             None => extra,
         };
         if let Some(object) = report.as_object_mut() {
-            object.insert("workflow".into(), Value::String(self.ctx.request.strategy.clone().unwrap_or_else(|| "workflow".into())));
+            object.insert(
+                "workflow".into(),
+                Value::String(
+                    self.ctx
+                        .request
+                        .strategy
+                        .clone()
+                        .unwrap_or_else(|| "workflow".into()),
+                ),
+            );
         }
         result.route_report = Some(report);
     }
@@ -227,11 +240,9 @@ pub fn extract_json(text: &str) -> Option<Value> {
 
 /// The JSON object a control-plane child answered with, or a named refusal.
 fn control_json(reply: &ChildResult, role: &str) -> SubagentResult<Value> {
-    extract_json(&reply.answer).ok_or_else(|| {
-        SubagentError::ExecutionFailed {
-            run_id: reply.run_id.clone(),
-            message: format!("the {role} child answered without the required JSON object"),
-        }
+    extract_json(&reply.answer).ok_or_else(|| SubagentError::ExecutionFailed {
+        run_id: reply.run_id.clone(),
+        message: format!("the {role} child answered without the required JSON object"),
     })
 }
 
@@ -272,16 +283,28 @@ impl WorkflowPattern for SequentialPipeline {
             let goal = stage
                 .as_str()
                 .map(str::to_string)
-                .or_else(|| stage.get("goal").and_then(Value::as_str).map(str::to_string))
+                .or_else(|| {
+                    stage
+                        .get("goal")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
                 .unwrap_or_else(|| format!("Stage {}", index + 1));
-            let preset = stage.get("preset").and_then(Value::as_str).map(str::to_string);
+            let preset = stage
+                .get("preset")
+                .and_then(Value::as_str)
+                .map(str::to_string);
             let worker = run
                 .spawn_worker(
                     &goal,
                     &format!(
                         "{}\n\nWork from the previous stage's output:\n{}",
                         run.ctx.request.context,
-                        if carried.trim().is_empty() { "(nothing yet)" } else { carried.trim() }
+                        if carried.trim().is_empty() {
+                            "(nothing yet)"
+                        } else {
+                            carried.trim()
+                        }
                     ),
                     preset.as_deref(),
                 )
@@ -350,11 +373,14 @@ impl WorkflowPattern for ParallelFanOut {
             )
             .await?;
         let mut result = ChildResult::simple(run.run_id(), merge.answer);
-        run.report(&mut result, serde_json::json!({
-            "pattern": "parallel",
-            "workers": sections.len(),
-            "failures": failures,
-        }));
+        run.report(
+            &mut result,
+            serde_json::json!({
+                "pattern": "parallel",
+                "workers": sections.len(),
+                "failures": failures,
+            }),
+        );
         Ok(result)
     }
 }
@@ -392,7 +418,10 @@ impl WorkflowPattern for MapReduce {
                 .map(str::to_string)
                 .or_else(|| part.get("goal").and_then(Value::as_str).map(str::to_string))
                 .unwrap_or_else(|| format!("Part {}", index + 1));
-            let preset = part.get("preset").and_then(Value::as_str).map(str::to_string);
+            let preset = part
+                .get("preset")
+                .and_then(Value::as_str)
+                .map(str::to_string);
             match run
                 .spawn_worker(&goal, &run.base_context(""), preset.as_deref())
                 .await
@@ -424,11 +453,14 @@ impl WorkflowPattern for MapReduce {
             )
             .await?;
         let mut result = ChildResult::simple(run.run_id(), reducer.answer);
-        run.report(&mut result, serde_json::json!({
-            "pattern": "map_reduce",
-            "mapped": answers.len(),
-            "failures": failures,
-        }));
+        run.report(
+            &mut result,
+            serde_json::json!({
+                "pattern": "map_reduce",
+                "mapped": answers.len(),
+                "failures": failures,
+            }),
+        );
         Ok(result)
     }
 }
@@ -475,11 +507,14 @@ impl WorkflowPattern for RouterPattern {
             .spawn_worker(&run.ctx.request.goal, &run.base_context(""), Some(&preset))
             .await?;
         let mut result = ChildResult::simple(run.run_id(), worker.answer);
-        run.report(&mut result, serde_json::json!({
-            "pattern": "router",
-            "routed_to": preset,
-            "reason": reason,
-        }));
+        run.report(
+            &mut result,
+            serde_json::json!({
+                "pattern": "router",
+                "routed_to": preset,
+                "reason": reason,
+            }),
+        );
         Ok(result)
     }
 }
@@ -495,7 +530,8 @@ impl WorkflowPattern for OrchestratorWorkers {
     }
 
     fn describe(&self) -> String {
-        "A decomposer child splits the goal at runtime; workers run the parts; one synthesizes.".into()
+        "A decomposer child splits the goal at runtime; workers run the parts; one synthesizes."
+            .into()
     }
 
     fn composes_children(&self) -> bool {
@@ -536,18 +572,20 @@ impl WorkflowPattern for OrchestratorWorkers {
         }
         let workers: Vec<(String, String, Option<String>)> = subtasks
             .iter()
-            .map(|task| (task.goal.clone(), run.base_context(&task.context), task.preset.clone()))
+            .map(|task| {
+                (
+                    task.goal.clone(),
+                    run.base_context(&task.context),
+                    task.preset.clone(),
+                )
+            })
             .collect();
         let outcomes = run.spawn_workers(workers).await;
         let mut sections = Vec::with_capacity(outcomes.len());
         let mut failures = 0;
         for (task, outcome) in subtasks.iter().zip(outcomes) {
             match outcome {
-                Ok(child) => sections.push(format!(
-                    "== {} ==\n{}",
-                    task.goal,
-                    child.answer.trim()
-                )),
+                Ok(child) => sections.push(format!("== {} ==\n{}", task.goal, child.answer.trim())),
                 Err(error) => {
                     failures += 1;
                     sections.push(format!("== {} ==\nfailed: {error}", task.goal));
@@ -565,11 +603,14 @@ impl WorkflowPattern for OrchestratorWorkers {
             )
             .await?;
         let mut result = ChildResult::simple(run.run_id(), synthesizer.answer);
-        run.report(&mut result, serde_json::json!({
-            "pattern": "orchestrator",
-            "subtasks": sections.len(),
-            "failures": failures,
-        }));
+        run.report(
+            &mut result,
+            serde_json::json!({
+                "pattern": "orchestrator",
+                "subtasks": sections.len(),
+                "failures": failures,
+            }),
+        );
         Ok(result)
     }
 }
@@ -665,7 +706,10 @@ impl WorkflowPattern for EvaluatorOptimizer {
                 )
                 .await?;
             let verdict = control_json(&verdict, "evaluator")?;
-            let passed = verdict.get("pass").and_then(Value::as_bool).unwrap_or(false);
+            let passed = verdict
+                .get("pass")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             feedback = verdict
                 .get("feedback")
                 .and_then(Value::as_str)
@@ -674,11 +718,14 @@ impl WorkflowPattern for EvaluatorOptimizer {
             best = Some(draft);
             if passed {
                 let mut result = best.expect("the draft was just stored");
-                run.report(&mut result, serde_json::json!({
-                    "pattern": "evaluator_optimizer",
-                    "rounds": round,
-                    "passed": true,
-                }));
+                run.report(
+                    &mut result,
+                    serde_json::json!({
+                        "pattern": "evaluator_optimizer",
+                        "rounds": round,
+                        "passed": true,
+                    }),
+                );
                 return Ok(result);
             }
         }
@@ -686,12 +733,15 @@ impl WorkflowPattern for EvaluatorOptimizer {
             run_id: run.run_id().to_string(),
             message: "the generator never produced an answer".into(),
         })?;
-        run.report(&mut result, serde_json::json!({
-            "pattern": "evaluator_optimizer",
-            "rounds": max_rounds,
-            "passed": false,
-            "last_feedback": feedback,
-        }));
+        run.report(
+            &mut result,
+            serde_json::json!({
+                "pattern": "evaluator_optimizer",
+                "rounds": max_rounds,
+                "passed": false,
+                "last_feedback": feedback,
+            }),
+        );
         Ok(result)
     }
 }
@@ -764,16 +814,22 @@ impl WorkflowPattern for PlanExecute {
         }
         let reporter = run
             .spawn_worker(
-                &format!("Report the outcome of the plan for: {}", run.ctx.request.goal),
+                &format!(
+                    "Report the outcome of the plan for: {}",
+                    run.ctx.request.goal
+                ),
                 &run.base_context(&done.join("\n\n")),
                 Some(&run.preset_or("reporter_preset", CONTROL_PRESET)),
             )
             .await?;
         let mut result = ChildResult::simple(run.run_id(), reporter.answer);
-        run.report(&mut result, serde_json::json!({
-            "pattern": "plan_execute",
-            "steps": steps.len(),
-        }));
+        run.report(
+            &mut result,
+            serde_json::json!({
+                "pattern": "plan_execute",
+                "steps": steps.len(),
+            }),
+        );
         Ok(result)
     }
 }
@@ -846,9 +902,10 @@ impl WorkflowPattern for HierarchicalTeams {
             request
                 .parameters
                 .insert("workflow".into(), Value::String("parallel".into()));
-            request
-                .parameters
-                .insert("tasks".into(), serde_json::to_value(tasks).unwrap_or_default());
+            request.parameters.insert(
+                "tasks".into(),
+                serde_json::to_value(tasks).unwrap_or_default(),
+            );
             match run.gate.spawn_child(run.ctx, request).await {
                 Ok(child) => reports.push(format!("== team {name} ==\n{}", child.answer.trim())),
                 Err(error) => {
@@ -865,11 +922,14 @@ impl WorkflowPattern for HierarchicalTeams {
             )
             .await?;
         let mut result = ChildResult::simple(run.run_id(), synthesizer.answer);
-        run.report(&mut result, serde_json::json!({
-            "pattern": "hierarchical",
-            "teams": teams.len(),
-            "failures": failures,
-        }));
+        run.report(
+            &mut result,
+            serde_json::json!({
+                "pattern": "hierarchical",
+                "teams": teams.len(),
+                "failures": failures,
+            }),
+        );
         Ok(result)
     }
 }
@@ -954,13 +1014,16 @@ impl WorkflowPattern for Debate {
             .cloned()
             .unwrap_or_else(|| judge.answer.clone());
         let mut result = ChildResult::simple(run.run_id(), answer);
-        run.report(&mut result, serde_json::json!({
-            "pattern": "debate",
-            "rounds": rounds,
-            "winner": winner + 1,
-            "verdict": verdict.get("verdict"),
-            "transcript": transcript,
-        }));
+        run.report(
+            &mut result,
+            serde_json::json!({
+                "pattern": "debate",
+                "rounds": rounds,
+                "winner": winner + 1,
+                "verdict": verdict.get("verdict"),
+                "transcript": transcript,
+            }),
+        );
         Ok(result)
     }
 }
@@ -1025,12 +1088,15 @@ impl WorkflowPattern for Voting {
             .saturating_sub(1) as usize;
         let answer = answers.get(winner).cloned().unwrap_or_default();
         let mut result = ChildResult::simple(run.run_id(), answer);
-        run.report(&mut result, serde_json::json!({
-            "pattern": "voting",
-            "voters": voters,
-            "winner": winner + 1,
-            "reason": verdict.get("reason"),
-        }));
+        run.report(
+            &mut result,
+            serde_json::json!({
+                "pattern": "voting",
+                "voters": voters,
+                "winner": winner + 1,
+                "reason": verdict.get("reason"),
+            }),
+        );
         Ok(result)
     }
 }
@@ -1064,13 +1130,7 @@ impl WorkflowPattern for Arena {
                     .map(str::to_string)
                     .collect()
             })
-            .unwrap_or_else(|| {
-                vec![
-                    "deep-research".into(),
-                    "planner".into(),
-                    "coder".into(),
-                ]
-            });
+            .unwrap_or_else(|| vec!["deep-research".into(), "planner".into(), "coder".into()]);
         if competitors.is_empty() {
             return Err(SubagentError::InvalidRequest(
                 "the arena needs at least one competitor preset".into(),
@@ -1131,11 +1191,14 @@ impl WorkflowPattern for Arena {
             "winner_preset": preset,
             "scoreboard": scoreboard,
         }));
-        run.report(&mut result, serde_json::json!({
-            "pattern": "arena",
-            "competitors": competitors,
-            "winner": winner + 1,
-        }));
+        run.report(
+            &mut result,
+            serde_json::json!({
+                "pattern": "arena",
+                "competitors": competitors,
+                "winner": winner + 1,
+            }),
+        );
         Ok(result)
     }
 }
@@ -1151,7 +1214,8 @@ impl WorkflowPattern for HandoffChain {
     }
 
     fn describe(&self) -> String {
-        "Children may transfer to the next specialist; the chain ends at the first final answer.".into()
+        "Children may transfer to the next specialist; the chain ends at the first final answer."
+            .into()
     }
 
     fn composes_children(&self) -> bool {
@@ -1181,22 +1245,21 @@ impl WorkflowPattern for HandoffChain {
                     None,
                 )
                 .await?;
-            let transfer = extract_json(&reply.answer)
-                .and_then(|value| {
-                    value
-                        .get("transfer_to")
-                        .and_then(Value::as_str)
-                        .map(|preset| {
-                            (
-                                preset.to_string(),
-                                value
-                                    .get("goal")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or(&current_goal)
-                                    .to_string(),
-                            )
-                        })
-                });
+            let transfer = extract_json(&reply.answer).and_then(|value| {
+                value
+                    .get("transfer_to")
+                    .and_then(Value::as_str)
+                    .map(|preset| {
+                        (
+                            preset.to_string(),
+                            value
+                                .get("goal")
+                                .and_then(Value::as_str)
+                                .unwrap_or(&current_goal)
+                                .to_string(),
+                        )
+                    })
+            });
             match transfer {
                 Some((preset, next_goal)) => {
                     chain.push(format!("hop {}: transferred to {preset}", hops + 1));
@@ -1216,11 +1279,14 @@ impl WorkflowPattern for HandoffChain {
             message: format!("the handoff chain never produced a final answer in {max_hops} hops"),
         })?;
         let mut result = ChildResult::simple(run.run_id(), reply.answer);
-        run.report(&mut result, serde_json::json!({
-            "pattern": "handoff",
-            "hops": hops + 1,
-            "chain": chain,
-        }));
+        run.report(
+            &mut result,
+            serde_json::json!({
+                "pattern": "handoff",
+                "hops": hops + 1,
+                "chain": chain,
+            }),
+        );
         Ok(result)
     }
 }
@@ -1263,7 +1329,14 @@ impl WorkflowPattern for Blackboard {
                             run.ctx.request.goal,
                             contributor + 1
                         ),
-                        &run.base_context(&format!("Shared board:\n{}", if board.trim().is_empty() { "(empty)" } else { board.trim() })),
+                        &run.base_context(&format!(
+                            "Shared board:\n{}",
+                            if board.trim().is_empty() {
+                                "(empty)"
+                            } else {
+                                board.trim()
+                            }
+                        )),
                         None,
                     )
                     .await?;
@@ -1278,23 +1351,33 @@ impl WorkflowPattern for Blackboard {
                         "Does the board answer the goal completely? Answer with one JSON object: \
                          {{\\\"done\\\": true|false, \\\"missing\\\": \\\"<gaps, if any>\\\"}}"
                     ),
-                    &run.base_context(&format!("Goal: {}\nBoard:\n{}", run.ctx.request.goal, board)),
+                    &run.base_context(&format!(
+                        "Goal: {}\nBoard:\n{}",
+                        run.ctx.request.goal, board
+                    )),
                     Some(&run.preset_or("moderator_preset", JUDGE_PRESET)),
                 )
                 .await?;
             if let Some(verdict) = extract_json(&moderator.answer) {
-                if verdict.get("done").and_then(Value::as_bool).unwrap_or(false) {
+                if verdict
+                    .get("done")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                {
                     done = true;
                     break 'outer;
                 }
             }
         }
         let mut result = ChildResult::simple(run.run_id(), board);
-        run.report(&mut result, serde_json::json!({
-            "pattern": "blackboard",
-            "rounds": rounds_used,
-            "complete": done,
-        }));
+        run.report(
+            &mut result,
+            serde_json::json!({
+                "pattern": "blackboard",
+                "rounds": rounds_used,
+                "complete": done,
+            }),
+        );
         Ok(result)
     }
 }
@@ -1343,10 +1426,13 @@ impl WorkflowPattern for Reflexion {
             answer = refined.answer;
         }
         let mut result = ChildResult::simple(run.run_id(), answer);
-        run.report(&mut result, serde_json::json!({
-            "pattern": "reflexion",
-            "passes": passes,
-        }));
+        run.report(
+            &mut result,
+            serde_json::json!({
+                "pattern": "reflexion",
+                "passes": passes,
+            }),
+        );
         Ok(result)
     }
 }
@@ -1439,9 +1525,7 @@ impl WorkflowPattern for DagWorkflow {
                 let inputs: Vec<String> = node
                     .depends_on
                     .iter()
-                    .filter_map(|dep| {
-                        outputs.get(dep).map(|answer| format!("[{dep}] {answer}"))
-                    })
+                    .filter_map(|dep| outputs.get(dep).map(|answer| format!("[{dep}] {answer}")))
                     .collect();
                 let context = run.base_context(&format!(
                     "Inputs from earlier nodes:\n{}",
@@ -1453,7 +1537,9 @@ impl WorkflowPattern for DagWorkflow {
                 ));
                 let preset = node.preset.clone();
                 let goal = node.goal.clone();
-                futures.push(async move { run.spawn_worker(&goal, &context, preset.as_deref()).await });
+                futures.push(
+                    async move { run.spawn_worker(&goal, &context, preset.as_deref()).await },
+                );
             }
             let results = futures_util::future::join_all(futures).await;
             for (node, outcome) in ready.iter().zip(results) {
@@ -1475,11 +1561,14 @@ impl WorkflowPattern for DagWorkflow {
         let last_id = completed.last().cloned().unwrap_or_default();
         let answer = outputs.get(&last_id).cloned().unwrap_or_default();
         let mut result = ChildResult::simple(run.run_id(), answer);
-        run.report(&mut result, serde_json::json!({
-            "pattern": "dag",
-            "nodes": total,
-            "order": completed,
-        }));
+        run.report(
+            &mut result,
+            serde_json::json!({
+                "pattern": "dag",
+                "nodes": total,
+                "order": completed,
+            }),
+        );
         Ok(result)
     }
 }
@@ -1661,7 +1750,10 @@ mod tests {
             extract_json("The answer:\n```json\n{\"a\": 1}\n```").unwrap()["a"],
             1
         );
-        assert_eq!(extract_json("prefix {\"b\": {\"c\": 2}} suffix").unwrap()["b"]["c"], 2);
+        assert_eq!(
+            extract_json("prefix {\"b\": {\"c\": 2}} suffix").unwrap()["b"]["c"],
+            2
+        );
         assert!(extract_json("no json here").is_none());
     }
 
@@ -1669,9 +1761,23 @@ mod tests {
     async fn the_registry_holds_every_built_in_pattern() {
         let registry = workflow_registry();
         assert_eq!(registry.len(), 15);
-        for name in ["sequential", "parallel", "map_reduce", "router", "orchestrator",
-                     "evaluator_optimizer", "plan_execute", "hierarchical", "debate",
-                     "voting", "arena", "handoff", "blackboard", "reflexion", "dag"] {
+        for name in [
+            "sequential",
+            "parallel",
+            "map_reduce",
+            "router",
+            "orchestrator",
+            "evaluator_optimizer",
+            "plan_execute",
+            "hierarchical",
+            "debate",
+            "voting",
+            "arena",
+            "handoff",
+            "blackboard",
+            "reflexion",
+            "dag",
+        ] {
             assert!(registry.get(name).is_some(), "{name} must be registered");
         }
         assert_eq!(builtin_pattern_names().len(), 15);
@@ -1741,7 +1847,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result.answer, "coder answer");
-        assert_eq!(result.structured.as_ref().unwrap()["winner_preset"], "coder");
+        assert_eq!(
+            result.structured.as_ref().unwrap()["winner_preset"],
+            "coder"
+        );
     }
 
     #[tokio::test]
@@ -1830,7 +1939,10 @@ mod tests {
             "worker result",
             "synthesized",
         ]);
-        let mut ctx = context("dynamic", vec![("workflow", serde_json::json!("orchestrator"))]);
+        let mut ctx = context(
+            "dynamic",
+            vec![("workflow", serde_json::json!("orchestrator"))],
+        );
         ctx.request.strategy = Some("workflow".into());
         let result = strategy.run(&gate, ctx).await.unwrap();
         assert_eq!(result.answer, "synthesized");

@@ -427,10 +427,14 @@ impl HarnessService {
 
     /// The model the proposer resolves to, as the identity records it.
     fn proposer_model(&self) -> String {
-        self.proposer
-            .as_ref()
-            .model_id()
-            .unwrap_or_else(|| self.adapter.spec().channels.get("proposer").map(|channel| channel.model.clone()).unwrap_or_default())
+        self.proposer.as_ref().model_id().unwrap_or_else(|| {
+            self.adapter
+                .spec()
+                .channels
+                .get("proposer")
+                .map(|channel| channel.model.clone())
+                .unwrap_or_default()
+        })
     }
 
     /// The model the selector resolves to, when one is attached and differs.
@@ -524,7 +528,10 @@ impl HarnessService {
                 continue;
             }
             if let Some(frac) = row.frac() {
-                base_fracs.entry(row.task_id.clone()).or_default().push(frac);
+                base_fracs
+                    .entry(row.task_id.clone())
+                    .or_default()
+                    .push(frac);
             }
         }
         if base_fracs.is_empty() {

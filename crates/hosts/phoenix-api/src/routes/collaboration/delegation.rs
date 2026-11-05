@@ -24,10 +24,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/delegation/routing", get(delegation_routing))
         .route("/api/delegation/backend", put(select_backend))
-        .route(
-            "/api/runs/{run_id}/delegations",
-            get(list_run_delegations),
-        )
+        .route("/api/runs/{run_id}/delegations", get(list_run_delegations))
         .route("/api/mcp/spend", get(mcp_spend))
 }
 
@@ -43,10 +40,7 @@ pub struct McpSpendQuery {
 
 /// One server's spend picture: booked, limit, unit. `metered: false` when the
 /// server declares no cost table — the gate is skipped for it entirely.
-async fn mcp_spend(
-    State(state): State<AppState>,
-    Query(query): Query<McpSpendQuery>,
-) -> Response {
+async fn mcp_spend(State(state): State<AppState>, Query(query): Query<McpSpendQuery>) -> Response {
     let session = query.session.unwrap_or_else(|| "default".to_string());
     match state.tools.mcp_spend(&query.server, &session) {
         Some((spent, limit, unit)) => Json(json!({

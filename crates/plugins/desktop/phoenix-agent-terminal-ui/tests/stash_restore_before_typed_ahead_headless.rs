@@ -259,8 +259,9 @@ fn the_reopen_restores_the_stash_before_the_queued_exit_key_evaluates() {
 
     // The shared stash store: the first run's auto-stash is the second
     // run's restore-on-open head.
-    let stash: std::sync::Arc<std::sync::Mutex<phoenix_agent_terminal_ui::prompt_stash::PromptStashStore>> =
-        std::sync::Arc::default();
+    let stash: std::sync::Arc<
+        std::sync::Mutex<phoenix_agent_terminal_ui::prompt_stash::PromptStashStore>,
+    > = std::sync::Arc::default();
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -285,7 +286,10 @@ fn the_reopen_restores_the_stash_before_the_queued_exit_key_evaluates() {
 
     // Run two: reopen the SAME session against the stalled attach and
     // press Ctrl+D while the open is still in flight.
-    let mut second = options(socket, phoenix_agent_terminal_ui::keybindings::KeybindingsManager::new());
+    let mut second = options(
+        socket,
+        phoenix_agent_terminal_ui::keybindings::KeybindingsManager::new(),
+    );
     second.prompt_stash = std::sync::Arc::clone(&stash);
     let second_plan = HeadlessPlan {
         steps: vec![

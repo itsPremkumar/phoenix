@@ -37,7 +37,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/mcp/config", put(replace_config).patch(patch_config))
         .route("/api/mcp/config/server", put(update_server))
-        .route("/api/mcp/config/servers/{server_name}", delete(delete_server))
+        .route(
+            "/api/mcp/config/servers/{server_name}",
+            delete(delete_server),
+        )
         .route("/api/mcp/cache/reset", post(reset_cache))
 }
 
@@ -104,7 +107,15 @@ async fn apply(
         if merge_existing {
             if let Some(existing) = ledger.get(SERVER, &name).await.map_err(map_error)? {
                 let mut merged = existing.body;
-                for field in ["transport", "command", "args", "description", "url", "credential_ref", "enabled"] {
+                for field in [
+                    "transport",
+                    "command",
+                    "args",
+                    "description",
+                    "url",
+                    "credential_ref",
+                    "enabled",
+                ] {
                     if let Some(value) = server.get(field) {
                         merged[field] = value.clone();
                     }
@@ -135,8 +146,14 @@ async fn apply(
             }
         }
     }
-    let _ = journal(ledger, SERVER, "config", "config_written",
-        json!({"written": written.len(), "removed": removed.len()})).await;
+    let _ = journal(
+        ledger,
+        SERVER,
+        "config",
+        "config_written",
+        json!({"written": written.len(), "removed": removed.len()}),
+    )
+    .await;
     Ok(json!({"written": written, "removed": removed}))
 }
 
@@ -149,7 +166,10 @@ async fn replace_config(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let replace = body.get("replace").and_then(Value::as_bool).unwrap_or(false);
+    let replace = body
+        .get("replace")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     match apply(&ledger, &body, replace, false).await {
         Ok(result) => ok(json!({
             "replaced": replace,
@@ -201,9 +221,18 @@ async fn patch_config(
         merged["updated_at"] = json!(crate::routes::iso_now());
         return match upsert(&ledger, name, merged).await {
             Ok(()) => {
-                let _ = journal(&ledger, SERVER, name, "server_enabled_changed", json!({"enabled": enabled})).await;
+                let _ = journal(
+                    &ledger,
+                    SERVER,
+                    name,
+                    "server_enabled_changed",
+                    json!({"enabled": enabled}),
+                )
+                .await;
                 match ledger.get(SERVER, name).await {
-                    Ok(Some(record)) => ok(json!({"patched": true, "server": record_json(&record)})),
+                    Ok(Some(record)) => {
+                        ok(json!({"patched": true, "server": record_json(&record)}))
+                    }
                     Ok(None) => not_found(format!("MCP server `{name}`")),
                     Err(error) => map_error(error),
                 }
@@ -241,7 +270,15 @@ async fn update_server(
     if let Err(response) = reject_secrets(&body) {
         return response;
     }
-    for key in ["transport", "command", "args", "description", "url", "credential_ref", "enabled"] {
+    for key in [
+        "transport",
+        "command",
+        "args",
+        "description",
+        "url",
+        "credential_ref",
+        "enabled",
+    ] {
         if let Some(value) = body.get(key) {
             merged[key] = value.clone();
         }
@@ -290,7 +327,8 @@ async fn reset_cache(State(state): State<AppState>, principal: Principal) -> Res
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let (stopped_sessions, cleared_catalogs) = state.tools.mcp_registry().reset_cached_sessions().await;
+    let (stopped_sessions, cleared_catalogs) =
+        state.tools.mcp_registry().reset_cached_sessions().await;
     let id = new_id("mcpcache");
     let record = json!({
         "state_only": false,

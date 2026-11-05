@@ -1,5 +1,11 @@
 //! Rust-owned bounded agent execution.
-#![allow(unused_imports, unused_variables, unused_assignments, unused_mut, dead_code)]
+#![allow(
+    unused_imports,
+    unused_variables,
+    unused_assignments,
+    unused_mut,
+    dead_code
+)]
 //!
 //! Swarms-RS delegation and handoff behavior is adapted here to Phoenix bot profiles and
 //! parent-linked runs. See `THIRD_PARTY_NOTICES.md` for the upstream source and license.
@@ -30,7 +36,6 @@ use tokio_util::sync::CancellationToken;
 mod approvals;
 pub mod bot_modes;
 pub mod bots;
-pub mod roles;
 mod browser;
 mod cognition;
 pub mod compaction;
@@ -41,6 +46,7 @@ pub mod experts;
 mod interim;
 pub mod letta;
 pub mod lifecycle;
+mod loop_contract;
 pub mod micro;
 pub mod middleware;
 pub mod middleware_builtins;
@@ -48,30 +54,37 @@ pub mod middleware_plugins;
 pub mod personality;
 pub mod presets;
 pub mod recipes;
+pub mod roles;
 pub mod scorecard;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
 };
-pub use bots::{BotDirectory, BotDirectoryPlugin};
 pub use bot_modes::{
-    BotBehaviorMode, BotBehaviorModePlugin, BotBehaviorModeRegistry,
-    BotBehaviorModeRegistryPlugin, StaticBotBehaviorMode,
+    BotBehaviorMode, BotBehaviorModePlugin, BotBehaviorModeRegistry, BotBehaviorModeRegistryPlugin,
+    StaticBotBehaviorMode,
+};
+pub use bots::{BotDirectory, BotDirectoryPlugin};
+pub use experts::ExpertPanelPlugin;
+pub use loop_contract::{
+    AgentLoop, AgentLoopService, AgentRunnerPlugin, AgentTurnOutput, AgentTurnRequest,
+    AGENT_LOOP_SERVICE, AGENT_LOOP_SERVICE_KEY,
+};
+pub use middleware::AgentMiddlewareRegistry;
+pub use middleware::{
+    AgentMiddleware, MiddlewareContext, MiddlewareRunGuard, MiddlewareStack, ToolGate,
+};
+pub use middleware_builtins::{
+    InputSanitizationMiddleware, LoopDetectionMiddleware, SubagentLimitMiddleware,
+    SystemMessageCoalescingMiddleware, TokenBudgetMiddleware,
 };
 pub use phoenix_subagents::{
     SubagentExtension, SubagentExtensionInfo, SubagentExtensionKind, SubagentExtensionPlugin,
     SubagentExtensionRegistry, SubagentExtensionRegistryPlugin, SubagentPresetDefinition,
     SubagentRoleDefinition,
 };
-pub use roles::SpecialistRoleExtension;
-pub use middleware::{AgentMiddleware, MiddlewareContext, MiddlewareRunGuard, MiddlewareStack, ToolGate};
-pub use middleware::AgentMiddlewareRegistry;
-pub use experts::ExpertPanelPlugin;
-pub use middleware_builtins::{
-    InputSanitizationMiddleware, LoopDetectionMiddleware, SubagentLimitMiddleware,
-    SystemMessageCoalescingMiddleware, TokenBudgetMiddleware,
-};
 pub use recipes::{RecipeRunOutcome, RecipeRunner, RecipeStepOutcome};
+pub use roles::SpecialistRoleExtension;
 
 /// Execution identity attached when a task is executed under a bot profile. The profile text is
 /// user-authored context: it can shape tone and focus, but it never grants tools, permissions or
@@ -111,7 +124,10 @@ fn apply_subagent_preset_limits(
     preset: &phoenix_subagents::SubagentPresetDefinition,
 ) -> Result<()> {
     let preset_budget: Budget = serde_json::from_value(preset.budget.clone()).map_err(|error| {
-        PhoenixError::Config(format!("subagent preset `{}` has an invalid budget: {error}", preset.id))
+        PhoenixError::Config(format!(
+            "subagent preset `{}` has an invalid budget: {error}",
+            preset.id
+        ))
     })?;
     config.agent.budget = config.agent.budget.most_restrictive(preset_budget);
     let preset_steps = preset.max_steps.clamp(1, 200);
@@ -128,7 +144,10 @@ fn bot_allowed_subagents(bot: &BotRow) -> Result<Option<Vec<String>>> {
         return Ok(None);
     };
     let metadata: serde_json::Value = serde_json::from_str(metadata).map_err(|error| {
-        PhoenixError::Invalid(format!("bot `{}` metadata is invalid JSON: {error}", bot.id))
+        PhoenixError::Invalid(format!(
+            "bot `{}` metadata is invalid JSON: {error}",
+            bot.id
+        ))
     })?;
     let Some(value) = metadata
         .get("phoenix_custom_agent")
@@ -165,7 +184,10 @@ fn bot_allowed_skills(bot: &BotRow) -> Result<Option<Vec<String>>> {
         return Ok(None);
     };
     let metadata: serde_json::Value = serde_json::from_str(metadata).map_err(|error| {
-        PhoenixError::Invalid(format!("bot `{}` metadata is invalid JSON: {error}", bot.id))
+        PhoenixError::Invalid(format!(
+            "bot `{}` metadata is invalid JSON: {error}",
+            bot.id
+        ))
     })?;
     let Some(profile) = metadata.get("phoenix_custom_agent") else {
         return Ok(None);
@@ -193,12 +215,17 @@ fn bot_model_overrides(bot: &BotRow) -> Result<(Option<f32>, Option<u32>, Option
         return Ok((None, None, None));
     };
     let metadata: serde_json::Value = serde_json::from_str(metadata).map_err(|error| {
-        PhoenixError::Invalid(format!("bot `{}` metadata is invalid JSON: {error}", bot.id))
+        PhoenixError::Invalid(format!(
+            "bot `{}` metadata is invalid JSON: {error}",
+            bot.id
+        ))
     })?;
     let Some(profile) = metadata.get("phoenix_custom_agent") else {
         return Ok((None, None, None));
     };
-    let settings = profile.get("model_settings").filter(|value| !value.is_null());
+    let settings = profile
+        .get("model_settings")
+        .filter(|value| !value.is_null());
     let temperature = match settings.and_then(|value| value.get("temperature")) {
         None | Some(serde_json::Value::Null) => None,
         Some(value) => {
@@ -255,7 +282,10 @@ fn bot_thinking_enabled(bot: &BotRow) -> Result<Option<bool>> {
         return Ok(None);
     };
     let metadata: serde_json::Value = serde_json::from_str(metadata).map_err(|error| {
-        PhoenixError::Invalid(format!("bot `{}` metadata is invalid JSON: {error}", bot.id))
+        PhoenixError::Invalid(format!(
+            "bot `{}` metadata is invalid JSON: {error}",
+            bot.id
+        ))
     })?;
     match metadata
         .get("phoenix_custom_agent")
@@ -280,7 +310,9 @@ fn apply_thinking_mode(
     let model = models
         .iter()
         .find(|model| model.id == model_id || model.aliases.iter().any(|alias| alias == model_id))
-        .ok_or_else(|| PhoenixError::Invalid(format!("thinking mode cannot resolve model `{model_id}`")))?;
+        .ok_or_else(|| {
+            PhoenixError::Invalid(format!("thinking mode cannot resolve model `{model_id}`"))
+        })?;
     if enabled && !model.supports_thinking {
         return Err(PhoenixError::Invalid(format!(
             "agent profile requested thinking mode, but model `{}` does not declare supports_thinking",
@@ -319,7 +351,11 @@ fn apply_thinking_mode(
 fn subagent_allowed(identity: Option<&TaskIdentity>, name: &str) -> bool {
     identity
         .and_then(|identity| identity.allowed_subagents.as_ref())
-        .is_none_or(|allowed| allowed.iter().any(|candidate| candidate.eq_ignore_ascii_case(name)))
+        .is_none_or(|allowed| {
+            allowed
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(name))
+        })
 }
 
 fn routing_tokens(text: &str) -> std::collections::HashSet<String> {
@@ -620,11 +656,7 @@ impl AgentRunner {
     ///
     /// API request handlers use this after resolving owner-scoped provider credentials;
     /// the shared server runner and concurrent requests remain unchanged.
-    pub fn with_model_runtime(
-        mut self,
-        config: Config,
-        models: ModelRouter,
-    ) -> Self {
+    pub fn with_model_runtime(mut self, config: Config, models: ModelRouter) -> Self {
         self.config = config;
         self.models = models;
         self
@@ -671,10 +703,9 @@ impl AgentRunner {
                     "candidate model names must not be empty".into(),
                 ));
             }
-            let model = self
-                .config
-                .resolve_model_id(requested)
-                .ok_or_else(|| PhoenixError::Invalid(format!("unknown configured model `{requested}`")))?;
+            let model = self.config.resolve_model_id(requested).ok_or_else(|| {
+                PhoenixError::Invalid(format!("unknown configured model `{requested}`"))
+            })?;
             if models.contains(&model) {
                 return Err(PhoenixError::Invalid(
                     "candidate_models must not contain duplicate models".into(),
@@ -750,10 +781,9 @@ impl AgentRunner {
         let requested = requested_model
             .or(self.config.default_model.as_deref())
             .ok_or_else(|| PhoenixError::Config("no default model is configured".into()))?;
-        let model = self
-            .config
-            .resolve_model_id(requested)
-            .ok_or_else(|| PhoenixError::Invalid(format!("unknown configured model `{requested}`")))?;
+        let model = self.config.resolve_model_id(requested).ok_or_else(|| {
+            PhoenixError::Invalid(format!("unknown configured model `{requested}`"))
+        })?;
         let request = ChatRequest::new(
             model.clone(),
             vec![Message::system(system), Message::user(user)],
@@ -785,12 +815,12 @@ impl AgentRunner {
                 .unavailable_plugin_reason(phoenix_memory::MemoryPlugin::ID)
                 .is_none()
                 .then(|| {
-                Arc::new(
-                    MemoryService::new(Arc::new(store.clone()))
-                        .with_configured_policy(&config.memory)
-                        .with_embedder(phoenix_memory::embedder_for(&config)),
-                )
-            })
+                    Arc::new(
+                        MemoryService::new(Arc::new(store.clone()))
+                            .with_configured_policy(&config.memory)
+                            .with_embedder(phoenix_memory::embedder_for(&config)),
+                    )
+                })
         });
         // Plugin composition supplies these typed facets over the same memory store.
         // Direct AgentRunner callers retain the canonical constructors as a compatibility path.
@@ -1083,10 +1113,8 @@ impl AgentRunner {
             }
         }
         if let Some(memory) = self.memory.as_ref() {
-            memory.update_type_access_policies(
-                capture_enabled.clone(),
-                retrieval_enabled.clone(),
-            )?;
+            memory
+                .update_type_access_policies(capture_enabled.clone(), retrieval_enabled.clone())?;
         }
         if let Some(cognition) = self.cognition.as_ref() {
             cognition
@@ -1580,7 +1608,10 @@ impl AgentRunner {
     /// Build the provider-specific task schema against this runner's registry.
     pub fn delegation_schema_extension(
         &self,
-    ) -> (std::collections::BTreeMap<String, serde_json::Value>, String) {
+    ) -> (
+        std::collections::BTreeMap<String, serde_json::Value>,
+        String,
+    ) {
         delegation::schema_extension_with_registry(
             &self.delegation_registry,
             &self.config.delegation,
@@ -1594,10 +1625,7 @@ impl AgentRunner {
     }
 
     /// Bind the plugin registry used to resolve behavior modes stored in bot metadata.
-    pub fn with_bot_behavior_modes(
-        mut self,
-        registry: Arc<BotBehaviorModeRegistry>,
-    ) -> Self {
+    pub fn with_bot_behavior_modes(mut self, registry: Arc<BotBehaviorModeRegistry>) -> Self {
         self.bot_behavior_modes = Some(registry);
         self
     }
@@ -1688,7 +1716,10 @@ impl AgentRunner {
             return Ok(None);
         };
         let metadata: serde_json::Value = serde_json::from_str(metadata).map_err(|error| {
-            PhoenixError::Invalid(format!("bot `{}` metadata is invalid JSON: {error}", bot.id))
+            PhoenixError::Invalid(format!(
+                "bot `{}` metadata is invalid JSON: {error}",
+                bot.id
+            ))
         })?;
         self.selected_subagent_preset(&bot.id, &metadata)
     }
@@ -1705,10 +1736,17 @@ impl AgentRunner {
             soul.push_str(&instruction);
         }
         let Some(metadata) = bot.metadata.as_deref() else {
-            return Ok(if role_added { Some(soul) } else { bot.soul.clone() });
+            return Ok(if role_added {
+                Some(soul)
+            } else {
+                bot.soul.clone()
+            });
         };
         let metadata: serde_json::Value = serde_json::from_str(metadata).map_err(|error| {
-            PhoenixError::Invalid(format!("bot `{}` metadata is invalid JSON: {error}", bot.id))
+            PhoenixError::Invalid(format!(
+                "bot `{}` metadata is invalid JSON: {error}",
+                bot.id
+            ))
         })?;
         let selected_preset = self.selected_subagent_preset(&bot.id, &metadata)?;
         let preset_added = if let Some(preset) = selected_preset.as_ref() {
@@ -1728,9 +1766,8 @@ impl AgentRunner {
         } else {
             false
         };
-        let modes = selected_bot_behavior_modes(&metadata).map_err(|message| {
-            PhoenixError::Invalid(format!("bot `{}` {message}", bot.id))
-        })?;
+        let modes = selected_bot_behavior_modes(&metadata)
+            .map_err(|message| PhoenixError::Invalid(format!("bot `{}` {message}", bot.id)))?;
         if modes.is_empty() {
             return Ok(if role_added || preset_added {
                 Some(soul)
@@ -1856,7 +1893,10 @@ impl AgentRunner {
     /// same failure posture as the letta dream.
     pub fn with_cognition(mut self, service: phoenix_cognition::CognitionService) -> Self {
         let service = if let Some(default) = self.config.default_model.as_deref() {
-            let model = self.config.resolve_model_id(default).unwrap_or_else(|| default.to_owned());
+            let model = self
+                .config
+                .resolve_model_id(default)
+                .unwrap_or_else(|| default.to_owned());
             let llm = std::sync::Arc::new(cognition::RouterLlm::new(self.models.clone(), model));
             service.with_llm(Some(llm))
         } else {
@@ -2017,9 +2057,18 @@ impl AgentRunner {
         // A call that may have changed something outside the process is recorded in the
         // side-effect journal before it runs. The record is what makes an interrupted
         // call reconcilable instead of invisible.
-        let effect = if self.tools.preflight(&self.tool_invocation(
-            call, arguments.clone(), approval, cancellation, context.clone(), mode,
-        )).is_none() {
+        let effect = if self
+            .tools
+            .preflight(&self.tool_invocation(
+                call,
+                arguments.clone(),
+                approval,
+                cancellation,
+                context.clone(),
+                mode,
+            ))
+            .is_none()
+        {
             self.begin_side_effect(context.clone(), call).await
         } else {
             None
@@ -2089,7 +2138,9 @@ impl AgentRunner {
         context: phoenix_tools::InvocationContext,
         mode: phoenix_tools::SessionMode,
     ) -> ToolOutcome {
-        self.tools.invoke(self.tool_invocation(call, arguments, approval, cancellation, context, mode)).await
+        self.tools
+            .invoke(self.tool_invocation(call, arguments, approval, cancellation, context, mode))
+            .await
     }
 
     /// Record a side effect before a tool call runs.
@@ -2239,7 +2290,12 @@ impl AgentRunner {
         // denial here would prevent the later authorized execution from recording
         // its real result under this exact call ID. Actual refusals still get receipts.
         if let Some(outcome) = self.tools.preflight(&self.tool_invocation(
-            call, arguments.clone(), approval, cancellation, context.clone(), mode,
+            call,
+            arguments.clone(),
+            approval,
+            cancellation,
+            context.clone(),
+            mode,
         )) {
             if matches!(outcome.result, ToolCallResult::ApprovalRequired { .. }) {
                 return outcome;
@@ -2387,7 +2443,10 @@ impl AgentRunner {
                 Err(error) => return failure(error.to_string()),
             };
             let provider_parameter_names = provider_parameters.keys().cloned().collect();
-            let tasks = match parse_delegation_tasks_with_parameters(arguments, &provider_parameter_names) {
+            let tasks = match parse_delegation_tasks_with_parameters(
+                arguments,
+                &provider_parameter_names,
+            ) {
                 Ok(tasks) => tasks,
                 Err(error) => return failure(error),
             };
@@ -2574,15 +2633,12 @@ impl AgentRunner {
                     .bot_profile_soul(bot)
                     .map_err(|error| error.to_string())?,
                 toolsets: bot_toolsets(bot),
-                allowed_subagents: bot_allowed_subagents(bot)
-                    .map_err(|error| error.to_string())?,
-                allowed_skills: bot_allowed_skills(bot)
-                    .map_err(|error| error.to_string())?,
+                allowed_subagents: bot_allowed_subagents(bot).map_err(|error| error.to_string())?,
+                allowed_skills: bot_allowed_skills(bot).map_err(|error| error.to_string())?,
                 temperature,
                 max_output_tokens,
                 reasoning_effort: reasoning_effort.clone(),
-                thinking_enabled: bot_thinking_enabled(bot)
-                    .map_err(|error| error.to_string())?,
+                thinking_enabled: bot_thinking_enabled(bot).map_err(|error| error.to_string())?,
             }),
             model,
             Some(budget),
@@ -3346,7 +3402,10 @@ impl AgentRunner {
     }
 
     /// Persist a routing decision for operator review. Telemetry must never break a route.
-    async fn record_routing_decision(&self, mut decision: phoenix_storage_surrealdb::RoutingDecision) {
+    async fn record_routing_decision(
+        &self,
+        mut decision: phoenix_storage_surrealdb::RoutingDecision,
+    ) {
         // The parent link makes a routing decision attributable to a subagent chain.
         if decision.parent_run_id.is_none() {
             if let Ok(Some(run)) = match decision.run_id {
@@ -4345,7 +4404,9 @@ impl AgentRunner {
                 .map(str::trim)
                 .filter(|name| !name.is_empty());
             let permitted = requested.is_some_and(|name| {
-                allowed.iter().any(|candidate| candidate.eq_ignore_ascii_case(name))
+                allowed
+                    .iter()
+                    .any(|candidate| candidate.eq_ignore_ascii_case(name))
             });
             if !permitted {
                 let reason = if requested.is_none() {
@@ -4356,9 +4417,13 @@ impl AgentRunner {
                 return Ok(CallResolution::Outcome(ToolOutcome {
                     call_id: call.id.clone(),
                     tool: call.name.clone(),
-                    decision: ToolDecision::Deny { reason: reason.into() },
+                    decision: ToolDecision::Deny {
+                        reason: reason.into(),
+                    },
                     approval: ApprovalState::NotRequired,
-                    result: ToolCallResult::Denied { reason: reason.into() },
+                    result: ToolCallResult::Denied {
+                        reason: reason.into(),
+                    },
                 }));
             }
         }
@@ -4866,7 +4931,10 @@ impl AgentRunner {
             self.assembler.as_ref(),
             self.preferences.as_ref(),
         ) else {
-            return Ok(MemoryRecall { text: String::new(), memory_ids: Vec::new() });
+            return Ok(MemoryRecall {
+                text: String::new(),
+                memory_ids: Vec::new(),
+            });
         };
         let total_budget = self.config.memory.context_budget_bytes.clamp(512, 8192);
         let mut blocks: Vec<String> = Vec::new();
@@ -4925,8 +4993,8 @@ impl AgentRunner {
             let hits = retriever
                 .retrieve(query, Some(MEMORY_SCOPE), &options)
                 .await?;
-            let context = assembler
-                .assemble_from(hits, remaining.saturating_sub(UNTRUSTED_PREFIX.len()));
+            let context =
+                assembler.assemble_from(hits, remaining.saturating_sub(UNTRUSTED_PREFIX.len()));
             if !context.text.is_empty() {
                 memory_ids.extend(context.memory_ids);
                 blocks.push(context.text);
@@ -5159,12 +5227,17 @@ impl AgentRunner {
                 return phoenix_storage_surrealdb::goals::parse_judgement("");
             }
         };
-        let prompt =
-            phoenix_storage_surrealdb::goals::build_judge_prompt(&goal.objective, &goal.acceptance, answer);
+        let prompt = phoenix_storage_surrealdb::goals::build_judge_prompt(
+            &goal.objective,
+            &goal.acceptance,
+            answer,
+        );
         let request = phoenix_models::ChatRequest::new(
             model.clone(),
             vec![
-                phoenix_core::Message::system(phoenix_storage_surrealdb::goals::JUDGE_SYSTEM_PROMPT),
+                phoenix_core::Message::system(
+                    phoenix_storage_surrealdb::goals::JUDGE_SYSTEM_PROMPT,
+                ),
                 phoenix_core::Message::user(prompt),
             ],
         )
@@ -5175,7 +5248,9 @@ impl AgentRunner {
         )
         .await
         {
-            Ok(Ok(response)) => phoenix_storage_surrealdb::goals::parse_judgement(&response.content),
+            Ok(Ok(response)) => {
+                phoenix_storage_surrealdb::goals::parse_judgement(&response.content)
+            }
             Ok(Err(error)) => {
                 tracing::warn!(%error, "the goal judge failed; the loop continues");
                 phoenix_storage_surrealdb::goals::parse_judgement("")
@@ -5485,50 +5560,50 @@ impl AgentRunner {
                     return;
                 }
                 if let Some(memory) = self.memory.as_ref() {
-                if self.config.learning.memory_write_approval {
-                    match memory
-                        .stage_proposal(
-                            proposal.kind,
-                            proposal.scope,
-                            proposal.content,
-                            proposal.summary,
-                            proposal.tags,
-                            proposal.confidence,
-                            proposal.salience,
-                            proposal.reason,
-                        )
-                        .await
-                    {
-                        Ok(staged) => {
-                            tracing::info!(proposal_id=%staged.id,thread_id=%thread_id,"staged background memory proposal for operator review")
+                    if self.config.learning.memory_write_approval {
+                        match memory
+                            .stage_proposal(
+                                proposal.kind,
+                                proposal.scope,
+                                proposal.content,
+                                proposal.summary,
+                                proposal.tags,
+                                proposal.confidence,
+                                proposal.salience,
+                                proposal.reason,
+                            )
+                            .await
+                        {
+                            Ok(staged) => {
+                                tracing::info!(proposal_id=%staged.id,thread_id=%thread_id,"staged background memory proposal for operator review")
+                            }
+                            Err(error) => {
+                                tracing::debug!(%error,"background memory proposal did not pass validation")
+                            }
                         }
-                        Err(error) => {
-                            tracing::debug!(%error,"background memory proposal did not pass validation")
+                    } else {
+                        let tags = proposal.tags.iter().map(String::as_str).collect::<Vec<_>>();
+                        match memory
+                            .add_with_source(
+                                proposal.kind,
+                                proposal.scope,
+                                proposal.content,
+                                proposal.summary,
+                                &tags,
+                                proposal.confidence,
+                                proposal.salience,
+                                "background_review",
+                            )
+                            .await
+                        {
+                            Ok(memory_id) => {
+                                tracing::info!(%memory_id,thread_id=%thread_id,"saved background memory")
+                            }
+                            Err(error) => {
+                                tracing::debug!(%error,"background memory write failed validation")
+                            }
                         }
                     }
-                } else {
-                    let tags = proposal.tags.iter().map(String::as_str).collect::<Vec<_>>();
-                    match memory
-                        .add_with_source(
-                            proposal.kind,
-                            proposal.scope,
-                            proposal.content,
-                            proposal.summary,
-                            &tags,
-                            proposal.confidence,
-                            proposal.salience,
-                            "background_review",
-                        )
-                        .await
-                    {
-                        Ok(memory_id) => {
-                            tracing::info!(%memory_id,thread_id=%thread_id,"saved background memory")
-                        }
-                        Err(error) => {
-                            tracing::debug!(%error,"background memory write failed validation")
-                        }
-                    }
-                }
                 }
             }
             _ => {}
@@ -5970,11 +6045,15 @@ impl AgentRunner {
                 "run cannot resume from its current state".into(),
             ));
         }
-        let model_id = run.model.clone()
+        let model_id = run
+            .model
+            .clone()
             .filter(|model| !model.trim().is_empty() && model != "unconfigured")
-            .ok_or_else(|| PhoenixError::Unavailable(
-                "approval continuation has no saved model; the call was not consumed".into(),
-            ))?;
+            .ok_or_else(|| {
+                PhoenixError::Unavailable(
+                    "approval continuation has no saved model; the call was not consumed".into(),
+                )
+            })?;
         let checkpoint = run.checkpoint.as_deref().ok_or_else(|| {
             PhoenixError::PermissionDenied(
                 "approval run is missing its resource-budget checkpoint".into(),
@@ -6604,13 +6683,14 @@ impl AgentRunner {
         self.conversations()
             .create_thread(thread_id, Some(&thread_title), None)
             .await?;
-        execution_runner.execute_turn_with_task_link(
-            thread_id,
-            &task_prompt,
-            Some((task_id, worker_id.to_string())),
-            cancellation,
-        )
-        .await
+        execution_runner
+            .execute_turn_with_task_link(
+                thread_id,
+                &task_prompt,
+                Some((task_id, worker_id.to_string())),
+                cancellation,
+            )
+            .await
     }
 
     /// Add a small, redacted audit summary of prior task attempts so a retry after a worker
@@ -6832,7 +6912,10 @@ impl AgentRunner {
         // Every entry point, not just browser pre-admission, must persist the
         // actual selected model before any provider call can suspend this run.
         if let Err(error) = self.runs().set_run_model(run_id, &model_id).await {
-            let _ = self.runs().transition_state(run_id, RunState::Failed, Some(&error.public_message())).await;
+            let _ = self
+                .runs()
+                .transition_state(run_id, RunState::Failed, Some(&error.public_message()))
+                .await;
             return Err(error);
         }
         if let Some(identity) = &self.identity {
@@ -7282,7 +7365,8 @@ impl AgentRunner {
         // cognition lane that stalls must not stall the turn.
         let cognition_context = match (self.cognition.as_ref(), self.cognition_context.as_ref()) {
             (Some(service), Some(capability)) if service.enabled() => {
-                let budget = (self.config.memory.context_budget_bytes.clamp(512, 8192) / 2).max(256);
+                let budget =
+                    (self.config.memory.context_budget_bytes.clamp(512, 8192) / 2).max(256);
                 let cognition_query = history
                     .iter()
                     .rev()
@@ -7440,15 +7524,11 @@ impl AgentRunner {
                     add_provider_task_parameters(&mut schema, &provider_parameters);
                     let description =
                         append_provider_description(description, &provider_description);
-                    let spec = ToolSpec::new(
-                        name.clone(),
-                        description,
-                        schema,
-                        RiskLevel::ReadOnly,
-                    )
-                    .with_timeout_ms(600_000)
-                    .with_max_output_bytes(MAX_DELEGATION_OUTPUT_BYTES)
-                    .with_categories(&["agents", "delegation"]);
+                    let spec =
+                        ToolSpec::new(name.clone(), description, schema, RiskLevel::ReadOnly)
+                            .with_timeout_ms(600_000)
+                            .with_max_output_bytes(MAX_DELEGATION_OUTPUT_BYTES)
+                            .with_categories(&["agents", "delegation"]);
                     tool_specs.push(spec);
                     delegation_targets.insert(name, (bot.clone(), mode));
                 }
@@ -8502,7 +8582,11 @@ fn routed_subagent_model(
         ));
     }
     let configured = subagent_model(runner, bot_model)?;
-    let route_model = route.model.as_deref().map(str::trim).filter(|value| !value.is_empty());
+    let route_model = route
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
     let route_provider = route
         .provider
         .as_deref()
@@ -8579,7 +8663,9 @@ fn routed_subagent_model(
 /// Map a typed tool outcome onto the crash-ledger status of the invocation.
 ///
 /// Only `Output` means the tool body ran; every other variant stopped before the side effect.
-fn tool_invocation_status(outcome: &ToolOutcome) -> phoenix_storage_surrealdb::ToolInvocationStatus {
+fn tool_invocation_status(
+    outcome: &ToolOutcome,
+) -> phoenix_storage_surrealdb::ToolInvocationStatus {
     use phoenix_storage_surrealdb::ToolInvocationStatus;
     match &outcome.result {
         ToolCallResult::Output { output, .. } => {
@@ -8752,7 +8838,9 @@ fn add_provider_task_parameters(
         return;
     };
     for (name, definition) in parameters {
-        properties.entry(name.clone()).or_insert_with(|| definition.clone());
+        properties
+            .entry(name.clone())
+            .or_insert_with(|| definition.clone());
     }
     if let Some(task_properties) = schema
         .pointer_mut("/properties/tasks/items/properties")
@@ -8798,10 +8886,12 @@ fn parse_delegation_tasks_with_parameters(
     if has_single && has_batch {
         return Err("delegation accepts either `task` or `tasks`, not both".into());
     }
-    if has_batch && arguments.keys().any(|key| provider_parameters.contains(key)) {
-        return Err(
-            "provider parameters must be placed on each entry in a `tasks` batch".into(),
-        );
+    if has_batch
+        && arguments
+            .keys()
+            .any(|key| provider_parameters.contains(key))
+    {
+        return Err("provider parameters must be placed on each entry in a `tasks` batch".into());
     }
     let allowed = |key: &str| {
         matches!(key, "task" | "context" | "output_schema" | "tasks")
@@ -9335,7 +9425,8 @@ impl AgentRunner {
                 return None;
             }
         }
-        let captured = context_archive::capture(window, phoenix_storage_surrealdb::WindowReason::Compaction);
+        let captured =
+            context_archive::capture(window, phoenix_storage_surrealdb::WindowReason::Compaction);
         // The archive is bounded by bytes as well as by windows: a week-long thread must
         // not fill the disk. A window over the budget keeps its head and its tail, and
         // the row records that it was stored in part.
@@ -9377,19 +9468,21 @@ impl AgentRunner {
         let messages = captured
             .messages
             .iter()
-            .map(|message| phoenix_storage_surrealdb::ContextWindowMessageRow {
-                id: format!("{window_id}_m{}", message.position),
-                window_id: window_id.clone(),
-                window_seq: seq,
-                thread_id: thread_id_str.clone(),
-                position: message.position,
-                message_id: message.message_id.clone(),
-                role: message.role.clone(),
-                name: message.name.clone(),
-                content: message.content.clone(),
-                bytes: message.bytes,
-                created_at: message.created_at.clone(),
-            })
+            .map(
+                |message| phoenix_storage_surrealdb::ContextWindowMessageRow {
+                    id: format!("{window_id}_m{}", message.position),
+                    window_id: window_id.clone(),
+                    window_seq: seq,
+                    thread_id: thread_id_str.clone(),
+                    position: message.position,
+                    message_id: message.message_id.clone(),
+                    role: message.role.clone(),
+                    name: message.name.clone(),
+                    content: message.content.clone(),
+                    bytes: message.bytes,
+                    created_at: message.created_at.clone(),
+                },
+            )
             .collect::<Vec<_>>();
         match self
             .context_windows()
@@ -10197,7 +10290,9 @@ mod tests {
         let config = Config::default();
         let registry = ModelRegistry::build(&config.models, &config.providers);
         let models = ModelRouter::new(Vec::new(), registry, None, None);
-        let recorder = Arc::new(phoenix_storage_surrealdb::AuditRecorder::new(audit_store.clone()));
+        let recorder = Arc::new(phoenix_storage_surrealdb::AuditRecorder::new(
+            audit_store.clone(),
+        ));
         let tools = ToolRegistry::new(&[], true, &[])
             .unwrap()
             .with_runtime_service(recorder)
@@ -10296,21 +10391,15 @@ mod tests {
             "agent-a",
         );
         let hosted_cognition = Arc::new(cognition);
-        let hosted_context = Arc::new(
-            phoenix_cognition::CognitionContextCapability::from_service(
-                hosted_cognition.as_ref().clone(),
-            ),
-        );
-        let hosted_capture = Arc::new(
-            phoenix_cognition::CognitionCaptureCapability::from_service(
-                hosted_cognition.as_ref().clone(),
-            ),
-        );
-        let hosted_dream = Arc::new(
-            phoenix_cognition::CognitionDreamCapability::from_service(
-                hosted_cognition.as_ref().clone(),
-            ),
-        );
+        let hosted_context = Arc::new(phoenix_cognition::CognitionContextCapability::from_service(
+            hosted_cognition.as_ref().clone(),
+        ));
+        let hosted_capture = Arc::new(phoenix_cognition::CognitionCaptureCapability::from_service(
+            hosted_cognition.as_ref().clone(),
+        ));
+        let hosted_dream = Arc::new(phoenix_cognition::CognitionDreamCapability::from_service(
+            hosted_cognition.as_ref().clone(),
+        ));
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[])
             .unwrap()
@@ -10339,7 +10428,8 @@ mod tests {
             .unwrap()
             .with_runtime_service(hosted_cognition)
             .unwrap();
-        let disabled_runner = AgentRunner::new(store, disabled_config, disabled_models, disabled_tools);
+        let disabled_runner =
+            AgentRunner::new(store, disabled_config, disabled_models, disabled_tools);
         assert!(disabled_runner.cognition().is_none());
     }
 
@@ -10383,9 +10473,8 @@ mod tests {
             .with_runtime_service(Arc::new(SubagentExtensionRegistry::new()))
             .unwrap();
         let hosted = AgentRunner::new(store, config, models, tools);
-        assert!(hosted
-            .specialist_role_instruction("researcher")
-            .is_err(),
+        assert!(
+            hosted.specialist_role_instruction("researcher").is_err(),
             "an empty host catalog must not silently restore a known role"
         );
     }
@@ -10433,9 +10522,14 @@ mod tests {
 
         let soul = agent.bot_profile_soul(&bot).unwrap().unwrap();
         assert!(soul.contains("research specialist"), "{soul}");
-        assert!(soul.contains("Every claim is followed by the source"), "{soul}");
+        assert!(
+            soul.contains("Every claim is followed by the source"),
+            "{soul}"
+        );
         let specialized = agent.specialize_for_bot(&bot).unwrap();
-        let identity = specialized.identity().expect("the selected bot identity is attached");
+        let identity = specialized
+            .identity()
+            .expect("the selected bot identity is attached");
         assert_eq!(identity.agent_id.to_string(), bot.id);
         assert_eq!(identity.name, bot.name);
         assert!(identity
@@ -11683,109 +11777,279 @@ mod tests {
 
     #[tokio::test]
     async fn approval_continuation_rebinds_facade_owner_and_retains_the_saved_model() {
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("local").await.unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("local")
+            .await
+            .unwrap();
         let store = repositories.store_for_owner("local");
         let alice = store.scoped_to("alice");
         let thread = ThreadId::new();
         alice.create_thread(thread, None, None).await.unwrap();
         let mut config = budget_config(Budget::default());
         config.models.push(phoenix_config::ModelConfig {
-            id: "other-model-id".into(), provider: "mock".into(), model: "other-model".into(),
+            id: "other-model-id".into(),
+            provider: "mock".into(),
+            model: "other-model".into(),
             ..Default::default()
         });
-        let (runner, counters) = side_effect_runner(store.clone(), &config, vec![
-            mock_response("", vec![approval_call("owner-call", "payload")]),
-            mock_response("finished with the selected model", vec![]),
-        ]);
+        let (runner, counters) = side_effect_runner(
+            store.clone(),
+            &config,
+            vec![
+                mock_response("", vec![approval_call("owner-call", "payload")]),
+                mock_response("finished with the selected model", vec![]),
+            ],
+        );
         let mut runner = runner.with_memory_owner("alice");
-        let error = runner.execute_turn(thread, "request the governed operation").await.unwrap_err();
-        let PhoenixError::ApprovalRequired { approval_id, .. } = error else { panic!("expected an approval request"); };
+        let error = runner
+            .execute_turn(thread, "request the governed operation")
+            .await
+            .unwrap_err();
+        let PhoenixError::ApprovalRequired { approval_id, .. } = error else {
+            panic!("expected an approval request");
+        };
         let id: ApprovalId = approval_id.parse().unwrap();
         let approval = alice.get_approval(id).await.unwrap().unwrap();
         let run_id: RunId = approval.run_id.parse().unwrap();
-        assert_eq!(alice.get_run(run_id).await.unwrap().unwrap().model.as_deref(), Some("budget-model-id"));
-        assert!(runner.clone().with_memory_owner("bob").resume_approved_call(id).await.is_err());
-        assert_eq!(counters.dangerous.load(std::sync::atomic::Ordering::SeqCst), 0);
-        alice.decide_tool_approval(id, true, "alice", None, None).await.unwrap();
+        assert_eq!(
+            alice
+                .get_run(run_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .model
+                .as_deref(),
+            Some("budget-model-id")
+        );
+        assert!(runner
+            .clone()
+            .with_memory_owner("bob")
+            .resume_approved_call(id)
+            .await
+            .is_err());
+        assert_eq!(
+            counters.dangerous.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        alice
+            .decide_tool_approval(id, true, "alice", None, None)
+            .await
+            .unwrap();
         // A legacy/unreported model refuses before the exact-call decision is consumed.
-        repositories.engine.execute_with(
-            "UPDATE run SET model = NONE WHERE record_id = $id AND owner_id = $owner;",
-            vec![("id", phoenix_storage_surrealdb::engine::value(run_id.to_string())),
-                ("owner", phoenix_storage_surrealdb::engine::value("alice".to_string()))],
-        ).await.unwrap();
+        repositories
+            .engine
+            .execute_with(
+                "UPDATE run SET model = NONE WHERE record_id = $id AND owner_id = $owner;",
+                vec![
+                    (
+                        "id",
+                        phoenix_storage_surrealdb::engine::value(run_id.to_string()),
+                    ),
+                    (
+                        "owner",
+                        phoenix_storage_surrealdb::engine::value("alice".to_string()),
+                    ),
+                ],
+            )
+            .await
+            .unwrap();
         assert!(runner.resume_approved_call(id).await.is_err());
-        assert!(alice.get_approval(id).await.unwrap().unwrap().consumed_at.is_none());
-        assert_eq!(counters.dangerous.load(std::sync::atomic::Ordering::SeqCst), 0);
-        alice.set_run_model(run_id, "budget-model-id").await.unwrap();
+        assert!(alice
+            .get_approval(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .consumed_at
+            .is_none());
+        assert_eq!(
+            counters.dangerous.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        alice
+            .set_run_model(run_id, "budget-model-id")
+            .await
+            .unwrap();
         // A changed host default must not silently switch this already-admitted run.
         runner.config.default_model = Some("other-model-id".into());
         runner.resume_approved_call(id).await.unwrap();
-        assert_eq!(counters.dangerous.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            counters.dangerous.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
         let receipts = alice.list_tool_invocations(run_id).await.unwrap();
-        assert_eq!(receipts.len(), 1, "a review and continuation must not create duplicate effect intents");
-        assert_eq!(receipts[0].status, phoenix_storage_surrealdb::ToolInvocationStatus::Completed,
-            "the actual approved execution must not retain a pre-review denial receipt");
-        assert_eq!(alice.get_run(run_id).await.unwrap().unwrap().state, "completed");
-        assert_eq!(counters.requests.lock().unwrap().last().unwrap().model, "budget-model");
-        assert!(store.scoped_to("bob").get_run(run_id).await.unwrap().is_none());
+        assert_eq!(
+            receipts.len(),
+            1,
+            "a review and continuation must not create duplicate effect intents"
+        );
+        assert_eq!(
+            receipts[0].status,
+            phoenix_storage_surrealdb::ToolInvocationStatus::Completed,
+            "the actual approved execution must not retain a pre-review denial receipt"
+        );
+        assert_eq!(
+            alice.get_run(run_id).await.unwrap().unwrap().state,
+            "completed"
+        );
+        assert_eq!(
+            counters.requests.lock().unwrap().last().unwrap().model,
+            "budget-model"
+        );
+        assert!(store
+            .scoped_to("bob")
+            .get_run(run_id)
+            .await
+            .unwrap()
+            .is_none());
     }
 
     #[tokio::test]
     async fn approval_continuation_denial_retains_a_denied_receipt_without_running_the_tool() {
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("alice").await.unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("alice")
+            .await
+            .unwrap();
         let store = repositories.store_for_owner("alice");
         let thread = ThreadId::new();
         store.create_thread(thread, None, None).await.unwrap();
         let config = budget_config(Budget::default());
-        let (runner, counters) = side_effect_runner(store.clone(), &config, vec![
-            mock_response("", vec![ToolCall { id: "denied-call".into(), name: "dangerous_no_args".into(), arguments: json!({}) }]),
-            mock_response("the operator refused the requested operation", vec![]),
-        ]);
+        let (runner, counters) = side_effect_runner(
+            store.clone(),
+            &config,
+            vec![
+                mock_response(
+                    "",
+                    vec![ToolCall {
+                        id: "denied-call".into(),
+                        name: "dangerous_no_args".into(),
+                        arguments: json!({}),
+                    }],
+                ),
+                mock_response("the operator refused the requested operation", vec![]),
+            ],
+        );
         let mut runner = runner.with_memory_owner("alice");
-        runner.tools.register_plugin_tool(Arc::new(NoArgumentApprovalSideEffect(counters.dangerous.clone()))).unwrap();
-        let error = runner.execute_turn(thread, "request the governed operation").await.unwrap_err();
-        let PhoenixError::ApprovalRequired { approval_id, .. } = error else { panic!("expected an approval request"); };
+        runner
+            .tools
+            .register_plugin_tool(Arc::new(NoArgumentApprovalSideEffect(
+                counters.dangerous.clone(),
+            )))
+            .unwrap();
+        let error = runner
+            .execute_turn(thread, "request the governed operation")
+            .await
+            .unwrap_err();
+        let PhoenixError::ApprovalRequired { approval_id, .. } = error else {
+            panic!("expected an approval request");
+        };
         let id: ApprovalId = approval_id.parse().unwrap();
-        let run_id: RunId = store.get_approval(id).await.unwrap().unwrap().run_id.parse().unwrap();
-        assert!(store.list_tool_invocations(run_id).await.unwrap().is_empty(), "a request for review is not an execution intent");
-        store.decide_tool_approval(id, false, "alice", None, None).await.unwrap();
-        assert!(store.get_approval(id).await.unwrap().unwrap().args_json.is_none());
+        let run_id: RunId = store
+            .get_approval(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .run_id
+            .parse()
+            .unwrap();
+        assert!(
+            store
+                .list_tool_invocations(run_id)
+                .await
+                .unwrap()
+                .is_empty(),
+            "a request for review is not an execution intent"
+        );
+        store
+            .decide_tool_approval(id, false, "alice", None, None)
+            .await
+            .unwrap();
+        assert!(store
+            .get_approval(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .args_json
+            .is_none());
         runner.resume_approved_call(id).await.unwrap();
-        assert_eq!(counters.dangerous.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(
+            counters.dangerous.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
         let receipts = store.list_tool_invocations(run_id).await.unwrap();
         assert_eq!(receipts.len(), 1);
-        assert_eq!(receipts[0].status, phoenix_storage_surrealdb::ToolInvocationStatus::Denied);
-        assert_eq!(store.get_run(run_id).await.unwrap().unwrap().state, "completed");
+        assert_eq!(
+            receipts[0].status,
+            phoenix_storage_surrealdb::ToolInvocationStatus::Denied
+        );
+        assert_eq!(
+            store.get_run(run_id).await.unwrap().unwrap().state,
+            "completed"
+        );
         assert!(runner.resume_approved_call(id).await.is_err());
-        assert_eq!(counters.requests.lock().unwrap().len(), 2, "a consumed decision cannot replay the provider");
+        assert_eq!(
+            counters.requests.lock().unwrap().len(),
+            2,
+            "a consumed decision cannot replay the provider"
+        );
     }
 
     #[tokio::test]
     async fn approval_continuation_racing_approved_calls_only_execute_once() {
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("alice").await.unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("alice")
+            .await
+            .unwrap();
         let store = repositories.store_for_owner("alice");
         let thread = ThreadId::new();
         store.create_thread(thread, None, None).await.unwrap();
         let config = budget_config(Budget::default());
-        let (runner, counters) = side_effect_runner(store.clone(), &config, vec![
-            mock_response("", vec![approval_call("racing-call", "payload")]),
-            mock_response("finished exactly once", vec![]),
-        ]);
+        let (runner, counters) = side_effect_runner(
+            store.clone(),
+            &config,
+            vec![
+                mock_response("", vec![approval_call("racing-call", "payload")]),
+                mock_response("finished exactly once", vec![]),
+            ],
+        );
         let runner = runner.with_memory_owner("alice");
-        let error = runner.execute_turn(thread, "request the governed operation").await.unwrap_err();
-        let PhoenixError::ApprovalRequired { approval_id, .. } = error else { panic!("expected an approval request"); };
+        let error = runner
+            .execute_turn(thread, "request the governed operation")
+            .await
+            .unwrap_err();
+        let PhoenixError::ApprovalRequired { approval_id, .. } = error else {
+            panic!("expected an approval request");
+        };
         let id: ApprovalId = approval_id.parse().unwrap();
-        let run_id: RunId = store.get_approval(id).await.unwrap().unwrap().run_id.parse().unwrap();
-        store.decide_tool_approval(id, true, "alice", None, None).await.unwrap();
+        let run_id: RunId = store
+            .get_approval(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .run_id
+            .parse()
+            .unwrap();
+        store
+            .decide_tool_approval(id, true, "alice", None, None)
+            .await
+            .unwrap();
         let other = runner.clone();
-        let (first, second) = tokio::join!(runner.resume_approved_call(id), other.resume_approved_call(id));
+        let (first, second) = tokio::join!(
+            runner.resume_approved_call(id),
+            other.resume_approved_call(id)
+        );
         assert_eq!(usize::from(first.is_ok()) + usize::from(second.is_ok()), 1);
-        assert_eq!(counters.dangerous.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            counters.dangerous.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
         assert_eq!(counters.requests.lock().unwrap().len(), 2);
         let receipts = store.list_tool_invocations(run_id).await.unwrap();
         assert_eq!(receipts.len(), 1);
-        assert_eq!(receipts[0].status, phoenix_storage_surrealdb::ToolInvocationStatus::Completed);
-        assert_eq!(store.get_run(run_id).await.unwrap().unwrap().state, "completed");
+        assert_eq!(
+            receipts[0].status,
+            phoenix_storage_surrealdb::ToolInvocationStatus::Completed
+        );
+        assert_eq!(
+            store.get_run(run_id).await.unwrap().unwrap().state,
+            "completed"
+        );
     }
 
     #[tokio::test]
@@ -12912,7 +13176,10 @@ mod tests {
 
         let decisions = store.list_routing_decisions(10).await.unwrap();
         assert_eq!(decisions.len(), 1);
-        assert_eq!(decisions[0].method, phoenix_storage_surrealdb::RoutingMethod::Model);
+        assert_eq!(
+            decisions[0].method,
+            phoenix_storage_surrealdb::RoutingMethod::Model
+        );
         assert_eq!(decisions[0].candidates.len(), 2);
         let selected = decisions[0].selected_bot_id.clone().unwrap();
         assert!(selected == first.id || selected == second.id);
@@ -15695,7 +15962,10 @@ mod tests {
             schema["properties"]["tasks"]["items"]["properties"]["depth"]["enum"][1],
             "deep"
         );
-        assert_eq!(schema["oneOf"][1]["allOf"][0]["not"]["required"][0], "depth");
+        assert_eq!(
+            schema["oneOf"][1]["allOf"][0]["not"]["required"][0],
+            "depth"
+        );
     }
 
     #[test]

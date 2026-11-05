@@ -177,10 +177,7 @@ mod tests {
             "a child of an interrupted parent waits for the parent"
         );
 
-        let grandchild_entry = survey
-            .iter()
-            .find(|r| r.run_id == "grandchild")
-            .unwrap();
+        let grandchild_entry = survey.iter().find(|r| r.run_id == "grandchild").unwrap();
         assert!(!grandchild_entry.requeue);
     }
 

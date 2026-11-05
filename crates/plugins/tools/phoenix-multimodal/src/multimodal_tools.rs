@@ -99,10 +99,7 @@ pub fn browser_spec() -> ToolSpec {
 }
 
 /// Transcribe an audio file.
-pub async fn execute_transcribe(
-    chain: &phoenix_voice::SttChain,
-    audio: &PathBuf,
-) -> ToolOutput {
+pub async fn execute_transcribe(chain: &phoenix_voice::SttChain, audio: &PathBuf) -> ToolOutput {
     match chain.transcribe(audio).await {
         Ok(text) => {
             let structured = json!({"text": text, "path": audio.display().to_string()});
@@ -120,7 +117,9 @@ pub async fn execute_synthesize(
 ) -> ToolOutput {
     match chain.synthesize(text, output).await {
         Ok(()) => {
-            let bytes = std::fs::metadata(output).map(|meta| meta.len()).unwrap_or(0);
+            let bytes = std::fs::metadata(output)
+                .map(|meta| meta.len())
+                .unwrap_or(0);
             let structured = json!({
                 "path": output.display().to_string(),
                 "bytes": bytes,
@@ -137,10 +136,7 @@ pub async fn execute_synthesize(
 }
 
 /// Drive the browser.
-pub async fn execute_browser(
-    browser: &phoenix_browser::Browser,
-    arguments: &Value,
-) -> ToolOutput {
+pub async fn execute_browser(browser: &phoenix_browser::Browser, arguments: &Value) -> ToolOutput {
     let action = arguments
         .get("action")
         .and_then(Value::as_str)
@@ -282,9 +278,9 @@ pub async fn execute_browser(
                     let structured = json!({"selector": selector, "found": true});
                     ToolOutput::ok(format!("{selector} appeared.")).with_structured(structured)
                 }
-                Ok(false) => ToolOutput::error(format!(
-                    "{selector:?} did not appear within {timeout} ms"
-                )),
+                Ok(false) => {
+                    ToolOutput::error(format!("{selector:?} did not appear within {timeout} ms"))
+                }
                 Err(error) => ToolOutput::error(error.to_string()),
             }
         }

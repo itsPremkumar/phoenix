@@ -142,7 +142,10 @@ impl SensitivityModel {
     /// Mute or unmute a kind. Muting is an operator decision; the model only
     /// ever reads it.
     pub fn set_muted(&mut self, kind: SignalKind, muted: bool) {
-        self.kinds.entry(kind.as_str().to_string()).or_default().muted = muted;
+        self.kinds
+            .entry(kind.as_str().to_string())
+            .or_default()
+            .muted = muted;
     }
 
     /// Whether enough ignores have accumulated that this kind should speak less.
@@ -186,7 +189,8 @@ impl SensitivityModel {
         if stats.total() < MIN_OBSERVATIONS {
             return 1.0;
         }
-        let weight = 1.0 + 0.5 * stats.accept_ratio() - 0.4 * stats.ignore_ratio()
+        let weight = 1.0 + 0.5 * stats.accept_ratio()
+            - 0.4 * stats.ignore_ratio()
             - 0.2 * (f64::from(stats.rejected) / f64::from(stats.total()));
         weight.clamp(0.5, 2.0)
     }

@@ -69,8 +69,10 @@ impl SessionUi {
                 return self.send_prompt(text, behavior, view);
             }
             let candidates = registry.suggestion_candidates();
-            return match phoenix_agent_types::slash_commands::find_slash_command_suggestion(&name, &candidates)
-            {
+            return match phoenix_agent_types::slash_commands::find_slash_command_suggestion(
+                &name,
+                &candidates,
+            ) {
                 Some(suggestion) => {
                     self.note(
                         &format!("Unknown command: /{name}. Did you mean /{suggestion}?"),

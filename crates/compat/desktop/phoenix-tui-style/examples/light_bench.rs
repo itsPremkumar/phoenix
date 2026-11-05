@@ -2,8 +2,8 @@
 //! analyzer. Run with:
 //!   cargo run -p phoenix-tui-style --example light_bench
 
-use phoenix_tui_style::palette::{ALL_ROLES, Palette, Role, parse_hex, to_hex};
-use phoenix_tui_style::{HarmonyReport, Oklab, analyze_harmony};
+use phoenix_tui_style::palette::{parse_hex, to_hex, Palette, Role, ALL_ROLES};
+use phoenix_tui_style::{analyze_harmony, HarmonyReport, Oklab};
 
 const LIGHT_BG: (u8, u8, u8) = (255, 255, 255);
 

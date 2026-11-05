@@ -57,9 +57,7 @@ pub fn http_client_builder() -> reqwest::ClientBuilder {
     let roots = NATIVE_CERTS
         .iter()
         .chain(EXTRA_CERTS.iter())
-        .map(|cert| {
-            reqwest::Certificate::from_der(cert).expect("native or extra CA certificate")
-        })
+        .map(|cert| reqwest::Certificate::from_der(cert).expect("native or extra CA certificate"))
         .collect::<Vec<_>>();
     reqwest::Client::builder().tls_certs_only(roots)
 }

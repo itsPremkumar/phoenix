@@ -51,7 +51,6 @@ pub const UNIVERSAL_CATALOGUE: &[CatalogueEntry] = &[
         description: "DOM readability parsing, link discovery, and page diff monitoring.",
         capabilities: &["web.read", "web.diff"],
     },
-
     // 2. Browser & Computer Use
     CatalogueEntry {
         family: PluginFamily::BrowserComputerUse,
@@ -60,7 +59,6 @@ pub const UNIVERSAL_CATALOGUE: &[CatalogueEntry] = &[
         description: "Headless Playwright / CDP session controller with visual grounding.",
         capabilities: &["browser.navigate", "browser.click", "browser.fill_form"],
     },
-
     // 3. Productivity
     CatalogueEntry {
         family: PluginFamily::Productivity,
@@ -76,7 +74,6 @@ pub const UNIVERSAL_CATALOGUE: &[CatalogueEntry] = &[
         description: "CalDAV & Google Calendar scheduling, conflict check, and meeting briefs.",
         capabilities: &["calendar.read", "calendar.create_event"],
     },
-
     // 4. Communication
     CatalogueEntry {
         family: PluginFamily::Communication,
@@ -92,7 +89,6 @@ pub const UNIVERSAL_CATALOGUE: &[CatalogueEntry] = &[
         description: "Feishu events, interactive card elements, and topic thread router.",
         capabilities: &["feishu.send_card", "feishu.reply_topic"],
     },
-
     // 5. Documents & Office
     CatalogueEntry {
         family: PluginFamily::DocumentsOffice,
@@ -108,7 +104,6 @@ pub const UNIVERSAL_CATALOGUE: &[CatalogueEntry] = &[
         description: "Word document and Excel spreadsheet reading, editing, and templating.",
         capabilities: &["docx.edit", "xlsx.calculate"],
     },
-
     // 6. Data & Analytics
     CatalogueEntry {
         family: PluginFamily::DataAnalytics,
@@ -117,7 +112,6 @@ pub const UNIVERSAL_CATALOGUE: &[CatalogueEntry] = &[
         description: "High-speed in-memory data cleaning, SQL connectors, and SVG chart rendering.",
         capabilities: &["data.query_sql", "data.transform", "data.render_chart"],
     },
-
     // 7. Media & Creative
     CatalogueEntry {
         family: PluginFamily::MediaCreative,
@@ -126,7 +120,6 @@ pub const UNIVERSAL_CATALOGUE: &[CatalogueEntry] = &[
         description: "Local Whisper.cpp and API voice transcription.",
         capabilities: &["media.transcribe_audio"],
     },
-
     // 8. Business Operations
     CatalogueEntry {
         family: PluginFamily::BusinessOperations,
@@ -135,7 +128,6 @@ pub const UNIVERSAL_CATALOGUE: &[CatalogueEntry] = &[
         description: "HubSpot, Salesforce, Bigin lead pipeline reader and invoice parser.",
         capabilities: &["crm.read_deals", "invoice.parse"],
     },
-
     // 9. Coding & Developer Operations
     CatalogueEntry {
         family: PluginFamily::CodingDevops,
@@ -144,7 +136,6 @@ pub const UNIVERSAL_CATALOGUE: &[CatalogueEntry] = &[
         description: "Isolated git worktree lifecycle and automated pull request verification.",
         capabilities: &["git.worktree", "git.automerge_verify"],
     },
-
     // 10. System & Device
     CatalogueEntry {
         family: PluginFamily::SystemDevice,
@@ -153,7 +144,6 @@ pub const UNIVERSAL_CATALOGUE: &[CatalogueEntry] = &[
         description: "CPU/RAM/Disk vitals monitoring and notify-rs directory change detector.",
         capabilities: &["system.vitals", "fs.watch"],
     },
-
     // 11. Personal Knowledge
     CatalogueEntry {
         family: PluginFamily::PersonalKnowledge,
@@ -162,7 +152,6 @@ pub const UNIVERSAL_CATALOGUE: &[CatalogueEntry] = &[
         description: "Markdown note indexing, bi-directional entity linking, and memory retrieval.",
         capabilities: &["memory.recall", "knowledge.link_entities"],
     },
-
     // 12. Integration & Interoperability
     CatalogueEntry {
         family: PluginFamily::Interoperability,
@@ -174,5 +163,8 @@ pub const UNIVERSAL_CATALOGUE: &[CatalogueEntry] = &[
 ];
 
 pub fn get_catalogue_by_family(family: PluginFamily) -> Vec<&'static CatalogueEntry> {
-    UNIVERSAL_CATALOGUE.iter().filter(|e| e.family == family).collect()
+    UNIVERSAL_CATALOGUE
+        .iter()
+        .filter(|e| e.family == family)
+        .collect()
 }

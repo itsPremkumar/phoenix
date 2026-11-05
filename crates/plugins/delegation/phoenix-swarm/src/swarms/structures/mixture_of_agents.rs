@@ -72,7 +72,12 @@ impl MixtureOfAgents {
     }
 
     /// One layer: all workers run, their outputs joined as the next layer's input.
-    pub async fn step(&self, conversation: &Arc<Conversation>, task: &str, layer: usize) -> Result<String> {
+    pub async fn step(
+        &self,
+        conversation: &Arc<Conversation>,
+        task: &str,
+        layer: usize,
+    ) -> Result<String> {
         let jobs: Vec<_> = self
             .workers
             .iter()
@@ -81,13 +86,14 @@ impl MixtureOfAgents {
                 let conversation = conversation.clone();
                 let _task = task.to_owned();
                 async move {
-                    let answer = worker
-                        .run_shared(&conversation, None, None)
-                        .await
-                        .map_err(|e| SwarmsError::Agent {
-                            agent: worker.name.clone(),
-                            message: e.to_string(),
-                        })?;
+                    let answer =
+                        worker
+                            .run_shared(&conversation, None, None)
+                            .await
+                            .map_err(|e| SwarmsError::Agent {
+                                agent: worker.name.clone(),
+                                message: e.to_string(),
+                            })?;
                     Ok::<_, SwarmsError>((worker.name.clone(), answer))
                 }
             })
@@ -96,7 +102,12 @@ impl MixtureOfAgents {
         let mut parts = Vec::new();
         for result in results {
             let (name, answer) = result?;
-            conversation.add(&format!("{name} (layer {}/{})", layer + 1, self.layers), answer.clone(), None, None);
+            conversation.add(
+                &format!("{name} (layer {}/{})", layer + 1, self.layers),
+                answer.clone(),
+                None,
+                None,
+            );
             parts.push(format!("{name}: {answer}"));
         }
         Ok(parts.join("\n\n"))
@@ -157,17 +168,23 @@ impl_structure!(MixtureOfAgents, SwarmType::MixtureOfAgents);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::ScriptedLlm;
+    use crate::swarms::structures::SwarmStructure as _;
 
     #[tokio::test]
     async fn layers_then_aggregator() {
         let make = |name: &str, text: &str| {
-            Arc::new(SwarmAgent::new(name, Arc::new(ScriptedLlm::from_texts(vec![text]))))
+            Arc::new(SwarmAgent::new(
+                name,
+                Arc::new(ScriptedLlm::from_texts(vec![text])),
+            ))
         };
         let aggregator = Arc::new(
-            SwarmAgent::builder("Aggregator", Arc::new(ScriptedLlm::from_texts(vec!["FINAL-SYNTH"])))
-                .build(),
+            SwarmAgent::builder(
+                "Aggregator",
+                Arc::new(ScriptedLlm::from_texts(vec!["FINAL-SYNTH"])),
+            )
+            .build(),
         );
         let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])));
         let swarm = MixtureOfAgents::new(

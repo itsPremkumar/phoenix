@@ -68,8 +68,10 @@ const PROVIDERS: [(&str, &str, &str); 8] = [
 
 /// Phoenix's additional first-party channels. They are catalogued for the
 /// existing frontend surface but have no Alpha credential forms.
-const PHOENIX_ONLY_PROVIDERS: [(&str, &str); 2] =
-    [("webhook", "Signed inbound webhook"), ("email", "SMTP/IMAP transport")];
+const PHOENIX_ONLY_PROVIDERS: [(&str, &str); 2] = [
+    ("webhook", "Signed inbound webhook"),
+    ("email", "SMTP/IMAP transport"),
+];
 
 /// Alpha's binding-code TTL and per-provider pending cap.
 const BINDING_TTL_SECONDS: i64 = 600;
@@ -80,14 +82,32 @@ const MASKED_SECRET: &str = "********";
 fn provider_fields(provider: &str) -> &'static [(&'static str, &'static str, bool, bool)] {
     // (name, label, secret, required) — Alpha's `_CREDENTIAL_FIELDS` table.
     match provider {
-        "telegram" => &[("bot_token", "Bot token", true, true), ("bot_username", "Bot username", false, false)],
-        "slack" => &[("bot_token", "Bot token", true, true), ("app_token", "App token", true, true)],
+        "telegram" => &[
+            ("bot_token", "Bot token", true, true),
+            ("bot_username", "Bot username", false, false),
+        ],
+        "slack" => &[
+            ("bot_token", "Bot token", true, true),
+            ("app_token", "App token", true, true),
+        ],
         "discord" => &[("bot_token", "Bot token", true, true)],
-        "feishu" => &[("app_id", "App ID", false, true), ("app_secret", "App secret", true, true)],
-        "dingtalk" => &[("client_id", "Client ID", false, true), ("client_secret", "Client secret", true, true)],
+        "feishu" => &[
+            ("app_id", "App ID", false, true),
+            ("app_secret", "App secret", true, true),
+        ],
+        "dingtalk" => &[
+            ("client_id", "Client ID", false, true),
+            ("client_secret", "Client secret", true, true),
+        ],
         "wechat" => &[("bot_token", "Bot token", true, true)],
-        "wecom" => &[("bot_id", "Bot ID", false, true), ("bot_secret", "Bot secret", true, true)],
-        "buzz" => &[("relay_url", "Relay URL", false, true), ("private_key", "Private key (hex or nsec)", true, true)],
+        "wecom" => &[
+            ("bot_id", "Bot ID", false, true),
+            ("bot_secret", "Bot secret", true, true),
+        ],
+        "buzz" => &[
+            ("relay_url", "Relay URL", false, true),
+            ("private_key", "Private key (hex or nsec)", true, true),
+        ],
         _ => &[],
     }
 }
@@ -96,7 +116,11 @@ fn provider_display(provider: &str) -> &str {
     PROVIDERS
         .iter()
         .map(|(id, display, auth_mode)| (*id, *display, *auth_mode))
-        .chain(PHOENIX_ONLY_PROVIDERS.iter().map(|(id, display)| (*id, *display, "credential")))
+        .chain(
+            PHOENIX_ONLY_PROVIDERS
+                .iter()
+                .map(|(id, display)| (*id, *display, "credential")),
+        )
         .find(|(id, _, _)| *id == provider)
         .map(|(_, display, _)| display)
         .unwrap_or(provider)
@@ -122,12 +146,19 @@ fn provider_has_transport(provider: &str) -> bool {
 /// Encrypt a provider secret with AES-256-GCM. The key is deliberately external to
 /// SurrealDB so a database backup alone cannot reveal credentials. Operators must set
 /// PHOENIX_CREDENTIAL_KEY to base64-encoded 32-byte key material and back it up separately.
-pub(crate) fn encrypt_channel_secret(secret: &str, owner_id: &str, provider: &str, field: &str) -> Result<Value, String> {
+pub(crate) fn encrypt_channel_secret(
+    secret: &str,
+    owner_id: &str,
+    provider: &str,
+    field: &str,
+) -> Result<Value, String> {
     let key = std::env::var("PHOENIX_CREDENTIAL_KEY")
         .map_err(|_| "PHOENIX_CREDENTIAL_KEY is required to save channel credentials".to_owned())?;
     let key = base64::engine::general_purpose::STANDARD
         .decode(key.trim())
-        .map_err(|_| "PHOENIX_CREDENTIAL_KEY must be base64-encoded 32-byte key material".to_owned())?;
+        .map_err(|_| {
+            "PHOENIX_CREDENTIAL_KEY must be base64-encoded 32-byte key material".to_owned()
+        })?;
     let key: [u8; 32] = key
         .try_into()
         .map_err(|_| "PHOENIX_CREDENTIAL_KEY must decode to exactly 32 bytes".to_owned())?;
@@ -138,7 +169,10 @@ pub(crate) fn encrypt_channel_secret(secret: &str, owner_id: &str, provider: &st
     let ciphertext = cipher
         .encrypt(
             Nonce::from_slice(&nonce[..12]),
-            Payload { msg: secret.as_bytes(), aad: aad.as_bytes() },
+            Payload {
+                msg: secret.as_bytes(),
+                aad: aad.as_bytes(),
+            },
         )
         .map_err(|_| "channel credential encryption failed".to_owned())?;
     Ok(json!({
@@ -169,7 +203,9 @@ pub(crate) fn decrypt_channel_secret(
         .map_err(|_| "PHOENIX_CREDENTIAL_KEY is required to use channel credentials".to_owned())?;
     let key = base64::engine::general_purpose::STANDARD
         .decode(key.trim())
-        .map_err(|_| "PHOENIX_CREDENTIAL_KEY must be base64-encoded 32-byte key material".to_owned())?;
+        .map_err(|_| {
+            "PHOENIX_CREDENTIAL_KEY must be base64-encoded 32-byte key material".to_owned()
+        })?;
     let key: [u8; 32] = key
         .try_into()
         .map_err(|_| "PHOENIX_CREDENTIAL_KEY must decode to exactly 32 bytes".to_owned())?;
@@ -196,7 +232,10 @@ pub(crate) fn decrypt_channel_secret(
     let plaintext = cipher
         .decrypt(
             Nonce::from_slice(&nonce),
-            Payload { msg: &ciphertext, aad: aad.as_bytes() },
+            Payload {
+                msg: &ciphertext,
+                aad: aad.as_bytes(),
+            },
         )
         .map_err(|_| "channel credential authentication failed".to_owned())?;
     String::from_utf8(plaintext)
@@ -215,12 +254,19 @@ fn credential_encryption_unavailable(message: impl AsRef<str>) -> Response {
         .into_response()
 }
 
-fn masked_provider_values(provider: &str, record: Option<&phoenix_storage_surrealdb::capability_ledger::LedgerRecord>) -> Value {
+fn masked_provider_values(
+    provider: &str,
+    record: Option<&phoenix_storage_surrealdb::capability_ledger::LedgerRecord>,
+) -> Value {
     let mut values = serde_json::Map::new();
     let body = record.map(|row| &row.body);
     for (name, _, secret, _) in provider_fields(provider) {
         if *secret {
-            if body.and_then(|body| body.get("encrypted_values")).and_then(|values| values.get(*name)).is_some() {
+            if body
+                .and_then(|body| body.get("encrypted_values"))
+                .and_then(|values| values.get(*name))
+                .is_some()
+            {
                 values.insert((*name).to_owned(), json!(MASKED_SECRET));
             }
         } else if let Some(value) = body
@@ -254,7 +300,14 @@ pub fn router() -> Router<AppState> {
 }
 
 fn reject_secrets(body: &Value) -> Result<(), Response> {
-    for field in ["token", "bot_token", "api_key", "secret", "password", "app_secret"] {
+    for field in [
+        "token",
+        "bot_token",
+        "api_key",
+        "secret",
+        "password",
+        "app_secret",
+    ] {
         if body.get(field).is_some() {
             return Err(bad(format!(
                 "`{field}` must not be sent at the top level; use the supported provider field under `values` so Phoenix can encrypt it before storage"
@@ -279,7 +332,12 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
     };
     let live: Vec<String> = {
         let manager = state.channels.read().await;
-        manager.health().await.into_iter().map(|(id, _)| id).collect()
+        manager
+            .health()
+            .await
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect()
     };
     let providers: Vec<Value> = PROVIDERS
         .iter()
@@ -402,13 +460,20 @@ async fn set_runtime_config(
     if let Some(values) = body.get("values").and_then(Value::as_object) {
         let fields = provider_fields(&channel);
         if fields.is_empty() {
-            return bad(format!("Phoenix does not have a credential configuration for `{channel}`"));
+            return bad(format!(
+                "Phoenix does not have a credential configuration for `{channel}`"
+            ));
         }
         if values.values().any(|value| !value.is_string()) {
             return bad("every configured channel credential value must be a string");
         }
-        if let Some(unknown) = values.keys().find(|key| !fields.iter().any(|(name, _, _, _)| *name == key.as_str())) {
-            return bad(format!("`{unknown}` is not a configurable field for `{channel}`"));
+        if let Some(unknown) = values
+            .keys()
+            .find(|key| !fields.iter().any(|(name, _, _, _)| *name == key.as_str()))
+        {
+            return bad(format!(
+                "`{unknown}` is not a configurable field for `{channel}`"
+            ));
         }
         let existing = match ledger.get(RUNTIME, &channel).await {
             Ok(existing) => existing,
@@ -474,7 +539,14 @@ async fn set_runtime_config(
         });
         match upsert_runtime(&ledger, &channel, record, "configured").await {
             Ok(()) => {
-                let _ = journal(&ledger, RUNTIME, &channel, "runtime_config_set", json!({"credential_values_encrypted": true})).await;
+                let _ = journal(
+                    &ledger,
+                    RUNTIME,
+                    &channel,
+                    "runtime_config_set",
+                    json!({"credential_values_encrypted": true}),
+                )
+                .await;
                 let required_configured = fields
                     .iter()
                     .filter(|(_, _, _, required)| *required)
@@ -482,7 +554,10 @@ async fn set_runtime_config(
                         if *secret {
                             encrypted_values.contains_key(*name)
                         } else {
-                            settings.get(*name).and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty())
+                            settings
+                                .get(*name)
+                                .and_then(Value::as_str)
+                                .is_some_and(|value| !value.trim().is_empty())
                         }
                     });
                 return created(json!({
@@ -536,7 +611,14 @@ async fn clear_runtime_config(
     };
     match ledger.delete(RUNTIME, &channel).await {
         Ok(true) => {
-            let _ = journal(&ledger, RUNTIME, &channel, "runtime_config_cleared", json!({})).await;
+            let _ = journal(
+                &ledger,
+                RUNTIME,
+                &channel,
+                "runtime_config_cleared",
+                json!({}),
+            )
+            .await;
             ok(json!({"channel": channel, "cleared": true, "applies_on_restart": true}))
         }
         Ok(false) => not_found(format!("runtime configuration for `{channel}`")),
@@ -575,8 +657,14 @@ async fn record_action(
     });
     match ledger.put(ACTION, &id, "requested", record, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, ACTION, &id, "channel_action",
-                json!({"channel": channel, "kind": kind})).await;
+            let _ = journal(
+                &ledger,
+                ACTION,
+                &id,
+                "channel_action",
+                json!({"channel": channel, "kind": kind}),
+            )
+            .await;
             (
                 axum::http::StatusCode::ACCEPTED,
                 Json(json!({
@@ -622,16 +710,26 @@ async fn connect_channel(
     // A provider that is not configured cannot be connected, matching Alpha's
     // enabled+configured gate before a code is minted.
     let fields = provider_fields(&channel);
-    let required_ready = fields
-        .iter()
-        .filter(|(_, _, _, required)| *required)
-        .all(|(name, _, secret, _)| {
-            if *secret {
-                config.body.get("encrypted_values").and_then(|values| values.get(*name)).is_some()
-            } else {
-                config.body.get("settings").and_then(|settings| settings.get(*name)).and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty())
-            }
-        });
+    let required_ready =
+        fields
+            .iter()
+            .filter(|(_, _, _, required)| *required)
+            .all(|(name, _, secret, _)| {
+                if *secret {
+                    config
+                        .body
+                        .get("encrypted_values")
+                        .and_then(|values| values.get(*name))
+                        .is_some()
+                } else {
+                    config
+                        .body
+                        .get("settings")
+                        .and_then(|settings| settings.get(*name))
+                        .and_then(Value::as_str)
+                        .is_some_and(|value| !value.trim().is_empty())
+                }
+            });
     if !required_ready {
         let display = provider_display(&channel);
         return conflict(format!(
@@ -655,7 +753,11 @@ async fn connect_channel(
             row.body.get("provider").and_then(Value::as_str) == Some(channel.as_str())
                 && row.body.get("owner").and_then(Value::as_str) == Some(owner.as_str())
                 && row.body.get("consumed").and_then(Value::as_bool) != Some(true)
-                && row.body.get("expires_at").and_then(Value::as_i64).is_some_and(|expires| expires > now)
+                && row
+                    .body
+                    .get("expires_at")
+                    .and_then(Value::as_i64)
+                    .is_some_and(|expires| expires > now)
         })
         .count();
     if pending >= MAX_PENDING_CODES_PER_PROVIDER {
@@ -669,8 +771,8 @@ async fn connect_channel(
     // base64url alphabet. `Uuid::new_v4()` is the same 128 uniformly random
     // bits (the v4 layout is random except the version/variant nibbles).
     use base64::Engine as _;
-    let code = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .encode(uuid::Uuid::new_v4().as_bytes());
+    let code =
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(uuid::Uuid::new_v4().as_bytes());
     let expires_at = now + BINDING_TTL_SECONDS;
     let state_id = new_id("chanstate");
     let state_record = json!({
@@ -687,9 +789,15 @@ async fn connect_channel(
     {
         return map_error(error);
     }
-    let _ = journal(&ledger, BINDING_STATE, &state_id, "binding_code_minted", json!({
-        "provider": channel,
-    }))
+    let _ = journal(
+        &ledger,
+        BINDING_STATE,
+        &state_id,
+        "binding_code_minted",
+        json!({
+            "provider": channel,
+        }),
+    )
     .await;
 
     // Telegram is the one deep-link provider: the URL carries the bot username
@@ -832,11 +940,23 @@ async fn redeem_binding(
             consumed["consumed_by"] = json!(connection_id);
             consumed["consumed_at"] = json!(now);
             let _ = ledger
-                .put(BINDING_STATE, &pending.record_id, "consumed", consumed, Some(pending.version))
+                .put(
+                    BINDING_STATE,
+                    &pending.record_id,
+                    "consumed",
+                    consumed,
+                    Some(pending.version),
+                )
                 .await;
-            let _ = journal(&ledger, CONNECTION, &connection_id, "channel_connection_opened", json!({
-                "provider": channel,
-            }))
+            let _ = journal(
+                &ledger,
+                CONNECTION,
+                &connection_id,
+                "channel_connection_opened",
+                json!({
+                    "provider": channel,
+                }),
+            )
             .await;
             created(json!({
                 "connection": record.body,
@@ -848,10 +968,7 @@ async fn redeem_binding(
 }
 
 /// The owner's durable channel connections, in Alpha's response shape.
-async fn list_connections(
-    State(state): State<AppState>,
-    principal: Principal,
-) -> Response {
+async fn list_connections(State(state): State<AppState>, principal: Principal) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -902,7 +1019,9 @@ async fn activate_channel(
         Err(error) => return map_error(error),
     };
     if record.state == "disabled" {
-        return conflict(format!("`{channel}` runtime configuration is disabled; set it again to activate"));
+        return conflict(format!(
+            "`{channel}` runtime configuration is disabled; set it again to activate"
+        ));
     }
     let decrypted = |name: &str| -> Result<String, Response> {
         let envelope = record
@@ -911,7 +1030,9 @@ async fn activate_channel(
             .and_then(|values| values.get(name))
             .cloned()
             .ok_or_else(|| {
-                bad(format!("`{name}` is not stored for `{channel}`; set the runtime configuration first"))
+                bad(format!(
+                    "`{name}` is not stored for `{channel}`; set the runtime configuration first"
+                ))
             })?;
         decrypt_channel_secret(&envelope, &owner, &channel, name)
             .map_err(|error| credential_encryption_unavailable(error))
@@ -925,58 +1046,70 @@ async fn activate_channel(
             .map(str::to_owned)
     };
     use phoenix_channels::manager::ChannelConfig;
-    let adapter: std::sync::Arc<dyn phoenix_channels::manager::ChannelAdapter> = match channel.as_str() {
-        "feishu" => {
-            let app_id = setting("app_id").unwrap_or_default();
-            let app_secret = match decrypted("app_secret") {
-                Ok(value) => value,
-                Err(response) => return response,
-            };
-            std::sync::Arc::new(phoenix_channels::relay::FeishuAdapter::new(app_id, app_secret))
-        }
-        "dingtalk" => {
-            // Phoenix's DingTalk transport is the custom-robot webhook: the
-            // stored client_id carries the robot's access token and the
-            // client_secret its optional signing secret. That mapping is a
-            // recorded difference from Alpha's enterprise-app credentials.
-            let access_token = setting("client_id").unwrap_or_default();
-            let secret = decrypted("client_secret").ok();
-            std::sync::Arc::new(phoenix_channels::relay::DingTalkAdapter::new(access_token, secret))
-        }
-        "wecom" => {
-            let key = match decrypted("bot_secret") {
-                Ok(value) => value,
-                Err(response) => return response,
-            };
-            std::sync::Arc::new(phoenix_channels::relay::WeComAdapter::new(key))
-        }
-        "wechat" => std::sync::Arc::new(phoenix_channels::relay::WeChatAdapter::new(true)),
-        "buzz" => std::sync::Arc::new(phoenix_channels::relay::BuzzAdapter::new(true)),
-        "telegram" => {
-            let token = match decrypted("bot_token") {
-                Ok(value) => value,
-                Err(response) => return response,
-            };
-            std::sync::Arc::new(phoenix_channels::telegram::TelegramAdapter::new(token))
-        }
-        "discord" => {
-            let token = match decrypted("bot_token") {
-                Ok(value) => value,
-                Err(response) => return response,
-            };
-            std::sync::Arc::new(phoenix_channels::discord_slack::DiscordAdapter::new(token, Vec::new()))
-        }
-        "slack" => {
-            let token = match decrypted("bot_token") {
-                Ok(value) => value,
-                Err(response) => return response,
-            };
-            std::sync::Arc::new(phoenix_channels::discord_slack::SlackAdapter::new(token, Vec::new()))
-        }
-        other => {
-            return bad(format!("`{other}` has no activatable adapter"));
-        }
-    };
+    let adapter: std::sync::Arc<dyn phoenix_channels::manager::ChannelAdapter> =
+        match channel.as_str() {
+            "feishu" => {
+                let app_id = setting("app_id").unwrap_or_default();
+                let app_secret = match decrypted("app_secret") {
+                    Ok(value) => value,
+                    Err(response) => return response,
+                };
+                std::sync::Arc::new(phoenix_channels::relay::FeishuAdapter::new(
+                    app_id, app_secret,
+                ))
+            }
+            "dingtalk" => {
+                // Phoenix's DingTalk transport is the custom-robot webhook: the
+                // stored client_id carries the robot's access token and the
+                // client_secret its optional signing secret. That mapping is a
+                // recorded difference from Alpha's enterprise-app credentials.
+                let access_token = setting("client_id").unwrap_or_default();
+                let secret = decrypted("client_secret").ok();
+                std::sync::Arc::new(phoenix_channels::relay::DingTalkAdapter::new(
+                    access_token,
+                    secret,
+                ))
+            }
+            "wecom" => {
+                let key = match decrypted("bot_secret") {
+                    Ok(value) => value,
+                    Err(response) => return response,
+                };
+                std::sync::Arc::new(phoenix_channels::relay::WeComAdapter::new(key))
+            }
+            "wechat" => std::sync::Arc::new(phoenix_channels::relay::WeChatAdapter::new(true)),
+            "buzz" => std::sync::Arc::new(phoenix_channels::relay::BuzzAdapter::new(true)),
+            "telegram" => {
+                let token = match decrypted("bot_token") {
+                    Ok(value) => value,
+                    Err(response) => return response,
+                };
+                std::sync::Arc::new(phoenix_channels::telegram::TelegramAdapter::new(token))
+            }
+            "discord" => {
+                let token = match decrypted("bot_token") {
+                    Ok(value) => value,
+                    Err(response) => return response,
+                };
+                std::sync::Arc::new(phoenix_channels::discord_slack::DiscordAdapter::new(
+                    token,
+                    Vec::new(),
+                ))
+            }
+            "slack" => {
+                let token = match decrypted("bot_token") {
+                    Ok(value) => value,
+                    Err(response) => return response,
+                };
+                std::sync::Arc::new(phoenix_channels::discord_slack::SlackAdapter::new(
+                    token,
+                    Vec::new(),
+                ))
+            }
+            other => {
+                return bad(format!("`{other}` has no activatable adapter"));
+            }
+        };
     let health = adapter.health().await;
     let mut manager = state.channels.write().await;
     manager.register(
@@ -987,9 +1120,15 @@ async fn activate_channel(
         },
     );
     let health_word = health.as_str();
-    let _ = journal(&ledger, RUNTIME, &channel, "adapter_activated", json!({
-        "health": health_word,
-    }))
+    let _ = journal(
+        &ledger,
+        RUNTIME,
+        &channel,
+        "adapter_activated",
+        json!({
+            "health": health_word,
+        }),
+    )
     .await;
     ok(json!({
         "channel": channel,
@@ -1020,17 +1159,29 @@ async fn disconnect_channel(
     // A redeemed connection record disconnects by its own id first: the
     // binding is revoked, not just disabled.
     if let Ok(Some(connection)) = ledger.get(CONNECTION, &connection_id).await {
-        match mutate_with_state(&ledger, CONNECTION, &connection_id, Some("disconnected"), |current| {
-            current["status"] = json!("disconnected");
-            current["disconnected_at"] = json!(crate::routes::iso_now());
-            Ok(())
-        })
+        match mutate_with_state(
+            &ledger,
+            CONNECTION,
+            &connection_id,
+            Some("disconnected"),
+            |current| {
+                current["status"] = json!("disconnected");
+                current["disconnected_at"] = json!(crate::routes::iso_now());
+                Ok(())
+            },
+        )
         .await
         {
             Ok(_) => {
-                let _ = journal(&ledger, CONNECTION, &connection_id, "channel_connection_closed", json!({
-                    "provider": connection.body.get("provider"),
-                }))
+                let _ = journal(
+                    &ledger,
+                    CONNECTION,
+                    &connection_id,
+                    "channel_connection_closed",
+                    json!({
+                        "provider": connection.body.get("provider"),
+                    }),
+                )
                 .await;
                 return ok(json!({
                     "connection_id": connection_id,
@@ -1051,7 +1202,9 @@ async fn disconnect_channel(
     let record = match ledger.get(RUNTIME, &channel).await {
         Ok(Some(record)) => record,
         Ok(None) => {
-            return not_found(format!("runtime configuration for connection `{connection_id}`"))
+            return not_found(format!(
+                "runtime configuration for connection `{connection_id}`"
+            ))
         }
         Err(error) => return map_error(error),
     };
@@ -1064,8 +1217,14 @@ async fn disconnect_channel(
     .await
     {
         Ok(_) => {
-            let _ = journal(&ledger, RUNTIME, &channel, "connection_removed",
-                json!({"connection_id": connection_id})).await;
+            let _ = journal(
+                &ledger,
+                RUNTIME,
+                &channel,
+                "connection_removed",
+                json!({"connection_id": connection_id}),
+            )
+            .await;
             ok(json!({
                 "connection_id": connection_id,
                 "channel": channel,

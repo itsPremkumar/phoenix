@@ -23,8 +23,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use phoenix_core::ToolOutput;
 use crate::{DecisionCache, DecisionKey, DecisionMode, Lookup};
+use phoenix_core::ToolOutput;
 
 /// The tools whose answers may be reused.
 pub fn is_cacheable(tool: &str) -> bool {
@@ -147,9 +147,15 @@ mod tests {
     async fn the_cache_serves_a_repeated_read_in_live_mode() {
         let cache = new_cache(DecisionMode::Live);
         let arguments = json!({"path": "a.txt"});
-        let output = resolve(&cache, "fs_read", &arguments, "fp", || async { ToolOutput::ok("the contents") }).await;
+        let output = resolve(&cache, "fs_read", &arguments, "fp", || async {
+            ToolOutput::ok("the contents")
+        })
+        .await;
         assert_eq!(output.content, "the contents");
-        let second = resolve(&cache, "fs_read", &arguments, "fp", || async { panic!("the work must not run again") }).await;
+        let second = resolve(&cache, "fs_read", &arguments, "fp", || async {
+            panic!("the work must not run again")
+        })
+        .await;
         assert_eq!(second.content, "the contents");
     }
 
@@ -157,8 +163,14 @@ mod tests {
     async fn the_cache_does_the_work_again_in_shadow_mode() {
         let cache = new_cache(DecisionMode::Shadow);
         let arguments = json!({"path": "a.txt"});
-        resolve(&cache, "fs_read", &arguments, "fp", || async { ToolOutput::ok("first") }).await;
-        let second = resolve(&cache, "fs_read", &arguments, "fp", || async { ToolOutput::ok("second") }).await;
+        resolve(&cache, "fs_read", &arguments, "fp", || async {
+            ToolOutput::ok("first")
+        })
+        .await;
+        let second = resolve(&cache, "fs_read", &arguments, "fp", || async {
+            ToolOutput::ok("second")
+        })
+        .await;
         assert_eq!(second.content, "second");
     }
 
@@ -166,8 +178,14 @@ mod tests {
     async fn a_different_fingerprint_is_a_miss() {
         let cache = new_cache(DecisionMode::Live);
         let arguments = json!({"path": "a.txt"});
-        resolve(&cache, "fs_read", &arguments, "fp-1", || async { ToolOutput::ok("first") }).await;
-        let second = resolve(&cache, "fs_read", &arguments, "fp-2", || async { ToolOutput::ok("second") }).await;
+        resolve(&cache, "fs_read", &arguments, "fp-1", || async {
+            ToolOutput::ok("first")
+        })
+        .await;
+        let second = resolve(&cache, "fs_read", &arguments, "fp-2", || async {
+            ToolOutput::ok("second")
+        })
+        .await;
         assert_eq!(second.content, "second");
     }
 }

@@ -4,7 +4,7 @@
 //! it healthy* — from the registries that already exist. A registry that could not be read
 //! reports `count: null`, never `0`: an unreadable registry is not an empty one.
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 /// The health of one registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

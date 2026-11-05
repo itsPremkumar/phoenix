@@ -400,44 +400,91 @@ impl TaskRepository for SurrealTaskRepository {
 
     async fn task_dispatch_blockers(&self, task_id: TaskId) -> Result<Vec<String>> {
         let owner = self.owner_id.clone();
-        self.core.engine().transaction(move |transaction| Box::pin(async move {
-            let tasks: Vec<TaskRecord> = super::task_dispatch::query(transaction,
-                "SELECT * FROM $task WHERE owner_id = $owner;",
-                vec![("task", value(Self::id("task", &task_id.to_string()))), ("owner", value(owner.clone()))],
-            ).await?;
-            match tasks.first() {
-                Some(task) => Ok(Some(super::task_dispatch::check(transaction, task, &owner).await?.blockers)),
-                None => Ok(None),
-            }
-        })).await.map_err(Self::error)?.ok_or_else(|| crate::task_repository::task_not_found(task_id))
+        self.core
+            .engine()
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let tasks: Vec<TaskRecord> = super::task_dispatch::query(
+                        transaction,
+                        "SELECT * FROM $task WHERE owner_id = $owner;",
+                        vec![
+                            ("task", value(Self::id("task", &task_id.to_string()))),
+                            ("owner", value(owner.clone())),
+                        ],
+                    )
+                    .await?;
+                    match tasks.first() {
+                        Some(task) => Ok(Some(
+                            super::task_dispatch::check(transaction, task, &owner)
+                                .await?
+                                .blockers,
+                        )),
+                        None => Ok(None),
+                    }
+                })
+            })
+            .await
+            .map_err(Self::error)?
+            .ok_or_else(|| crate::task_repository::task_not_found(task_id))
     }
 
-    async fn task_goal_budget(&self, task_id: TaskId) -> Result<Option<crate::TaskGoalBudgetState>> {
+    async fn task_goal_budget(
+        &self,
+        task_id: TaskId,
+    ) -> Result<Option<crate::TaskGoalBudgetState>> {
         let owner = self.owner_id.clone();
-        self.core.engine().transaction(move |transaction| Box::pin(async move {
-            let tasks: Vec<TaskRecord> = super::task_dispatch::query(transaction,
-                "SELECT * FROM $task WHERE owner_id = $owner;",
-                vec![("task", value(Self::id("task", &task_id.to_string()))), ("owner", value(owner.clone()))],
-            ).await?;
-            match tasks.first() {
-                Some(task) => Ok(Some(super::task_dispatch::goal_budget(transaction, task, &owner).await?)),
-                None => Ok(None),
-            }
-        })).await.map_err(Self::error)?.ok_or_else(|| crate::task_repository::task_not_found(task_id))
+        self.core
+            .engine()
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let tasks: Vec<TaskRecord> = super::task_dispatch::query(
+                        transaction,
+                        "SELECT * FROM $task WHERE owner_id = $owner;",
+                        vec![
+                            ("task", value(Self::id("task", &task_id.to_string()))),
+                            ("owner", value(owner.clone())),
+                        ],
+                    )
+                    .await?;
+                    match tasks.first() {
+                        Some(task) => Ok(Some(
+                            super::task_dispatch::goal_budget(transaction, task, &owner).await?,
+                        )),
+                        None => Ok(None),
+                    }
+                })
+            })
+            .await
+            .map_err(Self::error)?
+            .ok_or_else(|| crate::task_repository::task_not_found(task_id))
     }
 
     async fn task_swarm_budget(&self, task_id: TaskId) -> Result<Option<SwarmBudgetState>> {
         let owner = self.owner_id.clone();
-        self.core.engine().transaction(move |transaction| Box::pin(async move {
-            let tasks: Vec<TaskRecord> = super::task_dispatch::query(transaction,
-                "SELECT * FROM $task WHERE owner_id = $owner;",
-                vec![("task", value(Self::id("task", &task_id.to_string()))), ("owner", value(owner.clone()))],
-            ).await?;
-            match tasks.first() {
-                Some(task) => Ok(Some(super::task_dispatch::swarm_budget(transaction, task, &owner).await?)),
-                None => Ok(None),
-            }
-        })).await.map_err(Self::error)?.ok_or_else(|| crate::task_repository::task_not_found(task_id))
+        self.core
+            .engine()
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let tasks: Vec<TaskRecord> = super::task_dispatch::query(
+                        transaction,
+                        "SELECT * FROM $task WHERE owner_id = $owner;",
+                        vec![
+                            ("task", value(Self::id("task", &task_id.to_string()))),
+                            ("owner", value(owner.clone())),
+                        ],
+                    )
+                    .await?;
+                    match tasks.first() {
+                        Some(task) => Ok(Some(
+                            super::task_dispatch::swarm_budget(transaction, task, &owner).await?,
+                        )),
+                        None => Ok(None),
+                    }
+                })
+            })
+            .await
+            .map_err(Self::error)?
+            .ok_or_else(|| crate::task_repository::task_not_found(task_id))
     }
 
     async fn list_goal_task_graph_rows(

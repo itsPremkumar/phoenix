@@ -1,7 +1,7 @@
 //! Kanban Board domain aggregate.
 
-use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use super::card::{CardStatus, KanbanCard};
 use super::column::{default_columns, KanbanColumn};

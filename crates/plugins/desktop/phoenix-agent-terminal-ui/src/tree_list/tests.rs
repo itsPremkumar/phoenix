@@ -5,11 +5,13 @@ use serde_json::Map;
 fn message_node(id: &str, parent: Option<&str>, timestamp: &str, text: &str) -> TreeNodeData {
     TreeNodeData {
         entry: FileEntry::Message {
-            message: phoenix_agent_types::session::AgentMessage::User(phoenix_agent_types::ai::UserMessage {
-                content: phoenix_agent_types::ai::UserContent::Text(text.to_string()),
-                timestamp: 0,
-                rest: Map::default(),
-            }),
+            message: phoenix_agent_types::session::AgentMessage::User(
+                phoenix_agent_types::ai::UserMessage {
+                    content: phoenix_agent_types::ai::UserContent::Text(text.to_string()),
+                    timestamp: 0,
+                    rest: Map::default(),
+                },
+            ),
             base: phoenix_agent_types::session::EntryBase {
                 id: Some(id.to_string()),
                 parent_id: parent.map(str::to_string),
@@ -25,21 +27,23 @@ fn message_node(id: &str, parent: Option<&str>, timestamp: &str, text: &str) -> 
 fn assistant_node(id: &str, parent: Option<&str>, timestamp: &str) -> TreeNodeData {
     TreeNodeData {
         entry: FileEntry::Message {
-            message: phoenix_agent_types::session::AgentMessage::Assistant(phoenix_agent_types::ai::AssistantMessage {
-                content: vec![],
-                api: "openai-completions".to_string(),
-                provider: "openai".to_string(),
-                model: "m".to_string(),
-                response_model: None,
-                response_id: None,
-                diagnostics: None,
-                usage: phoenix_agent_types::ai::Usage::default(),
-                stop_reason: phoenix_agent_types::ai::StopReason::Stop,
-                stop_reason_raw: None,
-                error_message: None,
-                timestamp: 0,
-                rest: Map::default(),
-            }),
+            message: phoenix_agent_types::session::AgentMessage::Assistant(
+                phoenix_agent_types::ai::AssistantMessage {
+                    content: vec![],
+                    api: "openai-completions".to_string(),
+                    provider: "openai".to_string(),
+                    model: "m".to_string(),
+                    response_model: None,
+                    response_id: None,
+                    diagnostics: None,
+                    usage: phoenix_agent_types::ai::Usage::default(),
+                    stop_reason: phoenix_agent_types::ai::StopReason::Stop,
+                    stop_reason_raw: None,
+                    error_message: None,
+                    timestamp: 0,
+                    rest: Map::default(),
+                },
+            ),
             base: phoenix_agent_types::session::EntryBase {
                 id: Some(id.to_string()),
                 parent_id: parent.map(str::to_string),

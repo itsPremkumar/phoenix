@@ -15,8 +15,8 @@ use phoenix_core::{PhoenixError, Result};
 use phoenix_models::embeddings::Embedder;
 use phoenix_storage_surrealdb::{
     FusedGraphRow, GraphChunkRow, GraphClaimRow, GraphCommunityRow, GraphDocumentRow,
-    GraphEntityRow, GraphRelationRow, GraphScope, GraphStats, SurrealConfig,
-    SurrealGraphRepository, SurrealEngine,
+    GraphEntityRow, GraphRelationRow, GraphScope, GraphStats, SurrealConfig, SurrealEngine,
+    SurrealGraphRepository,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -33,7 +33,7 @@ use crate::report;
 use crate::search as search_util;
 use crate::temporal;
 use crate::types::{
-    AnalysisReport, ClaimHit, ChunkHit, CommunityHit, EntityHit, GraphContextBundle, GraphIngest,
+    AnalysisReport, ChunkHit, ClaimHit, CommunityHit, EntityHit, GraphContextBundle, GraphIngest,
     GraphQuery, IngestReport, RelationHit, SearchMode, TraceSummary,
 };
 
@@ -98,8 +98,8 @@ impl GraphEngine {
         if dimensions != 0 && dimensions != GRAPH_EMBEDDING_DIMENSION {
             return Err(PhoenixError::Config(format!(
                 "the graph engine needs a {GRAPH_EMBEDDING_DIMENSION}-dimension embedder; \
-                 `{}` produces {dimensions}"
-                , embedder.model_name()
+                 `{}` produces {dimensions}",
+                embedder.model_name()
             )));
         }
         Ok(GraphEngine {
@@ -122,17 +122,17 @@ impl GraphEngine {
 
     /// Open a datastore and build the default offline engine over it.
     pub async fn open(config: &SurrealConfig) -> Result<Self> {
-        let engine = SurrealEngine::open(config)
-            .await
-            .map_err(|error| PhoenixError::Storage(format!("cannot open the graph datastore: {error}")))?;
+        let engine = SurrealEngine::open(config).await.map_err(|error| {
+            PhoenixError::Storage(format!("cannot open the graph datastore: {error}"))
+        })?;
         Self::offline(SurrealGraphRepository::from_engine(engine))
     }
 
     /// An engine over a throwaway in-memory datastore.
     pub async fn open_in_memory() -> Result<Self> {
-        let engine = SurrealEngine::open_in_memory()
-            .await
-            .map_err(|error| PhoenixError::Storage(format!("cannot open the graph datastore: {error}")))?;
+        let engine = SurrealEngine::open_in_memory().await.map_err(|error| {
+            PhoenixError::Storage(format!("cannot open the graph datastore: {error}"))
+        })?;
         Self::offline(SurrealGraphRepository::from_engine(engine))
     }
 
@@ -168,7 +168,9 @@ impl GraphEngine {
     /// Ingest one document: chunk, extract, merge, apply validity, persist.
     pub async fn ingest(&self, scope: &GraphScope, input: GraphIngest) -> Result<IngestReport> {
         if input.text.trim().is_empty() {
-            return Err(PhoenixError::Invalid("cannot ingest an empty document".into()));
+            return Err(PhoenixError::Invalid(
+                "cannot ingest an empty document".into(),
+            ));
         }
         let started = std::time::Instant::now();
         let document_hash = content_hash(&input.text);
@@ -195,12 +197,19 @@ impl GraphEngine {
 
         let document_id = Uuid::new_v4().to_string();
         let now = Datetime::now();
-        let chunks = chunking::chunk_text(&input.text, self.config.chunk_tokens, self.config.chunk_overlap);
+        let chunks = chunking::chunk_text(
+            &input.text,
+            self.config.chunk_tokens,
+            self.config.chunk_overlap,
+        );
 
         // 1. Persist the document shell.
         self.repository
             .upsert_document(GraphDocumentRow {
-                id: RecordId::new(phoenix_storage_surrealdb::schema::GRAPH_DOCUMENT_TABLE, document_id.clone()),
+                id: RecordId::new(
+                    phoenix_storage_surrealdb::schema::GRAPH_DOCUMENT_TABLE,
+                    document_id.clone(),
+                ),
                 document_id: document_id.clone(),
                 owner_id: scope.owner_id.clone(),
                 workspace: scope.workspace.clone(),
@@ -230,8 +239,15 @@ impl GraphEngine {
         }
 
         // 3. Persist chunks with their vectors.
-        let chunk_texts: Vec<String> = extractions.iter().map(|item| item.chunk.text.clone()).collect();
-        let chunk_vectors = self.embedder.embed_batch(&chunk_texts).await.unwrap_or_default();
+        let chunk_texts: Vec<String> = extractions
+            .iter()
+            .map(|item| item.chunk.text.clone())
+            .collect();
+        let chunk_vectors = self
+            .embedder
+            .embed_batch(&chunk_texts)
+            .await
+            .unwrap_or_default();
         let mut chunk_ids: Vec<String> = Vec::with_capacity(extractions.len());
         for (index, item) in extractions.iter().enumerate() {
             let chunk_id = Uuid::new_v4().to_string();
@@ -239,7 +255,10 @@ impl GraphEngine {
             self.repository
                 .put_chunk(
                     GraphChunkRow {
-                        id: RecordId::new(phoenix_storage_surrealdb::schema::GRAPH_CHUNK_TABLE, chunk_id.clone()),
+                        id: RecordId::new(
+                            phoenix_storage_surrealdb::schema::GRAPH_CHUNK_TABLE,
+                            chunk_id.clone(),
+                        ),
                         chunk_id: chunk_id.clone(),
                         owner_id: scope.owner_id.clone(),
                         workspace: scope.workspace.clone(),
@@ -315,7 +334,11 @@ impl GraphEngine {
             .values()
             .map(|row| format!("{}. {}", row.name, row.description))
             .collect();
-        let entity_vectors = self.embedder.embed_batch(&entity_texts).await.unwrap_or_default();
+        let entity_vectors = self
+            .embedder
+            .embed_batch(&entity_texts)
+            .await
+            .unwrap_or_default();
         let mut entity_vector_by_id: HashMap<String, Vec<f32>> = HashMap::new();
         for (index, row) in entity_cache.values().enumerate() {
             if let Some(vector) = entity_vectors.get(index) {
@@ -336,12 +359,14 @@ impl GraphEngine {
             .active_relations(scope)
             .await
             .map_err(Self::storage_error)?;
-        let mut relation_index: HashMap<(String, String, String), GraphRelationRow> = HashMap::new();
+        let mut relation_index: HashMap<(String, String, String), GraphRelationRow> =
+            HashMap::new();
         for row in &existing_relations {
             let key = relation_key(&row.from_entity, &row.to_entity, &row.predicate);
             relation_index.insert(key, row.clone());
         }
-        let mut merged_relations: HashMap<(String, String, String), GraphRelationRow> = HashMap::new();
+        let mut merged_relations: HashMap<(String, String, String), GraphRelationRow> =
+            HashMap::new();
         let mut contradictions = 0usize;
         for (index, item) in extractions.iter().enumerate() {
             let chunk_id = chunk_ids.get(index).cloned().unwrap_or_default();
@@ -377,8 +402,8 @@ impl GraphEngine {
                     },
                 };
                 let relation_id = Uuid::new_v4().to_string();
-                let valid_at = temporal::year_hint(&relation.fact)
-                    .and_then(temporal::datetime_from_year);
+                let valid_at =
+                    temporal::year_hint(&relation.fact).and_then(temporal::datetime_from_year);
                 let row = GraphRelationRow {
                     relation_id: relation_id.clone(),
                     owner_id: scope.owner_id.clone(),
@@ -405,7 +430,11 @@ impl GraphEngine {
             .values()
             .map(|row| row.fact.clone())
             .collect();
-        let relation_vectors = self.embedder.embed_batch(&relation_texts).await.unwrap_or_default();
+        let relation_vectors = self
+            .embedder
+            .embed_batch(&relation_texts)
+            .await
+            .unwrap_or_default();
         for (index, row) in merged_relations.values().enumerate() {
             let vector = relation_vectors.get(index).cloned();
             self.repository
@@ -450,7 +479,10 @@ impl GraphEngine {
                     .map(|row| row.entity_id.clone());
                 self.repository
                     .put_claim(GraphClaimRow {
-                        id: RecordId::new(phoenix_storage_surrealdb::schema::GRAPH_CLAIM_TABLE, Uuid::new_v4().to_string()),
+                        id: RecordId::new(
+                            phoenix_storage_surrealdb::schema::GRAPH_CLAIM_TABLE,
+                            Uuid::new_v4().to_string(),
+                        ),
                         claim_id: Uuid::new_v4().to_string(),
                         owner_id: scope.owner_id.clone(),
                         workspace: scope.workspace.clone(),
@@ -535,7 +567,8 @@ impl GraphEngine {
         }
 
         // Deterministic node order: entity ids sorted.
-        let mut ordered_ids: Vec<String> = entities.iter().map(|row| row.entity_id.clone()).collect();
+        let mut ordered_ids: Vec<String> =
+            entities.iter().map(|row| row.entity_id.clone()).collect();
         ordered_ids.sort();
         let index_of: HashMap<String, usize> = ordered_ids
             .iter()
@@ -577,18 +610,21 @@ impl GraphEngine {
         }
 
         let ranks = pagerank::pagerank(ordered_ids.len(), &rank_edges);
-        let levels = community::detect_levels(&graph_edges, ordered_ids.len(), self.config.max_levels);
+        let levels =
+            community::detect_levels(&graph_edges, ordered_ids.len(), self.config.max_levels);
 
         // Persist entity metrics with the level-0 community binding.
         let mut level0_id_of: HashMap<usize, String> = HashMap::new();
         let mut community_rows: Vec<Vec<GraphCommunityRow>> = Vec::with_capacity(levels.len());
         let mut membership_rows: Vec<Vec<(String, String)>> = Vec::with_capacity(levels.len());
-        let mut level_communities: Vec<Vec<(String, Vec<usize>)>> = Vec::with_capacity(levels.len());
+        let mut level_communities: Vec<Vec<(String, Vec<usize>)>> =
+            Vec::with_capacity(levels.len());
 
         for level in &levels {
             let mut rows: Vec<GraphCommunityRow> = Vec::with_capacity(level.communities.len());
             let mut memberships: Vec<(String, String)> = Vec::new();
-            let mut communities: Vec<(String, Vec<usize>)> = Vec::with_capacity(level.communities.len());
+            let mut communities: Vec<(String, Vec<usize>)> =
+                Vec::with_capacity(level.communities.len());
             for members in &level.communities {
                 if members.is_empty() {
                     continue;
@@ -625,10 +661,8 @@ impl GraphEngine {
                 } else {
                     (structural.title.clone(), structural.summary.clone())
                 };
-                let community_rank: f64 = members
-                    .iter()
-                    .filter_map(|index| ranks.get(*index))
-                    .sum();
+                let community_rank: f64 =
+                    members.iter().filter_map(|index| ranks.get(*index)).sum();
                 rows.push(GraphCommunityRow {
                     id: RecordId::new(
                         phoenix_storage_surrealdb::schema::GRAPH_COMMUNITY_TABLE,
@@ -768,7 +802,11 @@ impl GraphEngine {
             .search_entities_hybrid(scope, &text, vector, query.pool, query.pool)
             .await
             .map_err(Self::storage_error)?;
-        let seed_ids: Vec<String> = fused.iter().take(query.top_k).map(|row| row.id.clone()).collect();
+        let seed_ids: Vec<String> = fused
+            .iter()
+            .take(query.top_k)
+            .map(|row| row.id.clone())
+            .collect();
         let rows = self
             .repository
             .entities_by_ids(scope, &seed_ids)
@@ -799,14 +837,21 @@ impl GraphEngine {
         Ok((fused, hits, trace))
     }
 
-    async fn query_local(&self, scope: &GraphScope, query: &GraphQuery) -> Result<GraphContextBundle> {
+    async fn query_local(
+        &self,
+        scope: &GraphScope,
+        query: &GraphQuery,
+    ) -> Result<GraphContextBundle> {
         let (fused, mut entity_hits, mut trace) = self.hybrid_seeds(scope, query).await?;
         if entity_hits.is_empty() {
             let mut bundle = GraphContextBundle::empty(SearchMode::Local, &query.query);
             bundle.trace = trace;
             return Ok(bundle);
         }
-        let seed_ids: Vec<String> = entity_hits.iter().map(|hit| hit.entity_id.clone()).collect();
+        let seed_ids: Vec<String> = entity_hits
+            .iter()
+            .map(|hit| hit.entity_id.clone())
+            .collect();
         let edges = self
             .repository
             .relations_touching(scope, &seed_ids, query.include_expired)
@@ -817,11 +862,16 @@ impl GraphEngine {
             .render_relations(scope, &edges, fused, query.top_k.saturating_mul(2))
             .await?;
         for (entity, _score) in extra_entities {
-            if !entity_hits.iter().any(|hit| hit.entity_id == entity.entity_id) {
+            if !entity_hits
+                .iter()
+                .any(|hit| hit.entity_id == entity.entity_id)
+            {
                 entity_hits.push(entity);
             }
         }
-        let chunk_hits = self.chunks_for(scope, &seed_ids, query.top_k.saturating_mul(2)).await?;
+        let chunk_hits = self
+            .chunks_for(scope, &seed_ids, query.top_k.saturating_mul(2))
+            .await?;
         let claims = self.claims_for_entities(scope, &seed_ids, 5).await?;
         entity_hits.sort_by(|a, b| {
             b.score
@@ -843,10 +893,18 @@ impl GraphEngine {
         })
     }
 
-    async fn query_global(&self, scope: &GraphScope, query: &GraphQuery) -> Result<GraphContextBundle> {
+    async fn query_global(
+        &self,
+        scope: &GraphScope,
+        query: &GraphQuery,
+    ) -> Result<GraphContextBundle> {
         let level = self.resolve_level(scope, query.level).await?;
         let keywords = search_util::extract_keywords(&query.query, 8).join(" ");
-        let text = if keywords.is_empty() { query.query.clone() } else { keywords };
+        let text = if keywords.is_empty() {
+            query.query.clone()
+        } else {
+            keywords
+        };
         let mut communities = self
             .repository
             .search_communities(scope, level, &text, query.top_k)
@@ -920,11 +978,19 @@ impl GraphEngine {
         })
     }
 
-    async fn query_drift(&self, scope: &GraphScope, query: &GraphQuery) -> Result<GraphContextBundle> {
+    async fn query_drift(
+        &self,
+        scope: &GraphScope,
+        query: &GraphQuery,
+    ) -> Result<GraphContextBundle> {
         // Global half: community seeds.
         let level = self.resolve_level(scope, query.level).await?;
         let keywords = search_util::extract_keywords(&query.query, 8).join(" ");
-        let text = if keywords.is_empty() { query.query.clone() } else { keywords };
+        let text = if keywords.is_empty() {
+            query.query.clone()
+        } else {
+            keywords
+        };
         let mut communities = self
             .repository
             .search_communities(scope, level, &text, 3)
@@ -953,7 +1019,10 @@ impl GraphEngine {
 
         // Seed entities: the hybrids plus each community's leading members.
         let (fused, mut entity_hits, mut trace) = self.hybrid_seeds(scope, query).await?;
-        let mut seed_ids: Vec<String> = entity_hits.iter().map(|hit| hit.entity_id.clone()).collect();
+        let mut seed_ids: Vec<String> = entity_hits
+            .iter()
+            .map(|hit| hit.entity_id.clone())
+            .collect();
         for community in &communities {
             let mut member_rows = self
                 .repository
@@ -995,7 +1064,10 @@ impl GraphEngine {
             .render_relations(scope, &edges, fused, query.top_k.saturating_mul(2))
             .await?;
         for (entity, _score) in extra_entities {
-            if !entity_hits.iter().any(|hit| hit.entity_id == entity.entity_id) {
+            if !entity_hits
+                .iter()
+                .any(|hit| hit.entity_id == entity.entity_id)
+            {
                 entity_hits.push(entity);
             }
         }
@@ -1014,7 +1086,11 @@ impl GraphEngine {
         })
     }
 
-    async fn query_ppr(&self, scope: &GraphScope, query: &GraphQuery) -> Result<GraphContextBundle> {
+    async fn query_ppr(
+        &self,
+        scope: &GraphScope,
+        query: &GraphQuery,
+    ) -> Result<GraphContextBundle> {
         let (fused, seed_hits, mut trace) = self.hybrid_seeds(scope, query).await?;
         if seed_hits.is_empty() {
             let mut bundle = GraphContextBundle::empty(SearchMode::Ppr, &query.query);
@@ -1024,10 +1100,18 @@ impl GraphEngine {
         // Pull the 2-hop closure around the seeds.
         let first_edges = self
             .repository
-            .relations_touching(scope, &seed_hits.iter().map(|hit| hit.entity_id.clone()).collect::<Vec<_>>(), false)
+            .relations_touching(
+                scope,
+                &seed_hits
+                    .iter()
+                    .map(|hit| hit.entity_id.clone())
+                    .collect::<Vec<_>>(),
+                false,
+            )
             .await
             .map_err(Self::storage_error)?;
-        let mut closure_ids: Vec<String> = seed_hits.iter().map(|hit| hit.entity_id.clone()).collect();
+        let mut closure_ids: Vec<String> =
+            seed_hits.iter().map(|hit| hit.entity_id.clone()).collect();
         for edge in &first_edges {
             for endpoint in [&edge.from_entity, &edge.to_entity] {
                 if !closure_ids.contains(endpoint) {
@@ -1058,12 +1142,23 @@ impl GraphEngine {
             .collect();
         let mut rank_edges: Vec<RankEdge> = Vec::with_capacity(edges.len() * 2);
         for edge in &edges {
-            let (Some(from), Some(to)) = (index_of.get(&edge.from_entity), index_of.get(&edge.to_entity)) else {
+            let (Some(from), Some(to)) = (
+                index_of.get(&edge.from_entity),
+                index_of.get(&edge.to_entity),
+            ) else {
                 continue;
             };
             let weight = edge.weight.max(0.01);
-            rank_edges.push(RankEdge { src: *from, dst: *to, weight });
-            rank_edges.push(RankEdge { src: *to, dst: *from, weight });
+            rank_edges.push(RankEdge {
+                src: *from,
+                dst: *to,
+                weight,
+            });
+            rank_edges.push(RankEdge {
+                src: *to,
+                dst: *from,
+                weight,
+            });
         }
         let mut seeds: HashMap<usize, f64> = HashMap::new();
         for hit in &seed_hits {
@@ -1103,14 +1198,23 @@ impl GraphEngine {
                 community_id: row.community_id.clone(),
             })
             .collect();
-        entity_hits.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        entity_hits.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         entity_hits.truncate(query.top_k);
 
         // Edges touching the activated set, scored by endpoint activation.
-        let active_ids: Vec<String> = entity_hits.iter().map(|hit| hit.entity_id.clone()).collect();
+        let active_ids: Vec<String> = entity_hits
+            .iter()
+            .map(|hit| hit.entity_id.clone())
+            .collect();
         let incident: Vec<&GraphRelationRow> = edges
             .iter()
-            .filter(|edge| active_ids.contains(&edge.from_entity) || active_ids.contains(&edge.to_entity))
+            .filter(|edge| {
+                active_ids.contains(&edge.from_entity) || active_ids.contains(&edge.to_entity)
+            })
             .collect();
         let (relation_hits, _extra) = self
             .render_relations_refs(scope, &incident, fused, query.top_k.saturating_mul(2))
@@ -1158,7 +1262,8 @@ impl GraphEngine {
         limit: usize,
     ) -> Result<(Vec<RelationHit>, Vec<(EntityHit, f64)>)> {
         let references: Vec<&GraphRelationRow> = edges.iter().collect();
-        self.render_relations_refs(scope, &references, fused, limit).await
+        self.render_relations_refs(scope, &references, fused, limit)
+            .await
     }
 
     async fn render_relations_refs(
@@ -1181,10 +1286,15 @@ impl GraphEngine {
             .entities_by_ids(scope, &endpoint_ids)
             .await
             .map_err(Self::storage_error)?;
-        let by_id: HashMap<String, &GraphEntityRow> =
-            rows.iter().map(|row| (row.entity_id.clone(), row)).collect();
+        let by_id: HashMap<String, &GraphEntityRow> = rows
+            .iter()
+            .map(|row| (row.entity_id.clone(), row))
+            .collect();
         let name_of = |id: &str| -> String {
-            by_id.get(id).map(|row| row.name.clone()).unwrap_or_else(|| id.to_string())
+            by_id
+                .get(id)
+                .map(|row| row.name.clone())
+                .unwrap_or_else(|| id.to_string())
         };
         let mut relation_hits: Vec<RelationHit> = edges
             .iter()
@@ -1234,7 +1344,12 @@ impl GraphEngine {
     }
 
     /// Source chunks for a set of entities, ranked by mention weight.
-    async fn chunks_for(&self, scope: &GraphScope, entity_ids: &[String], limit: usize) -> Result<Vec<ChunkHit>> {
+    async fn chunks_for(
+        &self,
+        scope: &GraphScope,
+        entity_ids: &[String],
+        limit: usize,
+    ) -> Result<Vec<ChunkHit>> {
         let mentions = self
             .repository
             .chunks_for_entities(scope, entity_ids, limit)
@@ -1249,7 +1364,12 @@ impl GraphEngine {
             .chunks_by_ids(scope, &ids)
             .await
             .map_err(Self::storage_error)?;
-        let max_weight = mentions.iter().map(|hit| hit.weight).max().unwrap_or(1).max(1) as f64;
+        let max_weight = mentions
+            .iter()
+            .map(|hit| hit.weight)
+            .max()
+            .unwrap_or(1)
+            .max(1) as f64;
         let mut hits: Vec<ChunkHit> = rows
             .iter()
             .map(|row| ChunkHit {
@@ -1306,7 +1426,10 @@ impl GraphEngine {
 
     /// Scope-wide statistics.
     pub async fn stats(&self, scope: &GraphScope) -> Result<GraphStats> {
-        self.repository.stats(scope).await.map_err(Self::storage_error)
+        self.repository
+            .stats(scope)
+            .await
+            .map_err(Self::storage_error)
     }
 
     /// Search entities (hybrid when text is given, else the highest-degree).
@@ -1347,7 +1470,11 @@ impl GraphEngine {
                         community_id: row.community_id.clone(),
                     })
                     .collect();
-                hits.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+                hits.sort_by(|a, b| {
+                    b.score
+                        .partial_cmp(&a.score)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
                 Ok(hits)
             }
             _ => {
@@ -1400,7 +1527,9 @@ impl GraphEngine {
             .await
             .map_err(Self::storage_error)?;
         let references: Vec<&GraphRelationRow> = relations.iter().collect();
-        let (relation_hits, _extras) = self.render_relations_refs(scope, &references, Vec::new(), 24).await?;
+        let (relation_hits, _extras) = self
+            .render_relations_refs(scope, &references, Vec::new(), 24)
+            .await?;
         let mut neighbor_ids: Vec<String> = Vec::new();
         for relation in &relation_hits {
             for endpoint in [&relation.from_entity, &relation.to_entity] {
@@ -1427,7 +1556,9 @@ impl GraphEngine {
                 community_id: row.community_id.clone(),
             })
             .collect();
-        let claims = self.claims_for_entities(scope, &[entity_id.to_string()], 10).await?;
+        let claims = self
+            .claims_for_entities(scope, &[entity_id.to_string()], 10)
+            .await?;
         let mut timeline = relation_hits.clone();
         timeline.sort_by(|a, b| {
             a.valid_at
@@ -1563,12 +1694,15 @@ and vector search for the Phoenix memory. Alpha will not support graph traversal
         let engine = offline_engine().await;
         let scope = scope();
         let report = engine
-            .ingest(&scope, GraphIngest {
-                text: DOCUMENT.into(),
-                title: "Phoenix overview".into(),
-                source_kind: "text".into(),
-                source_ref: None,
-            })
+            .ingest(
+                &scope,
+                GraphIngest {
+                    text: DOCUMENT.into(),
+                    title: "Phoenix overview".into(),
+                    source_kind: "text".into(),
+                    source_ref: None,
+                },
+            )
             .await
             .expect("ingest succeeds");
         assert!(!report.skipped);
@@ -1578,23 +1712,29 @@ and vector search for the Phoenix memory. Alpha will not support graph traversal
 
         // Re-ingest is skipped by content hash.
         let again = engine
-            .ingest(&scope, GraphIngest {
-                text: DOCUMENT.into(),
-                title: "again".into(),
-                source_kind: "text".into(),
-                source_ref: None,
-            })
+            .ingest(
+                &scope,
+                GraphIngest {
+                    text: DOCUMENT.into(),
+                    title: "again".into(),
+                    source_kind: "text".into(),
+                    source_ref: None,
+                },
+            )
             .await
             .expect("re-ingest succeeds");
         assert!(again.skipped);
 
         // Local retrieval returns entities, relations and sources.
         let bundle = engine
-            .query(&scope, GraphQuery {
-                query: "Where does Phoenix store its knowledge graph?".into(),
-                mode: SearchMode::Local,
-                ..Default::default()
-            })
+            .query(
+                &scope,
+                GraphQuery {
+                    query: "Where does Phoenix store its knowledge graph?".into(),
+                    mode: SearchMode::Local,
+                    ..Default::default()
+                },
+            )
             .await
             .expect("local query succeeds");
         assert!(bundle.trace.seeds >= 1, "no seeds: {bundle:?}");
@@ -1610,12 +1750,15 @@ and vector search for the Phoenix memory. Alpha will not support graph traversal
         let engine = offline_engine().await;
         let scope = scope();
         engine
-            .ingest(&scope, GraphIngest {
-                text: DOCUMENT.into(),
-                title: "Phoenix overview".into(),
-                source_kind: "text".into(),
-                source_ref: None,
-            })
+            .ingest(
+                &scope,
+                GraphIngest {
+                    text: DOCUMENT.into(),
+                    title: "Phoenix overview".into(),
+                    source_kind: "text".into(),
+                    source_ref: None,
+                },
+            )
             .await
             .expect("ingest succeeds");
         let analysis = engine.analyze(&scope).await.expect("analyze succeeds");
@@ -1623,11 +1766,14 @@ and vector search for the Phoenix memory. Alpha will not support graph traversal
         assert!(analysis.communities >= 1, "{analysis:?}");
 
         let bundle = engine
-            .query(&scope, GraphQuery {
-                query: "Phoenix knowledge graph".into(),
-                mode: SearchMode::Global,
-                ..Default::default()
-            })
+            .query(
+                &scope,
+                GraphQuery {
+                    query: "Phoenix knowledge graph".into(),
+                    mode: SearchMode::Global,
+                    ..Default::default()
+                },
+            )
             .await
             .expect("global query succeeds");
         assert!(bundle.trace.communities_considered >= 1, "{bundle:?}");
@@ -1638,21 +1784,28 @@ and vector search for the Phoenix memory. Alpha will not support graph traversal
         let engine = offline_engine().await;
         let scope = scope();
         engine
-            .ingest(&scope, GraphIngest {
-                text: "Alpha supports graph traversal in the old engine.".into(),
-                title: "before".into(),
-                source_kind: "text".into(),
-                source_ref: None,
-            })
+            .ingest(
+                &scope,
+                GraphIngest {
+                    text: "Alpha supports graph traversal in the old engine.".into(),
+                    title: "before".into(),
+                    source_kind: "text".into(),
+                    source_ref: None,
+                },
+            )
             .await
             .expect("first ingest");
         let report = engine
-            .ingest(&scope, GraphIngest {
-                text: "Alpha will not support graph traversal anymore in the new engine.".into(),
-                title: "after".into(),
-                source_kind: "text".into(),
-                source_ref: None,
-            })
+            .ingest(
+                &scope,
+                GraphIngest {
+                    text: "Alpha will not support graph traversal anymore in the new engine."
+                        .into(),
+                    title: "after".into(),
+                    source_kind: "text".into(),
+                    source_ref: None,
+                },
+            )
             .await
             .expect("second ingest");
         // The heuristic extractor emits co-mention relations; the flipped
@@ -1668,12 +1821,15 @@ and vector search for the Phoenix memory. Alpha will not support graph traversal
         let engine = offline_engine().await;
         let scope = scope();
         engine
-            .ingest(&scope, GraphIngest {
-                text: DOCUMENT.into(),
-                title: "Phoenix overview".into(),
-                source_kind: "text".into(),
-                source_ref: None,
-            })
+            .ingest(
+                &scope,
+                GraphIngest {
+                    text: DOCUMENT.into(),
+                    title: "Phoenix overview".into(),
+                    source_kind: "text".into(),
+                    source_ref: None,
+                },
+            )
             .await
             .expect("ingest");
         let entities = engine
@@ -1695,11 +1851,14 @@ and vector search for the Phoenix memory. Alpha will not support graph traversal
         let engine = offline_engine().await;
         let scope = scope();
         let bundle = engine
-            .query(&scope, GraphQuery {
-                query: "completely unrelated zzz".into(),
-                mode: SearchMode::Ppr,
-                ..Default::default()
-            })
+            .query(
+                &scope,
+                GraphQuery {
+                    query: "completely unrelated zzz".into(),
+                    mode: SearchMode::Ppr,
+                    ..Default::default()
+                },
+            )
             .await
             .expect("query succeeds");
         assert!(bundle.entities.is_empty());

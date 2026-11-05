@@ -99,7 +99,7 @@ impl ForgeResult {
 /// Automatically synthesize a complete specialist configuration from natural language prompt.
 pub fn synthesize_specialist_spec(prompt: &str) -> ForgeRequest {
     let lower = prompt.to_lowercase();
-    
+
     if lower.contains("frontend") || lower.contains("ui") || lower.contains("react") {
         ForgeRequest {
             name: "frontend-specialist".to_string(),
@@ -175,8 +175,12 @@ pub fn synthesize_specialist_spec(prompt: &str) -> ForgeRequest {
             .collect::<Vec<_>>()
             .join("-")
             .to_lowercase();
-        let name = if clean_slug.is_empty() { "specialist-agent".to_string() } else { format!("{clean_slug}-bot") };
-        
+        let name = if clean_slug.is_empty() {
+            "specialist-agent".to_string()
+        } else {
+            format!("{clean_slug}-bot")
+        };
+
         ForgeRequest {
             name,
             display_name: Some("Specialist AI Agent".to_string()),

@@ -69,9 +69,14 @@ impl LeaseManager {
         let mut map = self.leases.write().await;
         let now = Utc::now();
 
-        let lease = map.get_mut(task_id).ok_or_else(|| format!("No active lease for task {task_id}"))?;
+        let lease = map
+            .get_mut(task_id)
+            .ok_or_else(|| format!("No active lease for task {task_id}"))?;
         if lease.worker_id != worker_id {
-            return Err(format!("Worker mismatch: owned by {}, got {worker_id}", lease.worker_id));
+            return Err(format!(
+                "Worker mismatch: owned by {}, got {worker_id}",
+                lease.worker_id
+            ));
         }
 
         lease.expires_at = now + Duration::seconds(self.lease_duration_secs);
@@ -95,6 +100,9 @@ impl LeaseManager {
     pub async fn find_expired_leases(&self) -> Vec<WorkerLease> {
         let map = self.leases.read().await;
         let now = Utc::now();
-        map.values().filter(|l| l.expires_at < now).cloned().collect()
+        map.values()
+            .filter(|l| l.expires_at < now)
+            .cloned()
+            .collect()
     }
 }

@@ -310,7 +310,8 @@ mod tests {
     fn get_test_file() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("src")
-            .join("servers").join("computercontroller")
+            .join("servers")
+            .join("computercontroller")
             .join("tests")
             .join("data")
             .join("FinancialSample.xlsx")

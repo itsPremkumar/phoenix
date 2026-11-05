@@ -5,9 +5,9 @@
 //! Every public type funnels through this module so the operator API can import
 //! a single path (`crate::telemetry::*`) and reach the whole telemetry surface.
 
+pub mod deadletter;
 pub mod metrics;
 pub mod streams;
-pub mod deadletter;
 
 // Re-exports so callers do not need to reach into submodules.
 pub use deadletter::DeadLetter;

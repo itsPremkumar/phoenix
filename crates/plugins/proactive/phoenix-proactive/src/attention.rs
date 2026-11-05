@@ -161,17 +161,26 @@ mod tests {
     use chrono::TimeZone;
 
     fn ctx(state: AttentionState) -> AttentionContext {
-        AttentionContext { state, focus_depth: 0.0 }
+        AttentionContext {
+            state,
+            focus_depth: 0.0,
+        }
     }
 
     #[test]
     fn state_costs_order() {
-        assert!(ctx(AttentionState::Engaged).cost(Severity::Notable)
-            < ctx(AttentionState::Available).cost(Severity::Notable));
-        assert!(ctx(AttentionState::Available).cost(Severity::Notable)
-            < ctx(AttentionState::Away).cost(Severity::Notable));
-        assert!(ctx(AttentionState::Away).cost(Severity::Notable)
-            < ctx(AttentionState::DoNotDisturb).cost(Severity::Notable));
+        assert!(
+            ctx(AttentionState::Engaged).cost(Severity::Notable)
+                < ctx(AttentionState::Available).cost(Severity::Notable)
+        );
+        assert!(
+            ctx(AttentionState::Available).cost(Severity::Notable)
+                < ctx(AttentionState::Away).cost(Severity::Notable)
+        );
+        assert!(
+            ctx(AttentionState::Away).cost(Severity::Notable)
+                < ctx(AttentionState::DoNotDisturb).cost(Severity::Notable)
+        );
     }
 
     #[test]
@@ -185,8 +194,14 @@ mod tests {
 
     #[test]
     fn focus_depth_raises_cost() {
-        let shallow = AttentionContext { state: AttentionState::Available, focus_depth: 0.0 };
-        let deep = AttentionContext { state: AttentionState::Available, focus_depth: 1.0 };
+        let shallow = AttentionContext {
+            state: AttentionState::Available,
+            focus_depth: 0.0,
+        };
+        let deep = AttentionContext {
+            state: AttentionState::Available,
+            focus_depth: 1.0,
+        };
         assert!(deep.cost(Severity::Notable) > shallow.cost(Severity::Notable));
     }
 
@@ -235,7 +250,10 @@ mod tests {
 
     #[test]
     fn state_parses_round_trip() {
-        assert_eq!(AttentionState::parse("do_not_disturb"), Some(AttentionState::DoNotDisturb));
+        assert_eq!(
+            AttentionState::parse("do_not_disturb"),
+            Some(AttentionState::DoNotDisturb)
+        );
         assert_eq!(AttentionState::parse("busy"), None);
     }
 }

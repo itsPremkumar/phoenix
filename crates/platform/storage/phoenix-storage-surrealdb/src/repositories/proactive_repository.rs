@@ -3637,7 +3637,9 @@ mod tests {
     #[tokio::test]
     async fn insert_ignore_idempotent_duplicate_key_within_transaction() {
         // Open an in-memory SurrealDB so the test is isolated and fast.
-        let engine = SurrealEngine::open_in_memory().await.expect("open in-memory");
+        let engine = SurrealEngine::open_in_memory()
+            .await
+            .expect("open in-memory");
         let repo = SurrealProactiveCandidateRepository::new(engine.clone());
 
         // A deterministic signal key: owner + source + event_id all fixed.
@@ -3649,8 +3651,14 @@ mod tests {
         // Run two overlapping collector passes that both INSERT IGNORE.
         // Each pass checks existence then creates; without IGNORE the second
         // would abort the whole transaction with a duplicate key error.
-        let r1 = repo.collect_run_failure_signals(10).await.expect("first pass");
-        let r2 = repo.collect_run_failure_signals(10).await.expect("second pass");
+        let r1 = repo
+            .collect_run_failure_signals(10)
+            .await
+            .expect("first pass");
+        let r2 = repo
+            .collect_run_failure_signals(10)
+            .await
+            .expect("second pass");
 
         // Both passes should have completed successfully; the batch should not
         // be aborted because of a duplicate INSERT into proactive_signal_inbox.
@@ -3672,11 +3680,18 @@ mod tests {
             .into_iter()
             .map(|r| r.take(0).expect("take record_id").to_string())
             .collect();
-        assert!(!record_ids.is_empty(), "at least one record should exist for key {signal_key}");
+        assert!(
+            !record_ids.is_empty(),
+            "at least one record should exist for key {signal_key}"
+        );
 
         // The key insight: both passes produced the same key without aborting.
         // With the old check-then-CREATE pattern, the second pass would fail
         // and abort the whole transaction, so this assertion proves the fix.
-        assert_eq!(record_ids.len(), 1, "exactly one inbox record should exist (idempotent INSERT IGNORE)");
+        assert_eq!(
+            record_ids.len(),
+            1,
+            "exactly one inbox record should exist (idempotent INSERT IGNORE)"
+        );
     }
 }

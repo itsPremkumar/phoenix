@@ -290,7 +290,10 @@ pub fn advanced_patterns(modes: &[SubagentMode]) -> Vec<Box<dyn WorkflowPattern>
 
 /// Attach a metadata block to a result's route report without losing what the
 /// executor already put there.
-fn with_route(mut result: crate::spawn::ChildResult, extra: serde_json::Value) -> crate::spawn::ChildResult {
+fn with_route(
+    mut result: crate::spawn::ChildResult,
+    extra: serde_json::Value,
+) -> crate::spawn::ChildResult {
     let report = match result.route_report.take() {
         Some(mut existing) => {
             if let (Some(object), Some(extra)) = (existing.as_object_mut(), extra.as_object()) {
@@ -345,7 +348,12 @@ impl WorkflowPattern for DynamicWorkflow {
             .spawn_worker(&design_prompt, &base, Some(designer_preset.as_str()))
             .await?;
         let plan = extract_json(&design.answer)
-            .and_then(|value| value.get("stages").and_then(|stages| stages.as_array()).cloned())
+            .and_then(|value| {
+                value
+                    .get("stages")
+                    .and_then(|stages| stages.as_array())
+                    .cloned()
+            })
             .ok_or_else(|| SubagentError::ExecutionFailed {
                 run_id: run.run_id().to_string(),
                 message: "the dynamic workflow designer did not return a 'stages' array".into(),
@@ -359,7 +367,10 @@ impl WorkflowPattern for DynamicWorkflow {
                 .and_then(|value| value.as_str())
                 .unwrap_or("")
                 .to_string();
-            let stage_preset = stage.get("preset").and_then(|value| value.as_str()).map(str::to_string);
+            let stage_preset = stage
+                .get("preset")
+                .and_then(|value| value.as_str())
+                .map(str::to_string);
             if stage_goal.trim().is_empty() {
                 continue;
             }
@@ -372,7 +383,11 @@ impl WorkflowPattern for DynamicWorkflow {
             let child = run
                 .spawn_worker(&stage_goal, &ctx, stage_preset.as_deref())
                 .await?;
-            carried.push_str(&format!("\n\nStage {} result:\n{}", index + 1, child.answer.trim()));
+            carried.push_str(&format!(
+                "\n\nStage {} result:\n{}",
+                index + 1,
+                child.answer.trim()
+            ));
             answers.push(child.answer.trim().to_string());
         }
 
@@ -407,7 +422,8 @@ impl WorkflowPattern for Supervisor {
     }
 
     fn describe(&self) -> String {
-        "A supervisor child routes work to specialist workers until it declares the goal complete.".into()
+        "A supervisor child routes work to specialist workers until it declares the goal complete."
+            .into()
     }
 
     fn composes_children(&self) -> bool {
@@ -432,11 +448,16 @@ impl WorkflowPattern for Supervisor {
             let decision = run
                 .spawn_worker(&prompt, &base, Some(supervisor_preset.as_str()))
                 .await?;
-            let json = extract_json(&decision.answer).ok_or_else(|| SubagentError::ExecutionFailed {
-                run_id: run.run_id().to_string(),
-                message: "the supervisor did not return the required JSON".into(),
-            })?;
-            if json.get("done").and_then(|value| value.as_bool()).unwrap_or(false) {
+            let json =
+                extract_json(&decision.answer).ok_or_else(|| SubagentError::ExecutionFailed {
+                    run_id: run.run_id().to_string(),
+                    message: "the supervisor did not return the required JSON".into(),
+                })?;
+            if json
+                .get("done")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false)
+            {
                 last = json
                     .get("summary")
                     .and_then(|value| value.as_str())
@@ -449,12 +470,18 @@ impl WorkflowPattern for Supervisor {
                 .and_then(|value| value.as_str())
                 .unwrap_or("")
                 .to_string();
-            let preset = json.get("preset").and_then(|value| value.as_str()).map(str::to_string);
+            let preset = json
+                .get("preset")
+                .and_then(|value| value.as_str())
+                .map(str::to_string);
             if task.trim().is_empty() {
                 continue;
             }
-            let worker_ctx = format!("Supervisor-assigned task. Goal: {goal}\nProgress:\n{transcript}");
-            let worker = run.spawn_worker(&task, &worker_ctx, preset.as_deref()).await?;
+            let worker_ctx =
+                format!("Supervisor-assigned task. Goal: {goal}\nProgress:\n{transcript}");
+            let worker = run
+                .spawn_worker(&task, &worker_ctx, preset.as_deref())
+                .await?;
             transcript.push_str(&format!(
                 "\n[step {}] task: {}\nresult: {}\n",
                 step + 1,
@@ -488,7 +515,8 @@ impl WorkflowPattern for Swarm {
     }
 
     fn describe(&self) -> String {
-        "Decentralized agents hand off to the best next agent until a terminal agent or max hops.".into()
+        "Decentralized agents hand off to the best next agent until a terminal agent or max hops."
+            .into()
     }
 
     fn composes_children(&self) -> bool {
@@ -542,7 +570,11 @@ impl WorkflowPattern for Swarm {
                 .to_string();
             final_answer = answer.clone();
             transcript.push_str(&format!("\n[hop {}] {current_role}: {}\n", hop + 1, answer));
-            if json.get("done").and_then(|value| value.as_bool()).unwrap_or(false) {
+            if json
+                .get("done")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false)
+            {
                 break;
             }
             let next_role = json
@@ -628,7 +660,9 @@ impl WorkflowPattern for GroupChat {
                      Contribute your perspective (round {}).",
                     round + 1
                 );
-                let reply = run.spawn_worker(&prompt, &base, Some(agent.as_str())).await?;
+                let reply = run
+                    .spawn_worker(&prompt, &base, Some(agent.as_str()))
+                    .await?;
                 transcript.push_str(&format!("\n[{agent}]: {}\n", reply.answer.trim()));
             }
         }
@@ -640,7 +674,8 @@ impl WorkflowPattern for GroupChat {
             .spawn_worker(&summary_prompt, &base, Some(moderator.as_str()))
             .await?;
 
-        let result = crate::spawn::ChildResult::simple(run.run_id(), summary.answer.trim().to_string());
+        let result =
+            crate::spawn::ChildResult::simple(run.run_id(), summary.answer.trim().to_string());
         let result = with_route(
             result,
             serde_json::json!({ "pattern": "group_chat", "rounds": rounds, "agents": agents.len() }),
@@ -663,7 +698,8 @@ impl WorkflowPattern for LoopAgent {
     }
 
     fn describe(&self) -> String {
-        "Repeats a child until it reports completion or max iterations (Google ADK LoopAgent).".into()
+        "Repeats a child until it reports completion or max iterations (Google ADK LoopAgent)."
+            .into()
     }
 
     fn composes_children(&self) -> bool {
@@ -689,7 +725,10 @@ impl WorkflowPattern for LoopAgent {
                 .await?;
             match extract_json(&child.answer) {
                 Some(json) => {
-                    let done = json.get("done").and_then(|value| value.as_bool()).unwrap_or(false);
+                    let done = json
+                        .get("done")
+                        .and_then(|value| value.as_bool())
+                        .unwrap_or(false);
                     final_answer = json
                         .get("answer")
                         .and_then(|value| value.as_str())
@@ -703,8 +742,9 @@ impl WorkflowPattern for LoopAgent {
                         .and_then(|value| value.as_str())
                         .unwrap_or("")
                         .to_string();
-                    iteration_input =
-                        format!("{goal}\nPrior attempt:\n{final_answer}\nStill needed:\n{refinement}");
+                    iteration_input = format!(
+                        "{goal}\nPrior attempt:\n{final_answer}\nStill needed:\n{refinement}"
+                    );
                 }
                 None => {
                     final_answer = child.answer.trim().to_string();
@@ -773,7 +813,9 @@ impl WorkflowPattern for Negotiation {
                 "Propose your solution to: {goal}\n\
                  Return JSON: {{\"bid\": str (your plan/answer), \"confidence\": number 0..1}}"
             );
-            let reply = run.spawn_worker(&prompt, &base, Some(bidder.as_str())).await?;
+            let reply = run
+                .spawn_worker(&prompt, &base, Some(bidder.as_str()))
+                .await?;
             let json = extract_json(&reply.answer)
                 .unwrap_or_else(|| serde_json::json!({ "bid": reply.answer }));
             bids.push((bidder.clone(), json));
@@ -787,12 +829,18 @@ impl WorkflowPattern for Negotiation {
             "Goal: {goal}\nEvaluate the bids and return JSON: {{\"winner\": int (1-based index), \
              \"rationale\": str}}.{bid_block}"
         );
-        let verdict = run.spawn_worker(&judge_prompt, &base, Some(judge.as_str())).await?;
-        let vjson = extract_json(&verdict.answer).ok_or_else(|| SubagentError::ExecutionFailed {
-            run_id: run.run_id().to_string(),
-            message: "the negotiation judge did not return the required JSON".into(),
-        })?;
-        let winner = vjson.get("winner").and_then(|value| value.as_u64()).unwrap_or(1) as usize;
+        let verdict = run
+            .spawn_worker(&judge_prompt, &base, Some(judge.as_str()))
+            .await?;
+        let vjson =
+            extract_json(&verdict.answer).ok_or_else(|| SubagentError::ExecutionFailed {
+                run_id: run.run_id().to_string(),
+                message: "the negotiation judge did not return the required JSON".into(),
+            })?;
+        let winner = vjson
+            .get("winner")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(1) as usize;
         let chosen = bids
             .get(winner.saturating_sub(1))
             .map(|(bidder, _)| bidder.clone())
@@ -895,7 +943,8 @@ impl WorkflowPattern for GuardrailGate {
     }
 
     fn describe(&self) -> String {
-        "Runs a target child, then a guardrail judge must approve; retries or refuses on rejection.".into()
+        "Runs a target child, then a guardrail judge must approve; retries or refuses on rejection."
+            .into()
     }
 
     fn composes_children(&self) -> bool {
@@ -1105,11 +1154,16 @@ impl WorkflowPattern for HumanApprovalGate {
         let approval = run
             .spawn_worker(&approval_prompt, &base, Some(approver_preset.as_str()))
             .await?;
-        let json = extract_json(&approval.answer).ok_or_else(|| SubagentError::ExecutionFailed {
-            run_id: run.run_id().to_string(),
-            message: "the human-approval delegate did not return JSON".into(),
-        })?;
-        if !json.get("approved").and_then(|value| value.as_bool()).unwrap_or(false) {
+        let json =
+            extract_json(&approval.answer).ok_or_else(|| SubagentError::ExecutionFailed {
+                run_id: run.run_id().to_string(),
+                message: "the human-approval delegate did not return JSON".into(),
+            })?;
+        if !json
+            .get("approved")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false)
+        {
             let rationale = json
                 .get("rationale")
                 .and_then(|value| value.as_str())
@@ -1195,7 +1249,8 @@ impl WorkflowPattern for SessionHandoff {
     }
 
     fn describe(&self) -> String {
-        "A summarizer produces a checkpoint a downstream child consumes to continue the session.".into()
+        "A summarizer produces a checkpoint a downstream child consumes to continue the session."
+            .into()
     }
 
     fn composes_children(&self) -> bool {
@@ -1230,7 +1285,9 @@ impl WorkflowPattern for SessionHandoff {
             .unwrap_or(goal)
             .to_string();
 
-        let ctx = format!("Checkpoint from the prior session:\n{checkpoint}\n\nContinue with: {next_step}");
+        let ctx = format!(
+            "Checkpoint from the prior session:\n{checkpoint}\n\nContinue with: {next_step}"
+        );
         let continued = run
             .spawn_worker(&next_step, &ctx, Some(continuer_preset.as_str()))
             .await?;
@@ -1278,7 +1335,12 @@ impl WorkflowPattern for RetrievalMemory {
             .spawn_worker(&recall_prompt, &base, Some(retriever_preset.as_str()))
             .await?;
         let memory = extract_json(&recall.answer)
-            .and_then(|value| value.get("memory").and_then(|memory| memory.as_array()).cloned())
+            .and_then(|value| {
+                value
+                    .get("memory")
+                    .and_then(|memory| memory.as_array())
+                    .cloned()
+            })
             .map(|items| {
                 items
                     .iter()
@@ -1292,7 +1354,9 @@ impl WorkflowPattern for RetrievalMemory {
         } else {
             format!("{base}\n\nRelevant memory:\n- {memory}")
         };
-        let worker = run.spawn_worker(goal, &enriched, Some(worker_preset.as_str())).await?;
+        let worker = run
+            .spawn_worker(goal, &enriched, Some(worker_preset.as_str()))
+            .await?;
         let result = with_route(
             worker,
             serde_json::json!({ "pattern": "retrieval_memory", "retrieved": !memory.is_empty() }),
@@ -1313,7 +1377,8 @@ impl WorkflowPattern for MemoryCompaction {
     }
 
     fn describe(&self) -> String {
-        "A worker produces a result, then a compactor distills it into a compact memory entry.".into()
+        "A worker produces a result, then a compactor distills it into a compact memory entry."
+            .into()
     }
 
     fn composes_children(&self) -> bool {
@@ -1326,7 +1391,9 @@ impl WorkflowPattern for MemoryCompaction {
         let goal = run.ctx.request.goal.as_str();
         let base = run.base_context("");
 
-        let worker = run.spawn_worker(goal, &base, Some(worker_preset.as_str())).await?;
+        let worker = run
+            .spawn_worker(goal, &base, Some(worker_preset.as_str()))
+            .await?;
         let compact_prompt = format!(
             "Distill this result into a compact, durable memory entry for future runs.\nGoal: {goal}\n\
              Result:\n{}\nReturn JSON: {{\"summary\": str, \"key_facts\": [str]}}.",
@@ -1335,12 +1402,15 @@ impl WorkflowPattern for MemoryCompaction {
         let compact = run
             .spawn_worker(&compact_prompt, &base, Some(compactor_preset.as_str()))
             .await?;
-        let json = extract_json(&compact.answer).unwrap_or_else(|| {
-            serde_json::json!({ "summary": compact.answer.trim(), "key_facts": [] })
-        });
+        let json = extract_json(&compact.answer).unwrap_or_else(
+            || serde_json::json!({ "summary": compact.answer.trim(), "key_facts": [] }),
+        );
         let mut result = worker;
         result.structured = Some(json);
-        let result = with_route(result, serde_json::json!({ "pattern": "memory_compaction" }));
+        let result = with_route(
+            result,
+            serde_json::json!({ "pattern": "memory_compaction" }),
+        );
         Ok(result)
     }
 }
@@ -1389,28 +1459,41 @@ impl WorkflowPattern for CodeExecutionLoop {
                 )
             };
             let writer = if attempt == 0 {
-                run.spawn_worker(&write_prompt, &base, Some(coder_preset.as_str())).await?
+                run.spawn_worker(&write_prompt, &base, Some(coder_preset.as_str()))
+                    .await?
             } else {
-                run.spawn_worker(&write_prompt, &base, Some(fixer_preset.as_str())).await?
+                run.spawn_worker(&write_prompt, &base, Some(fixer_preset.as_str()))
+                    .await?
             };
             code = extract_json(&writer.answer)
-                .and_then(|value| value.get("code").and_then(|value| value.as_str()).map(str::to_string))
+                .and_then(|value| {
+                    value
+                        .get("code")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_string)
+                })
                 .unwrap_or_else(|| writer.answer.trim().to_string());
 
             let run_prompt = format!(
                 "Execute this code (simulated) and report the outcome.\nCode:\n{code}\n\
                  Return JSON: {{\"passed\": bool, \"output\": str}}."
             );
-            let runner = run.spawn_worker(&run_prompt, &base, Some(runner_preset.as_str())).await?;
-            let json = extract_json(&runner.answer).unwrap_or_else(|| {
-                serde_json::json!({ "passed": false, "output": runner.answer.trim() })
-            });
+            let runner = run
+                .spawn_worker(&run_prompt, &base, Some(runner_preset.as_str()))
+                .await?;
+            let json = extract_json(&runner.answer).unwrap_or_else(
+                || serde_json::json!({ "passed": false, "output": runner.answer.trim() }),
+            );
             last_output = json
                 .get("output")
                 .and_then(|value| value.as_str())
                 .unwrap_or("")
                 .to_string();
-            if json.get("passed").and_then(|value| value.as_bool()).unwrap_or(false) {
+            if json
+                .get("passed")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false)
+            {
                 passed = true;
                 break;
             }
@@ -1442,7 +1525,8 @@ impl WorkflowPattern for WorktreeIsolation {
     }
 
     fn describe(&self) -> String {
-        "Spawns the worker with a worktree route hint so the host isolates it in its own worktree.".into()
+        "Spawns the worker with a worktree route hint so the host isolates it in its own worktree."
+            .into()
     }
 
     fn composes_children(&self) -> bool {
@@ -1456,13 +1540,22 @@ impl WorkflowPattern for WorktreeIsolation {
         let mut request = crate::spawn::SpawnRequest::new(goal).with_context(&base);
         request.owner = run.ctx.request.owner.clone();
         request.toolsets = run.ctx.request.toolsets.clone();
-        request.group = Some(run.ctx.request.group.clone().unwrap_or_else(|| "worktree".into()));
+        request.group = Some(
+            run.ctx
+                .request
+                .group
+                .clone()
+                .unwrap_or_else(|| "worktree".into()),
+        );
         request.route.worktree = Some(true);
         if let Some(preset) = Some(worker_preset.as_str()) {
             request = request.as_preset(preset);
         }
         let child = run.gate.spawn_child(run.ctx, request).await?;
-        let result = with_route(child, serde_json::json!({ "pattern": "worktree_isolation" }));
+        let result = with_route(
+            child,
+            serde_json::json!({ "pattern": "worktree_isolation" }),
+        );
         Ok(result)
     }
 }
@@ -1483,7 +1576,8 @@ impl WorkflowPattern for CircuitBreaker {
     }
 
     fn describe(&self) -> String {
-        "Retries the worker with a bound; opens the breaker and refuses fast after the threshold.".into()
+        "Retries the worker with a bound; opens the breaker and refuses fast after the threshold."
+            .into()
     }
 
     fn composes_children(&self) -> bool {
@@ -1502,7 +1596,10 @@ impl WorkflowPattern for CircuitBreaker {
         let mut last_error: String;
         loop {
             attempts += 1;
-            match run.spawn_worker(goal, &base, Some(worker_preset.as_str())).await {
+            match run
+                .spawn_worker(goal, &base, Some(worker_preset.as_str()))
+                .await
+            {
                 Ok(child) => {
                     let result = with_route(
                         child,
@@ -1547,7 +1644,8 @@ impl WorkflowPattern for DeadLetterReplay {
     }
 
     fn describe(&self) -> String {
-        "Replays a previously-failed goal with a postmortem fix plan first (dead-letter replay).".into()
+        "Replays a previously-failed goal with a postmortem fix plan first (dead-letter replay)."
+            .into()
     }
 
     async fn run(&self, run: WorkflowRun<'_>) -> SubagentResult<crate::spawn::ChildResult> {
@@ -1573,11 +1671,21 @@ impl WorkflowPattern for DeadLetterReplay {
             .spawn_worker(&postmortem_prompt, &base, Some(postmortem_preset.as_str()))
             .await?;
         let fix_plan = extract_json(&postmortem.answer)
-            .and_then(|value| value.get("fix_plan").and_then(|value| value.as_str()).map(str::to_string))
+            .and_then(|value| {
+                value
+                    .get("fix_plan")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_string)
+            })
             .unwrap_or_else(|| postmortem.answer.trim().to_string());
         let ctx = format!("{base}\n\nFix plan from postmortem:\n{fix_plan}");
-        let worker = run.spawn_worker(goal, &ctx, Some(worker_preset.as_str())).await?;
-        let result = with_route(worker, serde_json::json!({ "pattern": "dead_letter_replay" }));
+        let worker = run
+            .spawn_worker(goal, &ctx, Some(worker_preset.as_str()))
+            .await?;
+        let result = with_route(
+            worker,
+            serde_json::json!({ "pattern": "dead_letter_replay" }),
+        );
         Ok(result)
     }
 }
@@ -1597,7 +1705,8 @@ impl WorkflowPattern for SelfConsistency {
     }
 
     fn describe(&self) -> String {
-        "Spawns N independent workers on the same goal; a judge picks the most consistent answer.".into()
+        "Spawns N independent workers on the same goal; a judge picks the most consistent answer."
+            .into()
     }
 
     fn composes_children(&self) -> bool {
@@ -1613,7 +1722,9 @@ impl WorkflowPattern for SelfConsistency {
 
         let mut workers: Vec<(usize, String)> = Vec::new();
         for index in 0..n {
-            let reply = run.spawn_worker(goal, &base, Some(worker_preset.as_str())).await?;
+            let reply = run
+                .spawn_worker(goal, &base, Some(worker_preset.as_str()))
+                .await?;
             workers.push((index, reply.answer.trim().to_string()));
         }
         let mut block = String::new();
@@ -1636,7 +1747,10 @@ impl WorkflowPattern for SelfConsistency {
             .and_then(|value| value.as_str())
             .map(str::to_string)
             .unwrap_or_else(|| {
-                let winner = json.get("winner").and_then(|value| value.as_u64()).unwrap_or(1) as usize;
+                let winner = json
+                    .get("winner")
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(1) as usize;
                 workers
                     .get(winner.saturating_sub(1))
                     .map(|(_, answer)| answer.clone())
@@ -1663,7 +1777,8 @@ impl WorkflowPattern for TreeOfThought {
     }
 
     fn describe(&self) -> String {
-        "Generate several thoughts, evaluate each, expand the best, and finalize (tree-of-thought).".into()
+        "Generate several thoughts, evaluate each, expand the best, and finalize (tree-of-thought)."
+            .into()
     }
 
     async fn run(&self, run: WorkflowRun<'_>) -> SubagentResult<crate::spawn::ChildResult> {
@@ -1681,11 +1796,20 @@ impl WorkflowPattern for TreeOfThought {
             .spawn_worker(&gen_prompt, &base, Some(thinker_preset.as_str()))
             .await?;
         let thoughts: Vec<String> = extract_json(&generated.answer)
-            .and_then(|value| value.get("thoughts").and_then(|thoughts| thoughts.as_array()).cloned())
+            .and_then(|value| {
+                value
+                    .get("thoughts")
+                    .and_then(|thoughts| thoughts.as_array())
+                    .cloned()
+            })
             .map(|items| {
                 items
                     .iter()
-                    .filter_map(|item| item.get("thought").and_then(|value| value.as_str()).map(str::to_string))
+                    .filter_map(|item| {
+                        item.get("thought")
+                            .and_then(|value| value.as_str())
+                            .map(str::to_string)
+                    })
                     .collect()
             })
             .unwrap_or_else(|| vec![generated.answer.trim().to_string()]);
@@ -1701,7 +1825,12 @@ impl WorkflowPattern for TreeOfThought {
             .spawn_worker(&eval_prompt, &base, Some(evaluator_preset.as_str()))
             .await?;
         let best = extract_json(&evaluated.answer)
-            .and_then(|value| value.get("best").and_then(|value| value.as_u64()).map(|value| value as usize))
+            .and_then(|value| {
+                value
+                    .get("best")
+                    .and_then(|value| value.as_u64())
+                    .map(|value| value as usize)
+            })
             .unwrap_or(1)
             .saturating_sub(1);
         let chosen = thoughts.get(best).cloned().unwrap_or_default();
@@ -1759,7 +1888,9 @@ impl WorkflowPattern for MultiCriticEnsemble {
             })
             .unwrap_or_else(|| vec!["reviewer".into(), "tester".into(), "architect".into()]);
 
-        let draft = run.spawn_worker(goal, &base, Some(worker_preset.as_str())).await?;
+        let draft = run
+            .spawn_worker(goal, &base, Some(worker_preset.as_str()))
+            .await?;
         let mut critiques = String::new();
         for critic in &critics {
             let prompt = format!(
@@ -1767,9 +1898,16 @@ impl WorkflowPattern for MultiCriticEnsemble {
                  Return JSON: {{\"issues\": str}}.",
                 draft.answer.trim()
             );
-            let reply = run.spawn_worker(&prompt, &base, Some(critic.as_str())).await?;
+            let reply = run
+                .spawn_worker(&prompt, &base, Some(critic.as_str()))
+                .await?;
             let issues = extract_json(&reply.answer)
-                .and_then(|value| value.get("issues").and_then(|value| value.as_str()).map(str::to_string))
+                .and_then(|value| {
+                    value
+                        .get("issues")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_string)
+                })
                 .unwrap_or_else(|| reply.answer.trim().to_string());
             critiques.push_str(&format!("\n[{critic}]: {issues}\n"));
         }
@@ -1908,7 +2046,10 @@ impl WorkflowPattern for BattleRoyale {
                 .unwrap_or_default();
             let mut scored: Vec<(usize, i64)> = Vec::with_capacity(scores.len());
             for entry in &scores {
-                let idx = entry.get("idx").and_then(Value::as_u64).unwrap_or(usize::MAX as u64) as usize;
+                let idx = entry
+                    .get("idx")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(usize::MAX as u64) as usize;
                 let score = entry.get("score").and_then(Value::as_i64).unwrap_or(0);
                 if idx < survivors.len() {
                     scored.push((idx, score));
@@ -2043,7 +2184,11 @@ impl WorkflowPattern for A2AHandoff {
             .spawn_worker(&router_prompt, &base, Some("planner"))
             .await?;
         let mut current_agent = extract_json(&route.answer)
-            .and_then(|v| v.get("agent_id").and_then(Value::as_str).map(str::to_string))
+            .and_then(|v| {
+                v.get("agent_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
             .unwrap_or_else(|| "researcher".to_string());
 
         let mut transcript = String::new();
@@ -2077,9 +2222,7 @@ impl WorkflowPattern for A2AHandoff {
                  If you need another agent's expertise, set handoff_to to their id. \
                  If the goal is fully addressed, set done=true."
             );
-            let agent = run
-                .spawn_worker(&agent_prompt, &base, Some(preset))
-                .await?;
+            let agent = run.spawn_worker(&agent_prompt, &base, Some(preset)).await?;
             let json = extract_json(&agent.answer);
             let (answer, handoff, done) = match &json {
                 Some(v) => {
@@ -2235,7 +2378,11 @@ impl WorkflowPattern for CrewFlow {
                 .spawn_worker(&transition_prompt, &base, Some("planner"))
                 .await?;
             let next = extract_json(&transition.answer)
-                .and_then(|v| v.get("next_state").and_then(Value::as_str).map(str::to_string))
+                .and_then(|v| {
+                    v.get("next_state")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
                 .unwrap_or_default();
             let done = extract_json(&transition.answer)
                 .and_then(|v| v.get("done").and_then(Value::as_bool))
@@ -2348,7 +2495,10 @@ impl WorkflowPattern for Mem0Memory {
                     run_id: run.run_id().to_string(),
                     message: "mem0_memory: fact store lock poisoned".into(),
                 })?;
-            store.iter().map(|f| (f.key.clone(), f.value.clone())).collect()
+            store
+                .iter()
+                .map(|f| (f.key.clone(), f.value.clone()))
+                .collect()
         };
 
         let recall_context = if facts_snapshot.is_empty() {
@@ -2491,9 +2641,7 @@ impl WorkflowPattern for GuardrailFilter {
         }
 
         // Execute the worker.
-        let mut output = run
-            .spawn_worker(goal, &base, Some("coder"))
-            .await?;
+        let mut output = run.spawn_worker(goal, &base, Some("coder")).await?;
 
         // Output guardrail with fix-up loop.
         for attempt in 0..max_fix {
@@ -2520,7 +2668,9 @@ impl WorkflowPattern for GuardrailFilter {
                 .unwrap_or_else(|| "unspecified issues".to_string());
             if attempt + 1 == max_fix {
                 // Last attempt failed — return with a warning.
-                output.answer.push_str(&format!("\n\n[guardrail warning: {issues}]"));
+                output
+                    .answer
+                    .push_str(&format!("\n\n[guardrail warning: {issues}]"));
                 break;
             }
             // Fix-up attempt.
@@ -2530,9 +2680,7 @@ impl WorkflowPattern for GuardrailFilter {
                  Return the corrected output.",
                 output.answer
             );
-            let fixed = run
-                .spawn_worker(&fix_prompt, &base, Some("coder"))
-                .await?;
+            let fixed = run.spawn_worker(&fix_prompt, &base, Some("coder")).await?;
             output = fixed;
         }
 
@@ -2631,7 +2779,10 @@ impl WorkflowPattern for EvolutionarySearch {
                 .unwrap_or_default();
             let mut scored: Vec<(usize, i64)> = Vec::with_capacity(scores.len());
             for entry in &scores {
-                let idx = entry.get("idx").and_then(Value::as_u64).unwrap_or(usize::MAX as u64) as usize;
+                let idx = entry
+                    .get("idx")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(usize::MAX as u64) as usize;
                 let score = entry.get("score").and_then(Value::as_i64).unwrap_or(0);
                 if idx < current_pop.len() {
                     scored.push((idx, score));
@@ -2831,15 +2982,17 @@ impl WorkflowPattern for AgentTrace {
         let run_id_str = run.run_id().to_string();
 
         // Open span: record trace context.
-        let span_id: String = format!("span-{}-{}", run_id_str, std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() % 100_000)
-            .unwrap_or(0));
+        let span_id: String = format!(
+            "span-{}-{}",
+            run_id_str,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() % 100_000)
+                .unwrap_or(0)
+        );
 
         // Execute the worker.
-        let worker_result = run
-            .spawn_worker(goal, &base, Some("coder"))
-            .await?;
+        let worker_result = run.spawn_worker(goal, &base, Some("coder")).await?;
 
         // Post-execution: ask a trace analyzer to produce a summary.
         let trace_prompt = format!(
@@ -2925,9 +3078,7 @@ impl WorkflowPattern for QuorumVoting {
                 "You are agent #{i} in a Byzantine-tolerant quorum. \
                  Provide your answer to: {goal}"
             );
-            let child = run
-                .spawn_worker(&prompt, &base, Some("coder"))
-                .await?;
+            let child = run.spawn_worker(&prompt, &base, Some("coder")).await?;
             answers.push(child.answer.trim().to_string());
         }
 
@@ -3053,9 +3204,7 @@ impl WorkflowPattern for SpeculativeExecution {
         let mut branch_results: Vec<(usize, String, String)> = Vec::with_capacity(branches);
         for i in 0..branches {
             let preset = &branch_presets[i % branch_presets.len()];
-            let branch_goal = format!(
-                "You are speculative branch #{i}. Attempt to solve: {goal}"
-            );
+            let branch_goal = format!("You are speculative branch #{i}. Attempt to solve: {goal}");
             let child = run
                 .spawn_worker(&branch_goal, &base, Some(preset.as_str()))
                 .await?;
@@ -3153,7 +3302,9 @@ pub fn builtin_scenarios() -> Vec<Scenario> {
         Scenario {
             id: "research_crew".into(),
             name: "Research Crew".into(),
-            description: "A deep-research crew: researcher role, deep-research preset, map_reduce workflow.".into(),
+            description:
+                "A deep-research crew: researcher role, deep-research preset, map_reduce workflow."
+                    .into(),
             preset: "deep-research".into(),
             role: "researcher".into(),
             workflow: "map_reduce".into(),
@@ -3215,8 +3366,14 @@ mod tests {
 
     #[async_trait]
     impl SpawnGate for JsonEchoGate {
-        async fn run_executor(&self, ctx: ChildContext) -> SubagentResult<crate::spawn::ChildResult> {
-            Ok(crate::spawn::ChildResult::simple(&ctx.run_id, "executor work"))
+        async fn run_executor(
+            &self,
+            ctx: ChildContext,
+        ) -> SubagentResult<crate::spawn::ChildResult> {
+            Ok(crate::spawn::ChildResult::simple(
+                &ctx.run_id,
+                "executor work",
+            ))
         }
 
         async fn spawn_child(
@@ -3289,7 +3446,10 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for pattern in &patterns {
             let name = pattern.name();
-            assert!(seen.insert(name.to_string()), "duplicate pattern name {name}");
+            assert!(
+                seen.insert(name.to_string()),
+                "duplicate pattern name {name}"
+            );
             assert!(
                 !SubagentMode::RESERVED_PATTERN_NAMES.contains(&name),
                 "advanced pattern '{name}' shadows a built-in"

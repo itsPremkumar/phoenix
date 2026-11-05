@@ -192,8 +192,10 @@ impl SessionStatus {
 
     /// Whether this session may be assigned new leases.
     pub fn accepts_work(self) -> bool {
-        matches!(self, SessionStatus::Registered | SessionStatus::Active | SessionStatus::Idle)
-            && self != SessionStatus::Draining
+        matches!(
+            self,
+            SessionStatus::Registered | SessionStatus::Active | SessionStatus::Idle
+        ) && self != SessionStatus::Draining
     }
 }
 
@@ -259,10 +261,7 @@ impl LeaseState {
     }
 
     pub fn is_terminal(self) -> bool {
-        matches!(
-            self,
-            LeaseState::Completed | LeaseState::Reclaimed
-        )
+        matches!(self, LeaseState::Completed | LeaseState::Reclaimed)
     }
 }
 
@@ -378,8 +377,13 @@ pub enum MessageTarget {
 #[serde(rename_all = "snake_case", tag = "kind")]
 #[cfg_attr(feature = "surrealdb", derive(surrealdb::types::SurrealValue))]
 pub enum PeerMessageBody {
-    Direct { text: String },
-    Topic { topic: String, text: String },
+    Direct {
+        text: String,
+    },
+    Topic {
+        topic: String,
+        text: String,
+    },
     TaskHandoff {
         task_id: TaskId,
         payload: serde_json::Value,

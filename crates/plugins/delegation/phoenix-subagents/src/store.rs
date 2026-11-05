@@ -179,8 +179,11 @@ pub trait SubagentRunStore: Send + Sync {
     async fn get(&self, run_id: &str) -> SubagentResult<Option<SubagentRunRecord>>;
 
     /// The direct children of a run, oldest first.
-    async fn list_children(&self, parent_run_id: &str, limit: usize)
-        -> SubagentResult<Vec<SubagentRunRecord>>;
+    async fn list_children(
+        &self,
+        parent_run_id: &str,
+        limit: usize,
+    ) -> SubagentResult<Vec<SubagentRunRecord>>;
 
     /// Every record currently holding budget slots, newest first.
     async fn list_live(&self, limit: usize) -> SubagentResult<Vec<SubagentRunRecord>>;
@@ -189,8 +192,11 @@ pub trait SubagentRunStore: Send + Sync {
     async fn list_resumable(&self, limit: usize) -> SubagentResult<Vec<SubagentRunRecord>>;
 
     /// Every record of one owner, newest first.
-    async fn list_by_owner(&self, owner: &str, limit: usize)
-        -> SubagentResult<Vec<SubagentRunRecord>>;
+    async fn list_by_owner(
+        &self,
+        owner: &str,
+        limit: usize,
+    ) -> SubagentResult<Vec<SubagentRunRecord>>;
 
     /// How many records of one owner hold budget slots.
     async fn count_live(&self) -> SubagentResult<usize>;
@@ -244,7 +250,10 @@ impl InMemorySubagentStore {
 #[async_trait]
 impl SubagentRunStore for InMemorySubagentStore {
     async fn create(&self, record: SubagentRunRecord) -> SubagentResult<()> {
-        let mut records = self.records.write().unwrap_or_else(|error| error.into_inner());
+        let mut records = self
+            .records
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         if records.contains_key(&record.run_id) {
             return Err(SubagentError::Store(format!(
                 "run {} already exists",
@@ -289,7 +298,10 @@ impl SubagentRunStore for InMemorySubagentStore {
         result: StoredResult,
         verdict: Option<crate::verifier::Verdict>,
     ) -> SubagentResult<SubagentRunRecord> {
-        let mut records = self.records.write().unwrap_or_else(|error| error.into_inner());
+        let mut records = self
+            .records
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         let record = records
             .get_mut(run_id)
             .ok_or_else(|| SubagentError::Store(format!("run {run_id} was not found")))?;
@@ -307,7 +319,10 @@ impl SubagentRunStore for InMemorySubagentStore {
     }
 
     async fn get(&self, run_id: &str) -> SubagentResult<Option<SubagentRunRecord>> {
-        let records = self.records.read().unwrap_or_else(|error| error.into_inner());
+        let records = self
+            .records
+            .read()
+            .unwrap_or_else(|error| error.into_inner());
         Ok(records
             .get(run_id)
             .filter(|record| self.visible(record))
@@ -319,7 +334,10 @@ impl SubagentRunStore for InMemorySubagentStore {
         parent_run_id: &str,
         limit: usize,
     ) -> SubagentResult<Vec<SubagentRunRecord>> {
-        let records = self.records.read().unwrap_or_else(|error| error.into_inner());
+        let records = self
+            .records
+            .read()
+            .unwrap_or_else(|error| error.into_inner());
         let mut children: Vec<SubagentRunRecord> = records
             .values()
             .filter(|record| {
@@ -333,7 +351,10 @@ impl SubagentRunStore for InMemorySubagentStore {
     }
 
     async fn list_live(&self, limit: usize) -> SubagentResult<Vec<SubagentRunRecord>> {
-        let records = self.records.read().unwrap_or_else(|error| error.into_inner());
+        let records = self
+            .records
+            .read()
+            .unwrap_or_else(|error| error.into_inner());
         let mut live: Vec<SubagentRunRecord> = records
             .values()
             .filter(|record| self.visible(record) && record.state.holds_budget())
@@ -345,7 +366,10 @@ impl SubagentRunStore for InMemorySubagentStore {
     }
 
     async fn list_resumable(&self, limit: usize) -> SubagentResult<Vec<SubagentRunRecord>> {
-        let records = self.records.read().unwrap_or_else(|error| error.into_inner());
+        let records = self
+            .records
+            .read()
+            .unwrap_or_else(|error| error.into_inner());
         let mut resumable: Vec<SubagentRunRecord> = records
             .values()
             .filter(|record| self.visible(record) && record.state.is_resumable())
@@ -361,7 +385,10 @@ impl SubagentRunStore for InMemorySubagentStore {
         owner: &str,
         limit: usize,
     ) -> SubagentResult<Vec<SubagentRunRecord>> {
-        let records = self.records.read().unwrap_or_else(|error| error.into_inner());
+        let records = self
+            .records
+            .read()
+            .unwrap_or_else(|error| error.into_inner());
         let mut owned: Vec<SubagentRunRecord> = records
             .values()
             .filter(|record| self.visible(record) && record.owner == owner)
@@ -373,7 +400,10 @@ impl SubagentRunStore for InMemorySubagentStore {
     }
 
     async fn count_live(&self) -> SubagentResult<usize> {
-        let records = self.records.read().unwrap_or_else(|error| error.into_inner());
+        let records = self
+            .records
+            .read()
+            .unwrap_or_else(|error| error.into_inner());
         Ok(records
             .values()
             .filter(|record| self.visible(record) && record.state.holds_budget())
@@ -381,7 +411,10 @@ impl SubagentRunStore for InMemorySubagentStore {
     }
 
     async fn record_resume(&self, run_id: &str) -> SubagentResult<SubagentRunRecord> {
-        let mut records = self.records.write().unwrap_or_else(|error| error.into_inner());
+        let mut records = self
+            .records
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         let record = records
             .get_mut(run_id)
             .ok_or_else(|| SubagentError::Store(format!("run {run_id} was not found")))?;
@@ -400,7 +433,10 @@ impl SubagentRunStore for InMemorySubagentStore {
         run_id: &str,
         metadata: BTreeMap<String, serde_json::Value>,
     ) -> SubagentResult<SubagentRunRecord> {
-        let mut records = self.records.write().unwrap_or_else(|error| error.into_inner());
+        let mut records = self
+            .records
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         let record = records
             .get_mut(run_id)
             .ok_or_else(|| SubagentError::Store(format!("run {run_id} was not found")))?;
@@ -504,7 +540,10 @@ mod tests {
             .transition("r1", SubagentState::Running, None)
             .await
             .expect_err("completed refuses running");
-        assert!(matches!(error, SubagentError::IllegalTransition { .. }), "{error}");
+        assert!(
+            matches!(error, SubagentError::IllegalTransition { .. }),
+            "{error}"
+        );
     }
 
     #[tokio::test]
@@ -569,7 +608,10 @@ mod tests {
         assert!(store.list_resumable(10).await.unwrap()[0].run_id == "child");
 
         let merged = store
-            .merge_metadata("child", BTreeMap::from([("k".into(), serde_json::json!(1))]))
+            .merge_metadata(
+                "child",
+                BTreeMap::from([("k".into(), serde_json::json!(1))]),
+            )
             .await
             .unwrap();
         assert_eq!(merged.metadata["k"], serde_json::json!(1));

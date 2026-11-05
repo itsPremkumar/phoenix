@@ -57,11 +57,7 @@ impl TrustLadder {
     /// The level a kind currently stands at: the learned rung, clamped by the
     /// operator's mandate ceiling. Kinds the ladder has no data for start at
     /// the floor.
-    pub fn level_for(
-        &self,
-        kind: SignalKind,
-        mandate_ceiling: AutonomyLevel,
-    ) -> AutonomyLevel {
+    pub fn level_for(&self, kind: SignalKind, mandate_ceiling: AutonomyLevel) -> AutonomyLevel {
         let learned = self
             .levels
             .get(kind.as_str())
@@ -109,11 +105,7 @@ impl TrustLadder {
                 stats.total()
             )
         } else {
-            format!(
-                "demoted: {} reject(s) at {}",
-                stats.rejected,
-                current as u8
-            )
+            format!("demoted: {} reject(s) at {}", stats.rejected, current as u8)
         };
         let event = TrustEvent {
             kind: kind.as_str().to_string(),
@@ -196,9 +188,20 @@ mod tests {
     use super::*;
     use crate::feedback::KindStats;
 
-    fn sensitivity_with(kind: SignalKind, accepted: u32, rejected: u32, ignored: u32) -> SensitivityModel {
+    fn sensitivity_with(
+        kind: SignalKind,
+        accepted: u32,
+        rejected: u32,
+        ignored: u32,
+    ) -> SensitivityModel {
         let mut model = SensitivityModel::default();
-        let stats = KindStats { accepted, rejected, ignored, snoozed: 0, muted: false };
+        let stats = KindStats {
+            accepted,
+            rejected,
+            ignored,
+            snoozed: 0,
+            muted: false,
+        };
         model.kinds.insert(kind.as_str().to_string(), stats);
         model
     }
@@ -233,7 +236,12 @@ mod tests {
         let mut ladder = TrustLadder::default();
         let sensitivity = sensitivity_with(SignalKind::RunFailed, 5, 0, 0);
         assert!(ladder
-            .reevaluate(SignalKind::RunFailed, &sensitivity, AutonomyLevel::L5WorkflowMandate, chrono::Utc::now())
+            .reevaluate(
+                SignalKind::RunFailed,
+                &sensitivity,
+                AutonomyLevel::L5WorkflowMandate,
+                chrono::Utc::now()
+            )
             .is_none());
     }
 
@@ -242,13 +250,23 @@ mod tests {
         let mut ladder = TrustLadder::default();
         let sensitivity = sensitivity_with(SignalKind::RunFailed, 10, 0, 0);
         let event = ladder
-            .reevaluate(SignalKind::RunFailed, &sensitivity, AutonomyLevel::L5WorkflowMandate, chrono::Utc::now())
+            .reevaluate(
+                SignalKind::RunFailed,
+                &sensitivity,
+                AutonomyLevel::L5WorkflowMandate,
+                chrono::Utc::now(),
+            )
             .unwrap();
         assert_eq!(event.from, AutonomyLevel::L2Recommend);
         assert_eq!(event.to, AutonomyLevel::L3Prepare);
         // Again from L3: the ceiling of earned trust is L4.
         let event = ladder
-            .reevaluate(SignalKind::RunFailed, &sensitivity, AutonomyLevel::L5WorkflowMandate, chrono::Utc::now())
+            .reevaluate(
+                SignalKind::RunFailed,
+                &sensitivity,
+                AutonomyLevel::L5WorkflowMandate,
+                chrono::Utc::now(),
+            )
             .unwrap();
         assert_eq!(event.to, AutonomyLevel::L4BoundedExecute);
     }
@@ -262,7 +280,12 @@ mod tests {
         let hot = sensitivity_with(SignalKind::RunFailed, 50, 0, 0);
         // Promotion is capped at L4 even with a perfect record.
         let event = ladder
-            .reevaluate(SignalKind::RunFailed, &hot, AutonomyLevel::L5WorkflowMandate, chrono::Utc::now())
+            .reevaluate(
+                SignalKind::RunFailed,
+                &hot,
+                AutonomyLevel::L5WorkflowMandate,
+                chrono::Utc::now(),
+            )
             .unwrap_or_else(|| TrustEvent {
                 kind: "run_failed".into(),
                 from: AutonomyLevel::L4BoundedExecute,
@@ -275,7 +298,12 @@ mod tests {
         // One reject steps back down.
         let spurned = sensitivity_with(SignalKind::RunFailed, 50, 1, 0);
         let event = ladder
-            .reevaluate(SignalKind::RunFailed, &spurned, AutonomyLevel::L5WorkflowMandate, chrono::Utc::now())
+            .reevaluate(
+                SignalKind::RunFailed,
+                &spurned,
+                AutonomyLevel::L5WorkflowMandate,
+                chrono::Utc::now(),
+            )
             .unwrap();
         assert_eq!(event.from, AutonomyLevel::L4BoundedExecute);
         assert_eq!(event.to, AutonomyLevel::L3Prepare);
@@ -288,7 +316,11 @@ mod tests {
         ladder
             .levels
             .insert("tool_error_spike".to_string(), AutonomyLevel::L3Prepare);
-        let event = ladder.demote_to_floor(SignalKind::ToolErrorSpike, "acted without asking", chrono::Utc::now());
+        let event = ladder.demote_to_floor(
+            SignalKind::ToolErrorSpike,
+            "acted without asking",
+            chrono::Utc::now(),
+        );
         assert_eq!(event.to, LADDER_FLOOR);
         assert!(event.reason.contains("operator reset"));
         assert_eq!(ladder.events().len(), 1);
@@ -305,6 +337,8 @@ mod tests {
             restored.level_for(SignalKind::RunFailed, AutonomyLevel::L5WorkflowMandate),
             AutonomyLevel::L3Prepare
         );
-        assert!(TrustLadder::from_json(serde_json::json!(7)).levels().is_empty());
+        assert!(TrustLadder::from_json(serde_json::json!(7))
+            .levels()
+            .is_empty());
     }
 }

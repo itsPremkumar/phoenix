@@ -68,9 +68,15 @@ impl TicketCard {
             stage: ticket.stage,
             stage_label: ticket.stage.display_label(),
             strength: format!("{:?}", ticket.mandate.strength),
-            pull_request_url: ticket.latest_report.as_ref().and_then(|r| r.pull_request_url.clone()),
+            pull_request_url: ticket
+                .latest_report
+                .as_ref()
+                .and_then(|r| r.pull_request_url.clone()),
             attention_question: ticket.active_attention.as_ref().map(|a| a.prompt.clone()),
-            latest_summary: ticket.latest_report.as_ref().map(|r| preview_text(&r.summary, 120)),
+            latest_summary: ticket
+                .latest_report
+                .as_ref()
+                .map(|r| preview_text(&r.summary, 120)),
         }
     }
 }

@@ -272,16 +272,15 @@ fn check_workspace(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
 /// warning with the reason rather than as a broken database. It is also deterministic:
 /// it reflects the failed open, not an assumption about which service is running.
 fn datastore_is_held(error: &phoenix_storage_surrealdb::SurrealError) -> bool {
-    matches!(
-        error,
-        phoenix_storage_surrealdb::SurrealError::Locked(_)
-    )
+    matches!(error, phoenix_storage_surrealdb::SurrealError::Locked(_))
 }
 
 async fn check_storage(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
     if let Some(config) = config {
         if config.database.engine == phoenix_config::DatabaseEngine::Surreal {
-            let surreal = match phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal) {
+            let surreal = match phoenix_storage_surrealdb::SurrealConfig::from_settings(
+                &config.database.surreal,
+            ) {
                 Ok(surreal) => surreal,
                 Err(error) => {
                     return DoctorCheck::new(
@@ -327,7 +326,9 @@ async fn check_storage(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
                              non-loopback endpoint uses wss:// with database.surreal username and \
                              password, and that the namespace and database exist."
                         }
-                        _ => "Check the local datastore path or SurrealDB endpoint and credentials.",
+                        _ => {
+                            "Check the local datastore path or SurrealDB endpoint and credentials."
+                        }
                     };
                     DoctorCheck::new(
                         "storage.open",
@@ -433,27 +434,30 @@ async fn check_identity(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
                     .detail(error);
                 }
             };
-        let repositories =
-            match phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await {
-                Ok(repositories) => repositories,
-                Err(error) if datastore_is_held(&error) => {
-                    return check
+        let repositories = match phoenix_storage_surrealdb::SurrealRepositories::open(
+            &surreal, "local",
+        )
+        .await
+        {
+            Ok(repositories) => repositories,
+            Err(error) if datastore_is_held(&error) => {
+                return check
                         .with_status(CheckStatus::Warning)
                         .with_summary(
                             "the identity store is held by another Phoenix process; stop the service to inspect accounts here",
                         )
                         .detail(error.to_string());
-                }
-                Err(error) => {
-                    return DoctorCheck::new(
-                        "identity.accounts",
-                        "identity",
-                        CheckStatus::Fail,
-                        "the identity store could not be opened",
-                    )
-                    .detail(error.to_string());
-                }
-            };
+            }
+            Err(error) => {
+                return DoctorCheck::new(
+                    "identity.accounts",
+                    "identity",
+                    CheckStatus::Fail,
+                    "the identity store could not be opened",
+                )
+                .detail(error.to_string());
+            }
+        };
         let users = match repositories.identity.list_users().await {
             Ok(users) => users,
             Err(error) => {
@@ -604,27 +608,30 @@ async fn check_automations(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
                     .detail(error);
                 }
             };
-        let repositories =
-            match phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await {
-                Ok(repositories) => repositories,
-                Err(error) if datastore_is_held(&error) => {
-                    return check
+        let repositories = match phoenix_storage_surrealdb::SurrealRepositories::open(
+            &surreal, "local",
+        )
+        .await
+        {
+            Ok(repositories) => repositories,
+            Err(error) if datastore_is_held(&error) => {
+                return check
                         .with_status(CheckStatus::Warning)
                         .with_summary(
                             "the automation store is held by another Phoenix process; stop the service to read the schedule here",
                         )
                         .detail(error.to_string());
-                }
-                Err(error) => {
-                    return DoctorCheck::new(
-                        "automations.scheduler",
-                        "automations",
-                        CheckStatus::Fail,
-                        "the automation store could not be opened",
-                    )
-                    .detail(error.to_string());
-                }
-            };
+            }
+            Err(error) => {
+                return DoctorCheck::new(
+                    "automations.scheduler",
+                    "automations",
+                    CheckStatus::Fail,
+                    "the automation store could not be opened",
+                )
+                .detail(error.to_string());
+            }
+        };
         let jobs = match repositories
             .automations
             .list_automations(None, true, 500)
@@ -855,12 +862,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut config = test_config(dir.path());
         config.security.workspace_roots = vec![dir.path().to_path_buf()];
-        config.database.surreal.path = Some(
-            dir.path()
-                .join("healthy.surrealdb")
-                .display()
-                .to_string(),
-        );
+        config.database.surreal.path =
+            Some(dir.path().join("healthy.surrealdb").display().to_string());
         config.database.surreal.endpoint = None;
 
         let report = build_report(&Ok(config), dir.path()).await;

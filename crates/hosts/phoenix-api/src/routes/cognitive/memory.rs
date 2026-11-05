@@ -13,7 +13,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use phoenix_storage_surrealdb::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticConflictRow, SemanticRow, WorkingRow};
+use phoenix_storage_surrealdb::{
+    EpisodicRow, ProceduralRow, ProspectiveRow, SemanticConflictRow, SemanticRow, WorkingRow,
+};
 
 use crate::{AppState, ScopedAppState};
 
@@ -178,16 +180,16 @@ fn scope_of(query: &ScopeQuery) -> String {
 
 async fn status(ScopedAppState(state): ScopedAppState) -> Response {
     let scope = "workspace";
-    let overview = match state
-        .memory
-        .repository()
-        .cognitive_overview(scope)
-        .await
-    {
+    let overview = match state.memory.repository().cognitive_overview(scope).await {
         Ok(overview) => overview,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    let local = match state.memory.repository().count_memory_records_by_kind(scope).await {
+    let local = match state
+        .memory
+        .repository()
+        .count_memory_records_by_kind(scope)
+        .await
+    {
         Ok(counts) => counts.into_iter().map(|(_, count)| count).sum::<usize>(),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
@@ -220,33 +222,23 @@ async fn export(
 ) -> Response {
     let scope = scope_of(&query);
     let repository = state.memory.repository();
-    let episodes = match repository
-        .list_episodic(&scope, 1000)
-        .await {
+    let episodes = match repository.list_episodic(&scope, 1000).await {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    let semantics = match repository
-        .list_semantic(&scope, 1000)
-        .await {
+    let semantics = match repository.list_semantic(&scope, 1000).await {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    let procedures = match repository
-        .list_procedural(&scope)
-        .await {
+    let procedures = match repository.list_procedural(&scope).await {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    let working = match repository
-        .list_working(&scope)
-        .await {
+    let working = match repository.list_working(&scope).await {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    let prospective = match repository
-        .list_prospective(&scope)
-        .await {
+    let prospective = match repository.list_prospective(&scope).await {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
@@ -319,12 +311,7 @@ async fn import(ScopedAppState(state): ScopedAppState, Json(body): Json<Import>)
 }
 
 async fn reload(ScopedAppState(state): ScopedAppState) -> Response {
-    let pruned = match state
-        .memory
-        .repository()
-        .prune_expired_memories()
-        .await
-    {
+    let pruned = match state.memory.repository().prune_expired_memories().await {
         Ok(pruned) => pruned,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
@@ -347,7 +334,9 @@ async fn clear_memory(ScopedAppState(state): ScopedAppState) -> Response {
     for item in items {
         match state.memory.forget(&item.id.to_string()).await {
             Ok(()) => cleared += 1,
-            Err(error) => failures.push(json!({"id": item.id.to_string(), "error": error.to_string()})),
+            Err(error) => {
+                failures.push(json!({"id": item.id.to_string(), "error": error.to_string()}))
+            }
         }
     }
     if !failures.is_empty() {
@@ -362,12 +351,7 @@ async fn clear_memory(ScopedAppState(state): ScopedAppState) -> Response {
 
 async fn facts(ScopedAppState(state): ScopedAppState, Query(query): Query<ScopeQuery>) -> Response {
     let scope = scope_of(&query);
-    let semantics = match state
-        .memory
-        .repository()
-        .list_semantic(&scope, 1000)
-        .await
-    {
+    let semantics = match state.memory.repository().list_semantic(&scope, 1000).await {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
@@ -428,7 +412,10 @@ async fn create_fact(
     if let Err(error) = state.memory.validate_identifier("scope", &scope) {
         return api_error(StatusCode::BAD_REQUEST, &error.to_string());
     }
-    if let Err(error) = state.memory.validate_identifier("fact category", &body.category) {
+    if let Err(error) = state
+        .memory
+        .validate_identifier("fact category", &body.category)
+    {
         return api_error(StatusCode::BAD_REQUEST, &error.to_string());
     }
     let row = SemanticRow {
@@ -492,12 +479,7 @@ async fn prospective(
     Query(query): Query<ScopeQuery>,
 ) -> Response {
     let scope = scope_of(&query);
-    let items = match state
-        .memory
-        .repository()
-        .list_prospective(&scope)
-        .await
-    {
+    let items = match state.memory.repository().list_prospective(&scope).await {
         Ok(items) => items,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
@@ -533,12 +515,7 @@ async fn resolve_prospective(state: &AppState, item_id: &str, new_state: &str) -
 
 async fn overview(ScopedAppState(state): ScopedAppState) -> Response {
     let scope = "workspace";
-    let overview = match state
-        .memory
-        .repository()
-        .cognitive_overview(scope)
-        .await
-    {
+    let overview = match state.memory.repository().cognitive_overview(scope).await {
         Ok(overview) => overview,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
@@ -558,12 +535,7 @@ async fn list_episodic(
 ) -> Response {
     let scope = scope_of(&query);
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
-    let rows = match state
-        .memory
-        .repository()
-        .list_episodic(&scope, limit)
-        .await
-    {
+    let rows = match state.memory.repository().list_episodic(&scope, limit).await {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
@@ -595,7 +567,10 @@ async fn create_episodic(
         scope,
         trace,
         content: state.memory.redact_text(&body.content),
-        outcome: body.outcome.as_deref().map(|outcome| state.memory.redact_text(outcome)),
+        outcome: body
+            .outcome
+            .as_deref()
+            .map(|outcome| state.memory.redact_text(outcome)),
         strength: body.strength.unwrap_or(0.5).clamp(0.0, 1.0),
         sources: "[]".into(),
         created_at: chrono::Utc::now().to_rfc3339(),
@@ -653,15 +628,24 @@ async fn create_semantic(
         return api_error(StatusCode::BAD_REQUEST, &error.to_string());
     }
     let subject = body.subject.clone().unwrap_or_else(|| "fact".into());
-    if let Err(error) = state.memory.validate_identifier("semantic subject", &subject) {
+    if let Err(error) = state
+        .memory
+        .validate_identifier("semantic subject", &subject)
+    {
         return api_error(StatusCode::BAD_REQUEST, &error.to_string());
     }
     let row = SemanticRow {
         id: format!("msem_{}", uuid::Uuid::now_v7().simple()),
         scope,
         subject,
-        predicate: body.predicate.as_deref().map(|value| state.memory.redact_text(value)),
-        object: body.object.as_deref().map(|value| state.memory.redact_text(value)),
+        predicate: body
+            .predicate
+            .as_deref()
+            .map(|value| state.memory.redact_text(value)),
+        object: body
+            .object
+            .as_deref()
+            .map(|value| state.memory.redact_text(value)),
         content: state.memory.redact_text(&body.content),
         state: "asserted".into(),
         confidence: body.confidence.unwrap_or(0.5).clamp(0.0, 1.0),
@@ -692,12 +676,7 @@ async fn list_procedural(
     Query(query): Query<ScopeQuery>,
 ) -> Response {
     let scope = scope_of(&query);
-    let rows = match state
-        .memory
-        .repository()
-        .list_procedural(&scope)
-        .await
-    {
+    let rows = match state.memory.repository().list_procedural(&scope).await {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
@@ -722,7 +701,10 @@ async fn create_procedural(
     if let Err(error) = state.memory.validate_identifier("scope", &scope) {
         return api_error(StatusCode::BAD_REQUEST, &error.to_string());
     }
-    if let Err(error) = state.memory.validate_identifier("procedure ID", &body.skill_id) {
+    if let Err(error) = state
+        .memory
+        .validate_identifier("procedure ID", &body.skill_id)
+    {
         return api_error(StatusCode::BAD_REQUEST, &error.to_string());
     }
     let row = ProceduralRow {
@@ -754,12 +736,7 @@ async fn delete_procedural(
     Path(skill_id): Path<String>,
 ) -> Response {
     let scope = "workspace";
-    let rows = match state
-        .memory
-        .repository()
-        .list_procedural(scope)
-        .await
-    {
+    let rows = match state.memory.repository().list_procedural(scope).await {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
@@ -778,12 +755,7 @@ async fn list_working(
     Query(query): Query<ScopeQuery>,
 ) -> Response {
     let scope = scope_of(&query);
-    let rows = match state
-        .memory
-        .repository()
-        .list_working(&scope)
-        .await
-    {
+    let rows = match state.memory.repository().list_working(&scope).await {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
@@ -802,17 +774,27 @@ async fn set_working(
         .clone()
         .filter(|scope| !scope.trim().is_empty())
         .unwrap_or_else(|| "workspace".to_string());
-    for (field, value) in [("scope", scope.as_str()), ("task ID", body.task_id.as_str()), ("working-memory key", body.key.as_str())] {
+    for (field, value) in [
+        ("scope", scope.as_str()),
+        ("task ID", body.task_id.as_str()),
+        ("working-memory key", body.key.as_str()),
+    ] {
         if let Err(error) = state.memory.validate_identifier(field, value) {
             return api_error(StatusCode::BAD_REQUEST, &error.to_string());
         }
     }
     if let Some(expires_at) = body.expires_at.as_deref() {
-        if let Err(error) = state.memory.validate_identifier("working-memory expiry", expires_at) {
+        if let Err(error) = state
+            .memory
+            .validate_identifier("working-memory expiry", expires_at)
+        {
             return api_error(StatusCode::BAD_REQUEST, &error.to_string());
         }
         if chrono::DateTime::parse_from_rfc3339(expires_at).is_err() {
-            return api_error(StatusCode::BAD_REQUEST, "working-memory expiry must be an RFC3339 timestamp");
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "working-memory expiry must be an RFC3339 timestamp",
+            );
         }
     }
     let value = state.memory.redact_text(&body.value);
@@ -832,12 +814,7 @@ async fn set_working(
     {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    let rows = match state
-        .memory
-        .repository()
-        .list_working(&scope)
-        .await
-    {
+    let rows = match state.memory.repository().list_working(&scope).await {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
@@ -861,12 +838,7 @@ async fn clear_working(
     Query(query): Query<ScopeQuery>,
 ) -> Response {
     let scope = scope_of(&query);
-    let cleared = match state
-        .memory
-        .repository()
-        .clear_working(&scope)
-        .await
-    {
+    let cleared = match state.memory.repository().clear_working(&scope).await {
         Ok(cleared) => cleared,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
@@ -960,7 +932,9 @@ async fn recall(ScopedAppState(state): ScopedAppState, Json(body): Json<Recall>)
             "episodic" => {
                 let rows = match repository.list_episodic(&scope, 500).await {
                     Ok(rows) => rows,
-                    Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+                    Err(error) => {
+                        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+                    }
                 };
                 for row in rows {
                     if row.content.to_lowercase().contains(&needle) {
@@ -972,7 +946,9 @@ async fn recall(ScopedAppState(state): ScopedAppState, Json(body): Json<Recall>)
             "semantic" => {
                 let rows = match repository.list_semantic(&scope, 500).await {
                     Ok(rows) => rows,
-                    Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+                    Err(error) => {
+                        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+                    }
                 };
                 for row in rows {
                     if row.content.to_lowercase().contains(&needle) {
@@ -984,7 +960,9 @@ async fn recall(ScopedAppState(state): ScopedAppState, Json(body): Json<Recall>)
             "procedural" => {
                 let rows = match repository.list_procedural(&scope).await {
                     Ok(rows) => rows,
-                    Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+                    Err(error) => {
+                        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+                    }
                 };
                 for row in rows {
                     if row.title.to_lowercase().contains(&needle) {
@@ -996,7 +974,9 @@ async fn recall(ScopedAppState(state): ScopedAppState, Json(body): Json<Recall>)
             "working" => {
                 let rows = match repository.list_working(&scope).await {
                     Ok(rows) => rows,
-                    Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+                    Err(error) => {
+                        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+                    }
                 };
                 for row in rows {
                     if row.value.to_lowercase().contains(&needle) {
@@ -1008,7 +988,9 @@ async fn recall(ScopedAppState(state): ScopedAppState, Json(body): Json<Recall>)
             "prospective" => {
                 let rows = match repository.list_prospective(&scope).await {
                     Ok(rows) => rows,
-                    Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+                    Err(error) => {
+                        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+                    }
                 };
                 for row in rows {
                     if row.intent.to_lowercase().contains(&needle) {
@@ -1126,9 +1108,7 @@ async fn reconcile(ScopedAppState(state): ScopedAppState, Json(body): Json<Value
             && first.confidence >= second.confidence - 0.15
         {
             ("asserted", "superseded")
-        } else if second_created > first_created
-            && second.confidence >= first.confidence - 0.15
-        {
+        } else if second_created > first_created && second.confidence >= first.confidence - 0.15 {
             ("superseded", "asserted")
         } else {
             ("contested", "contested")
@@ -1140,7 +1120,11 @@ async fn reconcile(ScopedAppState(state): ScopedAppState, Json(body): Json<Value
         } else if second_state == "superseded" {
             reconciled_rows[second_index].superseded_by = Some(first.id.clone());
         }
-        let outcome = if first_state == "contested" { "contested" } else { "superseded" };
+        let outcome = if first_state == "contested" {
+            "contested"
+        } else {
+            "superseded"
+        };
         let (record_a, record_b) = if first.id <= second.id {
             (first.id.as_str(), second.id.as_str())
         } else {
@@ -1152,7 +1136,9 @@ async fn reconcile(ScopedAppState(state): ScopedAppState, Json(body): Json<Value
             id: format!("semconf_{digest:x}"),
             scope: scope.clone(),
             subject: state.memory.redact_text(&first.subject),
-            predicate: state.memory.redact_text(first.predicate.as_deref().unwrap_or_default()),
+            predicate: state
+                .memory
+                .redact_text(first.predicate.as_deref().unwrap_or_default()),
             record_a: record_a.to_string(),
             record_b: record_b.to_string(),
             detail: state.memory.redact_text(&format!(
@@ -1174,7 +1160,9 @@ async fn reconcile(ScopedAppState(state): ScopedAppState, Json(body): Json<Value
     let state_changes: Vec<(String, String, String, Option<String>)> = semantic_rows
         .iter()
         .zip(&reconciled_rows)
-        .filter(|(before, after)| before.state != after.state || before.superseded_by != after.superseded_by)
+        .filter(|(before, after)| {
+            before.state != after.state || before.superseded_by != after.superseded_by
+        })
         .map(|(before, after)| {
             (
                 after.id.clone(),
@@ -1184,13 +1172,13 @@ async fn reconcile(ScopedAppState(state): ScopedAppState, Json(body): Json<Value
             )
         })
         .collect();
-    if let Err(error) = repository.update_semantic_states(&scope, &state_changes, &semantic_conflicts).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-    }
-    let working = match repository
-        .list_working(&scope)
+    if let Err(error) = repository
+        .update_semantic_states(&scope, &state_changes, &semantic_conflicts)
         .await
     {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    let working = match repository.list_working(&scope).await {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
@@ -1200,7 +1188,12 @@ async fn reconcile(ScopedAppState(state): ScopedAppState, Json(body): Json<Value
         if let Some(expires_at) = row.expires_at.as_deref() {
             let expires_at = match chrono::DateTime::parse_from_rfc3339(expires_at) {
                 Ok(expires_at) => expires_at,
-                Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("invalid persisted working-memory expiry: {error}")),
+                Err(error) => {
+                    return api_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &format!("invalid persisted working-memory expiry: {error}"),
+                    )
+                }
             };
             if expires_at <= now {
                 expired_ids.push(row.id.as_str());
@@ -1228,7 +1221,12 @@ async fn reconcile(ScopedAppState(state): ScopedAppState, Json(body): Json<Value
         let due = match item.due_at.as_deref() {
             Some(due) => match chrono::DateTime::parse_from_rfc3339(due) {
                 Ok(due) => due <= now,
-                Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("invalid persisted prospective due time: {error}")),
+                Err(error) => {
+                    return api_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &format!("invalid persisted prospective due time: {error}"),
+                    )
+                }
             },
             None => false,
         };
@@ -1236,7 +1234,9 @@ async fn reconcile(ScopedAppState(state): ScopedAppState, Json(body): Json<Value
             match repository.resolve_prospective(&item.id, "cancelled").await {
                 Ok(true) => cancelled += 1,
                 Ok(false) => {}
-                Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+                Err(error) => {
+                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+                }
             }
         }
     }
@@ -1258,21 +1258,31 @@ async fn semantic_conflicts(
     Query(query): Query<ScopeQuery>,
 ) -> Response {
     let scope = scope_of(&query);
-    let rows = match state.memory.repository().list_semantic_conflicts(&scope, query.limit.unwrap_or(100)).await {
+    let rows = match state
+        .memory
+        .repository()
+        .list_semantic_conflicts(&scope, query.limit.unwrap_or(100))
+        .await
+    {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
-    let data: Vec<Value> = rows.iter().map(|row| json!({
-        "id": row.id,
-        "scope": row.scope,
-        "subject": row.subject,
-        "predicate": row.predicate,
-        "record_a": row.record_a,
-        "record_b": row.record_b,
-        "detail": row.detail,
-        "outcome": row.outcome,
-        "created_at": row.created_at,
-    })).collect();
+    let data: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            json!({
+                "id": row.id,
+                "scope": row.scope,
+                "subject": row.subject,
+                "predicate": row.predicate,
+                "record_a": row.record_a,
+                "record_b": row.record_b,
+                "detail": row.detail,
+                "outcome": row.outcome,
+                "created_at": row.created_at,
+            })
+        })
+        .collect();
     Json(json!({"data": data, "scope": scope})).into_response()
 }
 

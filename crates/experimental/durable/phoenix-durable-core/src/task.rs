@@ -141,8 +141,13 @@ pub enum SubmissionPayload {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SubmissionStatus {
     Pending,
-    Done { answer: Value },
-    Unanswered { reason: UnansweredReason, detail: Option<String> },
+    Done {
+        answer: Value,
+    },
+    Unanswered {
+        reason: UnansweredReason,
+        detail: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

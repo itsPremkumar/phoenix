@@ -11,7 +11,7 @@
 
 use phoenix_core::ToolOutput;
 use phoenix_storage_surrealdb::cross_session::{MessageStatus, PeerResolution, SessionMessageRow};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::{InvocationContext, ToolRegistry};
 

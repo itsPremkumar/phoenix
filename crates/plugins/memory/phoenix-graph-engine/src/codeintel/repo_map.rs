@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::codeintel::code_index::Language;
 
@@ -693,7 +693,11 @@ mod tests {
     fn the_map_resolves_the_dependencies_of_a_workspace() {
         let dir = tempdir().unwrap();
         let root = dir.path();
-        write(root, "crates/a/src/lib.rs", "use crate::codeintel::b::thing;\n");
+        write(
+            root,
+            "crates/a/src/lib.rs",
+            "use crate::codeintel::b::thing;\n",
+        );
         write(root, "crates/a/src/b.rs", "pub fn thing() {}\n");
         write(root, "crates/b/src/lib.rs", "pub fn other() {}\n");
         let map = build(root, &[root.to_path_buf()], &MapLimits::default()).unwrap();

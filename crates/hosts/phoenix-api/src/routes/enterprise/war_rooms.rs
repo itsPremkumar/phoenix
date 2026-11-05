@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::AppState;
 
@@ -734,7 +734,9 @@ fn room_json(room: &phoenix_storage_surrealdb::war_rooms::WarRoom) -> Value {
 }
 
 /// The JSON shape of a contribution.
-fn contribution_json(contribution: &phoenix_storage_surrealdb::war_rooms::WarContribution) -> Value {
+fn contribution_json(
+    contribution: &phoenix_storage_surrealdb::war_rooms::WarContribution,
+) -> Value {
     json!({
         "id": contribution.id,
         "room_id": contribution.room_id,

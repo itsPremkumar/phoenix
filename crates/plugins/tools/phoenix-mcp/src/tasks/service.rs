@@ -5,15 +5,15 @@
 //! supply the owner stamped by Phoenix's authenticated agent runtime.
 
 use super::{
-    McpTaskDriverRegistry, McpTaskReference, McpTaskSnapshot, McpTaskStatus, McpTaskSubmission,
-    McpTaskSubmitRequest, McpTaskNotificationDispatchError, McpTaskNotificationRuntime,
+    McpTaskDriverRegistry, McpTaskNotificationDispatchError, McpTaskNotificationRuntime,
+    McpTaskReference, McpTaskSnapshot, McpTaskStatus, McpTaskSubmission, McpTaskSubmitRequest,
 };
 use chrono::{DateTime, SecondsFormat, Utc};
+use parking_lot::RwLock;
 use phoenix_storage_surrealdb::{McpTaskRepository, McpTaskRow};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
-use parking_lot::RwLock;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -77,9 +77,7 @@ impl McpTaskServiceSettings {
             return Err("MCP task max_poll_backoff_seconds must be at least poll_interval_seconds and at most 86400".into());
         }
         if !(1..=100).contains(&self.tracking_degraded_after_errors) {
-            return Err(
-                "MCP task tracking_degraded_after_errors must be between 1 and 100".into(),
-            );
+            return Err("MCP task tracking_degraded_after_errors must be between 1 and 100".into());
         }
         Ok(())
     }
@@ -142,10 +140,7 @@ impl McpTaskService {
     /// Attach the Phoenix Agent-run delivery adapter. Without it, terminal task
     /// updates remain available in the durable in-app inbox and the notification
     /// queue is not claimed.
-    pub fn with_notification_runtime(
-        self,
-        runtime: Arc<dyn McpTaskNotificationRuntime>,
-    ) -> Self {
+    pub fn with_notification_runtime(self, runtime: Arc<dyn McpTaskNotificationRuntime>) -> Self {
         self.set_notification_runtime(runtime);
         self
     }
@@ -257,7 +252,12 @@ impl McpTaskService {
             cancel_attempt_count: 0,
             last_cancel_error: None,
             next_cancel_at: None,
-            notification_status: if is_terminal(snapshot.status) { "pending" } else { "none" }.into(),
+            notification_status: if is_terminal(snapshot.status) {
+                "pending"
+            } else {
+                "none"
+            }
+            .into(),
             notification_error: None,
             notification_attempt_count: 0,
             notification_run_id: None,
@@ -460,43 +460,113 @@ impl McpTaskService {
         let lease_owner = self.lease_owner.as_str();
         if task.notification_status == "dispatched" {
             let Some(run_id) = task.notification_run_id.as_deref() else {
-                self.retry_notification(repository, task_id, lease_owner, &task, now,
-                    "notification was marked dispatched without a run identifier", true).await;
+                self.retry_notification(
+                    repository,
+                    task_id,
+                    lease_owner,
+                    &task,
+                    now,
+                    "notification was marked dispatched without a run identifier",
+                    true,
+                )
+                .await;
                 return;
             };
             match runtime.observe(&task.owner_id, run_id).await {
                 Ok(Some(run)) if run.status == "completed" || run.status == "success" => {
-                    if let Err(error) = repository.finish_notification_run(
-                        task_id, lease_owner, true, None, None, &timestamp(Utc::now()),
-                    ).await {
+                    if let Err(error) = repository
+                        .finish_notification_run(
+                            task_id,
+                            lease_owner,
+                            true,
+                            None,
+                            None,
+                            &timestamp(Utc::now()),
+                        )
+                        .await
+                    {
                         tracing::error!(task_id, %error, "could not commit delivered MCP notification");
                     }
                 }
-                Ok(Some(run)) if matches!(run.status.as_str(), "failed" | "cancelled" | "error" | "timeout" | "interrupted") => {
-                    let message = run.error.unwrap_or_else(|| format!("notification run ended as {}", run.status));
-                    self.retry_observed_notification(repository, task_id, lease_owner, &task, now, &message).await;
+                Ok(Some(run))
+                    if matches!(
+                        run.status.as_str(),
+                        "failed" | "cancelled" | "error" | "timeout" | "interrupted"
+                    ) =>
+                {
+                    let message = run
+                        .error
+                        .unwrap_or_else(|| format!("notification run ended as {}", run.status));
+                    self.retry_observed_notification(
+                        repository,
+                        task_id,
+                        lease_owner,
+                        &task,
+                        now,
+                        &message,
+                    )
+                    .await;
                 }
                 Ok(Some(_)) => {
-                    let next = now + chrono::Duration::from_std(self.config.poll_interval).unwrap_or_default();
-                    if let Err(error) = repository.defer_notification_run(
-                        task_id, lease_owner, &timestamp(next), &timestamp(Utc::now()),
-                    ).await {
+                    let next = now
+                        + chrono::Duration::from_std(self.config.poll_interval).unwrap_or_default();
+                    if let Err(error) = repository
+                        .defer_notification_run(
+                            task_id,
+                            lease_owner,
+                            &timestamp(next),
+                            &timestamp(Utc::now()),
+                        )
+                        .await
+                    {
                         tracing::error!(task_id, %error, "could not defer in-flight MCP notification");
                     }
                 }
-                Ok(None) => self.retry_observed_notification(repository, task_id, lease_owner, &task, now,
-                    "the recorded notification run was not found").await,
-                Err(error) => self.retry_observed_notification(repository, task_id, lease_owner, &task, now, &error).await,
+                Ok(None) => {
+                    self.retry_observed_notification(
+                        repository,
+                        task_id,
+                        lease_owner,
+                        &task,
+                        now,
+                        "the recorded notification run was not found",
+                    )
+                    .await
+                }
+                Err(error) => {
+                    self.retry_observed_notification(
+                        repository,
+                        task_id,
+                        lease_owner,
+                        &task,
+                        now,
+                        &error,
+                    )
+                    .await
+                }
             }
             return;
         }
 
         if task.notification_attempt_count >= MAX_NOTIFICATION_ATTEMPTS {
-            let error = task.notification_error.as_deref().unwrap_or("delivery failed");
-            let dead = format!("notification delivery stopped after {} failed attempts: {error}", task.notification_attempt_count);
-            if let Err(error) = repository.dead_letter_notification(
-                task_id, lease_owner, &dead, false, &timestamp(Utc::now()),
-            ).await {
+            let error = task
+                .notification_error
+                .as_deref()
+                .unwrap_or("delivery failed");
+            let dead = format!(
+                "notification delivery stopped after {} failed attempts: {error}",
+                task.notification_attempt_count
+            );
+            if let Err(error) = repository
+                .dead_letter_notification(
+                    task_id,
+                    lease_owner,
+                    &dead,
+                    false,
+                    &timestamp(Utc::now()),
+                )
+                .await
+            {
                 tracing::error!(task_id, %error, "could not dead-letter MCP notification");
             }
             return;
@@ -505,17 +575,32 @@ impl McpTaskService {
         let attempt = task.notification_dispatch_attempt.saturating_add(1);
         match runtime.dispatch(&task, attempt).await {
             Ok(run_id) => {
-                let next = now + chrono::Duration::from_std(self.config.poll_interval).unwrap_or_default();
-                if let Err(error) = repository.mark_notification_dispatched(
-                    task_id, lease_owner, &run_id, &timestamp(next), &timestamp(Utc::now()),
-                ).await {
+                let next =
+                    now + chrono::Duration::from_std(self.config.poll_interval).unwrap_or_default();
+                if let Err(error) = repository
+                    .mark_notification_dispatched(
+                        task_id,
+                        lease_owner,
+                        &run_id,
+                        &timestamp(next),
+                        &timestamp(Utc::now()),
+                    )
+                    .await
+                {
                     tracing::error!(task_id, %error, "could not record MCP notification run admission");
                 }
             }
             Err(McpTaskNotificationDispatchError::Permanent(error)) => {
-                if let Err(storage_error) = repository.dead_letter_notification(
-                    task_id, lease_owner, &error, true, &timestamp(Utc::now()),
-                ).await {
+                if let Err(storage_error) = repository
+                    .dead_letter_notification(
+                        task_id,
+                        lease_owner,
+                        &error,
+                        true,
+                        &timestamp(Utc::now()),
+                    )
+                    .await
+                {
                     tracing::error!(task_id, %storage_error, "could not dead-letter permanent MCP notification failure");
                 }
             }
@@ -528,64 +613,112 @@ impl McpTaskService {
                 );
                 let next = now + delay;
                 tracing::warn!(task_id, capacity_wait = task.notification_capacity_wait_count.saturating_add(1), retry_ms = delay.num_milliseconds(), %error, "MCP task Agent notification is waiting for run capacity");
-                if let Err(storage_error) = repository.defer_notification_capacity(
-                    task_id, lease_owner, &timestamp(next), &error, &timestamp(Utc::now()),
-                ).await {
+                if let Err(storage_error) = repository
+                    .defer_notification_capacity(
+                        task_id,
+                        lease_owner,
+                        &timestamp(next),
+                        &error,
+                        &timestamp(Utc::now()),
+                    )
+                    .await
+                {
                     tracing::error!(task_id, %storage_error, "could not release capacity-deferred MCP notification");
                 }
             }
             Err(McpTaskNotificationDispatchError::Retryable(error)) => {
-                self.retry_notification(repository, task_id, lease_owner, &task, now, &error, true).await;
+                self.retry_notification(repository, task_id, lease_owner, &task, now, &error, true)
+                    .await;
             }
         }
     }
 
     async fn retry_observed_notification(
         &self,
-        repository: Arc<dyn McpTaskRepository>, task_id: &str, lease_owner: &str,
-        task: &McpTaskRow, now: DateTime<Utc>, error: &str,
+        repository: Arc<dyn McpTaskRepository>,
+        task_id: &str,
+        lease_owner: &str,
+        task: &McpTaskRow,
+        now: DateTime<Utc>,
+        error: &str,
     ) {
         if task.notification_attempt_count >= MAX_NOTIFICATION_ATTEMPTS {
-            if let Err(storage_error) = repository.dead_letter_notification(
-                task_id, lease_owner, error, false, &timestamp(Utc::now()),
-            ).await {
+            if let Err(storage_error) = repository
+                .dead_letter_notification(
+                    task_id,
+                    lease_owner,
+                    error,
+                    false,
+                    &timestamp(Utc::now()),
+                )
+                .await
+            {
                 tracing::error!(task_id, %storage_error, "could not dead-letter failed MCP notification run");
             }
             return;
         }
         let next = now + self.notification_backoff(task.notification_attempt_count);
-        if let Err(storage_error) = repository.finish_notification_run(
-            task_id, lease_owner, false, Some(&timestamp(next)), Some(error), &timestamp(Utc::now()),
-        ).await {
+        if let Err(storage_error) = repository
+            .finish_notification_run(
+                task_id,
+                lease_owner,
+                false,
+                Some(&timestamp(next)),
+                Some(error),
+                &timestamp(Utc::now()),
+            )
+            .await
+        {
             tracing::error!(task_id, %storage_error, "could not schedule MCP notification retry");
         }
     }
 
     async fn retry_notification(
-        &self, repository: Arc<dyn McpTaskRepository>, task_id: &str, lease_owner: &str,
-        task: &McpTaskRow, now: DateTime<Utc>, error: &str, count_failure: bool,
+        &self,
+        repository: Arc<dyn McpTaskRepository>,
+        task_id: &str,
+        lease_owner: &str,
+        task: &McpTaskRow,
+        now: DateTime<Utc>,
+        error: &str,
+        count_failure: bool,
     ) {
-        let failures = task.notification_attempt_count.saturating_add(if count_failure { 1 } else { 0 });
+        let failures = task
+            .notification_attempt_count
+            .saturating_add(if count_failure { 1 } else { 0 });
         if count_failure && failures >= MAX_NOTIFICATION_ATTEMPTS {
-            if let Err(storage_error) = repository.dead_letter_notification(
-                task_id, lease_owner, error, true, &timestamp(Utc::now()),
-            ).await {
+            if let Err(storage_error) = repository
+                .dead_letter_notification(task_id, lease_owner, error, true, &timestamp(Utc::now()))
+                .await
+            {
                 tracing::error!(task_id, %storage_error, "could not dead-letter MCP notification");
             }
             return;
         }
         let next = now + self.notification_backoff(failures);
-        if let Err(storage_error) = repository.release_notification_claim(
-            task_id, lease_owner, &timestamp(next), Some(error), count_failure,
-        ).await {
+        if let Err(storage_error) = repository
+            .release_notification_claim(
+                task_id,
+                lease_owner,
+                &timestamp(next),
+                Some(error),
+                count_failure,
+            )
+            .await
+        {
             tracing::error!(task_id, %storage_error, "could not release MCP notification claim");
         }
     }
 
     fn notification_backoff(&self, failures: u32) -> chrono::Duration {
         let multiplier = 1_u32.checked_shl(failures.min(16)).unwrap_or(u32::MAX);
-        let seconds = self.config.poll_interval.as_secs().saturating_mul(multiplier as u64)
-            .min(self.config.max_backoff.as_secs()).max(1);
+        let seconds = self
+            .config
+            .poll_interval
+            .as_secs()
+            .saturating_mul(multiplier as u64)
+            .min(self.config.max_backoff.as_secs())
+            .max(1);
         chrono::Duration::seconds(seconds.min(i64::MAX as u64) as i64)
     }
 
@@ -933,13 +1066,19 @@ fn capacity_backoff(
     previous_waits: u32,
     error: &str,
 ) -> chrono::Duration {
-    let multiplier = 1_u32.checked_shl(previous_waits.min(16)).unwrap_or(u32::MAX) as u128;
+    let multiplier = 1_u32
+        .checked_shl(previous_waits.min(16))
+        .unwrap_or(u32::MAX) as u128;
     let ceiling_ms = max_backoff.as_millis();
     let base_ms = poll_interval.as_millis();
     let hinted_ms = error
         .split("retry_after_ms=")
         .nth(1)
-        .and_then(|value| value.split(|character: char| !character.is_ascii_digit()).next())
+        .and_then(|value| {
+            value
+                .split(|character: char| !character.is_ascii_digit())
+                .next()
+        })
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(0) as u128;
     let delay_ms = base_ms

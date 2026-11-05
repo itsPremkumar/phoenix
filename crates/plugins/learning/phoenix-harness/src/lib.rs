@@ -1,5 +1,11 @@
 //! Recursive agent harnessing for Phoenix.
-#![allow(unused_imports, unused_mut, unused_variables, dead_code, private_interfaces)]
+#![allow(
+    unused_imports,
+    unused_mut,
+    unused_variables,
+    dead_code,
+    private_interfaces
+)]
 //!
 //! This crate is the Rust port of Google's [Harness²](https://github.com/google-research/harness2)
 //! (Apache-2.0): a plug-and-play framework for recursively optimising an agent's **harness** --
@@ -84,8 +90,9 @@ pub use context::{ContextTree, GRADER_VERDICT_MARKERS};
 pub use error::{HarnessError, Result};
 pub use identity::{RunIdentity, METHOD_VERSION};
 pub use judge::{judge_bases, judge_one, judge_selections, merge_rows, Scored};
-pub use ledger::{expected_rollouts, expected_rollouts_with_probes, expected_sessions, Entry, Ledger};
-pub use selection::screen_deliverable;
+pub use ledger::{
+    expected_rollouts, expected_rollouts_with_probes, expected_sessions, Entry, Ledger,
+};
 pub use library::{Experience, Library};
 pub use prompts::{aggregate, compose_round, experience_prompt, propose, select, PROMPT_VERSION};
 pub use proposer::{ClaudeCliProposer, OpenCodeProposer, Proposer, Reply};
@@ -93,6 +100,7 @@ pub use recursion::{ModeResult, Stage};
 pub use report::{run_domain, run_sweep, run_task, Namespace, TaskResult};
 pub use rubric_judge::{ModelRubricJudge, TaskJudge};
 pub use runmark::{is_complete, mark_complete, read_mark, why_not};
+pub use selection::screen_deliverable;
 pub use selection::{run_selection, trivial_selection, Selection};
 pub use service::{HarnessRunSettings, HarnessService};
 pub use spec::{

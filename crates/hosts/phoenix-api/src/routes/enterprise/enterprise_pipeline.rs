@@ -78,7 +78,8 @@ async fn persist_event(
     expected_version: Option<u64>,
     event_kind: &str,
     event_body: Value,
-) -> Result<phoenix_storage_surrealdb::capability_ledger::LedgerRecord, phoenix_core::PhoenixError> {
+) -> Result<phoenix_storage_surrealdb::capability_ledger::LedgerRecord, phoenix_core::PhoenixError>
+{
     ledger
         .put_and_append_event(
             collection,

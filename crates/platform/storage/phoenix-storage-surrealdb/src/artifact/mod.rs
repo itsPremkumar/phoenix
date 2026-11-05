@@ -33,7 +33,9 @@ impl ArtifactPlugin {
             "artifact.checksum".into(),
             "artifact.audit".into(),
         ]);
-        manifest.requested_permissions.insert("tools.register".into());
+        manifest
+            .requested_permissions
+            .insert("tools.register".into());
 
         Self { manifest }
     }
@@ -57,7 +59,10 @@ impl PhoenixPlugin for ArtifactPlugin {
     }
 
     async fn deactivate(&self) -> Result<(), String> {
-        tracing::info!(plugin = Self::ID, "Artifact verification plugin deactivated");
+        tracing::info!(
+            plugin = Self::ID,
+            "Artifact verification plugin deactivated"
+        );
         Ok(())
     }
 

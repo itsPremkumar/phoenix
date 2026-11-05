@@ -550,7 +550,10 @@ impl<'a> ApiRequestBuilder<'a> {
 
     /// Apply per-request headers from a model config, overriding any static
     /// client headers on key collision.
-    pub fn model_headers(self, model_config: &crate::providers::model::ModelConfig) -> Result<Self> {
+    pub fn model_headers(
+        self,
+        model_config: &crate::providers::model::ModelConfig,
+    ) -> Result<Self> {
         match &model_config.request_headers {
             Some(headers) => headers
                 .iter()
@@ -1033,12 +1036,11 @@ mod tests {
             .with_header("queue_threshold", "1000")
             .unwrap();
 
-            let model_config = crate::providers::model::ModelConfig::new("test-model").with_request_headers(
-                Some(std::collections::HashMap::from([
+            let model_config = crate::providers::model::ModelConfig::new("test-model")
+                .with_request_headers(Some(std::collections::HashMap::from([
                     ("queue_threshold".to_string(), "500".to_string()),
                     ("Idempotency-Key".to_string(), "abc-123".to_string()),
-                ])),
-            );
+                ])));
 
             let request = client
                 .request("/test")
@@ -1069,9 +1071,11 @@ mod tests {
         )
         .unwrap();
 
-        let model_config = crate::providers::model::ModelConfig::new("test-model").with_request_headers(Some(
-            std::collections::HashMap::from([("bad header name".to_string(), "value".to_string())]),
-        ));
+        let model_config = crate::providers::model::ModelConfig::new("test-model")
+            .with_request_headers(Some(std::collections::HashMap::from([(
+                "bad header name".to_string(),
+                "value".to_string(),
+            )])));
 
         assert!(client
             .request("/test")

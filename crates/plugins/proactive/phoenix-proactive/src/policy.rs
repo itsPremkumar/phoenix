@@ -52,7 +52,11 @@ impl AutonomousMode {
         match self {
             AutonomousMode::Off | AutonomousMode::Observe => false,
             AutonomousMode::ReversibleOnly => {
-                matches!(tier, crate::item::ReversibilityTier::Safe | crate::item::ReversibilityTier::Reversible)
+                matches!(
+                    tier,
+                    crate::item::ReversibilityTier::Safe
+                        | crate::item::ReversibilityTier::Reversible
+                )
             }
             AutonomousMode::Full => !matches!(tier, crate::item::ReversibilityTier::Irreversible),
         }
@@ -295,7 +299,9 @@ impl GateDecision {
             DeferralReason::MinGap => "interrupted recently; kept for the brief".into(),
             DeferralReason::DailyCap => "the daily card budget is spent; kept for the brief".into(),
             DeferralReason::QuietHours => "quiet hours; kept for the brief".into(),
-            DeferralReason::Quieted => "learned sensitivity says speak less; kept for the brief".into(),
+            DeferralReason::Quieted => {
+                "learned sensitivity says speak less; kept for the brief".into()
+            }
             DeferralReason::Admission => {
                 "admission table defers this source/strength; kept for the brief".into()
             }
@@ -367,7 +373,8 @@ impl<'a> GatePolicy<'a> {
         if self.paused {
             return GateDecision::drop(DropReason::Paused);
         }
-        if self.sensitivity.is_muted(signal.kind) || self.config.muted_kinds.contains(&signal.kind) {
+        if self.sensitivity.is_muted(signal.kind) || self.config.muted_kinds.contains(&signal.kind)
+        {
             return GateDecision::drop(DropReason::Muted);
         }
         if let Some(source_id) = signal.source_id.as_deref() {
@@ -390,13 +397,10 @@ impl<'a> GatePolicy<'a> {
         }
         let dedup_cutoff =
             now.naive_local() - chrono::Duration::minutes(self.config.dedup_window_minutes as i64);
-        if recent_signatures
-            .iter()
-            .any(|(signature, delivered_at)| {
-                signature == &signal.signature
-                    && delivered_at.with_timezone(&chrono::Local).naive_local() > dedup_cutoff
-            })
-        {
+        if recent_signatures.iter().any(|(signature, delivered_at)| {
+            signature == &signal.signature
+                && delivered_at.with_timezone(&chrono::Local).naive_local() > dedup_cutoff
+        }) {
             return GateDecision::drop(DropReason::DuplicateRecent);
         }
         if items_today >= self.config.max_items_per_day {
@@ -408,7 +412,10 @@ impl<'a> GatePolicy<'a> {
                 return GateDecision::defer(DeferralReason::MinGap);
             }
         }
-        if pending_signatures.iter().any(|signature| signature == &signal.signature) {
+        if pending_signatures
+            .iter()
+            .any(|signature| signature == &signal.signature)
+        {
             return GateDecision::defer(DeferralReason::DuplicatePending);
         }
         if self.in_quiet_hours(now) && signal.severity < Severity::Urgent {
@@ -428,9 +435,10 @@ impl<'a> GatePolicy<'a> {
     /// The window may cross midnight (`22:00`–`08:00`), which is the common case
     /// and the one a naive comparison gets wrong.
     pub fn in_quiet_hours(&self, now: chrono::DateTime<chrono::Local>) -> bool {
-        let (Some(start), Some(end)) =
-            (self.config.quiet_start.as_deref(), self.config.quiet_end.as_deref())
-        else {
+        let (Some(start), Some(end)) = (
+            self.config.quiet_start.as_deref(),
+            self.config.quiet_end.as_deref(),
+        ) else {
             return false;
         };
         let (Some(start), Some(end)) = (parse_hhmm(start), parse_hhmm(end)) else {
@@ -575,12 +583,12 @@ mod tests {
             1,
             None,
             &[],
-            &[(
-                "run-failed:abc".to_string(),
-                at(13, 0).to_utc(),
-            )],
+            &[("run-failed:abc".to_string(), at(13, 0).to_utc())],
         );
-        assert_eq!(recent.outcome, GateOutcome::Drop(DropReason::DuplicateRecent));
+        assert_eq!(
+            recent.outcome,
+            GateOutcome::Drop(DropReason::DuplicateRecent)
+        );
     }
 
     #[test]
@@ -647,8 +655,14 @@ mod tests {
     #[test]
     fn autonomous_mode_parses_round_trip() {
         assert_eq!(AutonomousMode::parse("off"), Some(AutonomousMode::Off));
-        assert_eq!(AutonomousMode::parse("observe"), Some(AutonomousMode::Observe));
-        assert_eq!(AutonomousMode::parse("reversible_only"), Some(AutonomousMode::ReversibleOnly));
+        assert_eq!(
+            AutonomousMode::parse("observe"),
+            Some(AutonomousMode::Observe)
+        );
+        assert_eq!(
+            AutonomousMode::parse("reversible_only"),
+            Some(AutonomousMode::ReversibleOnly)
+        );
         assert_eq!(AutonomousMode::parse("full"), Some(AutonomousMode::Full));
         assert_eq!(AutonomousMode::parse("all_of_it"), None);
         assert!(!AutonomousMode::Observe.permits(crate::item::ReversibilityTier::Safe));
@@ -683,7 +697,8 @@ mod tests {
             .with_source_id("github")
             .with_strength(Strength::Explicit);
         assert_eq!(
-            gate.decide(&gh_explicit, at(14, 0), 0, None, &[], &[]).outcome,
+            gate.decide(&gh_explicit, at(14, 0), 0, None, &[], &[])
+                .outcome,
             GateOutcome::Admit
         );
 
@@ -692,7 +707,8 @@ mod tests {
             .with_source_id("github")
             .with_strength(Strength::Inferred);
         assert_eq!(
-            gate.decide(&gh_inferred, at(14, 0), 0, None, &[], &[]).outcome,
+            gate.decide(&gh_inferred, at(14, 0), 0, None, &[], &[])
+                .outcome,
             GateOutcome::Drop(DropReason::AdmissionDenied)
         );
 
@@ -701,7 +717,8 @@ mod tests {
             .with_source_id("ci")
             .with_strength(Strength::Inferred);
         assert_eq!(
-            gate.decide(&ci_inferred, at(14, 0), 0, None, &[], &[]).outcome,
+            gate.decide(&ci_inferred, at(14, 0), 0, None, &[], &[])
+                .outcome,
             GateOutcome::Defer(DeferralReason::Admission)
         );
 
@@ -715,8 +732,14 @@ mod tests {
 
     #[test]
     fn judgment_mode_parses_round_trip() {
-        assert_eq!(JudgmentMode::parse("heuristic"), Some(JudgmentMode::Heuristic));
-        assert_eq!(JudgmentMode::parse("model_assisted"), Some(JudgmentMode::ModelAssisted));
+        assert_eq!(
+            JudgmentMode::parse("heuristic"),
+            Some(JudgmentMode::Heuristic)
+        );
+        assert_eq!(
+            JudgmentMode::parse("model_assisted"),
+            Some(JudgmentMode::ModelAssisted)
+        );
         assert_eq!(JudgmentMode::parse("oracle"), None);
     }
 }

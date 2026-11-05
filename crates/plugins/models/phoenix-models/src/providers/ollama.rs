@@ -928,7 +928,8 @@ mod tests {
     fn test_apply_ollama_options_drops_name_derived_reasoning_effort() {
         let model_config =
             ModelConfig::new("gpt-5-mini").with_thinking_effort(ThinkingEffort::High);
-        let messages = vec![crate::providers::conversation::message::Message::user().with_text("hi")];
+        let messages =
+            vec![crate::providers::conversation::message::Message::user().with_text("hi")];
         let mut payload = create_request(
             &model_config,
             "You are a helpful assistant.",
@@ -950,7 +951,8 @@ mod tests {
         use crate::providers::formats::ollama::create_request;
 
         let model_config = ModelConfig::new("llama3.1").with_max_tokens(Some(4096));
-        let messages = vec![crate::providers::conversation::message::Message::user().with_text("hi")];
+        let messages =
+            vec![crate::providers::conversation::message::Message::user().with_text("hi")];
 
         let payload = create_request(
             &model_config,
@@ -978,7 +980,8 @@ mod tests {
 
         let options = OllamaOptions::default();
         let model_config = ModelConfig::new("llama3.1").with_max_tokens(Some(4096));
-        let messages = vec![crate::providers::conversation::message::Message::user().with_text("hi")];
+        let messages =
+            vec![crate::providers::conversation::message::Message::user().with_text("hi")];
 
         let mut payload = create_request(
             &model_config,
@@ -1021,7 +1024,8 @@ mod tests {
             chunk_timeout_secs: 120,
         };
         let model_config = ModelConfig::new("llama3.1").with_max_tokens(Some(4096));
-        let messages = vec![crate::providers::conversation::message::Message::user().with_text("hi")];
+        let messages =
+            vec![crate::providers::conversation::message::Message::user().with_text("hi")];
 
         let mut payload = create_request(
             &model_config,

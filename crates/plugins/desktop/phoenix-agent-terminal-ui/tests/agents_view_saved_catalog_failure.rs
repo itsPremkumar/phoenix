@@ -24,7 +24,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use phoenix_agent_terminal_ui::agents_view::{AgentsHeadlessPlan, AgentsStep, AgentsViewOptions, AgentsViewUiMode};
+use phoenix_agent_terminal_ui::agents_view::{
+    AgentsHeadlessPlan, AgentsStep, AgentsViewOptions, AgentsViewUiMode,
+};
 use phoenix_agent_terminal_ui::interactive::SessionSelection;
 use serde_json::{json, Value};
 

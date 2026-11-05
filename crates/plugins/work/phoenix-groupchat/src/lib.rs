@@ -33,7 +33,9 @@ impl GroupChatPlugin {
             "chat.group.read".into(),
             "chat.group.rooms".into(),
         ]);
-        manifest.requested_permissions.insert("tools.register".into());
+        manifest
+            .requested_permissions
+            .insert("tools.register".into());
 
         Self { manifest }
     }

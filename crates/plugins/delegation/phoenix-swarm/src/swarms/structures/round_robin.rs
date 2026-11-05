@@ -9,8 +9,8 @@ use crate::swarms::structures::{impl_structure, SwarmContext};
 use crate::swarms::types::{OutputType, SwarmType};
 use parking_lot::RwLock;
 use serde_json::Value;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 /// Deterministic round-robin turn-taking.
 pub struct RoundRobinSwarm {
@@ -32,7 +32,9 @@ impl RoundRobinSwarm {
         output_type: OutputType,
     ) -> Result<Self> {
         if agents.is_empty() {
-            return Err(SwarmsError::invalid("RoundRobinSwarm requires at least one agent"));
+            return Err(SwarmsError::invalid(
+                "RoundRobinSwarm requires at least one agent",
+            ));
         }
         if max_loops == 0 {
             return Err(SwarmsError::invalid("max_loops must be at least 1"));
@@ -100,13 +102,16 @@ impl_structure!(RoundRobinSwarm, SwarmType::RoundRobin);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::ScriptedLlm;
+    use crate::swarms::structures::SwarmStructure as _;
 
     #[tokio::test]
     async fn deterministic_schedule() {
         let make = |name: &str, text: &str| {
-            Arc::new(SwarmAgent::new(name, Arc::new(ScriptedLlm::from_texts(vec![text]))))
+            Arc::new(SwarmAgent::new(
+                name,
+                Arc::new(ScriptedLlm::from_texts(vec![text])),
+            ))
         };
         let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])));
         let swarm = RoundRobinSwarm::new(

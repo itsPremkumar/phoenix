@@ -30,7 +30,10 @@ impl SkillSynthesizer {
         friction_id: Option<String>,
     ) -> SynthesizedSkill {
         let mut doc = String::new();
-        doc.push_str(&format!("---\nname: {}\ndescription: {}\ndomain: {}\n---\n\n", name, description, domain));
+        doc.push_str(&format!(
+            "---\nname: {}\ndescription: {}\ndomain: {}\n---\n\n",
+            name, description, domain
+        ));
         doc.push_str(&format!("# {}\n\n{}\n\n", name, description));
         doc.push_str("## Workflow Instructions\n\n");
 

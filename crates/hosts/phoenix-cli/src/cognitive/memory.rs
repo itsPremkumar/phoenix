@@ -50,97 +50,97 @@ async fn surreal_memory(config: &Config, command: SurrealMemorySubcommand) -> Re
 
     let result = async {
         match command {
-        SurrealMemorySubcommand::Status => {
-            engine.health_check().await?;
-            println!(
-                "SurrealDB {} is ready (namespace={}, database={})",
-                phoenix_storage_surrealdb::ENGINE_VERSION,
-                surreal.namespace,
-                surreal.database
-            );
-        }
-        SurrealMemorySubcommand::List {
-            owner,
-            scope,
-            limit,
-        } => {
-            let items = memory.list(&owner, &scope, limit.clamp(1, 256)).await?;
-            println!("{} active memory record(s)", items.len());
-            for item in items {
-                println!("{} [{}] {}", item.record_id, item.memory_type, item.content);
-            }
-        }
-        SurrealMemorySubcommand::Write {
-            content,
-            owner,
-            scope,
-            memory_type,
-            summary,
-            tags,
-        } => {
-            let id = memory
-                .write_text(
-                    &owner,
-                    &scope,
-                    &memory_type,
-                    &content,
-                    summary.as_deref(),
-                    tags,
-                )
-                .await?;
-            println!("stored memory {id} in scope {scope}");
-        }
-        SurrealMemorySubcommand::Recall {
-            query,
-            owner,
-            scope,
-            limit,
-        } => {
-            let vector = phoenix_memory::HashingEmbedder::default().embed_sync(&query);
-            let result = memory
-                .recall(&RecallQuery::hybrid(
-                    &query,
-                    &owner,
-                    &scope,
-                    vector,
-                    limit.clamp(1, 128),
-                ))
-                .await?;
-            println!(
-                "mode=hybrid trace={} hits={}",
-                result.trace.trace_id,
-                result.hits.len()
-            );
-            for hit in result.hits {
+            SurrealMemorySubcommand::Status => {
+                engine.health_check().await?;
                 println!(
-                    "{} score={:.5} {}",
-                    hit.record_id, hit.rrf_score, hit.content
+                    "SurrealDB {} is ready (namespace={}, database={})",
+                    phoenix_storage_surrealdb::ENGINE_VERSION,
+                    surreal.namespace,
+                    surreal.database
                 );
             }
-        }
-        SurrealMemorySubcommand::Forget { record_id, owner } => {
-            if memory.forget(&owner, &record_id).await? {
-                println!("forgot memory {record_id}");
-            } else {
-                bail!("memory `{record_id}` was not found for owner `{owner}`");
+            SurrealMemorySubcommand::List {
+                owner,
+                scope,
+                limit,
+            } => {
+                let items = memory.list(&owner, &scope, limit.clamp(1, 256)).await?;
+                println!("{} active memory record(s)", items.len());
+                for item in items {
+                    println!("{} [{}] {}", item.record_id, item.memory_type, item.content);
+                }
             }
-        }
-        SurrealMemorySubcommand::Graph {
-            record_id,
-            owner,
-            scope,
-            limit,
-        } => {
-            let related = memory
-                .related_scoped(&owner, &scope, &record_id, limit.clamp(1, 256))
-                .await?;
-            for record in related {
+            SurrealMemorySubcommand::Write {
+                content,
+                owner,
+                scope,
+                memory_type,
+                summary,
+                tags,
+            } => {
+                let id = memory
+                    .write_text(
+                        &owner,
+                        &scope,
+                        &memory_type,
+                        &content,
+                        summary.as_deref(),
+                        tags,
+                    )
+                    .await?;
+                println!("stored memory {id} in scope {scope}");
+            }
+            SurrealMemorySubcommand::Recall {
+                query,
+                owner,
+                scope,
+                limit,
+            } => {
+                let vector = phoenix_memory::HashingEmbedder::default().embed_sync(&query);
+                let result = memory
+                    .recall(&RecallQuery::hybrid(
+                        &query,
+                        &owner,
+                        &scope,
+                        vector,
+                        limit.clamp(1, 128),
+                    ))
+                    .await?;
                 println!(
-                    "{} [{}] {}",
-                    record.record_id, record.memory_type, record.content
+                    "mode=hybrid trace={} hits={}",
+                    result.trace.trace_id,
+                    result.hits.len()
                 );
+                for hit in result.hits {
+                    println!(
+                        "{} score={:.5} {}",
+                        hit.record_id, hit.rrf_score, hit.content
+                    );
+                }
             }
-        }
+            SurrealMemorySubcommand::Forget { record_id, owner } => {
+                if memory.forget(&owner, &record_id).await? {
+                    println!("forgot memory {record_id}");
+                } else {
+                    bail!("memory `{record_id}` was not found for owner `{owner}`");
+                }
+            }
+            SurrealMemorySubcommand::Graph {
+                record_id,
+                owner,
+                scope,
+                limit,
+            } => {
+                let related = memory
+                    .related_scoped(&owner, &scope, &record_id, limit.clamp(1, 256))
+                    .await?;
+                for record in related {
+                    println!(
+                        "{} [{}] {}",
+                        record.record_id, record.memory_type, record.content
+                    );
+                }
+            }
         }
         Ok(())
     }
@@ -152,11 +152,7 @@ async fn surreal_memory(config: &Config, command: SurrealMemorySubcommand) -> Re
 }
 
 /// Run one repair pass over the memory store.
-async fn repair(
-    config: &Config,
-    args: MemoryScopeArgs,
-    host: &PluginHost,
-) -> Result<()> {
+async fn repair(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let sentinel = plugin_service::<phoenix_memory::Sentinel>(host, "phoenix.memory.repair")?;
     let report = sentinel.repair(&scope).await?;
@@ -165,15 +161,9 @@ async fn repair(
 }
 
 /// Read or record what the agent believes.
-async fn belief(
-    config: &Config,
-    command: MemoryBeliefSubcommand,
-    host: &PluginHost,
-) -> Result<()> {
-    let service = plugin_service::<phoenix_memory::EpistemicService>(
-        host,
-        "phoenix.memory.epistemic",
-    )?;
+async fn belief(config: &Config, command: MemoryBeliefSubcommand, host: &PluginHost) -> Result<()> {
+    let service =
+        plugin_service::<phoenix_memory::EpistemicService>(host, "phoenix.memory.epistemic")?;
     match command {
         MemoryBeliefSubcommand::List(args) => {
             let scope = scope_of(config, &args.scope);
@@ -228,10 +218,8 @@ async fn experience(
     command: MemoryExperienceSubcommand,
     host: &PluginHost,
 ) -> Result<()> {
-    let service = plugin_service::<phoenix_memory::EpistemicService>(
-        host,
-        "phoenix.memory.epistemic",
-    )?;
+    let service =
+        plugin_service::<phoenix_memory::EpistemicService>(host, "phoenix.memory.epistemic")?;
     match command {
         MemoryExperienceSubcommand::List(args) => {
             let scope = scope_of(config, &args.scope);
@@ -291,16 +279,10 @@ async fn experience(
 }
 
 /// Report what the agents in a shared scope agree on, and where they differ.
-async fn consensus(
-    config: &Config,
-    args: MemoryScopeArgs,
-    host: &PluginHost,
-) -> Result<()> {
+async fn consensus(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
-    let service = plugin_service::<phoenix_memory::ConsensusService>(
-        host,
-        "phoenix.memory.consensus",
-    )?;
+    let service =
+        plugin_service::<phoenix_memory::ConsensusService>(host, "phoenix.memory.consensus")?;
     let reports = service.report(&scope).await?;
     if reports.is_empty() {
         println!("no subject in scope {scope} was written about by more than one agent");
@@ -342,12 +324,13 @@ fn cli_consolidation_service(
         host,
         phoenix_memory::MemoryPlugin::CONSOLIDATION_ENGINE_SERVICE,
     )?;
-    let service = service.as_ref().clone().with_policy(
-        phoenix_memory::ConsolidationPolicy {
+    let service = service
+        .as_ref()
+        .clone()
+        .with_policy(phoenix_memory::ConsolidationPolicy {
             max_items_per_type: config.memory.max_items_per_type,
             ..phoenix_memory::ConsolidationPolicy::default()
-        },
-    );
+        });
     if !config.memory.model_conflict_detection {
         return Ok(service);
     }
@@ -369,10 +352,8 @@ fn cli_summary_service(
     config: &Config,
     host: &PluginHost,
 ) -> Result<phoenix_memory::SummaryService> {
-    let service = plugin_service::<phoenix_memory::SummaryService>(
-        host,
-        "phoenix.memory.summarization",
-    )?;
+    let service =
+        plugin_service::<phoenix_memory::SummaryService>(host, "phoenix.memory.summarization")?;
     let service = service.as_ref().clone();
     if !config.memory.model_summarization {
         return Ok(service);
@@ -406,10 +387,7 @@ async fn open_memory(config: &Config) -> Result<MemoryService> {
 
 /// Mount the existing memory implementations through the shared plugin lifecycle for the
 /// duration of one operator command.
-async fn open_memory_plugin_host(
-    config: &Config,
-    memory: &MemoryService,
-) -> Result<PluginHost> {
+async fn open_memory_plugin_host(config: &Config, memory: &MemoryService) -> Result<PluginHost> {
     let mut plugins = PluginSet::new();
     let mut plugin_config = std::collections::BTreeMap::new();
     for plugin in phoenix_memory::MemoryPlugin::builtin_plugins(memory.clone())? {
@@ -484,50 +462,52 @@ pub async fn run(args: MemoryArgs) -> Result<()> {
         .clone();
     let result = async {
         match command {
-        MemorySubcommand::Surreal(_) => unreachable!("SurrealDB memory command returned above"),
-        MemorySubcommand::Pending => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&memory.pending_proposals().await?)?
-            );
-        }
-        MemorySubcommand::Approve(args) => match memory.approve_proposal(&args.id).await? {
-            Some(id) => println!("Approved memory proposal {}; saved memory {}", args.id, id),
-            None => bail!("pending memory proposal `{}` was not found", args.id),
-        },
-        MemorySubcommand::Reject(args) => {
-            if !memory.reject_proposal(&args.id).await? {
-                bail!("pending memory proposal `{}` was not found", args.id);
+            MemorySubcommand::Surreal(_) => unreachable!("SurrealDB memory command returned above"),
+            MemorySubcommand::Pending => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&memory.pending_proposals().await?)?
+                );
             }
-            println!("Rejected memory proposal {}", args.id);
-        }
-        MemorySubcommand::List(args) => list(&memory, &config, args).await?,
-        MemorySubcommand::Recall(args) => recall(&config, args, &host).await?,
-        MemorySubcommand::Types => types(),
-        MemorySubcommand::Overview(args) => overview(&memory, &config, args).await?,
-        MemorySubcommand::Preferences(command) => preferences(&config, command, &host).await?,
-        MemorySubcommand::Graph(args) => graph(&memory, args).await?,
-        MemorySubcommand::Conflicts(args) => conflicts(&memory, &config, args).await?,
-        MemorySubcommand::ResolveConflict(args) => resolve_conflict(args, &config, &host).await?,
-        MemorySubcommand::Consolidate(args) => consolidate(&config, args, &host).await?,
-        MemorySubcommand::Export(args) => export(&memory, &config, args, &host).await?,
-        MemorySubcommand::Import(args) => import(&memory, &config, args).await?,
-        MemorySubcommand::Backup(args) => backup(&config, args, &host).await?,
-        MemorySubcommand::Restore(args) => restore(&config, args, &host).await?,
-        MemorySubcommand::Benchmark(args) => benchmark(args, &host).await?,
-        MemorySubcommand::Reinforce(args) => reinforce(&memory, args).await?,
-        MemorySubcommand::Outcome(args) => outcome(&memory, args).await?,
-        MemorySubcommand::Summarize(args) => summarize(&config, args, &host).await?,
-        MemorySubcommand::Decay(args) => decay(&memory, &config, args).await?,
-        MemorySubcommand::Health(args) => health(&config, args, &host).await?,
-        MemorySubcommand::Plan(args) => plan(&config, args, &host).await?,
-        MemorySubcommand::Proposals(args) => proposals(&config, args, &host).await?,
-        MemorySubcommand::Decide(args) => decide(args, &config, &host).await?,
-        MemorySubcommand::Dream(args) => dream(&config, args, &host).await?,
-        MemorySubcommand::Consensus(args) => consensus(&config, args, &host).await?,
-        MemorySubcommand::Belief(command) => belief(&config, command, &host).await?,
-        MemorySubcommand::Experience(command) => experience(&config, command, &host).await?,
-        MemorySubcommand::Repair(args) => repair(&config, args, &host).await?,
+            MemorySubcommand::Approve(args) => match memory.approve_proposal(&args.id).await? {
+                Some(id) => println!("Approved memory proposal {}; saved memory {}", args.id, id),
+                None => bail!("pending memory proposal `{}` was not found", args.id),
+            },
+            MemorySubcommand::Reject(args) => {
+                if !memory.reject_proposal(&args.id).await? {
+                    bail!("pending memory proposal `{}` was not found", args.id);
+                }
+                println!("Rejected memory proposal {}", args.id);
+            }
+            MemorySubcommand::List(args) => list(&memory, &config, args).await?,
+            MemorySubcommand::Recall(args) => recall(&config, args, &host).await?,
+            MemorySubcommand::Types => types(),
+            MemorySubcommand::Overview(args) => overview(&memory, &config, args).await?,
+            MemorySubcommand::Preferences(command) => preferences(&config, command, &host).await?,
+            MemorySubcommand::Graph(args) => graph(&memory, args).await?,
+            MemorySubcommand::Conflicts(args) => conflicts(&memory, &config, args).await?,
+            MemorySubcommand::ResolveConflict(args) => {
+                resolve_conflict(args, &config, &host).await?
+            }
+            MemorySubcommand::Consolidate(args) => consolidate(&config, args, &host).await?,
+            MemorySubcommand::Export(args) => export(&memory, &config, args, &host).await?,
+            MemorySubcommand::Import(args) => import(&memory, &config, args).await?,
+            MemorySubcommand::Backup(args) => backup(&config, args, &host).await?,
+            MemorySubcommand::Restore(args) => restore(&config, args, &host).await?,
+            MemorySubcommand::Benchmark(args) => benchmark(args, &host).await?,
+            MemorySubcommand::Reinforce(args) => reinforce(&memory, args).await?,
+            MemorySubcommand::Outcome(args) => outcome(&memory, args).await?,
+            MemorySubcommand::Summarize(args) => summarize(&config, args, &host).await?,
+            MemorySubcommand::Decay(args) => decay(&memory, &config, args).await?,
+            MemorySubcommand::Health(args) => health(&config, args, &host).await?,
+            MemorySubcommand::Plan(args) => plan(&config, args, &host).await?,
+            MemorySubcommand::Proposals(args) => proposals(&config, args, &host).await?,
+            MemorySubcommand::Decide(args) => decide(args, &config, &host).await?,
+            MemorySubcommand::Dream(args) => dream(&config, args, &host).await?,
+            MemorySubcommand::Consensus(args) => consensus(&config, args, &host).await?,
+            MemorySubcommand::Belief(command) => belief(&config, command, &host).await?,
+            MemorySubcommand::Experience(command) => experience(&config, command, &host).await?,
+            MemorySubcommand::Repair(args) => repair(&config, args, &host).await?,
         }
         Ok(())
     }
@@ -546,7 +526,8 @@ mod tests {
     async fn standalone_memory_host_resolves_specialists_over_the_shared_repository() {
         let directory = tempfile::tempdir().unwrap();
         let store = std::sync::Arc::new(
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-cli-plugin.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-cli-plugin.db"))
+                .unwrap(),
         );
         let memory = MemoryService::new(store);
         let config = Config::default();
@@ -572,7 +553,8 @@ mod tests {
     async fn disabled_specialist_is_reported_instead_of_reconstructed() {
         let directory = tempfile::tempdir().unwrap();
         let store = std::sync::Arc::new(
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-cli-disabled.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-cli-disabled.db"))
+                .unwrap(),
         );
         let memory = MemoryService::new(store);
         let mut config = Config::default();
@@ -597,11 +579,7 @@ mod tests {
 }
 
 /// Plan a consolidation and print it. Nothing is changed.
-async fn plan(
-    config: &Config,
-    args: MemoryScopeArgs,
-    host: &PluginHost,
-) -> Result<()> {
+async fn plan(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let consolidation = cli_consolidation_service(config, host)?;
     let proposal = consolidation.plan(&scope).await?;
@@ -644,11 +622,7 @@ async fn plan(
 }
 
 /// List the consolidation proposals waiting for a decision.
-async fn proposals(
-    config: &Config,
-    args: MemoryScopeArgs,
-    host: &PluginHost,
-) -> Result<()> {
+async fn proposals(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let consolidation = cli_consolidation_service(config, host)?;
     let proposals = consolidation.proposals(&scope, Some("pending")).await?;
@@ -715,7 +689,8 @@ async fn dream(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Res
 /// Report the health of the memory subsystem.
 async fn health(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
-    let health = plugin_service::<phoenix_memory::MemoryHealthService>(host, "phoenix.memory.health")?;
+    let health =
+        plugin_service::<phoenix_memory::MemoryHealthService>(host, "phoenix.memory.health")?;
     let report = health.report(&scope).await?;
     println!("memory health for scope {scope}");
     println!(
@@ -767,7 +742,8 @@ async fn health(config: &Config, args: MemoryScopeArgs, host: &PluginHost) -> Re
 /// Write a checksummed backup of a scope.
 async fn backup(config: &Config, args: MemoryBackupArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
-    let backup = plugin_service::<phoenix_memory::MemoryBackupService>(host, "phoenix.memory.backup")?;
+    let backup =
+        plugin_service::<phoenix_memory::MemoryBackupService>(host, "phoenix.memory.backup")?;
     let document = backup.export(&scope).await?;
     let payload = serde_json::to_string_pretty(&document)?;
     if args.path == "-" {
@@ -797,7 +773,8 @@ async fn restore(config: &Config, args: MemoryRestoreArgs, host: &PluginHost) ->
             .with_context(|| format!("cannot read `{}`", args.path))?
     };
     let document = phoenix_memory::backup::parse_backup(&raw)?;
-    let backup = plugin_service::<phoenix_memory::MemoryBackupService>(host, "phoenix.memory.backup")?;
+    let backup =
+        plugin_service::<phoenix_memory::MemoryBackupService>(host, "phoenix.memory.backup")?;
     let report = backup.import(&document).await?;
     let _ = config;
     println!(
@@ -817,10 +794,8 @@ async fn benchmark(args: MemoryBenchmarkArgs, host: &PluginHost) -> Result<()> {
         scope: "benchmark".to_string(),
         cleanup: args.cleanup,
     };
-    let benchmark = plugin_service::<phoenix_memory::MemoryBenchmarkService>(
-        host,
-        "phoenix.memory.benchmark",
-    )?;
+    let benchmark =
+        plugin_service::<phoenix_memory::MemoryBenchmarkService>(host, "phoenix.memory.benchmark")?;
     let report = benchmark.run(&options).await?;
     println!(
         "retrieval benchmark: {} records, {} queries",
@@ -876,11 +851,7 @@ async fn outcome(memory: &MemoryService, args: MemoryOutcomeArgs) -> Result<()> 
 }
 
 /// Compress a thread's turns into a summary memory.
-async fn summarize(
-    config: &Config,
-    args: MemorySummarizeArgs,
-    host: &PluginHost,
-) -> Result<()> {
+async fn summarize(config: &Config, args: MemorySummarizeArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let thread_id: phoenix_core::ThreadId = args.thread_id.parse()?;
     // Transcript storage belongs to the main application repository, not the memory
@@ -971,11 +942,7 @@ async fn list(memory: &MemoryService, config: &Config, args: MemoryListArgs) -> 
 }
 
 /// Search the memories with hybrid retrieval.
-async fn recall(
-    config: &Config,
-    args: MemoryRecallArgs,
-    host: &PluginHost,
-) -> Result<()> {
+async fn recall(config: &Config, args: MemoryRecallArgs, host: &PluginHost) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let types = match &args.memory_type {
         Some(name) => match MemoryType::parse(name) {
@@ -992,7 +959,8 @@ async fn recall(
     if !config.memory.hybrid_search {
         options.vector_weight = 0.0;
     }
-    let retriever = plugin_service::<HybridRetriever>(host, phoenix_memory::MemoryPlugin::RETRIEVAL_SERVICE)?;
+    let retriever =
+        plugin_service::<HybridRetriever>(host, phoenix_memory::MemoryPlugin::RETRIEVAL_SERVICE)?;
     let hits = retriever
         .retrieve(&args.query, Some(&scope), &options)
         .await?;
@@ -1069,7 +1037,10 @@ async fn preferences(
     command: MemoryPreferenceSubcommand,
     host: &PluginHost,
 ) -> Result<()> {
-    let service = plugin_service::<PreferenceService>(host, phoenix_memory::MemoryPlugin::PREFERENCES_SERVICE)?;
+    let service = plugin_service::<PreferenceService>(
+        host,
+        phoenix_memory::MemoryPlugin::PREFERENCES_SERVICE,
+    )?;
     match command {
         MemoryPreferenceSubcommand::List(args) => {
             let scope = scope_of(config, &args.scope);

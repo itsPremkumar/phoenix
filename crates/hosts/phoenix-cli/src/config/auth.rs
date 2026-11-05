@@ -13,9 +13,8 @@ use crate::cli::{AuthArgs, AuthSubcommand};
 /// Run the requested authentication command.
 pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
     let config = Config::load()?;
-    let surreal =
-        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
-            .map_err(anyhow::Error::msg)?;
+    let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+        .map_err(anyhow::Error::msg)?;
     let repositories =
         phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "cli-auth").await?;
     let identity: Arc<dyn IdentityRepository> = repositories.identity;

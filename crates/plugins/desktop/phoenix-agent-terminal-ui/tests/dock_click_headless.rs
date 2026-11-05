@@ -335,7 +335,9 @@ fn options(socket: PathBuf) -> InteractiveOptions {
 
 /// Run the headless plan and return the outcome. Holds the run lock: mouse tracking is
 /// process-global.
-fn run_plan(steps: Vec<HeadlessStep>) -> phoenix_agent_terminal_ui::interactive::InteractiveOutcome {
+fn run_plan(
+    steps: Vec<HeadlessStep>,
+) -> phoenix_agent_terminal_ui::interactive::InteractiveOutcome {
     let _guard = run_lock();
     let dir = tempfile::TempDir::new().expect("temp dir");
     let socket = dir.path().join("tui.sock");
@@ -388,7 +390,12 @@ fn locate(frames: &[String], needle: &str) -> Option<(usize, usize)> {
 /// multi-byte, so the byte offset a `find` returns would land wide of the marked cell.
 fn visible_col(line: &str, needle: &str) -> Option<usize> {
     let byte = line.find(needle)?;
-    Some(line[..byte].chars().map(phoenix_agent_terminal_ui::width::char_width).sum())
+    Some(
+        line[..byte]
+            .chars()
+            .map(phoenix_agent_terminal_ui::width::char_width)
+            .sum(),
+    )
 }
 
 /// The focused Enter's dispatch, arrived at by the mouse.

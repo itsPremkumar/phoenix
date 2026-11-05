@@ -9,5 +9,8 @@
 pub mod delivery;
 pub mod messages;
 
-pub use delivery::{sign_message, verify_message, is_alive, direct, topic, task_handoff, blocker, artifact, verification};
+pub use delivery::{
+    artifact, blocker, direct, is_alive, sign_message, task_handoff, topic, verification,
+    verify_message,
+};
 pub use messages::MessagingService;

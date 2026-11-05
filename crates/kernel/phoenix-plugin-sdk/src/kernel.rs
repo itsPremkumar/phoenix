@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
-    EffectJournal, EffectKind, EffectLimits, EffectDisposer, EffectId, EventBus, EventLimits,
+    EffectDisposer, EffectId, EffectJournal, EffectKind, EffectLimits, EventBus, EventLimits,
     PluginError, SeamRegistry, UnwindReport,
 };
 
@@ -39,7 +39,10 @@ impl PluginKernel {
     }
 
     /// Build a kernel whose bookkeeping ceilings are explicit.
-    pub fn with_limits(effect_limits: EffectLimits, event_limits: EventLimits) -> Result<Self, PluginError> {
+    pub fn with_limits(
+        effect_limits: EffectLimits,
+        event_limits: EventLimits,
+    ) -> Result<Self, PluginError> {
         Ok(Self {
             effects: Arc::new(EffectJournal::with_limits(effect_limits)?),
             events: Arc::new(EventBus::with_limits(event_limits)?),
@@ -130,7 +133,11 @@ mod tests {
             self.plugin
         }
 
-        async fn handle(&self, _event: &mut TurnEnded, _forward: &mut Forward) -> Result<(), String> {
+        async fn handle(
+            &self,
+            _event: &mut TurnEnded,
+            _forward: &mut Forward,
+        ) -> Result<(), String> {
             Ok(())
         }
     }
@@ -143,10 +150,7 @@ mod tests {
             .define(SeamDefinition::new("verifier", 1, "check"))
             .unwrap();
         kernel.seams.provide("verifier", "demo.plugin").unwrap();
-        kernel
-            .seams
-            .consume("verifier", "demo.plugin")
-            .unwrap();
+        kernel.seams.consume("verifier", "demo.plugin").unwrap();
         kernel
             .events
             .subscribe(Arc::new(Listener {

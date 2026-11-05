@@ -66,8 +66,8 @@ pub mod changefeed;
 pub mod dispatch;
 pub mod engine;
 pub mod envelope;
-pub mod evidence;
 pub mod evals;
+pub mod evidence;
 pub mod feedback;
 pub mod goals;
 pub mod inbox;
@@ -88,21 +88,21 @@ pub mod watch;
 pub use anomaly::{AnomalyDetector, AnomalyReport};
 pub use arbitration::{arbitrate, ArbitrationOutput, Candidate, Scored, SCORE_VERSION};
 pub use attention::{AttentionContext, AttentionLedger, AttentionState};
-pub use brief::{Brief, BriefKind, BriefInputs};
+pub use brief::{Brief, BriefInputs, BriefKind};
 pub use changefeed::ChangefeedConsumer;
 pub use dispatch::{CardDispatcher, DispatchContext, RecordingDispatcher};
-pub use engine::{EngineStatus, EventSink, MetricSnapshot, ProactiveEngine, TickInput, TickReport, TickSummary};
+pub use engine::{
+    EngineStatus, EventSink, MetricSnapshot, ProactiveEngine, TickInput, TickReport, TickSummary,
+};
 pub use envelope::{EventActor, PhoenixEventEnvelope};
-pub use evidence::{EvidenceItem, EvidenceTrail};
 pub use evals::{classify, replay, Action, Label, Outcome, ReplayCase, ReplayReport};
+pub use evidence::{EvidenceItem, EvidenceTrail};
 pub use feedback::{FeedbackDecision, SensitivityModel};
 pub use goals::{DesiredState, GoalCheck, GoalTracker, ProactiveGoal};
 pub use inbox::{SuggestionCard, SuggestionInbox, SuggestionStatus};
 pub use insight::{Insight, InsightKind, InsightStore};
-pub use item::{
-    ItemStatus, Proposal, ProposalKind, Proposals, ProactiveItem, ReversibilityTier,
-};
-pub use judgment::{Judgment, Judge, ModelCall, Verdict};
+pub use item::{ItemStatus, ProactiveItem, Proposal, ProposalKind, Proposals, ReversibilityTier};
+pub use judgment::{Judge, Judgment, ModelCall, Verdict};
 pub use mandate::{AutonomyLevel, OperatorMandate};
 pub use phoenix_storage_surrealdb::proactive::{KindDecisionCounts, RunOutcome, WaitingApproval};
 pub use plugin::ProactivePlugin;

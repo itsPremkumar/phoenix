@@ -59,7 +59,10 @@ impl LeaseService {
             let dead = match &session {
                 None => true,
                 Some(s) => {
-                    matches!(s.status, SessionStatus::Disconnected | SessionStatus::Revoked)
+                    matches!(
+                        s.status,
+                        SessionStatus::Disconnected | SessionStatus::Revoked
+                    )
                 }
             };
 
@@ -150,4 +153,3 @@ impl LeaseService {
         Ok(report)
     }
 }
-

@@ -195,8 +195,8 @@ impl axum::extract::FromRequestParts<SwarmApiState> for AuthenticatedWorker {
                 break;
             }
         }
-        let cred = cred
-            .ok_or_else(|| SwarmError::Unauthenticated("invalid or expired token".into()))?;
+        let cred =
+            cred.ok_or_else(|| SwarmError::Unauthenticated("invalid or expired token".into()))?;
 
         let session = state
             .store
@@ -307,7 +307,14 @@ impl axum::response::IntoResponse for SwarmError {
             SwarmError::PolicyDenied(_) => (StatusCode::FORBIDDEN, "policy_denied"),
             _ => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         };
-        (status, Json(ApiError { error: self.to_string(), kind })).into_response()
+        (
+            status,
+            Json(ApiError {
+                error: self.to_string(),
+                kind,
+            }),
+        )
+            .into_response()
     }
 }
 
@@ -443,7 +450,13 @@ async fn register_worker(
     }
     let session = state
         .identity
-        .register_session(&body.owner, &body.worker, &swarm_id, &body.credential_id, &now)
+        .register_session(
+            &body.owner,
+            &body.worker,
+            &swarm_id,
+            &body.credential_id,
+            &now,
+        )
         .await?;
     emit_recovery(
         &state,
@@ -593,7 +606,10 @@ async fn reassign_task(
             lease.state.as_str().into(),
         ));
     }
-    let reason = body.reason.clone().unwrap_or_else(|| "operator reassign".into());
+    let reason = body
+        .reason
+        .clone()
+        .unwrap_or_else(|| "operator reassign".into());
     // Expiry reconciliation is scoped to the requested task and swarm; an
     // operator action can never sweep another task's lease as a side effect.
     let reclaimed = state
@@ -813,7 +829,10 @@ async fn activate_plan(
     }
     let activated_by = state.operator_audit_id();
     let now = now_rfc3339();
-    state.planning.activate(&plan_id, activated_by, &now).await?;
+    state
+        .planning
+        .activate(&plan_id, activated_by, &now)
+        .await?;
     emit_recovery(
         &state,
         &swarm_id,
@@ -851,7 +870,10 @@ async fn get_events(
     require_operator(&headers, &state)?;
     let after = q.after.unwrap_or(0);
     let limit = q.limit.unwrap_or(state.config.replay_batch);
-    let events = state.store.replay_events_for_swarm(&swarm_id, after, limit).await?;
+    let events = state
+        .store
+        .replay_events_for_swarm(&swarm_id, after, limit)
+        .await?;
     Ok(Json(events))
 }
 
@@ -877,18 +899,48 @@ pub fn plugin_router(state: SwarmApiState) -> Router {
 #[cfg(feature = "server")]
 fn router_at(prefix: &str, state: SwarmApiState) -> Router {
     Router::new()
-        .route(&format!("{prefix}/{{swarm_id}}/workers/register"), post(register_worker))
-        .route(&format!("{prefix}/{{swarm_id}}/workers/{{worker_id}}/heartbeat"), post(heartbeat))
+        .route(
+            &format!("{prefix}/{{swarm_id}}/workers/register"),
+            post(register_worker),
+        )
+        .route(
+            &format!("{prefix}/{{swarm_id}}/workers/{{worker_id}}/heartbeat"),
+            post(heartbeat),
+        )
         .route(&format!("{prefix}/{{swarm_id}}/workers"), get(list_workers))
-        .route(&format!("{prefix}/{{swarm_id}}/workers/{{worker_id}}/drain"), post(drain_worker))
-        .route(&format!("{prefix}/{{swarm_id}}/credentials/revoke"), post(revoke_credential))
+        .route(
+            &format!("{prefix}/{{swarm_id}}/workers/{{worker_id}}/drain"),
+            post(drain_worker),
+        )
+        .route(
+            &format!("{prefix}/{{swarm_id}}/credentials/revoke"),
+            post(revoke_credential),
+        )
         .route(&format!("{prefix}/{{swarm_id}}/leases"), get(list_leases))
-        .route(&format!("{prefix}/{{swarm_id}}/tasks/{{task_id}}/reassign"), post(reassign_task))
-        .route(&format!("{prefix}/{{swarm_id}}/messages"), get(list_messages).post(send_message))
-        .route(&format!("{prefix}/{{swarm_id}}/blackboard"), get(get_blackboard).post(post_blackboard))
-        .route(&format!("{prefix}/{{swarm_id}}/plans"), get(list_plans).post(propose_plan))
-        .route(&format!("{prefix}/{{swarm_id}}/plans/{{plan_id}}/activate"), post(activate_plan))
-        .route(&format!("{prefix}/{{swarm_id}}/telemetry"), get(telemetry_snapshot))
+        .route(
+            &format!("{prefix}/{{swarm_id}}/tasks/{{task_id}}/reassign"),
+            post(reassign_task),
+        )
+        .route(
+            &format!("{prefix}/{{swarm_id}}/messages"),
+            get(list_messages).post(send_message),
+        )
+        .route(
+            &format!("{prefix}/{{swarm_id}}/blackboard"),
+            get(get_blackboard).post(post_blackboard),
+        )
+        .route(
+            &format!("{prefix}/{{swarm_id}}/plans"),
+            get(list_plans).post(propose_plan),
+        )
+        .route(
+            &format!("{prefix}/{{swarm_id}}/plans/{{plan_id}}/activate"),
+            post(activate_plan),
+        )
+        .route(
+            &format!("{prefix}/{{swarm_id}}/telemetry"),
+            get(telemetry_snapshot),
+        )
         .route(&format!("{prefix}/{{swarm_id}}/events"), get(get_events))
         .with_state(state)
 }
@@ -925,7 +977,10 @@ mod operator_auth_tests {
         headers.insert("X-Operator-Token", token.parse().unwrap());
         assert!(require_operator(&headers, &configured).is_ok());
 
-        headers.insert("X-Operator-Token", "different-secure-token-value-123456".parse().unwrap());
+        headers.insert(
+            "X-Operator-Token",
+            "different-secure-token-value-123456".parse().unwrap(),
+        );
         assert!(require_operator(&headers, &configured).is_err());
     }
 
@@ -951,20 +1006,11 @@ mod operator_auth_tests {
             .unwrap();
         let session = state
             .identity
-            .register_session(
-                "owner-a",
-                "worker-a",
-                "swarm-a",
-                &credential.id,
-                &now,
-            )
+            .register_session("owner-a", "worker-a", "swarm-a", &credential.id, &now)
             .await
             .unwrap();
         let mut headers = HeaderMap::new();
-        headers.insert(
-            AUTHORIZATION,
-            format!("Bearer {token}").parse().unwrap(),
-        );
+        headers.insert(AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
 
         assert!(require_worker_scope(
             &headers,

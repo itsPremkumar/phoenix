@@ -11,8 +11,8 @@
 //! [`continuity`] modules (see `docs/CRATE_CONSOLIDATION_PLAN.md`, Tier 2 #6);
 //! the old crate names remain as compatibility shims.
 
-pub mod attachment_store;
 pub mod artifact;
+pub mod attachment_store;
 pub mod backup;
 pub mod checkpoint;
 pub mod config;

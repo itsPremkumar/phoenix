@@ -38,7 +38,6 @@ use crate::executor::SubagentExecutor;
 use crate::lineage::{Lineage, SharedLineageTracker};
 use crate::planner::{Candidate, PlannedTask, SubagentPlanner};
 use crate::preset::{BuiltInPresets, SubagentPresetProvider, SubagentPresetSpec};
-use crate::workflow::WorkflowRegistry;
 use crate::recovery::{StoreRecovery, SubagentRecovery};
 use crate::registry::TypedRegistry;
 use crate::role::{narrow_toolsets, BuiltInRoles, RoleSpec, SpecialistRoleProvider};
@@ -48,10 +47,10 @@ use crate::spawn::{
 use crate::state::SubagentState;
 use crate::store::{StoredResult, SubagentRunRecord, SubagentRunStore};
 use crate::strategy::{
-    BatchStrategy, DelegationStrategy, DelegateStrategy, SpawnGate, SpawnStrategy,
-    TransferStrategy,
+    BatchStrategy, DelegateStrategy, DelegationStrategy, SpawnGate, SpawnStrategy, TransferStrategy,
 };
-use crate::verifier::{SubagentVerifier, VerifyInput, VerifierChain, Verdict};
+use crate::verifier::{SubagentVerifier, Verdict, VerifierChain, VerifyInput};
+use crate::workflow::WorkflowRegistry;
 
 /// The handle one live spawn returns: the run id, the shared cancel flag, and a
 /// watch over the final outcome.
@@ -140,19 +139,29 @@ pub struct DurableResultCollector;
 
 #[async_trait::async_trait]
 impl SubagentResultCollector for DurableResultCollector {
-    fn collector_name(&self) -> &str { "durable_result" }
+    fn collector_name(&self) -> &str {
+        "durable_result"
+    }
 
     async fn collect(
         &self,
         store: &dyn SubagentRunStore,
         run_id: &RunId,
     ) -> SubagentResult<ChildResult> {
-        let record = store.get(&run_id.to_string()).await?
+        let record = store
+            .get(&run_id.to_string())
+            .await?
             .ok_or_else(|| SubagentError::InvalidState(run_id.to_string(), "no such run".into()))?;
         match (record.state.has_result(), record.result) {
             (true, Some(stored)) => Ok(stored.to_result(&run_id.to_string())),
-            (true, None) => Err(SubagentError::Store(format!("run {} is completed but its result was not persisted", run_id))),
-            (false, _) => Err(SubagentError::InvalidState(run_id.to_string(), format!("the run is {} and has no result to collect", record.state))),
+            (true, None) => Err(SubagentError::Store(format!(
+                "run {} is completed but its result was not persisted",
+                run_id
+            ))),
+            (false, _) => Err(SubagentError::InvalidState(
+                run_id.to_string(),
+                format!("the run is {} and has no result to collect", record.state),
+            )),
         }
     }
 }
@@ -300,14 +309,20 @@ impl SubagentRuntime {
 
     /// Replace the planner.
     pub fn set_planner(&self, planner: Arc<dyn SubagentPlanner>) {
-        *self.planner.write().unwrap_or_else(|error| error.into_inner()) = planner;
+        *self
+            .planner
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = planner;
     }
 
     /// Replace the active planner and return the previous instance. Plugins use
     /// this to compose a planner contribution into the runtime lifecycle.
     pub fn replace_planner(&self, planner: Arc<dyn SubagentPlanner>) -> Arc<dyn SubagentPlanner> {
         std::mem::replace(
-            &mut *self.planner.write().unwrap_or_else(|error| error.into_inner()),
+            &mut *self
+                .planner
+                .write()
+                .unwrap_or_else(|error| error.into_inner()),
             planner,
         )
     }
@@ -319,7 +334,10 @@ impl SubagentRuntime {
         expected: &Arc<dyn SubagentPlanner>,
         previous: Arc<dyn SubagentPlanner>,
     ) -> bool {
-        let mut current = self.planner.write().unwrap_or_else(|error| error.into_inner());
+        let mut current = self
+            .planner
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         if !Arc::ptr_eq(&current, expected) {
             return false;
         }
@@ -334,7 +352,10 @@ impl SubagentRuntime {
         recovery: Arc<dyn SubagentRecovery>,
     ) -> Arc<dyn SubagentRecovery> {
         std::mem::replace(
-            &mut *self.recovery.write().unwrap_or_else(|error| error.into_inner()),
+            &mut *self
+                .recovery
+                .write()
+                .unwrap_or_else(|error| error.into_inner()),
             recovery,
         )
     }
@@ -346,7 +367,10 @@ impl SubagentRuntime {
         expected: &Arc<dyn SubagentRecovery>,
         previous: Arc<dyn SubagentRecovery>,
     ) -> bool {
-        let mut current = self.recovery.write().unwrap_or_else(|error| error.into_inner());
+        let mut current = self
+            .recovery
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         if !Arc::ptr_eq(&current, expected) {
             return false;
         }
@@ -363,35 +387,83 @@ impl SubagentRuntime {
     }
 
     /// Replace the durable result collector and return the previous one.
-    pub fn replace_collector(&self, collector: Arc<dyn SubagentResultCollector>) -> Arc<dyn SubagentResultCollector> {
-        std::mem::replace(&mut *self.collector.write().unwrap_or_else(|error| error.into_inner()), collector)
+    pub fn replace_collector(
+        &self,
+        collector: Arc<dyn SubagentResultCollector>,
+    ) -> Arc<dyn SubagentResultCollector> {
+        std::mem::replace(
+            &mut *self
+                .collector
+                .write()
+                .unwrap_or_else(|error| error.into_inner()),
+            collector,
+        )
     }
 
     /// Restore a collector only while the expected contribution remains active.
-    pub fn restore_collector_if_current(&self, expected: &Arc<dyn SubagentResultCollector>, previous: Arc<dyn SubagentResultCollector>) -> bool {
-        let mut current = self.collector.write().unwrap_or_else(|error| error.into_inner());
-        if Arc::ptr_eq(&current, expected) { *current = previous; true } else { false }
+    pub fn restore_collector_if_current(
+        &self,
+        expected: &Arc<dyn SubagentResultCollector>,
+        previous: Arc<dyn SubagentResultCollector>,
+    ) -> bool {
+        let mut current = self
+            .collector
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
+        if Arc::ptr_eq(&current, expected) {
+            *current = previous;
+            true
+        } else {
+            false
+        }
     }
 
     /// The collector in use.
     pub fn collector(&self) -> Arc<dyn SubagentResultCollector> {
-        self.collector.read().unwrap_or_else(|error| error.into_inner()).clone()
+        self.collector
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
     }
 
     /// Replace the executor and return the previous implementation.
-    pub fn replace_executor(&self, executor: Arc<dyn SubagentExecutor>) -> Arc<dyn SubagentExecutor> {
-        std::mem::replace(&mut *self.executor.write().unwrap_or_else(|error| error.into_inner()), executor)
+    pub fn replace_executor(
+        &self,
+        executor: Arc<dyn SubagentExecutor>,
+    ) -> Arc<dyn SubagentExecutor> {
+        std::mem::replace(
+            &mut *self
+                .executor
+                .write()
+                .unwrap_or_else(|error| error.into_inner()),
+            executor,
+        )
     }
 
     /// Restore an executor only while the expected contribution remains active.
-    pub fn restore_executor_if_current(&self, expected: &Arc<dyn SubagentExecutor>, previous: Arc<dyn SubagentExecutor>) -> bool {
-        let mut current = self.executor.write().unwrap_or_else(|error| error.into_inner());
-        if Arc::ptr_eq(&current, expected) { *current = previous; true } else { false }
+    pub fn restore_executor_if_current(
+        &self,
+        expected: &Arc<dyn SubagentExecutor>,
+        previous: Arc<dyn SubagentExecutor>,
+    ) -> bool {
+        let mut current = self
+            .executor
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
+        if Arc::ptr_eq(&current, expected) {
+            *current = previous;
+            true
+        } else {
+            false
+        }
     }
 
     /// The executor in use.
     pub fn executor(&self) -> Arc<dyn SubagentExecutor> {
-        self.executor.read().unwrap_or_else(|error| error.into_inner()).clone()
+        self.executor
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
     }
 
     /// The planner in use.
@@ -404,13 +476,19 @@ impl SubagentRuntime {
 
     /// Replace the verifier chain.
     pub fn set_verifier(&self, verifier: VerifierChain) {
-        *self.verifier.write().unwrap_or_else(|error| error.into_inner()) = Arc::new(verifier);
+        *self
+            .verifier
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = Arc::new(verifier);
     }
 
     /// Replace the verifier chain and return the previous chain.
     pub fn replace_verifier(&self, verifier: Arc<VerifierChain>) -> Arc<VerifierChain> {
         std::mem::replace(
-            &mut *self.verifier.write().unwrap_or_else(|error| error.into_inner()),
+            &mut *self
+                .verifier
+                .write()
+                .unwrap_or_else(|error| error.into_inner()),
             verifier,
         )
     }
@@ -422,7 +500,10 @@ impl SubagentRuntime {
         expected: &Arc<VerifierChain>,
         previous: Arc<VerifierChain>,
     ) -> bool {
-        let mut current = self.verifier.write().unwrap_or_else(|error| error.into_inner());
+        let mut current = self
+            .verifier
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         if !Arc::ptr_eq(&current, expected) {
             return false;
         }
@@ -639,14 +720,9 @@ impl SubagentRuntime {
         // Acquire capacity before creating durable state. A queued request is not yet a run; if
         // shutdown closes the semaphore, it is refused without leaving an orphan Authorized
         // record outside the live-task registry.
-        let permit = self
-            .permits
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|_| {
-                SubagentError::Closing("the runtime's concurrency semaphore closed".into())
-            })?;
+        let permit = self.permits.clone().acquire_owned().await.map_err(|_| {
+            SubagentError::Closing("the runtime's concurrency semaphore closed".into())
+        })?;
         if self.closing.load(Ordering::SeqCst) {
             return Err(SubagentError::Closing(
                 "no new subagent may start while the runtime closes".into(),
@@ -691,8 +767,12 @@ impl SubagentRuntime {
             strategy: strategy.name().to_string(),
         })
         .await;
-        self.advance(&run_id.to_string(), SubagentState::Created, SubagentState::Routed)
-            .await?;
+        self.advance(
+            &run_id.to_string(),
+            SubagentState::Created,
+            SubagentState::Routed,
+        )
+        .await?;
         self.emit(SubagentEvent::Routed {
             run_id: run_id.to_string(),
             route: serde_json::json!({
@@ -916,7 +996,12 @@ impl SubagentRuntime {
         let run_id = ctx.run_id.to_string();
         let class = error.failure_class();
         if let Err(transition_error) = self
-            .advance_with_error(&run_id, from, SubagentState::Failed, Some(&error.to_string()))
+            .advance_with_error(
+                &run_id,
+                from,
+                SubagentState::Failed,
+                Some(&error.to_string()),
+            )
             .await
         {
             tracing::warn!(%run_id, %transition_error, "the failed transition could not be recorded");
@@ -945,7 +1030,12 @@ impl SubagentRuntime {
             .map(|record| record.state)
             .unwrap_or(SubagentState::Running);
         if let Err(error) = self
-            .advance_with_error(&run_id, current, SubagentState::Cancelled, Some("cancelled"))
+            .advance_with_error(
+                &run_id,
+                current,
+                SubagentState::Cancelled,
+                Some("cancelled"),
+            )
             .await
         {
             tracing::warn!(%run_id, %error, "the cancelled transition could not be recorded");
@@ -958,7 +1048,12 @@ impl SubagentRuntime {
         let _ = done.send(Some(Err(SubagentError::Cancelled(ctx.run_id.to_string()))));
     }
 
-    async fn advance(&self, run_id: &str, from: SubagentState, to: SubagentState) -> SubagentResult<()> {
+    async fn advance(
+        &self,
+        run_id: &str,
+        from: SubagentState,
+        to: SubagentState,
+    ) -> SubagentResult<()> {
         self.advance_with_error(run_id, from, to, None).await
     }
 
@@ -1133,11 +1228,10 @@ impl SubagentRuntime {
                 "no run may resume while the runtime closes".into(),
             ));
         }
-        let record = self
-            .store
-            .get(&run_id.to_string())
-            .await?
-            .ok_or_else(|| SubagentError::InvalidState(run_id.to_string(), "no such run".into()))?;
+        let record =
+            self.store.get(&run_id.to_string()).await?.ok_or_else(|| {
+                SubagentError::InvalidState(run_id.to_string(), "no such run".into())
+            })?;
         if !record.state.is_resumable() {
             return Err(SubagentError::InvalidState(
                 run_id.to_string(),
@@ -1203,8 +1297,8 @@ impl SubagentRuntime {
         let mut sealed = 0;
 
         if drain {
-            let deadline = tokio::time::Instant::now()
-                + Duration::from_secs(self.config.close_drain_secs);
+            let deadline =
+                tokio::time::Instant::now() + Duration::from_secs(self.config.close_drain_secs);
             while tokio::time::Instant::now() < deadline {
                 let live = self
                     .tasks
@@ -1301,7 +1395,9 @@ impl SpawnGate for RuntimeGate {
         // keeps its tools but works in a fresh root. The executor sees the flag
         // through metadata and creates the worktree when it runs.
         if let Some(value) = self.parent.request.parameters.get("worktree") {
-            ctx.request.metadata.insert("worktree".into(), value.clone());
+            ctx.request
+                .metadata
+                .insert("worktree".into(), value.clone());
         }
         self.runtime.executor().execute(ctx).await
     }
@@ -1524,7 +1620,10 @@ mod tests {
         )
         .unwrap();
 
-        let _running = runtime.spawn(SpawnRequest::new("running child")).await.unwrap();
+        let _running = runtime
+            .spawn(SpawnRequest::new("running child"))
+            .await
+            .unwrap();
         let queued_runtime = runtime.clone();
         let queued = tokio::spawn(async move {
             queued_runtime
@@ -1571,7 +1670,10 @@ mod tests {
         let original = handle.run_id.clone();
         let _ = handle.collect().await.unwrap();
 
-        let resumed = runtime.resume(&original).await.expect("completed is resumable");
+        let resumed = runtime
+            .resume(&original)
+            .await
+            .expect("completed is resumable");
         let replay = resumed.collect().await.unwrap();
         assert_eq!(replay.answer, "done: replay me");
 
@@ -1599,9 +1701,10 @@ mod tests {
     async fn a_strategy_composes_children_under_the_parent_lineage() {
         let runtime = runtime(8);
         let mut request = SpawnRequest::new("orchestrate the work").via("spawn");
-        request
-            .parameters
-            .insert("subgoals".into(), serde_json::json!(["step one", "step two"]));
+        request.parameters.insert(
+            "subgoals".into(),
+            serde_json::json!(["step one", "step two"]),
+        );
         let handle = runtime.spawn(request).await.unwrap();
         let parent_id = handle.run_id.clone();
         let result = handle.collect().await.unwrap();
@@ -1611,10 +1714,7 @@ mod tests {
         let children = runtime.list_children(&parent_id, 10).await.unwrap();
         assert_eq!(children.len(), 2);
         assert_eq!(children[0].lineage.depth, 1);
-        assert_eq!(
-            children[0].lineage.root_run_id,
-            parent_id.to_string()
-        );
+        assert_eq!(children[0].lineage.root_run_id, parent_id.to_string());
     }
 
     #[tokio::test]
@@ -1711,7 +1811,10 @@ mod tests {
             Arc::new(test_support::ScriptedExecutor::new(vec![], 5_000)),
         )
         .unwrap();
-        let handle = runtime.spawn(SpawnRequest::new("never finishes")).await.unwrap();
+        let handle = runtime
+            .spawn(SpawnRequest::new("never finishes"))
+            .await
+            .unwrap();
         let run_id = handle.run_id.to_string();
         tokio::time::sleep(Duration::from_millis(50)).await;
 

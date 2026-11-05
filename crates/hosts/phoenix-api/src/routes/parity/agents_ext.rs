@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 use phoenix_core::PhoenixError;
 use phoenix_identity::Principal;
-use phoenix_storage_surrealdb::{BotPatch, BotRow, BotRepository};
+use phoenix_storage_surrealdb::{BotPatch, BotRepository, BotRow};
 
 use super::{
     bad, conflict, created, journal, ledger_for, load, map_error, mutate_with_state, not_found, ok,
@@ -26,10 +26,7 @@ use crate::AppState;
 const DEFINITION: &str = "agent_definition";
 const AGENT_EXTENSION: &str = "phoenix_custom_agent";
 
-fn bot_repository(
-    state: &AppState,
-    principal: &Principal,
-) -> std::sync::Arc<dyn BotRepository> {
+fn bot_repository(state: &AppState, principal: &Principal) -> std::sync::Arc<dyn BotRepository> {
     state
         .bots()
         .scoped_to(&crate::memory_owner_for_principal(principal))
@@ -47,7 +44,9 @@ fn parse_string_list(value: Option<&Value>, field: &str) -> Result<Option<Vec<St
         return Ok(None);
     }
     let Some(values) = value.as_array() else {
-        return Err(bad(format!("`{field}` must be an array of strings or null")));
+        return Err(bad(format!(
+            "`{field}` must be an array of strings or null"
+        )));
     };
     if values.len() > 128 {
         return Err(bad(format!("`{field}` may contain at most 128 entries")));
@@ -97,7 +96,9 @@ fn bot_response(bot: &BotRow) -> Result<Value, PhoenixError> {
     let tool_groups = if stored_toolsets.is_empty() {
         Value::Null
     } else if stored_toolsets.len() == 1
-        && stored_toolsets.first().is_some_and(|toolset| toolset == "__phoenix_deny_all__")
+        && stored_toolsets
+            .first()
+            .is_some_and(|toolset| toolset == "__phoenix_deny_all__")
     {
         json!([])
     } else {
@@ -154,7 +155,9 @@ fn validate_model(state: &AppState, model: Option<&str>) -> Result<(), Response>
     }) {
         Ok(())
     } else {
-        Err(bad(format!("unknown model `{model}`; choose a configured model id or alias")))
+        Err(bad(format!(
+            "unknown model `{model}`; choose a configured model id or alias"
+        )))
     }
 }
 
@@ -182,10 +185,14 @@ fn validate_model_settings(value: Option<&Value>) -> Result<(), Response> {
     }
     if let Some(value) = settings.get("max_tokens").filter(|value| !value.is_null()) {
         let Some(max_tokens) = value.as_u64() else {
-            return Err(bad("`model_settings.max_tokens` must be a positive integer or null"));
+            return Err(bad(
+                "`model_settings.max_tokens` must be a positive integer or null",
+            ));
         };
         if max_tokens == 0 || max_tokens > 200_000 {
-            return Err(bad("`model_settings.max_tokens` must be between 1 and 200000"));
+            return Err(bad(
+                "`model_settings.max_tokens` must be between 1 and 200000",
+            ));
         }
     }
     Ok(())
@@ -198,7 +205,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/agents", post(create_definition))
         .route(
             "/api/agents/{name}",
-            get(get_definition).put(update_definition).delete(delete_definition),
+            get(get_definition)
+                .put(update_definition)
+                .delete(delete_definition),
         )
 }
 
@@ -209,8 +218,7 @@ pub(crate) async fn custom_agent_catalog(
     let bots = bot_repository(state, principal)
         .list_bots(Some("active"), None, 500)
         .await?;
-    let mut entries: std::collections::BTreeMap<String, Value> =
-        std::collections::BTreeMap::new();
+    let mut entries: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
     for bot in bots
         .iter()
         .filter(|bot| is_custom_agent(bot) && bot.archived_at.is_none())
@@ -238,9 +246,7 @@ fn validate_name(name: &str) -> Result<(), Response> {
         return Err(bad("`name` must be 1-64 characters"));
     }
     if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return Err(bad(
-            "`name` may contain letters, digits and dashes only",
-        ));
+        return Err(bad("`name` may contain letters, digits and dashes only"));
     }
     Ok(())
 }
@@ -332,7 +338,11 @@ async fn create_definition(
             Err(error) => return map_error(error),
         }
     }
-    let model = body.get("model").and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty());
+    let model = body
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
     if let Err(response) = validate_model(&state, model) {
         return response;
     }
@@ -348,14 +358,21 @@ async fn create_definition(
         Ok(value) => value,
         Err(response) => return response,
     };
-    let allowed_subagents = match parse_string_list(body.get("allowed_subagents"), "allowed_subagents") {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
+    let allowed_subagents =
+        match parse_string_list(body.get("allowed_subagents"), "allowed_subagents") {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
     let skills_unrestricted = body.get("skills").is_none_or(Value::is_null);
     let normalized = normalized_name(&name);
-    let description = body.get("description").and_then(Value::as_str).unwrap_or_default();
-    if body.get("description").is_some_and(|value| !value.is_null() && value.as_str().is_none()) {
+    let description = body
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if body
+        .get("description")
+        .is_some_and(|value| !value.is_null() && value.as_str().is_none())
+    {
         return bad("`description` must be a string or null");
     }
     if description.len() > 8 * 1024 {
@@ -364,7 +381,10 @@ async fn create_definition(
     if let Err(response) = validate_model_settings(body.get("model_settings")) {
         return response;
     }
-    if body.get("thinking_enabled").is_some_and(|value| !value.is_null() && !value.is_boolean()) {
+    if body
+        .get("thinking_enabled")
+        .is_some_and(|value| !value.is_null() && !value.is_boolean())
+    {
         return bad("`thinking_enabled` must be a boolean or null");
     }
     if let Some(value) = body.get("reasoning_effort") {
@@ -439,7 +459,10 @@ async fn get_definition(
         return response;
     }
     let name = normalized_name(&name);
-    match bot_repository(&state, &principal).get_bot_by_name(&name).await {
+    match bot_repository(&state, &principal)
+        .get_bot_by_name(&name)
+        .await
+    {
         Ok(Some(bot)) if is_custom_agent(&bot) && bot.archived_at.is_none() => {
             return match bot_response(&bot) {
                 Ok(response) => ok(response),
@@ -491,7 +514,12 @@ async fn update_definition(
     let mut metadata: Value = match bot.metadata.as_deref() {
         Some(value) => match serde_json::from_str::<Value>(value) {
             Ok(value) if value.is_object() => value,
-            _ => return crate::api_error(axum::http::StatusCode::CONFLICT, "custom agent metadata is corrupt"),
+            _ => {
+                return crate::api_error(
+                    axum::http::StatusCode::CONFLICT,
+                    "custom agent metadata is corrupt",
+                )
+            }
         },
         None => json!({}),
     };
@@ -520,8 +548,12 @@ async fn update_definition(
         extension["description"] = json!(description);
     }
     if let Some(value) = body.get("soul").or_else(|| body.get("prompt")) {
-        let Some(soul) = value.as_str() else { return bad("`soul` must be a string") };
-        if soul.len() > 32 * 1024 { return bad("`soul` must be at most 32768 bytes"); }
+        let Some(soul) = value.as_str() else {
+            return bad("`soul` must be a string");
+        };
+        if soul.len() > 32 * 1024 {
+            return bad("`soul` must be at most 32768 bytes");
+        }
         patch.soul = Some(soul.to_owned());
     }
     if let Some(value) = body.get("model") {
@@ -610,7 +642,9 @@ async fn update_definition(
         }
     }
     if let Some(value) = body.get("thinking_enabled") {
-        if !value.is_null() && !value.is_boolean() { return bad("`thinking_enabled` must be a boolean or null"); }
+        if !value.is_null() && !value.is_boolean() {
+            return bad("`thinking_enabled` must be a boolean or null");
+        }
         extension["thinking_enabled"] = value.clone();
     }
     if let Some(value) = body.get("reasoning_effort") {
@@ -621,7 +655,14 @@ async fn update_definition(
     }
     metadata[AGENT_EXTENSION] = extension;
     patch.metadata = Some(metadata);
-    match repository.patch_bot(&bot.id, patch, &crate::memory_owner_for_principal(&principal)).await {
+    match repository
+        .patch_bot(
+            &bot.id,
+            patch,
+            &crate::memory_owner_for_principal(&principal),
+        )
+        .await
+    {
         Ok(updated) => match bot_response(&updated) {
             Ok(response) => ok(response),
             Err(error) => map_error(error),
@@ -642,7 +683,14 @@ async fn delete_definition(
     let repository = bot_repository(&state, &principal);
     match repository.get_bot_by_name(&name).await {
         Ok(Some(bot)) if is_custom_agent(&bot) && bot.archived_at.is_none() => {
-            match repository.archive_bot(&bot.id, "custom agent deleted through management API", &crate::memory_owner_for_principal(&principal)).await {
+            match repository
+                .archive_bot(
+                    &bot.id,
+                    "custom agent deleted through management API",
+                    &crate::memory_owner_for_principal(&principal),
+                )
+                .await
+            {
                 Ok(_) => ok(json!({"name": name, "deleted": true, "archived": true})),
                 Err(error) => map_error(error),
             }
@@ -669,7 +717,12 @@ async fn delete_definition(
     }
 }
 
-async fn legacy_update(state: &AppState, principal: &Principal, name: &str, body: &Value) -> Response {
+async fn legacy_update(
+    state: &AppState,
+    principal: &Principal,
+    name: &str,
+    body: &Value,
+) -> Response {
     let ledger = match ledger_for(state, principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -697,7 +750,9 @@ async fn legacy_update(state: &AppState, principal: &Principal, name: &str, body
         }
         current["updated_at"] = json!(crate::routes::iso_now());
         Ok(())
-    }).await {
+    })
+    .await
+    {
         Ok(record) => {
             let _ = journal(&ledger, DEFINITION, name, "agent_updated", json!({})).await;
             ok(record_json(&record))

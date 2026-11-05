@@ -99,22 +99,18 @@ impl GroupChat {
                     .replace("{other_agents}", &others)
                     .replace("{message}", &latest);
                 async move {
-                    let request = LlmRequest::new(
-                        agent.model_name.clone(),
-                        {
-                            let mut turns = conversation.messages_for(&agent.name, 0);
-                            turns.push(crate::swarms::types::ChatTurn::user(prompt));
-                            turns
-                        },
-                    )
+                    let request = LlmRequest::new(agent.model_name.clone(), {
+                        let mut turns = conversation.messages_for(&agent.name, 0);
+                        turns.push(crate::swarms::types::ChatTurn::user(prompt));
+                        turns
+                    })
                     .with_temperature(0.0);
-                    let response = agent
-                        .conversation_request(&request)
-                        .await
-                        .map_err(|e| SwarmsError::Agent {
+                    let response = agent.conversation_request(&request).await.map_err(|e| {
+                        SwarmsError::Agent {
                             agent: agent.name.clone(),
                             message: e.to_string(),
-                        })?;
+                        }
+                    })?;
                     let (score, message) = parse_bid(&response.content);
                     Ok::<_, SwarmsError>(Bid {
                         agent_name: agent.name.clone(),
@@ -125,10 +121,7 @@ impl GroupChat {
             })
             .collect();
         let results = run_bounded(jobs, self.ctx.max_workers).await;
-        results
-            .into_iter()
-            .filter_map(|r| r.ok())
-            .collect()
+        results.into_iter().filter_map(|r| r.ok()).collect()
     }
 
     pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
@@ -220,27 +213,34 @@ impl_structure!(GroupChat, SwarmType::GroupChat);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::{LlmResponse, ScriptedLlm};
+    use crate::swarms::structures::SwarmStructure as _;
 
     #[tokio::test]
     async fn highest_bid_speaks_and_lull_ends() {
         // a bids 0.9 with a message; b bids 0.1 (silent); then both silent → lull.
         let a = Arc::new(
-            SwarmAgent::builder("a", Arc::new(ScriptedLlm::new(vec![
-                LlmResponse::text("{\"score\": 0.9, \"message\": \"I propose X\"}"),
-                LlmResponse::text("{\"score\": 0.0, \"message\": \"\"}"),
-            ])))
+            SwarmAgent::builder(
+                "a",
+                Arc::new(ScriptedLlm::new(vec![
+                    LlmResponse::text("{\"score\": 0.9, \"message\": \"I propose X\"}"),
+                    LlmResponse::text("{\"score\": 0.0, \"message\": \"\"}"),
+                ])),
+            )
             .build(),
         );
         let b = Arc::new(
-            SwarmAgent::builder("b", Arc::new(ScriptedLlm::from_texts(vec![
-                "{\"score\": 0.1, \"message\": \"\"}",
-            ])))
+            SwarmAgent::builder(
+                "b",
+                Arc::new(ScriptedLlm::from_texts(vec![
+                    "{\"score\": 0.1, \"message\": \"\"}",
+                ])),
+            )
             .build(),
         );
         let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])));
-        let chat = GroupChat::new(ctx, "chat", vec![a, b], 5, 0.5, 0.3, 1, OutputType::Str).unwrap();
+        let chat =
+            GroupChat::new(ctx, "chat", vec![a, b], 5, 0.5, 0.3, 1, OutputType::Str).unwrap();
         let out = chat.run("let's decide something").await.unwrap();
         let rendered = out.as_str().unwrap();
         assert!(rendered.contains("I propose X"));

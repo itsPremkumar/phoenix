@@ -438,7 +438,11 @@ async fn create_project(
         let (agent_name, role) = if let Some(s) = agent_val.as_str() {
             (s.to_string(), None)
         } else if let Some(obj) = agent_val.as_object() {
-            let name = obj.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let name = obj
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             let role = obj.get("role").and_then(|v| v.as_str()).map(str::to_string);
             (name, role)
         } else {
@@ -615,8 +619,16 @@ async fn add_agent(
             let (name, role) = if let Some(s) = a.as_str() {
                 (s.to_string(), default_role.map(str::to_string))
             } else if let Some(obj) = a.as_object() {
-                let name = obj.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-                let role = obj.get("role").and_then(Value::as_str).map(str::to_string).or_else(|| default_role.map(str::to_string));
+                let name = obj
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let role = obj
+                    .get("role")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .or_else(|| default_role.map(str::to_string));
                 (name, role)
             } else {
                 continue;
@@ -929,29 +941,24 @@ async fn project_memory(
     let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let decisions = match list_project_rows::<ProjectDecisionRow>(
-        &state,
-        &principal,
-        "decisions",
-        &project.id,
-    )
-    .await
-    {
-        Ok(rows) => rows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-    };
-    let locks = match list_project_rows::<ProjectLockRow>(&state, &principal, "locks", &project.id)
-        .await
-    {
-        Ok(rows) => rows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-    };
-    let events = match list_project_rows::<ProjectEventRow>(&state, &principal, "events", &project.id)
-        .await
-    {
-        Ok(rows) => rows,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-    };
+    let decisions =
+        match list_project_rows::<ProjectDecisionRow>(&state, &principal, "decisions", &project.id)
+            .await
+        {
+            Ok(rows) => rows,
+            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        };
+    let locks =
+        match list_project_rows::<ProjectLockRow>(&state, &principal, "locks", &project.id).await {
+            Ok(rows) => rows,
+            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        };
+    let events =
+        match list_project_rows::<ProjectEventRow>(&state, &principal, "events", &project.id).await
+        {
+            Ok(rows) => rows,
+            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        };
 
     let scope = project_memory_scope(&principal, &project.id);
     let memories = match state.memory.list_all(&scope, 100).await {
@@ -973,9 +980,7 @@ async fn project_memory(
         .collect();
     let open_questions: Vec<Value> = ordered_decisions
         .iter()
-        .filter(|decision| {
-            matches!(decision.state.as_str(), "proposed" | "open" | "pending")
-        })
+        .filter(|decision| matches!(decision.state.as_str(), "proposed" | "open" | "pending"))
         .map(decision_json)
         .collect();
     let mut member_briefs = BTreeMap::new();
@@ -988,7 +993,12 @@ async fn project_memory(
     }
     let constitution = serde_json::from_str::<Value>(&project.constitution)
         .ok()
-        .and_then(|value| value.get("markdown").and_then(Value::as_str).map(str::to_owned))
+        .and_then(|value| {
+            value
+                .get("markdown")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
         .unwrap_or_else(|| project.constitution.clone());
     let constitution_hash = if constitution.is_empty() {
         "none".to_owned()
@@ -1062,7 +1072,10 @@ async fn compact_memory(
 }
 
 pub(crate) fn project_memory_scope(principal: &Principal, project_id: &str) -> String {
-    format!("project:{}:{project_id}", memory_owner_for_principal(principal))
+    format!(
+        "project:{}:{project_id}",
+        memory_owner_for_principal(principal)
+    )
 }
 
 async fn get_constitution(

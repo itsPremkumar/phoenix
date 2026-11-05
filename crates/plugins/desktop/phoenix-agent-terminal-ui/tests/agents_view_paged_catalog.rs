@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use phoenix_agent_terminal_ui::agents_view::{AgentsHeadlessPlan, AgentsStep, AgentsViewOptions, AgentsViewUiMode};
+use phoenix_agent_terminal_ui::agents_view::{
+    AgentsHeadlessPlan, AgentsStep, AgentsViewOptions, AgentsViewUiMode,
+};
 use serde_json::{json, Value};
 
 const FILES: usize = 600;

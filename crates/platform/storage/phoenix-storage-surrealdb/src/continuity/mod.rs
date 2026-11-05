@@ -15,10 +15,13 @@ pub mod policy;
 pub mod router;
 
 pub use assembler::{AssemblerConfig, ContextAssembler, ContextCitation, ContextPackage};
-pub use connectors::{Connector, ConnectorCapabilities, FeishuConnector, GitHubConnector, IngestedItem, LocalFilesConnector};
+pub use connectors::{
+    Connector, ConnectorCapabilities, FeishuConnector, GitHubConnector, IngestedItem,
+    LocalFilesConnector,
+};
 pub use context_graph::{
-    ContextCommitment, ContextDecision, ContextEntity, ContextEntityKind, ContextFact,
-    ContextLink, ContextRelationKind, ContextSensitivity,
+    ContextCommitment, ContextDecision, ContextEntity, ContextEntityKind, ContextFact, ContextLink,
+    ContextRelationKind, ContextSensitivity,
 };
 pub use handoff::{SessionHandoffManager, SessionSnapshot};
 pub use identity::{CanonicalUser, ExternalIdentityMapping, IdentityResolver, PlatformKind};

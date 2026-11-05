@@ -1,15 +1,11 @@
 //! Router builder for Company OS plugin API.
 
+use axum::{routing::get, Router};
 use std::sync::Arc;
-use axum::{
-    routing::get,
-    Router,
-};
 
 use super::handlers::{
-    create_company, delete_company, get_company, get_plugin_info, hire_employee,
-    list_archetypes, list_companies, list_directives, list_employees, list_releases,
-    CompanyApiState,
+    create_company, delete_company, get_company, get_plugin_info, hire_employee, list_archetypes,
+    list_companies, list_directives, list_employees, list_releases, CompanyApiState,
 };
 use crate::services::CompanyService;
 

@@ -11,7 +11,12 @@ pub struct KanbanColumn {
 }
 
 impl KanbanColumn {
-    pub fn new(id: impl Into<String>, label: impl Into<String>, hint: impl Into<String>, order: u32) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        hint: impl Into<String>,
+        order: u32,
+    ) -> Self {
         Self {
             id: id.into(),
             label: label.into(),

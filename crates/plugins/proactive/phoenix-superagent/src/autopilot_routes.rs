@@ -1,12 +1,12 @@
 //! Autopilot HTTP routes and handlers for Phoenix Superagent.
 
-use std::sync::Arc;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::json;
+use std::sync::Arc;
 
 use phoenix_orchestrator::goal_engine::GoalEngine;
 

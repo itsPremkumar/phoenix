@@ -70,7 +70,8 @@ impl DurableWorkflowManager {
 
         let task_id = task.id.clone();
         task.state = TaskExecutionState::Planned;
-        self.idempotency_registry.insert(task.idempotency_key.clone(), task_id.clone());
+        self.idempotency_registry
+            .insert(task.idempotency_key.clone(), task_id.clone());
         self.tasks.insert(task_id.clone(), task);
         Ok(task_id)
     }
@@ -108,7 +109,12 @@ impl DurableWorkflowManager {
     }
 
     /// Sends a heartbeat to extend the worker's active lease.
-    pub fn heartbeat(&mut self, task_id: &str, worker_id: &str, ttl_seconds: u64) -> Result<(), String> {
+    pub fn heartbeat(
+        &mut self,
+        task_id: &str,
+        worker_id: &str,
+        ttl_seconds: u64,
+    ) -> Result<(), String> {
         let lease = self
             .leases
             .get_mut(task_id)

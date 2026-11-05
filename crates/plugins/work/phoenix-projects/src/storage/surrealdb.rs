@@ -1,15 +1,13 @@
 //! SurrealDB storage adapter for Projects.
 
-use std::sync::Arc;
-use tokio::sync::RwLock;
 use async_trait::async_trait;
 use phoenix_core::Result;
 use phoenix_storage_surrealdb::Store;
+use std::sync::Arc;
+use tokio::sync::RwLock;
 
-use crate::domain::{
-    Project, ProjectDecision, ProjectEvent, ProjectLock, ProjectMember,
-};
 use super::repository::ProjectPluginRepository;
+use crate::domain::{Project, ProjectDecision, ProjectEvent, ProjectLock, ProjectMember};
 
 pub struct SurrealProjectStore {
     #[allow(dead_code)]
@@ -37,7 +35,11 @@ impl SurrealProjectStore {
     pub async fn ensure_seed_projects(&self, owner_id: &str) -> Result<()> {
         let mut list = self.projects.write().await;
         if list.is_empty() {
-            let mut p1 = Project::new("proj-core-os", "Phoenix Autonomous Operating System", owner_id);
+            let mut p1 = Project::new(
+                "proj-core-os",
+                "Phoenix Autonomous Operating System",
+                owner_id,
+            );
             p1.instructions = "Core runtime orchestration, self-healing daemons, and reactive multi-agent supervision.".into();
             p1.presentation = serde_json::json!({
                 "color": "#6366f1",
@@ -45,7 +47,11 @@ impl SurrealProjectStore {
                 "pinned": true
             });
 
-            let mut p2 = Project::new("proj-kanban-sync", "Real-Time Kanban & Collaborative Board", owner_id);
+            let mut p2 = Project::new(
+                "proj-kanban-sync",
+                "Real-Time Kanban & Collaborative Board",
+                owner_id,
+            );
             p2.instructions = "Synchronized multi-bot task board, claim resolution, and verified worker handoffs.".into();
             p2.presentation = serde_json::json!({
                 "color": "#10b981",
@@ -59,7 +65,11 @@ impl SurrealProjectStore {
             m_list.push(ProjectMember::new("proj-core-os", "phoenix", "lead"));
             m_list.push(ProjectMember::new("proj-core-os", "coder", "worker"));
             m_list.push(ProjectMember::new("proj-kanban-sync", "coder", "lead"));
-            m_list.push(ProjectMember::new("proj-kanban-sync", "reviewer", "reviewer"));
+            m_list.push(ProjectMember::new(
+                "proj-kanban-sync",
+                "reviewer",
+                "reviewer",
+            ));
         }
         Ok(())
     }
@@ -110,17 +120,27 @@ impl ProjectPluginRepository for SurrealProjectStore {
 
     async fn list_members(&self, project_id: &str) -> Result<Vec<ProjectMember>> {
         let list = self.members.read().await;
-        Ok(list.iter().filter(|m| m.project_id == project_id).cloned().collect())
+        Ok(list
+            .iter()
+            .filter(|m| m.project_id == project_id)
+            .cloned()
+            .collect())
     }
 
     async fn get_member(&self, project_id: &str, bot_name: &str) -> Result<Option<ProjectMember>> {
         let list = self.members.read().await;
-        Ok(list.iter().find(|m| m.project_id == project_id && m.bot_name == bot_name).cloned())
+        Ok(list
+            .iter()
+            .find(|m| m.project_id == project_id && m.bot_name == bot_name)
+            .cloned())
     }
 
     async fn save_member(&self, member: &ProjectMember) -> Result<()> {
         let mut list = self.members.write().await;
-        if let Some(idx) = list.iter().position(|m| m.project_id == member.project_id && m.bot_name == member.bot_name) {
+        if let Some(idx) = list
+            .iter()
+            .position(|m| m.project_id == member.project_id && m.bot_name == member.bot_name)
+        {
             list[idx] = member.clone();
         } else {
             list.push(member.clone());
@@ -137,7 +157,11 @@ impl ProjectPluginRepository for SurrealProjectStore {
 
     async fn list_decisions(&self, project_id: &str) -> Result<Vec<ProjectDecision>> {
         let list = self.decisions.read().await;
-        Ok(list.iter().filter(|d| d.project_id == project_id).cloned().collect())
+        Ok(list
+            .iter()
+            .filter(|d| d.project_id == project_id)
+            .cloned()
+            .collect())
     }
 
     async fn save_decision(&self, decision: &ProjectDecision) -> Result<()> {
@@ -167,7 +191,11 @@ impl ProjectPluginRepository for SurrealProjectStore {
 
     async fn list_locks(&self, project_id: &str) -> Result<Vec<ProjectLock>> {
         let list = self.locks.read().await;
-        Ok(list.iter().filter(|l| l.project_id == project_id).cloned().collect())
+        Ok(list
+            .iter()
+            .filter(|l| l.project_id == project_id)
+            .cloned()
+            .collect())
     }
 
     async fn acquire_lock(&self, lock: &ProjectLock) -> Result<()> {

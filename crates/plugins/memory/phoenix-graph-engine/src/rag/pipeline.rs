@@ -24,9 +24,9 @@
 use std::path::PathBuf;
 
 use swiftide_core::EmbeddingModel;
-use swiftide_indexing::Pipeline;
 use swiftide_indexing::loaders::FileLoader;
 use swiftide_indexing::transformers::{ChunkMarkdown, Embed};
+use swiftide_indexing::Pipeline;
 
 use crate::rag::cache::SurrealNodeCache;
 use crate::rag::store::SurrealNodeStore;
@@ -97,9 +97,8 @@ impl RagPipeline {
     /// The embedding model stays abstract: any Swiftide [`EmbeddingModel`]
     /// implementation works, from a cloud client to a local embedder.
     pub async fn run(self, embedder: impl EmbeddingModel + 'static) -> anyhow::Result<()> {
-        let mut pipeline = Pipeline::from_loader(
-            FileLoader::new(&self.root).with_extensions(&self.extensions),
-        );
+        let mut pipeline =
+            Pipeline::from_loader(FileLoader::new(&self.root).with_extensions(&self.extensions));
 
         if let Some(cache) = self.cache {
             pipeline = pipeline.filter_cached(cache);

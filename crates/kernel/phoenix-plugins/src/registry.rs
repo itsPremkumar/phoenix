@@ -42,7 +42,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::{PLUGIN_API_VERSION, PluginActivation, is_valid_plugin_id};
+use crate::{is_valid_plugin_id, PluginActivation, PLUGIN_API_VERSION};
 
 /// The manifest file name inside a package directory.
 pub const MANIFEST_FILE: &str = "phoenix-plugin.json";

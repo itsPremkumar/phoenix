@@ -147,7 +147,10 @@ impl LineageTracker {
 
     /// Record that `child` is a live child of `parent`.
     pub fn attach_child(&self, parent: &str, child: &str) {
-        let mut nodes = self.nodes.write().unwrap_or_else(|error| error.into_inner());
+        let mut nodes = self
+            .nodes
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         if let Some(node) = nodes.get_mut(&parent.to_string()) {
             let child_id = child.to_string();
             if !node.children.contains(&child_id) {
@@ -159,7 +162,10 @@ impl LineageTracker {
     /// Remove a run from the live tree (it closed); its history lives in the
     /// store, not here.
     pub fn detach(&self, run_id: &str) -> Option<Lineage> {
-        let mut nodes = self.nodes.write().unwrap_or_else(|error| error.into_inner());
+        let mut nodes = self
+            .nodes
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         let node = nodes.remove(&run_id.to_string())?;
         if let Some(parent_id) = &node.lineage.parent_run_id {
             if let Some(parent) = nodes.get_mut(parent_id) {
@@ -278,7 +284,9 @@ mod tests {
         tracker.register(Lineage::child(&Lineage::root(&root), &a));
         tracker.register(Lineage::child(&Lineage::root(&root), &b));
         tracker.register(Lineage::child(
-            &tracker.lineage_of(&a.to_string()).expect("a was registered"),
+            &tracker
+                .lineage_of(&a.to_string())
+                .expect("a was registered"),
             &a1,
         ));
         tracker.attach_child(&root.to_string(), &a.to_string());
@@ -319,7 +327,8 @@ mod tests {
     #[test]
     fn reconstruction_restores_a_stored_position() {
         let run = RunId::new();
-        let rebuilt = Lineage::reconstruct(&run, Some("parent-x"), "root-x", vec!["root-x".into()], 1);
+        let rebuilt =
+            Lineage::reconstruct(&run, Some("parent-x"), "root-x", vec!["root-x".into()], 1);
         assert!(rebuilt.descends_from("parent-x"));
         assert!(rebuilt.descends_from("root-x"));
         assert!(!rebuilt.is_root());

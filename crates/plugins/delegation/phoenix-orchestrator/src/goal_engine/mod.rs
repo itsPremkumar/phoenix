@@ -25,16 +25,14 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use phoenix_config::Config;
-use phoenix_core::{
-    GoalId, GoalState, PhoenixError, Result, SpecialistRole, TaskId, ThreadId,
-};
+use phoenix_core::{GoalId, GoalState, PhoenixError, Result, SpecialistRole, TaskId, ThreadId};
 use phoenix_storage_surrealdb::{
     BotRepository, ConversationRepository, GoalContractRepository, Store, TaskRepository,
 };
 
 use capability::CapabilityManifest;
 use phoenix_agent::AgentRunner;
-use phoenix_storage_surrealdb::autopilot::{AutopilotGoalRow, stage_is_terminal};
+use phoenix_storage_surrealdb::autopilot::{stage_is_terminal, AutopilotGoalRow};
 use supervise::{GoalObservation, SupervisionAction, SupervisionPolicy, TaskObservation};
 
 /// The most recon + planning rounds one goal may consume before it fails.
@@ -130,7 +128,12 @@ impl GoalEngine {
 
     /// Enroll an existing goal. The goal must be draft or planning with no
     /// tasks yet — the engine owns planning from a clean slate.
-    pub async fn enroll(&self, goal_id: &str, owner_id: &str, mode: &str) -> Result<AutopilotGoalRow> {
+    pub async fn enroll(
+        &self,
+        goal_id: &str,
+        owner_id: &str,
+        mode: &str,
+    ) -> Result<AutopilotGoalRow> {
         let id = GoalId::from_str(goal_id)
             .map_err(|_| PhoenixError::Invalid("invalid goal id".to_string()))?;
         let goal = self
@@ -159,11 +162,7 @@ impl GoalEngine {
     /// The current engine status and every enrollment row.
     pub async fn status(&self) -> EngineStatus {
         let mut status = self.status.lock().await.clone();
-        status.goals = self
-            .store
-            .autopilot_list(200)
-            .await
-            .unwrap_or_default();
+        status.goals = self.store.autopilot_list(200).await.unwrap_or_default();
         status
     }
 
@@ -209,7 +208,11 @@ impl GoalEngine {
             }
         }
 
-        let rows = match self.store.autopilot_active(self.config.autonomy.max_goals_in_flight).await {
+        let rows = match self
+            .store
+            .autopilot_active(self.config.autonomy.max_goals_in_flight)
+            .await
+        {
             Ok(rows) => rows,
             Err(error) => {
                 tracing::warn!(%error, "the autopilot could not list its goals");
@@ -295,12 +298,7 @@ impl GoalEngine {
     }
 
     /// Run one agent turn on a fresh thread and return its text.
-    async fn run_turn(
-        &self,
-        title: &str,
-        prompt: &str,
-        with_tools: bool,
-    ) -> Result<String> {
+    async fn run_turn(&self, title: &str, prompt: &str, with_tools: bool) -> Result<String> {
         let thread_id = ThreadId::new();
         self.conversations
             .create_thread(thread_id, Some(title), None)
@@ -336,14 +334,11 @@ impl GoalEngine {
                 })
             }) {
             Ok(brief) => {
-                let brief_json = serde_json::to_string(&brief)
-                    .unwrap_or_else(|_| "{}".to_string());
+                let brief_json = serde_json::to_string(&brief).unwrap_or_else(|_| "{}".to_string());
                 self.store
                     .autopilot_set_brief(&row.goal_id, Some(&brief_json))
                     .await?;
-                self.store
-                    .autopilot_bump(&row.goal_id, true, false)
-                    .await?;
+                self.store.autopilot_bump(&row.goal_id, true, false).await?;
                 self.store
                     .autopilot_set_stage(
                         &row.goal_id,
@@ -369,7 +364,8 @@ impl GoalEngine {
             .as_deref()
             .and_then(|json| serde_json::from_str::<intake::GoalBrief>(json).ok())
             .unwrap_or_default();
-        let prompt = intake::plan_prompt(&goal.title, goal.description.as_deref(), &brief, &manifest);
+        let prompt =
+            intake::plan_prompt(&goal.title, goal.description.as_deref(), &brief, &manifest);
         match self
             .run_turn("Autopilot planning", &prompt, false)
             .await
@@ -386,9 +382,7 @@ impl GoalEngine {
                 let goal_id = GoalId::from_str(&row.goal_id)
                     .map_err(|_| PhoenixError::Invalid("invalid goal id".to_string()))?;
                 self.persist_plan(goal_id, &plan).await?;
-                self.store
-                    .autopilot_bump(&row.goal_id, true, false)
-                    .await?;
+                self.store.autopilot_bump(&row.goal_id, true, false).await?;
                 self.store
                     .autopilot_set_stage(
                         &row.goal_id,
@@ -410,11 +404,7 @@ impl GoalEngine {
     }
 
     /// Persist a validated plan as task rows and dependency edges.
-    async fn persist_plan(
-        &self,
-        goal_id: GoalId,
-        plan: &intake::PlannerOutput,
-    ) -> Result<()> {
+    async fn persist_plan(&self, goal_id: GoalId, plan: &intake::PlannerOutput) -> Result<()> {
         let now = chrono::Utc::now().to_rfc3339();
         let mut key_to_id: HashMap<&str, TaskId> = HashMap::new();
         for task in &plan.tasks {
@@ -426,10 +416,9 @@ impl GoalEngine {
             rows.push(phoenix_storage_surrealdb::TaskRow {
                 id: id.to_string(),
                 goal_id: goal_id.to_string(),
-                parent_id: task
-                    .parent
-                    .as_deref()
-                    .and_then(|parent| key_to_id.get(parent).map(|parent_id| parent_id.to_string())),
+                parent_id: task.parent.as_deref().and_then(|parent| {
+                    key_to_id.get(parent).map(|parent_id| parent_id.to_string())
+                }),
                 title: task.title.clone(),
                 description: (!task.description.is_empty()).then(|| task.description.clone()),
                 role: Some(task.role.clone()),
@@ -476,10 +465,7 @@ impl GoalEngine {
         stage: &str,
         error: &str,
     ) -> Result<()> {
-        let (attempts, _) = self
-            .store
-            .autopilot_bump(&row.goal_id, true, false)
-            .await?;
+        let (attempts, _) = self.store.autopilot_bump(&row.goal_id, true, false).await?;
         if attempts >= MAX_INTAKE_ATTEMPTS {
             self.store
                 .autopilot_set_stage(
@@ -511,7 +497,11 @@ impl GoalEngine {
             .plan
             .as_deref()
             .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
-            .and_then(|plan| plan.get("summary").and_then(|item| item.as_str()).map(str::to_string));
+            .and_then(|plan| {
+                plan.get("summary")
+                    .and_then(|item| item.as_str())
+                    .map(str::to_string)
+            });
         if self.config.autonomy.auto_staff {
             self.store
                 .autopilot_set_stage(&row.goal_id, "staffing", Some("staffing the plan"), None)
@@ -567,10 +557,7 @@ impl GoalEngine {
         let graph = self.tasks.list_goal_task_graph_rows(goal_id).await?;
         let mut required: HashMap<String, usize> = HashMap::new();
         for task in &graph {
-            let role = task
-                .role
-                .clone()
-                .unwrap_or_else(|| "general".to_string());
+            let role = task.role.clone().unwrap_or_else(|| "general".to_string());
             *required.entry(role).or_default() += 1;
         }
         let active_bots = self.bots.list_bots(Some("active"), None, 200).await?;
@@ -591,9 +578,11 @@ impl GoalEngine {
                         &staff::autopilot_bot_name(&role, &row.goal_id, index),
                         None,
                         &role,
-                        Some(SpecialistRole::parse(&role)
-                            .map(SpecialistRole::instruction)
-                            .unwrap_or_default()),
+                        Some(
+                            SpecialistRole::parse(&role)
+                                .map(SpecialistRole::instruction)
+                                .unwrap_or_default(),
+                        ),
                         None,
                         Some("engineering"),
                         &[],
@@ -624,7 +613,9 @@ impl GoalEngine {
         if members.is_empty() {
             return Ok(StaffingReport {
                 created_bots: created,
-                note: Some("no member bots could be staffed; tasks stay claimable by the worker".into()),
+                note: Some(
+                    "no member bots could be staffed; tasks stay claimable by the worker".into(),
+                ),
                 ..Default::default()
             });
         }
@@ -762,10 +753,7 @@ impl GoalEngine {
         failed_task_ids: &[String],
         reason: &str,
     ) -> Result<()> {
-        let (_, replans) = self
-            .store
-            .autopilot_bump(&row.goal_id, false, true)
-            .await?;
+        let (_, replans) = self.store.autopilot_bump(&row.goal_id, false, true).await?;
         let edges = self.tasks.list_goal_task_dependency_edges(goal_id).await?;
         let mut rerouted = 0usize;
         for failed_id in failed_task_ids {
@@ -776,12 +764,7 @@ impl GoalEngine {
             let Some(failed) = failed else { continue };
             // Strategy rotation: the repair tries the next discipline in line,
             // and runs as a fresh pending task the scheduler can claim.
-            let repair_role = staff::rotate_role(
-                failed
-                    .role
-                    .as_deref()
-                    .unwrap_or("general"),
-            );
+            let repair_role = staff::rotate_role(failed.role.as_deref().unwrap_or("general"));
             let repair_id = TaskId::new();
             let now = chrono::Utc::now().to_rfc3339();
             let repair = phoenix_storage_surrealdb::TaskRow {
@@ -869,7 +852,9 @@ impl GoalEngine {
         let threshold = self.config.autonomy.stalled_ticks_before_flag.max(2);
         let (idle_count, changed) = {
             let mut idle = self.idle_ticks.lock().await;
-            let state = idle.entry(row.goal_id.clone()).or_insert((0u32, signature.clone()));
+            let state = idle
+                .entry(row.goal_id.clone())
+                .or_insert((0u32, signature.clone()));
             if state.1 != signature {
                 *state = (0, signature.clone());
                 (0, true)

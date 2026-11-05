@@ -71,8 +71,7 @@ pub fn validate_proposal(
     }
 
     // --- Required roles must be requested (or built-in) ---------------------
-    let requested: HashSet<String> =
-        p.requested_roles.iter().map(|r| r.role.clone()).collect();
+    let requested: HashSet<String> = p.requested_roles.iter().map(|r| r.role.clone()).collect();
     for t in &p.tasks {
         if let Some(role) = &t.required_role {
             let is_builtin = BUILTIN_ROLES.contains(&role.as_str());

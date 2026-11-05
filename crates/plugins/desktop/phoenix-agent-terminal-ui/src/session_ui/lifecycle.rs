@@ -337,8 +337,9 @@ impl SessionUi {
         // a client outside a Herdr pane sends nothing (the wire keeps its
         // tip shape).
         let client_env = {
-            let env =
-                phoenix_agent_types::daemon::herdr_env::collect_client_env(|key| std::env::var(key).ok());
+            let env = phoenix_agent_types::daemon::herdr_env::collect_client_env(|key| {
+                std::env::var(key).ok()
+            });
             (!env.is_empty()).then_some(env)
         };
         let attach_command = |session_id: &str| DaemonCommand::Attach {

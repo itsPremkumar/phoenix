@@ -1,6 +1,5 @@
 //! Browser WebSocket sessions: short-lived, one-use, Origin-bound capabilities.
 
-
 use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -361,7 +360,9 @@ mod tests {
             .unwrap()
             .to_owned();
         let controller = tokio::spawn(async move {
-            crate::server::serve(listener, app, std::future::pending()).await.unwrap();
+            crate::server::serve(listener, app, std::future::pending())
+                .await
+                .unwrap();
         });
         let mut request = address.clone().into_client_request().unwrap();
         request

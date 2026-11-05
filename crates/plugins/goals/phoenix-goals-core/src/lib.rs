@@ -6,6 +6,7 @@
 //! SurrealQL — so every durable fact stays in `phoenix-storage-surrealdb` and every
 //! operation stays owner-scoped.
 
+pub mod api;
 pub mod plugin;
 pub mod service;
 
@@ -25,15 +26,15 @@ mod tests {
     use phoenix_storage_surrealdb::SurrealRepositories;
 
     async fn in_memory_service() -> Arc<RepositoryGoalsService> {
-        let repositories = SurrealRepositories::open_in_memory("goals-core")
+        let repositories = SurrealRepositories::open_in_memory("local")
             .await
             .unwrap();
-        let store = repositories.store_for_owner("goals-core");
+        let repositories = repositories.scoped_to("local");
         RepositoryGoalsService::new(
-            Arc::new(store.clone()),
-            Arc::new(store.clone()),
-            Some(Arc::new(store.clone())),
-            Some(store.repositories().ownership.clone()),
+            repositories.tasks.clone(),
+            repositories.goals.clone(),
+            Some(repositories.goal_contracts.clone()),
+            Some(repositories.ownership.clone()),
         )
     }
 
@@ -44,7 +45,10 @@ mod tests {
         let config = BTreeMap::from([(
             GoalsPlugin::ID.to_string(),
             PluginActivation {
-                grants: BTreeSet::from(["services.register".into()]),
+                grants: BTreeSet::from([
+                    "services.register".into(),
+                    "routes.register".into(),
+                ]),
                 ..Default::default()
             },
         )]);
@@ -55,6 +59,7 @@ mod tests {
         let status = &host.statuses()[0];
         assert_eq!(status.id, GoalsPlugin::ID);
         assert_eq!(status.state, phoenix_plugins::PluginState::Active);
+        assert_eq!(host.route_contributions().len(), 1);
         // The host hands back the concrete provider; consumers use it through the
         // GoalsService trait it implements.
         let resolved: Arc<RepositoryGoalsService> = host.service(GOALS_SERVICE).unwrap();

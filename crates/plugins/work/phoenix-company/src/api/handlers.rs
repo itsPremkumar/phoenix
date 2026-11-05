@@ -1,6 +1,5 @@
 //! HTTP API handlers for Company OS plugin.
 
-use std::sync::Arc;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -9,6 +8,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::json;
+use std::sync::Arc;
 
 use crate::services::{CompanyService, CreateCompanyParams};
 

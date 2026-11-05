@@ -119,7 +119,10 @@ impl IdentityResolver {
         drop(users);
 
         let mut mappings = self.mappings.write().await;
-        mappings.insert((platform, external_id.to_string()), canonical_user_id.to_string());
+        mappings.insert(
+            (platform, external_id.to_string()),
+            canonical_user_id.to_string(),
+        );
         Ok(())
     }
 
@@ -161,7 +164,9 @@ impl IdentityResolver {
         };
 
         self.register_user(new_user.clone()).await;
-        let _ = self.link_external_identity(platform, external_id, &canonical_id).await;
+        let _ = self
+            .link_external_identity(platform, external_id, &canonical_id)
+            .await;
         new_user
     }
 }

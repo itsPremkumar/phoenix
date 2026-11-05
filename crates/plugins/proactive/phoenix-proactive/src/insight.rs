@@ -215,8 +215,7 @@ impl InsightStore {
             insight.decay(now);
         }
         let before = self.insights.len();
-        self.insights
-            .retain(|_, insight| !insight.is_expired(now));
+        self.insights.retain(|_, insight| !insight.is_expired(now));
         before - self.insights.len()
     }
 
@@ -227,7 +226,11 @@ impl InsightStore {
             .values()
             .filter(|insight| !insight.is_expired(now))
             .collect();
-        insights.sort_by(|a, b| b.confidence.partial_cmp(&a.confidence).unwrap_or(std::cmp::Ordering::Equal));
+        insights.sort_by(|a, b| {
+            b.confidence
+                .partial_cmp(&a.confidence)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         insights
     }
 
@@ -307,7 +310,12 @@ mod tests {
 
     fn trail() -> EvidenceTrail {
         let mut trail = EvidenceTrail::new();
-        trail.push(EvidenceItem::new("signal", "run-failed:db", "run failed on db", 0.6));
+        trail.push(EvidenceItem::new(
+            "signal",
+            "run-failed:db",
+            "run failed on db",
+            0.6,
+        ));
         trail
     }
 
@@ -329,10 +337,24 @@ mod tests {
         let now = chrono::Utc::now();
         let mut store = InsightStore::new();
         let first = store
-            .observe(InsightKind::FailurePattern, "run-failed:db", "db run fails", 0.4, trail(), now)
+            .observe(
+                InsightKind::FailurePattern,
+                "run-failed:db",
+                "db run fails",
+                0.4,
+                trail(),
+                now,
+            )
             .unwrap();
         let second = store
-            .observe(InsightKind::FailurePattern, "run-failed:db", "db run fails", 0.6, trail(), now)
+            .observe(
+                InsightKind::FailurePattern,
+                "run-failed:db",
+                "db run fails",
+                0.6,
+                trail(),
+                now,
+            )
             .unwrap();
         assert_eq!(first, second);
         assert_eq!(store.len(), 1);
@@ -345,10 +367,24 @@ mod tests {
     fn reinforcement_has_diminishing_steps() {
         let now = chrono::Utc::now();
         let mut store = InsightStore::new();
-        store.observe(InsightKind::Preference, "kind:run_failed", "user accepts failure cards", 0.3, trail(), now);
+        store.observe(
+            InsightKind::Preference,
+            "kind:run_failed",
+            "user accepts failure cards",
+            0.3,
+            trail(),
+            now,
+        );
         let mut previous = store.about("kind:run_failed", now)[0].confidence;
         for _ in 0..5 {
-            store.observe(InsightKind::Preference, "kind:run_failed", "user accepts failure cards", 0.9, trail(), now);
+            store.observe(
+                InsightKind::Preference,
+                "kind:run_failed",
+                "user accepts failure cards",
+                0.9,
+                trail(),
+                now,
+            );
             let current = store.about("kind:run_failed", now)[0].confidence;
             assert!(current > previous);
             previous = current;
@@ -360,7 +396,14 @@ mod tests {
     fn decay_expires_stale_beliefs() {
         let now = chrono::Utc::now();
         let mut store = InsightStore::new();
-        store.observe(InsightKind::Capacity, "disk", "disk is tight", 0.4, trail(), now);
+        store.observe(
+            InsightKind::Capacity,
+            "disk",
+            "disk is tight",
+            0.4,
+            trail(),
+            now,
+        );
         let later = now + chrono::Duration::days(40);
         assert_eq!(store.maintain(later), 1);
         assert!(store.is_empty());
@@ -382,17 +425,34 @@ mod tests {
     fn prompt_summary_lists_beliefs_with_confidence() {
         let now = chrono::Utc::now();
         let mut store = InsightStore::new();
-        store.observe(InsightKind::FailurePattern, "db", "db run fails at night", 0.7, trail(), now);
+        store.observe(
+            InsightKind::FailurePattern,
+            "db",
+            "db run fails at night",
+            0.7,
+            trail(),
+            now,
+        );
         assert!(store.summary_for_prompt(now).contains("[failure_pattern]"));
         assert!(store.summary_for_prompt(now).contains("0.70"));
-        assert_eq!(InsightStore::new().summary_for_prompt(now), "(no insights yet)");
+        assert_eq!(
+            InsightStore::new().summary_for_prompt(now),
+            "(no insights yet)"
+        );
     }
 
     #[test]
     fn json_round_trip_and_junk_is_empty() {
         let now = chrono::Utc::now();
         let mut store = InsightStore::new();
-        store.observe(InsightKind::Routine, "deploy", "deploys cluster on fridays", 0.5, trail(), now);
+        store.observe(
+            InsightKind::Routine,
+            "deploy",
+            "deploys cluster on fridays",
+            0.5,
+            trail(),
+            now,
+        );
         let restored = InsightStore::from_json(store.to_json());
         assert_eq!(restored.len(), 1);
         assert!(InsightStore::from_json(serde_json::json!("junk")).is_empty());

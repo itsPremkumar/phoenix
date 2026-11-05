@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use phoenix_core::{RiskLevel, ToolSpec};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 /// The tool's name.
 pub const EXECUTE_CODE_TOOL: &str = "execute_code";

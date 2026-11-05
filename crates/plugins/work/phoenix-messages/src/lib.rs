@@ -12,11 +12,13 @@ pub use domain::*;
 pub use services::*;
 pub use storage::*;
 
-use std::sync::Arc;
 use async_trait::async_trait;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
-use phoenix_plugin_sdk::{PhoenixPlugin, PhoenixTool, PluginCategory, PluginContext, PluginManifest};
+use phoenix_plugin_sdk::{
+    PhoenixPlugin, PhoenixTool, PluginCategory, PluginContext, PluginManifest,
+};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 pub struct MessagesPlugin {
     manifest: PluginManifest,
@@ -120,7 +122,10 @@ impl PhoenixTool for MessagesRoomTool {
                 let Some(content) = arguments["content"].as_str() else {
                     return ToolOutput::error("content is required for post_message action");
                 };
-                let sender = arguments["sender"].as_str().unwrap_or("phoenix-agent").to_string();
+                let sender = arguments["sender"]
+                    .as_str()
+                    .unwrap_or("phoenix-agent")
+                    .to_string();
                 let _ = self.service.create_room(room, vec![sender.clone()]).await;
                 match self
                     .service

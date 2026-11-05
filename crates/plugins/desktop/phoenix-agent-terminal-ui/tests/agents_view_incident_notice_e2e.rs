@@ -24,7 +24,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use phoenix_agent_terminal_ui::agents_view::{AgentsHeadlessPlan, AgentsStep, AgentsViewOptions, AgentsViewUiMode};
+use phoenix_agent_terminal_ui::agents_view::{
+    AgentsHeadlessPlan, AgentsStep, AgentsViewOptions, AgentsViewUiMode,
+};
 use serde_json::{json, Value};
 
 /// Environment mutations are process-global: the `PRIME_AGENT_CODING_AGENT_DIR` redirect serializes
@@ -368,11 +370,14 @@ async fn dismisses_with_esc_and_the_dismissal_survives_reentry() {
         width: 120,
         height: 36,
     };
-    let second =
-        phoenix_agent_terminal_ui::agents_view::run_agents_view(options, AgentsViewUiMode::Headless(plan), None)
-            .await
-            .expect("the second agents view run")
-            .outcome;
+    let second = phoenix_agent_terminal_ui::agents_view::run_agents_view(
+        options,
+        AgentsViewUiMode::Headless(plan),
+        None,
+    )
+    .await
+    .expect("the second agents view run")
+    .outcome;
 
     match previous {
         Some(previous) => std::env::set_var("PRIME_AGENT_CODING_AGENT_DIR", previous),

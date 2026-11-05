@@ -28,9 +28,9 @@
 //! ```
 
 use rig_agent::AgentBuilder;
+use rig_core::DynModel;
 use rig_core::operation::Completion;
 use rig_core::tool::Tool;
-use rig_core::DynModel;
 
 use crate::RigAgentError;
 

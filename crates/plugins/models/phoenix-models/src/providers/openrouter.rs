@@ -12,7 +12,9 @@ use crate::providers::api_client::ApiClient;
 pub type OpenRouterSessionIdProvider = Box<dyn Fn() -> Option<String> + Send + Sync>;
 use crate::providers::base::{ConfigKey, MessageStream, Provider, ProviderMetadata};
 use crate::providers::cache_semantics::{apply_chat_payload_breakpoints, CacheSemantics};
-use crate::providers::canonical::{maybe_get_canonical_model_with_variant_fallback, strip_openrouter_variant};
+use crate::providers::canonical::{
+    maybe_get_canonical_model_with_variant_fallback, strip_openrouter_variant,
+};
 use crate::providers::conversation::message::Message;
 use crate::providers::decision::{DecisionProvider, DecisionRequest, DecisionResponse};
 use crate::providers::errors::ProviderError;
@@ -989,11 +991,13 @@ mod tests {
     async fn context_limit_keeps_override_and_catalog_precedence_without_fetching() {
         let server = models_server(models_response(), 0).await;
         let provider = provider_for(&server);
-        let catalog_limit =
-            crate::providers::canonical::maybe_get_canonical_model(OPENROUTER_PROVIDER_NAME, MODEL_IN_CATALOG)
-                .unwrap()
-                .limit
-                .context;
+        let catalog_limit = crate::providers::canonical::maybe_get_canonical_model(
+            OPENROUTER_PROVIDER_NAME,
+            MODEL_IN_CATALOG,
+        )
+        .unwrap()
+        .limit
+        .context;
 
         assert_eq!(
             provider

@@ -49,7 +49,6 @@ pub mod candidate;
 pub mod config;
 pub mod constraints;
 pub mod dataset;
-pub mod skill_evolution;
 pub mod engine;
 pub mod error;
 pub mod evaluator;
@@ -65,6 +64,7 @@ pub mod scheduler;
 pub mod self_tuning;
 pub mod service;
 pub mod skill;
+pub mod skill_evolution;
 pub mod trace;
 
 pub use router::create_router;
@@ -84,20 +84,28 @@ impl EvolutionPlugin {
 impl phoenix_plugins::PhoenixPlugin for EvolutionPlugin {
     fn manifest(&self) -> phoenix_plugins::PluginManifest {
         let mut manifest = phoenix_plugins::PluginManifest::new(Self::ID, "0.1.0");
-        manifest.category = Some(phoenix_plugins::PluginCategory::new("cognition", "evolution"));
+        manifest.category = Some(phoenix_plugins::PluginCategory::new(
+            "cognition",
+            "evolution",
+        ));
         manifest.capabilities.extend([
             "evolution.optimization".into(),
             "evolution.skills".into(),
             "evolution.reflection".into(),
         ]);
-        manifest.requested_permissions.insert("cognition.evolution".into());
+        manifest
+            .requested_permissions
+            .insert("cognition.evolution".into());
         manifest
             .requested_permissions
             .insert("routes.register".into());
         manifest
     }
 
-    async fn activate(&self, context: phoenix_plugins::PluginContext) -> std::result::Result<(), String> {
+    async fn activate(
+        &self,
+        context: phoenix_plugins::PluginContext,
+    ) -> std::result::Result<(), String> {
         // The evidence-driven evolution HTTP surface is plugin-owned and required; a host that
         // cannot mount it fails this activation instead of hiding the surface.
         context

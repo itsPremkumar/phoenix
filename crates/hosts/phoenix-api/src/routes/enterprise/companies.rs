@@ -253,11 +253,18 @@ pub(crate) async fn list_company_docs(
         default_doc.owner_id = owner.to_string();
         default_doc.name = "Phoenix Autonomous Systems".into();
         default_doc.archetype = "software_agency".into();
-        default_doc.description = "Autonomous multi-agent enterprise software engineering organization.".into();
+        default_doc.description =
+            "Autonomous multi-agent enterprise software engineering organization.".into();
         default_doc.state = company_state::ACTIVE.into();
-        default_doc.charter.mission = "Build autonomous multi-agent operating systems that empower human engineers.".into();
-        default_doc.charter.vision = "A resilient, self-healing network of specialized intelligent agents.".into();
-        default_doc.charter.values = vec!["Autonomy".into(), "Verification".into(), "Transparency".into()];
+        default_doc.charter.mission =
+            "Build autonomous multi-agent operating systems that empower human engineers.".into();
+        default_doc.charter.vision =
+            "A resilient, self-healing network of specialized intelligent agents.".into();
+        default_doc.charter.values = vec![
+            "Autonomy".into(),
+            "Verification".into(),
+            "Transparency".into(),
+        ];
         default_doc.charter.autonomy_tier = tier::T2_EXECUTE_ROUTINE.into();
         default_doc.charter.budget_daily_usd = Some(100.0);
         default_doc.charter.budget_total_usd = Some(5000.0);
@@ -363,7 +370,10 @@ pub(crate) async fn list_company_docs(
             column: "in_progress".into(),
             priority: "high".into(),
             objective_id: None,
-            definition_of_done: vec!["Kanban to Messages bridge".into(), "Bot mention wakeups".into()],
+            definition_of_done: vec![
+                "Kanban to Messages bridge".into(),
+                "Bot mention wakeups".into(),
+            ],
             cost_usd: Some(2.20),
             cost_basis: basis::MEASURED.into(),
             evidence_run_ids: vec![],
@@ -893,17 +903,18 @@ async fn hire_into(state: &AppState, doc: &mut CompanyDoc, planned: &Planned) ->
         match existing {
             Some(unit) => unit.unit_id.clone(),
             None => {
-                doc.units.push(phoenix_storage_surrealdb::company_os::OrgUnit {
-                    unit_id: new_id("unit"),
-                    name: planned.unit_name.clone(),
-                    kind: "department".to_string(),
-                    parent_unit_id: None,
-                    lead_agent_handle: None,
-                    purpose: String::new(),
-                    room_id: None,
-                    board_id: None,
-                    role_id: None,
-                });
+                doc.units
+                    .push(phoenix_storage_surrealdb::company_os::OrgUnit {
+                        unit_id: new_id("unit"),
+                        name: planned.unit_name.clone(),
+                        kind: "department".to_string(),
+                        parent_unit_id: None,
+                        lead_agent_handle: None,
+                        purpose: String::new(),
+                        room_id: None,
+                        board_id: None,
+                        role_id: None,
+                    });
                 doc.units
                     .last()
                     .expect("the unit was just pushed")
@@ -3097,13 +3108,14 @@ async fn create_company_group(
             ));
         }
     }
-    doc.groups.push(phoenix_storage_surrealdb::company_os::GroupLink {
-        room_id: room_id.clone(),
-        name: name.to_string(),
-        purpose: body.topic.trim().to_string(),
-        unit_id: None,
-        member_agent_handles: members,
-    });
+    doc.groups
+        .push(phoenix_storage_surrealdb::company_os::GroupLink {
+            room_id: room_id.clone(),
+            name: name.to_string(),
+            purpose: body.topic.trim().to_string(),
+            unit_id: None,
+            member_agent_handles: members,
+        });
     doc.touch();
     if let Err(error) = save_doc(&state, &doc).await {
         // Retain the real room if the aggregate write fails; it is safer to
@@ -3804,16 +3816,17 @@ async fn add_objective(
             }
         }
     }
-    doc.objectives.push(phoenix_storage_surrealdb::company_os::Objective {
-        objective_id: new_id("obj"),
-        title: body.title,
-        rationale: body.rationale,
-        key_results,
-        status: "active".to_string(),
-        owner_unit_id: body.owner_unit_id,
-        project_ids: Vec::new(),
-        created_at: now_ts(),
-    });
+    doc.objectives
+        .push(phoenix_storage_surrealdb::company_os::Objective {
+            objective_id: new_id("obj"),
+            title: body.title,
+            rationale: body.rationale,
+            key_results,
+            status: "active".to_string(),
+            owner_unit_id: body.owner_unit_id,
+            project_ids: Vec::new(),
+            created_at: now_ts(),
+        });
     doc.touch();
     if let Err(error) = save_doc(&state, &doc).await {
         return respond(error);

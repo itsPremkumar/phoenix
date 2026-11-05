@@ -108,24 +108,22 @@ pub fn render(kind: BriefKind, inputs: &BriefInputs, now: chrono::DateTime<chron
         top.push_str(&format!(
             "\n**{} approval{} waiting** — runs are parked until they are answered.\n",
             inputs.pending_approvals,
-            if inputs.pending_approvals == 1 { "" } else { "s" }
+            if inputs.pending_approvals == 1 {
+                ""
+            } else {
+                "s"
+            }
         ));
     }
     sections.push(top);
 
     if !inputs.pending.is_empty() {
-        let mut section = format!(
-            "### Waiting on you ({})\n",
-            inputs.pending.len()
-        );
+        let mut section = format!("### Waiting on you ({})\n", inputs.pending.len());
         for item in inputs.pending.iter().take(10) {
             section.push_str(&format!("- **{}** — {}\n", item.title, item.body));
         }
         if inputs.pending.len() > 10 {
-            section.push_str(&format!(
-                "- …and {} more\n",
-                inputs.pending.len() - 10
-            ));
+            section.push_str(&format!("- …and {} more\n", inputs.pending.len() - 10));
         }
         sections.push(section);
     }
@@ -141,11 +139,7 @@ pub fn render(kind: BriefKind, inputs: &BriefInputs, now: chrono::DateTime<chron
                 continue;
             }
             seen.push(kind.as_str());
-            let count = inputs
-                .buffered
-                .iter()
-                .filter(|(k, _, _)| k == kind)
-                .count();
+            let count = inputs.buffered.iter().filter(|(k, _, _)| k == kind).count();
             section.push_str(&format!("- `{kind}` × {count} — latest: {summary}\n"));
         }
         sections.push(section);
@@ -171,11 +165,11 @@ pub fn render(kind: BriefKind, inputs: &BriefInputs, now: chrono::DateTime<chron
     if !enabled.is_empty() {
         let mut section = String::from("### Watches\n");
         for rule in enabled.iter().take(10) {
-            let last = rule
-                .last_triggered_at
-                .as_deref()
-                .unwrap_or("never fired");
-            section.push_str(&format!("- **{}** — {} (last: {last})\n", rule.name, rule.description));
+            let last = rule.last_triggered_at.as_deref().unwrap_or("never fired");
+            section.push_str(&format!(
+                "- **{}** — {} (last: {last})\n",
+                rule.name, rule.description
+            ));
         }
         sections.push(section);
     }
@@ -203,7 +197,11 @@ pub fn render(kind: BriefKind, inputs: &BriefInputs, now: chrono::DateTime<chron
         sections.push(format!(
             "### Learning\n- {} decision{} recorded; the gate is adapting to them.\n",
             inputs.decisions_recorded,
-            if inputs.decisions_recorded == 1 { "" } else { "s" }
+            if inputs.decisions_recorded == 1 {
+                ""
+            } else {
+                "s"
+            }
         ));
     }
 
@@ -246,7 +244,11 @@ mod tests {
 
     #[test]
     fn empty_brief_still_renders() {
-        let brief = render(BriefKind::Morning, &BriefInputs::default(), chrono::Utc::now());
+        let brief = render(
+            BriefKind::Morning,
+            &BriefInputs::default(),
+            chrono::Utc::now(),
+        );
         assert!(brief.text.contains("morning brief"));
         assert_eq!(brief.pending_count, 0);
     }
@@ -256,9 +258,21 @@ mod tests {
         let inputs = BriefInputs {
             pending: vec![item("a failing run")],
             buffered: vec![
-                ("run_completed".into(), "s1".into(), "run one finished".into()),
-                ("run_completed".into(), "s2".into(), "run two finished".into()),
-                ("run_cancelled".into(), "s3".into(), "run three cancelled".into()),
+                (
+                    "run_completed".into(),
+                    "s1".into(),
+                    "run one finished".into(),
+                ),
+                (
+                    "run_completed".into(),
+                    "s2".into(),
+                    "run two finished".into(),
+                ),
+                (
+                    "run_cancelled".into(),
+                    "s3".into(),
+                    "run three cancelled".into(),
+                ),
             ],
             pending_approvals: 2,
             failed_runs_24h: 3,

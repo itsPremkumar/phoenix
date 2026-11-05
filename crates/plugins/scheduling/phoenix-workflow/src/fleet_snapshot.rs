@@ -19,8 +19,8 @@ use crate::fleet_exact::{
     canonical_role_key,
 };
 use crate::named_fleet::{FleetDocument, FleetSchema};
-use crate::reasoning_router::CapturedReasoningRouter;
 use crate::protocol_shim::fleet::PermissionCeiling;
+use crate::reasoning_router::CapturedReasoningRouter;
 
 /// A Fleet identity qualified by where the definition came from.
 ///
@@ -683,11 +683,11 @@ permissions = "analyst"
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol_shim::fleet::ShellCeiling;
     use crate::reasoning_router::{
         LEGACY_INLINE_ROUTER_ORIGIN, REASONING_ROUTER_SERVICE_KIND, ReasoningRouterProfile,
         RouterCallReasoning,
     };
-    use crate::protocol_shim::fleet::ShellCeiling;
 
     /// A Fleet that references a saved, reusable Router profile — the shape new
     /// Fleets use.

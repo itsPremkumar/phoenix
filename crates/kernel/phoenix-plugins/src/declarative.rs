@@ -69,9 +69,7 @@ impl PhoenixPlugin for DeclarativePlugin {
             .category
             .as_ref()
             .zip(self.manifest.subcategory.as_ref())
-            .map(|(category, subcategory)| {
-                crate::PluginCategory::new(category, subcategory)
-            });
+            .map(|(category, subcategory)| crate::PluginCategory::new(category, subcategory));
         manifest.dependencies = self.manifest.dependencies.clone();
         manifest.capabilities = self.manifest.capabilities.clone();
         manifest.requested_permissions = self

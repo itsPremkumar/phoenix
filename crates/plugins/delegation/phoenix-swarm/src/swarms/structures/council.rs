@@ -65,7 +65,9 @@ impl LlmCouncil {
         output_type: OutputType,
     ) -> Result<Self> {
         if members.len() < 2 {
-            return Err(SwarmsError::invalid("LLMCouncil requires at least 2 members"));
+            return Err(SwarmsError::invalid(
+                "LLMCouncil requires at least 2 members",
+            ));
         }
         Ok(Self {
             ctx,
@@ -119,13 +121,17 @@ impl LlmCouncil {
             answers.push((name, answer));
         }
         // 2. Anonymize to letters A, B, C, ...
-        let letters: Vec<char> = (b'A'..=b'Z')
-            .map(|b| b as char)
-            .collect();
+        let letters: Vec<char> = (b'A'..=b'Z').map(|b| b as char).collect();
         let anonymized: Vec<String> = answers
             .iter()
             .enumerate()
-            .map(|(idx, (_, answer))| format!("Response {}:\n{}", letters.get(idx).copied().unwrap_or('?'), answer))
+            .map(|(idx, (_, answer))| {
+                format!(
+                    "Response {}:\n{}",
+                    letters.get(idx).copied().unwrap_or('?'),
+                    answer
+                )
+            })
             .collect();
         // 3. Every member ranks all anonymized responses concurrently.
         let ranking_jobs: Vec<_> = self
@@ -156,7 +162,12 @@ impl LlmCouncil {
         let rankings = run_bounded(ranking_jobs, self.ctx.max_workers).await;
         for (member, ranking) in self.members.iter().zip(rankings) {
             let ranking = ranking.unwrap_or_default();
-            conversation.add(&member.name, format!("Peer ranking: {ranking}"), Some("ranking"), None);
+            conversation.add(
+                &member.name,
+                format!("Peer ranking: {ranking}"),
+                Some("ranking"),
+                None,
+            );
         }
         // 4. Chairman synthesizes the final answer.
         let synthesis_request = LlmRequest::new(
@@ -211,11 +222,20 @@ pub const EVAL_DIMENSIONS: &[&str] = &[
 
 fn dimension_prompt(dimension: &str) -> String {
     match dimension {
-        "accuracy" => "Cross-reference all factual claims; flag anything inaccurate or unverifiable.".to_owned(),
-        "helpfulness" => "Evaluate the response's practical value and problem-solving efficacy.".to_owned(),
-        "clarity" => "Evaluate structure, precision, and how easy the response is to follow.".to_owned(),
+        "accuracy" => {
+            "Cross-reference all factual claims; flag anything inaccurate or unverifiable."
+                .to_owned()
+        }
+        "helpfulness" => {
+            "Evaluate the response's practical value and problem-solving efficacy.".to_owned()
+        }
+        "clarity" => {
+            "Evaluate structure, precision, and how easy the response is to follow.".to_owned()
+        }
         "depth" => "Evaluate how thoroughly the response explores the problem space.".to_owned(),
-        "actionability" => "Evaluate whether the reader can act on the response immediately.".to_owned(),
+        "actionability" => {
+            "Evaluate whether the reader can act on the response immediately.".to_owned()
+        }
         other => format!("Evaluate the response on the '{other}' dimension."),
     }
 }
@@ -265,7 +285,11 @@ impl CouncilAsAJudge {
         result
     }
 
-    async fn evaluate_dimension(&self, conversation: &Arc<Conversation>, dimension: &str) -> Result<(String, String)> {
+    async fn evaluate_dimension(
+        &self,
+        conversation: &Arc<Conversation>,
+        dimension: &str,
+    ) -> Result<(String, String)> {
         let schema = json!({
             "type": "object",
             "properties": {
@@ -280,24 +304,30 @@ impl CouncilAsAJudge {
             dimension,
             dimension_prompt(dimension)
         )));
-        request.messages.push(crate::swarms::types::ChatTurn::user(format!(
-            "Task:\n{}\n\nResponse under evaluation:\n{}",
-            conversation.user_name(),
-            conversation
-                .messages()
-                .iter()
-                .map(|m| m.content.clone())
-                .collect::<Vec<_>>()
-                .join("\n")
-        )));
-        let value = request_json(self.ctx.llm.as_ref(), &request, "dimension_report", schema).await?;
+        request
+            .messages
+            .push(crate::swarms::types::ChatTurn::user(format!(
+                "Task:\n{}\n\nResponse under evaluation:\n{}",
+                conversation.user_name(),
+                conversation
+                    .messages()
+                    .iter()
+                    .map(|m| m.content.clone())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )));
+        let value =
+            request_json(self.ctx.llm.as_ref(), &request, "dimension_report", schema).await?;
         let score = value.get("score").and_then(|s| s.as_i64()).unwrap_or(0);
         let findings = value
             .get("findings")
             .and_then(|f| f.as_str())
             .unwrap_or_default()
             .to_owned();
-        Ok((format!("judge:{dimension}"), format!("[{score}/10] {findings}")))
+        Ok((
+            format!("judge:{dimension}"),
+            format!("[{score}/10] {findings}"),
+        ))
     }
 
     async fn execute(&self, task: &str) -> Result<Value> {
@@ -469,8 +499,8 @@ impl_structure!(DebateWithJudge, SwarmType::DebateWithJudge);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::{LlmResponse, ScriptedLlm};
+    use crate::swarms::structures::SwarmStructure as _;
 
     #[tokio::test]
     async fn council_answers_ranks_synthesizes() {
@@ -494,18 +524,25 @@ mod tests {
     #[tokio::test]
     async fn debate_pro_con_judge_rounds() {
         let make = |name: &str, text: &str| {
-            Arc::new(SwarmAgent::new(name, Arc::new(ScriptedLlm::from_texts(vec![text]))))
+            Arc::new(SwarmAgent::new(
+                name,
+                Arc::new(ScriptedLlm::from_texts(vec![text])),
+            ))
         };
         let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec!["council-verdict"])));
         let debate = DebateWithJudge::new(
             ctx,
             "debate",
-            vec![make("seed-pro", "x"), make("seed-con", "y"), make("seed-judge", "z")],
+            vec![
+                make("seed-pro", "x"),
+                make("seed-con", "y"),
+                make("seed-judge", "z"),
+            ],
             2,
             OutputType::Final,
         )
         .unwrap();
-let out = debate.run("should we adopt X").await.unwrap();
+        let out = debate.run("should we adopt X").await.unwrap();
         assert!(!out.as_str().unwrap().is_empty());
     }
 }

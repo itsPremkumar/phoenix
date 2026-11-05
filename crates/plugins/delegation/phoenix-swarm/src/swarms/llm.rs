@@ -120,11 +120,7 @@ pub trait SwarmLlm: Send + Sync + std::fmt::Debug {
 
     /// Streaming completion. Default implementation ignores the callback and
     /// delegates to [`SwarmLlm::complete`]; adapters with true streaming override it.
-    async fn stream(
-        &self,
-        request: &LlmRequest,
-        _on_chunk: StreamCallback,
-    ) -> Result<LlmResponse> {
+    async fn stream(&self, request: &LlmRequest, _on_chunk: StreamCallback) -> Result<LlmResponse> {
         self.complete(request).await
     }
 }
@@ -181,8 +177,7 @@ pub async fn request_json(
             Err(e) => last_err = Some(e),
         }
     }
-    Err(last_err
-        .unwrap_or_else(|| SwarmsError::Parse("structured output failed".into())))
+    Err(last_err.unwrap_or_else(|| SwarmsError::Parse("structured output failed".into())))
 }
 
 /// Extract a JSON object from model content, tolerating code fences and prose.
@@ -379,12 +374,14 @@ mod router_adapter {
                 "high" => phoenix_models::types::ReasoningEffort::High,
                 _ => phoenix_models::types::ReasoningEffort::Medium,
             });
-            req.response_format = request.json_schema.as_ref().map(|(name, schema)| {
-                ResponseFormat::JsonSchema {
-                    name: name.clone(),
-                    schema: schema.clone(),
-                }
-            });
+            req.response_format =
+                request
+                    .json_schema
+                    .as_ref()
+                    .map(|(name, schema)| ResponseFormat::JsonSchema {
+                        name: name.clone(),
+                        schema: schema.clone(),
+                    });
             if stream {
                 req = req.streaming();
             }
@@ -467,8 +464,8 @@ mod router_adapter {
             let mut usage = UsageSnapshot::default();
             let mut finish_reason = String::new();
             while let Some(chunk) = stream.next().await {
-                let chunk = chunk
-                    .map_err(|e| SwarmsError::llm(request.model.clone(), e.to_string()))?;
+                let chunk =
+                    chunk.map_err(|e| SwarmsError::llm(request.model.clone(), e.to_string()))?;
                 if !chunk.delta_text.is_empty() {
                     on_chunk(&chunk.delta_text);
                     content.push_str(&chunk.delta_text);

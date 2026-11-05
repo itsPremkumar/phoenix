@@ -11,11 +11,11 @@ pub use domain::*;
 pub use services::*;
 pub use storage::*;
 
-use std::sync::Arc;
 use async_trait::async_trait;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_plugins::{PhoenixPlugin, PhoenixTool, PluginCategory, PluginContext, PluginManifest};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 #[derive(Default)]
 pub struct CompanyPlugin {
@@ -89,7 +89,9 @@ impl PhoenixTool for CompanyManageTool {
                 let Some(name) = arguments["name"].as_str() else {
                     return ToolOutput::error("name is required for create_company");
                 };
-                let prompt = arguments["prompt"].as_str().unwrap_or("Autonomous organization");
+                let prompt = arguments["prompt"]
+                    .as_str()
+                    .unwrap_or("Autonomous organization");
                 let archetype = arguments["archetype"].as_str().map(String::from);
                 match self
                     .service
@@ -102,8 +104,10 @@ impl PhoenixTool for CompanyManageTool {
                     })
                     .await
                 {
-                    Ok(co) => ToolOutput::ok(format!("Created company '{}' ({})", co.name, co.company_id))
-                        .with_structured(serde_json::to_value(co).unwrap_or_default()),
+                    Ok(co) => {
+                        ToolOutput::ok(format!("Created company '{}' ({})", co.name, co.company_id))
+                            .with_structured(serde_json::to_value(co).unwrap_or_default())
+                    }
                     Err(err) => ToolOutput::error(format!("Failed to create company: {err}")),
                 }
             }

@@ -350,14 +350,11 @@ impl DelegationProviderPlugin {
         let normalized_name = provider.name().trim().to_ascii_lowercase();
         if normalized_name.is_empty()
             || normalized_name.len() > 64
-            || !normalized_name
-                .bytes()
-                .enumerate()
-                .all(|(index, byte)| {
-                    byte.is_ascii_lowercase()
-                        || byte.is_ascii_digit()
-                        || (index > 0 && matches!(byte, b'_' | b'-'))
-                })
+            || !normalized_name.bytes().enumerate().all(|(index, byte)| {
+                byte.is_ascii_lowercase()
+                    || byte.is_ascii_digit()
+                    || (index > 0 && matches!(byte, b'_' | b'-'))
+            })
             || !normalized_name.as_bytes()[0].is_ascii_lowercase()
         {
             return Err(format!(
@@ -483,9 +480,7 @@ impl DelegationRegistry {
             .write()
             .map_err(|_| "delegation provider registry lock is poisoned".to_string())?;
         if providers.contains_key(&key) {
-            return Err(format!(
-                "delegation provider `{key}` is already registered"
-            ));
+            return Err(format!("delegation provider `{key}` is already registered"));
         }
         providers.insert(key, provider);
         Ok(())
@@ -493,11 +488,7 @@ impl DelegationRegistry {
 
     /// Remove a plugin provider only if the registry still contains that exact instance. This
     /// prevents one plugin's shutdown from removing a provider installed later by another owner.
-    pub fn unregister_plugin(
-        &self,
-        name: &str,
-        expected: &Arc<dyn DelegationProvider>,
-    ) -> bool {
+    pub fn unregister_plugin(&self, name: &str, expected: &Arc<dyn DelegationProvider>) -> bool {
         let key = name.trim().to_ascii_lowercase();
         let Ok(mut providers) = self.providers.write() else {
             return false;
@@ -612,10 +603,8 @@ pub struct DelegationRegistryPlugin {
 
 impl DelegationRegistryPlugin {
     pub fn new(registry: Arc<DelegationRegistry>) -> Self {
-        let mut manifest = PluginManifest::new(
-            DelegationRegistry::PLUGIN_ID,
-            env!("CARGO_PKG_VERSION"),
-        );
+        let mut manifest =
+            PluginManifest::new(DelegationRegistry::PLUGIN_ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("subagents", "provider_registry"));
         manifest
             .capabilities
@@ -675,8 +664,7 @@ pub fn global_registry_handle() -> Arc<DelegationRegistry> {
 
 fn global_registry_cell() -> &'static Arc<DelegationRegistry> {
     static REGISTRY: OnceLock<Arc<DelegationRegistry>> = OnceLock::new();
-    REGISTRY
-        .get_or_init(|| Arc::new(DelegationRegistry::new()))
+    REGISTRY.get_or_init(|| Arc::new(DelegationRegistry::new()))
 }
 
 /// The resolved outcome for one task: a route, or the refusal that parked it.
@@ -717,15 +705,14 @@ fn declared_parameters(
             )));
         }
         let mut characters = name.chars();
-        let valid = matches!(characters.next(), Some(first) if first.is_ascii_lowercase())
-            && {
-                let rest = characters.as_str();
-                !rest.is_empty()
-                    && rest.len() <= 64
-                    && rest
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-            };
+        let valid = matches!(characters.next(), Some(first) if first.is_ascii_lowercase()) && {
+            let rest = characters.as_str();
+            !rest.is_empty()
+                && rest.len() <= 64
+                && rest
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        };
         if !valid {
             return Err(DelegationRouteError::new(format!(
                 "delegation backend '{}' declared a task parameter '{name}' that does not match \
@@ -751,10 +738,11 @@ fn declared_parameters(
             "minItems",
             "maxItems",
         ];
-        if let Some(keyword) = schema
-            .as_object()
-            .and_then(|object| object.keys().find(|key| !allowed_keywords.contains(&key.as_str())))
-        {
+        if let Some(keyword) = schema.as_object().and_then(|object| {
+            object
+                .keys()
+                .find(|key| !allowed_keywords.contains(&key.as_str()))
+        }) {
             return Err(DelegationRouteError::new(format!(
                 "delegation backend '{}' declared unsupported schema keyword '{keyword}' for '{name}'",
                 provider.name()
@@ -993,13 +981,7 @@ pub fn resolve_task_routes_with_registry(
     let backend = provider.name().trim().to_lowercase();
     let mut routes = Vec::with_capacity(tasks.len());
     for task in tasks {
-        let route = route_one(
-            provider.as_ref(),
-            task,
-            &effective,
-            &declared,
-            &backend,
-        );
+        let route = route_one(provider.as_ref(), task, &effective, &declared, &backend);
         routes.push(route);
     }
     (routes, None)
@@ -1085,10 +1067,7 @@ fn route_one(
             // configuration. Keep the effective fallback visible in the route
             // report, but do not mistake it for a provider-supplied override.
             route.inherit_fallback(config);
-            TaskRoute {
-                route,
-                error: None,
-            }
+            TaskRoute { route, error: None }
         }
         Err(error) => TaskRoute {
             route: DelegationRoute {
@@ -1113,13 +1092,21 @@ fn validate_provider_parameter(name: &str, value: &Value, schema: &Value) -> Opt
         _ => true,
     };
     if !type_matches {
-        return Some(format!("'{name}' must have JSON type `{}`", kind.unwrap_or("any")));
+        return Some(format!(
+            "'{name}' must have JSON type `{}`",
+            kind.unwrap_or("any")
+        ));
     }
     if let Some(options) = schema.get("enum").and_then(Value::as_array) {
         if !options.contains(value) {
             let values = options
                 .iter()
-                .map(|option| option.as_str().map(str::to_owned).unwrap_or_else(|| option.to_string()))
+                .map(|option| {
+                    option
+                        .as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| option.to_string())
+                })
                 .collect::<Vec<_>>()
                 .join(", ");
             return Some(format!("'{name}' must be one of {values}"));
@@ -1127,27 +1114,53 @@ fn validate_provider_parameter(name: &str, value: &Value, schema: &Value) -> Opt
     }
     if let Some(text) = value.as_str() {
         let length = text.chars().count() as u64;
-        if schema.get("minLength").and_then(Value::as_u64).is_some_and(|min| length < min) {
+        if schema
+            .get("minLength")
+            .and_then(Value::as_u64)
+            .is_some_and(|min| length < min)
+        {
             return Some(format!("'{name}' is shorter than its declared minimum"));
         }
-        if schema.get("maxLength").and_then(Value::as_u64).is_some_and(|max| length > max) {
+        if schema
+            .get("maxLength")
+            .and_then(Value::as_u64)
+            .is_some_and(|max| length > max)
+        {
             return Some(format!("'{name}' is longer than its declared maximum"));
         }
     }
     if let Some(number) = value.as_f64() {
-        if schema.get("minimum").and_then(Value::as_f64).is_some_and(|min| number < min) {
+        if schema
+            .get("minimum")
+            .and_then(Value::as_f64)
+            .is_some_and(|min| number < min)
+        {
             return Some(format!("'{name}' is below its declared minimum"));
         }
-        if schema.get("maximum").and_then(Value::as_f64).is_some_and(|max| number > max) {
+        if schema
+            .get("maximum")
+            .and_then(Value::as_f64)
+            .is_some_and(|max| number > max)
+        {
             return Some(format!("'{name}' is above its declared maximum"));
         }
     }
     if let Some(items) = value.as_array() {
         let length = items.len() as u64;
-        if schema.get("minItems").and_then(Value::as_u64).is_some_and(|min| length < min) {
-            return Some(format!("'{name}' has fewer items than its declared minimum"));
+        if schema
+            .get("minItems")
+            .and_then(Value::as_u64)
+            .is_some_and(|min| length < min)
+        {
+            return Some(format!(
+                "'{name}' has fewer items than its declared minimum"
+            ));
         }
-        if schema.get("maxItems").and_then(Value::as_u64).is_some_and(|max| length > max) {
+        if schema
+            .get("maxItems")
+            .and_then(Value::as_u64)
+            .is_some_and(|max| length > max)
+        {
             return Some(format!("'{name}' has more items than its declared maximum"));
         }
     }
@@ -1215,10 +1228,7 @@ impl DelegationSwitch {
         Self::with_registry(initial, global_registry_handle())
     }
 
-    pub fn with_registry(
-        initial: impl Into<String>,
-        registry: Arc<DelegationRegistry>,
-    ) -> Self {
+    pub fn with_registry(initial: impl Into<String>, registry: Arc<DelegationRegistry>) -> Self {
         let initial: String = initial.into();
         Self {
             backend: RwLock::new(initial.trim().to_lowercase()),
@@ -1317,12 +1327,18 @@ mod tests {
 
     #[test]
     fn service_tier_words_parse_exactly() {
-        assert_eq!(ServiceTier::parse("fast").unwrap(), Some(ServiceTier::Priority));
+        assert_eq!(
+            ServiceTier::parse("fast").unwrap(),
+            Some(ServiceTier::Priority)
+        );
         assert_eq!(
             ServiceTier::parse("priority").unwrap(),
             Some(ServiceTier::Priority)
         );
-        assert_eq!(ServiceTier::parse("on").unwrap(), Some(ServiceTier::Priority));
+        assert_eq!(
+            ServiceTier::parse("on").unwrap(),
+            Some(ServiceTier::Priority)
+        );
         assert_eq!(
             ServiceTier::parse("ultrafast").unwrap(),
             Some(ServiceTier::UltraFast)
@@ -1381,7 +1397,9 @@ mod tests {
             json!({"type":"string","pattern":"^(shallow|deep)$"}),
         )]));
         let error = declared_parameters(&unsupported, &config()).unwrap_err();
-        assert!(error.to_string().contains("unsupported schema keyword 'pattern'"));
+        assert!(error
+            .to_string()
+            .contains("unsupported schema keyword 'pattern'"));
 
         let malformed_enum = SchemaBackend(BTreeMap::from([(
             "depth".into(),
@@ -1476,11 +1494,8 @@ mod tests {
         registry_activation
             .grants
             .insert("services.register".into());
-        set.configure(
-            "phoenix.subagents.provider_registry",
-            registry_activation,
-        )
-        .unwrap();
+        set.configure("phoenix.subagents.provider_registry", registry_activation)
+            .unwrap();
         let mut provider_activation = phoenix_plugins::PluginActivation::default();
         provider_activation
             .accessible_services
@@ -1544,7 +1559,9 @@ mod tests {
                     ..Default::default()
                 })
             } else {
-                Err(DelegationRouteError("this backend only does deep runs".into()))
+                Err(DelegationRouteError(
+                    "this backend only does deep runs".into(),
+                ))
             }
         }
     }
@@ -1578,18 +1595,18 @@ mod tests {
         assert!(error.is_none());
         assert!(routes[0].refused());
         assert!(
-            routes[0].error.as_deref().unwrap().contains(
-                "'depth' must be one of shallow, deep"
-            ),
+            routes[0]
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("'depth' must be one of shallow, deep"),
             "{:?}",
             routes[0].error
         );
 
         // An undeclared parameter is refused with the fix named.
         let mut undeclared = task("look");
-        undeclared
-            .parameters
-            .insert("unknown_key".into(), json!(1));
+        undeclared.parameters.insert("unknown_key".into(), json!(1));
         let (routes, error) = resolve_task_routes(&[undeclared], &config, None);
         assert!(error.is_none());
         assert!(routes[0].refused());

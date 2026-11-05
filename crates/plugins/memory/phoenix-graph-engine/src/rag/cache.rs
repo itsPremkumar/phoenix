@@ -14,7 +14,7 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use surrealdb::types::{RecordId, SurrealValue};
-use swiftide_core::{NodeCache, indexing::TextNode};
+use swiftide_core::{indexing::TextNode, NodeCache};
 
 use crate::rag::error::RagResult;
 
@@ -49,9 +49,7 @@ struct CacheRow {
 
 impl SurrealNodeCache {
     /// Create a cache on `engine` with the default key prefix, applying the schema.
-    pub async fn new(
-        engine: phoenix_storage_surrealdb::engine::SurrealEngine,
-    ) -> RagResult<Self> {
+    pub async fn new(engine: phoenix_storage_surrealdb::engine::SurrealEngine) -> RagResult<Self> {
         Self::with_prefix(engine, "swiftide").await
     }
 

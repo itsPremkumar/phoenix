@@ -8,8 +8,8 @@ use std::sync::Arc;
 use phoenix_durable_core::doc::{AgentConfig, DOC_AGENT};
 use phoenix_durable_core::entry::{Entry, EntryData};
 use phoenix_durable_core::registry::{
-    Callers, DurableTool, ExtensionSpec, ReplayPolicy, ToolApi, ToolEnv, ToolControl,
-    ToolFailure, ToolFailureKind, ToolResult,
+    Callers, DurableTool, ExtensionSpec, ReplayPolicy, ToolApi, ToolControl, ToolEnv, ToolFailure,
+    ToolFailureKind, ToolResult,
 };
 use phoenix_durable_core::Ctx;
 use serde_json::json;

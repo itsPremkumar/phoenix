@@ -41,7 +41,11 @@ pub struct OperatorMandate {
 
 impl OperatorMandate {
     /// Validates whether an action is authorized under this mandate.
-    pub fn authorizes(&self, action_kind: &str, requested_level: AutonomyLevel) -> Result<(), String> {
+    pub fn authorizes(
+        &self,
+        action_kind: &str,
+        requested_level: AutonomyLevel,
+    ) -> Result<(), String> {
         if !self.is_active {
             return Err("Mandate is inactive".into());
         }
@@ -62,7 +66,10 @@ impl OperatorMandate {
         if !self.allowed_action_kinds.is_empty()
             && !self.allowed_action_kinds.iter().any(|k| k == action_kind)
         {
-            return Err(format!("Action '{}' is not in allowed mandate actions", action_kind));
+            return Err(format!(
+                "Action '{}' is not in allowed mandate actions",
+                action_kind
+            ));
         }
 
         if self.current_spent_usd >= self.max_daily_budget_usd {

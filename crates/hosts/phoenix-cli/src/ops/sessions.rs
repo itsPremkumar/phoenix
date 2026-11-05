@@ -10,9 +10,8 @@ use phoenix_storage_surrealdb::CrossSessionRepository;
 use std::sync::Arc;
 
 async fn repository(config: &Config) -> Result<Arc<dyn CrossSessionRepository>> {
-    let surreal =
-        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
-            .map_err(anyhow::Error::msg)?;
+    let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+        .map_err(anyhow::Error::msg)?;
     let repositories =
         phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
     Ok(Arc::clone(&repositories.cross_session))

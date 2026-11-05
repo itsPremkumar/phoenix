@@ -11,10 +11,10 @@ pub mod memory;
 pub mod plan_mode;
 pub mod proactive;
 
+use crate::AppState;
 use async_trait::async_trait;
 use axum::Router;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
-use crate::AppState;
 
 /// Phoenix Cognitive API Plugin (`phoenix.api.cognitive`).
 #[derive(Default)]

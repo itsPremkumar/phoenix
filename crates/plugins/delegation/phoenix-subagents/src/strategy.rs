@@ -290,12 +290,7 @@ impl DelegationStrategy for BatchStrategy {
                             .and_then(Value::as_str)
                             .unwrap_or_default(),
                     )
-                    .in_group(
-                        ctx.request
-                            .group
-                            .clone()
-                            .unwrap_or_else(|| "batch".into()),
-                    );
+                    .in_group(ctx.request.group.clone().unwrap_or_else(|| "batch".into()));
                 request.owner = ctx.request.owner.clone();
                 request.toolsets = ctx.request.toolsets.clone();
                 if let Some(preset) = task.get("preset").and_then(Value::as_str) {
@@ -391,8 +386,7 @@ impl SpawnGate for BoundedGate<'_> {
 fn merge_report(existing: Option<Value>, extra: Value) -> Value {
     match existing {
         Some(mut report) => {
-            if let (Some(object), Some(extra_object)) =
-                (report.as_object_mut(), extra.as_object())
+            if let (Some(object), Some(extra_object)) = (report.as_object_mut(), extra.as_object())
             {
                 for (key, value) in extra_object {
                     object.insert(key.clone(), value.clone());
@@ -599,7 +593,11 @@ mod tests {
             .collect();
         assert_eq!(
             answers,
-            vec!["first".to_string(), "second".to_string(), "third".to_string()]
+            vec![
+                "first".to_string(),
+                "second".to_string(),
+                "third".to_string()
+            ]
         );
     }
 
@@ -609,7 +607,10 @@ mod tests {
             answers: vec![],
             calls: Mutex::new(0),
         };
-        let result = SpawnStrategy.run(&gate, context("plain", vec![])).await.unwrap();
+        let result = SpawnStrategy
+            .run(&gate, context("plain", vec![]))
+            .await
+            .unwrap();
         assert_eq!(result.answer, "executor work done");
     }
 
@@ -626,7 +627,10 @@ mod tests {
         assert!(error.to_string().contains("'tasks' array"), "{error}");
 
         let error = BatchStrategy
-            .run(&gate, context("batch", vec![("tasks", serde_json::json!([]))]))
+            .run(
+                &gate,
+                context("batch", vec![("tasks", serde_json::json!([]))]),
+            )
             .await
             .expect_err("empty tasks");
         assert!(error.to_string().contains("empty 'tasks'"), "{error}");

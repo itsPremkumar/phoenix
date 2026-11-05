@@ -131,6 +131,11 @@ impl UniversalPluginManifest {
         if self.spec.permissions.network.mode == "deny_all" {
             return false;
         }
-        self.spec.permissions.network.hosts.iter().any(|h| h == host || h == "*")
+        self.spec
+            .permissions
+            .network
+            .hosts
+            .iter()
+            .any(|h| h == host || h == "*")
     }
 }

@@ -155,7 +155,9 @@ impl Default for EventLimits {
 
 impl EventLimits {
     fn validate(&self) -> Result<(), PluginError> {
-        if !(1..=4096).contains(&self.max_listeners_per_event) || !(1..=4096).contains(&self.max_events) {
+        if !(1..=4096).contains(&self.max_listeners_per_event)
+            || !(1..=4096).contains(&self.max_events)
+        {
             return Err(PluginError::Kernel("invalid event bus limits".into()));
         }
         Ok(())
@@ -273,10 +275,7 @@ impl EventBus {
             ));
         }
         let order = handler.order();
-        let mut sets = self
-            .sets
-            .write()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut sets = self.sets.write().unwrap_or_else(|error| error.into_inner());
         let key = TypeId::of::<E>();
         match sets.get(&key) {
             Some(existing) => {
@@ -284,10 +283,7 @@ impl EventBus {
                     .as_any()
                     .downcast_ref::<TypedListeners<E>>()
                     .ok_or_else(|| {
-                        PluginError::Kernel(format!(
-                            "event type id collision for `{}`",
-                            E::NAME
-                        ))
+                        PluginError::Kernel(format!("event type id collision for `{}`", E::NAME))
                     })?;
                 if typed.listeners.len() >= self.limits.max_listeners_per_event {
                     return Err(PluginError::ResourceLimit {
@@ -328,10 +324,7 @@ impl EventBus {
     /// Remove every listener contributed by one plugin. Called by the host on unmount.
     pub fn unsubscribe_plugin(&self, plugin: &str) -> usize {
         let mut removed = 0;
-        let mut sets = self
-            .sets
-            .write()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut sets = self.sets.write().unwrap_or_else(|error| error.into_inner());
         let mut empty = Vec::new();
         for (key, set) in sets.iter_mut() {
             let (replacement, count) = set.with_removed_plugin(plugin);

@@ -132,10 +132,7 @@ pub struct PhoenixModelsClient {
 }
 
 impl PhoenixModelsClient {
-    pub fn new(
-        router: Arc<phoenix_models::ModelRouter>,
-        default_model: impl Into<String>,
-    ) -> Self {
+    pub fn new(router: Arc<phoenix_models::ModelRouter>, default_model: impl Into<String>) -> Self {
         Self {
             router,
             default_model: default_model.into(),
@@ -225,14 +222,13 @@ impl ModelClient for PhoenixModelsClient {
                 }
                 if let Some(delta) = &chunk.tool_call_arguments_delta {
                     // Arguments arrive as a JSON string delta.
-                    let mut raw = serde_json::to_string(&call.arguments)
-                        .unwrap_or_else(|_| "{}".into());
+                    let mut raw =
+                        serde_json::to_string(&call.arguments).unwrap_or_else(|_| "{}".into());
                     if raw == "{}" || raw.is_empty() {
                         raw = String::new();
                     }
                     raw.push_str(delta);
-                    call.arguments = serde_json::from_str(&raw)
-                        .unwrap_or(serde_json::json!({}));
+                    call.arguments = serde_json::from_str(&raw).unwrap_or(serde_json::json!({}));
                 }
                 if let Some(id) = &chunk.tool_call_id {
                     call.id = id.clone();

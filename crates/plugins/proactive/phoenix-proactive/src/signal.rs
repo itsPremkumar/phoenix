@@ -216,9 +216,9 @@ impl SignalKind {
             | SignalKind::AnomalyDetected
             | SignalKind::GoalDiscrepancy
             | SignalKind::HeartbeatMissed => Severity::Notable,
-            SignalKind::ApprovalWaiting | SignalKind::BudgetExhausted | SignalKind::SecurityAlert => {
-                Severity::Urgent
-            }
+            SignalKind::ApprovalWaiting
+            | SignalKind::BudgetExhausted
+            | SignalKind::SecurityAlert => Severity::Urgent,
             SignalKind::RunCompleted
             | SignalKind::RunCancelled
             | SignalKind::CapabilityDenied
@@ -357,7 +357,11 @@ mod tests {
 
     #[test]
     fn new_signal_takes_default_severity_and_cannot_quiet_it() {
-        let signal = Signal::new(SignalKind::ApprovalWaiting, "approval-waiting", "one waiting");
+        let signal = Signal::new(
+            SignalKind::ApprovalWaiting,
+            "approval-waiting",
+            "one waiting",
+        );
         assert_eq!(signal.severity, Severity::Urgent);
         let quieted = signal.with_severity(Severity::Info);
         assert_eq!(quieted.severity, Severity::Urgent);
@@ -375,13 +379,31 @@ mod tests {
 
     #[test]
     fn new_trigger_kinds_round_trip_and_keep_the_quiet_defaults() {
-        assert_eq!(SignalKind::parse("anomaly_detected"), Some(SignalKind::AnomalyDetected));
-        assert_eq!(SignalKind::parse("goal_discrepancy"), Some(SignalKind::GoalDiscrepancy));
-        assert_eq!(SignalKind::parse("human_response_arrived"), Some(SignalKind::HumanResponseArrived));
+        assert_eq!(
+            SignalKind::parse("anomaly_detected"),
+            Some(SignalKind::AnomalyDetected)
+        );
+        assert_eq!(
+            SignalKind::parse("goal_discrepancy"),
+            Some(SignalKind::GoalDiscrepancy)
+        );
+        assert_eq!(
+            SignalKind::parse("human_response_arrived"),
+            Some(SignalKind::HumanResponseArrived)
+        );
         assert_eq!(SignalKind::parse("made_up"), None);
-        assert_eq!(SignalKind::SecurityAlert.default_severity(), Severity::Urgent);
-        assert_eq!(SignalKind::PredictionReady.default_severity(), Severity::Info);
-        assert_eq!(SignalKind::GoalDiscrepancy.default_severity(), Severity::Notable);
+        assert_eq!(
+            SignalKind::SecurityAlert.default_severity(),
+            Severity::Urgent
+        );
+        assert_eq!(
+            SignalKind::PredictionReady.default_severity(),
+            Severity::Info
+        );
+        assert_eq!(
+            SignalKind::GoalDiscrepancy.default_severity(),
+            Severity::Notable
+        );
     }
 
     #[test]

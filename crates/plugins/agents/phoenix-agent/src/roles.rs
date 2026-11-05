@@ -72,6 +72,11 @@ mod tests {
                 .register(std::sync::Arc::new(extension))
                 .expect("built-in roles satisfy the extension contract");
         }
-        assert_eq!(registry.list(Some(phoenix_subagents::SubagentExtensionKind::Role)).len(), 7);
+        assert_eq!(
+            registry
+                .list(Some(phoenix_subagents::SubagentExtensionKind::Role))
+                .len(),
+            7
+        );
     }
 }

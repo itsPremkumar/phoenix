@@ -1,7 +1,7 @@
 //! Configuration Schema for Phoenix Superagent Plugin.
 
-use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 use crate::domain::limits::SuperagentLimits;
 

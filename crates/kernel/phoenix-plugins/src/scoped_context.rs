@@ -111,10 +111,7 @@ impl ContextBackend for ScopedContext {
         names
     }
 
-    fn register_route(
-        &self,
-        contribution: crate::ApiRouteContribution,
-    ) -> Result<(), PluginError> {
+    fn register_route(&self, contribution: crate::ApiRouteContribution) -> Result<(), PluginError> {
         let mut contribution = Some(contribution);
         let result = self.scope.with_active(|| {
             let mut routes = self

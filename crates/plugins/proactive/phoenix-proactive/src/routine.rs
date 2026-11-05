@@ -150,7 +150,9 @@ mod tests {
     use chrono::TimeZone;
 
     fn at(hour: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 1, hour, 0, 0).single().unwrap()
+        Utc.with_ymd_and_hms(2026, 11, 1, hour, 0, 0)
+            .single()
+            .unwrap()
     }
 
     #[test]
@@ -158,7 +160,11 @@ mod tests {
         let mut miner = RoutineMiner::new(30);
         // Every 24 hours, sharp, four times.
         for day in 0..4u32 {
-            miner.observe("nightly-sync", "run_completed", at(0) + chrono::Duration::hours(24 * day as i64));
+            miner.observe(
+                "nightly-sync",
+                "run_completed",
+                at(0) + chrono::Duration::hours(24 * day as i64),
+            );
         }
         let candidates = miner.mine();
         assert_eq!(candidates.len(), 1);
@@ -195,7 +201,11 @@ mod tests {
         miner.observe("old", "custom", old);
         miner.observe("old", "custom", old + chrono::Duration::hours(1));
         miner.observe("old", "custom", old + chrono::Duration::hours(2));
-        miner.observe("old", "custom", Utc.with_ymd_and_hms(2026, 11, 1, 0, 0, 0).single().unwrap());
+        miner.observe(
+            "old",
+            "custom",
+            Utc.with_ymd_and_hms(2026, 11, 1, 0, 0, 0).single().unwrap(),
+        );
         // The three old occurrences fell outside the 2-day window.
         assert!(miner.mine().is_empty());
     }
@@ -204,7 +214,11 @@ mod tests {
     fn forget_silences_a_signature() {
         let mut miner = RoutineMiner::new(30);
         for day in 0..4u32 {
-            miner.observe("nightly-sync", "run_completed", at(0) + chrono::Duration::hours(24 * day as i64));
+            miner.observe(
+                "nightly-sync",
+                "run_completed",
+                at(0) + chrono::Duration::hours(24 * day as i64),
+            );
         }
         miner.forget("nightly-sync");
         assert!(miner.mine().is_empty());

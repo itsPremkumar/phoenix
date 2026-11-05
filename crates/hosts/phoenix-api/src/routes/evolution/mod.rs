@@ -8,10 +8,10 @@ pub mod learning;
 pub mod recipes;
 pub mod skills;
 
+use crate::AppState;
 use async_trait::async_trait;
 use axum::Router;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
-use crate::AppState;
 
 /// Phoenix Self-Evolution API Plugin (`phoenix.api.evolution`).
 #[derive(Default)]

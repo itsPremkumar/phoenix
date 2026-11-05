@@ -6,8 +6,8 @@
 //! matching on output strings. Call id, policy decision, approval state, bounded output and
 //! cancellation therefore travel in one record.
 
-use std::time::Instant;
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use phoenix_apply_patch::AppliedPatch;
 use phoenix_core::{ToolDecision, ToolOutput};

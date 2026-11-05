@@ -20,8 +20,8 @@ pub mod sequential;
 // Structure modules — batch 2.
 pub mod groupchat;
 pub mod hierarchical;
-pub mod mixture_of_agents;
 pub mod majority_voting;
+pub mod mixture_of_agents;
 pub mod spreadsheet;
 
 // Structure modules — batch 3.
@@ -141,7 +141,9 @@ impl SwarmContext {
         result: std::result::Result<&Value, &SwarmsError>,
     ) {
         let Some(run_id) = run_id else { return };
-        let Some(store) = self.store.as_ref() else { return };
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
         match result {
             Ok(output) => {
                 let _ = store
@@ -160,15 +162,22 @@ impl SwarmContext {
                 let _ = store
                     .update_run(run_id, RunState::Failed, None, Some(&e.to_string()), None)
                     .await;
-                self.record_event(run_id, "run_failed", "system", json!({"error": e.to_string()}))
-                    .await;
+                self.record_event(
+                    run_id,
+                    "run_failed",
+                    "system",
+                    json!({"error": e.to_string()}),
+                )
+                .await;
             }
         }
     }
 
     /// Append a structured event to the run's event log.
     pub async fn record_event(&self, run_id: &str, kind: &str, actor: &str, payload: Value) {
-        let Some(store) = self.store.as_ref() else { return };
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
         let event = RunEventRecord {
             event_id: generate_id("event"),
             run_id: run_id.to_owned(),
@@ -257,7 +266,9 @@ mod tests {
         store.migrate().await.unwrap();
         let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec!["ok"])))
             .with_store(store.clone());
-        let run_id = ctx.begin_run(SwarmType::SequentialWorkflow, "test-swarm", "task").await;
+        let run_id = ctx
+            .begin_run(SwarmType::SequentialWorkflow, "test-swarm", "task")
+            .await;
         assert!(run_id.is_some());
         ctx.finish_run(&run_id, Ok(&json!({"out": "done"}))).await;
         let runs = store.list_runs(None, 10).await.unwrap();

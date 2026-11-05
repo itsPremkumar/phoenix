@@ -83,11 +83,14 @@ impl MultiAgentRouter {
         request.messages.push(crate::swarms::types::ChatTurn::system(
             "You are a swarm router boss. Route tasks to the specialized agents best suited by capability. Respond only through the delegate_handoffs function.",
         ));
-        request.messages.push(crate::swarms::types::ChatTurn::user(format!(
-            "Available specialists:\n{}\n\nTask: {task}",
-            roster.join("\n")
-        )));
-        let value = request_json(self.ctx.llm.as_ref(), &request, "delegate_handoffs", schema).await?;
+        request
+            .messages
+            .push(crate::swarms::types::ChatTurn::user(format!(
+                "Available specialists:\n{}\n\nTask: {task}",
+                roster.join("\n")
+            )));
+        let value =
+            request_json(self.ctx.llm.as_ref(), &request, "delegate_handoffs", schema).await?;
         let handoffs: Vec<Handoff> = value
             .get("handoffs")
             .and_then(|h| serde_json::from_value(h.clone()).ok())
@@ -125,7 +128,10 @@ impl MultiAgentRouter {
                     .cloned();
                 async move {
                     let agent = agent.ok_or_else(|| {
-                        SwarmsError::invalid(format!("routed to unknown agent '{}'", handoff.agent_name))
+                        SwarmsError::invalid(format!(
+                            "routed to unknown agent '{}'",
+                            handoff.agent_name
+                        ))
                     })?;
                     let subtask = if handoff.task.trim().is_empty() {
                         task.to_owned()
@@ -157,29 +163,35 @@ impl_structure!(MultiAgentRouter, SwarmType::MultiAgentRouter);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::{LlmResponse, ScriptedLlm};
+    use crate::swarms::structures::SwarmStructure as _;
 
     #[tokio::test]
     async fn boss_routes_to_specialists() {
-        let llm = Arc::new(ScriptedLlm::new(vec![
-            LlmResponse {
-                content: String::new(),
-                tool_calls: vec![crate::swarms::llm::LlmToolCall {
-                    id: "call_1".into(),
-                    name: "delegate_handoffs".into(),
-                    arguments: json!({"handoffs": [
-                        {"agent_name": "coder", "task": "write the parser", "reasoning": "needs code"},
-                        {"agent_name": "writer", "task": "", "reasoning": "no writing needed"}
-                    ]}),
-                }],
-                ..Default::default()
-            },
-        ]));
+        let llm = Arc::new(ScriptedLlm::new(vec![LlmResponse {
+            content: String::new(),
+            tool_calls: vec![crate::swarms::llm::LlmToolCall {
+                id: "call_1".into(),
+                name: "delegate_handoffs".into(),
+                arguments: json!({"handoffs": [
+                    {"agent_name": "coder", "task": "write the parser", "reasoning": "needs code"},
+                    {"agent_name": "writer", "task": "", "reasoning": "no writing needed"}
+                ]}),
+            }],
+            ..Default::default()
+        }]));
         let ctx = SwarmContext::new(llm);
-        let coder = Arc::new(SwarmAgent::new("coder", Arc::new(ScriptedLlm::from_texts(vec!["PARSER-DONE"]))));
-        let writer = Arc::new(SwarmAgent::new("writer", Arc::new(ScriptedLlm::from_texts(vec!["PROSE"]))));
-        let router = MultiAgentRouter::new(ctx, "router", vec![coder, writer], OutputType::Str, true).unwrap();
+        let coder = Arc::new(SwarmAgent::new(
+            "coder",
+            Arc::new(ScriptedLlm::from_texts(vec!["PARSER-DONE"])),
+        ));
+        let writer = Arc::new(SwarmAgent::new(
+            "writer",
+            Arc::new(ScriptedLlm::from_texts(vec!["PROSE"])),
+        ));
+        let router =
+            MultiAgentRouter::new(ctx, "router", vec![coder, writer], OutputType::Str, true)
+                .unwrap();
         let out = router.run("build a parser").await.unwrap();
         let rendered = out.as_str().unwrap();
         assert!(rendered.contains("PARSER-DONE"));

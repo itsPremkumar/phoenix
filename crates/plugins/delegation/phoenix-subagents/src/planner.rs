@@ -87,10 +87,9 @@ pub struct KeywordPanelPlanner;
 impl KeywordPanelPlanner {
     /// Filler words that never route a task on their own.
     const STOPWORDS: &[&str] = &[
-        "the", "and", "for", "that", "with", "what", "was", "not", "are",
-        "from", "this", "its", "has", "have", "into", "your", "you", "how",
-        "about", "when", "which", "their", "them", "then", "than", "only",
-        "also", "been", "were", "will", "would", "could", "should",
+        "the", "and", "for", "that", "with", "what", "was", "not", "are", "from", "this", "its",
+        "has", "have", "into", "your", "you", "how", "about", "when", "which", "their", "them",
+        "then", "than", "only", "also", "been", "were", "will", "would", "could", "should",
     ];
 
     /// The task's words, lowercased, deduplicated and stopword-free.
@@ -203,7 +202,13 @@ impl SubagentPlanner for KeywordPanelPlanner {
 mod tests {
     use super::*;
 
-    fn candidate(preset: &str, role: &str, domain: &str, strengths: &[&str], priority: u8) -> Candidate {
+    fn candidate(
+        preset: &str,
+        role: &str,
+        domain: &str,
+        strengths: &[&str],
+        priority: u8,
+    ) -> Candidate {
         Candidate {
             preset: preset.to_string(),
             role: role.to_string(),
@@ -226,18 +231,39 @@ mod tests {
     async fn scoring_picks_the_best_overlap_and_reports_the_words() {
         let planner = KeywordPanelPlanner;
         let candidates = vec![
-            candidate("coder", "coder", "implementation code files", &["diff", "refactor"], 0),
-            candidate("deep-research", "researcher", "research evidence sources", &["citations", "sources"], 0),
+            candidate(
+                "coder",
+                "coder",
+                "implementation code files",
+                &["diff", "refactor"],
+                0,
+            ),
+            candidate(
+                "deep-research",
+                "researcher",
+                "research evidence sources",
+                &["citations", "sources"],
+                0,
+            ),
         ];
-        let assignments = planner.assign(&[task(0, "Research the evidence for the citations rule")], &candidates);
+        let assignments = planner.assign(
+            &[task(0, "Research the evidence for the citations rule")],
+            &candidates,
+        );
         assert_eq!(assignments.len(), 1);
         assert_eq!(assignments[0].preset.as_deref(), Some("deep-research"));
         assert!(
-            assignments[0].matched_words.contains(&"evidence".to_string()),
+            assignments[0]
+                .matched_words
+                .contains(&"evidence".to_string()),
             "{:?}",
             assignments[0].matched_words
         );
-        assert!(assignments[0].reason.contains("researcher"), "{:?}", assignments[0].reason);
+        assert!(
+            assignments[0].reason.contains("researcher"),
+            "{:?}",
+            assignments[0].reason
+        );
     }
 
     #[tokio::test]

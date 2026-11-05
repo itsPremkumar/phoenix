@@ -31,7 +31,13 @@ const MAX_ENGINE_OUTPUT_BYTES: usize = 1024 * 1024;
 const ENGINE_TIMEOUT_SECONDS: u64 = 60;
 
 /// One attempt row, in Alpha's `chain.py` row shape.
-pub fn attempt_row(tier: &str, engine: &str, error: &str, detail: &str, retryable: Option<bool>) -> Value {
+pub fn attempt_row(
+    tier: &str,
+    engine: &str,
+    error: &str,
+    detail: &str,
+    retryable: Option<bool>,
+) -> Value {
     json!({
         "tier": tier,
         "engine": engine,
@@ -62,7 +68,9 @@ impl LocalOcrOutcome {
     /// The attempt rows this outcome carries, for the response's `attempts`.
     pub fn rows(&self) -> &[Value] {
         match self {
-            LocalOcrOutcome::Extracted { rows, .. } | LocalOcrOutcome::Exhausted { rows } | LocalOcrOutcome::NotInstalled { rows } => rows,
+            LocalOcrOutcome::Extracted { rows, .. }
+            | LocalOcrOutcome::Exhausted { rows }
+            | LocalOcrOutcome::NotInstalled { rows } => rows,
         }
     }
 
@@ -136,7 +144,13 @@ pub fn ocr_local(
         match run_binary(&binary, image) {
             Ok(text) if text.trim().is_empty() => {
                 ran_any = true;
-                let row = attempt_row("T3", "tesseract", "EngineError", "engine returned no text", Some(false));
+                let row = attempt_row(
+                    "T3",
+                    "tesseract",
+                    "EngineError",
+                    "engine returned no text",
+                    Some(false),
+                );
                 failures.push(row.clone());
                 rows.push(row);
             }
@@ -150,7 +164,13 @@ pub fn ocr_local(
                 };
             }
             Err(EngineFailure::NotInstalled(reason)) => {
-                rows.push(attempt_row("T3", "tesseract", "not_installed", &reason, None));
+                rows.push(attempt_row(
+                    "T3",
+                    "tesseract",
+                    "not_installed",
+                    &reason,
+                    None,
+                ));
             }
             Err(EngineFailure::Failed(reason)) => {
                 ran_any = true;
@@ -186,10 +206,8 @@ pub enum EngineFailure {
 /// The production subprocess transport: run `binary` over the image and read
 /// bounded stdout.
 pub fn run_tesseract(binary: &str, image: &[u8]) -> Result<String, EngineFailure> {
-    let temp = std::env::temp_dir().join(format!(
-        "phoenix-ocr-{}.png",
-        uuid::Uuid::now_v7().simple()
-    ));
+    let temp =
+        std::env::temp_dir().join(format!("phoenix-ocr-{}.png", uuid::Uuid::now_v7().simple()));
     if std::fs::write(&temp, image).is_err() {
         return Err(EngineFailure::Failed(
             "the image could not be staged for the OCR engine".to_string(),
@@ -221,7 +239,11 @@ fn run_tesseract_staged(binary: &str, staged: &std::path::Path) -> Result<String
     };
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let detail: String = stderr.lines().next().unwrap_or("unknown failure").to_string();
+        let detail: String = stderr
+            .lines()
+            .next()
+            .unwrap_or("unknown failure")
+            .to_string();
         return Err(EngineFailure::Failed(format!(
             "exit status {}: {detail}",
             output.status
@@ -265,7 +287,11 @@ mod tests {
         });
         match outcome {
             LocalOcrOutcome::NotInstalled { rows } => {
-                assert_eq!(rows.len(), 3, "rapidocr skip + tesseract skip + (none) fallback");
+                assert_eq!(
+                    rows.len(),
+                    3,
+                    "rapidocr skip + tesseract skip + (none) fallback"
+                );
                 assert_eq!(rows[0]["engine"], "rapidocr");
                 assert_eq!(rows[0]["error"], "not_installed");
             }
@@ -276,9 +302,7 @@ mod tests {
 
     #[test]
     fn an_empty_tesseract_result_is_a_failure_row_and_exhausts_the_tier() {
-        let outcome = ocr_local(&config(), b"png", &|_binary, _image| {
-            Ok("   ".to_string())
-        });
+        let outcome = ocr_local(&config(), b"png", &|_binary, _image| Ok("   ".to_string()));
         match outcome {
             LocalOcrOutcome::Exhausted { rows } => {
                 assert_eq!(rows.len(), 2);
@@ -308,7 +332,9 @@ mod tests {
     #[test]
     fn an_engine_failure_is_a_row_and_the_tier_is_exhausted() {
         let outcome = ocr_local(&config(), b"png", &|_binary, _image| {
-            Err(EngineFailure::Failed("exit status 1: read error".to_string()))
+            Err(EngineFailure::Failed(
+                "exit status 1: read error".to_string(),
+            ))
         });
         match outcome {
             LocalOcrOutcome::Exhausted { rows } => {

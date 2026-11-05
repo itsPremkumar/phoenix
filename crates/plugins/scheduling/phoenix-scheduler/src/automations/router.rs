@@ -3,7 +3,6 @@
 //! Provides namespaced HTTP endpoints for Phoenix Automation scheduler:
 //! `/api/plugins/phoenix.automation.core/v1/*`
 
-use std::sync::Arc;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -11,6 +10,7 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 use crate::automations::service::{AutomationService, CreateAutomation};
 
@@ -56,7 +56,11 @@ async fn list_jobs(
     Query(query): Query<ListJobsQuery>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let include_disabled = query.include_disabled.unwrap_or(true);
-    match state.service.list(query.owner_id.as_deref(), include_disabled).await {
+    match state
+        .service
+        .list(query.owner_id.as_deref(), include_disabled)
+        .await
+    {
         Ok(jobs) => Ok(Json(json!({ "jobs": jobs, "count": jobs.len() }))),
         Err(err) => Err((StatusCode::INTERNAL_SERVER_ERROR, err.to_string())),
     }
@@ -99,7 +103,10 @@ async fn run_job_now(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     match state.service.run_now(&id).await {
         Ok(Some(run)) => Ok(Json(json!({ "status": "dispatched", "run": run }))),
-        Ok(None) => Err((StatusCode::NOT_FOUND, format!("Job {id} not found or not runnable"))),
+        Ok(None) => Err((
+            StatusCode::NOT_FOUND,
+            format!("Job {id} not found or not runnable"),
+        )),
         Err(err) => Err((StatusCode::INTERNAL_SERVER_ERROR, err.to_string())),
     }
 }

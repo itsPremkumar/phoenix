@@ -1,14 +1,10 @@
 //! HTTP Management REST Endpoints for Phoenix Superagent Web Panel.
 
-use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
-use crate::domain::{
-    cards::TicketCard,
-    policy::AcceptMode,
-    stage::TicketStage,
-};
+use crate::domain::{cards::TicketCard, policy::AcceptMode, stage::TicketStage};
 use crate::engine::coordinator::SuperagentCoordinator;
 use crate::prompts::{PromptAssembler, PromptRole};
 
@@ -92,12 +88,22 @@ impl SuperagentPanelApi {
 
     /// 3. Eval Tab: Policy, Admission Matrix, and Active Rules
     pub async fn get_eval_policy(&self) -> Result<Value, String> {
-        let policy = self.coordinator.repo().get_active_policy().await?.unwrap_or_default();
+        let policy = self
+            .coordinator
+            .repo()
+            .get_active_policy()
+            .await?
+            .unwrap_or_default();
         Ok(serde_json::to_value(policy).unwrap_or_default())
     }
 
     pub async fn update_eval_policy(&self, req: UpdatePolicyRequest) -> Result<(), String> {
-        let mut policy = self.coordinator.repo().get_active_policy().await?.unwrap_or_default();
+        let mut policy = self
+            .coordinator
+            .repo()
+            .get_active_policy()
+            .await?
+            .unwrap_or_default();
         policy.accept_mode = req.accept_mode;
         policy.rules = req.rules;
         policy.version = format!("{}.{}.{}", 1, 0, chrono::Utc::now().timestamp());
@@ -107,8 +113,16 @@ impl SuperagentPanelApi {
     /// 4. Prompts Tab: 8-Layer Assembled Prompts and 3-Way Diff
     pub async fn get_prompts(&self) -> Result<Value, String> {
         let policy = self.coordinator.repo().get_active_policy().await?;
-        let router_prompt = self.assembler.assemble(PromptRole::Router, &std::collections::HashMap::new(), policy.as_ref());
-        let worker_prompt = self.assembler.assemble(PromptRole::Worker, &std::collections::HashMap::new(), policy.as_ref());
+        let router_prompt = self.assembler.assemble(
+            PromptRole::Router,
+            &std::collections::HashMap::new(),
+            policy.as_ref(),
+        );
+        let worker_prompt = self.assembler.assemble(
+            PromptRole::Worker,
+            &std::collections::HashMap::new(),
+            policy.as_ref(),
+        );
 
         Ok(json!({
             "router_prompt": router_prompt,
@@ -124,15 +138,25 @@ impl SuperagentPanelApi {
 
     /// Action: Retry a blocked or failed ticket
     pub async fn retry_ticket(&self, ticket_id: &str) -> Result<(), String> {
-        self.coordinator.repo().update_ticket_stage(ticket_id, TicketStage::Queued).await?;
-        let _ = self.coordinator.slots().try_acquire_slot(ticket_id, true).await;
+        self.coordinator
+            .repo()
+            .update_ticket_stage(ticket_id, TicketStage::Queued)
+            .await?;
+        let _ = self
+            .coordinator
+            .slots()
+            .try_acquire_slot(ticket_id, true)
+            .await;
         self.coordinator.launch_assignment(ticket_id).await?;
         Ok(())
     }
 
     /// Action: Abort/End a ticket
     pub async fn abort_ticket(&self, ticket_id: &str, reason: &str) -> Result<(), String> {
-        self.coordinator.repo().end_ticket(ticket_id, reason).await?;
+        self.coordinator
+            .repo()
+            .end_ticket(ticket_id, reason)
+            .await?;
         self.coordinator.slots().release_slot(ticket_id).await;
         Ok(())
     }

@@ -9,9 +9,7 @@ use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginError,
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::middleware::{
-    AgentMiddleware, AgentMiddlewareFactory, AgentMiddlewareRegistry,
-};
+use crate::middleware::{AgentMiddleware, AgentMiddlewareFactory, AgentMiddlewareRegistry};
 use crate::middleware_builtins::{
     InputSanitizationMiddleware, LoopDetectionMiddleware, SubagentLimitMiddleware,
     SystemMessageCoalescingMiddleware, TokenBudgetMiddleware,
@@ -32,7 +30,9 @@ impl AgentMiddlewareRegistryPlugin {
             env!("CARGO_PKG_VERSION"),
         );
         manifest.category = Some(PluginCategory::new("agent", "middleware_registry"));
-        manifest.capabilities.push("agent.middleware.registry".into());
+        manifest
+            .capabilities
+            .push("agent.middleware.registry".into());
         manifest
             .requested_permissions
             .insert("services.register".into());
@@ -68,10 +68,7 @@ impl AgentMiddlewarePlugin {
         priority: i32,
         capability: &'static str,
         registry: Arc<AgentMiddlewareRegistry>,
-        build_factory: impl Fn(&Value) -> Result<AgentMiddlewareFactory, String>
-            + Send
-            + Sync
-            + 'static,
+        build_factory: impl Fn(&Value) -> Result<AgentMiddlewareFactory, String> + Send + Sync + 'static,
     ) -> Self {
         let mut manifest = PluginManifest::new(id, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("agent", subcategory));
@@ -181,16 +178,24 @@ impl AgentMiddlewarePlugin {
                 }
                 let settings: Settings = parse_settings(settings)?;
                 if settings.tool_names.is_empty()
-                    || settings.tool_names.iter().any(|name| name.trim().is_empty())
+                    || settings
+                        .tool_names
+                        .iter()
+                        .any(|name| name.trim().is_empty())
                     || !(1..=128).contains(&settings.max_in_flight)
                 {
-                    return Err("tool_names must be non-empty and max_in_flight must be between 1 and 128".into());
+                    return Err(
+                        "tool_names must be non-empty and max_in_flight must be between 1 and 128"
+                            .into(),
+                    );
                 }
                 let tool_names = settings.tool_names;
                 let max_in_flight = settings.max_in_flight;
                 Ok(Arc::new(move || {
-                    Arc::new(SubagentLimitMiddleware::new(tool_names.clone(), max_in_flight))
-                        as Arc<dyn AgentMiddleware>
+                    Arc::new(SubagentLimitMiddleware::new(
+                        tool_names.clone(),
+                        max_in_flight,
+                    )) as Arc<dyn AgentMiddleware>
                 }))
             },
         )));
@@ -216,10 +221,18 @@ fn empty_settings(settings: &Value) -> Result<(), String> {
     }
 }
 
-fn default_loop_window() -> usize { 3 }
-fn default_token_budget() -> u64 { 100_000 }
-fn default_spawn_tools() -> Vec<String> { vec!["delegate_task".into()] }
-fn default_subagent_limit() -> usize { 4 }
+fn default_loop_window() -> usize {
+    3
+}
+fn default_token_budget() -> u64 {
+    100_000
+}
+fn default_spawn_tools() -> Vec<String> {
+    vec!["delegate_task".into()]
+}
+fn default_subagent_limit() -> usize {
+    4
+}
 
 #[async_trait::async_trait]
 impl PhoenixPlugin for AgentMiddlewarePlugin {
@@ -271,7 +284,9 @@ mod tests {
         for plugin in plugins {
             let manifest = plugin.manifest();
             let mut activation = PluginActivation::default();
-            activation.accessible_services.insert(AgentMiddlewareRegistry::SERVICE.into());
+            activation
+                .accessible_services
+                .insert(AgentMiddlewareRegistry::SERVICE.into());
             if manifest.id.ends_with("loop_detection") {
                 activation.settings = serde_json::json!({"window": 4});
             }

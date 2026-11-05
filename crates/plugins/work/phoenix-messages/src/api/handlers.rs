@@ -1,6 +1,5 @@
 //! HTTP API handlers for the Messages plugin.
 
-use std::sync::Arc;
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -9,6 +8,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::json;
+use std::sync::Arc;
 
 use crate::services::{MessagesService, PostMessageParams};
 
@@ -338,7 +338,9 @@ pub async fn list_presence(
     Path(name): Path<String>,
 ) -> Response {
     match state.service.list_presence(&name).await {
-        Ok(presence) => Json(json!({"presence": presence, "count": presence.len()})).into_response(),
+        Ok(presence) => {
+            Json(json!({"presence": presence, "count": presence.len()})).into_response()
+        }
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": err.to_string()})),
@@ -352,7 +354,9 @@ pub async fn list_activity(
     Path(name): Path<String>,
 ) -> Response {
     match state.service.list_activity(&name, 100).await {
-        Ok(activity) => Json(json!({"activity": activity, "count": activity.len()})).into_response(),
+        Ok(activity) => {
+            Json(json!({"activity": activity, "count": activity.len()})).into_response()
+        }
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": err.to_string()})),

@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 /// Multi-agent collaboration preamble injected by structures that opt in
 /// (`MULTI_AGENT_COLLAB_PROMPT`).
-pub const MULTI_AGENT_COLLAB_PROMPT: &str = "You are working in a multi-agent system. Follow these principles: \
+pub const MULTI_AGENT_COLLAB_PROMPT: &str =
+    "You are working in a multi-agent system. Follow these principles: \
 (1) Interpret the task carefully and do only the part assigned to you. \
 (2) Build on what other agents have already contributed instead of repeating it. \
 (3) Verify claims you rely on from other agents and flag disagreements explicitly. \
@@ -27,7 +28,10 @@ pub fn agent_answer(conversation: &Conversation) -> String {
 
 /// Markdown roster of agents (`get_agents_info` / `list_all_agents`).
 pub fn roster(agents: &[Arc<SwarmAgent>]) -> String {
-    let mut lines = vec!["| Agent Name | Description |".to_owned(), "| --- | --- |".to_owned()];
+    let mut lines = vec![
+        "| Agent Name | Description |".to_owned(),
+        "| --- | --- |".to_owned(),
+    ];
     for agent in agents {
         let description = if agent.description.is_empty() {
             "specialist worker".to_owned()
@@ -77,12 +81,10 @@ mod tests {
             (0..5u32)
                 .map(|i| {
                     Box::pin(async move {
-                        tokio::time::sleep(std::time::Duration::from_millis(
-                            10 - i as u64,
-                        ))
-                        .await;
+                        tokio::time::sleep(std::time::Duration::from_millis(10 - i as u64)).await;
                         Ok(i)
-                    }) as std::pin::Pin<Box<dyn std::future::Future<Output = Result<u32>> + Send>>
+                    })
+                        as std::pin::Pin<Box<dyn std::future::Future<Output = Result<u32>> + Send>>
                 })
                 .collect();
         let results = run_bounded(jobs, 8).await;
@@ -92,10 +94,7 @@ mod tests {
 
     #[test]
     fn roster_renders_markdown() {
-        let agent = SwarmAgent::new(
-            "alpha",
-            Arc::new(ScriptedLlm::from_texts(vec!["x"])),
-        );
+        let agent = SwarmAgent::new("alpha", Arc::new(ScriptedLlm::from_texts(vec!["x"])));
         let text = roster(&[std::sync::Arc::new(agent)]);
         assert!(text.contains("| alpha |"));
     }

@@ -25,9 +25,7 @@ pub mod sound_policy;
 
 use std::time::Duration;
 
-use crate::config_notifications::{
-    NotificationCondition, NotificationMethod, NotificationsConfig,
-};
+use crate::config_notifications::{NotificationCondition, NotificationMethod, NotificationsConfig};
 use payload::NotificationKind;
 
 /// Notification delivery method.

@@ -101,9 +101,7 @@ impl ToolRegistry {
     }
 
     pub fn register(&self, tool: Arc<dyn SwarmTool>) {
-        self.tools
-            .write()
-            .insert(tool.name().to_owned(), tool);
+        self.tools.write().insert(tool.name().to_owned(), tool);
     }
 
     /// Register a synchronous closure as a tool.
@@ -153,9 +151,9 @@ impl ToolRegistry {
 
     /// Execute a tool by name with retries (`tool_execution_retry`).
     pub async fn execute(&self, name: &str, args: &Value, retries: u32) -> Result<String> {
-        let tool = self.get(name).ok_or_else(|| {
-            SwarmsError::tool(name, 0, "tool not registered")
-        })?;
+        let tool = self
+            .get(name)
+            .ok_or_else(|| SwarmsError::tool(name, 0, "tool not registered"))?;
         let mut last_err = None;
         for attempt in 1..=retries.max(1) {
             match tool.execute(args).await {
@@ -163,10 +161,8 @@ impl ToolRegistry {
                 Err(e) => {
                     last_err = Some(e);
                     if attempt < retries.max(1) {
-                        tokio::time::sleep(std::time::Duration::from_millis(
-                            100 * attempt as u64,
-                        ))
-                        .await;
+                        tokio::time::sleep(std::time::Duration::from_millis(100 * attempt as u64))
+                            .await;
                     }
                 }
             }
@@ -341,10 +337,7 @@ impl std::fmt::Debug for DeferredCatalog {
         let entries = self.entries.read();
         f.debug_struct("DeferredCatalog")
             .field("total", &entries.len())
-            .field(
-                "loaded",
-                &entries.iter().filter(|e| e.loaded).count(),
-            )
+            .field("loaded", &entries.iter().filter(|e| e.loaded).count())
             .finish()
     }
 }

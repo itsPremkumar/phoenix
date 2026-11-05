@@ -18,8 +18,8 @@ use tracing::{info, warn};
 use crate::clock::{Clock, TokioClock};
 use crate::commit::{CommitBatch, Seq, Tx};
 use crate::doc::{
-    builtin_doc_specs, AgentConfig, DocSpec, DOC_AGENT, DOC_INBOX, DOC_LIVE, DOC_PROVIDER,
-    DOC_USAGE, InboxDoc, InboxItem, UsageDoc,
+    builtin_doc_specs, AgentConfig, DocSpec, InboxDoc, InboxItem, UsageDoc, DOC_AGENT, DOC_INBOX,
+    DOC_LIVE, DOC_PROVIDER, DOC_USAGE,
 };
 use crate::env::EnvFactory;
 use crate::error::{CommitError, HarnessError, StorageError};
@@ -326,7 +326,10 @@ impl Harness {
         let (stream_tx, _) = broadcast::channel(4096);
 
         let harness = Arc::new(Self {
-            clock: options.clock.clone().unwrap_or_else(|| Arc::new(TokioClock)),
+            clock: options
+                .clock
+                .clone()
+                .unwrap_or_else(|| Arc::new(TokioClock)),
             storage,
             options,
             state: RwLock::new(state),
@@ -472,8 +475,9 @@ impl Harness {
             for (i, row) in batch.doc_sets.iter_mut().enumerate() {
                 let (cid, kind) = &pending[i];
                 let history_mode = match self.options.doc_spec(kind).map(|s| s.history) {
-                    Some(crate::doc::History::Rewindable)
-                    | None if is_rewindable_kind(kind) => crate::storage::HistoryMode::Rewindable,
+                    Some(crate::doc::History::Rewindable) | None if is_rewindable_kind(kind) => {
+                        crate::storage::HistoryMode::Rewindable
+                    }
                     _ => crate::storage::HistoryMode::Latest,
                 };
                 row.history_mode = history_mode;
@@ -565,10 +569,9 @@ impl Harness {
                         data: set.data.clone(),
                     });
                 }
-                state.docs.insert(
-                    (set.conversation_id.clone(), set.kind.clone()),
-                    set.clone(),
-                );
+                state
+                    .docs
+                    .insert((set.conversation_id.clone(), set.kind.clone()), set.clone());
             }
             for task in &batch.tasks {
                 if task.status == TaskStatus::Terminal {
@@ -662,7 +665,10 @@ impl Harness {
         Ok(self.conversation(CONVERSATION_ROW_ID_ROOT))
     }
 
-    pub fn conversation(self: &Arc<Self>, id: impl Into<String>) -> crate::conversation::ConversationHandle {
+    pub fn conversation(
+        self: &Arc<Self>,
+        id: impl Into<String>,
+    ) -> crate::conversation::ConversationHandle {
         crate::conversation::ConversationHandle {
             harness: self.clone(),
             id: id.into(),
@@ -722,7 +728,11 @@ impl Harness {
             DOC_AGENT,
             serde_json::to_value(agent.unwrap_or_default()).expect("agent doc"),
         );
-        tx.doc_init(id, DOC_PROVIDER, serde_json::json!({ "session_id": new_id() }));
+        tx.doc_init(
+            id,
+            DOC_PROVIDER,
+            serde_json::json!({ "session_id": new_id() }),
+        );
         tx.doc_init(id, DOC_LIVE, serde_json::json!({}));
         tx.doc_init(
             id,
@@ -843,8 +853,7 @@ impl Harness {
             .submissions
             .values()
             .find(|s| {
-                s.conversation_id == conversation_id
-                    && s.request_id.as_deref() == Some(request_id)
+                s.conversation_id == conversation_id && s.request_id.as_deref() == Some(request_id)
             })
             .cloned()
     }
@@ -1052,7 +1061,11 @@ impl Harness {
         for item in inbox.items {
             if item.mode == mode {
                 if let Some(submission) = self.submission(&item.submission_id) {
-                    if let SubmissionPayload::Input { content, attachments } = &submission.payload {
+                    if let SubmissionPayload::Input {
+                        content,
+                        attachments,
+                    } = &submission.payload
+                    {
                         tx.entry(
                             conversation_id,
                             entry::Entry::USER,
@@ -1147,7 +1160,11 @@ impl Harness {
 
         for sid in &next_runs {
             if let Some(submission) = self.submission(&sid) {
-                if let SubmissionPayload::Input { content, attachments } = &submission.payload {
+                if let SubmissionPayload::Input {
+                    content,
+                    attachments,
+                } = &submission.payload
+                {
                     tx.entry(
                         conversation_id,
                         entry::Entry::USER,
@@ -1414,7 +1431,9 @@ impl Harness {
             .unwrap_or(0);
 
         loop {
-            let Some(latest) = self.task(&task.id) else { break };
+            let Some(latest) = self.task(&task.id) else {
+                break;
+            };
             let ctx = self.build_task_ctx(&latest, &runtime);
             let phase = &spec.phases[idx];
 
@@ -1454,7 +1473,11 @@ impl Harness {
                     updated.updated_at = self.clock.now();
                     let _ = self.commit_task_update(updated).await;
                     if let Some(wake) = &self.options.on_wake {
-                        wake.on_wake(Wake { active: false, at: Some(until) }).await;
+                        wake.on_wake(Wake {
+                            active: false,
+                            at: Some(until),
+                        })
+                        .await;
                     }
                     break;
                 }
@@ -1490,7 +1513,8 @@ impl Harness {
                     let _ = self.commit_task_update(updated.clone()).await;
                     if is_generation {
                         if let Some(cid) = &cid {
-                            self.settle_run(cid, &updated, &TaskOutcome::Aborted { reason }).await;
+                            self.settle_run(cid, &updated, &TaskOutcome::Aborted { reason })
+                                .await;
                         }
                     }
                     break;
@@ -1521,7 +1545,9 @@ impl Harness {
                             self.settle_run(
                                 cid,
                                 &updated,
-                                &TaskOutcome::Failed { error: failure.message.clone() },
+                                &TaskOutcome::Failed {
+                                    error: failure.message.clone(),
+                                },
                             )
                             .await;
                         }
@@ -1602,7 +1628,9 @@ impl Harness {
                     self.settle_run(
                         cid,
                         &updated,
-                        &TaskOutcome::Aborted { reason: AbortReason::Requested },
+                        &TaskOutcome::Aborted {
+                            reason: AbortReason::Requested,
+                        },
                     )
                     .await;
                 }
@@ -1818,11 +1846,7 @@ impl BoundRuntime {
 
 #[async_trait::async_trait]
 impl DurableRuntime for BoundRuntime {
-    async fn commit_fn(
-        &self,
-        build: CommitBuild,
-        ctx: &Ctx,
-    ) -> Result<Seq, HarnessError> {
+    async fn commit_fn(&self, build: CommitBuild, ctx: &Ctx) -> Result<Seq, HarnessError> {
         self.harness().commit(build, ctx).await
     }
 
@@ -1909,7 +1933,9 @@ impl DurableRuntime for BoundRuntime {
                 Some(TaskOutcome::Aborted { reason }) => Err(HarnessError::Commit(format!(
                     "nested tool call aborted: {reason:?}"
                 ))),
-                None => Err(HarnessError::Commit("nested tool call has no outcome".into())),
+                None => Err(HarnessError::Commit(
+                    "nested tool call has no outcome".into(),
+                )),
             },
             None => Err(HarnessError::Closed),
         }

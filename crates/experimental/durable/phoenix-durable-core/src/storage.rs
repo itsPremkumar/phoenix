@@ -99,8 +99,12 @@ pub trait StorageBackend: Send + Sync {
     async fn load(&self, ctx: &Ctx) -> Result<SessionSnapshot, StorageError>;
 
     /// Incremental journal tail after `since` (viewer attach + event replay).
-    async fn tail(&self, since: Seq, limit: usize, ctx: &Ctx)
-        -> Result<Vec<CommittedRecord>, StorageError>;
+    async fn tail(
+        &self,
+        since: Seq,
+        limit: usize,
+        ctx: &Ctx,
+    ) -> Result<Vec<CommittedRecord>, StorageError>;
 
     /// Best-effort single-owner lease. Fails with
     /// [`StorageError::AlreadyOwned`] when another owner holds it.

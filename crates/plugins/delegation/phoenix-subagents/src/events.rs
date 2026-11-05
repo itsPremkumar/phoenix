@@ -28,7 +28,10 @@ pub enum SubagentEvent {
         strategy: String,
     },
     /// A route was resolved for the run (the same report a child result carries).
-    Routed { run_id: String, route: serde_json::Value },
+    Routed {
+        run_id: String,
+        route: serde_json::Value,
+    },
     /// The budget intersected cleanly and the toolset was narrowed.
     Authorized { run_id: String },
     /// The run holds a concurrency permit and is about to execute.
@@ -47,7 +50,11 @@ pub enum SubagentEvent {
     /// The run finished successfully.
     Completed { run_id: String, summary: String },
     /// The run failed.
-    Failed { run_id: String, error: String, class: String },
+    Failed {
+        run_id: String,
+        error: String,
+        class: String,
+    },
     /// A cancellation was applied (own, cascade, or close).
     Cancelled { run_id: String, by: String },
     /// A finished or stopped run was taken up again.
@@ -231,9 +238,7 @@ mod tests {
         let seq_a = sink.append(created("a")).await.unwrap();
         let seq_b = sink.append(created("b")).await.unwrap();
         let seq_a2 = sink
-            .append(SubagentEvent::Started {
-                run_id: "a".into(),
-            })
+            .append(SubagentEvent::Started { run_id: "a".into() })
             .await
             .unwrap();
         assert!(seq_a2 > seq_a);

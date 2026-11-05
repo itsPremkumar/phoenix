@@ -17,7 +17,9 @@ use phoenix_harness::benchmark::{FileTaskAdapter, FileTaskSet, FragmentRubric};
 use phoenix_harness::proposer::{ClaudeCliProposer, OpenCodeProposer, PhoenixProposer, Proposer};
 use phoenix_harness::spec::BenchPrompts;
 use phoenix_harness::substrate::{CodexSubstrate, OpenCodeSubstrate, PhoenixSubstrate};
-use phoenix_harness::{BenchmarkAdapter, HarnessRunSettings, HarnessService, Substrate, SurfaceSpec};
+use phoenix_harness::{
+    BenchmarkAdapter, HarnessRunSettings, HarnessService, Substrate, SurfaceSpec,
+};
 
 /// The configuration the CLI uses.
 ///

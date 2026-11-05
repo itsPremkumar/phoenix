@@ -20,7 +20,8 @@ Acknowledge their contributions, verify their findings, and build upon their wor
 say so and expand on it. If you disagree or find gaps, explain why and provide corrections or improvements. \
 Your goal is to collaborate and create a comprehensive response that builds on all previous work.";
 
-const ITERATION_INSTRUCTION: &str = "Instructions: This is iteration {n} of the workflow. Review the outputs from the \
+const ITERATION_INSTRUCTION: &str =
+    "Instructions: This is iteration {n} of the workflow. Review the outputs from the \
 previous iteration above. Refine, correct, or expand the analysis where needed.";
 
 /// A workflow node wrapping one agent.
@@ -114,11 +115,8 @@ impl GraphWorkflow {
         if let Some(layers) = self.compiled.read().as_ref() {
             return Ok(layers.clone());
         }
-        let mut indegree: BTreeMap<&str, usize> = self
-            .nodes
-            .iter()
-            .map(|n| (n.id.as_str(), 0usize))
-            .collect();
+        let mut indegree: BTreeMap<&str, usize> =
+            self.nodes.iter().map(|n| (n.id.as_str(), 0usize)).collect();
         for targets in self.edges.values() {
             for target in targets {
                 *indegree.get_mut(target.as_str()).unwrap() += 1;
@@ -248,7 +246,8 @@ impl GraphWorkflow {
                     .cloned()
                     .map(|id| {
                         let conversation = conversation.clone();
-                        let prompt = self.build_prompt(&id, task, &prev_outputs, layer_index, loop_count);
+                        let prompt =
+                            self.build_prompt(&id, task, &prev_outputs, layer_index, loop_count);
                         let agent = self.node(&id).map(|n| n.agent.clone());
                         async move {
                             let agent = agent.ok_or_else(|| {
@@ -292,11 +291,14 @@ impl_structure!(GraphWorkflow, SwarmType::GraphWorkflow);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::ScriptedLlm;
+    use crate::swarms::structures::SwarmStructure as _;
 
     fn agent(name: &str, text: &str) -> Arc<SwarmAgent> {
-        Arc::new(SwarmAgent::new(name, Arc::new(ScriptedLlm::from_texts(vec![text]))))
+        Arc::new(SwarmAgent::new(
+            name,
+            Arc::new(ScriptedLlm::from_texts(vec![text])),
+        ))
     }
 
     #[tokio::test]

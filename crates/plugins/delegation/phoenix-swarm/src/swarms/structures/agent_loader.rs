@@ -169,8 +169,7 @@ pub async fn load_agents_from_json(
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|e| SwarmsError::Parse(e.to_string()))?,
         object => {
-            vec![serde_json::from_value(object)
-                .map_err(|e| SwarmsError::Parse(e.to_string()))?]
+            vec![serde_json::from_value(object).map_err(|e| SwarmsError::Parse(e.to_string()))?]
         }
     };
     Ok(configs
@@ -199,8 +198,12 @@ pub async fn load_agents_from_csv(
         .iter()
         .position(|h| h == "name" || h == "agent_name")
         .ok_or_else(|| SwarmsError::Parse("CSV must have a 'name' column".into()))?;
-    let model_idx = header.iter().position(|h| h == "model" || h == "model_name");
-    let prompt_idx = header.iter().position(|h| h == "prompt" || h == "system_prompt");
+    let model_idx = header
+        .iter()
+        .position(|h| h == "model" || h == "model_name");
+    let prompt_idx = header
+        .iter()
+        .position(|h| h == "prompt" || h == "system_prompt");
     let desc_idx = header.iter().position(|h| h == "description");
     let mut agents = Vec::new();
     for line in lines {
@@ -236,8 +239,8 @@ pub async fn load_agents_from_csv(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::ScriptedLlm;
+    use crate::swarms::structures::SwarmStructure as _;
 
     #[test]
     fn markdown_frontmatter_parsing() {
@@ -258,10 +261,13 @@ mod tests {
                 {"agent_name": "beta", "max_loops": 3}]"#,
         )
         .unwrap();
-        let agents =
-            load_agents_from_json(&path, Arc::new(ScriptedLlm::from_texts(vec!["x"])), "gpt-5.4")
-                .await
-                .unwrap();
+        let agents = load_agents_from_json(
+            &path,
+            Arc::new(ScriptedLlm::from_texts(vec!["x"])),
+            "gpt-5.4",
+        )
+        .await
+        .unwrap();
         assert_eq!(agents.len(), 2);
         assert_eq!(agents[0].name, "alpha");
         assert_eq!(agents[0].model_name, "m1");
@@ -285,10 +291,13 @@ mod tests {
             "name,model,prompt,description\nalpha,m1,be alpha,does alpha things\nbeta,,be beta,\n",
         )
         .unwrap();
-        let agents =
-            load_agents_from_csv(&path, Arc::new(ScriptedLlm::from_texts(vec!["x"])), "gpt-5.4")
-                .await
-                .unwrap();
+        let agents = load_agents_from_csv(
+            &path,
+            Arc::new(ScriptedLlm::from_texts(vec!["x"])),
+            "gpt-5.4",
+        )
+        .await
+        .unwrap();
         assert_eq!(agents.len(), 2);
         assert_eq!(agents[0].model_name, "m1");
         assert_eq!(agents[1].model_name, "gpt-5.4");

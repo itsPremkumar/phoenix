@@ -51,7 +51,9 @@ impl SurrealManagedSubagentRepository {
     }
     fn row(record: ManagedRecord) -> ManagedSubagentRow {
         ManagedSubagentRow {
-            id: record.subagent_id.unwrap_or_else(|| record.record_id.clone()),
+            id: record
+                .subagent_id
+                .unwrap_or_else(|| record.record_id.clone()),
             name: record.name,
             role: record.role,
             bot_name: record.bot_name,

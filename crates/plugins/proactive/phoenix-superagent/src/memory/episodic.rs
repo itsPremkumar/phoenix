@@ -43,7 +43,11 @@ pub struct ExecutionEpisode {
 }
 
 impl ExecutionEpisode {
-    pub fn new(ticket_id: impl Into<String>, domain: impl Into<String>, intent: impl Into<String>) -> Self {
+    pub fn new(
+        ticket_id: impl Into<String>,
+        domain: impl Into<String>,
+        intent: impl Into<String>,
+    ) -> Self {
         Self {
             episode_id: format!("ep_{}", uuid::Uuid::new_v4().simple()),
             ticket_id: ticket_id.into(),
@@ -80,7 +84,12 @@ impl ExecutionEpisode {
         self.steps.push(step);
     }
 
-    pub fn finish(&mut self, outcome: EpisodeOutcome, summary: impl Into<String>, lessons: Vec<String>) {
+    pub fn finish(
+        &mut self,
+        outcome: EpisodeOutcome,
+        summary: impl Into<String>,
+        lessons: Vec<String>,
+    ) {
         self.outcome = outcome;
         self.summary = summary.into();
         self.lessons_learned = lessons;

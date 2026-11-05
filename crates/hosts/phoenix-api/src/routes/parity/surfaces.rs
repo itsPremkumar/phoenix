@@ -30,8 +30,9 @@ use phoenix_tools::{ApprovalState, Origin, ToolInvocation, ToolRegistry};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    bad, conflict, created, journal, ledger_for, limit_from, load, map_error, mcp_ledger_for, mutate, new_id, not_found,
-    ok, record_json, required_str, unavailable, validate_credential_reference,
+    bad, conflict, created, journal, ledger_for, limit_from, load, map_error, mcp_ledger_for,
+    mutate, new_id, not_found, ok, record_json, required_str, unavailable,
+    validate_credential_reference,
 };
 use crate::AppState;
 
@@ -62,7 +63,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/jobs/{job_id}/cancel", post(cancel_job))
         .route("/api/missions", get(list_missions).post(create_mission))
         .route("/api/mcp/config", get(mcp_config))
-        .route("/api/mcp/config/servers", get(list_mcp_servers).post(add_mcp_server))
+        .route(
+            "/api/mcp/config/servers",
+            get(list_mcp_servers).post(add_mcp_server),
+        )
         .route("/api/mods/commands", get(list_mod_commands))
         .route("/api/mods/holds/{scope}/{target}", post(place_mod_hold))
         .route("/api/evolution/ledger", get(evolution_ledger))
@@ -72,12 +76,21 @@ pub fn router() -> Router<AppState> {
             get(group_runs).post(create_group_run),
         )
         .route("/api/groups/{name}/runs/{run_id}", get(get_group_run))
-        .route("/api/groups/by-project/{project_id}", post(link_group_to_project))
+        .route(
+            "/api/groups/by-project/{project_id}",
+            post(link_group_to_project),
+        )
         .route("/api/groups/{name}/merge", post(merge_group))
         .route("/api/jobs/{job_id}", get(get_job))
         .route("/api/jobs/{job_id}/logs", get(job_logs))
-        .route("/api/groups/{name}/runs/{run_id}/cancel", post(cancel_group_run))
-        .route("/api/intelligence/control-plane", get(intelligence_control_plane))
+        .route(
+            "/api/groups/{name}/runs/{run_id}/cancel",
+            post(cancel_group_run),
+        )
+        .route(
+            "/api/intelligence/control-plane",
+            get(intelligence_control_plane),
+        )
         .route("/api/models/providers", get(list_providers))
         .route("/api/models/providers/configure", post(configure_provider))
         .route(
@@ -91,7 +104,6 @@ pub fn router() -> Router<AppState> {
         // `/api/supervision/anomalies` comes from `routes/supervision.rs`, which
         // is mounted as a whole module. Registering it here as well made the
         // router panic at startup on a duplicate method route.
-
         .route(
             "/api/threads/{thread_id}/runs/{run_id}/artifacts/archive",
             get(read_archive).post(archive_run_artifacts),
@@ -105,10 +117,9 @@ async fn bot_handoff(
 ) -> Response {
     if state.auth.is_enabled()
         && !principal.has_role(Role::Admin)
-        && !state.auth.allows(
-            &principal,
-            Permission::new(Resource::Bots, Action::Admin),
-        )
+        && !state
+            .auth
+            .allows(&principal, Permission::new(Resource::Bots, Action::Admin))
     {
         return crate::api_error(
             axum::http::StatusCode::FORBIDDEN,
@@ -214,7 +225,9 @@ async fn bot_handoff(
     let recipient_state = phoenix_core::workforce::BotState::parse(&recipient.state);
     if !matches!(
         recipient_state,
-        Some(phoenix_core::workforce::BotState::Active | phoenix_core::workforce::BotState::Sleeping)
+        Some(
+            phoenix_core::workforce::BotState::Active | phoenix_core::workforce::BotState::Sleeping
+        )
     ) {
         return crate::api_error(
             axum::http::StatusCode::UNPROCESSABLE_ENTITY,
@@ -224,7 +237,10 @@ async fn bot_handoff(
     if recipient.paused_at.is_some() {
         return crate::api_error(
             axum::http::StatusCode::UNPROCESSABLE_ENTITY,
-            format!("recipient bot `{}` is paused and cannot accept a handoff", recipient.name),
+            format!(
+                "recipient bot `{}` is paused and cannot accept a handoff",
+                recipient.name
+            ),
         );
     }
     if recipient_state == Some(phoenix_core::workforce::BotState::Sleeping) {
@@ -384,16 +400,31 @@ async fn list_jobs(
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(50)
         .clamp(1, 100);
-    let requested_status = params.get("status").or(params.get("state")).map(|value| value.to_ascii_lowercase());
-    let status = requested_status.as_deref().filter(|value| matches!(*value, "queued" | "running" | "completed" | "failed" | "timed_out" | "cancelled"));
-    match ledger
-        .list(BACKGROUND_JOB, status, 500)
-        .await
-    {
+    let requested_status = params
+        .get("status")
+        .or(params.get("state"))
+        .map(|value| value.to_ascii_lowercase());
+    let status = requested_status.as_deref().filter(|value| {
+        matches!(
+            *value,
+            "queued" | "running" | "completed" | "failed" | "timed_out" | "cancelled"
+        )
+    });
+    match ledger.list(BACKGROUND_JOB, status, 500).await {
         Ok(jobs) => {
             let tag = params.get("tag").map(String::as_str);
-            let rows: Vec<Value> = jobs.iter()
-                .filter(|job| tag.is_none_or(|tag| job.body.get("tags").and_then(Value::as_array).is_some_and(|tags| tags.iter().any(|value| value.as_str() == Some(tag)))))
+            let rows: Vec<Value> = jobs
+                .iter()
+                .filter(|job| {
+                    tag.is_none_or(|tag| {
+                        job.body
+                            .get("tags")
+                            .and_then(Value::as_array)
+                            .is_some_and(|tags| {
+                                tags.iter().any(|value| value.as_str() == Some(tag))
+                            })
+                    })
+                })
                 .take(limit)
                 .map(job_result_json)
                 .collect();
@@ -416,22 +447,35 @@ async fn create_job(
         Err(response) => return response,
     };
     let (program, args, command_record) = match body.get("command") {
-        Some(Value::String(command)) if command.len() <= 16 * 1024 => match parse_job_command(command) {
-            Ok((program, args)) => (program, args, json!(command)),
-            Err(message) => return bad(message),
-        },
+        Some(Value::String(command)) if command.len() <= 16 * 1024 => {
+            match parse_job_command(command) {
+                Ok((program, args)) => (program, args, json!(command)),
+                Err(message) => return bad(message),
+            }
+        }
         Some(Value::String(_)) => return bad("command exceeds 16 KiB"),
         Some(Value::Array(values)) if !values.is_empty() && values.len() <= 101 => {
             let Some(words) = values.iter().map(Value::as_str).collect::<Option<Vec<_>>>() else {
                 return bad("command array must contain only strings");
             };
-            if words.iter().any(|word| word.is_empty() || word.len() > 16 * 1024 || word.contains('\0')) {
+            if words
+                .iter()
+                .any(|word| word.is_empty() || word.len() > 16 * 1024 || word.contains('\0'))
+            {
                 return bad("command array entries must be non-empty, contain no NUL, and stay within 16 KiB");
             }
-            (words[0].to_owned(), words[1..].iter().map(|word| (*word).to_owned()).collect(), json!(words))
+            (
+                words[0].to_owned(),
+                words[1..].iter().map(|word| (*word).to_owned()).collect(),
+                json!(words),
+            )
         }
         Some(Value::Array(_)) => return bad("command array must contain 1 to 101 entries"),
-        _ => return bad("`command` must be a command string or a non-empty array of literal arguments"),
+        _ => {
+            return bad(
+                "`command` must be a command string or a non-empty array of literal arguments",
+            )
+        }
     };
     let env = match body.get("env") {
         None => BTreeMap::new(),
@@ -439,12 +483,18 @@ async fn create_job(
             let mut env = BTreeMap::new();
             let mut total_bytes = 0usize;
             for (key, value) in values {
-                let Some(value) = value.as_str() else { return bad("job env values must be strings"); };
+                let Some(value) = value.as_str() else {
+                    return bad("job env values must be strings");
+                };
                 if !valid_job_env_name(key) || value.len() > 16 * 1024 || value.contains('\0') {
                     return bad("job env names must be valid identifiers and values must be NUL-free and at most 16 KiB");
                 }
-                total_bytes = total_bytes.saturating_add(key.len()).saturating_add(value.len());
-                if total_bytes > 128 * 1024 { return bad("job environment exceeds 128 KiB"); }
+                total_bytes = total_bytes
+                    .saturating_add(key.len())
+                    .saturating_add(value.len());
+                if total_bytes > 128 * 1024 {
+                    return bad("job environment exceeds 128 KiB");
+                }
                 env.insert(key.clone(), value.to_owned());
             }
             env
@@ -454,12 +504,26 @@ async fn create_job(
     };
     let tags = match body.get("tags") {
         None => json!([]),
-        Some(Value::Array(tags)) if tags.len() <= 32 && tags.iter().all(|tag| tag.as_str().is_some_and(|tag| !tag.trim().is_empty() && tag.len() <= 128)) => json!(tags),
-        Some(_) => return bad("tags must be an array of at most 32 non-empty strings (128 characters each)"),
+        Some(Value::Array(tags))
+            if tags.len() <= 32
+                && tags.iter().all(|tag| {
+                    tag.as_str()
+                        .is_some_and(|tag| !tag.trim().is_empty() && tag.len() <= 128)
+                }) =>
+        {
+            json!(tags)
+        }
+        Some(_) => {
+            return bad(
+                "tags must be an array of at most 32 non-empty strings (128 characters each)",
+            )
+        }
     };
     let working_dir = match body.get("working_dir") {
         None | Some(Value::Null) => None,
-        Some(Value::String(path)) if !path.trim().is_empty() && path.len() <= 1024 => Some(path.clone()),
+        Some(Value::String(path)) if !path.trim().is_empty() && path.len() <= 1024 => {
+            Some(path.clone())
+        }
         Some(_) => return bad("working_dir must be a non-empty path of at most 1024 characters"),
     };
     let title = match body.get("title") {
@@ -473,7 +537,9 @@ async fn create_job(
     let timeout_seconds = match body.get("timeout_seconds") {
         None => 300,
         Some(value) => match value.as_f64() {
-            Some(seconds) if seconds.is_finite() && (1.0..=3600.0).contains(&seconds) => seconds.ceil() as u64,
+            Some(seconds) if seconds.is_finite() && (1.0..=3600.0).contains(&seconds) => {
+                seconds.ceil() as u64
+            }
             _ => return bad("timeout_seconds must be a finite number from 1 through 3600"),
         },
     };
@@ -489,11 +555,25 @@ async fn create_job(
         return unavailable("the managed exec_command tool is not registered");
     }
     if !state.config.security.allow_shell || state.config.tools.shell_allowlist.is_empty() {
-        return crate::api_error(StatusCode::FORBIDDEN, "host jobs require security.allow_shell=true and a non-empty tools.shell_allowlist");
+        return crate::api_error(
+            StatusCode::FORBIDDEN,
+            "host jobs require security.allow_shell=true and a non-empty tools.shell_allowlist",
+        );
     }
-    let queue_permit = match state.background_job_queue_admission.clone().try_acquire_owned() {
+    let queue_permit = match state
+        .background_job_queue_admission
+        .clone()
+        .try_acquire_owned()
+    {
         Ok(permit) => permit,
-        Err(_) => return (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "5")], Json(json!({"error":"background job queue is full"}))).into_response(),
+        Err(_) => {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(header::RETRY_AFTER, "5")],
+                Json(json!({"error":"background job queue is full"})),
+            )
+                .into_response()
+        }
     };
     let id = new_id("job");
     let now = crate::routes::iso_now();
@@ -518,13 +598,28 @@ async fn create_job(
         "started_at": Value::Null,
         "completed_at": Value::Null,
     });
-    match ledger.put_and_append_event(BACKGROUND_JOB, &id, "queued", record, Some(0), "job_queued", json!({"priority":priority})).await {
+    match ledger
+        .put_and_append_event(
+            BACKGROUND_JOB,
+            &id,
+            "queued",
+            record,
+            Some(0),
+            "job_queued",
+            json!({"priority":priority}),
+        )
+        .await
+    {
         Ok((record, _)) => {
             let cancellation = CancellationToken::new();
             if let Ok(mut active) = state.background_job_cancellations.lock() {
                 active.insert(id.clone(), cancellation.clone());
             } else {
-                return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error":"job cancellation registry is unavailable"}))).into_response();
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(json!({"error":"job cancellation registry is unavailable"})),
+                )
+                    .into_response();
             }
             let worker_ledger = ledger.clone();
             let worker_tools = state.tools.clone();
@@ -533,9 +628,16 @@ async fn create_job(
             let execution_dispatcher = state.background_job_dispatcher.clone();
             let worker_priority = priority.clone();
             let cancellation_registry = state.background_job_cancellations.clone();
-            let worker_program = record.body["program"].as_str().unwrap_or_default().to_owned();
+            let worker_program = record.body["program"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
             let worker_args = record.body["args"].as_array().cloned().unwrap_or_default();
-            let worker_args = worker_args.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+            let worker_args = worker_args
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
             let worker_env = env;
             tokio::spawn(async move {
                 let execution_permit = match execution_dispatcher
@@ -550,18 +652,34 @@ async fn create_job(
                     }
                 };
                 drop(queue_permit);
-                run_background_job(worker_tools, worker_ledger, worker_id.clone(), owner_id, worker_program, worker_args, worker_env, working_dir, timeout_seconds, cancellation).await;
+                run_background_job(
+                    worker_tools,
+                    worker_ledger,
+                    worker_id.clone(),
+                    owner_id,
+                    worker_program,
+                    worker_args,
+                    worker_env,
+                    working_dir,
+                    timeout_seconds,
+                    cancellation,
+                )
+                .await;
                 remove_job_cancellation(&cancellation_registry, &worker_id);
                 drop(execution_permit);
             });
-            ok(json!({"status":"queued","job_id":id,"title":title,"priority":priority,"timeout_seconds":timeout_seconds}))
+            ok(
+                json!({"status":"queued","job_id":id,"title":title,"priority":priority,"timeout_seconds":timeout_seconds}),
+            )
         }
         Err(error) => map_error(error),
     }
 }
 
 fn remove_job_cancellation(
-    registry: &std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, CancellationToken>>>,
+    registry: &std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<String, CancellationToken>>,
+    >,
     job_id: &str,
 ) {
     if let Ok(mut active) = registry.lock() {
@@ -585,24 +703,55 @@ async fn cancel_job(
         Ok(job) => job,
         Err(response) => return response,
     };
-    if matches!(job.state.as_str(), "cancelled" | "completed" | "failed" | "timed_out") {
+    if matches!(
+        job.state.as_str(),
+        "cancelled" | "completed" | "failed" | "timed_out"
+    ) {
         return not_found(format!("job `{job_id}` not found or already finished"));
     }
-    let session_id = job.body.get("session_id").and_then(Value::as_u64).and_then(|value| u32::try_from(value).ok());
+    let session_id = job
+        .body
+        .get("session_id")
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok());
     if let Ok(active) = state.background_job_cancellations.lock() {
-        if let Some(token) = active.get(&job_id) { token.cancel(); }
+        if let Some(token) = active.get(&job_id) {
+            token.cancel();
+        }
     }
-    if let Some(session_id) = session_id { let _ = state.tools.terminate_exec_session(session_id).await; }
+    if let Some(session_id) = session_id {
+        let _ = state.tools.terminate_exec_session(session_id).await;
+    }
     let mut current = job;
     for _ in 0..3 {
         let mut body = current.body.clone();
         body["completed_at"] = json!(chrono::Utc::now().timestamp_millis() as f64 / 1000.0);
-        match ledger.put_and_append_event(BACKGROUND_JOB, &job_id, "cancelled", body, Some(current.version), "job_cancelled", json!({"requested_at":crate::routes::iso_now()})).await {
+        match ledger
+            .put_and_append_event(
+                BACKGROUND_JOB,
+                &job_id,
+                "cancelled",
+                body,
+                Some(current.version),
+                "job_cancelled",
+                json!({"requested_at":crate::routes::iso_now()}),
+            )
+            .await
+        {
             Ok((_updated, _)) => return ok(json!({"status":"cancelled","job_id":job_id})),
             Err(error) if error.to_string().contains("version_conflict") => {
                 match ledger.get(BACKGROUND_JOB, &job_id).await {
-                    Ok(Some(latest)) if !matches!(latest.state.as_str(), "cancelled" | "completed" | "failed" | "timed_out") => current = latest,
-                    Ok(Some(_latest)) => return not_found(format!("job `{job_id}` not found or already finished")),
+                    Ok(Some(latest))
+                        if !matches!(
+                            latest.state.as_str(),
+                            "cancelled" | "completed" | "failed" | "timed_out"
+                        ) =>
+                    {
+                        current = latest
+                    }
+                    Ok(Some(_latest)) => {
+                        return not_found(format!("job `{job_id}` not found or already finished"))
+                    }
                     Ok(None) => return not_found(format!("job `{job_id}`")),
                     Err(error) => return map_error(error),
                 }
@@ -739,7 +888,13 @@ async fn add_mcp_server(
         return bad("MCP server name must be 1–128 characters and contain no control characters");
     }
     if let Some(command) = config.get("command") {
-        if !command.is_null() && command.as_str().map(str::trim).filter(|s| !s.is_empty()).is_none() {
+        if !command.is_null()
+            && command
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_none()
+        {
             return bad("`command` must be a non-empty string when provided");
         }
     }
@@ -791,7 +946,10 @@ async fn add_mcp_server(
         "updated_at": crate::routes::iso_now(),
         "created_at": crate::routes::iso_now(),
     });
-    match ledger.put(MCP_SERVER, &name, "configured", record, Some(0)).await {
+    match ledger
+        .put(MCP_SERVER, &name, "configured", record, Some(0))
+        .await
+    {
         Ok(record) => {
             let _ = journal(&ledger, MCP_SERVER, &name, "server_configured", json!({})).await;
             created(record_json(&record))
@@ -824,7 +982,11 @@ async fn place_mod_hold(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let reason = body.get("reason").and_then(Value::as_str).unwrap_or("operator hold").to_owned();
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or("operator hold")
+        .to_owned();
     let id = new_id("hold");
     let record = json!({
         "scope": scope,
@@ -834,7 +996,14 @@ async fn place_mod_hold(
     });
     match ledger.put(MOD_HOLD, &id, "held", record, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, MOD_HOLD, &id, "hold_placed", json!({"scope": scope, "target": target})).await;
+            let _ = journal(
+                &ledger,
+                MOD_HOLD,
+                &id,
+                "hold_placed",
+                json!({"scope": scope, "target": target}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -869,8 +1038,9 @@ async fn goal_contracts(
     }
     if let Some(goal_id) = params.get("goal_id") {
         let repository = match state.goal_contract_repository.as_ref() {
-            Some(repository) => repository
-                .scoped_to(&crate::memory_owner_for_principal(&principal)),
+            Some(repository) => {
+                repository.scoped_to(&crate::memory_owner_for_principal(&principal))
+            }
             None => {
                 return super::unavailable(
                     "the goal-contract repository is not configured for this installation",
@@ -969,7 +1139,14 @@ async fn cancel_group_run(
     .await
     {
         Ok(updated) => {
-            let _ = journal(&ledger, GROUP_RUN, &run_id, "group_run_cancelled", json!({"group": name})).await;
+            let _ = journal(
+                &ledger,
+                GROUP_RUN,
+                &run_id,
+                "group_run_cancelled",
+                json!({"group": name}),
+            )
+            .await;
             ok(record_json(&updated))
         }
         Err(response) => response,
@@ -1027,16 +1204,25 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
     };
     let mut rows = Vec::with_capacity(catalog.len() + saved.len());
     for entry in catalog {
-        let persisted = saved
+        let persisted = saved.iter().find(|record| {
+            record.body.get("provider").and_then(Value::as_str) == Some(entry.id.as_str())
+        });
+        let runtime = state
+            .config
+            .providers
             .iter()
-            .find(|record| record.body.get("provider").and_then(Value::as_str) == Some(entry.id.as_str()));
-        let runtime = state.config.providers.iter().find(|provider| provider.id == entry.id);
-        let saved_api_key_env = persisted
-            .and_then(|record| record.body.get("api_key_env").and_then(Value::as_str));
+            .find(|provider| provider.id == entry.id);
+        let saved_api_key_env =
+            persisted.and_then(|record| record.body.get("api_key_env").and_then(Value::as_str));
         let _api_key_env = saved_api_key_env.or(entry.key_env.as_deref());
         let env_key = saved_api_key_env
             .and_then(|name| std::env::var(name).ok())
-            .or_else(|| entry.key_env.as_deref().and_then(|name| std::env::var(name).ok()))
+            .or_else(|| {
+                entry
+                    .key_env
+                    .as_deref()
+                    .and_then(|name| std::env::var(name).ok())
+            })
             .filter(|value| !value.trim().is_empty());
         let runtime_key = runtime
             .map(|provider| provider.api_key.expose())
@@ -1048,44 +1234,92 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
                 .and_then(Value::as_bool)
                 .unwrap_or(record.state != "removed");
             saved_configured
-                && (record.body.get("api_key_env").and_then(Value::as_str).is_none() || env_key.is_some())
+                && (record
+                    .body
+                    .get("api_key_env")
+                    .and_then(Value::as_str)
+                    .is_none()
+                    || env_key.is_some())
         } else {
-                entry.category == "keyless_free"
-                    || env_key.is_some()
-                    || runtime.is_some_and(|provider| {
-                        provider.enabled
-                            && (provider.api_key.is_empty()
-                                && entry.key_env.is_none()
-                                || !provider.api_key.is_empty())
-                    })
+            entry.category == "keyless_free"
+                || env_key.is_some()
+                || runtime.is_some_and(|provider| {
+                    provider.enabled
+                        && (provider.api_key.is_empty() && entry.key_env.is_none()
+                            || !provider.api_key.is_empty())
+                })
         };
-        let masked_key = env_key.as_deref().map(mask_provider_secret)
+        let masked_key = env_key
+            .as_deref()
+            .map(mask_provider_secret)
             .or_else(|| runtime_key.map(mask_provider_secret))
-            .or_else(|| persisted.and_then(|record| record.body.get("masked_key").and_then(Value::as_str).map(str::to_owned)));
+            .or_else(|| {
+                persisted.and_then(|record| {
+                    record
+                        .body
+                        .get("masked_key")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+            });
         let base_url = persisted
-            .and_then(|record| record.body.get("base_url").and_then(Value::as_str).map(str::to_owned))
-            .or_else(|| runtime.map(|provider| provider.base_url.clone()).filter(|url| !url.is_empty()))
+            .and_then(|record| {
+                record
+                    .body
+                    .get("base_url")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .or_else(|| {
+                runtime
+                    .map(|provider| provider.base_url.clone())
+                    .filter(|url| !url.is_empty())
+            })
             .or_else(|| entry.base_url.clone());
         let kind = persisted
-            .and_then(|record| record.body.get("kind").and_then(Value::as_str).map(str::to_owned))
+            .and_then(|record| {
+                record
+                    .body
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
             .or_else(|| {
                 runtime.map(|provider| {
-                    if provider.kind == phoenix_core::ProviderKind::Ollama { "local" } else { "remote" }.to_owned()
+                    if provider.kind == phoenix_core::ProviderKind::Ollama {
+                        "local"
+                    } else {
+                        "remote"
+                    }
+                    .to_owned()
                 })
             })
-            .unwrap_or_else(|| if entry.id == "custom" { "local".into() } else { "remote".into() });
+            .unwrap_or_else(|| {
+                if entry.id == "custom" {
+                    "local".into()
+                } else {
+                    "remote".into()
+                }
+            });
         let mut default_models: Vec<Value> = entry
             .models
             .iter()
-            .map(|model| json!({
-                "id": model.id,
-                "name": model.name,
-                "model_id": model.model_id,
-                "supports_thinking": model.supports_thinking,
-                "description": model.description,
-            }))
+            .map(|model| {
+                json!({
+                    "id": model.id,
+                    "name": model.name,
+                    "model_id": model.model_id,
+                    "supports_thinking": model.supports_thinking,
+                    "description": model.description,
+                })
+            })
             .collect();
-        for model in state.config.models.iter().filter(|model| model.provider == entry.id) {
+        for model in state
+            .config
+            .models
+            .iter()
+            .filter(|model| model.provider == entry.id)
+        {
             if !default_models.iter().any(|item| {
                 item.get("model_id").and_then(Value::as_str) == Some(model.model.as_str())
                     || item.get("id").and_then(Value::as_str) == Some(model.id.as_str())
@@ -1108,7 +1342,10 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
                 .flatten()
                 .filter_map(Value::as_str)
             {
-                if !default_models.iter().any(|model| model.get("model_id").and_then(Value::as_str) == Some(model_id)) {
+                if !default_models
+                    .iter()
+                    .any(|model| model.get("model_id").and_then(Value::as_str) == Some(model_id))
+                {
                     default_models.push(json!({
                         "id": if entry.id == "custom" { model_id.to_owned() } else { format!("{}:{model_id}", entry.id) },
                         "name": if record.body.get("model_id").and_then(Value::as_str) == Some(model_id) {
@@ -1155,14 +1392,22 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
         .filter_map(|row| row.get("id").and_then(Value::as_str).map(str::to_owned))
         .collect();
     for record in saved.iter().filter(|record| {
-        record.body.get("configured").and_then(Value::as_bool).unwrap_or(record.state != "removed")
+        record
+            .body
+            .get("configured")
+            .and_then(Value::as_bool)
+            .unwrap_or(record.state != "removed")
             && record
                 .body
                 .get("provider")
                 .and_then(Value::as_str)
                 .is_none_or(|provider| !catalog_provider_ids.contains(provider))
     }) {
-        let provider = record.body.get("provider").and_then(Value::as_str).unwrap_or(&record.record_id);
+        let provider = record
+            .body
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or(&record.record_id);
         let default_models: Vec<Value> = record
             .body
             .get("models")
@@ -1209,13 +1454,22 @@ async fn list_providers(State(state): State<AppState>, principal: Principal) -> 
 }
 
 fn mask_provider_secret(secret: &str) -> String {
-    let suffix: String = secret.chars().rev().take(4).collect::<String>().chars().rev().collect();
+    let suffix: String = secret
+        .chars()
+        .rev()
+        .take(4)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
     format!("****{suffix}")
 }
 
 /// Normalize Alpha-compatible extra provider headers before encryption or runtime use.
 /// Header values are treated as secrets because gateways commonly put credentials in them.
-pub(crate) fn validate_provider_headers(value: &Value) -> Result<std::collections::HashMap<String, String>, String> {
+pub(crate) fn validate_provider_headers(
+    value: &Value,
+) -> Result<std::collections::HashMap<String, String>, String> {
     let object = value
         .as_object()
         .ok_or_else(|| "headers must be an object of header name -> value".to_owned())?;
@@ -1223,9 +1477,16 @@ pub(crate) fn validate_provider_headers(value: &Value) -> Result<std::collection
         return Err("headers may contain at most 32 entries".into());
     }
     let forbidden = [
-        "host", "content-length", "transfer-encoding", "connection",
-        "proxy-authorization", "proxy-connection", "upgrade", "keep-alive",
-        "te", "trailer",
+        "host",
+        "content-length",
+        "transfer-encoding",
+        "connection",
+        "proxy-authorization",
+        "proxy-connection",
+        "upgrade",
+        "keep-alive",
+        "te",
+        "trailer",
     ];
     let mut normalized = std::collections::HashMap::with_capacity(object.len());
     let mut total_bytes = 0usize;
@@ -1238,23 +1499,34 @@ pub(crate) fn validate_provider_headers(value: &Value) -> Result<std::collection
             .map_err(|_| format!("header name `{name}` is invalid"))?;
         let lower_name = header_name.as_str();
         if forbidden.contains(&lower_name) {
-            return Err(format!("header `{name}` is not allowed on a model endpoint"));
+            return Err(format!(
+                "header `{name}` is not allowed on a model endpoint"
+            ));
         }
         let header_value = match raw_value {
             Value::String(value) => value.trim().to_owned(),
             Value::Number(value) => value.to_string(),
-            _ => return Err(format!("header `{name}` must have a string or numeric value")),
+            _ => {
+                return Err(format!(
+                    "header `{name}` must have a string or numeric value"
+                ))
+            }
         };
         if header_value.len() > 8 * 1024 {
             return Err(format!("header `{name}` exceeds the 8192-byte value limit"));
         }
         axum::http::HeaderValue::from_bytes(header_value.as_bytes())
             .map_err(|_| format!("header `{name}` contains invalid control characters"))?;
-        total_bytes = total_bytes.saturating_add(lower_name.len()).saturating_add(header_value.len());
+        total_bytes = total_bytes
+            .saturating_add(lower_name.len())
+            .saturating_add(header_value.len());
         if total_bytes > 32 * 1024 {
             return Err("all provider headers combined may not exceed 32768 bytes".into());
         }
-        if normalized.insert(lower_name.to_owned(), header_value).is_some() {
+        if normalized
+            .insert(lower_name.to_owned(), header_value)
+            .is_some()
+        {
             return Err(format!("header `{name}` duplicates another header name"));
         }
     }
@@ -1263,11 +1535,17 @@ pub(crate) fn validate_provider_headers(value: &Value) -> Result<std::collection
 
 fn valid_env_name(name: &str) -> bool {
     let mut bytes = name.bytes();
-    bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+    bytes
+        .next()
+        .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
-fn should_clear_provider_api_key(body: &Value, has_env_replacement: bool, has_vault_replacement: bool) -> bool {
+fn should_clear_provider_api_key(
+    body: &Value,
+    has_env_replacement: bool,
+    has_vault_replacement: bool,
+) -> bool {
     body.get("api_key").is_some_and(Value::is_null)
         && !has_env_replacement
         && !has_vault_replacement
@@ -1278,10 +1556,10 @@ async fn configure_provider(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    if !state
-        .auth
-        .allows(&principal, Permission::new(Resource::Providers, Action::Admin))
-    {
+    if !state.auth.allows(
+        &principal,
+        Permission::new(Resource::Providers, Action::Admin),
+    ) {
         return crate::api_error(
             StatusCode::FORBIDDEN,
             "provider administration permission is required",
@@ -1295,11 +1573,24 @@ async fn configure_provider(
         return bad("provider configuration must be a JSON object");
     };
     const ALLOWED: &[&str] = &[
-        "provider", "api_key", "api_key_env", "credential_ref", "headers", "base_url",
-        "model_id", "display_name", "remove", "kind",
+        "provider",
+        "api_key",
+        "api_key_env",
+        "credential_ref",
+        "headers",
+        "base_url",
+        "model_id",
+        "display_name",
+        "remove",
+        "kind",
     ];
-    if let Some(field) = object.keys().find(|field| !ALLOWED.contains(&field.as_str())) {
-        return bad(format!("unsupported provider configuration field `{field}`"));
+    if let Some(field) = object
+        .keys()
+        .find(|field| !ALLOWED.contains(&field.as_str()))
+    {
+        return bad(format!(
+            "unsupported provider configuration field `{field}`"
+        ));
     }
     let provider = match required_str(&body, "provider") {
         Ok(provider) => provider.trim().to_ascii_lowercase(),
@@ -1310,11 +1601,15 @@ async fn configure_provider(
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.')
         })
     {
-        return bad("provider must be 1-64 lowercase ASCII letters, digits, dot, dash or underscore");
+        return bad(
+            "provider must be 1-64 lowercase ASCII letters, digits, dot, dash or underscore",
+        );
     }
     let api_key = match body.get("api_key") {
         None | Some(Value::Null) => None,
-        Some(Value::String(key)) if !key.trim().is_empty() && key.len() <= 65_536 => Some(key.as_str()),
+        Some(Value::String(key)) if !key.trim().is_empty() && key.len() <= 65_536 => {
+            Some(key.as_str())
+        }
         Some(Value::String(_)) => return bad("api_key must be non-empty and at most 65536 bytes"),
         Some(_) => return bad("api_key must be a string"),
     };
@@ -1324,11 +1619,17 @@ async fn configure_provider(
             let name = name.trim();
             match std::env::var(name) {
                 Ok(value) if !value.trim().is_empty() => {}
-                _ => return bad(format!("api_key_env `{name}` is not set to a non-empty value")),
+                _ => {
+                    return bad(format!(
+                        "api_key_env `{name}` is not set to a non-empty value"
+                    ))
+                }
             }
             Some(name)
         }
-        Some(Value::String(_)) => return bad("api_key_env must be a valid environment variable name"),
+        Some(Value::String(_)) => {
+            return bad("api_key_env must be a valid environment variable name")
+        }
         Some(_) => return bad("api_key_env must be a string"),
     };
     let supplied_ref = match body.get("credential_ref") {
@@ -1339,15 +1640,17 @@ async fn configure_provider(
     // The shared frontend explicitly uses `api_key: null` to clear a saved key.
     // Distinguish that intent from an omitted field so endpoint-only updates can
     // continue preserving credentials when they do not mention the key.
-    let clear_api_key = should_clear_provider_api_key(
-        &body,
+    let clear_api_key =
+        should_clear_provider_api_key(&body, api_key_env.is_some(), supplied_ref.is_some());
+    if [
+        api_key.is_some(),
         api_key_env.is_some(),
         supplied_ref.is_some(),
-    );
-    if [api_key.is_some(), api_key_env.is_some(), supplied_ref.is_some()]
-        .into_iter()
-        .filter(|present| *present)
-        .count() > 1
+    ]
+    .into_iter()
+    .filter(|present| *present)
+    .count()
+        > 1
     {
         return bad("supply only one of api_key, api_key_env, or credential_ref");
     }
@@ -1363,12 +1666,19 @@ async fn configure_provider(
         Some(Value::Bool(remove)) => *remove,
         Some(_) => return bad("remove must be a boolean"),
     };
-    if remove && (api_key.is_some() || api_key_env.is_some() || supplied_ref.is_some() || headers.is_some()) {
+    if remove
+        && (api_key.is_some()
+            || api_key_env.is_some()
+            || supplied_ref.is_some()
+            || headers.is_some())
+    {
         return bad("remove requests cannot include credentials or headers");
     }
     let credential_ref = if let Some(reference) = supplied_ref {
         if !reference.starts_with("credref_") || reference.trim() != reference {
-            return bad("provider credential_ref must be an exact Phoenix credential-vault reference");
+            return bad(
+                "provider credential_ref must be an exact Phoenix credential-vault reference",
+            );
         }
         if let Err(response) = validate_credential_reference(&ledger, reference).await {
             return response;
@@ -1378,7 +1688,9 @@ async fn configure_provider(
                 if record.body.get("provider").and_then(Value::as_str)
                     == Some(provider.as_str())
                     && record.body.get("name").and_then(Value::as_str) == Some("api_key") => {}
-            Ok(Some(_)) => return bad("credential_ref must name this provider's api_key vault entry"),
+            Ok(Some(_)) => {
+                return bad("credential_ref must name this provider's api_key vault entry")
+            }
             Ok(None) => return not_found(format!("credential reference `{reference}`")),
             Err(error) => return map_error(error),
         }
@@ -1402,12 +1714,16 @@ async fn configure_provider(
     };
     let model_id = match body.get("model_id") {
         None | Some(Value::Null) => None,
-        Some(Value::String(model)) if !model.trim().is_empty() && model.len() <= 256 => Some(model.trim()),
+        Some(Value::String(model)) if !model.trim().is_empty() && model.len() <= 256 => {
+            Some(model.trim())
+        }
         Some(_) => return bad("model_id must be a non-empty string of at most 256 bytes"),
     };
     let display_name = match body.get("display_name") {
         None | Some(Value::Null) => None,
-        Some(Value::String(name)) if !name.trim().is_empty() && name.len() <= 128 => Some(name.trim()),
+        Some(Value::String(name)) if !name.trim().is_empty() && name.len() <= 128 => {
+            Some(name.trim())
+        }
         Some(_) => return bad("display_name must be a non-empty string of at most 128 bytes"),
     };
     let remove_model_only = remove && model_id.is_some();
@@ -1433,10 +1749,16 @@ async fn configure_provider(
             models.push(json!(model_id));
         }
     }
-    if models.len() > 256 || models.iter().any(|model| {
-        model.as_str().is_none_or(|value| value.trim().is_empty() || value.len() > 256)
-    }) {
-        return bad("stored provider model metadata is invalid; repair or remove the invalid entry first");
+    if models.len() > 256
+        || models.iter().any(|model| {
+            model
+                .as_str()
+                .is_none_or(|value| value.trim().is_empty() || value.len() > 256)
+        })
+    {
+        return bad(
+            "stored provider model metadata is invalid; repair or remove the invalid entry first",
+        );
     }
     // Persist secrets only after every request field and the resulting model set
     // have passed validation, avoiding orphaned vault entries on rejected writes.
@@ -1456,10 +1778,13 @@ async fn configure_provider(
     } else {
         credential_ref
     };
-    let headers_ref = if let Some(headers) = headers.as_ref().filter(|headers| !headers.is_empty()) {
+    let headers_ref = if let Some(headers) = headers.as_ref().filter(|headers| !headers.is_empty())
+    {
         let serialized = match serde_json::to_string(headers) {
             Ok(serialized) => serialized,
-            Err(error) => return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+            Err(error) => {
+                return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+            }
         };
         match crate::routes::operations::store_credential_secret(
             &ledger,
@@ -1537,7 +1862,9 @@ async fn configure_provider(
 }
 
 async fn validate_provider_base_url(value: &str, allow_local: bool) -> Result<String, String> {
-    if value.trim() != value || value.is_empty() || value.len() > 2048
+    if value.trim() != value
+        || value.is_empty()
+        || value.len() > 2048
         || value.bytes().any(|byte| byte.is_ascii_control())
     {
         return Err("base_url must be a trimmed HTTP(S) URL of at most 2048 bytes".into());
@@ -1551,10 +1878,19 @@ async fn validate_provider_base_url(value: &str, allow_local: bool) -> Result<St
         || parsed.query().is_some()
         || parsed.fragment().is_some()
     {
-        return Err("base_url must use HTTP(S), include a host, and omit credentials, query, and fragment".into());
+        return Err(
+            "base_url must use HTTP(S), include a host, and omit credentials, query, and fragment"
+                .into(),
+        );
     }
-    let host = parsed.host_str().unwrap_or_default().trim_end_matches('.').to_ascii_lowercase();
-    let loopback = host == "localhost" || host.ends_with(".localhost") || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    let host = parsed
+        .host_str()
+        .unwrap_or_default()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let loopback = host == "localhost"
+        || host.ends_with(".localhost")
+        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
     if loopback && allow_local {
         return Ok(value.to_owned());
     }
@@ -1562,8 +1898,12 @@ async fn validate_provider_base_url(value: &str, allow_local: bool) -> Result<St
         allow_http: false,
         ..phoenix_security::EgressPolicy::default()
     };
-    egress.check_url(&parsed).map_err(|error| format!("provider base_url refused by egress policy: {error}"))?;
-    let port = parsed.port_or_known_default().ok_or_else(|| "base_url must specify a valid HTTP(S) port".to_owned())?;
+    egress
+        .check_url(&parsed)
+        .map_err(|error| format!("provider base_url refused by egress policy: {error}"))?;
+    let port = parsed
+        .port_or_known_default()
+        .ok_or_else(|| "base_url must specify a valid HTTP(S) port".to_owned())?;
     let resolved = tokio::net::lookup_host((host.as_str(), port))
         .await
         .map_err(|_| "provider base_url host could not be resolved".to_owned())?
@@ -1604,7 +1944,10 @@ pub(crate) async fn resolve_provider_runtime_addresses(
     if addresses.is_empty() || addresses.len() > 64 {
         return Err("provider base_url resolved to an invalid number of addresses".into());
     }
-    let ips = addresses.iter().map(std::net::SocketAddr::ip).collect::<Vec<_>>();
+    let ips = addresses
+        .iter()
+        .map(std::net::SocketAddr::ip)
+        .collect::<Vec<_>>();
     if loopback && allow_local {
         if ips.iter().any(|ip| !ip.is_loopback()) {
             return Err("local provider base_url resolved outside loopback".into());
@@ -1646,14 +1989,20 @@ pub(super) async fn free_probe(
         &principal,
         Permission::new(Resource::Providers, Action::Admin),
     ) {
-        return crate::api_error(StatusCode::FORBIDDEN, "provider administration permission is required to probe providers");
+        return crate::api_error(
+            StatusCode::FORBIDDEN,
+            "provider administration permission is required to probe providers",
+        );
     }
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
     let body = body.map(|Json(value)| value).unwrap_or_else(|| json!({}));
-    if body.as_object().is_none_or(|object| object.keys().any(|key| key != "provider")) {
+    if body
+        .as_object()
+        .is_none_or(|object| object.keys().any(|key| key != "provider"))
+    {
         return bad("only the optional `provider` field is accepted");
     }
     let provider = match body.get("provider") {
@@ -1736,9 +2085,11 @@ pub(super) async fn free_probe(
                     .take(100)
                     .collect::<Vec<_>>();
                 if discovery.ok {
-                    available_models.extend(models.iter().map(|model| {
-                        json!({"id": model.id, "provider": provider_id})
-                    }));
+                    available_models.extend(
+                        models
+                            .iter()
+                            .map(|model| json!({"id": model.id, "provider": provider_id})),
+                    );
                 } else if let Some(error) = discovery.error.as_ref() {
                     errors.push(format!("{provider_id}: {error}"));
                 }
@@ -1847,21 +2198,33 @@ pub(super) async fn free_probe(
                 .map(|(name, probe)| {
                     let models = available_models
                         .iter()
-                        .filter(|model| model.get("provider").and_then(Value::as_str) == Some(name.as_str()))
-                        .filter_map(|model| model.get("id").and_then(Value::as_str).map(str::to_owned))
+                        .filter(|model| {
+                            model.get("provider").and_then(Value::as_str) == Some(name.as_str())
+                        })
+                        .filter_map(|model| {
+                            model.get("id").and_then(Value::as_str).map(str::to_owned)
+                        })
                         .collect();
                     (
                         name.clone(),
                         probe.get("ok").and_then(Value::as_bool).unwrap_or(false),
                         models,
-                        probe.get("error").and_then(Value::as_str).map(str::to_owned),
+                        probe
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
                     )
                 })
                 .collect();
             let router_warning = super::free_router::absorb_discovery(&ledger, &outcomes)
                 .await
                 .err()
-                .map(|response| format!("router state update failed with HTTP {}", response.status().as_u16()));
+                .map(|response| {
+                    format!(
+                        "router state update failed with HTTP {}",
+                        response.status().as_u16()
+                    )
+                });
             ok(json!({
                 "request_id": id,
                 "state": if sync_ok { "completed" } else { "partial" },
@@ -1892,7 +2255,10 @@ async fn local_health(
         &principal,
         Permission::new(Resource::Providers, Action::Read),
     ) {
-        return crate::api_error(StatusCode::FORBIDDEN, "provider read permission is required");
+        return crate::api_error(
+            StatusCode::FORBIDDEN,
+            "provider read permission is required",
+        );
     }
     if query.keys().any(|key| key != "base_url") {
         return bad("only the `base_url` query parameter is accepted");
@@ -1939,7 +2305,12 @@ async fn probe_loopback_model_endpoint(base_url: &str) -> (String, bool, Vec<Str
         Ok(response) => response,
         Err(error) => {
             let (message, _) = phoenix_core::redact(&error.to_string());
-            return (display_url, false, Vec::new(), format!("endpoint unreachable: {message}"));
+            return (
+                display_url,
+                false,
+                Vec::new(),
+                format!("endpoint unreachable: {message}"),
+            );
         }
     };
     if !response.status().is_success() {
@@ -1950,7 +2321,10 @@ async fn probe_loopback_model_endpoint(base_url: &str) -> (String, bool, Vec<Str
             format!("endpoint HTTP {}", response.status()),
         );
     }
-    if response.content_length().is_some_and(|length| length > 1024 * 1024) {
+    if response
+        .content_length()
+        .is_some_and(|length| length > 1024 * 1024)
+    {
         return (
             display_url,
             false,
@@ -1976,7 +2350,12 @@ async fn probe_loopback_model_endpoint(base_url: &str) -> (String, bool, Vec<Str
             Ok(None) => break,
             Err(error) => {
                 let (message, _) = phoenix_core::redact(&error.to_string());
-                return (display_url, false, Vec::new(), format!("could not read endpoint response: {message}"));
+                return (
+                    display_url,
+                    false,
+                    Vec::new(),
+                    format!("could not read endpoint response: {message}"),
+                );
             }
         }
     }
@@ -2008,14 +2387,17 @@ fn normalized_loopback_models_url(base_url: &str) -> Result<url::Url, String> {
     if base_url.trim() != base_url || base_url.len() > 2048 {
         return Err("base_url must be trimmed and at most 2048 bytes".into());
     }
-    let mut url = url::Url::parse(base_url).map_err(|_| "base_url is not a valid URL".to_owned())?;
+    let mut url =
+        url::Url::parse(base_url).map_err(|_| "base_url is not a valid URL".to_owned())?;
     if !matches!(url.scheme(), "http" | "https")
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
         || url.fragment().is_some()
     {
-        return Err("base_url must be an HTTP(S) URL without credentials, query, or fragment".into());
+        return Err(
+            "base_url must be an HTTP(S) URL without credentials, query, or fragment".into(),
+        );
     }
     let Some(host) = url.host_str() else {
         return Err("base_url must include a loopback host".into());
@@ -2083,7 +2465,6 @@ async fn list_anomalies(State(state): State<AppState>, principal: Principal) -> 
     }
 }
 
-
 async fn archive_run_artifacts(
     State(state): State<AppState>,
     principal: Principal,
@@ -2107,14 +2488,25 @@ async fn archive_run_artifacts(
     };
     if let Some(existing) = &existing {
         if existing.state == "archived" {
-            return ok(json!({"thread_id": thread_id, "run_id": run_id, "state": "archived", "changed": false}));
+            return ok(
+                json!({"thread_id": thread_id, "run_id": run_id, "state": "archived", "changed": false}),
+            );
         }
     }
     let version = existing.as_ref().map(|record| record.version);
-    match ledger.put(ARTIFACT_ARCHIVE, &id, "archived", record, version).await {
+    match ledger
+        .put(ARTIFACT_ARCHIVE, &id, "archived", record, version)
+        .await
+    {
         Ok(record) => {
-            let _ = journal(&ledger, ARTIFACT_ARCHIVE, &id, "artifacts_archived",
-                json!({"thread_id": record.body["thread_id"], "run_id": record.body["run_id"]})).await;
+            let _ = journal(
+                &ledger,
+                ARTIFACT_ARCHIVE,
+                &id,
+                "artifacts_archived",
+                json!({"thread_id": record.body["thread_id"], "run_id": record.body["run_id"]}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -2148,8 +2540,14 @@ async fn create_group_run(
     });
     match ledger.put(GROUP_RUN, &id, "queued", record, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, GROUP_RUN, &id, "group_run_created",
-                json!({"group": name})).await;
+            let _ = journal(
+                &ledger,
+                GROUP_RUN,
+                &id,
+                "group_run_created",
+                json!({"group": name}),
+            )
+            .await;
             created(json!({
                 "run": record_json(&record),
                 "dispatch": "pending",
@@ -2206,8 +2604,14 @@ async fn link_group_to_project(
     });
     match ledger.put(LINK, &id, "linked", record, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, LINK, &id, "group_linked",
-                json!({"project_id": record.body["project_id"]})).await;
+            let _ = journal(
+                &ledger,
+                LINK,
+                &id,
+                "group_linked",
+                json!({"project_id": record.body["project_id"]}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -2255,8 +2659,10 @@ async fn merge_group(
         Ok(members) => members,
         Err(error) => return map_error(error),
     };
-    let present: std::collections::BTreeSet<String> =
-        target_members.into_iter().map(|member| member.bot_name).collect();
+    let present: std::collections::BTreeSet<String> = target_members
+        .into_iter()
+        .map(|member| member.bot_name)
+        .collect();
     let mut moved: Vec<String> = Vec::new();
     let mut already_present: Vec<String> = Vec::new();
     for member in source_members {
@@ -2288,8 +2694,14 @@ async fn merge_group(
     });
     match ledger.put(MERGE, &id, "applied", record, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, MERGE, &id, "group_merged",
-                json!({"source": name, "target": into, "moved": moved.len()})).await;
+            let _ = journal(
+                &ledger,
+                MERGE,
+                &id,
+                "group_merged",
+                json!({"source": name, "target": into, "moved": moved.len()}),
+            )
+            .await;
             created(json!({
                 "merge_id": id,
                 "source": name,
@@ -2309,7 +2721,9 @@ async fn get_job(
     principal: Principal,
     Path(job_id): Path<String>,
 ) -> Response {
-    if !job_permission(&state, &principal, Action::Read) { return job_authorization_error(&principal); }
+    if !job_permission(&state, &principal, Action::Read) {
+        return job_authorization_error(&principal);
+    }
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -2329,7 +2743,9 @@ fn job_permission(state: &AppState, principal: &Principal, action: Action) -> bo
     let human_session = principal.kind == PrincipalKind::Session
         || (!state.auth.is_enabled() && principal.kind == PrincipalKind::Service);
     let permission = !state.auth.is_enabled()
-        || state.auth.allows(principal, Permission::new(Resource::Runs, action));
+        || state
+            .auth
+            .allows(principal, Permission::new(Resource::Runs, action));
     let admin_submission = action != Action::Create
         || principal.has_role(Role::Admin)
         || principal.has_role(Role::Owner);
@@ -2337,13 +2753,23 @@ fn job_permission(state: &AppState, principal: &Principal, action: Action) -> bo
 }
 
 fn job_authorization_error(principal: &Principal) -> Response {
-    let status = if principal.kind == PrincipalKind::Anonymous { StatusCode::UNAUTHORIZED } else { StatusCode::FORBIDDEN };
-    (status, Json(json!({"error":"an authenticated operator session with job permission is required"}))).into_response()
+    let status = if principal.kind == PrincipalKind::Anonymous {
+        StatusCode::UNAUTHORIZED
+    } else {
+        StatusCode::FORBIDDEN
+    };
+    (
+        status,
+        Json(json!({"error":"an authenticated operator session with job permission is required"})),
+    )
+        .into_response()
 }
 
 fn valid_job_env_name(name: &str) -> bool {
     let mut chars = name.chars();
-    chars.next().is_some_and(|first| first == '_' || first.is_ascii_alphabetic())
+    chars
+        .next()
+        .is_some_and(|first| first == '_' || first.is_ascii_alphabetic())
         && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
 }
 
@@ -2364,7 +2790,9 @@ fn parse_job_command(command: &str) -> Result<(String, Vec<String>), String> {
             continue;
         }
         if ch == '\\' && quote != Some('\'') {
-            if chars.peek().is_some_and(|next| next.is_whitespace() || *next == '"' || *next == '\'' || *next == '\\') {
+            if chars.peek().is_some_and(|next| {
+                next.is_whitespace() || *next == '"' || *next == '\'' || *next == '\\'
+            }) {
                 escaped = true;
                 started = true;
                 continue;
@@ -2374,28 +2802,53 @@ fn parse_job_command(command: &str) -> Result<(String, Vec<String>), String> {
             continue;
         }
         if let Some(active) = quote {
-            if ch == active { quote = None; } else { word.push(ch); }
+            if ch == active {
+                quote = None;
+            } else {
+                word.push(ch);
+            }
             started = true;
             continue;
         }
         match ch {
-            '\'' | '"' => { quote = Some(ch); started = true; }
+            '\'' | '"' => {
+                quote = Some(ch);
+                started = true;
+            }
             c if c.is_whitespace() => {
-                if started { words.push(std::mem::take(&mut word)); started = false; }
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
+                }
             }
             ';' | '&' | '|' | '<' | '>' | '`' | '$' | '\n' | '\r' => {
                 return Err("shell operators, substitutions, and line breaks are not supported; submit one executable and literal arguments".into());
             }
-            _ => { word.push(ch); started = true; }
+            _ => {
+                word.push(ch);
+                started = true;
+            }
         }
     }
-    if escaped { return Err("command ends with an incomplete escape".into()); }
-    if quote.is_some() { return Err("command contains an unterminated quote".into()); }
-    if started { words.push(word); }
-    if words.is_empty() { return Err("command must contain an executable".into()); }
-    if words.len() > 101 { return Err("command may contain at most 100 arguments".into()); }
+    if escaped {
+        return Err("command ends with an incomplete escape".into());
+    }
+    if quote.is_some() {
+        return Err("command contains an unterminated quote".into());
+    }
+    if started {
+        words.push(word);
+    }
+    if words.is_empty() {
+        return Err("command must contain an executable".into());
+    }
+    if words.len() > 101 {
+        return Err("command may contain at most 100 arguments".into());
+    }
     let program = words.remove(0);
-    if program.is_empty() { return Err("executable name must not be empty".into()); }
+    if program.is_empty() {
+        return Err("executable name must not be empty".into());
+    }
     Ok((program, words))
 }
 
@@ -2429,39 +2882,86 @@ async fn run_background_job(
     cancellation: CancellationToken,
 ) {
     let started = Instant::now();
-    if cancellation.is_cancelled() { return; }
-    let Some(mut record) = ledger.get(BACKGROUND_JOB, &job_id).await.ok().flatten() else { return; };
-    if record.state != "queued" || cancellation.is_cancelled() { return; }
+    if cancellation.is_cancelled() {
+        return;
+    }
+    let Some(mut record) = ledger.get(BACKGROUND_JOB, &job_id).await.ok().flatten() else {
+        return;
+    };
+    if record.state != "queued" || cancellation.is_cancelled() {
+        return;
+    }
     record.body["started_at"] = json!(chrono::Utc::now().timestamp_millis() as f64 / 1000.0);
-    let Ok((mut record, _)) = ledger.put_and_append_event(BACKGROUND_JOB, &job_id, "running", record.body, Some(record.version), "job_started", json!({"at":crate::routes::iso_now()})).await else { return; };
+    let Ok((mut record, _)) = ledger
+        .put_and_append_event(
+            BACKGROUND_JOB,
+            &job_id,
+            "running",
+            record.body,
+            Some(record.version),
+            "job_started",
+            json!({"at":crate::routes::iso_now()}),
+        )
+        .await
+    else {
+        return;
+    };
     let mut arguments = json!({"program":program,"args":args,"yield_time_ms":1000,"max_output_tokens":8192,"tty":false});
-    if let Some(cwd) = working_dir { arguments["cwd"] = json!(cwd); }
-    if !env.is_empty() { arguments["env"] = json!(env); }
-    let initial = tools.invoke(ToolInvocation::new(format!("job:{job_id}:start"), "exec_command", arguments)
-        .with_origin(Origin::Product)
-        .with_owner_id(Some(owner_id.clone()))
-        .with_approval(ApprovalState::ApprovedOnce)
-        // The start-only call returns the managed session handle immediately. Keep this short
-        // operation alive through process registration so cancellation can terminate by ID.
-        .with_cancellation(CancellationToken::new())
-        .with_environment_overrides(env.clone())
-        .with_process_start_only(true)).await;
+    if let Some(cwd) = working_dir {
+        arguments["cwd"] = json!(cwd);
+    }
+    if !env.is_empty() {
+        arguments["env"] = json!(env);
+    }
+    let initial = tools
+        .invoke(
+            ToolInvocation::new(format!("job:{job_id}:start"), "exec_command", arguments)
+                .with_origin(Origin::Product)
+                .with_owner_id(Some(owner_id.clone()))
+                .with_approval(ApprovalState::ApprovedOnce)
+                // The start-only call returns the managed session handle immediately. Keep this short
+                // operation alive through process registration so cancellation can terminate by ID.
+                .with_cancellation(CancellationToken::new())
+                .with_environment_overrides(env.clone())
+                .with_process_start_only(true),
+        )
+        .await;
     let (output, _) = initial.into_parts();
     let mut stdout = redact_job_environment(&extract_exec_text(&output.content), &env);
     let mut stderr = String::new();
-    if output.is_error { stderr.push_str(&stdout); stdout.clear(); }
+    if output.is_error {
+        stderr.push_str(&stdout);
+        stdout.clear();
+    }
     truncate_job_output(&mut stdout, 800_000);
     truncate_job_output(&mut stderr, 800_000usize.saturating_sub(stdout.len()));
     let mut body = record.body.clone();
     body["stdout"] = json!(stdout);
     body["stderr"] = json!(stderr);
-    if let Some(session_id) = output.structured.as_ref().and_then(|value| value.get("session_id")).and_then(Value::as_u64) {
+    if let Some(session_id) = output
+        .structured
+        .as_ref()
+        .and_then(|value| value.get("session_id"))
+        .and_then(Value::as_u64)
+    {
         body["session_id"] = json!(session_id);
     }
-    let mut exit_code = output.structured.as_ref().and_then(|value| value.get("exit_code")).and_then(Value::as_i64);
+    let mut exit_code = output
+        .structured
+        .as_ref()
+        .and_then(|value| value.get("exit_code"))
+        .and_then(Value::as_i64);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_seconds);
-    let mut terminal_state = if output.is_error || exit_code.is_some_and(|code| code != 0) { "failed" } else { "completed" };
-    while let Some(session_id) = body.get("session_id").and_then(Value::as_u64).and_then(|value| u32::try_from(value).ok()) {
+    let mut terminal_state = if output.is_error || exit_code.is_some_and(|code| code != 0) {
+        "failed"
+    } else {
+        "completed"
+    };
+    while let Some(session_id) = body
+        .get("session_id")
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+    {
         if cancellation.is_cancelled() {
             let _ = tools.terminate_exec_session(session_id).await;
             terminal_state = "cancelled";
@@ -2474,20 +2974,40 @@ async fn run_background_job(
                 .with_origin(Origin::Product).with_owner_id(Some(owner_id.clone())).with_approval(ApprovalState::ApprovedOnce).with_cancellation(cancellation.clone())) => outcome.into_parts().0,
         };
         let chunk = redact_job_environment(&extract_exec_text(&poll.content), &env);
-        if poll.is_error { stderr.push_str(&chunk); } else { stdout.push_str(&chunk); }
+        if poll.is_error {
+            stderr.push_str(&chunk);
+        } else {
+            stdout.push_str(&chunk);
+        }
         truncate_job_output(&mut stdout, 800_000);
         truncate_job_output(&mut stderr, 800_000usize.saturating_sub(stdout.len()));
         let structured = poll.structured.unwrap_or(Value::Null);
-        exit_code = structured.get("exit_code").and_then(Value::as_i64).or(exit_code);
-        let session_alive = structured.get("session_id").and_then(Value::as_u64).is_some();
+        exit_code = structured
+            .get("exit_code")
+            .and_then(Value::as_i64)
+            .or(exit_code);
+        let session_alive = structured
+            .get("session_id")
+            .and_then(Value::as_u64)
+            .is_some();
         if !session_alive {
-            terminal_state = if poll.is_error || exit_code.is_some_and(|code| code != 0) { "failed" } else { "completed" };
-            let _ = body.as_object_mut().map(|object| object.remove("session_id"));
+            terminal_state = if poll.is_error || exit_code.is_some_and(|code| code != 0) {
+                "failed"
+            } else {
+                "completed"
+            };
+            let _ = body
+                .as_object_mut()
+                .map(|object| object.remove("session_id"));
         }
         body["stdout"] = json!(stdout);
         body["stderr"] = json!(stderr);
         body["exit_code"] = exit_code.map_or(Value::Null, |code| json!(code));
-        let next_state = if session_alive { "running" } else { terminal_state };
+        let next_state = if session_alive {
+            "running"
+        } else {
+            terminal_state
+        };
         match ledger.put_and_append_event(BACKGROUND_JOB, &job_id, next_state, body, Some(record.version), "job_output", json!({"stdout_bytes":stdout.len(),"stderr_bytes":stderr.len(),"terminal":!session_alive})).await {
             Ok((updated, _)) => record = updated,
             Err(error) => {
@@ -2497,9 +3017,13 @@ async fn run_background_job(
             }
         }
         body = record.body.clone();
-        if !session_alive { break; }
+        if !session_alive {
+            break;
+        }
     }
-    if cancellation.is_cancelled() { terminal_state = "cancelled"; }
+    if cancellation.is_cancelled() {
+        terminal_state = "cancelled";
+    }
     if matches!(terminal_state, "failed" | "timed_out") && exit_code.is_none() {
         exit_code = Some(-1);
     }
@@ -2509,7 +3033,11 @@ async fn run_background_job(
     body["execution_seconds"] = json!(started.elapsed().as_secs_f64());
     body["completed_at"] = json!(chrono::Utc::now().timestamp_millis() as f64 / 1000.0);
     if terminal_state == "failed" && body.get("error").is_none_or(Value::is_null) {
-        body["error"] = json!(if stderr.is_empty() { "command exited unsuccessfully" } else { stderr.as_str() });
+        body["error"] = json!(if stderr.is_empty() {
+            "command exited unsuccessfully"
+        } else {
+            stderr.as_str()
+        });
     }
     if let Err(error) = ledger.put_and_append_event(BACKGROUND_JOB, &job_id, terminal_state, body, Some(record.version), "job_finished", json!({"status":terminal_state,"exit_code":exit_code,"execution_seconds":started.elapsed().as_secs_f64()})).await {
         tracing::error!(job_id, %error, "could not persist terminal background job state");
@@ -2517,19 +3045,28 @@ async fn run_background_job(
 }
 
 fn extract_exec_text(content: &str) -> String {
-    content.split_once("Output:\n").map(|(_, output)| output.to_owned()).unwrap_or_else(|| content.to_owned())
+    content
+        .split_once("Output:\n")
+        .map(|(_, output)| output.to_owned())
+        .unwrap_or_else(|| content.to_owned())
 }
 
 fn redact_job_environment(output: &str, env: &BTreeMap<String, String>) -> String {
-    env.values().filter(|value| !value.is_empty()).fold(output.to_owned(), |text, secret| {
-        text.replace(secret, "[REDACTED]")
-    })
+    env.values()
+        .filter(|value| !value.is_empty())
+        .fold(output.to_owned(), |text, secret| {
+            text.replace(secret, "[REDACTED]")
+        })
 }
 
 fn truncate_job_output(output: &mut String, max_bytes: usize) {
-    if output.len() <= max_bytes { return; }
+    if output.len() <= max_bytes {
+        return;
+    }
     let mut boundary = max_bytes.min(output.len());
-    while !output.is_char_boundary(boundary) { boundary -= 1; }
+    while !output.is_char_boundary(boundary) {
+        boundary -= 1;
+    }
     output.truncate(boundary);
 }
 
@@ -2537,8 +3074,7 @@ fn truncate_job_output(output: &mut String, max_bytes: usize) {
 mod background_job_tests {
     use super::{
         normalized_loopback_models_url, parse_job_command, redact_job_environment,
-        should_clear_provider_api_key,
-        truncate_job_output, valid_job_env_name,
+        should_clear_provider_api_key, truncate_job_output, valid_job_env_name,
     };
     use std::collections::BTreeMap;
 
@@ -2557,7 +3093,10 @@ mod background_job_tests {
         assert!(!valid_job_env_name("9INVALID"));
         assert!(!valid_job_env_name("PATH=other"));
         let env = BTreeMap::from([("CI_TOKEN".to_owned(), "secret-value".to_owned())]);
-        assert_eq!(redact_job_environment("printed secret-value", &env), "printed [REDACTED]");
+        assert_eq!(
+            redact_job_environment("printed secret-value", &env),
+            "printed [REDACTED]"
+        );
     }
 
     #[test]
@@ -2588,13 +3127,41 @@ mod background_job_tests {
 
     #[tokio::test]
     async fn provider_endpoint_policy_allows_https_and_explicit_localhost_only() {
-        assert!(super::validate_provider_base_url("http://127.0.0.1:11434/v1", true).await.is_ok());
-        assert!(super::validate_provider_base_url("http://127.0.0.1:11434/v1", false).await.is_err());
-        assert!(super::validate_provider_base_url("http://10.0.0.4/v1", true).await.is_err());
-        assert!(super::validate_provider_base_url("https://169.254.169.254/latest", false).await.is_err());
-        assert!(super::validate_provider_base_url("https://user:pass@api.example.com/v1", false).await.is_err());
-        assert!(super::validate_provider_resolved_addresses("api.example.com", &["8.8.8.8".parse().unwrap()]).is_ok());
-        assert!(super::validate_provider_resolved_addresses("rebind.example", &["10.0.0.2".parse().unwrap()]).is_err());
+        assert!(
+            super::validate_provider_base_url("http://127.0.0.1:11434/v1", true)
+                .await
+                .is_ok()
+        );
+        assert!(
+            super::validate_provider_base_url("http://127.0.0.1:11434/v1", false)
+                .await
+                .is_err()
+        );
+        assert!(
+            super::validate_provider_base_url("http://10.0.0.4/v1", true)
+                .await
+                .is_err()
+        );
+        assert!(
+            super::validate_provider_base_url("https://169.254.169.254/latest", false)
+                .await
+                .is_err()
+        );
+        assert!(
+            super::validate_provider_base_url("https://user:pass@api.example.com/v1", false)
+                .await
+                .is_err()
+        );
+        assert!(super::validate_provider_resolved_addresses(
+            "api.example.com",
+            &["8.8.8.8".parse().unwrap()]
+        )
+        .is_ok());
+        assert!(super::validate_provider_resolved_addresses(
+            "rebind.example",
+            &["10.0.0.2".parse().unwrap()]
+        )
+        .is_err());
         assert!(super::validate_provider_resolved_addresses("empty.example", &[]).is_err());
     }
 
@@ -2603,11 +3170,23 @@ mod background_job_tests {
         let headers = super::validate_provider_headers(&serde_json::json!({
             "HTTP-Referer": "https://phoenix.example",
             "Authorization": "Bearer private-gateway-token",
-        })).unwrap();
-        assert_eq!(headers.get("http-referer").map(String::as_str), Some("https://phoenix.example"));
-        assert_eq!(headers.get("authorization").map(String::as_str), Some("Bearer private-gateway-token"));
-        assert!(super::validate_provider_headers(&serde_json::json!({"Host": "internal"})).is_err());
-        assert!(super::validate_provider_headers(&serde_json::json!({"X-Title": "unsafe\r\nInjected: yes"})).is_err());
+        }))
+        .unwrap();
+        assert_eq!(
+            headers.get("http-referer").map(String::as_str),
+            Some("https://phoenix.example")
+        );
+        assert_eq!(
+            headers.get("authorization").map(String::as_str),
+            Some("Bearer private-gateway-token")
+        );
+        assert!(
+            super::validate_provider_headers(&serde_json::json!({"Host": "internal"})).is_err()
+        );
+        assert!(super::validate_provider_headers(
+            &serde_json::json!({"X-Title": "unsafe\r\nInjected: yes"})
+        )
+        .is_err());
         assert!(super::validate_provider_headers(&serde_json::json!({"X-Title": true})).is_err());
         assert!(super::valid_env_name("PHOENIX_PROVIDER_TOKEN"));
         assert!(!super::valid_env_name("9INVALID"));
@@ -2616,10 +3195,26 @@ mod background_job_tests {
 
     #[test]
     fn explicit_null_provider_key_clears_only_without_a_replacement() {
-        assert!(should_clear_provider_api_key(&serde_json::json!({"api_key": null}), false, false));
-        assert!(!should_clear_provider_api_key(&serde_json::json!({}), false, false));
-        assert!(!should_clear_provider_api_key(&serde_json::json!({"api_key": null}), true, false));
-        assert!(!should_clear_provider_api_key(&serde_json::json!({"api_key": null}), false, true));
+        assert!(should_clear_provider_api_key(
+            &serde_json::json!({"api_key": null}),
+            false,
+            false
+        ));
+        assert!(!should_clear_provider_api_key(
+            &serde_json::json!({}),
+            false,
+            false
+        ));
+        assert!(!should_clear_provider_api_key(
+            &serde_json::json!({"api_key": null}),
+            true,
+            false
+        ));
+        assert!(!should_clear_provider_api_key(
+            &serde_json::json!({"api_key": null}),
+            false,
+            true
+        ));
     }
 }
 
@@ -2628,7 +3223,9 @@ async fn job_logs(
     principal: Principal,
     Path(job_id): Path<String>,
 ) -> Response {
-    if !job_permission(&state, &principal, Action::Read) { return job_authorization_error(&principal); }
+    if !job_permission(&state, &principal, Action::Read) {
+        return job_authorization_error(&principal);
+    }
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,

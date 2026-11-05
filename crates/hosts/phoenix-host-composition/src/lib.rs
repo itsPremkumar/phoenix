@@ -1014,6 +1014,7 @@ pub async fn build_tooling_with(
             continue;
         }
         if id == phoenix_cognition::CognitionPlugin::ID
+            || id == phoenix_goals_core::GoalsPlugin::ID
             || id == phoenix_swarm::SwarmPlugin::ID
             || id == phoenix_swarm::SwarmsApiPlugin::ID
             || id == phoenix_subagents::SurrealSubagentStorePlugin::ID
@@ -1021,9 +1022,8 @@ pub async fn build_tooling_with(
             || id == phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID
         {
             // These feature plugins default on when composed, while an explicit operator
-            // disable remains authoritative. Grant service registration and — where a
-            // plugin's manifest declares its HTTP surface (the graph panel) — the route
-            // registration it needs; nothing beyond what the manifest requests.
+            // disable remains authoritative. Grant service registration and route
+            // registration only when the manifest declares each capability.
             let activation = plugin_config.entry(id.clone()).or_default();
             activation.grants.insert("services.register".into());
             let requested = plugin.manifest().requested_permissions;

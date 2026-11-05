@@ -34,10 +34,9 @@ impl PhoenixPlugin for CodeIntelPlugin {
     fn manifest(&self) -> PluginManifest {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("developer", "codeintel"));
-        manifest.capabilities.extend([
-            "codeintel.repomap".into(),
-            "codeintel.ast".into(),
-        ]);
+        manifest
+            .capabilities
+            .extend(["codeintel.repomap".into(), "codeintel.ast".into()]);
         manifest
             .requested_permissions
             .insert("developer.codeintel".into());
@@ -51,10 +50,7 @@ impl PhoenixPlugin for CodeIntelPlugin {
         // The code intelligence HTTP surface is plugin-owned and required; a host that cannot
         // mount it fails this activation instead of hiding the surface.
         context
-            .register_required_route(
-                format!("/api/plugins/{}/v1", Self::ID),
-                create_router(),
-            )
+            .register_required_route(format!("/api/plugins/{}/v1", Self::ID), create_router())
             .map_err(|error| error.to_string())?;
         tracing::info!(plugin = Self::ID, "codeintel plugin activated");
         Ok(())

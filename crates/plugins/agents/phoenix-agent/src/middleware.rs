@@ -10,8 +10,8 @@
 //! Middleware is installed on an [`crate::AgentRunner`] and applies to the main turn
 //! loop. It is not persisted: the host process owns the middleware lifecycle.
 
-use std::sync::Arc;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::RwLock;
 
 use phoenix_core::{ToolCall, ToolOutput};
@@ -92,9 +92,14 @@ impl AgentMiddlewareRegistry {
         factory: AgentMiddlewareFactory,
     ) -> Result<(), String> {
         let plugin_id = plugin_id.into();
-        let mut entries = self.entries.write().unwrap_or_else(|poison| poison.into_inner());
+        let mut entries = self
+            .entries
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
         if entries.contains_key(&plugin_id) {
-            return Err(format!("middleware plugin `{plugin_id}` is already registered"));
+            return Err(format!(
+                "middleware plugin `{plugin_id}` is already registered"
+            ));
         }
         entries.insert(plugin_id, MiddlewareRegistration { priority, factory });
         Ok(())
@@ -232,10 +237,7 @@ impl MiddlewareStack {
 
     pub fn on_run_finished(&self, context: &MiddlewareContext) {
         for middleware in &self.entries {
-            guard(
-                || middleware.on_run_finished(context),
-                "on_run_finished",
-            );
+            guard(|| middleware.on_run_finished(context), "on_run_finished");
         }
     }
 }

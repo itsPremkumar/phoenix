@@ -49,7 +49,11 @@ pub struct CouncilReviewSession {
 }
 
 impl CouncilReviewSession {
-    pub fn new(task_id: impl Into<String>, proposal_summary: impl Into<String>, threshold: f32) -> Self {
+    pub fn new(
+        task_id: impl Into<String>,
+        proposal_summary: impl Into<String>,
+        threshold: f32,
+    ) -> Self {
         Self {
             session_id: format!("council_{}", uuid::Uuid::new_v4().simple()),
             task_id: task_id.into(),

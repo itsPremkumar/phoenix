@@ -298,8 +298,15 @@ impl TriggerRegistry {
     /// Register a trigger. Duplicate ids are refused — a binding that can be
     /// silently replaced is a binding that can be silently widened.
     pub fn register(&mut self, registration: TriggerRegistration) -> Result<(), String> {
-        if self.registrations.iter().any(|existing| existing.id == registration.id) {
-            return Err(format!("trigger id `{}` is already registered", registration.id));
+        if self
+            .registrations
+            .iter()
+            .any(|existing| existing.id == registration.id)
+        {
+            return Err(format!(
+                "trigger id `{}` is already registered",
+                registration.id
+            ));
         }
         self.registrations.push(registration);
         Ok(())
@@ -308,13 +315,18 @@ impl TriggerRegistry {
     /// Unregister by id; returns whether anything was removed.
     pub fn unregister(&mut self, id: &str) -> bool {
         let before = self.registrations.len();
-        self.registrations.retain(|registration| registration.id != id);
+        self.registrations
+            .retain(|registration| registration.id != id);
         before != self.registrations.len()
     }
 
     /// Enable or disable a trigger by id.
     pub fn set_enabled(&mut self, id: &str, enabled: bool) -> bool {
-        match self.registrations.iter_mut().find(|registration| registration.id == id) {
+        match self
+            .registrations
+            .iter_mut()
+            .find(|registration| registration.id == id)
+        {
             Some(registration) => {
                 registration.enabled = enabled;
                 true
@@ -363,13 +375,38 @@ mod tests {
     #[test]
     fn families_round_trip_and_count_thirty_two() {
         for id in [
-            "deadline", "schedule", "heartbeat", "filesystem", "git", "ci", "lifecycle",
-            "resource_threshold", "anomaly", "state_transition", "completion", "failure",
-            "webhook", "message", "project_state", "goal_discrepancy", "predicted_need",
-            "missing_knowledge", "dependency_ready", "resource_available", "habit",
-            "user_activity", "knowledge_update", "policy_expiry", "retry_timer",
-            "human_response", "agent_handoff", "evaluation_drift", "security",
-            "data_freshness", "external_agent", "manual_nudge",
+            "deadline",
+            "schedule",
+            "heartbeat",
+            "filesystem",
+            "git",
+            "ci",
+            "lifecycle",
+            "resource_threshold",
+            "anomaly",
+            "state_transition",
+            "completion",
+            "failure",
+            "webhook",
+            "message",
+            "project_state",
+            "goal_discrepancy",
+            "predicted_need",
+            "missing_knowledge",
+            "dependency_ready",
+            "resource_available",
+            "habit",
+            "user_activity",
+            "knowledge_update",
+            "policy_expiry",
+            "retry_timer",
+            "human_response",
+            "agent_handoff",
+            "evaluation_drift",
+            "security",
+            "data_freshness",
+            "external_agent",
+            "manual_nudge",
         ] {
             assert!(TriggerFamily::parse(id).is_some(), "{id} should parse");
         }

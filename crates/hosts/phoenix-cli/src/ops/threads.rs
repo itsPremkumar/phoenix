@@ -12,9 +12,8 @@ struct ThreadRepositories {
 }
 
 async fn repositories(config: &Config) -> Result<ThreadRepositories> {
-    let surreal =
-        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
-            .map_err(anyhow::Error::msg)?;
+    let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+        .map_err(anyhow::Error::msg)?;
     let repositories =
         phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
     Ok(ThreadRepositories {

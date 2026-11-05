@@ -117,7 +117,8 @@ impl ProviderAdapter {
     ) -> PResult<Self> {
         if hostname.trim().is_empty() || addresses.is_empty() {
             return Err(phoenix_core::PhoenixError::Invalid(
-                "pinned provider adapters require a hostname and at least one resolved address".into(),
+                "pinned provider adapters require a hostname and at least one resolved address"
+                    .into(),
             ));
         }
         Self::build(cfg, Some((hostname.to_owned(), addresses.to_vec())))
@@ -127,8 +128,8 @@ impl ProviderAdapter {
         cfg: AdapterConfig,
         pinned_addresses: Option<(String, Vec<SocketAddr>)>,
     ) -> PResult<Self> {
-        let mut builder = reqwest::Client::builder()
-            .timeout(Duration::from_millis(cfg.timeout_ms.max(1)));
+        let mut builder =
+            reqwest::Client::builder().timeout(Duration::from_millis(cfg.timeout_ms.max(1)));
         if let Some((hostname, addresses)) = pinned_addresses {
             builder = builder
                 .redirect(reqwest::redirect::Policy::none())
@@ -254,14 +255,23 @@ impl ProviderAdapter {
         }
         match self.inner.kind {
             ProviderKind::Anthropic => {
-                if !self.inner.headers.keys().any(|name| name.eq_ignore_ascii_case("x-api-key")) {
+                if !self
+                    .inner
+                    .headers
+                    .keys()
+                    .any(|name| name.eq_ignore_ascii_case("x-api-key"))
+                {
                     headers.push(("x-api-key".into(), self.inner.api_key.expose().to_string()));
                 }
                 headers.push(("anthropic-version".into(), "2023-06-01".into()));
             }
             ProviderKind::OpenAiCompatible | ProviderKind::Ollama => {
                 if !self.inner.api_key.is_empty()
-                    && !self.inner.headers.keys().any(|name| name.eq_ignore_ascii_case("authorization"))
+                    && !self
+                        .inner
+                        .headers
+                        .keys()
+                        .any(|name| name.eq_ignore_ascii_case("authorization"))
                 {
                     headers.push((
                         "Authorization".into(),
@@ -293,7 +303,11 @@ impl ProviderAdapter {
         match self.inner.kind {
             ProviderKind::Gemini
                 if !self.inner.api_key.is_empty()
-                    && !self.inner.headers.keys().any(|name| name.eq_ignore_ascii_case("x-goog-api-key")) =>
+                    && !self
+                        .inner
+                        .headers
+                        .keys()
+                        .any(|name| name.eq_ignore_ascii_case("x-goog-api-key")) =>
             {
                 format!("{}{}?key={}", base, path, self.inner.api_key.expose())
             }
@@ -315,7 +329,12 @@ impl ProviderAdapter {
         let mut rb = self.inner.client.request(reqwest::Method::POST, &url);
         match self.inner.kind {
             ProviderKind::Anthropic => {
-                if !self.inner.headers.keys().any(|name| name.eq_ignore_ascii_case("x-api-key")) {
+                if !self
+                    .inner
+                    .headers
+                    .keys()
+                    .any(|name| name.eq_ignore_ascii_case("x-api-key"))
+                {
                     rb = rb.header("x-api-key", self.inner.api_key.expose());
                 }
                 rb = rb
@@ -324,7 +343,11 @@ impl ProviderAdapter {
             }
             ProviderKind::OpenAiCompatible | ProviderKind::Ollama => {
                 if !self.inner.api_key.is_empty()
-                    && !self.inner.headers.keys().any(|name| name.eq_ignore_ascii_case("authorization"))
+                    && !self
+                        .inner
+                        .headers
+                        .keys()
+                        .any(|name| name.eq_ignore_ascii_case("authorization"))
                 {
                     rb = rb.header(
                         "Authorization",

@@ -16,7 +16,7 @@ use crate::automations::{
 };
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_plugins::{PhoenixTool, PluginContext};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 /// Linked extension: the persisted automation scheduler.
 pub struct AutomationManageTool {
@@ -481,7 +481,8 @@ mod tests {
     use tempfile::tempdir;
 
     fn tool(dir: &tempfile::TempDir) -> AutomationManageTool {
-        let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("automations.db")).unwrap();
+        let store =
+            phoenix_storage_surrealdb::Store::new(&dir.path().join("automations.db")).unwrap();
         AutomationManageTool::new(store)
     }
 

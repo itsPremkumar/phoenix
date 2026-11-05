@@ -7,7 +7,7 @@ use serde_json::Value;
 use tokio::sync::Notify;
 
 use crate::commit::{Seq, Tx};
-use crate::doc::{AgentConfig, DOC_AGENT, DOC_INBOX, InboxDoc, InboxItem};
+use crate::doc::{AgentConfig, InboxDoc, InboxItem, DOC_AGENT, DOC_INBOX};
 use crate::entry::{Entry, EntryData};
 use crate::error::HarnessError;
 use crate::harness::Harness;
@@ -70,7 +70,10 @@ impl ConversationHandle {
 
         // Idempotent resubmission.
         if let Some(request_id) = &input.request_id {
-            if let Some(existing) = self.harness.find_submission_by_request(&self.id, request_id) {
+            if let Some(existing) = self
+                .harness
+                .find_submission_by_request(&self.id, request_id)
+            {
                 return Ok(SubmissionHandle {
                     harness: self.harness.clone(),
                     id: existing.id,
@@ -128,7 +131,11 @@ impl ConversationHandle {
         if !busy {
             let mut tx = Tx::new(self.harness.clock().now());
             tx.upsert_submission(submission.clone());
-            if let SubmissionPayload::Input { content, attachments } = &submission.payload {
+            if let SubmissionPayload::Input {
+                content,
+                attachments,
+            } = &submission.payload
+            {
                 tx.entry(
                     &self.id,
                     Entry::USER,
@@ -141,7 +148,9 @@ impl ConversationHandle {
             }
             let batch = self.harness.resolve_batch(tx)?;
             self.harness.write_batch(batch, ctx).await?;
-            self.harness.start_run(&self.id, &submission_id, ctx).await?;
+            self.harness
+                .start_run(&self.id, &submission_id, ctx)
+                .await?;
             return Ok(SubmissionHandle {
                 harness: self.harness.clone(),
                 id: submission_id,
@@ -165,7 +174,11 @@ impl ConversationHandle {
                         _ => "follow_up".to_string(),
                     },
                 });
-                tx.doc_set(&self.id, DOC_INBOX, serde_json::to_value(inbox).expect("inbox"));
+                tx.doc_set(
+                    &self.id,
+                    DOC_INBOX,
+                    serde_json::to_value(inbox).expect("inbox"),
+                );
                 let batch = self.harness.resolve_batch(tx)?;
                 self.harness.write_batch(batch, ctx).await?;
                 Ok(SubmissionHandle {
@@ -183,7 +196,11 @@ impl ConversationHandle {
         self.harness
             .commit(
                 Box::new(move |tx: &mut Tx| {
-                    tx.doc_set(&id, DOC_AGENT, serde_json::to_value(&config).expect("agent"));
+                    tx.doc_set(
+                        &id,
+                        DOC_AGENT,
+                        serde_json::to_value(&config).expect("agent"),
+                    );
                     Ok(())
                 }),
                 ctx,
@@ -234,7 +251,11 @@ impl ConversationHandle {
                 Box::new({
                     let id = self.id.clone();
                     move |tx: &mut Tx| {
-                        tx.doc_set(&id, DOC_INBOX, serde_json::to_value(InboxDoc::default()).expect("inbox"));
+                        tx.doc_set(
+                            &id,
+                            DOC_INBOX,
+                            serde_json::to_value(InboxDoc::default()).expect("inbox"),
+                        );
                         Ok(())
                     }
                 }),
@@ -275,7 +296,11 @@ impl ConversationHandle {
     /// Fork a new conversation from a transcript point. Forking does NOT roll
     /// back files — filesystem state is env-level, not transcript-level. The
     /// fork gets a fresh provider identity (fresh prompt-cache session).
-    pub async fn fork(&self, entry_id: &str, ctx: &Ctx) -> Result<ConversationHandle, HarnessError> {
+    pub async fn fork(
+        &self,
+        entry_id: &str,
+        ctx: &Ctx,
+    ) -> Result<ConversationHandle, HarnessError> {
         let entries = self.harness.all_entries(&self.id);
         let cut = entries
             .iter()

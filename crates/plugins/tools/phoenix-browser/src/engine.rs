@@ -309,7 +309,10 @@ pub async fn launch(
 }
 
 /// Launch `obscura serve --port {port}` and wait for its CDP WebSocket.
-pub async fn launch_obscura(spec: &LaunchSpec, debug_port: u16) -> Result<LaunchedEngine, BrowserError> {
+pub async fn launch_obscura(
+    spec: &LaunchSpec,
+    debug_port: u16,
+) -> Result<LaunchedEngine, BrowserError> {
     let binary = resolve_obscura_binary(spec)
         .await
         .map_err(BrowserError::from)?;
@@ -342,7 +345,10 @@ pub async fn launch_obscura(spec: &LaunchSpec, debug_port: u16) -> Result<Launch
 
 /// Launch a Chromium-family browser with a fresh disposable profile and wait
 /// for its HTTP DevTools discovery endpoint.
-pub async fn launch_chromium(debug_port: u16, headless: bool) -> Result<LaunchedEngine, BrowserError> {
+pub async fn launch_chromium(
+    debug_port: u16,
+    headless: bool,
+) -> Result<LaunchedEngine, BrowserError> {
     let config = crate::BrowserConfig::default();
     let Some(binary) = config.detect_binary() else {
         return Err(BrowserError::NotAvailable);
@@ -352,7 +358,10 @@ pub async fn launch_chromium(debug_port: u16, headless: bool) -> Result<Launched
 
 /// Launch chrome-headless-shell (auto-downloaded from Chrome for Testing) and
 /// wait for its HTTP DevTools discovery endpoint.
-pub async fn launch_headless_shell(spec: &LaunchSpec, debug_port: u16) -> Result<LaunchedEngine, BrowserError> {
+pub async fn launch_headless_shell(
+    spec: &LaunchSpec,
+    debug_port: u16,
+) -> Result<LaunchedEngine, BrowserError> {
     let install_dir = engine_install_dir(&spec.install_dir, || {
         crate::setup::headless_shell_install_dir()
     });
@@ -369,10 +378,12 @@ pub async fn launch_headless_shell(spec: &LaunchSpec, debug_port: u16) -> Result
 /// Launch `lightpanda serve` (auto-downloaded from its releases) and wait for
 /// its CDP WebSocket. Lightpanda publishes no Windows builds; there the
 /// resolver can only succeed through `PHOENIX_LIGHTPANDA_BIN`.
-pub async fn launch_lightpanda(spec: &LaunchSpec, debug_port: u16) -> Result<LaunchedEngine, BrowserError> {
-    let install_dir = engine_install_dir(&spec.install_dir, || {
-        crate::setup::lightpanda_install_dir()
-    });
+pub async fn launch_lightpanda(
+    spec: &LaunchSpec,
+    debug_port: u16,
+) -> Result<LaunchedEngine, BrowserError> {
+    let install_dir =
+        engine_install_dir(&spec.install_dir, || crate::setup::lightpanda_install_dir());
     let version = std::env::var("PHOENIX_LIGHTPANDA_VERSION")
         .unwrap_or_else(|_| spec.lightpanda_version.clone());
     let binary = crate::setup::ensure_lightpanda(&install_dir, &version)
@@ -567,13 +578,18 @@ mod tests {
             engine: Engine::HeadlessShell,
             ..BrowserConfig::default()
         };
-        let session = BrowserSession::launch(config).await.expect("launch headless shell");
+        let session = BrowserSession::launch(config)
+            .await
+            .expect("launch headless shell");
         assert_eq!(session.engine, Engine::HeadlessShell);
         let page = session
             .new_page("data:text/html,<h1 id=hi>hello cdp-complete</h1>")
             .await
             .expect("new page");
-        assert!(session.wait_for(&page, "#hi", 5_000).await.expect("wait_for"));
+        assert!(session
+            .wait_for(&page, "#hi", 5_000)
+            .await
+            .expect("wait_for"));
         let text = session.find(&page, "h1").await.expect("find");
         assert!(text.iter().any(|t| t.contains("hello cdp-complete")));
         session.shutdown().await;
@@ -588,9 +604,15 @@ mod tests {
         let session = BrowserSession::launch(BrowserConfig::default())
             .await
             .expect("launch default engine (obscura)");
-        let mut page = session.new_page("https://example.com").await.expect("open page");
+        let mut page = session
+            .new_page("https://example.com")
+            .await
+            .expect("open page");
         assert!(
-            session.wait_for(&page, "body", 15_000).await.expect("wait_for"),
+            session
+                .wait_for(&page, "body", 15_000)
+                .await
+                .expect("wait_for"),
             "the live page never rendered"
         );
         let content = session.content(&page).await.expect("extract live content");
@@ -607,7 +629,10 @@ mod tests {
             .find(|open| open.target_id == page.target_id)
             .map(|open| open.title)
             .unwrap_or_default();
-        assert!(title.contains("Example Domain"), "unexpected title: {title:?}");
+        assert!(
+            title.contains("Example Domain"),
+            "unexpected title: {title:?}"
+        );
         // Re-navigate on the same session — real research reads many pages.
         let title = session
             .evaluate(
@@ -616,8 +641,13 @@ mod tests {
             )
             .await
             .expect("in-page fetch");
-        assert!(title.get("value").is_some(), "in-page fetch returned {title:?}");
-        let _ = session.navigate(&mut page, "https://www.iana.org/help/example-domains").await;
+        assert!(
+            title.get("value").is_some(),
+            "in-page fetch returned {title:?}"
+        );
+        let _ = session
+            .navigate(&mut page, "https://www.iana.org/help/example-domains")
+            .await;
         session.shutdown().await;
     }
 

@@ -384,23 +384,81 @@ async fn facade_scope_rebinding_does_not_reuse_another_owners_bot_configuration(
 async fn global_kill_switch_fences_unassigned_task_claims() {
     let repositories = SurrealRepositories::open_in_memory("alice").await.unwrap();
     let goal_id = GoalId::new();
-    repositories.tasks.insert_goal(&GoalRow {
-        id: goal_id.to_string(), title: "claim gate".into(), description: None,
-        state: "active".into(), plan: None, created_at: chrono::Utc::now().to_rfc3339(),
-        updated_at: None, completed_at: None, budget: None, result: None,
-    }).await.unwrap();
+    repositories
+        .tasks
+        .insert_goal(&GoalRow {
+            id: goal_id.to_string(),
+            title: "claim gate".into(),
+            description: None,
+            state: "active".into(),
+            plan: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            updated_at: None,
+            completed_at: None,
+            budget: None,
+            result: None,
+        })
+        .await
+        .unwrap();
     let task_id = phoenix_core::TaskId::new();
-    repositories.tasks.insert_task(&phoenix_storage_surrealdb::TaskRow {
-        id: task_id.to_string(), goal_id: goal_id.to_string(), parent_id: None,
-        title: "work".into(), description: None, role: None, state: "pending".into(),
-        priority: 0, acceptance: None, result: None, error: None, attempts: 0,
-        max_attempts: 1, model: None, created_at: chrono::Utc::now().to_rfc3339(),
-        updated_at: None, started_at: None, ended_at: None, tokens_in: 0,
-        tokens_out: 0, cost_micros: 0, owner_agent: None,
-    }).await.unwrap();
-    repositories.bots.set_kill_switch(true, Some("operator freeze"), "operator").await.unwrap();
-    assert!(repositories.tasks.claim_next_task("worker", 1, 30).await.unwrap().is_none());
-    assert_eq!(repositories.tasks.get_task(task_id).await.unwrap().unwrap().state, "pending");
-    repositories.bots.set_kill_switch(false, None, "operator").await.unwrap();
-    assert!(repositories.tasks.claim_next_task("worker", 1, 30).await.unwrap().is_some());
+    repositories
+        .tasks
+        .insert_task(&phoenix_storage_surrealdb::TaskRow {
+            id: task_id.to_string(),
+            goal_id: goal_id.to_string(),
+            parent_id: None,
+            title: "work".into(),
+            description: None,
+            role: None,
+            state: "pending".into(),
+            priority: 0,
+            acceptance: None,
+            result: None,
+            error: None,
+            attempts: 0,
+            max_attempts: 1,
+            model: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            updated_at: None,
+            started_at: None,
+            ended_at: None,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_micros: 0,
+            owner_agent: None,
+        })
+        .await
+        .unwrap();
+    repositories
+        .bots
+        .set_kill_switch(true, Some("operator freeze"), "operator")
+        .await
+        .unwrap();
+    assert!(repositories
+        .tasks
+        .claim_next_task("worker", 1, 30)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        repositories
+            .tasks
+            .get_task(task_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        "pending"
+    );
+    repositories
+        .bots
+        .set_kill_switch(false, None, "operator")
+        .await
+        .unwrap();
+    assert!(repositories
+        .tasks
+        .claim_next_task("worker", 1, 30)
+        .await
+        .unwrap()
+        .is_some());
 }

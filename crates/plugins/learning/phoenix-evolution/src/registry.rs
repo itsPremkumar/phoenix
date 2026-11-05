@@ -434,8 +434,8 @@ fn candidate_from_row(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::tempdir;
     use phoenix_storage_surrealdb::Store;
+    use tempfile::tempdir;
 
     async fn registry() -> (tempfile::TempDir, CandidateRegistry) {
         let dir = tempdir().unwrap();

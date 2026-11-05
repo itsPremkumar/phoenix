@@ -9,7 +9,9 @@ use thiserror::Error;
 use tokio::{sync::Semaphore, time::timeout};
 use tokio_util::sync::CancellationToken;
 
-use crate::skill_evolution::{resolve_skill_file, validate_skill_candidate, EvolutionRegistry, SkillConstraints};
+use crate::skill_evolution::{
+    resolve_skill_file, validate_skill_candidate, EvolutionRegistry, SkillConstraints,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EvaluationExample {

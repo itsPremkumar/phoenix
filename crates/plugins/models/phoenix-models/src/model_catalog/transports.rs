@@ -57,7 +57,9 @@ pub fn prime_inference_offline_entries() -> Vec<Model> {
         .iter()
         .filter(|model| {
             model.provider == "prime-inference"
-                && !crate::model_catalog::prime_inference::is_private_prime_inference_model_id(&model.id)
+                && !crate::model_catalog::prime_inference::is_private_prime_inference_model_id(
+                    &model.id,
+                )
         })
         .cloned()
         .collect()

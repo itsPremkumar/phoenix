@@ -92,7 +92,10 @@ impl Budget {
                 requested.max_concurrent_children,
             ),
             max_depth: Self::resolve_axis(self.max_depth, requested.max_depth),
-            max_summary_chars: Self::resolve_axis(self.max_summary_chars, requested.max_summary_chars),
+            max_summary_chars: Self::resolve_axis(
+                self.max_summary_chars,
+                requested.max_summary_chars,
+            ),
         }
     }
 
@@ -112,11 +115,7 @@ impl Budget {
             Ok(())
         };
         check("max_steps", self.max_steps, requested.max_steps)?;
-        check(
-            "timeout_secs",
-            self.timeout_secs,
-            requested.timeout_secs,
-        )?;
+        check("timeout_secs", self.timeout_secs, requested.timeout_secs)?;
         check(
             "max_concurrent_children",
             self.max_concurrent_children.map(u64::from),
@@ -221,7 +220,9 @@ mod tests {
             .narrow_to(&Budget::with_steps(500))
             .expect_err("widening is refused");
         assert!(
-            error.to_string().contains("requested max_steps 500 exceeds"),
+            error
+                .to_string()
+                .contains("requested max_steps 500 exceeds"),
             "{error}"
         );
         assert!(parent.narrow_to(&Budget::with_steps(10)).is_ok());
@@ -237,7 +238,11 @@ mod tests {
         assert_eq!(parent.child_budget().max_depth, Some(2));
         assert_eq!(parent.child_budget().child_budget().max_depth, Some(1));
         assert_eq!(
-            parent.child_budget().child_budget().child_budget().max_depth,
+            parent
+                .child_budget()
+                .child_budget()
+                .child_budget()
+                .max_depth,
             Some(0)
         );
     }

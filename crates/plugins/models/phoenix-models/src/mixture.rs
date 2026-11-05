@@ -155,7 +155,11 @@ impl MixtureEngine {
                 )
                 .with_max_tokens(max_tokens);
                 let result = router.complete(&request).await;
-                (model, result, started.elapsed().as_millis().min(u64::MAX as u128) as u64)
+                (
+                    model,
+                    result,
+                    started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                )
             }
         }))
         .await;

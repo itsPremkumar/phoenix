@@ -49,19 +49,39 @@ fn validate_bind_address(addr: SocketAddr) -> Result<()> {
 fn route_table() -> String {
     let routes = [
         ("POST", "/api/swarms/:swarm_id/workers/register", "operator"),
-        ("POST", "/api/swarms/:swarm_id/workers/:worker_id/heartbeat", "worker"),
+        (
+            "POST",
+            "/api/swarms/:swarm_id/workers/:worker_id/heartbeat",
+            "worker",
+        ),
         ("GET", "/api/swarms/:swarm_id/workers", "operator"),
-        ("POST", "/api/swarms/:swarm_id/workers/:worker_id/drain", "operator"),
-        ("POST", "/api/swarms/:swarm_id/credentials/revoke", "operator"),
+        (
+            "POST",
+            "/api/swarms/:swarm_id/workers/:worker_id/drain",
+            "operator",
+        ),
+        (
+            "POST",
+            "/api/swarms/:swarm_id/credentials/revoke",
+            "operator",
+        ),
         ("GET", "/api/swarms/:swarm_id/leases", "operator"),
-        ("POST", "/api/swarms/:swarm_id/tasks/:task_id/reassign", "operator"),
+        (
+            "POST",
+            "/api/swarms/:swarm_id/tasks/:task_id/reassign",
+            "operator",
+        ),
         ("GET", "/api/swarms/:swarm_id/messages", "operator"),
         ("POST", "/api/swarms/:swarm_id/messages", "worker"),
         ("GET", "/api/swarms/:swarm_id/blackboard", "worker"),
         ("POST", "/api/swarms/:swarm_id/blackboard", "worker"),
         ("GET", "/api/swarms/:swarm_id/plans", "worker"),
         ("POST", "/api/swarms/:swarm_id/plans", "worker(propose)"),
-        ("POST", "/api/swarms/:swarm_id/plans/:plan_id/activate", "operator"),
+        (
+            "POST",
+            "/api/swarms/:swarm_id/plans/:plan_id/activate",
+            "operator",
+        ),
         ("GET", "/api/swarms/:swarm_id/telemetry", "operator"),
         ("GET", "/api/swarms/:swarm_id/events", "operator"),
     ];

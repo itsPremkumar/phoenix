@@ -53,13 +53,14 @@ async fn list_roster(State(state): State<WorkforceApiState>) -> Response {
     Json(json!(workers)).into_response()
 }
 
-async fn get_worker(
-    Path(id): Path<String>,
-    State(state): State<WorkforceApiState>,
-) -> Response {
+async fn get_worker(Path(id): Path<String>, State(state): State<WorkforceApiState>) -> Response {
     match state.roster.get(&id) {
         Some(worker) => Json(json!(worker)).into_response(),
-        None => (axum::http::StatusCode::NOT_FOUND, Json(json!({"error": "Worker not found"}))).into_response(),
+        None => (
+            axum::http::StatusCode::NOT_FOUND,
+            Json(json!({"error": "Worker not found"})),
+        )
+            .into_response(),
     }
 }
 

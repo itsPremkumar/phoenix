@@ -44,14 +44,22 @@ pub fn is_alive(msg: &PeerMessage, now: &str) -> bool {
 
 /// Build a direct 1:1 message.
 pub fn direct(from: &str, to_worker: &str, text: &str, now: &str) -> PeerMessage {
-    base(from, now).with_target(MessageTarget::Worker(to_worker.to_string()), PeerMessageBody::Direct { text: text.to_string() })
+    base(from, now).with_target(
+        MessageTarget::Worker(to_worker.to_string()),
+        PeerMessageBody::Direct {
+            text: text.to_string(),
+        },
+    )
 }
 
 /// Build a topic broadcast message.
 pub fn topic(from: &str, topic: &str, text: &str, now: &str) -> PeerMessage {
     base(from, now).with_target(
         MessageTarget::Topic(topic.to_string()),
-        PeerMessageBody::Topic { topic: topic.to_string(), text: text.to_string() },
+        PeerMessageBody::Topic {
+            topic: topic.to_string(),
+            text: text.to_string(),
+        },
     )
 }
 
@@ -143,7 +151,9 @@ fn base(from: &str, now: &str) -> PeerMessage {
         correlation_id: None,
         from_worker: from.to_string(),
         target: MessageTarget::Worker(from.to_string()), // overridden by with_target
-        body: PeerMessageBody::Direct { text: String::new() }, // overridden
+        body: PeerMessageBody::Direct {
+            text: String::new(),
+        }, // overridden
         ttl_secs: None,
         created_at: now.to_string(),
         expires_at: None,

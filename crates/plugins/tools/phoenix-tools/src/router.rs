@@ -3,8 +3,6 @@
 //! Provides namespaced HTTP endpoints for Phoenix Tools & MCP services:
 //! `/api/plugins/phoenix.tools.core/v1/*`
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -12,6 +10,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 use crate::lifecycle::{ApprovalState, Origin, SessionMode, ToolInvocation};
@@ -52,9 +52,7 @@ async fn health_check() -> impl IntoResponse {
     }))
 }
 
-async fn list_specs(
-    State(state): State<Arc<ToolsApiState>>,
-) -> impl IntoResponse {
+async fn list_specs(State(state): State<Arc<ToolsApiState>>) -> impl IntoResponse {
     let specs = state.registry.specs();
     Json(json!({
         "count": specs.len(),
@@ -62,9 +60,7 @@ async fn list_specs(
     }))
 }
 
-async fn catalog_handler(
-    State(state): State<Arc<ToolsApiState>>,
-) -> impl IntoResponse {
+async fn catalog_handler(State(state): State<Arc<ToolsApiState>>) -> impl IntoResponse {
     let specs = state.registry.specs();
     let categories: std::collections::BTreeSet<_> = specs
         .iter()
@@ -87,11 +83,17 @@ async fn invoke_handler(
     State(state): State<Arc<ToolsApiState>>,
     Json(payload): Json<InvokeToolRequest>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    let call_id = payload.call_id.unwrap_or_else(|| format!("call_{}", uuid::Uuid::new_v4()));
+    let call_id = payload
+        .call_id
+        .unwrap_or_else(|| format!("call_{}", uuid::Uuid::new_v4()));
     let cancellation = CancellationToken::new();
 
-    let thread_id = payload.thread_id.and_then(|s| s.parse::<phoenix_core::ThreadId>().ok());
-    let run_id = payload.run_id.and_then(|s| s.parse::<phoenix_core::RunId>().ok());
+    let thread_id = payload
+        .thread_id
+        .and_then(|s| s.parse::<phoenix_core::ThreadId>().ok());
+    let run_id = payload
+        .run_id
+        .and_then(|s| s.parse::<phoenix_core::RunId>().ok());
 
     let invocation = ToolInvocation {
         call_id: call_id.clone(),
@@ -121,9 +123,7 @@ async fn invoke_handler(
     })))
 }
 
-async fn mcp_spend_handler(
-    State(state): State<Arc<ToolsApiState>>,
-) -> impl IntoResponse {
+async fn mcp_spend_handler(State(state): State<Arc<ToolsApiState>>) -> impl IntoResponse {
     let _mcp = state.registry.mcp_registry();
     Json(json!({
         "status": "active",

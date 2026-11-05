@@ -59,7 +59,10 @@ async fn self_status(
             let recent = repository.recent_scorecards(5).await.unwrap_or_default();
             (efficacy, recent)
         }
-        None => (phoenix_storage_surrealdb::ScorecardAverages::default(), Vec::new()),
+        None => (
+            phoenix_storage_surrealdb::ScorecardAverages::default(),
+            Vec::new(),
+        ),
     };
 
     // The next-turn improvement the most recent scorecard proposed: the

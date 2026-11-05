@@ -8,8 +8,8 @@
 //! - Critical Path Method (CPM) with Slack Time Estimation
 //! - Impact Propagation (Transitive Dependency Closure)
 
-use std::collections::{HashMap, HashSet, VecDeque};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Budget controls ensuring in-memory graph operations do not exceed desktop constraints.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -95,19 +95,25 @@ impl InProcessGraph {
         let t = target.into();
         let e_type = edge_type.into();
 
-        self.adjacency.entry(s.clone()).or_default().push(GraphEdgeData {
-            source: s.clone(),
-            target: t.clone(),
-            edge_type: e_type.clone(),
-            weight,
-        });
+        self.adjacency
+            .entry(s.clone())
+            .or_default()
+            .push(GraphEdgeData {
+                source: s.clone(),
+                target: t.clone(),
+                edge_type: e_type.clone(),
+                weight,
+            });
 
-        self.reverse_adjacency.entry(t.clone()).or_default().push(GraphEdgeData {
-            source: s,
-            target: t,
-            edge_type: e_type,
-            weight,
-        });
+        self.reverse_adjacency
+            .entry(t.clone())
+            .or_default()
+            .push(GraphEdgeData {
+                source: s,
+                target: t,
+                edge_type: e_type,
+                weight,
+            });
     }
 
     // ========================================================================
@@ -179,15 +185,7 @@ impl InProcessGraph {
             for edge in edges {
                 let w = edge.target.as_str();
                 if !indices.contains_key(w) {
-                    self.tarjan_strongconnect(
-                        w,
-                        index,
-                        stack,
-                        on_stack,
-                        indices,
-                        lowlink,
-                        sccs,
-                    );
+                    self.tarjan_strongconnect(w, index, stack, on_stack, indices, lowlink, sccs);
                     let low_v = *lowlink.get(v).unwrap();
                     let low_w = *lowlink.get(w).unwrap();
                     lowlink.insert(v, low_v.min(low_w));
@@ -300,7 +298,10 @@ impl InProcessGraph {
                         continue;
                     }
                     let new_dist = dist_u + edge.weight.max(0.0001);
-                    let current_dist = distances.get(&edge.target).copied().unwrap_or(f64::INFINITY);
+                    let current_dist = distances
+                        .get(&edge.target)
+                        .copied()
+                        .unwrap_or(f64::INFINITY);
 
                     if new_dist < current_dist {
                         distances.insert(edge.target.clone(), new_dist);
@@ -337,7 +338,12 @@ impl InProcessGraph {
     // ========================================================================
 
     /// Computes PageRank centrality scores over the in-memory graph.
-    pub fn pagerank(&self, damping: f64, max_iterations: usize, tolerance: f64) -> HashMap<String, f64> {
+    pub fn pagerank(
+        &self,
+        damping: f64,
+        max_iterations: usize,
+        tolerance: f64,
+    ) -> HashMap<String, f64> {
         let n = self.nodes.len();
         if n == 0 {
             return HashMap::new();
@@ -359,7 +365,11 @@ impl InProcessGraph {
 
                 if let Some(incoming_edges) = self.reverse_adjacency.get(node) {
                     for edge in incoming_edges {
-                        let out_degree = self.adjacency.get(&edge.source).map(|e| e.len()).unwrap_or(1);
+                        let out_degree = self
+                            .adjacency
+                            .get(&edge.source)
+                            .map(|e| e.len())
+                            .unwrap_or(1);
                         let source_rank = ranks.get(&edge.source).copied().unwrap_or(0.0);
                         incoming_sum += source_rank / out_degree.max(1) as f64;
                     }
@@ -393,7 +403,11 @@ impl InProcessGraph {
 
         // Forward pass: compute earliest times
         for node in &topo_order {
-            let duration = self.nodes.get(node).map(|n| n.duration_seconds).unwrap_or(0);
+            let duration = self
+                .nodes
+                .get(node)
+                .map(|n| n.duration_seconds)
+                .unwrap_or(0);
             let mut max_pred_finish = 0u64;
 
             if let Some(incoming) = self.reverse_adjacency.get(node) {
@@ -416,15 +430,28 @@ impl InProcessGraph {
         let mut slack: HashMap<String, u64> = HashMap::new();
 
         for node in topo_order.iter().rev() {
-            let duration = self.nodes.get(node).map(|n| n.duration_seconds).unwrap_or(0);
-            let outgoing = self.adjacency.get(node).map(|e| e.as_slice()).unwrap_or(&[]);
+            let duration = self
+                .nodes
+                .get(node)
+                .map(|n| n.duration_seconds)
+                .unwrap_or(0);
+            let outgoing = self
+                .adjacency
+                .get(node)
+                .map(|e| e.as_slice())
+                .unwrap_or(&[]);
 
             let min_succ_start = if outgoing.is_empty() {
                 total_project_duration
             } else {
                 outgoing
                     .iter()
-                    .map(|e| latest_start.get(&e.target).copied().unwrap_or(total_project_duration))
+                    .map(|e| {
+                        latest_start
+                            .get(&e.target)
+                            .copied()
+                            .unwrap_or(total_project_duration)
+                    })
                     .min()
                     .unwrap_or(total_project_duration)
             };

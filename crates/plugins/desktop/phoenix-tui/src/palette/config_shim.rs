@@ -39,16 +39,14 @@ fn expand_tilde(path: PathBuf) -> Result<PathBuf, String> {
     };
     if text == "~" {
         return user_home().ok_or_else(|| {
-            "CODEWHALE_HOME uses '~', but the user home directory could not be resolved"
-                .to_string()
+            "CODEWHALE_HOME uses '~', but the user home directory could not be resolved".to_string()
         });
     }
     if let Some(suffix) = text.strip_prefix('~')
         && (suffix.starts_with('/') || suffix.starts_with('\\'))
     {
         let mut home = user_home().ok_or_else(|| {
-            "CODEWHALE_HOME uses '~', but the user home directory could not be resolved"
-                .to_string()
+            "CODEWHALE_HOME uses '~', but the user home directory could not be resolved".to_string()
         })?;
         let suffix = suffix.trim_start_matches(['/', '\\']);
         if !suffix.is_empty() {

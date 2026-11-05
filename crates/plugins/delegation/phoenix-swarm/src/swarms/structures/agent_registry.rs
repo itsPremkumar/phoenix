@@ -82,10 +82,7 @@ impl AgentRegistry {
     }
 
     /// Filter agents by a predicate over their config (`query`).
-    pub fn query(
-        &self,
-        condition: impl Fn(&SwarmAgent) -> bool,
-    ) -> Vec<Arc<SwarmAgent>> {
+    pub fn query(&self, condition: impl Fn(&SwarmAgent) -> bool) -> Vec<Arc<SwarmAgent>> {
         self.agents
             .read()
             .values()
@@ -96,12 +93,8 @@ impl AgentRegistry {
 
     /// Registry snapshot as JSON (`agents_to_json`).
     pub fn to_json(&self) -> serde_json::Value {
-        let agents: Vec<serde_json::Value> = self
-            .agents
-            .read()
-            .values()
-            .map(|a| a.to_config())
-            .collect();
+        let agents: Vec<serde_json::Value> =
+            self.agents.read().values().map(|a| a.to_config()).collect();
         serde_json::json!({
             "name": self.name,
             "count": agents.len(),
@@ -113,21 +106,26 @@ impl AgentRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::ScriptedLlm;
+    use crate::swarms::structures::SwarmStructure as _;
 
     #[test]
     fn registry_add_get_query() {
         let registry = AgentRegistry::new("team");
         let make = |name: &str, role: &str| {
-            Arc::new(SwarmAgent::builder(name, Arc::new(ScriptedLlm::from_texts(vec!["x"])))
-                .role(role)
-                .build())
+            Arc::new(
+                SwarmAgent::builder(name, Arc::new(ScriptedLlm::from_texts(vec!["x"])))
+                    .role(role)
+                    .build(),
+            )
         };
         registry.add(make("alpha", "worker")).unwrap();
         registry.add(make("beta", "boss")).unwrap();
         assert!(registry.add(make("alpha", "worker")).is_err());
-        assert_eq!(registry.list_agents(), vec!["alpha".to_owned(), "beta".to_owned()]);
+        assert_eq!(
+            registry.list_agents(),
+            vec!["alpha".to_owned(), "beta".to_owned()]
+        );
         assert_eq!(registry.get("beta").unwrap().role, "boss");
         let bosses = registry.query(|a| a.role == "boss");
         assert_eq!(bosses.len(), 1);

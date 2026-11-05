@@ -8,7 +8,7 @@
 
 use phoenix_storage_surrealdb::{GraphEntityRow, GraphRelationRow};
 
-use crate::types::{ExtractedRelation};
+use crate::types::ExtractedRelation;
 
 /// The maximum description lines kept on one entity.
 const MAX_DESCRIPTION_LINES: usize = 8;
@@ -54,7 +54,11 @@ pub fn merge_entity(
         None => MergedEntity {
             name: name.to_string(),
             entity_type: entity_type.to_string(),
-            description: description.lines().take(MAX_DESCRIPTION_LINES).collect::<Vec<_>>().join("\n"),
+            description: description
+                .lines()
+                .take(MAX_DESCRIPTION_LINES)
+                .collect::<Vec<_>>()
+                .join("\n"),
             source_chunk_ids: vec![chunk_id.to_string()],
             source_count: 1,
         },
@@ -72,7 +76,9 @@ pub fn merge_entity(
             }
             lines.truncate(MAX_DESCRIPTION_LINES);
             let mut chunks = row.source_chunk_ids.clone();
-            if !chunks.iter().any(|existing| existing == chunk_id) && chunks.len() < MAX_SOURCE_CHUNKS {
+            if !chunks.iter().any(|existing| existing == chunk_id)
+                && chunks.len() < MAX_SOURCE_CHUNKS
+            {
                 chunks.push(chunk_id.to_string());
             }
             MergedEntity {
@@ -110,7 +116,12 @@ pub fn merge_relation(
     match existing {
         None => MergedRelation {
             predicate: incoming.predicate.clone(),
-            fact: incoming.fact.lines().take(MAX_FACTS).collect::<Vec<_>>().join("\n"),
+            fact: incoming
+                .fact
+                .lines()
+                .take(MAX_FACTS)
+                .collect::<Vec<_>>()
+                .join("\n"),
             weight: 1.0,
             confidence: incoming.confidence,
             polarity: incoming.polarity.clone(),
@@ -131,7 +142,9 @@ pub fn merge_relation(
             }
             facts.truncate(MAX_FACTS);
             let mut chunks = row.source_chunk_ids.clone();
-            if !chunks.iter().any(|existing| existing == chunk_id) && chunks.len() < MAX_SOURCE_CHUNKS {
+            if !chunks.iter().any(|existing| existing == chunk_id)
+                && chunks.len() < MAX_SOURCE_CHUNKS
+            {
                 chunks.push(chunk_id.to_string());
             }
             MergedRelation {
@@ -184,7 +197,11 @@ mod tests {
         };
         let second = merge_entity(Some(&row), "Phoenix", "project", "second fact", "c1");
         assert_eq!(second.source_count, 2, "same chunk still bumps the counter");
-        assert_eq!(second.source_chunk_ids.len(), 1, "chunk list stays deduplicated");
+        assert_eq!(
+            second.source_chunk_ids.len(),
+            1,
+            "chunk list stays deduplicated"
+        );
         let third = merge_entity(Some(&row), "Phoenix", "project", "second fact", "c2");
         assert!(third.description.contains("second fact"));
         assert_eq!(third.source_chunk_ids.len(), 2);

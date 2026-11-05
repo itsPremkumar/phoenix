@@ -75,11 +75,15 @@ pub(crate) async fn validate_credential_reference(
         return Ok(());
     }
     if credential_ref != raw_reference {
-        return Err(bad("credential references must not contain surrounding whitespace"));
+        return Err(bad(
+            "credential references must not contain surrounding whitespace",
+        ));
     }
     match ledger.get("credential_vault", credential_ref).await {
         Ok(Some(_)) => Ok(()),
-        Ok(None) => Err(not_found(format!("credential reference `{credential_ref}`"))),
+        Ok(None) => Err(not_found(format!(
+            "credential reference `{credential_ref}`"
+        ))),
         Err(error) => Err(map_error(error)),
     }
 }
@@ -356,21 +360,13 @@ where
                 event_payload,
             )
             .await
-
-
-
-
-
-
-
-
-
-
-
         {
             Ok((updated, _event)) => return Ok(updated),
             Err(PhoenixError::Invalid(message))
-                if message.starts_with("version_conflict") && attempt == 0 => continue,
+                if message.starts_with("version_conflict") && attempt == 0 =>
+            {
+                continue
+            }
             Err(error) => return Err(map_error(error)),
         }
     }
@@ -395,8 +391,8 @@ pub(crate) fn required_str(body: &Value, field: &str) -> Result<String, Response
     }
 }
 pub mod agents_ext;
-pub mod arena_ext;
 pub mod apex_tail;
+pub mod arena_ext;
 pub mod autonomy;
 pub mod channels_ext;
 pub mod company_ops;
@@ -422,9 +418,9 @@ pub mod peer_network;
 pub mod peer_pairing_throttle;
 pub mod projects;
 pub mod scheduled;
-pub mod workflows_ext;
 pub mod surfaces;
 pub mod tail;
+pub mod workflows_ext;
 
 use axum::Router;
 

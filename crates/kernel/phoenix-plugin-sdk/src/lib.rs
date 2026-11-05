@@ -31,9 +31,6 @@ pub use events::{
     PluginEvent, PublishOutcome, DEFAULT_PUBLISH_BUDGET, MAX_EVENTS, MAX_LISTENERS_PER_EVENT,
 };
 pub use kernel::{KernelRelease, PluginKernel};
-pub use seams::{
-    SeamBinding, SeamDefinition, SeamRegistry, SeamStatus, SEAM_SCHEMA_VERSION, MAX_SEAMS,
-};
 pub use manifest::{
     PluginActivation, PluginCategory, PluginHealth, PluginManifest, PluginState, PluginStatus,
     PLUGIN_API_VERSION,
@@ -43,6 +40,9 @@ pub use plugin::{
     Cleanup, PhoenixPlugin, PhoenixTool, PhoenixToolContext, PluginFactory, PluginTask,
 };
 pub use routes::{ApiRouteContribution, PLUGIN_NAMESPACE_PREFIX, ROUTES_REGISTER_PERMISSION};
+pub use seams::{
+    SeamBinding, SeamDefinition, SeamRegistry, SeamStatus, MAX_SEAMS, SEAM_SCHEMA_VERSION,
+};
 pub use validation::{
     is_valid_plugin_id, is_valid_plugin_namespace, risk_level, validate_manifest,
     validate_service_name, validate_tool_spec,

@@ -71,7 +71,9 @@ impl RecoveryCoordinator {
                 last_checkpoint_id: checkpoint.map(|c| c.checkpoint_id),
                 was_recovered: true,
                 requires_human_review: false,
-                reason: "External side effect already succeeded prior to crash; advanced to next step".into(),
+                reason:
+                    "External side effect already succeeded prior to crash; advanced to next step"
+                        .into(),
             },
             Some(_) => StaleTaskReport {
                 task_id: task_id.to_string(),
@@ -79,7 +81,9 @@ impl RecoveryCoordinator {
                 last_checkpoint_id: checkpoint.map(|c| c.checkpoint_id),
                 was_recovered: false,
                 requires_human_review: true,
-                reason: "Side effect was in-flight at crash; uncertain remote status requires review".into(),
+                reason:
+                    "Side effect was in-flight at crash; uncertain remote status requires review"
+                        .into(),
             },
             None => StaleTaskReport {
                 task_id: task_id.to_string(),

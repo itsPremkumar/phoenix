@@ -1,11 +1,11 @@
 //! Worker Session Tools for Phoenix Superagent.
 
-use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::Utc;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_plugin_sdk::PhoenixTool;
 use serde_json::Value;
+use std::sync::Arc;
 
 use crate::domain::stage::ReportStatus;
 use crate::engine::SuperagentCoordinator;
@@ -59,7 +59,9 @@ impl PhoenixTool for SuperagentWorkerReportTool {
         let assignment_id = arguments["assignment_id"].as_str().unwrap_or_default();
         let status_str = arguments["status"].as_str().unwrap_or("waiting");
         let summary = arguments["summary"].as_str().unwrap_or_default();
-        let pr_url = arguments["pull_request_url"].as_str().map(ToString::to_string);
+        let pr_url = arguments["pull_request_url"]
+            .as_str()
+            .map(ToString::to_string);
         let details = arguments["details"].as_str().map(ToString::to_string);
 
         let status = match status_str {
@@ -78,8 +80,15 @@ impl PhoenixTool for SuperagentWorkerReportTool {
             reported_at: Utc::now(),
         };
 
-        match self.coordinator.handle_worker_report(ticket_id, assignment_id, report).await {
-            Ok(_) => ToolOutput::ok(format!("Report accepted. Ticket stage updated to {:?}", status)),
+        match self
+            .coordinator
+            .handle_worker_report(ticket_id, assignment_id, report)
+            .await
+        {
+            Ok(_) => ToolOutput::ok(format!(
+                "Report accepted. Ticket stage updated to {:?}",
+                status
+            )),
             Err(err) => ToolOutput::error(format!("Failed to record worker report: {err}")),
         }
     }
@@ -131,11 +140,21 @@ impl PhoenixTool for SuperagentWorkerAttentionTool {
         let prompt = arguments["prompt"].as_str().unwrap_or_default();
         let options: Vec<String> = arguments["options"]
             .as_array()
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(ToString::to_string)).collect())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(ToString::to_string))
+                    .collect()
+            })
             .unwrap_or_default();
 
-        match self.coordinator.ask_human_attention(ticket_id, prompt, options).await {
-            Ok(_) => ToolOutput::ok("Attention question posed successfully. Ticket moved to AwaitingAnswer."),
+        match self
+            .coordinator
+            .ask_human_attention(ticket_id, prompt, options)
+            .await
+        {
+            Ok(_) => ToolOutput::ok(
+                "Attention question posed successfully. Ticket moved to AwaitingAnswer.",
+            ),
             Err(err) => ToolOutput::error(format!("Failed to pose attention question: {err}")),
         }
     }
@@ -182,8 +201,15 @@ impl PhoenixTool for SuperagentWorkerFollowTool {
         let ticket_id = arguments["ticket_id"].as_str().unwrap_or_default();
         let thread_id = arguments["thread_id"].as_str().unwrap_or_default();
 
-        match self.coordinator.repo().add_subscription(ticket_id, thread_id, true).await {
-            Ok(_) => ToolOutput::ok(format!("Successfully followed thread {thread_id} for context")),
+        match self
+            .coordinator
+            .repo()
+            .add_subscription(ticket_id, thread_id, true)
+            .await
+        {
+            Ok(_) => ToolOutput::ok(format!(
+                "Successfully followed thread {thread_id} for context"
+            )),
             Err(err) => ToolOutput::error(format!("Failed to follow thread: {err}")),
         }
     }

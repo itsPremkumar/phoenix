@@ -2,13 +2,13 @@
 //!
 //! Exposes namespaced endpoints under `/api/plugins/phoenix.superagent/v1/*`.
 
+use axum::http::StatusCode;
 use axum::{
     extract::{Path, State},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
-use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -31,7 +31,10 @@ pub fn create_router(api: Arc<SuperagentPanelApi>) -> Router {
     Router::new()
         .route("/overview", get(get_overview))
         .route("/execution", get(get_execution))
-        .route("/eval/policy", get(get_eval_policy).post(update_eval_policy))
+        .route(
+            "/eval/policy",
+            get(get_eval_policy).post(update_eval_policy),
+        )
         .route("/prompts", get(get_prompts))
         .route("/sources", get(get_sources))
         .route("/tickets/{id}/retry", post(retry_ticket))

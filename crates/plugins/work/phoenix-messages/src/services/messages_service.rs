@@ -1,8 +1,8 @@
 //! Business service for Messages and Multi-Agent Chat.
 
-use std::sync::Arc;
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use crate::domain::{
     ChatMessage, DmThread, ForwardedFrom, GroupRoom, MemberPresence, RoomActivity,
@@ -74,16 +74,11 @@ impl MessagesService {
         self.repository.list_room_messages(room, limit).await
     }
 
-    pub async fn post_message(
-        &self,
-        room: &str,
-        params: PostMessageParams,
-    ) -> Result<ChatMessage> {
+    pub async fn post_message(&self, room: &str, params: PostMessageParams) -> Result<ChatMessage> {
         self.get_room(room).await?;
         let id = format!("msg-{}", uuid::Uuid::new_v4());
         let intent = params.intent.unwrap_or_else(|| "discussion".into());
-        let mut msg = ChatMessage::new(&id, &params.sender, &params.content, intent)
-            .in_room(room);
+        let mut msg = ChatMessage::new(&id, &params.sender, &params.content, intent).in_room(room);
         if let Some(reply) = params.reply_to {
             msg = msg.with_reply_to(reply);
         }
@@ -101,7 +96,8 @@ impl MessagesService {
         if let Some(handler) = &self.mention_handler {
             for word in params.content.split_whitespace() {
                 if let Some(mention) = word.strip_prefix('@') {
-                    let clean = mention.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
+                    let clean = mention
+                        .trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
                     if !clean.is_empty() {
                         handler(room, &params.sender, clean, &params.content);
                     }
@@ -176,8 +172,8 @@ impl MessagesService {
 
         let new_id = format!("msg-{}", uuid::Uuid::new_v4());
         let content = override_content.unwrap_or(source_msg.content);
-        let mut new_msg = ChatMessage::new(&new_id, sender, content, "forward")
-            .in_room(target_room);
+        let mut new_msg =
+            ChatMessage::new(&new_id, sender, content, "forward").in_room(target_room);
         new_msg.forwarded_from = Some(ForwardedFrom {
             room: source_room.to_string(),
             sender: source_msg.sender,
@@ -196,7 +192,12 @@ impl MessagesService {
         Ok(new_msg)
     }
 
-    pub async fn pin_message(&self, room: &str, message_id: &str, pinned: bool) -> Result<ChatMessage> {
+    pub async fn pin_message(
+        &self,
+        room: &str,
+        message_id: &str,
+        pinned: bool,
+    ) -> Result<ChatMessage> {
         let mut msg = self
             .repository
             .get_message(room, message_id)

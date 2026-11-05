@@ -62,7 +62,8 @@ pub fn is_update_restarting_rejection(error: &anyhow::Error) -> bool {
                 matches!(
                     &rejected.error_info,
                     Some(phoenix_agent_types::daemon::DaemonErrorInfo::UpdateRestarting)
-                ) || rejected.message == phoenix_agent_types::daemon::UPDATE_RESTART_PREPARING_MESSAGE
+                ) || rejected.message
+                    == phoenix_agent_types::daemon::UPDATE_RESTART_PREPARING_MESSAGE
             })
     })
 }

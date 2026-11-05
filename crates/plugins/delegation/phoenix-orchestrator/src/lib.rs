@@ -19,8 +19,8 @@ pub mod apex;
 pub mod arena;
 pub mod collaboration;
 pub mod consensus;
-pub mod control_plane;
 pub mod contrast;
+pub mod control_plane;
 pub mod decisions;
 pub mod enterprise;
 pub mod flow;
@@ -52,15 +52,16 @@ const MAX_PREREQUISITE_RESULT_CHARS: usize = 4096;
 /// Per-specialist caps are always merged with host, goal, and bot budgets using the
 /// most restrictive value for each dimension. Focus profiles never grant tool access.
 fn specialist_budget(role: Option<&str>) -> Option<Budget> {
-    let (tokens, cost, steps, tool_calls, wall_clock) = match role.and_then(phoenix_core::SpecialistRole::parse) {
-        Some(phoenix_core::SpecialistRole::Researcher) => (60_000, 200_000, 18, 12, 300),
-        Some(phoenix_core::SpecialistRole::Planner) => (40_000, 120_000, 12, 6, 180),
-        Some(phoenix_core::SpecialistRole::Architect) => (50_000, 200_000, 14, 10, 240),
-        Some(phoenix_core::SpecialistRole::Coder) => (100_000, 500_000, 24, 32, 600),
-        Some(phoenix_core::SpecialistRole::Reviewer) => (32_000, 100_000, 12, 6, 180),
-        Some(phoenix_core::SpecialistRole::Tester) => (60_000, 250_000, 18, 20, 300),
-        Some(phoenix_core::SpecialistRole::General) | None => (80_000, 300_000, 20, 24, 420),
-    };
+    let (tokens, cost, steps, tool_calls, wall_clock) =
+        match role.and_then(phoenix_core::SpecialistRole::parse) {
+            Some(phoenix_core::SpecialistRole::Researcher) => (60_000, 200_000, 18, 12, 300),
+            Some(phoenix_core::SpecialistRole::Planner) => (40_000, 120_000, 12, 6, 180),
+            Some(phoenix_core::SpecialistRole::Architect) => (50_000, 200_000, 14, 10, 240),
+            Some(phoenix_core::SpecialistRole::Coder) => (100_000, 500_000, 24, 32, 600),
+            Some(phoenix_core::SpecialistRole::Reviewer) => (32_000, 100_000, 12, 6, 180),
+            Some(phoenix_core::SpecialistRole::Tester) => (60_000, 250_000, 18, 20, 300),
+            Some(phoenix_core::SpecialistRole::General) | None => (80_000, 300_000, 20, 24, 420),
+        };
     Some(Budget {
         max_total_tokens: Some(tokens),
         max_cost_micros: Some(cost),
@@ -381,7 +382,8 @@ impl AgentTaskExecutor {
         let blockers = self.task_dispatch_blockers(task_id).await?;
         if !blockers.is_empty() {
             return Err(PhoenixError::PermissionDenied(format!(
-                "task is not dispatchable: {}", blockers.join("; ")
+                "task is not dispatchable: {}",
+                blockers.join("; ")
             )));
         }
         let mut runner = if let Some(bot_id) = self.task_assigned_bot(task_id).await? {
@@ -779,11 +781,7 @@ impl TaskScheduler {
         let execution_agent = agent
             .clone()
             .with_task_repository(self.tasks.clone())
-            .specialize(
-                None,
-                None,
-                specialist_budget(claim.task.role.as_deref()),
-            );
+            .specialize(None, None, specialist_budget(claim.task.role.as_deref()));
         let mut execution = Box::pin(execution_agent.execute_claimed_task_cancellable(
             claim,
             worker_id,

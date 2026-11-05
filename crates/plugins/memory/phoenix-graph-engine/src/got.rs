@@ -24,11 +24,11 @@ pub enum ThoughtState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThoughtOperationKind {
-    Generate,   // Initial creation of an idea or step
-    Aggregate,  // Merge two or more parent thoughts
-    Critique,   // Self-correction / feedback loop
-    Refine,     // Iterative improvement
-    Backtrack,  // Discarding a branch
+    Generate,  // Initial creation of an idea or step
+    Aggregate, // Merge two or more parent thoughts
+    Critique,  // Self-correction / feedback loop
+    Refine,    // Iterative improvement
+    Backtrack, // Discarding a branch
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -256,10 +256,19 @@ impl ThoughtGraph {
         let mut active: Vec<&ThoughtNode> = self
             .nodes
             .values()
-            .filter(|n| n.state == ThoughtState::Active || n.state == ThoughtState::Validated || n.state == ThoughtState::Refined || n.state == ThoughtState::Merged)
+            .filter(|n| {
+                n.state == ThoughtState::Active
+                    || n.state == ThoughtState::Validated
+                    || n.state == ThoughtState::Refined
+                    || n.state == ThoughtState::Merged
+            })
             .collect();
 
-        active.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        active.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         active
     }
 }

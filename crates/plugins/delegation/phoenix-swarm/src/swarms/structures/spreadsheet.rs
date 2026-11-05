@@ -113,25 +113,25 @@ impl SpreadSheetSwarm {
         *self.conversation.write() = conversation.clone();
         let mut rows: Vec<SheetRow> = Vec::new();
         for _loop_count in 0..self.max_loops {
-            let jobs: Vec<_> = self
-                .agents
-                .iter()
-                .cloned()
-                .map(|agent| {
-                    let conversation = conversation.clone();
-                    let _task = task.to_owned();
-                    async move {
-                        let answer = agent
-                            .run_shared(&conversation, None, None)
-                            .await
-                            .map_err(|e| SwarmsError::Agent {
-                                agent: agent.name.clone(),
-                                message: e.to_string(),
-                            })?;
-                        Ok::<_, SwarmsError>((agent.name.clone(), answer))
-                    }
-                })
-                .collect();
+            let jobs: Vec<_> =
+                self.agents
+                    .iter()
+                    .cloned()
+                    .map(|agent| {
+                        let conversation = conversation.clone();
+                        let _task = task.to_owned();
+                        async move {
+                            let answer = agent
+                                .run_shared(&conversation, None, None)
+                                .await
+                                .map_err(|e| SwarmsError::Agent {
+                                    agent: agent.name.clone(),
+                                    message: e.to_string(),
+                                })?;
+                            Ok::<_, SwarmsError>((agent.name.clone(), answer))
+                        }
+                    })
+                    .collect();
             let results = run_bounded(jobs, self.ctx.max_workers).await;
             for result in results {
                 let (name, answer) = result?;
@@ -160,14 +160,17 @@ impl_structure!(SpreadSheetSwarm, SwarmType::SpreadSheetSwarm);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::ScriptedLlm;
+    use crate::swarms::structures::SwarmStructure as _;
 
     #[tokio::test]
     async fn csv_rows_written() {
         let make = |name: &str| {
             let answer = format!("{name} result");
-            Arc::new(SwarmAgent::new(name, Arc::new(ScriptedLlm::from_texts(vec![answer.as_str()]))))
+            Arc::new(SwarmAgent::new(
+                name,
+                Arc::new(ScriptedLlm::from_texts(vec![answer.as_str()])),
+            ))
         };
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sheet.csv").to_string_lossy().to_string();

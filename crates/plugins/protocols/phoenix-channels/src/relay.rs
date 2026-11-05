@@ -63,7 +63,8 @@ fn relay_text(message: &OutboundMessage) -> Result<&str, ChannelError> {
         | OutboundMessage::Voice { .. }
         | OutboundMessage::Actions { .. } => Err(ChannelError::Refused {
             channel: "relay".to_string(),
-            reason: "this relay adapter delivers text only; media upload is not implemented".to_string(),
+            reason: "this relay adapter delivers text only; media upload is not implemented"
+                .to_string(),
         }),
     }
 }
@@ -228,8 +229,12 @@ impl DingTalkAdapter {
                     .expect("an HMAC key accepts any length");
                 mac.update(format!("{timestamp}\n{secret}").as_bytes());
                 use base64::Engine as _;
-                let sign = base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes());
-                format!("{base}&timestamp={timestamp}&sign={}", urlencoding_query(&sign))
+                let sign =
+                    base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes());
+                format!(
+                    "{base}&timestamp={timestamp}&sign={}",
+                    urlencoding_query(&sign)
+                )
             }
         }
     }
@@ -281,11 +286,12 @@ impl ChannelAdapter for DingTalkAdapter {
             .json(&json!({"msgtype": "text", "text": {"content": text}}))
             .send()
             .await
-            .map_err(|error| ChannelError::Unreachable("dingtalk".to_string(), error.to_string()))?;
-        let payload: Value = response
-            .json()
-            .await
-            .map_err(|error| ChannelError::Unreachable("dingtalk".to_string(), error.to_string()))?;
+            .map_err(|error| {
+                ChannelError::Unreachable("dingtalk".to_string(), error.to_string())
+            })?;
+        let payload: Value = response.json().await.map_err(|error| {
+            ChannelError::Unreachable("dingtalk".to_string(), error.to_string())
+        })?;
         if payload.get("errcode").and_then(Value::as_i64) != Some(0) {
             return Err(ChannelError::Refused {
                 channel: "dingtalk".to_string(),
@@ -411,7 +417,8 @@ impl ChannelAdapter for WeChatAdapter {
     async fn health(&self) -> ChannelHealth {
         if self.configured {
             ChannelHealth::Degraded {
-                reason: "credentials are stored but Phoenix has no WeChat delivery transport".to_string(),
+                reason: "credentials are stored but Phoenix has no WeChat delivery transport"
+                    .to_string(),
             }
         } else {
             ChannelHealth::Unavailable {
@@ -459,7 +466,8 @@ impl ChannelAdapter for BuzzAdapter {
     async fn health(&self) -> ChannelHealth {
         if self.configured {
             ChannelHealth::Degraded {
-                reason: "relay settings are stored but the Buzz relay transport is not implemented".to_string(),
+                reason: "relay settings are stored but the Buzz relay transport is not implemented"
+                    .to_string(),
             }
         } else {
             ChannelHealth::Unavailable {
@@ -490,15 +498,18 @@ mod tests {
     fn the_dingtalk_signature_is_percent_encoded_hmac() {
         let adapter = DingTalkAdapter::new("token", Some("secret".to_string()));
         let url = adapter.webhook_url();
-        assert!(url.starts_with(
-            "https://oapi.dingtalk.com/robot/send?access_token=token&timestamp="
-        ));
+        assert!(
+            url.starts_with("https://oapi.dingtalk.com/robot/send?access_token=token&timestamp=")
+        );
         // The signature parameter is present, and base64's `+`, `/` and `=`
         // never appear literally: they are percent-encoded for the query.
         let sign = url.split("&sign=").nth(1).unwrap_or_default();
         assert!(!sign.is_empty());
         assert!(!sign.contains('+'), "raw plus in signature: {sign}");
-        assert!(!sign.contains('/') && !sign.contains('='), "raw base64 punctuation in signature: {sign}");
+        assert!(
+            !sign.contains('/') && !sign.contains('='),
+            "raw base64 punctuation in signature: {sign}"
+        );
     }
 
     #[test]

@@ -74,7 +74,10 @@ impl<T: Named + Send + Sync> TypedRegistry<T> {
                 reason: "the contribution name is blank".into(),
             });
         }
-        let mut entries = self.entries.write().unwrap_or_else(|error| error.into_inner());
+        let mut entries = self
+            .entries
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         if entries.contains_key(&key) {
             return Err(SubagentError::Other(format!(
                 "{} contribution '{}' is already registered",
@@ -90,7 +93,10 @@ impl<T: Named + Send + Sync> TypedRegistry<T> {
     /// earlier owner's shutdown.
     pub fn unregister_plugin(&self, name: &str, expected: &Arc<T>) -> bool {
         let key = normalize(name);
-        let mut entries = self.entries.write().unwrap_or_else(|error| error.into_inner());
+        let mut entries = self
+            .entries
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         let is_owner = entries
             .get(&key)
             .is_some_and(|current| Arc::ptr_eq(current, expected));

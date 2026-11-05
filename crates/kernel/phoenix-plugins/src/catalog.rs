@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::manifest::{
-    CatalogEntry, ExternalPluginManifest, MANIFEST_FILE, ManifestError, check_pin, hash_directory,
-    validate_catalog_id, validate_manifest,
+    check_pin, hash_directory, validate_catalog_id, validate_manifest, CatalogEntry,
+    ExternalPluginManifest, ManifestError, MANIFEST_FILE,
 };
 
 /// A checked-out catalog entry whose source pin and external manifest were verified together.
@@ -277,16 +277,24 @@ sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
     #[test]
     fn path_like_catalog_ids_are_refused_before_local_lookup() {
-        for id in ["../outside", "folder/plugin", "folder\\plugin", "C:plugin", " demo "] {
+        for id in [
+            "../outside",
+            "folder/plugin",
+            "folder\\plugin",
+            "C:plugin",
+            " demo ",
+        ] {
             let document = format!(
                 "[[plugin]]\nid = {id:?}\nsource = \"x\"\nsha256 = \"{}\"\n",
                 "a".repeat(64)
             );
-            assert!(matches!(
-                Catalog::from_toml(&document),
-                Err(CatalogError::Entry(ManifestError::InvalidCatalogId(_)))
-            ),
-            "unsafe id should be rejected: {id}");
+            assert!(
+                matches!(
+                    Catalog::from_toml(&document),
+                    Err(CatalogError::Entry(ManifestError::InvalidCatalogId(_)))
+                ),
+                "unsafe id should be rejected: {id}"
+            );
         }
     }
 
@@ -330,7 +338,10 @@ sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
         let catalog = Catalog {
             plugins: BTreeMap::from([("other".into(), entry)]),
         };
-        assert!(matches!(catalog.validate(), Err(CatalogError::Malformed(_))));
+        assert!(matches!(
+            catalog.validate(),
+            Err(CatalogError::Malformed(_))
+        ));
     }
 
     #[test]

@@ -24,8 +24,8 @@ use phoenix_storage_surrealdb::{OwnedResource, Ownership, SwarmRepository, TaskR
 use phoenix_tools::{ApprovalState, Origin, ToolInvocation};
 
 use super::{
-    bad, conflict, created, journal, ledger_for, map_error, mutate_and_journal, new_id,
-    not_found, ok, record_json, required_str, unavailable,
+    bad, conflict, created, journal, ledger_for, map_error, mutate_and_journal, new_id, not_found,
+    ok, record_json, required_str, unavailable,
 };
 use crate::AppState;
 
@@ -92,11 +92,13 @@ async fn claim_bot(
     };
     if let Some(record) = &existing {
         if record.state == "claimed" {
-            let expires = record.body.get("expires_at").and_then(Value::as_str).unwrap_or("");
+            let expires = record
+                .body
+                .get("expires_at")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             if expires > crate::routes::iso_now().as_str() {
-                return conflict(format!(
-                    "`{bot_name}` is already claimed until {expires}"
-                ));
+                return conflict(format!("`{bot_name}` is already claimed until {expires}"));
             }
         }
     }
@@ -117,8 +119,14 @@ async fn claim_bot(
     let version = existing.as_ref().map(|record| record.version);
     match ledger.put(BOT_CLAIM, &id, "claimed", record, version).await {
         Ok(record) => {
-            let _ = journal(&ledger, BOT_CLAIM, &id, "bot_claimed",
-                json!({"holder": holder, "expires_at": expires_at})).await;
+            let _ = journal(
+                &ledger,
+                BOT_CLAIM,
+                &id,
+                "bot_claimed",
+                json!({"holder": holder, "expires_at": expires_at}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -148,7 +156,14 @@ async fn distill_skill(
     });
     match ledger.put(DISTILL, &id, "requested", record, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, DISTILL, &id, "distill_requested", json!({"source": source})).await;
+            let _ = journal(
+                &ledger,
+                DISTILL,
+                &id,
+                "distill_requested",
+                json!({"source": source}),
+            )
+            .await;
             (
                 axum::http::StatusCode::ACCEPTED,
                 Json(json!({
@@ -177,7 +192,11 @@ async fn quarantine_skill(
         Ok(skill) => skill,
         Err(response) => return response,
     };
-    let reason = body.get("reason").and_then(Value::as_str).unwrap_or("operator quarantine").to_owned();
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or("operator quarantine")
+        .to_owned();
     // Apply the transition the route promises. `set_skill_tier` is the call
     // `POST /api/skills/tiers/{name}/graduate` uses, so the quarantine is a real tier
     // state and the listing at `/api/skills/tiers/quarantine` reflects it.
@@ -204,10 +223,19 @@ async fn quarantine_skill(
         Err(error) => return map_error(error),
     };
     let version = existing.as_ref().map(|record| record.version);
-    match ledger.put(QUARANTINE, &skill, "quarantined", record, version).await {
+    match ledger
+        .put(QUARANTINE, &skill, "quarantined", record, version)
+        .await
+    {
         Ok(record) => {
-            let _ = journal(&ledger, QUARANTINE, &skill, "skill_quarantined",
-                json!({"reason": reason})).await;
+            let _ = journal(
+                &ledger,
+                QUARANTINE,
+                &skill,
+                "skill_quarantined",
+                json!({"reason": reason}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -232,10 +260,19 @@ async fn prepare_regenerate(
         "message_id": body.get("message_id").cloned().unwrap_or(Value::Null),
         "requested_at": crate::routes::iso_now(),
     });
-    match ledger.put(REGENERATE, &id, "prepared", record, Some(0)).await {
+    match ledger
+        .put(REGENERATE, &id, "prepared", record, Some(0))
+        .await
+    {
         Ok(record) => {
-            let _ = journal(&ledger, REGENERATE, &id, "regenerate_prepared",
-                json!({"thread_id": record.body["thread_id"]})).await;
+            let _ = journal(
+                &ledger,
+                REGENERATE,
+                &id,
+                "regenerate_prepared",
+                json!({"thread_id": record.body["thread_id"]}),
+            )
+            .await;
             created(json!({
                 "prepared": record_json(&record),
                 "next": format!("/api/threads/{thread_id}/runs/stream"),
@@ -268,10 +305,19 @@ async fn prepare_edit_regenerate(
         "edited_content": edited,
         "requested_at": crate::routes::iso_now(),
     });
-    match ledger.put(REGENERATE, &id, "prepared", record, Some(0)).await {
+    match ledger
+        .put(REGENERATE, &id, "prepared", record, Some(0))
+        .await
+    {
         Ok(record) => {
-            let _ = journal(&ledger, REGENERATE, &id, "edit_regenerate_prepared",
-                json!({"thread_id": record.body["thread_id"]})).await;
+            let _ = journal(
+                &ledger,
+                REGENERATE,
+                &id,
+                "edit_regenerate_prepared",
+                json!({"thread_id": record.body["thread_id"]}),
+            )
+            .await;
             created(json!({
                 "prepared": record_json(&record),
                 "next": format!("/api/threads/{thread_id}/runs/stream"),
@@ -297,7 +343,9 @@ async fn browser_navigate(
     }
     let thread = match ThreadId::from_str(&thread_id) {
         Ok(thread) => thread,
-        Err(_) => return crate::api_error(axum::http::StatusCode::BAD_REQUEST, "invalid thread id"),
+        Err(_) => {
+            return crate::api_error(axum::http::StatusCode::BAD_REQUEST, "invalid thread id")
+        }
     };
     match state
         .ownership_repository
@@ -306,7 +354,10 @@ async fn browser_navigate(
     {
         Ok(Ownership::Owned) => {}
         Ok(Ownership::Foreign) => {
-            return crate::api_error(axum::http::StatusCode::FORBIDDEN, "this thread belongs to another account");
+            return crate::api_error(
+                axum::http::StatusCode::FORBIDDEN,
+                "this thread belongs to another account",
+            );
         }
         Ok(Ownership::Missing) => return not_found(format!("thread `{thread_id}`")),
         Err(error) => return crate::phoenix_error(error),
@@ -407,13 +458,19 @@ async fn browser_navigate(
         );
     }
 
-    let result = output.structured.unwrap_or_else(|| json!({"text": output.content}));
+    let result = output
+        .structured
+        .unwrap_or_else(|| json!({"text": output.content}));
     let actual_url = result
         .get("url")
         .and_then(Value::as_str)
         .unwrap_or(url.as_str())
         .to_owned();
-    let title = result.get("title").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let title = result
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
     if let Err(response) = mutate_and_journal(
         &ledger,
         BROWSER,
@@ -573,7 +630,9 @@ async fn oauth_callback(
     let flow = flows.into_iter().find(|record| {
         record.body.get("provider").and_then(Value::as_str) == Some(provider.as_str())
             && match state_token {
-                Some(token) => record.body.get("state_token").and_then(Value::as_str) == Some(token.as_str()),
+                Some(token) => {
+                    record.body.get("state_token").and_then(Value::as_str) == Some(token.as_str())
+                }
                 None => true,
             }
     });
@@ -586,7 +645,13 @@ async fn oauth_callback(
     value["code_present"] = json!(code_present);
     value["received_at"] = json!(crate::routes::iso_now());
     match ledger
-        .put(OAUTH, &flow.record_id, "callback_received", value, Some(flow.version))
+        .put(
+            OAUTH,
+            &flow.record_id,
+            "callback_received",
+            value,
+            Some(flow.version),
+        )
         .await
     {
         Ok(record) => ok(json!({
@@ -615,10 +680,7 @@ async fn free_catalog(
     }
     if !state.auth.allows(
         &principal,
-        phoenix_identity::Permission::new(
-            Resource::Models,
-            Action::Read,
-        ),
+        phoenix_identity::Permission::new(Resource::Models, Action::Read),
     ) {
         return crate::api_error(
             axum::http::StatusCode::FORBIDDEN,
@@ -634,9 +696,7 @@ async fn free_catalog(
             .into_iter()
             .filter(|provider| provider.enabled && provider.api_key.is_empty())
             .collect::<Vec<_>>(),
-        Err(error) => {
-            return crate::api_error(axum::http::StatusCode::SERVICE_UNAVAILABLE, error)
-        }
+        Err(error) => return crate::api_error(axum::http::StatusCode::SERVICE_UNAVAILABLE, error),
     };
     let mut providers = std::collections::BTreeMap::<String, Value>::new();
     for provider in &configured {
@@ -683,7 +743,10 @@ async fn free_catalog(
             .and_then(Value::as_str)
             .unwrap_or(&row.created_at)
             .to_owned();
-        if updated_at.as_ref().is_none_or(|current| timestamp > *current) {
+        if updated_at
+            .as_ref()
+            .is_none_or(|current| timestamp > *current)
+        {
             updated_at = Some(timestamp.clone());
         }
         let snapshot = row.body.get("catalog").unwrap_or(&row.body);
@@ -713,26 +776,42 @@ async fn free_catalog(
     // and the ranked eligible candidates. Where both exist the router's newer
     // values win, because only a chat attempt (or a failed probe's
     // inconclusive mark) can set them.
-    let projection = super::free_router::router_projection(&state, &ledger).await.ok();
+    let projection = super::free_router::router_projection(&state, &ledger)
+        .await
+        .ok();
     if let Some(projection) = &projection {
-        if let Some(router_providers) = projection.get("router_providers").and_then(Value::as_array) {
+        if let Some(router_providers) = projection.get("router_providers").and_then(Value::as_array)
+        {
             for router_provider in router_providers {
                 let Some(name) = router_provider.get("name").and_then(Value::as_str) else {
                     continue;
                 };
-                let Some(measured_at) = router_provider.get("last_checked").and_then(Value::as_str) else {
+                let Some(measured_at) = router_provider.get("last_checked").and_then(Value::as_str)
+                else {
                     continue;
                 };
-                let entry = providers.entry(name.to_string()).or_insert_with(|| json!({"name": name}));
+                let entry = providers
+                    .entry(name.to_string())
+                    .or_insert_with(|| json!({"name": name}));
                 let probe_older = entry
                     .get("last_checked")
                     .and_then(Value::as_str)
                     .is_none_or(|seen| seen < measured_at);
                 if probe_older {
                     for field in [
-                        "healthy", "eligible", "discovery_ok", "discovery_error", "last_checked",
-                        "last_success", "last_error", "consecutive_failures", "cooldown_until",
-                        "latency_ms", "model_count", "models", "source_labels",
+                        "healthy",
+                        "eligible",
+                        "discovery_ok",
+                        "discovery_error",
+                        "last_checked",
+                        "last_success",
+                        "last_error",
+                        "consecutive_failures",
+                        "cooldown_until",
+                        "latency_ms",
+                        "model_count",
+                        "models",
+                        "source_labels",
                     ] {
                         if let Some(value) = router_provider.get(field) {
                             entry[field] = value.clone();
@@ -846,7 +925,12 @@ async fn run_swarm_async(
     }
     let goal_id = match current.goal_id.parse::<GoalId>() {
         Ok(id) => id,
-        Err(_) => return crate::api_error(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "swarm has an invalid goal identifier"),
+        Err(_) => {
+            return crate::api_error(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "swarm has an invalid goal identifier",
+            )
+        }
     };
     // Alpha's consensus gate: a swarm created with requires_consensus stays
     // held out of execution until the evaluated consensus says approved. The
@@ -868,10 +952,7 @@ async fn run_swarm_async(
         {
             Ok(verdict) => verdict,
             Err(error) => {
-                return crate::api_error(
-                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                    error,
-                );
+                return crate::api_error(axum::http::StatusCode::INTERNAL_SERVER_ERROR, error);
             }
         };
         let word = verdict
@@ -947,9 +1028,17 @@ async fn run_swarm_async(
         }
         Some(GoalState::Active) => {}
         Some(state) => {
-            return conflict(format!("swarm goal is `{}` and cannot be started", state.as_str()));
+            return conflict(format!(
+                "swarm goal is `{}` and cannot be started",
+                state.as_str()
+            ));
         }
-        None => return crate::api_error(axum::http::StatusCode::INTERNAL_SERVER_ERROR, "swarm goal has an invalid state"),
+        None => {
+            return crate::api_error(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "swarm goal has an invalid state",
+            )
+        }
     }
     let id = new_id("swarmrun");
     let record = json!({
@@ -1010,11 +1099,7 @@ async fn run_swarm_async(
                     if receipt.is_err() {
                         response["journal_error"] = json!("swarm is running, but this duplicate launch receipt could not be persisted");
                     }
-                    return (
-                        axum::http::StatusCode::ACCEPTED,
-                        Json(response),
-                    )
-                        .into_response();
+                    return (axum::http::StatusCode::ACCEPTED, Json(response)).into_response();
                 }
             }
             let failure = json!({

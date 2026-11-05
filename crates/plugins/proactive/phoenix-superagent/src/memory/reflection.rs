@@ -55,14 +55,18 @@ impl ReflectionEngine {
             }
             EpisodeOutcome::PartialSuccess => {
                 observations.push("Goal partially satisfied; residual items remain.".into());
-                guidelines.push("Ensure acceptance criteria are completely tested before completing ticket.".into());
+                guidelines.push(
+                    "Ensure acceptance criteria are completely tested before completing ticket."
+                        .into(),
+                );
             }
             EpisodeOutcome::Failed => {
                 observations.push("Execution failed to produce desired outcome.".into());
                 if root_cause.is_none() {
                     root_cause = Some("General execution failure or timeout reached.".into());
                 }
-                guidelines.push("Break down large steps into smaller verifiable milestones.".into());
+                guidelines
+                    .push("Break down large steps into smaller verifiable milestones.".into());
             }
             EpisodeOutcome::Aborted => {
                 observations.push("Execution was canceled or aborted by human attention.".into());

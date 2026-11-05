@@ -11,9 +11,9 @@
 //! The shared bearer is presented as `X-Alpha-Peer-Token` with the Alpha media type, so a
 //! Phoenix installation is a drop-in peer for an Alpha installation (and vice versa).
 
+use futures_util::{SinkExt, StreamExt};
 use phoenix_storage_surrealdb::peers::NETWORK_OWNER;
 use phoenix_storage_surrealdb::PeerRepository;
-use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -41,11 +41,7 @@ const BLOCKED_HOSTS: [&str; 4] = [
     "metadata.goog",
     "instance-data",
 ];
-const BLOCKED_METADATA_IPS: [&str; 3] = [
-    "169.254.169.254",
-    "169.254.170.2",
-    "100.100.100.200",
-];
+const BLOCKED_METADATA_IPS: [&str; 3] = ["169.254.169.254", "169.254.170.2", "100.100.100.200"];
 
 #[derive(Debug, Clone)]
 struct PeerEndpoints {
@@ -66,11 +62,21 @@ pub(crate) struct DeliveryOutcome {
 
 impl DeliveryOutcome {
     fn skipped(detail: impl Into<String>) -> Self {
-        Self { state: "not_attempted", attempts: 0, latency_ms: 0, detail: detail.into() }
+        Self {
+            state: "not_attempted",
+            attempts: 0,
+            latency_ms: 0,
+            detail: detail.into(),
+        }
     }
 
     fn failed(attempts: u32, latency_ms: u128, detail: impl Into<String>) -> Self {
-        Self { state: "failed", attempts, latency_ms, detail: detail.into() }
+        Self {
+            state: "failed",
+            attempts,
+            latency_ms,
+            detail: detail.into(),
+        }
     }
 
     /// Whether a receipt should be written for this outcome. `not_attempted` writes none:
@@ -93,7 +99,8 @@ pub(crate) fn peer_inbound_url(base: &str) -> Result<String, String> {
     if trimmed.is_empty() {
         return Err("the peer has no address".into());
     }
-    let parsed = Url::parse(trimmed).map_err(|error| format!("peer address is not a URL: {error}"))?;
+    let parsed =
+        Url::parse(trimmed).map_err(|error| format!("peer address is not a URL: {error}"))?;
     validate_peer_url(&parsed, &["http", "https"])?;
     let prefix = parsed.path().trim_end_matches('/');
     Ok(format!(
@@ -111,7 +118,10 @@ pub(crate) fn peer_inbound_url(base: &str) -> Result<String, String> {
 
 pub(crate) fn validate_peer_url(parsed: &Url, schemes: &[&str]) -> Result<(), String> {
     if !schemes.iter().any(|scheme| parsed.scheme() == *scheme) {
-        return Err(format!("peer address scheme `{}` is not allowed", parsed.scheme()));
+        return Err(format!(
+            "peer address scheme `{}` is not allowed",
+            parsed.scheme()
+        ));
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err("a peer address must not embed credentials".into());
@@ -130,26 +140,41 @@ pub(crate) fn validate_peer_url(parsed: &Url, schemes: &[&str]) -> Result<(), St
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
         let metadata = BLOCKED_METADATA_IPS.iter().any(|blocked| host == *blocked);
         if ip.is_unspecified() || ip.is_multicast() || metadata {
-            return Err("the peer address points at an unspecified, multicast, or metadata IP".into());
+            return Err(
+                "the peer address points at an unspecified, multicast, or metadata IP".into(),
+            );
         }
     }
     Ok(())
 }
 
 /// Resolve the address this installation should dial for a paired peer.
-async fn peer_addresses(repository: &Arc<dyn PeerRepository>, peer_id: &str) -> Result<PeerEndpoints, String> {
+async fn peer_addresses(
+    repository: &Arc<dyn PeerRepository>,
+    peer_id: &str,
+) -> Result<PeerEndpoints, String> {
     let identities = repository
         .list_peer_identities(500)
         .await
-        .map_err(|error| format!("peer identities are unavailable: {}", error.public_message()))?;
+        .map_err(|error| {
+            format!(
+                "peer identities are unavailable: {}",
+                error.public_message()
+            )
+        })?;
     let row = identities
         .into_iter()
         .find(|row| row.id == peer_id)
         .ok_or_else(|| format!("no peer identity is stored for `{peer_id}`"))?;
     let addresses: Vec<String> = serde_json::from_str(&row.addresses).unwrap_or_default();
-    let mut endpoints = PeerEndpoints { http: None, websocket: None };
+    let mut endpoints = PeerEndpoints {
+        http: None,
+        websocket: None,
+    };
     for address in addresses {
-        let Ok(parsed) = Url::parse(address.trim()) else { continue };
+        let Ok(parsed) = Url::parse(address.trim()) else {
+            continue;
+        };
         if parsed.scheme() == "http" || parsed.scheme() == "https" {
             if validate_peer_url(&parsed, &["http", "https"]).is_ok() && endpoints.http.is_none() {
                 endpoints.http = Some(address);
@@ -161,7 +186,9 @@ async fn peer_addresses(repository: &Arc<dyn PeerRepository>, peer_id: &str) -> 
         }
     }
     if endpoints.http.is_none() && endpoints.websocket.is_none() {
-        return Err(format!("peer `{peer_id}` has no valid HTTP or WebSocket address"));
+        return Err(format!(
+            "peer `{peer_id}` has no valid HTTP or WebSocket address"
+        ));
     }
     Ok(endpoints)
 }
@@ -176,7 +203,12 @@ async fn local_agent_id(repository: &Arc<dyn PeerRepository>) -> Result<String, 
     let identities = repository
         .list_peer_identities(500)
         .await
-        .map_err(|error| format!("peer identities are unavailable: {}", error.public_message()))?;
+        .map_err(|error| {
+            format!(
+                "peer identities are unavailable: {}",
+                error.public_message()
+            )
+        })?;
     identities
         .into_iter()
         .find_map(|row| row.agent_id.filter(|id| !id.trim().is_empty()))
@@ -262,13 +294,18 @@ pub(crate) async fn deliver_envelope(
     };
     let body = match serde_json::to_vec(envelope) {
         Ok(body) => body,
-        Err(error) => return DeliveryOutcome::failed(0, 0, format!("envelope is not JSON: {error}")),
+        Err(error) => {
+            return DeliveryOutcome::failed(0, 0, format!("envelope is not JSON: {error}"))
+        }
     };
     if body.len() > MAX_ENVELOPE_BYTES {
         return DeliveryOutcome::failed(
             0,
             0,
-            format!("envelope is {} bytes; the peer bound is {MAX_ENVELOPE_BYTES}", body.len()),
+            format!(
+                "envelope is {} bytes; the peer bound is {MAX_ENVELOPE_BYTES}",
+                body.len()
+            ),
         );
     }
 
@@ -313,7 +350,10 @@ pub(crate) async fn deliver_envelope(
                             state: "delivered",
                             attempts: attempt,
                             latency_ms: started.elapsed().as_millis(),
-                            detail: format!("peer accepted the envelope with HTTP {}", status.as_u16()),
+                            detail: format!(
+                                "peer accepted the envelope with HTTP {}",
+                                status.as_u16()
+                            ),
                         };
                     }
                     let detail = format!("peer answered HTTP {}", status.as_u16());
@@ -361,7 +401,11 @@ pub(crate) async fn deliver_envelope(
     DeliveryOutcome::failed(
         attempt,
         started.elapsed().as_millis(),
-        if errors.is_empty() { "no usable peer transport is configured".into() } else { errors.join("; ") },
+        if errors.is_empty() {
+            "no usable peer transport is configured".into()
+        } else {
+            errors.join("; ")
+        },
     )
 }
 
@@ -371,7 +415,8 @@ async fn deliver_websocket(
     body: &[u8],
     message_id: Option<&Value>,
 ) -> Result<(), String> {
-    let parsed = Url::parse(endpoint.trim()).map_err(|error| format!("invalid WebSocket endpoint: {error}"))?;
+    let parsed = Url::parse(endpoint.trim())
+        .map_err(|error| format!("invalid WebSocket endpoint: {error}"))?;
     validate_peer_url(&parsed, &["ws", "wss"])?;
     let mut request = endpoint
         .trim()
@@ -392,11 +437,17 @@ async fn deliver_websocket(
     .await
     .map_err(|_| format!("peer timed out after {}s", ATTEMPT_TIMEOUT.as_secs()))?
     .map_err(|error| error.to_string())?;
-    let envelope = std::str::from_utf8(body).map_err(|error| format!("envelope is not UTF-8: {error}"))?;
-    tokio::time::timeout(ATTEMPT_TIMEOUT, socket.send(tokio_tungstenite::tungstenite::Message::Text(envelope.into())))
-        .await
-        .map_err(|_| "timed out while writing the WebSocket envelope".to_string())?
-        .map_err(|error| error.to_string())?;
+    let envelope =
+        std::str::from_utf8(body).map_err(|error| format!("envelope is not UTF-8: {error}"))?;
+    tokio::time::timeout(
+        ATTEMPT_TIMEOUT,
+        socket.send(tokio_tungstenite::tungstenite::Message::Text(
+            envelope.into(),
+        )),
+    )
+    .await
+    .map_err(|_| "timed out while writing the WebSocket envelope".to_string())?
+    .map_err(|error| error.to_string())?;
     let expected_id = message_id.and_then(Value::as_str);
     loop {
         let frame = tokio::time::timeout(ATTEMPT_TIMEOUT, socket.next())
@@ -415,7 +466,8 @@ async fn deliver_websocket(
                     Some("connected") => continue,
                     Some("ack")
                         if expected_id.is_none()
-                            || response.get("message_id").and_then(Value::as_str) == expected_id =>
+                            || response.get("message_id").and_then(Value::as_str)
+                                == expected_id =>
                     {
                         return Ok(());
                     }
@@ -474,7 +526,10 @@ mod tests {
             "",
             "not a url",
         ] {
-            assert!(peer_inbound_url(refused).is_err(), "{refused} must be refused");
+            assert!(
+                peer_inbound_url(refused).is_err(),
+                "{refused} must be refused"
+            );
         }
     }
 
@@ -501,8 +556,16 @@ mod tests {
     #[test]
     fn outcomes_only_receipt_real_attempts() {
         assert_eq!(DeliveryOutcome::skipped("x").receipt_state(), None);
-        assert_eq!(DeliveryOutcome::failed(1, 1, "x").receipt_state(), Some("failed"));
-        let delivered = DeliveryOutcome { state: "delivered", attempts: 1, latency_ms: 1, detail: String::new() };
+        assert_eq!(
+            DeliveryOutcome::failed(1, 1, "x").receipt_state(),
+            Some("failed")
+        );
+        let delivered = DeliveryOutcome {
+            state: "delivered",
+            attempts: 1,
+            latency_ms: 1,
+            detail: String::new(),
+        };
         assert_eq!(delivered.receipt_state(), Some("delivered"));
     }
 }

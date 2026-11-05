@@ -118,9 +118,12 @@ mod tests {
 
     #[test]
     fn a_contribution_carries_its_router_for_the_host_to_downcast() {
-        let contribution =
-            ApiRouteContribution::new("phoenix.test.surface", "/api/plugins/phoenix.test.surface/v1", 7u32)
-                .unwrap();
+        let contribution = ApiRouteContribution::new(
+            "phoenix.test.surface",
+            "/api/plugins/phoenix.test.surface/v1",
+            7u32,
+        )
+        .unwrap();
         assert_eq!(contribution.plugin_id(), "phoenix.test.surface");
         assert_eq!(
             contribution.namespace(),
@@ -134,8 +137,7 @@ mod tests {
     #[test]
     fn an_invalid_namespace_is_rejected_at_the_seam() {
         assert!(
-            ApiRouteContribution::new("phoenix.test.surface", "/api/other/v1", ())
-                .is_err(),
+            ApiRouteContribution::new("phoenix.test.surface", "/api/other/v1", ()).is_err(),
             "every plugin surface lives under /api/plugins/"
         );
         assert!(ApiRouteContribution::new(
@@ -179,9 +181,12 @@ mod tests {
 
     #[test]
     fn a_required_surface_is_distinguishable_from_an_optional_one() {
-        let optional =
-            ApiRouteContribution::new("phoenix.test.surface", "/api/plugins/phoenix.test.surface/v1", ())
-                .unwrap();
+        let optional = ApiRouteContribution::new(
+            "phoenix.test.surface",
+            "/api/plugins/phoenix.test.surface/v1",
+            (),
+        )
+        .unwrap();
         let required = ApiRouteContribution::new_required(
             "phoenix.test.surface",
             "/api/plugins/phoenix.test.surface/v1",

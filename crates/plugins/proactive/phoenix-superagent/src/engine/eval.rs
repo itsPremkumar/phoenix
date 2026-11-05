@@ -1,7 +1,7 @@
 //! Two-Layer Evaluation Engine (Deterministic Gate + Semantic LLM Assessor).
 
-use std::sync::Arc;
 use async_trait::async_trait;
+use std::sync::Arc;
 use tracing::info;
 
 use crate::domain::{
@@ -35,7 +35,11 @@ impl Assessor for DefaultAssessor {
             if !rule.enabled {
                 continue;
             }
-            if text.contains(&rule.id) || text.contains("flake") || text.contains("fix") || text.contains("security") {
+            if text.contains(&rule.id)
+                || text.contains("flake")
+                || text.contains("fix")
+                || text.contains("security")
+            {
                 return Ok(Some(rule.id.clone()));
             }
         }
@@ -44,7 +48,10 @@ impl Assessor for DefaultAssessor {
 }
 
 pub type ModelAssessorFn = Arc<
-    dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>
+    dyn Fn(
+            String,
+        )
+            -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>
         + Send
         + Sync,
 >;
@@ -127,12 +134,8 @@ impl EvalEngine {
             crate::domain::policy::AddressingMode::Unaddressed
         };
 
-        let gate_strength = policy.evaluate_gate(
-            source_id,
-            &trigger.sender_id,
-            trigger.is_bot,
-            addressing,
-        );
+        let gate_strength =
+            policy.evaluate_gate(source_id, &trigger.sender_id, trigger.is_bot, addressing);
 
         match gate_strength {
             AdmissionStrength::Explicit => {
@@ -173,7 +176,8 @@ impl EvalEngine {
                         return Err(Reason::new(
                             ReasonCode::ObserveOnly,
                             format!("rule matched ({rule_id}) but accept_mode is observe"),
-                        ).with_rule(rule_id));
+                        )
+                        .with_rule(rule_id));
                     }
 
                     info!(
@@ -197,12 +201,10 @@ impl EvalEngine {
                     ))
                 }
             }
-            AdmissionStrength::NotAdmitted => {
-                Err(Reason::new(
-                    ReasonCode::NotAMember,
-                    "trigger not admitted by gate admission table",
-                ))
-            }
+            AdmissionStrength::NotAdmitted => Err(Reason::new(
+                ReasonCode::NotAMember,
+                "trigger not admitted by gate admission table",
+            )),
         }
     }
 }

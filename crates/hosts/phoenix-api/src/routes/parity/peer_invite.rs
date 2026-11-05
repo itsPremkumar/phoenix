@@ -26,10 +26,7 @@ pub(super) struct InviteClaims {
     pub pairing_code: Option<String>,
 }
 
-pub(super) fn build(
-    claims: &InviteClaims,
-    include_secret: bool,
-) -> Result<String> {
+pub(super) fn build(claims: &InviteClaims, include_secret: bool) -> Result<String> {
     if include_secret && claims.pairing_code.as_deref().is_none_or(str::is_empty) {
         return Err(PhoenixError::Invalid(
             "a full invite requires a pairing code".into(),
@@ -39,7 +36,11 @@ pub(super) fn build(
     query.append_pair("v", "1");
     query.append_pair("a", &claims.agent_id);
     query.append_pair("u", &claims.url);
-    if let Some(url) = claims.websocket_url.as_deref().filter(|value| !value.is_empty()) {
+    if let Some(url) = claims
+        .websocket_url
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
         query.append_pair("w", url);
     }
     if let Some(name) = claims.name.as_deref().filter(|value| !value.is_empty()) {
@@ -77,10 +78,13 @@ pub(super) fn parse(input: &str) -> Result<InviteClaims> {
             "invite must contain between 1 and {MAX_INVITE_BYTES} bytes"
         )));
     }
-    let parsed = url::Url::parse(input)
-        .map_err(|error| PhoenixError::Invalid(format!("invite: invalid connection string: {error}")))?;
+    let parsed = url::Url::parse(input).map_err(|error| {
+        PhoenixError::Invalid(format!("invite: invalid connection string: {error}"))
+    })?;
     if !parsed.scheme().eq_ignore_ascii_case("alpha")
-        || !parsed.host_str().is_some_and(|host| host.eq_ignore_ascii_case("connect"))
+        || !parsed
+            .host_str()
+            .is_some_and(|host| host.eq_ignore_ascii_case("connect"))
         || parsed.path() != ""
         || parsed.fragment().is_some()
         || !parsed.username().is_empty()
@@ -95,7 +99,9 @@ pub(super) fn parse(input: &str) -> Result<InviteClaims> {
         if *byte == b'%' {
             let valid_hex = |value: Option<&u8>| value.is_some_and(u8::is_ascii_hexdigit);
             if !valid_hex(raw_query.get(index + 1)) || !valid_hex(raw_query.get(index + 2)) {
-                return Err(PhoenixError::Invalid("invite query contains invalid percent encoding".into()));
+                return Err(PhoenixError::Invalid(
+                    "invite query contains invalid percent encoding".into(),
+                ));
             }
         }
     }
@@ -103,50 +109,111 @@ pub(super) fn parse(input: &str) -> Result<InviteClaims> {
     let mut fields = std::collections::BTreeMap::<String, String>::new();
     for (key, value) in parsed.query_pairs() {
         if !allowed.contains(&key.as_ref()) {
-            return Err(PhoenixError::Invalid(format!("invite: unknown field `{key}`")));
+            return Err(PhoenixError::Invalid(format!(
+                "invite: unknown field `{key}`"
+            )));
         }
         if fields.insert(key.to_string(), value.to_string()).is_some() {
-            return Err(PhoenixError::Invalid(format!("invite: field `{key}` appears more than once")));
+            return Err(PhoenixError::Invalid(format!(
+                "invite: field `{key}` appears more than once"
+            )));
         }
     }
     if fields.get("v").map(String::as_str) != Some("1") {
-        return Err(PhoenixError::Invalid("invite version `v` must be `1`".into()));
+        return Err(PhoenixError::Invalid(
+            "invite version `v` must be `1`".into(),
+        ));
     }
-    let agent_id = fields.get("a").cloned().filter(|value| {
-        (1..=128).contains(&value.len())
-            && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte))
-    }).ok_or_else(|| PhoenixError::Invalid("invite agent id `a` is missing or invalid".into()))?;
-    let url = fields.get("u").cloned().filter(|value| !value.is_empty() && value.len() <= 2048)
-        .ok_or_else(|| PhoenixError::Invalid("invite gateway address `u` is missing or invalid".into()))?;
+    let agent_id = fields
+        .get("a")
+        .cloned()
+        .filter(|value| {
+            (1..=128).contains(&value.len())
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte))
+        })
+        .ok_or_else(|| PhoenixError::Invalid("invite agent id `a` is missing or invalid".into()))?;
+    let url = fields
+        .get("u")
+        .cloned()
+        .filter(|value| !value.is_empty() && value.len() <= 2048)
+        .ok_or_else(|| {
+            PhoenixError::Invalid("invite gateway address `u` is missing or invalid".into())
+        })?;
     let websocket_url = optional_bounded(&fields, "w", 2048)?;
     let name = optional_bounded(&fields, "n", 120)?;
     let expires_at = optional_positive_i64(&fields, "e")?;
     let epoch = optional_positive_u64(&fields, "ep")?;
     let pairing_code = optional_bounded(&fields, "k", 256)?;
-    Ok(InviteClaims { agent_id, url, websocket_url, name, expires_at, epoch, pairing_code })
+    Ok(InviteClaims {
+        agent_id,
+        url,
+        websocket_url,
+        name,
+        expires_at,
+        epoch,
+        pairing_code,
+    })
 }
 
-fn optional_bounded(fields: &std::collections::BTreeMap<String, String>, key: &str, max: usize) -> Result<Option<String>> {
+fn optional_bounded(
+    fields: &std::collections::BTreeMap<String, String>,
+    key: &str,
+    max: usize,
+) -> Result<Option<String>> {
     match fields.get(key) {
         None => Ok(None),
         Some(value) if value.is_empty() => Ok(None),
-        Some(value) if value.len() <= max && !value.chars().any(char::is_control) => Ok(Some(value.clone())),
-        Some(_) => Err(PhoenixError::Invalid(format!("invite field `{key}` is invalid or exceeds {max} bytes"))),
+        Some(value) if value.len() <= max && !value.chars().any(char::is_control) => {
+            Ok(Some(value.clone()))
+        }
+        Some(_) => Err(PhoenixError::Invalid(format!(
+            "invite field `{key}` is invalid or exceeds {max} bytes"
+        ))),
     }
 }
 
-fn optional_positive_i64(fields: &std::collections::BTreeMap<String, String>, key: &str) -> Result<Option<i64>> {
-    fields.get(key).filter(|value| !value.is_empty()).map(|value| {
-        value.parse::<i64>().ok().filter(|value| *value > 0)
-            .ok_or_else(|| PhoenixError::Invalid(format!("invite field `{key}` must be a positive integer")))
-    }).transpose()
+fn optional_positive_i64(
+    fields: &std::collections::BTreeMap<String, String>,
+    key: &str,
+) -> Result<Option<i64>> {
+    fields
+        .get(key)
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            value
+                .parse::<i64>()
+                .ok()
+                .filter(|value| *value > 0)
+                .ok_or_else(|| {
+                    PhoenixError::Invalid(format!(
+                        "invite field `{key}` must be a positive integer"
+                    ))
+                })
+        })
+        .transpose()
 }
 
-fn optional_positive_u64(fields: &std::collections::BTreeMap<String, String>, key: &str) -> Result<Option<u64>> {
-    fields.get(key).filter(|value| !value.is_empty()).map(|value| {
-        value.parse::<u64>().ok().filter(|value| *value > 0)
-            .ok_or_else(|| PhoenixError::Invalid(format!("invite field `{key}` must be a positive integer")))
-    }).transpose()
+fn optional_positive_u64(
+    fields: &std::collections::BTreeMap<String, String>,
+    key: &str,
+) -> Result<Option<u64>> {
+    fields
+        .get(key)
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .ok()
+                .filter(|value| *value > 0)
+                .ok_or_else(|| {
+                    PhoenixError::Invalid(format!(
+                        "invite field `{key}` must be a positive integer"
+                    ))
+                })
+        })
+        .transpose()
 }
 
 /// Allocate the next strictly increasing issuer epoch using SurrealDB CAS.
@@ -154,18 +221,23 @@ pub(super) async fn next_epoch(ledger: &dyn CapabilityLedger) -> Result<u64> {
     for _ in 0..MAX_INVITE_ATTEMPTS {
         let current = ledger.get(EPOCHS, EPOCH_RECORD).await?;
         let (minted, consumed, version) = epoch_state(current.as_ref())?;
-        let next = minted.max(consumed).checked_add(1)
+        let next = minted
+            .max(consumed)
+            .checked_add(1)
             .ok_or_else(|| PhoenixError::Storage("peer invite epoch is exhausted".into()))?;
         let body = json!({ "minted_epoch": next, "consumed_epoch": consumed });
-        match ledger.put_and_append_event(
-            EPOCHS,
-            EPOCH_RECORD,
-            "active",
-            body,
-            Some(version),
-            "peer_invite_epoch_minted",
-            json!({ "epoch": next }),
-        ).await {
+        match ledger
+            .put_and_append_event(
+                EPOCHS,
+                EPOCH_RECORD,
+                "active",
+                body,
+                Some(version),
+                "peer_invite_epoch_minted",
+                json!({ "epoch": next }),
+            )
+            .await
+        {
             Ok(_) => return Ok(next),
             Err(error) if is_version_conflict(&error) => continue,
             Err(error) if version == 0 => {
@@ -177,7 +249,9 @@ pub(super) async fn next_epoch(ledger: &dyn CapabilityLedger) -> Result<u64> {
             Err(error) => return Err(error),
         }
     }
-    Err(PhoenixError::Conflict("could not allocate an invite epoch after concurrent updates".into()))
+    Err(PhoenixError::Conflict(
+        "could not allocate an invite epoch after concurrent updates".into(),
+    ))
 }
 
 /// Accept only epochs above the durable watermark; same-epoch concurrent
@@ -193,15 +267,18 @@ pub(super) async fn consume_epoch(ledger: &dyn CapabilityLedger, epoch: u64) -> 
             return Ok(false);
         }
         let body = json!({ "minted_epoch": minted.max(epoch), "consumed_epoch": epoch });
-        match ledger.put_and_append_event(
-            EPOCHS,
-            EPOCH_RECORD,
-            "active",
-            body,
-            Some(version),
-            "peer_invite_epoch_consumed",
-            json!({ "epoch": epoch }),
-        ).await {
+        match ledger
+            .put_and_append_event(
+                EPOCHS,
+                EPOCH_RECORD,
+                "active",
+                body,
+                Some(version),
+                "peer_invite_epoch_consumed",
+                json!({ "epoch": epoch }),
+            )
+            .await
+        {
             Ok(_) => return Ok(true),
             Err(error) if is_version_conflict(&error) => continue,
             Err(error) if version == 0 => {
@@ -213,7 +290,9 @@ pub(super) async fn consume_epoch(ledger: &dyn CapabilityLedger, epoch: u64) -> 
             Err(error) => return Err(error),
         }
     }
-    Err(PhoenixError::Conflict("could not consume the invite epoch after concurrent updates".into()))
+    Err(PhoenixError::Conflict(
+        "could not consume the invite epoch after concurrent updates".into(),
+    ))
 }
 
 pub(super) async fn epoch_was_consumed(ledger: &dyn CapabilityLedger, epoch: u64) -> Result<bool> {
@@ -225,12 +304,28 @@ pub(super) async fn epoch_was_consumed(ledger: &dyn CapabilityLedger, epoch: u64
     Ok(epoch <= consumed)
 }
 
-fn epoch_state(record: Option<&phoenix_storage_surrealdb::capability_ledger::LedgerRecord>) -> Result<(u64, u64, u64)> {
-    let Some(record) = record else { return Ok((0, 0, 0)); };
-    let minted = record.body.get("minted_epoch").and_then(Value::as_u64)
-        .ok_or_else(|| PhoenixError::Storage("peer invite epoch state has an invalid minted watermark".into()))?;
-    let consumed = record.body.get("consumed_epoch").and_then(Value::as_u64)
-        .ok_or_else(|| PhoenixError::Storage("peer invite epoch state has an invalid consumed watermark".into()))?;
+fn epoch_state(
+    record: Option<&phoenix_storage_surrealdb::capability_ledger::LedgerRecord>,
+) -> Result<(u64, u64, u64)> {
+    let Some(record) = record else {
+        return Ok((0, 0, 0));
+    };
+    let minted = record
+        .body
+        .get("minted_epoch")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| {
+            PhoenixError::Storage("peer invite epoch state has an invalid minted watermark".into())
+        })?;
+    let consumed = record
+        .body
+        .get("consumed_epoch")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| {
+            PhoenixError::Storage(
+                "peer invite epoch state has an invalid consumed watermark".into(),
+            )
+        })?;
     Ok((minted, consumed, record.version))
 }
 
@@ -276,8 +371,12 @@ mod tests {
 
     #[tokio::test]
     async fn durable_epoch_watermark_rejects_replay_and_advances_after_remote_epoch() {
-        let repositories = SurrealRepositories::open_in_memory("bootstrap").await.unwrap();
-        let ledger = repositories.capability_ledger.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);
+        let repositories = SurrealRepositories::open_in_memory("bootstrap")
+            .await
+            .unwrap();
+        let ledger = repositories
+            .capability_ledger
+            .scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);
         assert_eq!(next_epoch(ledger.as_ref()).await.unwrap(), 1);
         assert!(consume_epoch(ledger.as_ref(), 1).await.unwrap());
         assert!(!consume_epoch(ledger.as_ref(), 1).await.unwrap());

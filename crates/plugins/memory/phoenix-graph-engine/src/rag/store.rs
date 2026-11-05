@@ -28,8 +28,8 @@ use anyhow::Result;
 use async_trait::async_trait;
 use surrealdb::types::{RecordId, RecordIdKey, SurrealValue};
 use swiftide_core::{
-    Persist,
     indexing::{EmbeddedField, IndexingStream, Node},
+    Persist,
 };
 
 use crate::rag::error::{RagError, RagResult};
@@ -201,13 +201,13 @@ impl SurrealNodeStore {
             embedding: node.embedding,
             metadata: node.metadata,
         };
-        let _: Option<RagNodeContent> = self
-            .engine
-            .db()
-            .upsert(record_id)
-            .content(content)
-            .await
-            .map_err(|error| db_error("cannot store the RAG node", error))?;
+        let _: Option<RagNodeContent> =
+            self.engine
+                .db()
+                .upsert(record_id)
+                .content(content)
+                .await
+                .map_err(|error| db_error("cannot store the RAG node", error))?;
         Ok(())
     }
 
@@ -224,17 +224,15 @@ impl SurrealNodeStore {
 
     /// Read every stored node.
     pub async fn fetch_all(&self) -> RagResult<Vec<StoredNode>> {
-        let statement = format!(
-            "SELECT id, path, chunk, embedding, metadata FROM {RAG_NODE_TABLE};"
-        );
+        let statement =
+            format!("SELECT id, path, chunk, embedding, metadata FROM {RAG_NODE_TABLE};");
         let rows: Vec<RagNodeRow> = self.engine.query(&statement).await?;
         Ok(rows.into_iter().map(node_from_row).collect())
     }
 
     /// How many chunks are stored.
     pub async fn count(&self) -> RagResult<i64> {
-        let statement =
-            format!("SELECT count() AS total FROM {RAG_NODE_TABLE} GROUP ALL;");
+        let statement = format!("SELECT count() AS total FROM {RAG_NODE_TABLE} GROUP ALL;");
         let rows: Vec<CountRow> = self.engine.query(&statement).await?;
         Ok(rows.first().map(|row| row.total).unwrap_or(0))
     }
@@ -244,7 +242,11 @@ impl SurrealNodeStore {
     ///
     /// Requires the store to have been constructed with an embedding dimension, and
     /// the query to have exactly that dimension.
-    pub async fn search(&self, query_embedding: &[f32], limit: usize) -> RagResult<Vec<ScoredNode>> {
+    pub async fn search(
+        &self,
+        query_embedding: &[f32],
+        limit: usize,
+    ) -> RagResult<Vec<ScoredNode>> {
         let Some(dimension) = self.embedding_dimension else {
             return Err(RagError::Other(anyhow::anyhow!(
                 "vector search needs an embedding dimension; construct the store with \
@@ -297,13 +299,13 @@ impl SurrealNodeStore {
             metadata: metadata_of_node(node),
         };
         let record_id = RecordId::new(RAG_NODE_TABLE, node.id().to_string());
-        let _: Option<RagNodeContent> = self
-            .engine
-            .db()
-            .upsert(record_id)
-            .content(content)
-            .await
-            .map_err(|error| db_error("cannot store the RAG node", error))?;
+        let _: Option<RagNodeContent> =
+            self.engine
+                .db()
+                .upsert(record_id)
+                .content(content)
+                .await
+                .map_err(|error| db_error("cannot store the RAG node", error))?;
         Ok(())
     }
 }

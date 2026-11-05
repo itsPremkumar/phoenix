@@ -3,13 +3,13 @@
 //! Provides namespaced HTTP endpoints for Phoenix Voice services:
 //! `/api/plugins/phoenix.voice.core/v1/*`
 
-use std::sync::Arc;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 #[derive(Clone, Default)]
 pub struct VoiceApiState;
@@ -70,7 +70,10 @@ async fn transcribe_handler(
     Json(payload): Json<TranscribeRequest>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     if payload.audio_base64.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "audio_base64 cannot be empty".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "audio_base64 cannot be empty".into(),
+        ));
     }
     Ok(Json(json!({
         "status": "transcribed",

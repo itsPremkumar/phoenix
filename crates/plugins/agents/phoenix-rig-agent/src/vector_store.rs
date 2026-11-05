@@ -13,8 +13,8 @@
 use phoenix_storage_surrealdb::engine::SurrealEngine;
 // The embedding *operation* the store's model erases to; the embedding data
 // type of the same name lives at `rig_core::embeddings::Embedding`.
-use rig_core::operation::Embedding;
 use rig_core::DynModel;
+use rig_core::operation::Embedding;
 pub use rig_surrealdb::{SurrealDistanceFunction, SurrealVectorStore};
 
 /// A vector store over Phoenix's dynamic engine handle.
@@ -31,7 +31,12 @@ pub fn vector_store_from_engine(
     documents_table: Option<String>,
     distance: SurrealDistanceFunction,
 ) -> PhoenixVectorStore {
-    SurrealVectorStore::new(embedding_model, engine.db().clone(), documents_table, distance)
+    SurrealVectorStore::new(
+        embedding_model,
+        engine.db().clone(),
+        documents_table,
+        distance,
+    )
 }
 
 /// Open `url` as a SurrealDB connection and build a vector store on it.

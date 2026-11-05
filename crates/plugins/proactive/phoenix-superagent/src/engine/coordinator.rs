@@ -1,7 +1,7 @@
 //! Single-Writer Superagent Coordinator and Pass Loop Engine.
 
-use std::sync::Arc;
 use chrono::Utc;
+use std::sync::Arc;
 use tracing::{info, warn};
 
 use crate::domain::{
@@ -19,7 +19,11 @@ use crate::storage::SuperagentRepository;
 
 #[async_trait::async_trait]
 pub trait AssignmentExecutor: Send + Sync {
-    async fn execute_assignment(&self, ticket: &Ticket, assignment: &Assignment) -> AssignmentReport;
+    async fn execute_assignment(
+        &self,
+        ticket: &Ticket,
+        assignment: &Assignment,
+    ) -> AssignmentReport;
 }
 
 #[derive(Clone)]
@@ -107,31 +111,36 @@ impl SuperagentCoordinator {
 
         match outcome {
             IntakeOutcome::DeliveredToSubscribedTickets(tickets) => {
-                info!(count = tickets.len(), "delivered event to subscribed tickets");
+                info!(
+                    count = tickets.len(),
+                    "delivered event to subscribed tickets"
+                );
                 Ok(None)
             }
             IntakeOutcome::DuplicateDropped => Ok(None),
             IntakeOutcome::ReadyForEval { trigger, thread } => {
-                let policy = self
-                    .repo
-                    .get_active_policy()
-                    .await?
-                    .unwrap_or_default();
+                let policy = self.repo.get_active_policy().await?.unwrap_or_default();
 
-                match self.eval.evaluate_trigger(&trigger, source_id, &policy).await {
+                match self
+                    .eval
+                    .evaluate_trigger(&trigger, source_id, &policy)
+                    .await
+                {
                     Ok(Some(mandate)) => {
                         let slug = format!(
                             "{}-{}",
                             trigger.sender_name.to_lowercase().replace(' ', "-"),
                             &trigger.id[..6]
                         );
-                        let ticket_id = self.accept_work(
-                            &trigger.id,
-                            &slug,
-                            &format!("Task from {}", trigger.sender_name),
-                            mandate,
-                            &thread.id,
-                        ).await?;
+                        let ticket_id = self
+                            .accept_work(
+                                &trigger.id,
+                                &slug,
+                                &format!("Task from {}", trigger.sender_name),
+                                mandate,
+                                &thread.id,
+                            )
+                            .await?;
                         Ok(Some(ticket_id))
                     }
                     Ok(None) => Ok(None),
@@ -181,7 +190,9 @@ impl SuperagentCoordinator {
         self.repo.create_ticket(&ticket).await?;
 
         // 3. Subscribe ticket to originating thread
-        self.repo.add_subscription(&ticket_id, thread_id, false).await?;
+        self.repo
+            .add_subscription(&ticket_id, thread_id, false)
+            .await?;
 
         // 4. Try slot allocation and launch assignment
         let has_slot = self.slots.try_acquire_slot(&ticket_id, false).await;
@@ -208,7 +219,9 @@ impl SuperagentCoordinator {
         };
 
         self.repo.create_assignment(&assignment).await?;
-        self.repo.update_ticket_stage(ticket_id, TicketStage::Working).await?;
+        self.repo
+            .update_ticket_stage(ticket_id, TicketStage::Working)
+            .await?;
 
         if let Some(executor) = self.executor.clone() {
             let coord = self.clone();
@@ -218,7 +231,9 @@ impl SuperagentCoordinator {
             tokio::spawn(async move {
                 if let Ok(tickets) = coord.repo.list_open_tickets().await {
                     if let Some(ticket) = tickets.into_iter().find(|t| t.id == tid) {
-                        let report = executor.execute_assignment(&ticket, &assignment_clone).await;
+                        let report = executor
+                            .execute_assignment(&ticket, &assignment_clone)
+                            .await;
                         if let Err(err) = coord.handle_worker_report(&tid, &aid, report).await {
                             warn!(ticket_id = %tid, assignment_id = %aid, %err, "failed to record superagent worker report");
                         }
@@ -238,7 +253,9 @@ impl SuperagentCoordinator {
         assignment_id: &str,
         report: AssignmentReport,
     ) -> Result<(), String> {
-        self.repo.update_ticket_report(ticket_id, report.clone()).await?;
+        self.repo
+            .update_ticket_report(ticket_id, report.clone())
+            .await?;
 
         let stage = compute_ticket_stage(false, false, Some(report.status), true);
         self.repo.update_ticket_stage(ticket_id, stage).await?;
@@ -249,7 +266,9 @@ impl SuperagentCoordinator {
         }
 
         if report.status == ReportStatus::Ready {
-            self.repo.end_assignment(assignment_id, Some(report)).await?;
+            self.repo
+                .end_assignment(assignment_id, Some(report))
+                .await?;
         }
 
         Ok(())
@@ -275,7 +294,11 @@ impl SuperagentCoordinator {
             ticket_id,
             serde_json::to_string(&attention).map_err(|e| e.to_string())?
         );
-        self.repo.engine().execute(&stmt).await.map_err(|e| e.to_string())?;
+        self.repo
+            .engine()
+            .execute(&stmt)
+            .await
+            .map_err(|e| e.to_string())?;
 
         // Release slot immediately while waiting for human
         self.slots.release_slot(ticket_id).await;
@@ -290,17 +313,23 @@ impl SuperagentCoordinator {
         let expired = self.watchdog.reap_expired_jobs().await;
         for job in expired {
             warn!(job_id = %job.job_id, ticket_id = %job.ticket_id, "reporting timed-out job failure");
-            let _ = self.repo.update_ticket_report(
-                &job.ticket_id,
-                AssignmentReport {
-                    status: ReportStatus::Failed,
-                    summary: format!("Command timed out after 30 minutes: {}", job.command),
-                    pull_request_url: None,
-                    details: Some("Terminated by watchdog hard ceiling".into()),
-                    reported_at: Utc::now(),
-                },
-            ).await;
-            let _ = self.repo.update_ticket_stage(&job.ticket_id, TicketStage::Failed).await;
+            let _ = self
+                .repo
+                .update_ticket_report(
+                    &job.ticket_id,
+                    AssignmentReport {
+                        status: ReportStatus::Failed,
+                        summary: format!("Command timed out after 30 minutes: {}", job.command),
+                        pull_request_url: None,
+                        details: Some("Terminated by watchdog hard ceiling".into()),
+                        reported_at: Utc::now(),
+                    },
+                )
+                .await;
+            let _ = self
+                .repo
+                .update_ticket_stage(&job.ticket_id, TicketStage::Failed)
+                .await;
             self.slots.release_slot(&job.ticket_id).await;
         }
 

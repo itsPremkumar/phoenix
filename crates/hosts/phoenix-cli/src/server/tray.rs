@@ -53,7 +53,8 @@ const DEFAULT_UI_URL: &str = "http://127.0.0.1:3000";
 
 fn frontend_url() -> Result<String> {
     if let Ok(value) = std::env::var("PHOENIX_FRONTEND_URL") {
-        let url = reqwest::Url::parse(value.trim()).context("PHOENIX_FRONTEND_URL is not a valid URL")?;
+        let url =
+            reqwest::Url::parse(value.trim()).context("PHOENIX_FRONTEND_URL is not a valid URL")?;
         if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
             anyhow::bail!("PHOENIX_FRONTEND_URL must be an absolute HTTP(S) URL");
         }
@@ -63,7 +64,9 @@ fn frontend_url() -> Result<String> {
     if std::net::TcpStream::connect_timeout(
         &std::net::SocketAddr::from(([127, 0, 0, 1], 3000)),
         std::time::Duration::from_millis(200),
-    ).is_ok() {
+    )
+    .is_ok()
+    {
         return Ok(DEFAULT_UI_URL.to_string());
     }
     // Otherwise open the server's own port where phoenix-api serves the web UI
@@ -78,8 +81,12 @@ fn prepare_workspace(exe: &std::path::Path) -> Result<PathBuf> {
     if std::env::var_os("PHOENIX_CONFIG").is_none()
         && !std::env::current_dir()?.join("phoenix.toml").is_file()
     {
-        if let Some(root) = exe.ancestors().find(|path| path.join("phoenix.toml").is_file()) {
-            std::env::set_current_dir(root).context("the Phoenix tray workspace could not be selected")?;
+        if let Some(root) = exe
+            .ancestors()
+            .find(|path| path.join("phoenix.toml").is_file())
+        {
+            std::env::set_current_dir(root)
+                .context("the Phoenix tray workspace could not be selected")?;
             phoenix_config::load_dotenv();
         }
     }
@@ -109,8 +116,22 @@ pub fn run(options: Options) -> Result<i32> {
         println!("removed the \"{RUN_VALUE}\" startup registration");
     }
     if options.status {
-        println!("startup:  {}", if autostart_installed() { "registered" } else { "not registered" });
-        println!("icon:     {}", if pid_alive() { "running" } else { "not running" });
+        println!(
+            "startup:  {}",
+            if autostart_installed() {
+                "registered"
+            } else {
+                "not registered"
+            }
+        );
+        println!(
+            "icon:     {}",
+            if pid_alive() {
+                "running"
+            } else {
+                "not running"
+            }
+        );
         println!("server:   {}", health_summary(port));
         println!("ui:       {}", frontend_url()?);
         println!("tray log: {}", tray_dir().join("stderr.log").display());
@@ -139,7 +160,9 @@ fn ensure_agent(exe: &std::path::Path, port: u16) -> bool {
     if std::net::TcpStream::connect_timeout(
         &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
         std::time::Duration::from_secs(1),
-    ).is_ok() {
+    )
+    .is_ok()
+    {
         return false;
     }
     let mut cmd = Command::new(exe);
@@ -229,7 +252,10 @@ fn launch(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
     // never overwrite the live host's PID with its short-lived launcher PID.
 
     if !quiet {
-        println!("Phoenix tray host launched (pid {}) for http://127.0.0.1:{port}", child.id());
+        println!(
+            "Phoenix tray host launched (pid {}) for http://127.0.0.1:{port}",
+            child.id()
+        );
         println!("  host script: {}", script.display());
         println!("  frontend: {ui_url}");
         println!("  tray log: {}", dir.join("stderr.log").display());
@@ -297,7 +323,8 @@ fn pid_alive() -> bool {
             let text = String::from_utf8_lossy(&output.stdout).to_string();
             text.lines().any(|line| {
                 let fields = line.trim_matches('"').split("\",\"").collect::<Vec<_>>();
-                fields.len() >= 2 && fields[0].eq_ignore_ascii_case("powershell.exe")
+                fields.len() >= 2
+                    && fields[0].eq_ignore_ascii_case("powershell.exe")
                     && fields[1] == pid.to_string()
             })
         })
@@ -320,7 +347,8 @@ fn health_summary(port: u16) -> String {
     };
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(2)));
-    let request = format!("GET /api/ready HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    let request =
+        format!("GET /api/ready HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     if stream.write_all(request.as_bytes()).is_err() {
         return "not reachable".to_string();
     }
@@ -360,7 +388,9 @@ fn ensure_frontend(url: &str) -> Result<()> {
     if std::net::TcpStream::connect_timeout(
         &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
         std::time::Duration::from_secs(1),
-    ).is_ok() {
+    )
+    .is_ok()
+    {
         return Ok(());
     }
     if port == server_port() {
@@ -377,7 +407,10 @@ fn ensure_frontend(url: &str) -> Result<()> {
         .arg(&entry)
         .args(["start", "-H", "127.0.0.1", "-p", &port.to_string()])
         .current_dir(&frontend)
-        .env("PHOENIX_API_URL", format!("http://127.0.0.1:{}", server_port()))
+        .env(
+            "PHOENIX_API_URL",
+            format!("http://127.0.0.1:{}", server_port()),
+        )
         .env("NEXT_PUBLIC_GATEWAY_URL", "/api")
         .env("NODE_OPTIONS", "--max-old-space-size=512")
         .env("NEXT_TELEMETRY_DISABLED", "1")

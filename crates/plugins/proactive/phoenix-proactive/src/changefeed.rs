@@ -33,26 +33,22 @@ impl ChangefeedConsumer {
                     None
                 }
             }
-            "approval_request" if action == "CREATE" => {
-                Some(
-                    Signal::new(
-                        SignalKind::ApprovalWaiting,
-                        format!("approval:{record_id}:waiting"),
-                        format!("New approval request {record_id} requires review"),
-                    )
-                    .with_severity(Severity::Notable),
+            "approval_request" if action == "CREATE" => Some(
+                Signal::new(
+                    SignalKind::ApprovalWaiting,
+                    format!("approval:{record_id}:waiting"),
+                    format!("New approval request {record_id} requires review"),
                 )
-            }
-            "contradiction_alert" => {
-                Some(
-                    Signal::new(
-                        SignalKind::WatchTriggered,
-                        format!("contradiction:{record_id}"),
-                        format!("Knowledge graph contradiction detected on {record_id}"),
-                    )
-                    .with_severity(Severity::Notable),
+                .with_severity(Severity::Notable),
+            ),
+            "contradiction_alert" => Some(
+                Signal::new(
+                    SignalKind::WatchTriggered,
+                    format!("contradiction:{record_id}"),
+                    format!("Knowledge graph contradiction detected on {record_id}"),
                 )
-            }
+                .with_severity(Severity::Notable),
+            ),
             _ => None,
         }
     }

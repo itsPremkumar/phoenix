@@ -488,8 +488,12 @@ mod tests {
 
         let provider = OpenAiCompatibleProvider::new(
             "test".to_string(),
-            ApiClient::new_with_tls(server.uri(), crate::providers::api_client::AuthMethod::NoAuth, None)
-                .unwrap(),
+            ApiClient::new_with_tls(
+                server.uri(),
+                crate::providers::api_client::AuthMethod::NoAuth,
+                None,
+            )
+            .unwrap(),
             String::new(),
         )
         .with_supports_streaming(false);
@@ -516,8 +520,12 @@ mod tests {
 
         let provider = OpenAiCompatibleProvider::new(
             "test".to_string(),
-            ApiClient::new_with_tls(server.uri(), crate::providers::api_client::AuthMethod::NoAuth, None)
-                .unwrap(),
+            ApiClient::new_with_tls(
+                server.uri(),
+                crate::providers::api_client::AuthMethod::NoAuth,
+                None,
+            )
+            .unwrap(),
             String::new(),
         )
         .with_supports_streaming(false);
@@ -556,8 +564,12 @@ mod tests {
 
         let provider = OpenAiCompatibleProvider::new(
             "test".to_string(),
-            ApiClient::new_with_tls(server.uri(), crate::providers::api_client::AuthMethod::NoAuth, None)
-                .unwrap(),
+            ApiClient::new_with_tls(
+                server.uri(),
+                crate::providers::api_client::AuthMethod::NoAuth,
+                None,
+            )
+            .unwrap(),
             String::new(),
         )
         .with_supports_streaming(false);

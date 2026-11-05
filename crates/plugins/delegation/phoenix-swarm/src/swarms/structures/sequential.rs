@@ -8,8 +8,8 @@ use crate::swarms::conversation::Conversation;
 use crate::swarms::error::Result;
 use crate::swarms::llm::{request_json, LlmRequest};
 use crate::swarms::structures::agent_rearrange::AgentRearrange;
-use crate::swarms::structures::SwarmStructure;
 use crate::swarms::structures::util::MULTI_AGENT_COLLAB_PROMPT_TWO;
+use crate::swarms::structures::SwarmStructure;
 use crate::swarms::structures::{impl_structure, SwarmContext};
 use crate::swarms::types::{OutputType, SwarmType};
 use parking_lot::RwLock;
@@ -110,14 +110,9 @@ impl SequentialWorkflow {
                 )),
             ],
         );
-        let value = request_json(
-            self.ctx.llm.as_ref(),
-            &request,
-            "score_drift",
-            schema,
-        )
-        .await
-        .ok()?;
+        let value = request_json(self.ctx.llm.as_ref(), &request, "score_drift", schema)
+            .await
+            .ok()?;
         value.get("score").and_then(|s| s.as_f64())
     }
 
@@ -137,7 +132,10 @@ impl SequentialWorkflow {
         if self.drift_detection {
             let mut attempts = 0;
             while attempts < self.drift_max_retries {
-                let final_text = output.as_str().map(str::to_owned).unwrap_or_else(|| output.to_string());
+                let final_text = output
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| output.to_string());
                 let Some(score) = self.score_drift(task, &final_text).await else {
                     // Unparseable judge output: skip drift handling (parity).
                     break;
@@ -160,13 +158,16 @@ impl_structure!(SequentialWorkflow, SwarmType::SequentialWorkflow);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::ScriptedLlm;
+    use crate::swarms::structures::SwarmStructure as _;
 
     #[tokio::test]
     async fn chains_agents_in_order() {
         let make = |name: &str, text: &str| {
-            Arc::new(SwarmAgent::new(name, Arc::new(ScriptedLlm::from_texts(vec![text]))))
+            Arc::new(SwarmAgent::new(
+                name,
+                Arc::new(ScriptedLlm::from_texts(vec![text])),
+            ))
         };
         let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec!["0.9"])));
         let swarm = SequentialWorkflow::new(

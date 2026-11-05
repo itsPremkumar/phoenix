@@ -15,7 +15,11 @@ pub struct ApexDirective {
 }
 
 impl ApexDirective {
-    pub fn new(id: impl Into<String>, company_id: impl Into<String>, title: impl Into<String>) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        company_id: impl Into<String>,
+        title: impl Into<String>,
+    ) -> Self {
         Self {
             directive_id: id.into(),
             company_id: company_id.into(),

@@ -9,8 +9,8 @@
 //! The registry stays the owner of policy, approval, timeouts and output bounds, so a
 //! handler can only decide *what* the tool does, never *whether* it may run.
 
-use std::future::Future;
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::pin::Pin;
 use std::sync::OnceLock;
 
@@ -407,7 +407,11 @@ async fn browser(request: HandlerRequest<'_>) -> ToolOutput {
         ..
     } = request;
     match crate::browser::action_for(name) {
-        Some(action) => registry.execute_browser(action, arguments, invocation).await,
+        Some(action) => {
+            registry
+                .execute_browser(action, arguments, invocation)
+                .await
+        }
         None => ToolOutput::error(format!("`{name}` is not a browser tool")),
     }
 }
@@ -522,7 +526,14 @@ async fn exec_command(request: HandlerRequest<'_>) -> ToolOutput {
         process_start_only,
         ..
     } = request;
-    registry.execute_exec_command(arguments, invocation, environment_overrides, process_start_only).await
+    registry
+        .execute_exec_command(
+            arguments,
+            invocation,
+            environment_overrides,
+            process_start_only,
+        )
+        .await
 }
 
 async fn write_stdin(request: HandlerRequest<'_>) -> ToolOutput {

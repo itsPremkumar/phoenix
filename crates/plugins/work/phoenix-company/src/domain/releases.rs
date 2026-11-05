@@ -22,7 +22,11 @@ pub struct ReleaseTracker {
 }
 
 impl ReleaseTracker {
-    pub fn new(id: impl Into<String>, company_id: impl Into<String>, version: impl Into<String>) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        company_id: impl Into<String>,
+        version: impl Into<String>,
+    ) -> Self {
         Self {
             release_id: id.into(),
             company_id: company_id.into(),

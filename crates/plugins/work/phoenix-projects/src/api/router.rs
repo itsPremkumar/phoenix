@@ -1,10 +1,10 @@
 //! Router builder for Projects plugin API.
 
-use std::sync::Arc;
 use axum::{
     routing::{get, post},
     Router,
 };
+use std::sync::Arc;
 
 use super::handlers::{
     acquire_lock, archive_project, create_decision, create_project, delete_project,
@@ -23,9 +23,7 @@ pub fn create_projects_router(service: Arc<ProjectService>) -> Router {
         .route("/projects", get(list_projects).post(create_project))
         .route(
             "/projects/{project_id}",
-            get(get_project)
-                .patch(patch_project)
-                .delete(delete_project),
+            get(get_project).patch(patch_project).delete(delete_project),
         )
         .route("/projects/{project_id}/archive", post(archive_project))
         .route("/projects/{project_id}/restore", post(restore_project))

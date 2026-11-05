@@ -6,13 +6,13 @@
 //! replay evaluator, the kill switch and manual ticks — requires the engine,
 //! and says so with a 503 rather than pretending.
 
+use axum::http::StatusCode;
 use axum::{
     extract::{Path, State},
     response::{IntoResponse, Response},
     routing::{get, post, put},
     Json, Router,
 };
-use axum::http::StatusCode;
 use chrono::{Duration, Timelike, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -88,7 +88,10 @@ pub fn create_router(inbox: Arc<SuggestionInbox>) -> Router {
 }
 
 /// The full router, with the engine-backed v2 surface.
-pub fn create_router_with_engine(inbox: Arc<SuggestionInbox>, engine: Option<Arc<ProactiveEngine>>) -> Router {
+pub fn create_router_with_engine(
+    inbox: Arc<SuggestionInbox>,
+    engine: Option<Arc<ProactiveEngine>>,
+) -> Router {
     let state = ProactiveApiState { inbox, engine };
 
     Router::new()
@@ -162,7 +165,13 @@ async fn reject_suggestion(
 ) -> Response {
     match state.inbox.reject(&id).await {
         Ok(()) => {
-            if let Some(card) = state.inbox.list_all().await.into_iter().find(|card| card.id == id) {
+            if let Some(card) = state
+                .inbox
+                .list_all()
+                .await
+                .into_iter()
+                .find(|card| card.id == id)
+            {
                 record_card_decision(&state, &card, FeedbackDecision::Reject).await;
             }
             Json(json!({ "status": "rejected" })).into_response()
@@ -175,7 +184,11 @@ async fn ignore_suggestion(
     State(state): State<ProactiveApiState>,
     Path(id): Path<String>,
 ) -> Response {
-    match state.inbox.decide(&id, crate::inbox::SuggestionStatus::Ignored).await {
+    match state
+        .inbox
+        .decide(&id, crate::inbox::SuggestionStatus::Ignored)
+        .await
+    {
         Ok(Some(card)) => {
             record_card_decision(&state, &card, FeedbackDecision::Ignore).await;
             Json(json!({ "status": "ignored" })).into_response()
@@ -193,7 +206,13 @@ async fn snooze_suggestion(
     let until = Utc::now() + Duration::minutes(req.minutes.max(1));
     match state.inbox.snooze(&id, until).await {
         Ok(()) => {
-            if let Some(card) = state.inbox.list_all().await.into_iter().find(|card| card.id == id) {
+            if let Some(card) = state
+                .inbox
+                .list_all()
+                .await
+                .into_iter()
+                .find(|card| card.id == id)
+            {
                 record_card_decision(&state, &card, FeedbackDecision::Snooze).await;
             }
             Json(json!({ "snoozed_until": until })).into_response()
@@ -204,7 +223,11 @@ async fn snooze_suggestion(
 
 /// Card decisions flow into learning when the engine is attached: this is the
 /// loop closing through the API surface, exactly as the tools do.
-async fn record_card_decision(state: &ProactiveApiState, card: &crate::inbox::SuggestionCard, decision: FeedbackDecision) {
+async fn record_card_decision(
+    state: &ProactiveApiState,
+    card: &crate::inbox::SuggestionCard,
+    decision: FeedbackDecision,
+) {
     let Some(engine) = state.engine.as_ref() else {
         return;
     };
@@ -217,7 +240,10 @@ async fn record_card_decision(state: &ProactiveApiState, card: &crate::inbox::Su
 }
 
 async fn evaluate_mandate(Json(req): Json<MandateEvalRequest>) -> Response {
-    match req.mandate.authorizes(&req.action_kind, req.requested_level) {
+    match req
+        .mandate
+        .authorizes(&req.action_kind, req.requested_level)
+    {
         Ok(()) => Json(json!({ "authorized": true })).into_response(),
         Err(reason) => (
             StatusCode::FORBIDDEN,
@@ -288,7 +314,8 @@ async fn post_attention(
                     .into_response();
             };
             engine.set_attention(parsed, req.focus_depth).await;
-            Json(json!({ "state": parsed.as_str(), "focus_depth": req.focus_depth })).into_response()
+            Json(json!({ "state": parsed.as_str(), "focus_depth": req.focus_depth }))
+                .into_response()
         }
         Err(response) => response,
     }
@@ -390,7 +417,9 @@ async fn post_brief(
                 )
                     .into_response();
             };
-            let brief = engine.generate_brief(kind, &MetricSnapshot::default()).await;
+            let brief = engine
+                .generate_brief(kind, &MetricSnapshot::default())
+                .await;
             Json(json!(brief)).into_response()
         }
         Err(response) => response,

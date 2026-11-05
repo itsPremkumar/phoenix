@@ -91,7 +91,11 @@ impl SharedEnvFactory {
 
 #[async_trait]
 impl EnvFactory for SharedEnvFactory {
-    async fn build(&self, _spec: EnvSpec, _ctx: &Ctx) -> Result<Arc<dyn ExecutionEnv>, HarnessError> {
+    async fn build(
+        &self,
+        _spec: EnvSpec,
+        _ctx: &Ctx,
+    ) -> Result<Arc<dyn ExecutionEnv>, HarnessError> {
         Ok(self.env.clone())
     }
 }

@@ -121,14 +121,13 @@ impl Entry {
                 if attachments.is_empty() {
                     Some(content.clone())
                 } else {
-                    Some(format!(
-                        "{content}\n[{} attachment(s)]",
-                        attachments.len()
-                    ))
+                    Some(format!("{content}\n[{} attachment(s)]", attachments.len()))
                 }
             }
             EntryData::Assistant {
-                content, tool_calls, ..
+                content,
+                tool_calls,
+                ..
             } => Some(if tool_calls.is_empty() {
                 content.clone()
             } else {
@@ -157,9 +156,7 @@ impl Entry {
             EntryData::System { .. } => None, // positional; handled by prompt assembly
             EntryData::Reset { .. } => None,
             EntryData::Compaction { summary, .. } => Some(summary.clone()),
-            EntryData::Custom {
-                model_content, ..
-            } => model_content.clone(),
+            EntryData::Custom { model_content, .. } => model_content.clone(),
         }
     }
 }

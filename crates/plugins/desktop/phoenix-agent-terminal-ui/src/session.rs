@@ -162,7 +162,9 @@ pub fn entry_to_items(entry: &FileEntry) -> Vec<TranscriptItem> {
 /// Rebuild the `role: "custom"` wire message shape from a persisted
 /// `custom_message` entry (the same rejoin the daemon session store and
 /// the TS session manager perform on load).
-fn custom_message_wire_value(payload: &phoenix_agent_types::session::CustomMessageEntry) -> serde_json::Value {
+fn custom_message_wire_value(
+    payload: &phoenix_agent_types::session::CustomMessageEntry,
+) -> serde_json::Value {
     let content = match serde_json::to_value(&payload.content) {
         Ok(value) => value,
         Err(_) => serde_json::Value::Null,
@@ -266,9 +268,8 @@ fn tool_result_text(content: &[phoenix_agent_types::ai::UserContentBlock]) -> St
         .iter()
         .map(|block| match block {
             phoenix_agent_types::ai::UserContentBlock::Text(text) => text.text.clone(),
-            phoenix_agent_types::ai::UserContentBlock::Image(_) | phoenix_agent_types::ai::UserContentBlock::Raw(_) => {
-                String::new()
-            }
+            phoenix_agent_types::ai::UserContentBlock::Image(_)
+            | phoenix_agent_types::ai::UserContentBlock::Raw(_) => String::new(),
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -282,8 +283,12 @@ fn user_display_text(content: &phoenix_agent_types::ai::UserContent) -> String {
         return text;
     }
     match content {
-        phoenix_agent_types::ai::UserContent::Text(text) if !text.is_empty() => "[image]".to_string(),
-        phoenix_agent_types::ai::UserContent::Blocks(blocks) if !blocks.is_empty() => "[image]".to_string(),
+        phoenix_agent_types::ai::UserContent::Text(text) if !text.is_empty() => {
+            "[image]".to_string()
+        }
+        phoenix_agent_types::ai::UserContent::Blocks(blocks) if !blocks.is_empty() => {
+            "[image]".to_string()
+        }
         _ => String::new(),
     }
 }

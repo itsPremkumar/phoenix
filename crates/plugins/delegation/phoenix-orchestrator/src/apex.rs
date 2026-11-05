@@ -1065,8 +1065,8 @@ mod tests {
         assert!(ApexAgentRole::Reviewer.is_reviewer());
     }
 
-/// Get the current APEX mode.
-pub fn get_mode() -> &'static str {
-    "off"
-}
+    /// Get the current APEX mode.
+    pub fn get_mode() -> &'static str {
+        "off"
+    }
 }

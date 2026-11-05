@@ -1,15 +1,15 @@
 //! SurrealDB storage adapter for Company OS.
 
-use std::sync::Arc;
-use tokio::sync::RwLock;
 use async_trait::async_trait;
 use phoenix_core::Result;
 use phoenix_storage_surrealdb::Store;
+use std::sync::Arc;
+use tokio::sync::RwLock;
 
+use super::repository::CompanyPluginRepository;
 use crate::domain::{
     ApexDirective, CompanyRole, CompanySpec, Department, Employment, ReleaseTracker,
 };
-use super::repository::CompanyPluginRepository;
 
 pub struct SurrealCompanyStore {
     #[allow(dead_code)]
@@ -38,7 +38,8 @@ impl SurrealCompanyStore {
                 "Phoenix Autonomous Systems",
                 "software_agency",
             );
-            co.description = "Autonomous multi-agent enterprise software engineering organization.".into();
+            co.description =
+                "Autonomous multi-agent enterprise software engineering organization.".into();
 
             let d1 = Department {
                 id: "dept-eng".into(),
@@ -65,7 +66,10 @@ impl SurrealCompanyStore {
                 role_id: "role-qa-lead".into(),
                 title: "Lead Verification Specialist".into(),
                 department: "Verification & Safety".into(),
-                responsibilities: vec!["Zero-deletion checks".into(), "Compiler diagnostics".into()],
+                responsibilities: vec![
+                    "Zero-deletion checks".into(),
+                    "Compiler diagnostics".into(),
+                ],
                 required_capabilities: vec!["code.review".into(), "test.execute".into()],
             };
             co.roles = vec![r1, r2];
@@ -140,7 +144,10 @@ impl CompanyPluginRepository for SurrealCompanyStore {
     async fn hire_employee(&self, employment: &Employment) -> Result<()> {
         let mut list = self.companies.write().await;
         for co in list.iter_mut() {
-            if co.departments.iter().any(|d| d.id == employment.department_id)
+            if co
+                .departments
+                .iter()
+                .any(|d| d.id == employment.department_id)
                 || co.roles.iter().any(|r| r.role_id == employment.role_id)
             {
                 co.employments.push(employment.clone());

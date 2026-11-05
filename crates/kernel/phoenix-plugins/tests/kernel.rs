@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use phoenix_plugins::{
-    Dispatch, EffectKind, EventHandler, Forward, PhoenixPlugin, PluginContext, PluginHost,
-    PluginManifest, PluginEvent, SeamDefinition,
+    Dispatch, EffectKind, EventHandler, Forward, PhoenixPlugin, PluginContext, PluginEvent,
+    PluginHost, PluginManifest, SeamDefinition,
 };
 
 #[derive(Debug)]
@@ -57,7 +57,9 @@ impl PhoenixPlugin for Widgets {
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
-        let kernel = context.require_kernel().map_err(|error| error.to_string())?;
+        let kernel = context
+            .require_kernel()
+            .map_err(|error| error.to_string())?;
         if let Some(seam) = self.consumable_seam {
             kernel
                 .seams
@@ -129,13 +131,7 @@ async fn unmount_reverses_registrations_a_plugin_never_cleaned_up() {
     let seen = Arc::new(Mutex::new(Vec::new()));
 
     host.mount(
-        vec![plugin(
-            "demo.widgets",
-            &log,
-            &seen,
-            Some("verifier"),
-            false,
-        )],
+        vec![plugin("demo.widgets", &log, &seen, Some("verifier"), false)],
         &BTreeMap::new(),
     )
     .await
@@ -151,7 +147,10 @@ async fn unmount_reverses_registrations_a_plugin_never_cleaned_up() {
     assert_eq!(outcome.delivered, 1);
     assert_eq!(*seen.lock().unwrap(), vec!["demo.widgets".to_owned()]);
     assert_eq!(host.kernel().effects.len(), 2);
-    assert_eq!(host.kernel().seams.inventory()[0].consumers, vec!["demo.widgets".to_owned()]);
+    assert_eq!(
+        host.kernel().seams.inventory()[0].consumers,
+        vec!["demo.widgets".to_owned()]
+    );
 
     host.shutdown().await.unwrap();
 

@@ -114,7 +114,10 @@ mod tests {
         let demand = required(&[("coder", 5), ("reviewer", 5)]);
         let deficits = staffing_deficits(&demand, &[], 3);
         let coder = deficits.iter().find(|(role, _)| role == "coder").unwrap();
-        let reviewer = deficits.iter().find(|(role, _)| role == "reviewer").unwrap();
+        let reviewer = deficits
+            .iter()
+            .find(|(role, _)| role == "reviewer")
+            .unwrap();
         assert_eq!(coder.1 + reviewer.1, 3);
         assert_eq!(coder.1, 2, "the larger demand gets the larger share");
     }

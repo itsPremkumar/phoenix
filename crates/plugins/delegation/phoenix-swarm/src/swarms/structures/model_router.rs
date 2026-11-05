@@ -69,22 +69,28 @@ impl ModelRouter {
             "required": ["model"]
         });
         let mut request = LlmRequest::new(self.ctx.default_model.clone(), Vec::new());
-        request.messages.push(crate::swarms::types::ChatTurn::system(
-            ROUTING_SYSTEM_PROMPT,
-        ));
+        request
+            .messages
+            .push(crate::swarms::types::ChatTurn::system(
+                ROUTING_SYSTEM_PROMPT,
+            ));
         let candidates = if self.candidates.is_empty() {
             "any model you see fit".to_owned()
         } else {
             format!("candidates: {}", self.candidates.join(", "))
         };
-        request.messages.push(crate::swarms::types::ChatTurn::user(format!(
-            "Task: {task}\n\nModel {candidates}."
-        )));
+        request
+            .messages
+            .push(crate::swarms::types::ChatTurn::user(format!(
+                "Task: {task}\n\nModel {candidates}."
+            )));
         let value = request_json(self.ctx.llm.as_ref(), &request, "select_model", schema).await?;
         let decision: ModelDecision = serde_json::from_value(value.clone())
             .map_err(|e| crate::swarms::error::SwarmsError::Parse(e.to_string()))?;
         if decision.model.trim().is_empty() {
-            return Err(crate::swarms::error::SwarmsError::Parse("router selected no model".into()));
+            return Err(crate::swarms::error::SwarmsError::Parse(
+                "router selected no model".into(),
+            ));
         }
         Ok(decision)
     }
@@ -110,17 +116,11 @@ impl ModelRouter {
         ));
         let mut last = String::new();
         for loop_count in 0..self.max_loops {
-            let request = LlmRequest::new(
-                decision.model.clone(),
-                conversation.to_llm_turns(0),
-            )
-            .with_max_tokens(4096);
-            let response = self
-                .ctx
-                .llm
-                .complete(&request)
-                .await
-                .map_err(|e| crate::swarms::error::SwarmsError::llm(&decision.model, e.to_string()))?;
+            let request = LlmRequest::new(decision.model.clone(), conversation.to_llm_turns(0))
+                .with_max_tokens(4096);
+            let response = self.ctx.llm.complete(&request).await.map_err(|e| {
+                crate::swarms::error::SwarmsError::llm(&decision.model, e.to_string())
+            })?;
             conversation.add(&self.name, response.content.clone(), None, None);
             last = response.content;
             let _ = loop_count;
@@ -137,8 +137,8 @@ impl_structure!(ModelRouter, SwarmType::ModelRouter);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::{LlmResponse, ScriptedLlm};
+    use crate::swarms::structures::SwarmStructure as _;
 
     #[tokio::test]
     async fn routes_then_executes_on_chosen_model() {

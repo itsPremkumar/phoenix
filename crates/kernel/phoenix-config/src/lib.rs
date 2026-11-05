@@ -19,8 +19,8 @@ use phoenix_security::Secret;
 pub mod profile;
 
 pub use profile::{
-    AuthType, BUILTIN_PROFILES, ProfileWireApi, ProviderProfile, ProviderProfileRegistry,
-    apply_profile, builtin_profiles,
+    apply_profile, builtin_profiles, AuthType, ProfileWireApi, ProviderProfile,
+    ProviderProfileRegistry, BUILTIN_PROFILES,
 };
 
 /// Custom (de)serialization for credentials in config files: resolves env/file references on
@@ -235,7 +235,9 @@ impl Default for PeerNetworkConfig {
     }
 }
 
-fn default_peer_agent_turn_limit() -> usize { 4 }
+fn default_peer_agent_turn_limit() -> usize {
+    4
+}
 
 /// Durable, bounded limits for unauthenticated peer pairing attempts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -284,7 +286,12 @@ impl PeerPairingThrottleConfig {
     fn validate(&self) -> Vec<ValidationError> {
         let mut errors = Vec::new();
         let limits = [
-            ("max_attempts_per_identity", self.max_attempts_per_identity, 1, 100),
+            (
+                "max_attempts_per_identity",
+                self.max_attempts_per_identity,
+                1,
+                100,
+            ),
             ("max_failures", self.max_failures, 1, 100),
             ("global_max_attempts", self.global_max_attempts, 1, 1000),
             ("breaker_failures", self.breaker_failures, 1, 100),
@@ -302,7 +309,12 @@ impl PeerPairingThrottleConfig {
             ("base_lockout_seconds", self.base_lockout_seconds, 1, 3600),
             ("max_lockout_seconds", self.max_lockout_seconds, 1, 3600),
             ("global_window_seconds", self.global_window_seconds, 1, 3600),
-            ("breaker_cooldown_seconds", self.breaker_cooldown_seconds, 1, 3600),
+            (
+                "breaker_cooldown_seconds",
+                self.breaker_cooldown_seconds,
+                1,
+                3600,
+            ),
         ];
         for (field, value, min, max) in seconds {
             if value < min || value > max {
@@ -321,23 +333,45 @@ impl PeerPairingThrottleConfig {
         if !(1..=499).contains(&self.max_tracked_keys) {
             errors.push(ValidationError {
                 path: "peer_network.pairing_throttle.max_tracked_keys".into(),
-                message: "must be between 1 and 499 so every bounded SurrealDB slot fits in one scan".into(),
+                message:
+                    "must be between 1 and 499 so every bounded SurrealDB slot fits in one scan"
+                        .into(),
             });
         }
         errors
     }
 }
 
-fn default_peer_pair_attempts() -> u32 { 5 }
-fn default_peer_pair_window() -> u64 { 300 }
-fn default_peer_pair_failures() -> u32 { 3 }
-fn default_peer_pair_lockout() -> u64 { 5 }
-fn default_peer_pair_max_lockout() -> u64 { 900 }
-fn default_peer_pair_global_attempts() -> u32 { 30 }
-fn default_peer_pair_global_window() -> u64 { 60 }
-fn default_peer_pair_breaker_failures() -> u32 { 10 }
-fn default_peer_pair_breaker_cooldown() -> u64 { 60 }
-fn default_peer_pair_tracked_keys() -> usize { 256 }
+fn default_peer_pair_attempts() -> u32 {
+    5
+}
+fn default_peer_pair_window() -> u64 {
+    300
+}
+fn default_peer_pair_failures() -> u32 {
+    3
+}
+fn default_peer_pair_lockout() -> u64 {
+    5
+}
+fn default_peer_pair_max_lockout() -> u64 {
+    900
+}
+fn default_peer_pair_global_attempts() -> u32 {
+    30
+}
+fn default_peer_pair_global_window() -> u64 {
+    60
+}
+fn default_peer_pair_breaker_failures() -> u32 {
+    10
+}
+fn default_peer_pair_breaker_cooldown() -> u64 {
+    60
+}
+fn default_peer_pair_tracked_keys() -> usize {
+    256
+}
 
 /// GitHub Contents API rendezvous for public peer-card publishing and discovery.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -378,7 +412,9 @@ impl PeerGitHubConfig {
                 !part.is_empty()
                     && part != "."
                     && part != ".."
-                    && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                    && part
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
             };
             if !parts.next().is_some_and(|part| valid_component(part))
                 || !parts.next().is_some_and(|part| valid_component(part))
@@ -399,7 +435,9 @@ impl PeerGitHubConfig {
         let path = self.directory.replace('\\', "/");
         let safe_path = !path.trim().is_empty()
             && !path.starts_with('/')
-            && !path.split('/').any(|part| part == ".." || part.contains(':'))
+            && !path
+                .split('/')
+                .any(|part| part == ".." || part.contains(':'))
             && !path.chars().any(char::is_control);
         if !safe_path {
             errors.push(ValidationError {
@@ -1790,11 +1828,16 @@ impl Config {
                     message,
                 }])
             })?;
-        config.database.surreal.resolve_relative_to(
-            path.parent().unwrap_or_else(|| std::path::Path::new(".")),
-        ).map_err(|message| ConfigError::Validation(vec![ValidationError {
-            path: "database.surreal.path".into(), message,
-        }]))?;
+        config
+            .database
+            .surreal
+            .resolve_relative_to(path.parent().unwrap_or_else(|| std::path::Path::new(".")))
+            .map_err(|message| {
+                ConfigError::Validation(vec![ValidationError {
+                    path: "database.surreal.path".into(),
+                    message,
+                }])
+            })?;
         // A `default_model` that names an alias is normalized to the model id the router
         // needs; an unknown name is left for `validate()` to report.
         if let Some(resolved) = config
@@ -1914,11 +1957,18 @@ impl Config {
         if self.database.engine != DatabaseEngine::Surreal {
             errs.push(ValidationError {
                 path: "database.engine".into(),
-                message: "Phoenix supports SurrealDB only; configure the native connection settings".into(),
+                message:
+                    "Phoenix supports SurrealDB only; configure the native connection settings"
+                        .into(),
             });
         }
-        if let Err(message) = phoenix_storage_surrealdb::SurrealConfig::from_settings(&self.database.surreal) {
-            errs.push(ValidationError { path: "database.surreal".into(), message });
+        if let Err(message) =
+            phoenix_storage_surrealdb::SurrealConfig::from_settings(&self.database.surreal)
+        {
+            errs.push(ValidationError {
+                path: "database.surreal".into(),
+                message,
+            });
         }
         if let Err(error) = self.plugin_composition.validate() {
             errs.push(ValidationError {
@@ -2269,8 +2319,14 @@ impl Config {
         }
         for model in &self.models {
             for (setting_name, setting) in [
-                ("when_thinking_enabled", model.when_thinking_enabled.as_ref()),
-                ("when_thinking_disabled", model.when_thinking_disabled.as_ref()),
+                (
+                    "when_thinking_enabled",
+                    model.when_thinking_enabled.as_ref(),
+                ),
+                (
+                    "when_thinking_disabled",
+                    model.when_thinking_disabled.as_ref(),
+                ),
             ] {
                 let Some(setting) = setting else { continue };
                 let path = format!("models.{}.{setting_name}", model.id);
@@ -2301,14 +2357,25 @@ impl Config {
                         });
                     } else if let Some(fields) = extra_body.as_object() {
                         const RESERVED: &[&str] = &[
-                            "model", "messages", "tools", "tool_choice", "max_tokens",
-                            "temperature", "top_p", "stop", "stream", "response_format",
+                            "model",
+                            "messages",
+                            "tools",
+                            "tool_choice",
+                            "max_tokens",
+                            "temperature",
+                            "top_p",
+                            "stop",
+                            "stream",
+                            "response_format",
                             "reasoning_effort",
                         ];
-                        if let Some(key) = fields.keys().find(|key| RESERVED.contains(&key.as_str())) {
+                        if let Some(key) =
+                            fields.keys().find(|key| RESERVED.contains(&key.as_str()))
+                        {
                             errs.push(ValidationError {
                                 path: format!("{path}.extra_body.{key}"),
-                                message: "cannot override a normalized Phoenix request field".into(),
+                                message: "cannot override a normalized Phoenix request field"
+                                    .into(),
                             });
                         }
                     }
@@ -2556,8 +2623,7 @@ impl Config {
             });
         }
         if !(64..=100_000).contains(&self.delegation.batch_result_preview_chars)
-            || self.delegation.batch_result_preview_chars
-                > self.delegation.batch_max_result_chars
+            || self.delegation.batch_result_preview_chars > self.delegation.batch_max_result_chars
         {
             errs.push(ValidationError {
                 path: "delegation.batch_result_preview_chars".into(),
@@ -2625,10 +2691,29 @@ impl Config {
         // crate intentionally does not depend on the memory runtime, which depends
         // on config; validation here prevents unknown policy entries before startup.
         const MEMORY_TYPE_KEYS: &[&str] = &[
-            "working", "episodic", "semantic", "procedural", "prospective",
-            "short_term", "long_term", "conversational", "summary", "goal", "task",
-            "preference", "project", "workspace", "agent", "shared", "knowledge",
-            "temporal", "event", "sensory", "parametric", "reflective", "note",
+            "working",
+            "episodic",
+            "semantic",
+            "procedural",
+            "prospective",
+            "short_term",
+            "long_term",
+            "conversational",
+            "summary",
+            "goal",
+            "task",
+            "preference",
+            "project",
+            "workspace",
+            "agent",
+            "shared",
+            "knowledge",
+            "temporal",
+            "event",
+            "sensory",
+            "parametric",
+            "reflective",
+            "note",
             "declarative",
         ];
         for (memory_type, days) in &self.memory.type_retention_days {
@@ -2647,7 +2732,10 @@ impl Config {
         }
         for (setting, policies) in [
             ("type_capture_enabled", &self.memory.type_capture_enabled),
-            ("type_retrieval_enabled", &self.memory.type_retrieval_enabled),
+            (
+                "type_retrieval_enabled",
+                &self.memory.type_retrieval_enabled,
+            ),
         ] {
             for memory_type in policies.keys() {
                 if !MEMORY_TYPE_KEYS.contains(&memory_type.as_str()) {
@@ -4497,8 +4585,9 @@ impl Config {
     /// to use enabled `providers` and `models` until a provider is explicitly configured.
     pub fn model_catalog(&self) -> Result<Vec<ModelCatalogProvider>, String> {
         let entries = if self.model_catalog.is_empty() {
-            serde_yaml::from_str::<Vec<ModelCatalogProvider>>(BUILTIN_MODEL_CATALOG)
-                .map_err(|error| format!("the bundled model provider catalog is invalid: {error}"))?
+            serde_yaml::from_str::<Vec<ModelCatalogProvider>>(BUILTIN_MODEL_CATALOG).map_err(
+                |error| format!("the bundled model provider catalog is invalid: {error}"),
+            )?
         } else {
             self.model_catalog.clone()
         };
@@ -4506,12 +4595,16 @@ impl Config {
         for entry in &entries {
             if entry.id.trim().is_empty()
                 || entry.id.len() > 64
-                || !entry.id.bytes().all(|byte| {
-                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
-                })
+                || !entry
+                    .id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
                 || !seen.insert(entry.id.to_ascii_lowercase())
             {
-                return Err(format!("invalid or duplicate provider catalog id `{}`", entry.id));
+                return Err(format!(
+                    "invalid or duplicate provider catalog id `{}`",
+                    entry.id
+                ));
             }
             if entry.models.len() > 256
                 || entry.models.iter().any(|model| {
@@ -4521,7 +4614,10 @@ impl Config {
                         || model.model_id.len() > 256
                 })
             {
-                return Err(format!("provider catalog `{}` has invalid model metadata", entry.id));
+                return Err(format!(
+                    "provider catalog `{}` has invalid model metadata",
+                    entry.id
+                ));
             }
         }
         Ok(entries)
@@ -5186,17 +5282,17 @@ impl RealtimeVoiceConfig {
             return Err("wake_word_window_frames must be between 1 and 500".into());
         }
         if let Some(endpoint) = &self.wake_word_endpoint {
-            let ok = url::Url::parse(endpoint)
-                .ok()
-                .is_some_and(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some());
+            let ok = url::Url::parse(endpoint).ok().is_some_and(|url| {
+                matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
+            });
             if !ok {
                 return Err("wake_word_endpoint must be an http(s) URL when set".into());
             }
         }
         if let Some(endpoint) = &self.stt_local_endpoint {
-            let ok = url::Url::parse(endpoint)
-                .ok()
-                .is_some_and(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some());
+            let ok = url::Url::parse(endpoint).ok().is_some_and(|url| {
+                matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
+            });
             if !ok {
                 return Err("stt_local_endpoint must be an http(s) URL when set".into());
             }
@@ -5230,11 +5326,15 @@ impl RealtimeVoiceConfig {
         if !(64 * 1024..=8 * 1024 * 1024).contains(&self.max_message_bytes) {
             return Err("max_message_bytes must be between 65536 and 8388608".into());
         }
-        let effective_max_bytes = self.max_utterance_bytes.min(self.sample_rate as usize * 2 * 60);
-        let max_duration_ms = effective_max_bytes.saturating_mul(1_000)
-            / (self.sample_rate as usize * 2);
+        let effective_max_bytes = self
+            .max_utterance_bytes
+            .min(self.sample_rate as usize * 2 * 60);
+        let max_duration_ms =
+            effective_max_bytes.saturating_mul(1_000) / (self.sample_rate as usize * 2);
         if max_duration_ms < self.min_speech_ms as usize + self.endpoint_silence_ms as usize {
-            return Err("max_utterance_bytes must fit min_speech_ms plus endpoint_silence_ms".into());
+            return Err(
+                "max_utterance_bytes must fit min_speech_ms plus endpoint_silence_ms".into(),
+            );
         }
         Ok(())
     }
@@ -7247,12 +7347,18 @@ mod tests {
         config.peer_network.github.token = Some(Secret::new("test-token"));
         assert!(config.validate().is_empty());
 
-        config.peer_network.pairing_throttle.max_attempts_per_identity = 0;
+        config
+            .peer_network
+            .pairing_throttle
+            .max_attempts_per_identity = 0;
         assert!(config
             .validate()
             .iter()
             .any(|error| error.path == "peer_network.pairing_throttle.max_attempts_per_identity"));
-        config.peer_network.pairing_throttle.max_attempts_per_identity = 5;
+        config
+            .peer_network
+            .pairing_throttle
+            .max_attempts_per_identity = 5;
 
         config.peer_network.github.directory = "../private".into();
         assert!(config
@@ -7323,18 +7429,27 @@ mod tests {
     #[test]
     fn per_type_memory_retention_rejects_unknown_names_and_excessive_lifetimes() {
         let mut config = configured_host();
-        config.memory.type_retention_days.insert("episodic".into(), 180);
+        config
+            .memory
+            .type_retention_days
+            .insert("episodic".into(), 180);
         assert!(config.validate().is_empty());
 
-        config.memory.type_retention_days.insert("episode".into(), 30);
-        config.memory.type_retention_days.insert("semantic".into(), 36_501);
+        config
+            .memory
+            .type_retention_days
+            .insert("episode".into(), 30);
+        config
+            .memory
+            .type_retention_days
+            .insert("semantic".into(), 36_501);
         let errors = config.validate();
-        assert!(errors.iter().any(|error| {
-            error.path == "memory.type_retention_days.episode"
-        }));
-        assert!(errors.iter().any(|error| {
-            error.path == "memory.type_retention_days.semantic"
-        }));
+        assert!(errors
+            .iter()
+            .any(|error| { error.path == "memory.type_retention_days.episode" }));
+        assert!(errors
+            .iter()
+            .any(|error| { error.path == "memory.type_retention_days.semantic" }));
     }
 
     #[test]
@@ -7366,12 +7481,12 @@ mod tests {
             .type_retrieval_enabled
             .insert("semantic_memory".into(), false);
         let errors = config.validate();
-        assert!(errors.iter().any(|error| {
-            error.path == "memory.type_capture_enabled.episode"
-        }));
-        assert!(errors.iter().any(|error| {
-            error.path == "memory.type_retrieval_enabled.semantic_memory"
-        }));
+        assert!(errors
+            .iter()
+            .any(|error| { error.path == "memory.type_capture_enabled.episode" }));
+        assert!(errors
+            .iter()
+            .any(|error| { error.path == "memory.type_retrieval_enabled.semantic_memory" }));
     }
 
     #[test]
@@ -7610,7 +7725,10 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(config.server.port, empty_sections.server.port);
-        assert_eq!(config.server.max_in_flight_runs, empty_sections.server.max_in_flight_runs);
+        assert_eq!(
+            config.server.max_in_flight_runs,
+            empty_sections.server.max_in_flight_runs
+        );
         assert_eq!(
             config.tools.default_timeout_ms,
             empty_sections.tools.default_timeout_ms
@@ -7731,12 +7849,10 @@ api_token = "a-long-test-token-value"
         assert!(!saved.contains("a-long-test-token-value"));
         let empty: Config = toml::from_str("[server]\napi_token = ''\n").unwrap();
         assert!(empty.server.api_token.as_ref().unwrap().is_empty());
-        assert!(
-            empty
-                .validate()
-                .iter()
-                .any(|error| error.path == "server.api_token")
-        );
+        assert!(empty
+            .validate()
+            .iter()
+            .any(|error| error.path == "server.api_token"));
     }
 
     #[test]
@@ -7748,46 +7864,36 @@ api_token = "a-long-test-token-value"
         assert!(!defaults.orchestrator.delegation_worktree);
         let mut invalid = defaults;
         invalid.orchestrator.max_concurrency = 129;
-        assert!(
-            invalid
-                .validate()
-                .iter()
-                .any(|error| error.path == "orchestrator.max_concurrency")
-        );
+        assert!(invalid
+            .validate()
+            .iter()
+            .any(|error| error.path == "orchestrator.max_concurrency"));
         let mut invalid_depth = Config::default();
         invalid_depth.orchestrator.max_delegation_depth = 5;
-        assert!(
-            invalid_depth
-                .validate()
-                .iter()
-                .any(|error| error.path == "orchestrator.max_delegation_depth")
-        );
+        assert!(invalid_depth
+            .validate()
+            .iter()
+            .any(|error| error.path == "orchestrator.max_delegation_depth"));
         let mut disabled_depth = Config::default();
         disabled_depth.orchestrator.max_delegation_depth = 0;
-        assert!(
-            !disabled_depth
-                .validate()
-                .iter()
-                .any(|error| error.path == "orchestrator.max_delegation_depth")
-        );
+        assert!(!disabled_depth
+            .validate()
+            .iter()
+            .any(|error| error.path == "orchestrator.max_delegation_depth"));
     }
     #[test]
     fn agent_execution_limits_are_validated() {
         let mut invalid_steps = Config::default();
         invalid_steps.agent.max_steps = 0;
-        assert!(
-            invalid_steps
-                .validate()
-                .iter()
-                .any(|error| error.path == "agent.max_steps")
-        );
+        assert!(invalid_steps
+            .validate()
+            .iter()
+            .any(|error| error.path == "agent.max_steps"));
         invalid_steps.agent.max_steps = 201;
-        assert!(
-            invalid_steps
-                .validate()
-                .iter()
-                .any(|error| error.path == "agent.max_steps")
-        );
+        assert!(invalid_steps
+            .validate()
+            .iter()
+            .any(|error| error.path == "agent.max_steps"));
         let mut deep_research_steps = Config::default();
         deep_research_steps.agent.max_steps = 150;
         assert!(!deep_research_steps
@@ -7797,21 +7903,17 @@ api_token = "a-long-test-token-value"
 
         let mut invalid_timeout = Config::default();
         invalid_timeout.agent.request_timeout_seconds = 0;
-        assert!(
-            invalid_timeout
-                .validate()
-                .iter()
-                .any(|error| error.path == "agent.request_timeout_seconds")
-        );
+        assert!(invalid_timeout
+            .validate()
+            .iter()
+            .any(|error| error.path == "agent.request_timeout_seconds"));
 
         let mut invalid_tool_errors = Config::default();
         invalid_tool_errors.agent.max_consecutive_tool_errors = 21;
-        assert!(
-            invalid_tool_errors
-                .validate()
-                .iter()
-                .any(|error| error.path == "agent.max_consecutive_tool_errors")
-        );
+        assert!(invalid_tool_errors
+            .validate()
+            .iter()
+            .any(|error| error.path == "agent.max_consecutive_tool_errors"));
     }
 
     #[test]
@@ -7829,20 +7931,16 @@ api_token = "a-long-test-token-value"
             ..Default::default()
         });
         let errors = config.validate();
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.path == "models.primary.fallbacks"
-                    && error.message.contains("unknown fallback"))
-        );
+        assert!(errors
+            .iter()
+            .any(|error| error.path == "models.primary.fallbacks"
+                && error.message.contains("unknown fallback")));
 
         config.models[0].fallbacks = vec!["primary".into()];
-        assert!(
-            config
-                .validate()
-                .iter()
-                .any(|error| error.message.contains("fall back to itself"))
-        );
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.message.contains("fall back to itself")));
 
         // A non-empty list without an explicit mode keeps the historical configured
         // behaviour; an empty list is disabled.
@@ -7850,12 +7948,10 @@ api_token = "a-long-test-token-value"
         secondary.id = "secondary".into();
         config.models.push(secondary);
         config.models[0].fallbacks = vec!["secondary".into()];
-        assert!(
-            config
-                .validate()
-                .iter()
-                .all(|error| error.path != "models.primary.fallbacks")
-        );
+        assert!(config
+            .validate()
+            .iter()
+            .all(|error| error.path != "models.primary.fallbacks"));
     }
 
     #[test]
@@ -7890,36 +7986,28 @@ api_token = "a-long-test-token-value"
         let mut config = Config::default();
         config.security.allow_shell = true;
         config.security.process_sandbox = ProcessSandboxMode::TrustedLocal;
-        assert!(
-            config
-                .validate()
-                .iter()
-                .any(|error| error.path == "tools.shell_allowlist")
-        );
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "tools.shell_allowlist"));
 
         config.tools.shell_allowlist = vec!["cargo".into(), "cargo".into()];
-        assert!(
-            config
-                .validate()
-                .iter()
-                .any(|error| error.message.contains("duplicate"))
-        );
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.message.contains("duplicate")));
 
         config.tools.shell_allowlist = vec!["C:\\Windows\\System32\\cmd.exe".into()];
-        assert!(
-            config
-                .validate()
-                .iter()
-                .any(|error| error.message.contains("bare executable names"))
-        );
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.message.contains("bare executable names")));
 
         config.tools.shell_allowlist = vec!["cargo".into(), "git".into()];
-        assert!(
-            !config
-                .validate()
-                .iter()
-                .any(|error| error.path == "tools.shell_allowlist")
-        );
+        assert!(!config
+            .validate()
+            .iter()
+            .any(|error| error.path == "tools.shell_allowlist"));
         config.security.process_sandbox = ProcessSandboxMode::OsEnforced;
         let rejected = config
             .validate()
@@ -7927,12 +8015,10 @@ api_token = "a-long-test-token-value"
             .any(|error| error.path == "security.process_sandbox");
         assert_eq!(rejected, !phoenix_sandbox::backend_available());
         config.security.process_sandbox = ProcessSandboxMode::TrustedLocal;
-        assert!(
-            !config
-                .validate()
-                .iter()
-                .any(|error| error.path == "security.process_sandbox")
-        );
+        assert!(!config
+            .validate()
+            .iter()
+            .any(|error| error.path == "security.process_sandbox"));
     }
 
     #[test]
@@ -7941,12 +8027,10 @@ api_token = "a-long-test-token-value"
         let legacy: Config =
             toml::from_str("[security]\nallow_shell = true\n[tools]\nshell_allowlist = ['echo']\n")
                 .unwrap();
-        assert!(
-            legacy
-                .validate()
-                .iter()
-                .any(|error| error.path == "security.process_sandbox")
-        );
+        assert!(legacy
+            .validate()
+            .iter()
+            .any(|error| error.path == "security.process_sandbox"));
         assert!(
             toml::from_str::<Config>("[security]\nprocess_sandox = 'trusted_local'\n").is_err()
         );
@@ -7957,21 +8041,17 @@ api_token = "a-long-test-token-value"
     fn sandbox_host_patterns_and_scope_are_validated() {
         let mut config = Config::default();
         config.security.sandbox_allowed_hosts = vec!["   ".into()];
-        assert!(
-            config
-                .validate()
-                .iter()
-                .any(|error| error.path == "security.sandbox_allowed_hosts")
-        );
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "security.sandbox_allowed_hosts"));
 
         config.security.sandbox_allowed_hosts =
             vec!["**.example.com".into(), "*.api.example.com".into()];
-        assert!(
-            !config
-                .validate()
-                .iter()
-                .any(|error| error.path == "security.sandbox_allowed_hosts")
-        );
+        assert!(!config
+            .validate()
+            .iter()
+            .any(|error| error.path == "security.sandbox_allowed_hosts"));
 
         let scope: Config = toml::from_str("[security]\nsandbox_mode = 'read-only'\n").unwrap();
         assert_eq!(
@@ -8094,20 +8174,16 @@ read_only = true
     fn max_auto_risk_must_name_a_known_risk_level() {
         let mut config = Config::default();
         config.security.max_auto_risk = "everything".into();
-        assert!(
-            config
-                .validate()
-                .iter()
-                .any(|error| error.path == "security.max_auto_risk")
-        );
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "security.max_auto_risk"));
 
         config.security.max_auto_risk = "destructive".into();
-        assert!(
-            !config
-                .validate()
-                .iter()
-                .any(|error| error.path == "security.max_auto_risk")
-        );
+        assert!(!config
+            .validate()
+            .iter()
+            .any(|error| error.path == "security.max_auto_risk"));
     }
 
     #[test]
@@ -8123,12 +8199,10 @@ read_only = true
         let mut config = Config::default();
         for mode in ["off", "on", "auto"] {
             config.tools.tool_search = mode.into();
-            assert!(
-                !config
-                    .validate()
-                    .iter()
-                    .any(|error| error.path == "tools.tool_search")
-            );
+            assert!(!config
+                .validate()
+                .iter()
+                .any(|error| error.path == "tools.tool_search"));
         }
     }
 
@@ -8145,12 +8219,10 @@ read_only = true
         let mut config = Config::default();
         for mode in ["off", "bridge", "full"] {
             config.code_mode.mode = mode.into();
-            assert!(
-                !config
-                    .validate()
-                    .iter()
-                    .any(|error| error.path == "code_mode.mode")
-            );
+            assert!(!config
+                .validate()
+                .iter()
+                .any(|error| error.path == "code_mode.mode"));
         }
     }
 
@@ -8180,12 +8252,9 @@ read_only = true
         let mut config = Config::default();
         config.tools.enabled_toolsets = Some(vec!["core".into(), "nope".into()]);
         let errors = config.validate();
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.path == "tools.enabled_toolsets"
-                    && error.message.contains("nope"))
-        );
+        assert!(errors
+            .iter()
+            .any(|error| error.path == "tools.enabled_toolsets" && error.message.contains("nope")));
     }
 
     #[test]
@@ -8193,13 +8262,11 @@ read_only = true
         let mut config = Config::default();
         config.tools.enabled_toolsets = Some(vec!["core".into(), "web".into()]);
         config.tools.disabled_toolsets = vec!["web".into()];
-        assert!(
-            !config
-                .validate()
-                .iter()
-                .any(|error| error.path.starts_with("tools.enabled_toolsets")
-                    || error.path.starts_with("tools.disabled_toolsets"))
-        );
+        assert!(!config
+            .validate()
+            .iter()
+            .any(|error| error.path.starts_with("tools.enabled_toolsets")
+                || error.path.starts_with("tools.disabled_toolsets")));
     }
 
     #[test]
@@ -8215,12 +8282,10 @@ read_only = true
             },
         );
         config.tools.enabled_toolsets = Some(vec!["mine".into()]);
-        assert!(
-            !config
-                .validate()
-                .iter()
-                .any(|error| error.path.starts_with("toolsets."))
-        );
+        assert!(!config
+            .validate()
+            .iter()
+            .any(|error| error.path.starts_with("toolsets.")));
     }
 
     #[test]
@@ -8235,12 +8300,10 @@ read_only = true
                 enabled: true,
             },
         );
-        assert!(
-            config
-                .validate()
-                .iter()
-                .any(|error| error.path == "toolsets.mine")
-        );
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "toolsets.mine"));
     }
 
     #[test]
@@ -8292,12 +8355,10 @@ read_only = true
             ..Default::default()
         });
         assert!(config.resolve_providers().is_err());
-        assert!(
-            config
-                .validate()
-                .iter()
-                .any(|error| error.path == "providers.mystery.profile")
-        );
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "providers.mystery.profile"));
     }
 
     #[test]

@@ -15,8 +15,8 @@ use serde::Deserialize;
 use serde_json::json;
 use std::str::FromStr;
 
-use regex::Regex;
 use phoenix_brain::{Command, CommandAction, CommandCatalog};
+use regex::Regex;
 
 use crate::AppState;
 
@@ -29,10 +29,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/commands/execute", post(execute_command))
         .route("/api/commands/auto-trigger", post(auto_trigger_command))
         .route("/api/commands/lifecycle-rules", get(lifecycle_rules))
-        .route(
-            "/api/commands/phase-transition",
-            post(phase_transition),
-        )
+        .route("/api/commands/phase-transition", post(phase_transition))
 }
 
 #[derive(Debug, Deserialize)]
@@ -475,7 +472,11 @@ async fn auto_trigger_command(
     let (matched, command, phase, confidence, reason, rule_id) = if prompt.starts_with('/') {
         (
             true,
-            prompt.split_whitespace().next().unwrap_or_default().to_owned(),
+            prompt
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_owned(),
             "general".to_owned(),
             1.0,
             "Explicit user slash command entered.".to_owned(),
@@ -497,13 +498,9 @@ async fn auto_trigger_command(
 
     let mut autonomous_directives = Vec::new();
     let execution_result = if matched && request.auto_execute && prompt.starts_with('/') {
-        let (status, body) = dispatch_command_value(
-            state.clone(),
-            principal,
-            prompt.to_owned(),
-            request.context,
-        )
-        .await;
+        let (status, body) =
+            dispatch_command_value(state.clone(), principal, prompt.to_owned(), request.context)
+                .await;
         let result = command_result_value(status, body, &command);
         if let Some(directives) = result
             .get("autonomous_directives")
@@ -519,13 +516,8 @@ async fn auto_trigger_command(
         Some(result)
     } else if matched && request.auto_execute {
         let command_line = format!("{command} {prompt}");
-        let (status, body) = dispatch_command_value(
-            state,
-            principal,
-            command_line,
-            request.context,
-        )
-        .await;
+        let (status, body) =
+            dispatch_command_value(state, principal, command_line, request.context).await;
         let result = command_result_value(status, body, &command);
         if let Some(directives) = result
             .get("autonomous_directives")
@@ -580,7 +572,9 @@ const LIFECYCLE_RULES: &[LifecycleRule] = &[
         command: "/goal create",
         description: "Decomposes an explicitly requested long-running objective",
         keywords: &[],
-        patterns: &[r"\b(?:create|start|launch|provision)\s+(?:(?:a|an|the)\s+)?(?:(?:new|autonomous|continuous|long[- ]running)\s+)*(?:goal|mission|loop)\b"],
+        patterns: &[
+            r"\b(?:create|start|launch|provision)\s+(?:(?:a|an|the)\s+)?(?:(?:new|autonomous|continuous|long[- ]running)\s+)*(?:goal|mission|loop)\b",
+        ],
         priority: 80,
     },
     LifecycleRule {
@@ -588,8 +582,23 @@ const LIFECYCLE_RULES: &[LifecycleRule] = &[
         phase: "planning",
         command: "/plan mode:auto",
         description: "Selects planning mode for architecture and multi-step design requests",
-        keywords: &["plan", "design", "architecture", "strategy", "design pattern", "system design", "spec", "specification", "from scratch", "build a complete", "build a full"],
-        patterns: &[r"how\s+should\s+we\s+design", r"(?:design|create|build)\s+(?:an?\s+)?(?:\w+\s+)?(?:architecture|system)"],
+        keywords: &[
+            "plan",
+            "design",
+            "architecture",
+            "strategy",
+            "design pattern",
+            "system design",
+            "spec",
+            "specification",
+            "from scratch",
+            "build a complete",
+            "build a full",
+        ],
+        patterns: &[
+            r"how\s+should\s+we\s+design",
+            r"(?:design|create|build)\s+(?:an?\s+)?(?:\w+\s+)?(?:architecture|system)",
+        ],
         priority: 75,
     },
     LifecycleRule {
@@ -598,7 +607,9 @@ const LIFECYCLE_RULES: &[LifecycleRule] = &[
         command: "/swarm create",
         description: "Selects swarm creation when explicitly requested",
         keywords: &[],
-        patterns: &[r"(?:use|spawn|start|create|launch|provision|deploy)\s+(?:(?:a|the)\s+)?(?:swarm|multi-agent(?:\s+swarm)?|team)"],
+        patterns: &[
+            r"(?:use|spawn|start|create|launch|provision|deploy)\s+(?:(?:a|the)\s+)?(?:swarm|multi-agent(?:\s+swarm)?|team)",
+        ],
         priority: 85,
     },
     LifecycleRule {
@@ -606,7 +617,16 @@ const LIFECYCLE_RULES: &[LifecycleRule] = &[
         phase: "research",
         command: "/research deep",
         description: "Selects deeper research for investigation requests",
-        keywords: &["research", "investigate", "find papers", "state of the art", "compare solutions", "crawl", "documentation for", "how does"],
+        keywords: &[
+            "research",
+            "investigate",
+            "find papers",
+            "state of the art",
+            "compare solutions",
+            "crawl",
+            "documentation for",
+            "how does",
+        ],
         patterns: &[r"research\s+(?:about|on|into)", r"look\s+up\s+the\s+latest"],
         priority: 70,
     },
@@ -615,8 +635,18 @@ const LIFECYCLE_RULES: &[LifecycleRule] = &[
         phase: "coding",
         command: "/code refactor",
         description: "Selects code refactoring for restructuring requests",
-        keywords: &["refactor", "restructure", "clean up code", "modularize", "rewrite function", "optimize code"],
-        patterns: &[r"refactor\s+(?:the\s+)?\w+", r"clean\s+up\s+(?:the\s+)?code"],
+        keywords: &[
+            "refactor",
+            "restructure",
+            "clean up code",
+            "modularize",
+            "rewrite function",
+            "optimize code",
+        ],
+        patterns: &[
+            r"refactor\s+(?:the\s+)?\w+",
+            r"clean\s+up\s+(?:the\s+)?code",
+        ],
         priority: 65,
     },
     LifecycleRule {
@@ -625,7 +655,11 @@ const LIFECYCLE_RULES: &[LifecycleRule] = &[
         command: "/verify tests",
         description: "Selects verification for explicit test and validation requests",
         keywords: &[],
-        patterns: &[r"\b(?:run|execute)\s+(?:the\s+)?(?:tests?|pytest|test suite|typecheck)\b", r"\b(?:verify|validate|check)\s+(?:that\s+)?(?:it|this|invariants|(?:all|the)\s+(?:tests?|invariants|build|code|changes?|results?))\b", r"\bcheck\s+if\s+it\s+works?\b"],
+        patterns: &[
+            r"\b(?:run|execute)\s+(?:the\s+)?(?:tests?|pytest|test suite|typecheck)\b",
+            r"\b(?:verify|validate|check)\s+(?:that\s+)?(?:it|this|invariants|(?:all|the)\s+(?:tests?|invariants|build|code|changes?|results?))\b",
+            r"\bcheck\s+if\s+it\s+works?\b",
+        ],
         priority: 90,
     },
     LifecycleRule {
@@ -633,8 +667,22 @@ const LIFECYCLE_RULES: &[LifecycleRule] = &[
         phase: "self_heal",
         command: "/self-heal",
         description: "Selects recovery for error and repair requests",
-        keywords: &["error", "exception", "traceback", "failed", "bug", "crash", "broken", "fix error", "repair", "remedy"],
-        patterns: &[r"(?:fix|resolve)\s+(?:the\s+)?(?:error|bug|issue)", r"traceback\s+\(most\s+recent"],
+        keywords: &[
+            "error",
+            "exception",
+            "traceback",
+            "failed",
+            "bug",
+            "crash",
+            "broken",
+            "fix error",
+            "repair",
+            "remedy",
+        ],
+        patterns: &[
+            r"(?:fix|resolve)\s+(?:the\s+)?(?:error|bug|issue)",
+            r"traceback\s+\(most\s+recent",
+        ],
         priority: 95,
     },
     LifecycleRule {
@@ -642,7 +690,15 @@ const LIFECYCLE_RULES: &[LifecycleRule] = &[
         phase: "reflection",
         command: "/learn save",
         description: "Selects learning capture for reflection and retention requests",
-        keywords: &["remember this", "save learning", "note for future", "reflect", "good job", "lesson learned", "persist heuristic"],
+        keywords: &[
+            "remember this",
+            "save learning",
+            "note for future",
+            "reflect",
+            "good job",
+            "lesson learned",
+            "persist heuristic",
+        ],
         patterns: &[r"(?:remember|save)\s+(?:this\s+)?(?:rule|lesson|pattern)"],
         priority: 60,
     },
@@ -651,8 +707,19 @@ const LIFECYCLE_RULES: &[LifecycleRule] = &[
         phase: "schedule",
         command: "/cron create",
         description: "Selects schedule creation for recurring task requests",
-        keywords: &["schedule", "cron", "every day", "every hour", "every 5 minutes", "recurring", "interval timer"],
-        patterns: &[r"every\s+\d+\s+(?:minutes?|hours?|days?)", r"run\s+(?:this\s+)?on\s+a\s+schedule"],
+        keywords: &[
+            "schedule",
+            "cron",
+            "every day",
+            "every hour",
+            "every 5 minutes",
+            "recurring",
+            "interval timer",
+        ],
+        patterns: &[
+            r"every\s+\d+\s+(?:minutes?|hours?|days?)",
+            r"run\s+(?:this\s+)?on\s+a\s+schedule",
+        ],
         priority: 70,
     },
 ];
@@ -674,7 +741,6 @@ fn detect_lifecycle_command(
     prompt: &str,
     phase_hint: Option<&str>,
 ) -> Option<(bool, String, String, f64, String, String)> {
-
     let text = prompt.to_lowercase();
     let verify_negated = Regex::new(
         r"\b(?:do not|don't|dont|never|avoid|without|no need to)\s+(?:run|execute|verify|validate|check|test)\b",
@@ -695,7 +761,11 @@ fn detect_lifecycle_command(
         {
             continue;
         }
-        let mut score = if phase_hint == Some(rule.phase) { 0.3 } else { 0.0 };
+        let mut score = if phase_hint == Some(rule.phase) {
+            0.3
+        } else {
+            0.0
+        };
         let mut reason = String::new();
         for pattern in rule.patterns {
             let regex = Regex::new(pattern).ok()?;
@@ -705,13 +775,13 @@ fn detect_lifecycle_command(
                 break;
             }
         }
-        let matched_keywords: Vec<&str> = rule.keywords
+        let matched_keywords: Vec<&str> = rule
+            .keywords
             .iter()
             .copied()
             .filter(|keyword| {
                 let escaped = regex::escape(keyword);
-                Regex::new(&format!(r"\b{escaped}\b"))
-                    .is_ok_and(|regex| regex.is_match(&text))
+                Regex::new(&format!(r"\b{escaped}\b")).is_ok_and(|regex| regex.is_match(&text))
             })
             .collect();
         if !matched_keywords.is_empty() {
@@ -732,16 +802,24 @@ fn detect_lifecycle_command(
             ));
         }
     }
-    best.filter(|_| best_score >= 0.15).map(|(command, phase, reason, score, rule_id)| {
-        (true, command, phase, (score * 1.5).min(1.0), reason, rule_id)
-    })
+    best.filter(|_| best_score >= 0.15)
+        .map(|(command, phase, reason, score, rule_id)| {
+            (
+                true,
+                command,
+                phase,
+                (score * 1.5).min(1.0),
+                reason,
+                rule_id,
+            )
+        })
 }
 
 #[cfg(test)]
 mod autonomous_trigger_tests {
     use super::{
-        command_has_handler, command_is_executable, command_result_value,
-        detect_lifecycle_command, rule_for_phase, LIFECYCLE_PHASES, LIFECYCLE_RULES,
+        command_has_handler, command_is_executable, command_result_value, detect_lifecycle_command,
+        rule_for_phase, LIFECYCLE_PHASES, LIFECYCLE_RULES,
     };
     use axum::http::StatusCode;
     use phoenix_brain::{Command, CommandAction};
@@ -777,7 +855,8 @@ mod autonomous_trigger_tests {
 
     #[test]
     fn explicit_goal_creation_phrase_selects_the_alpha_trigger() {
-        let detection = detect_lifecycle_command("Create a new goal for the release", None).unwrap();
+        let detection =
+            detect_lifecycle_command("Create a new goal for the release", None).unwrap();
         assert_eq!(detection.1, "/goal create");
         assert_eq!(detection.2, "planning");
         assert_eq!(detection.5, "auto_goal_create");
@@ -798,8 +877,14 @@ mod autonomous_trigger_tests {
 
     #[test]
     fn alpha_phase_transition_resolves_default_commands() {
-        assert_eq!(rule_for_phase("planning"), Some(("auto_goal_create", "/goal create")));
-        assert_eq!(rule_for_phase("verification"), Some(("auto_verify_tests", "/verify tests")));
+        assert_eq!(
+            rule_for_phase("planning"),
+            Some(("auto_goal_create", "/goal create"))
+        );
+        assert_eq!(
+            rule_for_phase("verification"),
+            Some(("auto_verify_tests", "/verify tests"))
+        );
         assert_eq!(rule_for_phase("general"), None);
     }
 
@@ -851,7 +936,14 @@ fn unusable() -> Response {
 // ---------------------------------------------------------------------------
 
 /// The phases a command-driven workflow may occupy.
-const PHASES: [&str; 6] = ["draft", "active", "paused", "completed", "failed", "cancelled"];
+const PHASES: [&str; 6] = [
+    "draft",
+    "active",
+    "paused",
+    "completed",
+    "failed",
+    "cancelled",
+];
 
 /// The allowed phase transitions, defined once and served to the UI.
 const TRANSITIONS: [(&str, &str); 8] = [
@@ -959,13 +1051,8 @@ async fn phase_transition(
         } else {
             format!("{command} {details}")
         };
-        let (status, execution_body) = dispatch_command_value(
-            state,
-            principal,
-            command_line,
-            body.context,
-        )
-        .await;
+        let (status, execution_body) =
+            dispatch_command_value(state, principal, command_line, body.context).await;
         let directives = vec![format!(
             "[AUTONOMOUS PHASE TRANSITION: {}] Selected '{}' for dispatch through Phoenix's authorized command path.",
             phase.to_ascii_uppercase(),
@@ -986,7 +1073,10 @@ async fn phase_transition(
     }
 
     let (Some(from), Some(to)) = (body.from.as_deref(), body.to.as_deref()) else {
-        return crate::api_error(StatusCode::BAD_REQUEST, "provide `phase` and `details` (Alpha contract), or both legacy `from` and `to` fields");
+        return crate::api_error(
+            StatusCode::BAD_REQUEST,
+            "provide `phase` and `details` (Alpha contract), or both legacy `from` and `to` fields",
+        );
     };
     if !PHASES.contains(&from) {
         return (
@@ -1016,10 +1106,7 @@ async fn phase_transition(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let id = format!(
-        "phase_{}",
-        uuid::Uuid::now_v7().simple()
-    );
+    let id = format!("phase_{}", uuid::Uuid::now_v7().simple());
     let record = json!({
         "from": from,
         "to": to,

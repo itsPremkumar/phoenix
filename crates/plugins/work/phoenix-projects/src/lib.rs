@@ -12,11 +12,13 @@ pub use domain::*;
 pub use services::*;
 pub use storage::*;
 
-use std::sync::Arc;
 use async_trait::async_trait;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
-use phoenix_plugin_sdk::{PhoenixPlugin, PhoenixTool, PluginCategory, PluginContext, PluginManifest};
+use phoenix_plugin_sdk::{
+    PhoenixPlugin, PhoenixTool, PluginCategory, PluginContext, PluginManifest,
+};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 pub struct ProjectsPlugin {
     manifest: PluginManifest,
@@ -131,8 +133,10 @@ impl PhoenixTool for ProjectManageTool {
                     .create_project(owner_id, name, instructions, None)
                     .await
                 {
-                    Ok(proj) => ToolOutput::ok(format!("Created project '{}' ({})", proj.name, proj.id))
-                        .with_structured(serde_json::to_value(proj).unwrap_or_default()),
+                    Ok(proj) => {
+                        ToolOutput::ok(format!("Created project '{}' ({})", proj.name, proj.id))
+                            .with_structured(serde_json::to_value(proj).unwrap_or_default())
+                    }
                     Err(err) => ToolOutput::error(format!("Failed to create project: {err}")),
                 }
             }

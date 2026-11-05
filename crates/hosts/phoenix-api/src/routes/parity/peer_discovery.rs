@@ -95,7 +95,9 @@ pub(crate) fn start_mdns(state: crate::AppState) {
         return;
     }
     if tokio::runtime::Handle::try_current().is_err() {
-        runtime.set_mdns_error(Some("the API runtime is unavailable for mDNS discovery".into()));
+        runtime.set_mdns_error(Some(
+            "the API runtime is unavailable for mDNS discovery".into(),
+        ));
         return;
     }
     let weak_runtime = Arc::downgrade(&runtime);
@@ -137,13 +139,19 @@ async fn mdns_loop(
             peer_repository.clone(),
             capability_ledger.clone(),
             weak_runtime.clone(),
-        ).await;
-        let Some(runtime) = weak_runtime.upgrade() else { return; };
+        )
+        .await;
+        let Some(runtime) = weak_runtime.upgrade() else {
+            return;
+        };
         runtime.mdns_running.store(false, Ordering::Relaxed);
         if session_started.elapsed() >= Duration::from_secs(30) {
             backoff = Duration::from_secs(2);
         }
-        tracing::warn!(retry_seconds = backoff.as_secs(), "Phoenix mDNS adapter stopped; retrying");
+        tracing::warn!(
+            retry_seconds = backoff.as_secs(),
+            "Phoenix mDNS adapter stopped; retrying"
+        );
         drop(runtime);
         tokio::time::sleep(backoff).await;
         backoff = (backoff * 2).min(Duration::from_secs(60));
@@ -160,7 +168,9 @@ async fn mdns_session(
         Ok(daemon) => daemon,
         Err(error) => {
             if let Some(runtime) = weak_runtime.upgrade() {
-                runtime.set_mdns_error(Some(format!("could not initialize the mDNS daemon: {error}")));
+                runtime.set_mdns_error(Some(format!(
+                    "could not initialize the mDNS daemon: {error}"
+                )));
             }
             return;
         }
@@ -169,7 +179,9 @@ async fn mdns_session(
         Ok(receiver) => receiver,
         Err(error) => {
             if let Some(runtime) = weak_runtime.upgrade() {
-                runtime.set_mdns_error(Some(format!("could not browse {MDNS_SERVICE_TYPE}: {error}")));
+                runtime.set_mdns_error(Some(format!(
+                    "could not browse {MDNS_SERVICE_TYPE}: {error}"
+                )));
             }
             let _ = daemon.shutdown();
             return;
@@ -200,14 +212,19 @@ async fn mdns_session(
     let fullname = service.get_fullname().to_owned();
     if let Err(error) = daemon.register(service) {
         if let Some(runtime) = weak_runtime.upgrade() {
-            runtime.set_mdns_error(Some(format!("could not publish the Phoenix mDNS service: {error}")));
+            runtime.set_mdns_error(Some(format!(
+                "could not publish the Phoenix mDNS service: {error}"
+            )));
         }
         let _ = daemon.stop_browse(MDNS_SERVICE_TYPE);
         let _ = daemon.shutdown();
         return;
     }
 
-    let local_id = local_card.get("agent_id").and_then(Value::as_str).map(str::to_owned);
+    let local_id = local_card
+        .get("agent_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let mut persisted_at = HashMap::<String, Instant>::new();
     let mut health = tokio::time::interval(Duration::from_secs(10));
     health.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -274,25 +291,39 @@ async fn mdns_session(
 }
 
 fn local_mdns_service(card: &Value) -> Result<mdns_sd::ServiceInfo, String> {
-    let agent_id = card.get("agent_id").and_then(Value::as_str)
+    let agent_id = card
+        .get("agent_id")
+        .and_then(Value::as_str)
         .ok_or_else(|| "local Agent Card has no installation identity for mDNS".to_owned())?;
-    let url = card.get("url").and_then(Value::as_str)
+    let url = card
+        .get("url")
+        .and_then(Value::as_str)
         .and_then(|value| url::Url::parse(value).ok())
         .ok_or_else(|| "local Agent Card has no valid HTTP URL for mDNS".to_owned())?;
-    let port = url.port_or_known_default().filter(|port| *port > 0)
+    let port = url
+        .port_or_known_default()
+        .filter(|port| *port > 0)
         .ok_or_else(|| "local Agent Card HTTP URL has no valid TCP port for mDNS".to_owned())?;
-    let suffix = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(agent_id.as_bytes()))[..12].to_owned();
-    let websocket_scheme = card.get("websocket_url")
+    let suffix =
+        hex::encode(<sha2::Sha256 as sha2::Digest>::digest(agent_id.as_bytes()))[..12].to_owned();
+    let websocket_scheme = card
+        .get("websocket_url")
         .and_then(Value::as_str)
         .and_then(|value| url::Url::parse(value).ok())
         .map(|url| url.scheme().to_owned())
         .filter(|scheme| matches!(scheme.as_str(), "ws" | "wss"))
         .unwrap_or_else(|| "ws".to_owned());
-    let version = card.get("version").and_then(Value::as_str)
+    let version = card
+        .get("version")
+        .and_then(Value::as_str)
         .filter(|value| value.len() <= 180 && !value.chars().any(char::is_control))
         .unwrap_or("unknown");
-    let name = card.get("name").and_then(Value::as_str)
-        .filter(|value| !value.trim().is_empty() && value.len() <= 120 && !value.chars().any(char::is_control))
+    let name = card
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|value| {
+            !value.trim().is_empty() && value.len() <= 120 && !value.chars().any(char::is_control)
+        })
         .unwrap_or("Phoenix");
     let properties = [
         ("agent_id", agent_id),
@@ -309,11 +340,15 @@ fn local_mdns_service(card: &Value) -> Result<mdns_sd::ServiceInfo, String> {
         "",
         port,
         &properties[..],
-    ).map(mdns_sd::ServiceInfo::enable_addr_auto)
-        .map_err(|error| format!("could not construct the Phoenix mDNS service: {error}"))
+    )
+    .map(mdns_sd::ServiceInfo::enable_addr_auto)
+    .map_err(|error| format!("could not construct the Phoenix mDNS service: {error}"))
 }
 
-fn card_from_mdns_service(service: &mdns_sd::ResolvedService, local_id: Option<&str>) -> Option<Value> {
+fn card_from_mdns_service(
+    service: &mdns_sd::ResolvedService,
+    local_id: Option<&str>,
+) -> Option<Value> {
     if !service.is_valid() || service.ty_domain != MDNS_SERVICE_TYPE || service.port == 0 {
         return None;
     }
@@ -324,10 +359,12 @@ fn card_from_mdns_service(service: &mdns_sd::ResolvedService, local_id: Option<&
     // Alpha's card contract and Phoenix URL policy are IPv4-compatible. Ignore
     // link-local IPv6 scope identifiers rather than constructing ambiguous URLs.
     let address = service.get_addresses_v4().into_iter().next()?;
-    let scheme = service.get_property_val_str("scheme")
+    let scheme = service
+        .get_property_val_str("scheme")
         .filter(|scheme| matches!(*scheme, "http" | "https"))
         .unwrap_or("http");
-    let websocket_scheme = service.get_property_val_str("websocket_scheme")
+    let websocket_scheme = service
+        .get_property_val_str("websocket_scheme")
         .filter(|scheme| matches!(*scheme, "ws" | "wss"))
         .unwrap_or(if scheme == "https" { "wss" } else { "ws" });
     let raw = json!({
@@ -366,7 +403,9 @@ pub(crate) fn start_responder(state: crate::AppState) {
         return;
     }
     if tokio::runtime::Handle::try_current().is_err() {
-        runtime.set_error(Some("the API runtime is unavailable for the UDP responder".into()));
+        runtime.set_error(Some(
+            "the API runtime is unavailable for the UDP responder".into(),
+        ));
         return;
     }
     let weak_runtime = Arc::downgrade(&runtime);
@@ -406,7 +445,9 @@ async fn responder_loop(
             Ok(socket) => socket,
             Err(error) => {
                 runtime.running.store(false, Ordering::Relaxed);
-                runtime.set_error(Some(format!("could not bind UDP discovery port {DISCOVERY_PORT}: {error}")));
+                runtime.set_error(Some(format!(
+                    "could not bind UDP discovery port {DISCOVERY_PORT}: {error}"
+                )));
                 tracing::warn!(port = DISCOVERY_PORT, error = %error, "Phoenix peer discovery responder bind failed; retrying");
                 drop(runtime);
                 tokio::time::sleep(backoff).await;
@@ -416,7 +457,9 @@ async fn responder_loop(
         };
         if let Err(error) = socket.set_broadcast(true) {
             runtime.running.store(false, Ordering::Relaxed);
-            runtime.set_error(Some(format!("could not enable UDP discovery broadcast: {error}")));
+            runtime.set_error(Some(format!(
+                "could not enable UDP discovery broadcast: {error}"
+            )));
             drop(runtime);
             drop(socket);
             tokio::time::sleep(backoff).await;
@@ -425,12 +468,17 @@ async fn responder_loop(
         backoff = Duration::from_secs(1);
         runtime.running.store(true, Ordering::Relaxed);
         runtime.set_error(None);
-        let local_id = local_card.get("agent_id").and_then(Value::as_str).map(str::to_owned);
+        let local_id = local_card
+            .get("agent_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let response = match serde_json::to_vec(&discovery_beacon(&local_card)) {
             Ok(response) if response.len() <= MAX_DATAGRAM_BYTES => response,
             _ => {
                 runtime.running.store(false, Ordering::Relaxed);
-                runtime.set_error(Some("local discovery card exceeds the UDP packet limit or cannot be encoded".into()));
+                runtime.set_error(Some(
+                    "local discovery card exceeds the UDP packet limit or cannot be encoded".into(),
+                ));
                 drop(runtime);
                 drop(socket);
                 tokio::time::sleep(backoff).await;
@@ -561,7 +609,9 @@ async fn persist_discovered_card_with(
     {
         return Ok(false);
     }
-    if repository.peer_identity(peer_id).await
+    if repository
+        .peer_identity(peer_id)
+        .await
         .map_err(|error| error.public_message().to_owned())?
         .is_none()
     {
@@ -579,7 +629,11 @@ async fn persist_discovered_card_with(
     }
     let ledger = capability_ledger.scoped_to(phoenix_storage_surrealdb::peers::NETWORK_OWNER);
     let name = card.get("name").and_then(Value::as_str).unwrap_or(peer_id);
-    let mut addresses = vec![card.get("url").and_then(Value::as_str).unwrap_or_default().to_owned()];
+    let mut addresses = vec![card
+        .get("url")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()];
     if let Some(websocket_url) = card.get("websocket_url").and_then(Value::as_str) {
         addresses.push(websocket_url.to_owned());
     }
@@ -631,18 +685,42 @@ pub(crate) struct DiscoveryResult {
 pub(crate) async fn discover(local_card: &Value) -> DiscoveryResult {
     let payload = match serde_json::to_vec(&discovery_beacon(local_card)) {
         Ok(payload) if payload.len() <= MAX_DATAGRAM_BYTES => payload,
-        Ok(_) => return DiscoveryResult { peers: Vec::new(), error: Some("the local discovery card exceeds the UDP packet limit".into()) },
-        Err(_) => return DiscoveryResult { peers: Vec::new(), error: Some("the local discovery card could not be encoded as JSON".into()) },
+        Ok(_) => {
+            return DiscoveryResult {
+                peers: Vec::new(),
+                error: Some("the local discovery card exceeds the UDP packet limit".into()),
+            }
+        }
+        Err(_) => {
+            return DiscoveryResult {
+                peers: Vec::new(),
+                error: Some("the local discovery card could not be encoded as JSON".into()),
+            }
+        }
     };
     let socket = match UdpSocket::bind("0.0.0.0:0").await {
         Ok(socket) => socket,
-        Err(error) => return DiscoveryResult { peers: Vec::new(), error: Some(format!("could not bind the UDP discovery socket: {error}")) },
+        Err(error) => {
+            return DiscoveryResult {
+                peers: Vec::new(),
+                error: Some(format!("could not bind the UDP discovery socket: {error}")),
+            }
+        }
     };
     if let Err(error) = socket.set_broadcast(true) {
-        return DiscoveryResult { peers: Vec::new(), error: Some(format!("could not enable UDP broadcast: {error}")) };
+        return DiscoveryResult {
+            peers: Vec::new(),
+            error: Some(format!("could not enable UDP broadcast: {error}")),
+        };
     }
-    if let Err(error) = socket.send_to(&payload, ("255.255.255.255", DISCOVERY_PORT)).await {
-        return DiscoveryResult { peers: Vec::new(), error: Some(format!("could not send the UDP discovery beacon: {error}")) };
+    if let Err(error) = socket
+        .send_to(&payload, ("255.255.255.255", DISCOVERY_PORT))
+        .await
+    {
+        return DiscoveryResult {
+            peers: Vec::new(),
+            error: Some(format!("could not send the UDP discovery beacon: {error}")),
+        };
     }
 
     let local_id = local_card.get("agent_id").and_then(Value::as_str);
@@ -663,7 +741,10 @@ pub(crate) async fn discover(local_card: &Value) -> DiscoveryResult {
             peers.insert(agent_id, card);
         }
     }
-    DiscoveryResult { peers: peers.into_values().collect(), error: None }
+    DiscoveryResult {
+        peers: peers.into_values().collect(),
+        error: None,
+    }
 }
 
 fn discovery_beacon(card: &Value) -> Value {
@@ -707,7 +788,10 @@ pub(crate) fn sanitize_card(raw: &Value, local_id: Option<&str>, source: &str) -
     if !super::peer_network::valid_peer_id(agent_id) || local_id == Some(agent_id) {
         return None;
     }
-    let name = object.get("name").and_then(Value::as_str).unwrap_or(agent_id);
+    let name = object
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or(agent_id);
     if name.trim().is_empty() || name.len() > 120 || name.chars().any(char::is_control) {
         return None;
     }
@@ -763,10 +847,15 @@ pub(crate) fn sanitize_card(raw: &Value, local_id: Option<&str>, source: &str) -
 }
 
 fn bounded_string_list(value: Option<&Value>, max_items: usize, max_length: usize) -> Vec<String> {
-    value.and_then(Value::as_array).into_iter().flatten()
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
         .filter_map(Value::as_str)
         .map(str::trim)
-        .filter(|item| !item.is_empty() && item.len() <= max_length && !item.chars().any(char::is_control))
+        .filter(|item| {
+            !item.is_empty() && item.len() <= max_length && !item.chars().any(char::is_control)
+        })
         .take(max_items)
         .map(str::to_owned)
         .collect()
@@ -826,7 +915,11 @@ mod tests {
             "name": "Hostile",
             "url": "http://169.254.169.254/latest/meta-data",
         });
-        assert!(validate_beacon(&serde_json::to_vec(&hostile).unwrap(), Some("phoenix-local")).is_none());
+        assert!(validate_beacon(
+            &serde_json::to_vec(&hostile).unwrap(),
+            Some("phoenix-local")
+        )
+        .is_none());
     }
 
     #[test]
@@ -849,12 +942,19 @@ mod tests {
         let peer = validate_beacon(&encoded, Some("phoenix-local")).unwrap();
         assert_eq!(peer["source"], "udp");
         assert_eq!(peer["capabilities"], json!(["chat"]));
-        assert_eq!(peer["skills"], json!([{"name": "search", "description": "Find public information"}]));
+        assert_eq!(
+            peer["skills"],
+            json!([{"name": "search", "description": "Find public information"}])
+        );
         assert!(peer.get("pairing_code").is_none());
         assert!(validate_beacon(&encoded, Some("alpha-remote")).is_none());
         let mut wrong_type = remote.clone();
         wrong_type["type"] = json!("unrelated-packet");
-        assert!(validate_beacon(&serde_json::to_vec(&wrong_type).unwrap(), Some("phoenix-local")).is_none());
+        assert!(validate_beacon(
+            &serde_json::to_vec(&wrong_type).unwrap(),
+            Some("phoenix-local")
+        )
+        .is_none());
     }
 
     #[test]

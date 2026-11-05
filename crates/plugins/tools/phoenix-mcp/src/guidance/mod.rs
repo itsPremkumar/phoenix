@@ -98,12 +98,10 @@ mod tests {
         let result = sanitize_server_instructions("peer", Some(&value)).unwrap();
         assert!(result.len() <= MAX_SERVER_INSTRUCTIONS_BYTES);
         assert!(result.ends_with(SERVER_INSTRUCTIONS_TRUNCATED_MARKER));
-        assert!(
-            result
-                .strip_suffix(SERVER_INSTRUCTIONS_TRUNCATED_MARKER)
-                .unwrap()
-                .chars()
-                .all(|ch| ch == '界')
-        );
+        assert!(result
+            .strip_suffix(SERVER_INSTRUCTIONS_TRUNCATED_MARKER)
+            .unwrap()
+            .chars()
+            .all(|ch| ch == '界'));
     }
 }

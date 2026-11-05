@@ -31,7 +31,9 @@ impl BatchedGridWorkflow {
         output_type: OutputType,
     ) -> Result<Self> {
         if agents.is_empty() {
-            return Err(SwarmsError::invalid("BatchedGridWorkflow requires at least one agent"));
+            return Err(SwarmsError::invalid(
+                "BatchedGridWorkflow requires at least one agent",
+            ));
         }
         if max_loops == 0 {
             return Err(SwarmsError::invalid("max_loops must be at least 1"));
@@ -62,9 +64,7 @@ impl BatchedGridWorkflow {
             .zip(self.agents.iter().cloned())
             .map(|(task, agent)| {
                 let conversation = conversation.clone();
-                async move {
-                    agent.run_shared(&conversation, Some(&task), None).await
-                }
+                async move { agent.run_shared(&conversation, Some(&task), None).await }
             })
             .collect();
         let results = run_bounded(jobs, self.ctx.max_workers).await;
@@ -132,24 +132,22 @@ impl_structure!(BatchedGridWorkflow, SwarmType::BatchedGridWorkflow);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::ScriptedLlm;
+    use crate::swarms::structures::SwarmStructure as _;
 
     #[tokio::test]
     async fn grid_pairs_agents_with_tasks() {
         let make = |name: &str| {
             let answer = format!("{name}-answer");
-            Arc::new(SwarmAgent::new(name, Arc::new(ScriptedLlm::from_texts(vec![answer.as_str()]))))
+            Arc::new(SwarmAgent::new(
+                name,
+                Arc::new(ScriptedLlm::from_texts(vec![answer.as_str()])),
+            ))
         };
         let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])));
-        let swarm = BatchedGridWorkflow::new(
-            ctx,
-            "grid",
-            vec![make("a"), make("b")],
-            1,
-            OutputType::List,
-        )
-        .unwrap();
+        let swarm =
+            BatchedGridWorkflow::new(ctx, "grid", vec![make("a"), make("b")], 1, OutputType::List)
+                .unwrap();
         let out = swarm.run("task one\ntask two").await.unwrap();
         let rounds = out.as_array().unwrap();
         assert_eq!(rounds.len(), 1);

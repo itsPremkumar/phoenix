@@ -110,31 +110,123 @@ pub(crate) fn alpha_system_catalog() -> CommandCatalog {
     };
     CommandCatalog {
         commands: vec![
-            system("skill:create", "Create a custom skill with frontmatter and instructions.", &["skills create", "skill create"]),
-            system("skill:list", "List installed, bundled and custom skills.", &["skills list", "skill list"]),
-            system("skill:test", "Validate a skill's file, frontmatter and secret posture.", &["skill test"]),
-            system("loop:start", "Refused: the legacy loop surface is retired; use the project autonomy loop.", &["loop start"]),
-            system("loop:status", "Show durable goal-loop records (read-only).", &["loop status"]),
-            system("loop:pause", "Refused: the legacy loop surface is retired.", &["loop pause"]),
-            system("loop:resume", "Refused: the legacy loop surface is retired.", &["loop resume"]),
-            system("goal:create", "Record an objective as a durable goal loop for the active thread.", &["goal create"]),
-            system("goal:status", "Show goal-loop status, milestones and verdicts.", &["goal status"]),
-            system("goal:decompose", "Compile an objective into a deterministic eight-dimension plan.", &["goal decompose"]),
-            system("subagent:spawn", "Register an asynchronous specialist subagent contract.", &["subagent spawn"]),
-            system("subagent:list", "List spawn contracts and managed subagents.", &["subagent list"]),
-            system("doctor", "Run real health probes over config, models, datastore, skills and workers.", &[]),
-            system("compact", "Compact a thread's context via the durable compaction path.", &["compress"]),
-            system("security-review", "Run in-process security probes and derive a fail-closed verdict.", &["security review", "security:review"]),
-            system("security-audit", "Render the installation's security posture report.", &["security audit", "security:audit"]),
+            system(
+                "skill:create",
+                "Create a custom skill with frontmatter and instructions.",
+                &["skills create", "skill create"],
+            ),
+            system(
+                "skill:list",
+                "List installed, bundled and custom skills.",
+                &["skills list", "skill list"],
+            ),
+            system(
+                "skill:test",
+                "Validate a skill's file, frontmatter and secret posture.",
+                &["skill test"],
+            ),
+            system(
+                "loop:start",
+                "Refused: the legacy loop surface is retired; use the project autonomy loop.",
+                &["loop start"],
+            ),
+            system(
+                "loop:status",
+                "Show durable goal-loop records (read-only).",
+                &["loop status"],
+            ),
+            system(
+                "loop:pause",
+                "Refused: the legacy loop surface is retired.",
+                &["loop pause"],
+            ),
+            system(
+                "loop:resume",
+                "Refused: the legacy loop surface is retired.",
+                &["loop resume"],
+            ),
+            system(
+                "goal:create",
+                "Record an objective as a durable goal loop for the active thread.",
+                &["goal create"],
+            ),
+            system(
+                "goal:status",
+                "Show goal-loop status, milestones and verdicts.",
+                &["goal status"],
+            ),
+            system(
+                "goal:decompose",
+                "Compile an objective into a deterministic eight-dimension plan.",
+                &["goal decompose"],
+            ),
+            system(
+                "subagent:spawn",
+                "Register an asynchronous specialist subagent contract.",
+                &["subagent spawn"],
+            ),
+            system(
+                "subagent:list",
+                "List spawn contracts and managed subagents.",
+                &["subagent list"],
+            ),
+            system(
+                "doctor",
+                "Run real health probes over config, models, datastore, skills and workers.",
+                &[],
+            ),
+            system(
+                "compact",
+                "Compact a thread's context via the durable compaction path.",
+                &["compress"],
+            ),
+            system(
+                "security-review",
+                "Run in-process security probes and derive a fail-closed verdict.",
+                &["security review", "security:review"],
+            ),
+            system(
+                "security-audit",
+                "Render the installation's security posture report.",
+                &["security audit", "security:audit"],
+            ),
             system("mode", "Show or set the unified execution mode.", &[]),
             system("learn", "Turn a source into a skill-authoring turn.", &[]),
-            system("moa", "Arm a mixture-of-agents turn with an advisor panel.", &[]),
-            system("usage", "Report the caller's durable token and cost usage.", &[]),
-            system("boost", "Report the deterministic thinking-tier derivation for a task.", &[]),
-            system("schedule", "Create a durable cron or interval job for a command or prompt.", &[]),
-            system("grill-me", "Run one model turn that interrogates a goal or plan.", &[]),
-            system("teamwork-preview", "Read-only preview of the roster, groups and swarms.", &[]),
-            system("self-heal", "Diagnose self-healing state; apply nothing.", &[]),
+            system(
+                "moa",
+                "Arm a mixture-of-agents turn with an advisor panel.",
+                &[],
+            ),
+            system(
+                "usage",
+                "Report the caller's durable token and cost usage.",
+                &[],
+            ),
+            system(
+                "boost",
+                "Report the deterministic thinking-tier derivation for a task.",
+                &[],
+            ),
+            system(
+                "schedule",
+                "Create a durable cron or interval job for a command or prompt.",
+                &[],
+            ),
+            system(
+                "grill-me",
+                "Run one model turn that interrogates a goal or plan.",
+                &[],
+            ),
+            system(
+                "teamwork-preview",
+                "Read-only preview of the roster, groups and swarms.",
+                &[],
+            ),
+            system(
+                "self-heal",
+                "Diagnose self-healing state; apply nothing.",
+                &[],
+            ),
         ],
     }
 }
@@ -219,7 +311,9 @@ pub(crate) fn canonical_name(name: &str, arguments: &str) -> String {
         },
         _ => None,
     };
-    joined.map(str::to_string).unwrap_or_else(|| name.trim().to_ascii_lowercase())
+    joined
+        .map(str::to_string)
+        .unwrap_or_else(|| name.trim().to_ascii_lowercase())
 }
 
 /// The arguments left after [`canonical_name`] consumed a two-token verb.
@@ -378,9 +472,9 @@ fn derive_overall(checks: &[Value]) -> &'static str {
     if all_passed {
         return "ready";
     }
-    let any_failed = checks.iter().any(|check| {
-        matches!(check["state"].as_str(), Some("fail") | Some("error"))
-    });
+    let any_failed = checks
+        .iter()
+        .any(|check| matches!(check["state"].as_str(), Some("fail") | Some("error")));
     if any_failed {
         "not_ready"
     } else {
@@ -618,8 +712,9 @@ async fn skill_create(
             "sha256": managed.sha256,
         }),
     )?;
-    body["autonomous_directives"] =
-        json!([format!("Activate skill '{skill_name}' via /{skill_name} or describe_skill.")]);
+    body["autonomous_directives"] = json!([format!(
+        "Activate skill '{skill_name}' via /{skill_name} or describe_skill."
+    )]);
     Ok(body)
 }
 
@@ -862,7 +957,11 @@ fn skill_test(arguments: &str) -> Result<Value, Response> {
 /// ever stood behind those records, and Phoenix's real loop surfaces are named
 /// in the refusal instead.
 fn loop_refused(command: &str, arguments: &str) -> Result<Value, Response> {
-    let requested_id = arguments.trim().split_whitespace().next().unwrap_or_default();
+    let requested_id = arguments
+        .trim()
+        .split_whitespace()
+        .next()
+        .unwrap_or_default();
     let migration = "Migrate to the project autonomy loop (POST /api/projects/{id}/autonomy/perpetual/*) or a dispatched goal loop (POST /api/goals/*).";
     let retirement =
         "no worker dispatches these records, so a row that says executing would stand in for work";
@@ -1436,7 +1535,10 @@ async fn doctor(state: &AppState) -> Result<Value, Response> {
             "System Status: {label} — {not_passing} of {} check(s) not passing:",
             checks.len()
         ));
-        for check in checks.iter().filter(|check| !check["ok"].as_bool().unwrap_or(false)) {
+        for check in checks
+            .iter()
+            .filter(|check| !check["ok"].as_bool().unwrap_or(false))
+        {
             out.push(format!(
                 "  - {} [{}]: {}",
                 check["name"].as_str().unwrap_or_default(),
@@ -1467,7 +1569,11 @@ async fn doctor(state: &AppState) -> Result<Value, Response> {
 
 /// `/compact` — real compaction through the same repository operations the
 /// thread route performs. Without a thread scope it refuses exactly like Alpha.
-async fn compact(state: &AppState, owner: &str, context: Option<&Value>) -> Result<Value, Response> {
+async fn compact(
+    state: &AppState,
+    owner: &str,
+    context: Option<&Value>,
+) -> Result<Value, Response> {
     let command = "/compact";
     let Some(thread_raw) = context_str(context, "thread_id") else {
         return failure(
@@ -2036,10 +2142,9 @@ fn boost(arguments: &str) -> Result<Value, Response> {
 /// field so an expression that can never fire is rejected instead of armed.
 fn validate_cron_expression(spec: &str) -> Option<String> {
     static FIELD: OnceLock<Regex> = OnceLock::new();
-    let field_rule = FIELD
-        .get_or_init(|| Regex::new(r"^(?:[0-9*/,\-?#]+|[A-Za-z]{3})$").expect("static regex"));
-    const RANGES: [(usize, usize); 5] =
-        [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)];
+    let field_rule =
+        FIELD.get_or_init(|| Regex::new(r"^(?:[0-9*/,\-?#]+|[A-Za-z]{3})$").expect("static regex"));
+    const RANGES: [(usize, usize); 5] = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)];
     const NAMES: &[&str] = &[
         "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC", "SUN",
         "MON", "TUE", "WED", "THU", "FRI", "SAT",
@@ -2157,9 +2262,9 @@ async fn schedule(
         let mut field_count = 0usize;
         for token in &tokens {
             let looks_like_field = !token.is_empty()
-                && token
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '*' | '/' | ',' | '-' | '?' | '#'))
+                && token.chars().all(|c| {
+                    c.is_ascii_alphanumeric() || matches!(c, '*' | '/' | ',' | '-' | '?' | '#')
+                })
                 && token
                     .chars()
                     .any(|c| c.is_ascii_alphanumeric() || matches!(c, '*' | '?' | '#'));
@@ -2189,7 +2294,11 @@ async fn schedule(
         );
     }
     if let Some(problem) = validate_schedule_payload(&payload) {
-        return failure("/schedule", format!("Schedule rejected: {problem}"), json!({}));
+        return failure(
+            "/schedule",
+            format!("Schedule rejected: {problem}"),
+            json!({}),
+        );
     }
     let cron_expression = if interval_form {
         match interval_to_cron(&schedule_spec) {
@@ -2402,7 +2511,9 @@ async fn teamwork_preview(state: &AppState, owner: &str) -> Result<Value, Respon
             }
             Err(error) => disclosures.push(format!("bot roster unreadable: {error}")),
         },
-        None => disclosures.push("bot roster unavailable: no bot repository is mounted".to_string()),
+        None => {
+            disclosures.push("bot roster unavailable: no bot repository is mounted".to_string())
+        }
     }
 
     match state.groups().list_groups(None, 200).await {
@@ -2436,7 +2547,8 @@ async fn teamwork_preview(state: &AppState, owner: &str) -> Result<Value, Respon
                 Err(error) => disclosures.push(format!("swarm records unavailable: {error}")),
             }
         }
-        None => disclosures.push("swarm records unavailable: no swarm repository is mounted".to_string()),
+        None => disclosures
+            .push("swarm records unavailable: no swarm repository is mounted".to_string()),
     }
 
     if !disclosures.is_empty() {
@@ -2477,9 +2589,9 @@ async fn self_heal(state: &AppState) -> Result<Value, Response> {
                 Ok(None) => {
                     lines.push("Emergency stop: ENGAGED (scope record unavailable)".to_string())
                 }
-                Err(error) => {
-                    lines.push(format!("Emergency stop: ENGAGED, detail unreadable — {error}"))
-                }
+                Err(error) => lines.push(format!(
+                    "Emergency stop: ENGAGED, detail unreadable — {error}"
+                )),
             },
             Ok(false) => lines.push("Emergency stop: clear".to_string()),
             Err(error) => lines.push(format!("Emergency stop: unreadable — {error}")),
@@ -2498,7 +2610,11 @@ async fn self_heal(state: &AppState) -> Result<Value, Response> {
                 for handoff in &handoffs {
                     lines.push(format!(
                         "  - {} [{} attempt(s), {}]: {} — {}",
-                        handoff.created_at, handoff.attempts, handoff.state, handoff.reason, handoff.summary
+                        handoff.created_at,
+                        handoff.attempts,
+                        handoff.state,
+                        handoff.reason,
+                        handoff.summary
                     ));
                 }
                 if handoffs.is_empty() {
@@ -2580,10 +2696,19 @@ mod tests {
         assert!(validate_cron_expression("0 0 */2 * *").is_some());
         assert!(validate_cron_expression("0 0 1 JAN *").is_some());
         assert!(validate_cron_expression("*/15 * * *").is_none(), "4 fields");
-        assert!(validate_cron_expression("*/15 * * * * *").is_none(), "6 fields");
+        assert!(
+            validate_cron_expression("*/15 * * * * *").is_none(),
+            "6 fields"
+        );
         assert!(validate_cron_expression("0 25 * * *").is_none(), "hour 25");
-        assert!(validate_cron_expression("*/15 * * FOO *").is_none(), "bad name");
-        assert!(validate_cron_expression("*/0 * * * *").is_none(), "zero step");
+        assert!(
+            validate_cron_expression("*/15 * * FOO *").is_none(),
+            "bad name"
+        );
+        assert!(
+            validate_cron_expression("*/0 * * * *").is_none(),
+            "zero step"
+        );
     }
 
     #[test]
@@ -2594,7 +2719,10 @@ mod tests {
         );
         assert_eq!(interval_to_cron("every 6h").as_deref(), Some("0 */6 * * *"));
         assert_eq!(interval_to_cron("every 1d").as_deref(), Some("0 0 */1 * *"));
-        assert!(interval_to_cron("every 7h").is_none(), "7 does not divide 24");
+        assert!(
+            interval_to_cron("every 7h").is_none(),
+            "7 does not divide 24"
+        );
         assert!(interval_to_cron("every 90m").is_none(), "over the field");
         assert!(interval_to_cron("weekly").is_none());
     }

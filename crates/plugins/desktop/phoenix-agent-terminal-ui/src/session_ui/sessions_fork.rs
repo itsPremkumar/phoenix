@@ -293,8 +293,12 @@ impl SessionUi {
             self.note("Nothing to clone yet", view);
             return Ok(());
         }
-        self.fork(leaf_id, Some(phoenix_agent_types::daemon::ForkPosition::At), view)
-            .await?;
+        self.fork(
+            leaf_id,
+            Some(phoenix_agent_types::daemon::ForkPosition::At),
+            view,
+        )
+        .await?;
         self.note("Cloned to new session", view);
         self.dirty = true;
         Ok(())
@@ -510,7 +514,9 @@ pub(super) async fn create_session(
     // tab the daemon booted in (attach adopts-if-absent instead — never
     // rebinds).
     let client_env = {
-        let env = phoenix_agent_types::daemon::herdr_env::collect_client_env(|key| std::env::var(key).ok());
+        let env = phoenix_agent_types::daemon::herdr_env::collect_client_env(|key| {
+            std::env::var(key).ok()
+        });
         (!env.is_empty()).then_some(env)
     };
     // TS main.ts `launchEnv` (:1092): the client's own environment

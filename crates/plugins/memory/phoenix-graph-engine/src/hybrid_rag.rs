@@ -7,8 +7,8 @@
 //! 4. Multi-Signal Evidence Reranking with Contradiction Penalties
 //! 5. Citation Formatting with Provenance Hashes `[Source:ChunkHash]`
 
-use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HybridSeed {

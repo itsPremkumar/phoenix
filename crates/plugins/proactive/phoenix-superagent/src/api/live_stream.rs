@@ -6,11 +6,28 @@ use tokio::sync::broadcast;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data")]
 pub enum LiveUpdateEvent {
-    TicketCreated { ticket_id: String, slug: String, stage: String },
-    TicketStageChanged { ticket_id: String, stage: String },
-    TriggerReceived { trigger_id: String, thread_id: String, sender: String },
-    AttentionPosed { ticket_id: String, prompt: String },
-    OutboxDispatched { outbox_id: String, channel: String },
+    TicketCreated {
+        ticket_id: String,
+        slug: String,
+        stage: String,
+    },
+    TicketStageChanged {
+        ticket_id: String,
+        stage: String,
+    },
+    TriggerReceived {
+        trigger_id: String,
+        thread_id: String,
+        sender: String,
+    },
+    AttentionPosed {
+        ticket_id: String,
+        prompt: String,
+    },
+    OutboxDispatched {
+        outbox_id: String,
+        channel: String,
+    },
 }
 
 #[derive(Clone)]

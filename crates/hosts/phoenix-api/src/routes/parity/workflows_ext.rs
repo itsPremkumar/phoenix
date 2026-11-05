@@ -47,12 +47,10 @@ pub fn router() -> Router<AppState> {
 }
 
 fn repository(state: &AppState) -> Result<std::sync::Arc<dyn WorkflowRepository>, Response> {
-    state
-        .workflow_repository
-        .clone()
-        .ok_or_else(|| unavailable("the workflow repository is not configured for this installation"))
+    state.workflow_repository.clone().ok_or_else(|| {
+        unavailable("the workflow repository is not configured for this installation")
+    })
 }
-
 
 async fn start_run(
     State(state): State<AppState>,
@@ -98,7 +96,10 @@ async fn start_run(
         id: run_id.clone(),
         workflow_id: workflow_id.clone(),
         plan_version: version,
-        project_id: body.get("project_id").and_then(Value::as_str).map(str::to_owned),
+        project_id: body
+            .get("project_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         state: "created".into(),
         current_node: None,
         results: "{}".into(),
@@ -147,7 +148,10 @@ async fn replan_run(
         Err(error) => return map_error(error),
     };
     if matches!(run.state.as_str(), "completed" | "cancelled" | "failed") {
-        return conflict(format!("run `{run_id}` is `{}` and cannot be replanned", run.state));
+        return conflict(format!(
+            "run `{run_id}` is `{}` and cannot be replanned",
+            run.state
+        ));
     }
     let request_id = new_id("replan");
     let record = json!({
@@ -158,10 +162,19 @@ async fn replan_run(
         "steps": body.get("steps").cloned().unwrap_or(Value::Null),
         "requested_at": crate::routes::iso_now(),
     });
-    match ledger.put(REPLAN, &request_id, "requested", record, Some(0)).await {
+    match ledger
+        .put(REPLAN, &request_id, "requested", record, Some(0))
+        .await
+    {
         Ok(record) => {
-            let _ = journal(&ledger, REPLAN, &request_id, "replan_requested",
-                json!({"run_id": record.body["run_id"]})).await;
+            let _ = journal(
+                &ledger,
+                REPLAN,
+                &request_id,
+                "replan_requested",
+                json!({"run_id": record.body["run_id"]}),
+            )
+            .await;
             (
                 axum::http::StatusCode::ACCEPTED,
                 Json(json!({
@@ -177,5 +190,3 @@ async fn replan_run(
         Err(error) => map_error(error),
     }
 }
-
-

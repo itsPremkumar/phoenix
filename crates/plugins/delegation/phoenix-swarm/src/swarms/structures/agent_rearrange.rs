@@ -103,7 +103,11 @@ impl AgentRearrange {
     pub fn explain(&self) -> String {
         let mut lines = vec![format!("Flow: {}", self.flow)];
         for (idx, step) in self.steps.iter().enumerate() {
-            let mode = if step.len() > 1 { "parallel" } else { "sequential" };
+            let mode = if step.len() > 1 {
+                "parallel"
+            } else {
+                "sequential"
+            };
             lines.push(format!("Step {}: [{}] ({mode})", idx + 1, step.join(", ")));
         }
         lines.join("\n")
@@ -146,7 +150,10 @@ impl AgentRearrange {
         step: &[String],
         run_id: Option<&String>,
     ) -> Result<()> {
-        let preamble = self.collab_prompt.clone().unwrap_or_else(|| MULTI_AGENT_COLLAB_PROMPT.to_owned());
+        let preamble = self
+            .collab_prompt
+            .clone()
+            .unwrap_or_else(|| MULTI_AGENT_COLLAB_PROMPT.to_owned());
         if step.len() == 1 {
             let agent_name = &step[0];
             let agent = self
@@ -258,11 +265,14 @@ impl_structure!(AgentRearrange, SwarmType::AgentRearrange);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::ScriptedLlm;
+    use crate::swarms::structures::SwarmStructure as _;
 
     fn agent(name: &str, answer: &str) -> Arc<SwarmAgent> {
-        Arc::new(SwarmAgent::new(name, Arc::new(ScriptedLlm::from_texts(vec![answer]))))
+        Arc::new(SwarmAgent::new(
+            name,
+            Arc::new(ScriptedLlm::from_texts(vec![answer])),
+        ))
     }
 
     #[test]

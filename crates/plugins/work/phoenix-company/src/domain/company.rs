@@ -18,10 +18,18 @@ pub struct Charter {
 impl Default for Charter {
     fn default() -> Self {
         Self {
-            mission: "Build autonomous multi-agent operating systems that empower human engineers.".into(),
+            mission: "Build autonomous multi-agent operating systems that empower human engineers."
+                .into(),
             vision: "A resilient, self-healing network of specialized intelligent agents.".into(),
-            values: vec!["Autonomy".into(), "Verification".into(), "Transparency".into()],
-            constraints: vec!["Never delete human code".into(), "Strict security gates".into()],
+            values: vec![
+                "Autonomy".into(),
+                "Verification".into(),
+                "Transparency".into(),
+            ],
+            constraints: vec![
+                "Never delete human code".into(),
+                "Strict security gates".into(),
+            ],
             autonomy_tier: "T2_collaborative".into(),
             budget_daily_usd: Some(100.0),
             budget_total_usd: Some(5000.0),
@@ -76,7 +84,11 @@ pub struct CompanySpec {
 }
 
 impl CompanySpec {
-    pub fn new(id: impl Into<String>, name: impl Into<String>, archetype: impl Into<String>) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        archetype: impl Into<String>,
+    ) -> Self {
         let now = Utc::now();
         let n = name.into();
         let slug = n.to_lowercase().replace(' ', "-");

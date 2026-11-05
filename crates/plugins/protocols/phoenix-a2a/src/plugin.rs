@@ -24,7 +24,9 @@ impl CollaborationPlugin {
             "collaboration.acp".into(),
             "collaboration.agent_card".into(),
         ]);
-        manifest.requested_permissions.insert("routes.register".into());
+        manifest
+            .requested_permissions
+            .insert("routes.register".into());
         Self { manifest }
     }
 }

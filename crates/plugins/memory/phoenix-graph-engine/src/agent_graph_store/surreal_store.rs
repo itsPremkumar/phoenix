@@ -20,8 +20,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
-use phoenix_storage_surrealdb::engine::SurrealEngine;
 use phoenix_storage_surrealdb::engine::value;
+use phoenix_storage_surrealdb::engine::SurrealEngine;
 
 use crate::agent_graph_store::AgentGraphStore;
 use crate::agent_graph_store::AgentGraphStoreError;
@@ -96,10 +96,8 @@ impl SurrealAgentGraphStore {
             engine
                 .execute(statement)
                 .await
-                .map_err(|error| {
-                    AgentGraphStoreError::Internal {
-                        message: format!("cannot prepare the thread_spawn_edge table: {error}"),
-                    }
+                .map_err(|error| AgentGraphStoreError::Internal {
+                    message: format!("cannot prepare the thread_spawn_edge table: {error}"),
                 })?;
         }
         Ok(Self { engine })
@@ -205,13 +203,13 @@ impl AgentGraphStore for SurrealAgentGraphStore {
                     vec![("parent", value(parent_thread_id.to_string()))],
                 ),
             };
-            let rows: Vec<ChildRow> = self
-                .engine
-                .query_with(statement, params)
-                .await
-                .map_err(|error| AgentGraphStoreError::Internal {
-                    message: format!("cannot list the thread-spawn children: {error}"),
-                })?;
+            let rows: Vec<ChildRow> =
+                self.engine
+                    .query_with(statement, params)
+                    .await
+                    .map_err(|error| AgentGraphStoreError::Internal {
+                        message: format!("cannot list the thread-spawn children: {error}"),
+                    })?;
             rows.into_iter()
                 .map(|row| {
                     ThreadId::from_string(&row.child_thread_id).map_err(|error| {
@@ -244,13 +242,13 @@ impl AgentGraphStore for SurrealAgentGraphStore {
                     vec![],
                 ),
             };
-            let rows: Vec<EdgeRow> = self
-                .engine
-                .query_with(statement, params)
-                .await
-                .map_err(|error| AgentGraphStoreError::Internal {
-                    message: format!("cannot read the thread-spawn edges: {error}"),
-                })?;
+            let rows: Vec<EdgeRow> =
+                self.engine
+                    .query_with(statement, params)
+                    .await
+                    .map_err(|error| AgentGraphStoreError::Internal {
+                        message: format!("cannot read the thread-spawn edges: {error}"),
+                    })?;
 
             // The traversal is assembled in Rust, the same way the engine's
             // repositories walk their graphs: grouping on a computed

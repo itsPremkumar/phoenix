@@ -27,14 +27,14 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, TryLockError};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use phoenix_core::{RiskLevel, ToolOutput, ToolSource, ToolSpec};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::manifest::ExternalPluginManifest;
 
@@ -85,7 +85,9 @@ pub enum HostError {
     DuplicatePlugin(String),
     #[error("external plugin `{plugin}` requires `{dependency}` to be mounted first")]
     MissingDependency { plugin: String, dependency: String },
-    #[error("external plugin `{plugin}` requires `{dependency}`, but that dependency failed: {reason}")]
+    #[error(
+        "external plugin `{plugin}` requires `{dependency}`, but that dependency failed: {reason}"
+    )]
     DependencyFailed {
         plugin: String,
         dependency: String,
@@ -186,9 +188,7 @@ impl StdioTransport {
             process.process_group(0);
         }
         let mut child = process.spawn().map_err(|error| {
-            HostError::Unavailable(format!(
-                "{plugin}: could not launch `{command}`: {error}"
-            ))
+            HostError::Unavailable(format!("{plugin}: could not launch `{command}`: {error}"))
         })?;
         let process_tree = match phoenix_unified_exec::process::ProcessTree::attach(child.id()) {
             Ok(tree) => tree,
@@ -684,12 +684,10 @@ impl HostedPlugin {
                     reason: format!("tool at index {index} is malformed: {error}"),
                 }
             })?;
-            validate_hosted_tool(&tool).map_err(|reason| {
-                HostError::Protocol {
-                    plugin: self.manifest.id.clone(),
-                    method: "tools/list".into(),
-                    reason: format!("tool at index {index} is invalid: {reason}"),
-                }
+            validate_hosted_tool(&tool).map_err(|reason| HostError::Protocol {
+                plugin: self.manifest.id.clone(),
+                method: "tools/list".into(),
+                reason: format!("tool at index {index} is invalid: {reason}"),
             })?;
             if !names.insert(tool.name.clone()) {
                 return Err(HostError::Protocol {
@@ -967,10 +965,13 @@ impl ExternalPluginHost {
 
     /// Record a plugin failure without a parsed manifest so dependency planning and inventory
     /// retain the cause. Callers should still report filesystem locations through diagnostics.
-    pub fn record_plugin_failure(&mut self, plugin_id: impl Into<String>, reason: impl Into<String>) {
+    pub fn record_plugin_failure(
+        &mut self,
+        plugin_id: impl Into<String>,
+        reason: impl Into<String>,
+    ) {
         let plugin_id = plugin_id.into();
-        self.failed_plugins
-            .retain(|status| status.id != plugin_id);
+        self.failed_plugins.retain(|status| status.id != plugin_id);
         self.failed_plugins.push(crate::PluginStatus {
             id: plugin_id,
             version: "unknown".into(),
@@ -1032,11 +1033,8 @@ impl ExternalPluginHost {
     /// External process health is not probed here; this reports mount state only.
     pub fn statuses(&self) -> Vec<crate::PluginStatus> {
         let active = self.plugins.iter().map(|plugin| {
-            let mut status = external_plugin_status(
-                &plugin.manifest,
-                crate::PluginState::Active,
-                None,
-            );
+            let mut status =
+                external_plugin_status(&plugin.manifest, crate::PluginState::Active, None);
             // Report the validated discovered tools, not an optional stale manifest list.
             status.capabilities = plugin
                 .tools
@@ -1189,7 +1187,10 @@ fn external_activation_plan(
         }
     }
 
-    let ordered = order.iter().cloned().collect::<std::collections::BTreeSet<_>>();
+    let ordered = order
+        .iter()
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>();
     let unresolved = indegree
         .keys()
         .filter(|id| !ordered.contains(*id))
@@ -1356,8 +1357,8 @@ mod tests {
 
     #[test]
     fn protocol_frames_are_bounded_and_response_envelopes_are_correlated() {
-        let valid = decode_protocol_frame("{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}\n")
-            .unwrap();
+        let valid =
+            decode_protocol_frame("{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}\n").unwrap();
         assert_eq!(valid["id"], 7);
         assert!(decode_protocol_frame("{}").is_err());
         let oversized = format!("{}\n", "x".repeat(MAX_PROTOCOL_FRAME_BYTES));
@@ -1507,10 +1508,7 @@ mod tests {
         second.version = "2.0.0".into();
         let mut host = ExternalPluginHost::new();
 
-        let errors = host.mount_all_in(
-            vec![first, second],
-            std::path::Path::new("unused"),
-        );
+        let errors = host.mount_all_in(vec![first, second], std::path::Path::new("unused"));
 
         assert_eq!(errors.len(), 1);
         assert!(matches!(
@@ -1536,10 +1534,7 @@ mod tests {
         let mut dependent = manifest();
         dependent.id = "demo.dependent".into();
         dependent.dependencies.push("demo.root".into());
-        let pending = BTreeMap::from([
-            (root.id.clone(), root),
-            (dependent.id.clone(), dependent),
-        ]);
+        let pending = BTreeMap::from([(root.id.clone(), root), (dependent.id.clone(), dependent)]);
 
         let (order, failures) = external_activation_plan(
             &pending,
@@ -1551,10 +1546,10 @@ mod tests {
         assert_eq!(failures.len(), 2);
         assert!(failures
             .iter()
-            .any(|(id, error)| id == "demo.root" && matches!(error, HostError::MissingDependency { .. })));
-        assert!(failures
-            .iter()
-            .any(|(id, error)| id == "demo.dependent" && matches!(error, HostError::DependencyFailed { .. })));
+            .any(|(id, error)| id == "demo.root"
+                && matches!(error, HostError::MissingDependency { .. })));
+        assert!(failures.iter().any(|(id, error)| id == "demo.dependent"
+            && matches!(error, HostError::DependencyFailed { .. })));
     }
 
     #[test]
@@ -1647,7 +1642,10 @@ mod tests {
             (dependent.id.clone(), dependent),
             (independent.id.clone(), independent),
         ]);
-        let unresolved = pending.keys().cloned().collect::<std::collections::BTreeSet<_>>();
+        let unresolved = pending
+            .keys()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>();
 
         let cycle_nodes = external_dependency_cycle_nodes(&unresolved, &pending);
 
@@ -1747,11 +1745,8 @@ mod tests {
     #[test]
     fn duplicate_plugin_ids_are_rejected_before_starting_another_process() {
         let mut host = ExternalPluginHost::new();
-        let plugin = HostedPlugin::with_transport(
-            manifest(),
-            Box::new(FakeTransport::new("demo")),
-        )
-        .unwrap();
+        let plugin =
+            HostedPlugin::with_transport(manifest(), Box::new(FakeTransport::new("demo"))).unwrap();
         host.mount_plugin(plugin);
         let mut duplicate = manifest();
         duplicate.command = "nonexistent-plugin-command".into();
@@ -1827,7 +1822,10 @@ mod tests {
         assert!(statuses.iter().any(|status| {
             status.id == "demo.consumer"
                 && status.state == crate::PluginState::Failed
-                && status.failure_reason.as_deref().is_some_and(|reason| reason.contains("could not launch"))
+                && status
+                    .failure_reason
+                    .as_deref()
+                    .is_some_and(|reason| reason.contains("could not launch"))
         }));
     }
 
@@ -1837,10 +1835,7 @@ mod tests {
         dependent.id = "demo.consumer".into();
         dependent.dependencies.push("demo.provider".into());
         let mut host = ExternalPluginHost::new();
-        host.record_plugin_failure(
-            "demo.provider",
-            "manifest could not be parsed".to_string(),
-        );
+        host.record_plugin_failure("demo.provider", "manifest could not be parsed".to_string());
 
         let errors = host.mount_all_in(vec![dependent], std::path::Path::new("unused"));
 
@@ -1855,7 +1850,10 @@ mod tests {
         assert!(statuses.iter().any(|status| {
             status.id == "demo.consumer"
                 && status.state == crate::PluginState::Failed
-                && status.failure_reason.as_deref().is_some_and(|reason| reason.contains("demo.provider"))
+                && status
+                    .failure_reason
+                    .as_deref()
+                    .is_some_and(|reason| reason.contains("demo.provider"))
         }));
     }
 
@@ -1864,11 +1862,8 @@ mod tests {
         let mut active = manifest();
         active.category = Some("integrations".into());
         active.subcategory = Some("status".into());
-        let plugin = HostedPlugin::with_transport(
-            active,
-            Box::new(FakeTransport::new("demo")),
-        )
-        .unwrap();
+        let plugin =
+            HostedPlugin::with_transport(active, Box::new(FakeTransport::new("demo"))).unwrap();
         let mut host = ExternalPluginHost::new();
         host.mount_plugin(plugin);
 
@@ -1904,8 +1899,7 @@ mod tests {
         ));
         assert!(host.plugins().is_empty());
         assert!(host.statuses().iter().any(|status| {
-            status.id == "demo.consumer"
-                && status.state == crate::PluginState::Failed
+            status.id == "demo.consumer" && status.state == crate::PluginState::Failed
         }));
 
         let mut provider_manifest = manifest();
@@ -1924,10 +1918,9 @@ mod tests {
         host.try_mount_plugin(dependent).unwrap();
 
         assert_eq!(host.plugins().len(), 2);
-        assert!(host
-            .statuses()
-            .iter()
-            .any(|status| status.id == "demo.consumer" && status.state == crate::PluginState::Active));
+        assert!(host.statuses().iter().any(
+            |status| status.id == "demo.consumer" && status.state == crate::PluginState::Active
+        ));
     }
 
     #[cfg(unix)]
@@ -1960,10 +1953,8 @@ mod tests {
             )
             .unwrap(),
         );
-        let checker = crate::PluginHealthChecker::default().with_external_transports(vec![(
-            "health-test".into(),
-            transport.clone(),
-        )]);
+        let checker = crate::PluginHealthChecker::default()
+            .with_external_transports(vec![("health-test".into(), transport.clone())]);
         assert_eq!(
             checker.check().await,
             vec![crate::PluginHealth {
@@ -1998,14 +1989,9 @@ mod tests {
             printf '{"jsonrpc":"2.0","id":1,"result":{"ready":true}}\n'
             wait
         "#;
-        let transport = StdioTransport::start(
-            "tree-test",
-            "sh",
-            &["-c".into(), script.into()],
-            &env,
-            None,
-        )
-        .unwrap();
+        let transport =
+            StdioTransport::start("tree-test", "sh", &["-c".into(), script.into()], &env, None)
+                .unwrap();
         assert_eq!(
             transport.call("initialize", json!({})).unwrap()["ready"],
             true

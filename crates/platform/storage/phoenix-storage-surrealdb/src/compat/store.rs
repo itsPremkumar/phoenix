@@ -770,7 +770,9 @@ impl Store {
         project_id: &str,
     ) -> phoenix_core::Result<Option<crate::bot_led::ProjectMemberRow>> {
         let members = self.list_project_members(project_id).await?;
-        Ok(members.into_iter().find(|m| m.role == crate::bot_led::ROLE_LEAD))
+        Ok(members
+            .into_iter()
+            .find(|m| m.role == crate::bot_led::ROLE_LEAD))
     }
     #[allow(unused_variables)]
     pub async fn list_project_members(
@@ -783,7 +785,9 @@ impl Store {
             .list_domain_rows("crew", project_id)
             .await?;
         let text = |v: &serde_json::Value, k: &str| {
-            v.get(k).and_then(serde_json::Value::as_str).map(str::to_string)
+            v.get(k)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
         };
         Ok(rows
             .iter()
@@ -925,7 +929,10 @@ impl Store {
         &self,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::ApprovalRow>> {
-        self.repositories.approvals.list_resumable_approvals(limit).await
+        self.repositories
+            .approvals
+            .list_resumable_approvals(limit)
+            .await
     }
     #[allow(unused_variables)]
     pub async fn get_capability_profile(
@@ -1304,15 +1311,13 @@ impl Store {
         owner_id: Option<&str>,
     ) -> phoenix_core::Result<crate::companies::CompanyRow> {
         let owner = owner_id.unwrap_or(&self.owner_id);
-        let id = format!("co-{}", &uuid::Uuid::new_v4().to_string().replace('-', "")[..12]);
+        let id = format!(
+            "co-{}",
+            &uuid::Uuid::new_v4().to_string().replace('-', "")[..12]
+        );
         let now = chrono::Utc::now().to_rfc3339();
         let doc = crate::company_os::CompanyDoc::from_legacy_row(
-            &id,
-            owner,
-            name,
-            charter,
-            "active",
-            &now,
+            &id, owner, name, charter, "active", &now,
         );
         self.repositories.company_os.save_company_doc(&doc).await?;
         Ok(crate::companies::CompanyRow {
@@ -1333,7 +1338,9 @@ impl Store {
         slug: &str,
     ) -> phoenix_core::Result<Option<crate::companies::CompanyRow>> {
         let companies = self.list_companies(100).await?;
-        Ok(companies.into_iter().find(|c| c.slug == slug || c.id == slug))
+        Ok(companies
+            .into_iter()
+            .find(|c| c.slug == slug || c.id == slug))
     }
     #[allow(unused_variables)]
     pub async fn list_companies(
@@ -1384,7 +1391,12 @@ impl Store {
         role: &str,
     ) -> phoenix_core::Result<crate::companies::CompanyEmployeeRow> {
         let now = chrono::Utc::now().to_rfc3339();
-        if let Ok(Some(mut doc)) = self.repositories.company_os.get_company_doc(&self.owner_id, company_id).await {
+        if let Ok(Some(mut doc)) = self
+            .repositories
+            .company_os
+            .get_company_doc(&self.owner_id, company_id)
+            .await
+        {
             let emp = crate::company_os::Employment {
                 employment_id: format!("{company_id}:{bot_id}"),
                 agent_handle: bot_id.to_string(),
@@ -1420,9 +1432,16 @@ impl Store {
         &self,
         company_id: &str,
     ) -> phoenix_core::Result<Vec<crate::companies::CompanyEmployeeRow>> {
-        if let Ok(Some(doc)) = self.repositories.company_os.get_company_doc(&self.owner_id, company_id).await {
-            let rows = doc.employments.into_iter().map(|e| {
-                crate::companies::CompanyEmployeeRow {
+        if let Ok(Some(doc)) = self
+            .repositories
+            .company_os
+            .get_company_doc(&self.owner_id, company_id)
+            .await
+        {
+            let rows = doc
+                .employments
+                .into_iter()
+                .map(|e| crate::companies::CompanyEmployeeRow {
                     id: e.employment_id.clone(),
                     company_id: company_id.to_string(),
                     bot_id: e.agent_handle.clone(),
@@ -1432,8 +1451,8 @@ impl Store {
                     hired_at: chrono::DateTime::from_timestamp(e.hired_at as i64, 0)
                         .map(|dt| dt.to_rfc3339())
                         .unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
-                }
-            }).collect();
+                })
+                .collect();
             return Ok(rows);
         }
         Ok(vec![])
@@ -4372,16 +4391,26 @@ impl Store {
     ) -> phoenix_core::Result<()> {
         let val = serde_json::to_value(decision)
             .map_err(|e| phoenix_core::PhoenixError::Storage(e.to_string()))?;
-        self.repositories.projects.put_domain_row("decisions", val).await
+        self.repositories
+            .projects
+            .put_domain_row("decisions", val)
+            .await
     }
     #[allow(unused_variables)]
     pub async fn list_project_decisions(
         &self,
         project_id: &str,
     ) -> phoenix_core::Result<Vec<crate::projects::ProjectDecisionRow>> {
-        let rows = self.repositories.projects.list_domain_rows("decisions", project_id).await?;
+        let rows = self
+            .repositories
+            .projects
+            .list_domain_rows("decisions", project_id)
+            .await?;
         rows.into_iter()
-            .map(|v| serde_json::from_value(v).map_err(|e| phoenix_core::PhoenixError::Storage(e.to_string())))
+            .map(|v| {
+                serde_json::from_value(v)
+                    .map_err(|e| phoenix_core::PhoenixError::Storage(e.to_string()))
+            })
             .collect()
     }
     #[allow(unused_variables)]
@@ -7683,8 +7712,14 @@ impl crate::ApprovalRepository for Store {
             .await
     }
 
-    async fn list_resumable_approvals(&self, limit: usize) -> phoenix_core::Result<Vec<crate::ApprovalRow>> {
-        self.repositories.approvals.list_resumable_approvals(limit).await
+    async fn list_resumable_approvals(
+        &self,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<crate::ApprovalRow>> {
+        self.repositories
+            .approvals
+            .list_resumable_approvals(limit)
+            .await
     }
     async fn decide_tool_approval(
         &self,

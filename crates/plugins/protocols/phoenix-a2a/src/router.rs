@@ -3,12 +3,12 @@
 //! Provides namespaced HTTP endpoints for Phoenix Agent-to-Agent collaboration:
 //! `/api/plugins/phoenix.collaboration.core/v1/*`
 
-use std::sync::Arc;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 use crate::{AgentCard, JSONRPC_VERSION, PROTOCOL_VERSION};
 
@@ -51,9 +51,7 @@ async fn capabilities_handler() -> impl IntoResponse {
     }))
 }
 
-async fn json_rpc_handler(
-    Json(payload): Json<Value>,
-) -> Result<Json<Value>, (StatusCode, String)> {
+async fn json_rpc_handler(Json(payload): Json<Value>) -> Result<Json<Value>, (StatusCode, String)> {
     let method = payload.get("method").and_then(Value::as_str).unwrap_or("");
     let id = payload.get("id").cloned().unwrap_or(Value::Null);
 

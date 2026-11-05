@@ -28,8 +28,8 @@ use phoenix_identity::{Action, Permission, Principal, Resource, Role};
 
 use super::completion_engine as engine;
 use super::{
-    bad, conflict, created, journal, ledger_for, load, mutate,
-    new_id, not_found, ok, record_json, required_str, transition, unprocessable,
+    bad, conflict, created, journal, ledger_for, load, mutate, new_id, not_found, ok, record_json,
+    required_str, transition, unprocessable,
 };
 use crate::AppState;
 
@@ -80,12 +80,7 @@ fn contract_invalid(scope_id: &str, findings: &[Value]) -> Response {
 }
 
 fn require_completion_read(state: &AppState, principal: &Principal) -> Result<(), Response> {
-    crate::routes::browser::require_permission(
-        state,
-        principal,
-        Resource::Workflows,
-        Action::Read,
-    )
+    crate::routes::browser::require_permission(state, principal, Resource::Workflows, Action::Read)
 }
 
 fn require_completion_admin(state: &AppState, principal: &Principal) -> Result<(), Response> {
@@ -108,25 +103,68 @@ fn require_completion_admin(state: &AppState, principal: &Principal) -> Result<(
 /// Stable Alpha-compatible filters. Phoenix-specific historical events remain
 /// visible in the unfiltered stream without being misrepresented as Alpha events.
 const COMPLETION_EVENT_KINDS: &[&str] = &[
-    "contract.created", "contract.revised", "contract.validation_failed",
-    "task.ready", "task.dispatched", "task.started", "task.returned", "task.verified",
-    "task.blocked", "dispatch.launch_failed", "dispatch.abandoned", "gate.started",
-    "gate.passed", "gate.failed", "gate.stale", "gate.blocked", "evidence.created",
-    "evidence.invalidated", "ownership.claimed", "ownership.conflict", "ownership.released",
-    "approval.granted", "approval.revoked", "scope.created", "scope.started",
-    "scope.reconciliation_failed", "scope.finalized", "scope.handoff_required",
-    "scope.cancelled", "budget.exhausted",
+    "contract.created",
+    "contract.revised",
+    "contract.validation_failed",
+    "task.ready",
+    "task.dispatched",
+    "task.started",
+    "task.returned",
+    "task.verified",
+    "task.blocked",
+    "dispatch.launch_failed",
+    "dispatch.abandoned",
+    "gate.started",
+    "gate.passed",
+    "gate.failed",
+    "gate.stale",
+    "gate.blocked",
+    "evidence.created",
+    "evidence.invalidated",
+    "ownership.claimed",
+    "ownership.conflict",
+    "ownership.released",
+    "approval.granted",
+    "approval.revoked",
+    "scope.created",
+    "scope.started",
+    "scope.reconciliation_failed",
+    "scope.finalized",
+    "scope.handoff_required",
+    "scope.cancelled",
+    "budget.exhausted",
 ];
 const COMPLETION_SCOPE_STATUSES: &[&str] = &[
-    "planning", "running", "verifying", "complete", "partial", "blocked", "failed",
-    "cancelled", "handoff_required",
+    "planning",
+    "running",
+    "verifying",
+    "complete",
+    "partial",
+    "blocked",
+    "failed",
+    "cancelled",
+    "handoff_required",
 ];
 const COMPLETION_TASK_STATES: &[&str] = &[
-    "waiting", "ready", "in_flight", "returned", "verifying", "verified", "blocked",
-    "abandoned", "failed",
+    "waiting",
+    "ready",
+    "in_flight",
+    "returned",
+    "verifying",
+    "verified",
+    "blocked",
+    "abandoned",
+    "failed",
 ];
 const COMPLETION_GATE_STATES: &[&str] = &[
-    "pending", "running", "passed", "failed", "stale", "blocked", "waived", "abandoned",
+    "pending",
+    "running",
+    "passed",
+    "failed",
+    "stale",
+    "blocked",
+    "waived",
+    "abandoned",
 ];
 
 fn frontend_scope_status(state: &str) -> &str {
@@ -186,11 +224,22 @@ fn completion_event_payload(body: &Value) -> BTreeMap<String, String> {
     let Some(fields) = body.as_object() else {
         return BTreeMap::new();
     };
-    fields.iter()
+    fields
+        .iter()
         .filter(|(key, _)| {
             let key = key.to_ascii_lowercase();
-            !["secret", "token", "password", "auth", "credential", "cookie", "bearer", "api_key"]
-                .iter().any(|sensitive| key.contains(sensitive))
+            ![
+                "secret",
+                "token",
+                "password",
+                "auth",
+                "credential",
+                "cookie",
+                "bearer",
+                "api_key",
+            ]
+            .iter()
+            .any(|sensitive| key.contains(sensitive))
         })
         .filter_map(|(key, value)| {
             let raw = match value {
@@ -206,7 +255,9 @@ fn completion_event_payload(body: &Value) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn completion_event_json(event: &phoenix_storage_surrealdb::capability_ledger::LedgerEvent) -> Value {
+fn completion_event_json(
+    event: &phoenix_storage_surrealdb::capability_ledger::LedgerEvent,
+) -> Value {
     json!({
         "event_id": event.event_id,
         "kind": completion_event_kind(&event.kind, &event.body),
@@ -384,9 +435,10 @@ fn task_readiness(body: &Value, task: &Value) -> (bool, String, Vec<String>) {
         }
     }
     if task.get("integration").and_then(Value::as_bool) == Some(true) {
-        for child in tasks.iter().filter(|candidate| {
-            candidate.get("parent_id").and_then(Value::as_str) == Some(id)
-        }) {
+        for child in tasks
+            .iter()
+            .filter(|candidate| candidate.get("parent_id").and_then(Value::as_str) == Some(id))
+        {
             if engine::task_state(child) != "verified" {
                 let child_id = engine::task_id(child).unwrap_or("");
                 blocking.push(child_id.to_owned());
@@ -623,7 +675,6 @@ fn unresolved_waves(body: &Value) -> Vec<Value> {
         .collect()
 }
 
-
 fn gate_definition_digest(gate: &Value, workspace: &FsPath) -> String {
     engine::gate_definition_digest(gate, workspace, None)
 }
@@ -752,7 +803,11 @@ fn summary(
     value["thread_id"] = record.body.get("thread_id").cloned().unwrap_or(Value::Null);
     value["mode"] = record.body.get("mode").cloned().unwrap_or(Value::Null);
     value["status"] = json!(frontend_scope_status(&record.state));
-    value["status_reason"] = record.body.get("status_reason").cloned().unwrap_or(Value::Null);
+    value["status_reason"] = record
+        .body
+        .get("status_reason")
+        .cloned()
+        .unwrap_or(Value::Null);
     let snapshot = record
         .body
         .get("request_snapshot")
@@ -808,19 +863,39 @@ fn summary(
         .count());
     value["evidence_total"] = json!(evidence_total(&record.body));
     value["dispatches_total"] = json!(dispatches.len());
-    value["finalize_attempts"] = record.body.get("finalize_attempts").cloned().unwrap_or(Value::Null);
-    value["no_progress_count"] = record.body.get("no_progress_count").cloned().unwrap_or(Value::Null);
-    value["budget_exhausted"] = record.body.get("budget_exhausted").cloned().unwrap_or(Value::Null);
+    value["finalize_attempts"] = record
+        .body
+        .get("finalize_attempts")
+        .cloned()
+        .unwrap_or(Value::Null);
+    value["no_progress_count"] = record
+        .body
+        .get("no_progress_count")
+        .cloned()
+        .unwrap_or(Value::Null);
+    value["budget_exhausted"] = record
+        .body
+        .get("budget_exhausted")
+        .cloned()
+        .unwrap_or(Value::Null);
     value["created_at"] = json!(record.created_at);
     value["updated_at"] = json!(record.updated_at);
-    value["finished_at"] = record.body.get("finalization")
+    value["finished_at"] = record
+        .body
+        .get("finalization")
         .and_then(|finalization| finalization.get("finalized_at"))
         .cloned()
         .unwrap_or(Value::Null);
-    value["final_status"] = record.body.get("final_report")
+    value["final_status"] = record
+        .body
+        .get("final_report")
         .and_then(|report| report.get("status"))
-        .or_else(|| record.body.get("finalization")
-            .and_then(|finalization| finalization.get("status")))
+        .or_else(|| {
+            record
+                .body
+                .get("finalization")
+                .and_then(|finalization| finalization.get("status"))
+        })
         .cloned()
         .unwrap_or(Value::Null);
     value["task_count"] = json!(tasks.len());
@@ -839,98 +914,119 @@ fn requirement_id_string(requirement: &Value) -> String {
         .to_owned()
 }
 
-
-fn project_children(body: &Value, collection: &str, id_field: &str, state_field: Option<&str>) -> Value {
+fn project_children(
+    body: &Value,
+    collection: &str,
+    id_field: &str,
+    state_field: Option<&str>,
+) -> Value {
     let Some(entries) = body.get(collection).and_then(Value::as_array) else {
         return json!([]);
     };
-    let all_tasks = body.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
-    Value::Array(entries.iter().cloned().map(|mut entry| {
-        if !entry.is_object() {
-            return entry;
-        }
-        if entry.get(id_field).is_none() {
-            if let Some(id) = entry.get("id").cloned() {
-                entry[id_field] = id;
-            }
-        }
-        if let Some(state_field) = state_field {
-            if id_field == "task_id" {
-                entry[state_field] = json!(engine::task_state(&entry));
-                let task_id = engine::task_id(&entry).unwrap_or("").to_owned();
-                entry["children"] = json!(all_tasks
-                    .iter()
-                    .filter(|candidate| {
-                        candidate.get("parent_id").and_then(Value::as_str) == Some(task_id.as_str())
-                    })
-                    .filter_map(engine::task_id)
-                    .collect::<Vec<_>>());
-                let gate_statuses = entry
-                    .get("gate_ids")
-                    .and_then(Value::as_array)
-                    .map(|ids| {
-                        let gates = body.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
-                        ids.iter()
-                            .filter_map(Value::as_str)
-                            .map(|id| {
-                                let status = gates
-                                    .iter()
-                                    .find(|gate| engine::gate_id(gate) == Some(id))
-                                    .map(engine::gate_status)
-                                    .unwrap_or_else(|| "pending".to_owned());
-                                (id.to_owned(), json!(status))
+    let all_tasks = body
+        .get("tasks")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    Value::Array(
+        entries
+            .iter()
+            .cloned()
+            .map(|mut entry| {
+                if !entry.is_object() {
+                    return entry;
+                }
+                if entry.get(id_field).is_none() {
+                    if let Some(id) = entry.get("id").cloned() {
+                        entry[id_field] = id;
+                    }
+                }
+                if let Some(state_field) = state_field {
+                    if id_field == "task_id" {
+                        entry[state_field] = json!(engine::task_state(&entry));
+                        let task_id = engine::task_id(&entry).unwrap_or("").to_owned();
+                        entry["children"] = json!(all_tasks
+                            .iter()
+                            .filter(|candidate| {
+                                candidate.get("parent_id").and_then(Value::as_str)
+                                    == Some(task_id.as_str())
                             })
-                            .collect::<serde_json::Map<String, Value>>()
-                    })
-                    .unwrap_or_default();
-                entry["gate_statuses"] = Value::Object(gate_statuses);
-                let state = engine::task_state(&entry);
-                entry["dispatchable"] = json!(state == "ready");
-                entry["readiness_reason"] = json!(match state.as_str() {
-                    "ready" => "dependencies verified and the task is dispatchable",
-                    "waiting" | "pending" => "waiting for dependencies to be verified",
-                    "in_flight" => "a dispatch is running",
-                    _ => "",
-                });
-                entry["blocking"] = json!(entry
-                    .get("depends_on")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default());
-            } else if id_field == "gate_id" {
-                entry[state_field] = json!(engine::gate_status(&entry));
-                if entry.get("latest_evidence").is_none() {
-                    let evidence = match entry.get("evidence") {
-                        Some(Value::Array(rows)) => rows.last().cloned(),
-                        Some(Value::Object(_)) => entry.get("evidence").cloned(),
-                        _ => None,
-                    };
-                    if let Some(evidence) = evidence {
-                        entry["latest_evidence"] = evidence;
+                            .filter_map(engine::task_id)
+                            .collect::<Vec<_>>());
+                        let gate_statuses = entry
+                            .get("gate_ids")
+                            .and_then(Value::as_array)
+                            .map(|ids| {
+                                let gates = body
+                                    .get("gates")
+                                    .and_then(Value::as_array)
+                                    .cloned()
+                                    .unwrap_or_default();
+                                ids.iter()
+                                    .filter_map(Value::as_str)
+                                    .map(|id| {
+                                        let status = gates
+                                            .iter()
+                                            .find(|gate| engine::gate_id(gate) == Some(id))
+                                            .map(engine::gate_status)
+                                            .unwrap_or_else(|| "pending".to_owned());
+                                        (id.to_owned(), json!(status))
+                                    })
+                                    .collect::<serde_json::Map<String, Value>>()
+                            })
+                            .unwrap_or_default();
+                        entry["gate_statuses"] = Value::Object(gate_statuses);
+                        let state = engine::task_state(&entry);
+                        entry["dispatchable"] = json!(state == "ready");
+                        entry["readiness_reason"] = json!(match state.as_str() {
+                            "ready" => "dependencies verified and the task is dispatchable",
+                            "waiting" | "pending" => "waiting for dependencies to be verified",
+                            "in_flight" => "a dispatch is running",
+                            _ => "",
+                        });
+                        entry["blocking"] = json!(entry
+                            .get("depends_on")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default());
+                    } else if id_field == "gate_id" {
+                        entry[state_field] = json!(engine::gate_status(&entry));
+                        if entry.get("latest_evidence").is_none() {
+                            let evidence = match entry.get("evidence") {
+                                Some(Value::Array(rows)) => rows.last().cloned(),
+                                Some(Value::Object(_)) => entry.get("evidence").cloned(),
+                                _ => None,
+                            };
+                            if let Some(evidence) = evidence {
+                                entry["latest_evidence"] = evidence;
+                            }
+                        }
+                        let digest = entry
+                            .get("definition_digest")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let approved = entry
+                            .get("approval")
+                            .and_then(|approval| approval.get("definition_digest"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        entry["approval_live"] = json!(!digest.is_empty() && digest == approved);
+                        if entry.get("last_failure").is_none() {
+                            entry["last_failure"] =
+                                json!(entry.get("note").and_then(Value::as_str).unwrap_or(""));
+                        }
+                    } else {
+                        if entry.get(state_field).is_none() {
+                            if let Some(state) = entry.get("state").cloned() {
+                                entry[state_field] = state;
+                            }
+                        }
                     }
                 }
-                let digest = entry.get("definition_digest").and_then(Value::as_str).unwrap_or("");
-                let approved = entry
-                    .get("approval")
-                    .and_then(|approval| approval.get("definition_digest"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                entry["approval_live"] = json!(!digest.is_empty() && digest == approved);
-                if entry.get("last_failure").is_none() {
-                    entry["last_failure"] = json!(
-                        entry.get("note").and_then(Value::as_str).unwrap_or("")
-                    );
-                }
-            } else {
-                if entry.get(state_field).is_none() {
-                    if let Some(state) = entry.get("state").cloned() {
-                        entry[state_field] = state;
-                    }
-                }
-            }
-        }
-        entry
-    }).collect())
+                entry
+            })
+            .collect(),
+    )
 }
 
 fn project_contract(scope_id: &str, contract: Option<&Value>) -> Value {
@@ -982,15 +1078,26 @@ fn normalize_task_entry(input: &Value) -> Result<Value, String> {
         Value::Object(_) => input.clone(),
         _ => return Err("each task must be an object or a non-empty title string".into()),
     };
-    if task.get("title").and_then(Value::as_str).is_none_or(|title| title.trim().is_empty()) {
+    if task
+        .get("title")
+        .and_then(Value::as_str)
+        .is_none_or(|title| title.trim().is_empty())
+    {
         return Err("each task requires a non-empty title".into());
     }
-    let id = task.get("task_id").or_else(|| task.get("id"))
-        .and_then(Value::as_str).filter(|id| !id.trim().is_empty())
-        .map(str::to_owned).unwrap_or_else(|| new_id("task"));
+    let id = task
+        .get("task_id")
+        .or_else(|| task.get("id"))
+        .and_then(Value::as_str)
+        .filter(|id| !id.trim().is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| new_id("task"));
     task["id"] = json!(id.clone());
     task["task_id"] = json!(id);
-    let state = task.get("state").and_then(Value::as_str).map(str::to_owned)
+    let state = task
+        .get("state")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
         .unwrap_or_else(|| "waiting".to_owned());
     task["state"] = json!(state);
     for (field, default) in [
@@ -1003,7 +1110,13 @@ fn normalize_task_entry(input: &Value) -> Result<Value, String> {
             task[field] = default;
         }
     }
-    for field in ["depends_on", "gate_ids", "owns", "expected_outputs", "dispatch_ids"] {
+    for field in [
+        "depends_on",
+        "gate_ids",
+        "owns",
+        "expected_outputs",
+        "dispatch_ids",
+    ] {
         if !task.get(field).map(Value::is_array).unwrap_or(false) {
             task[field] = json!([]);
         }
@@ -1042,14 +1155,22 @@ fn normalize_gate_entry(input: &Value) -> Result<Value, String> {
         Value::Object(_) => input.clone(),
         _ => return Err("each gate must be an object or a non-empty name string".into()),
     };
-    let name = gate.get("title").or_else(|| gate.get("name"))
-        .and_then(Value::as_str).filter(|name| !name.trim().is_empty()).map(str::to_owned);
+    let name = gate
+        .get("title")
+        .or_else(|| gate.get("name"))
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .map(str::to_owned);
     let Some(name) = name else {
         return Err("each gate requires a non-empty title or name".into());
     };
-    let id = gate.get("gate_id").or_else(|| gate.get("id"))
-        .and_then(Value::as_str).filter(|id| !id.trim().is_empty())
-        .map(str::to_owned).unwrap_or_else(|| new_id("gate"));
+    let id = gate
+        .get("gate_id")
+        .or_else(|| gate.get("id"))
+        .and_then(Value::as_str)
+        .filter(|id| !id.trim().is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| new_id("gate"));
     gate["id"] = json!(id.clone());
     gate["gate_id"] = json!(id);
     if gate.get("name").is_none() {
@@ -1058,8 +1179,11 @@ fn normalize_gate_entry(input: &Value) -> Result<Value, String> {
     if gate.get("title").is_none() {
         gate["title"] = json!(name);
     }
-    let check_ref = gate.get("check_ref").and_then(Value::as_str)
-        .filter(|value| !value.trim().is_empty()).map(str::to_owned);
+    let check_ref = gate
+        .get("check_ref")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_owned);
     if let Some(check_ref) = &check_ref {
         gate["check_ref"] = json!(check_ref);
         if gate.get("kind").is_none() {
@@ -1084,7 +1208,10 @@ fn normalize_gate_entry(input: &Value) -> Result<Value, String> {
         }
     }
     if gate.get("state").is_none() {
-        gate["state"] = gate.get("status").cloned().unwrap_or_else(|| json!("pending"));
+        gate["state"] = gate
+            .get("status")
+            .cloned()
+            .unwrap_or_else(|| json!("pending"));
     }
     if gate.get("required").is_none() {
         gate["required"] = json!(true);
@@ -1122,21 +1249,24 @@ fn normalize_gate_entry(input: &Value) -> Result<Value, String> {
 
 fn duplicate_child_id(entries: &[Value]) -> Option<String> {
     let mut seen = BTreeSet::new();
-    entries.iter().filter_map(|entry| {
-        entry.get("id").and_then(Value::as_str).map(str::to_owned)
-    }).find(|id| !seen.insert(id.clone()))
+    entries
+        .iter()
+        .filter_map(|entry| entry.get("id").and_then(Value::as_str).map(str::to_owned))
+        .find(|id| !seen.insert(id.clone()))
 }
 
 /// Validate the task/gate graph before it is persisted. The ledger stores the
 /// whole scope as one record, so references must resolve within that record and
 /// the task dependency graph must remain schedulable.
 fn scope_task_id(task: &Value) -> Option<&str> {
-    task.get("task_id").or_else(|| task.get("id"))
+    task.get("task_id")
+        .or_else(|| task.get("id"))
         .and_then(Value::as_str)
 }
 
 fn scope_gate_id(gate: &Value) -> Option<&str> {
-    gate.get("gate_id").or_else(|| gate.get("id"))
+    gate.get("gate_id")
+        .or_else(|| gate.get("id"))
         .and_then(Value::as_str)
 }
 
@@ -1148,7 +1278,10 @@ fn link_gates_to_tasks(tasks: &mut [Value], gates: &[Value]) {
         ) else {
             continue;
         };
-        let Some(task) = tasks.iter_mut().find(|task| scope_task_id(task) == Some(task_id)) else {
+        let Some(task) = tasks
+            .iter_mut()
+            .find(|task| scope_task_id(task) == Some(task_id))
+        else {
             continue;
         };
         let gate_ids = array_mut(task, "gate_ids");
@@ -1180,10 +1313,14 @@ fn validate_scope_graph(tasks: &[Value], gates: &[Value]) -> Result<(), String> 
                     return Err(format!("task `{id}` cannot depend on itself"));
                 }
                 if !task_ids.contains(dependency) {
-                    return Err(format!("task `{id}` references unknown dependency `{dependency}`"));
+                    return Err(format!(
+                        "task `{id}` references unknown dependency `{dependency}`"
+                    ));
                 }
                 if !seen.insert(dependency) {
-                    return Err(format!("task `{id}` lists dependency `{dependency}` more than once"));
+                    return Err(format!(
+                        "task `{id}` lists dependency `{dependency}` more than once"
+                    ));
                 }
                 dependencies.entry(id).or_default().push(dependency);
             }
@@ -1219,16 +1356,18 @@ fn validate_scope_graph(tasks: &[Value], gates: &[Value]) -> Result<(), String> 
 
     // Kahn's algorithm avoids recursive traversal, so a deeply nested but
     // otherwise valid scope cannot exhaust the request thread's stack.
-    let mut remaining: BTreeMap<&str, usize> = task_ids.iter().map(|id| {
-        (*id, dependencies.get(*id).map(Vec::len).unwrap_or_default())
-    }).collect();
+    let mut remaining: BTreeMap<&str, usize> = task_ids
+        .iter()
+        .map(|id| (*id, dependencies.get(*id).map(Vec::len).unwrap_or_default()))
+        .collect();
     let mut dependents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (task, required) in dependencies.iter() {
         for dependency in required {
             dependents.entry(*dependency).or_default().push(*task);
         }
     }
-    let mut ready: VecDeque<&str> = remaining.iter()
+    let mut ready: VecDeque<&str> = remaining
+        .iter()
         .filter_map(|(id, count)| (*count == 0).then_some(*id))
         .collect();
     let mut visited = 0usize;
@@ -1393,9 +1532,10 @@ async fn list_scopes(
         None => true,
     };
     let thread_id = params.get("thread_id").map(String::as_str);
-    if params.get("owner_id").is_some_and(|requested| {
-        requested != &crate::memory_owner_for_principal(&principal)
-    }) {
+    if params
+        .get("owner_id")
+        .is_some_and(|requested| requested != &crate::memory_owner_for_principal(&principal))
+    {
         return crate::api_error(
             StatusCode::FORBIDDEN,
             "the SurrealDB completion ledger only exposes the authenticated owner's scopes",
@@ -1409,7 +1549,11 @@ async fn list_scopes(
         Some("complete") => Some(vec!["completed".to_owned()]),
         Some("cancelled") => Some(vec!["cancelled".to_owned()]),
         Some(other) => Some(vec![other.to_owned()]),
-        None if !include_terminal => Some(vec!["draft".to_owned(), "scheduled".to_owned(), "active".to_owned()]),
+        None if !include_terminal => Some(vec![
+            "draft".to_owned(),
+            "scheduled".to_owned(),
+            "active".to_owned(),
+        ]),
         None => None,
     };
     let mut scopes = Vec::new();
@@ -1441,13 +1585,21 @@ async fn list_scopes(
             let rows: Vec<Value> = scopes
                 .iter()
                 .filter(|scope| {
-                    status.as_deref().is_none_or(|wanted| frontend_scope_status(&scope.state) == wanted)
+                    status
+                        .as_deref()
+                        .is_none_or(|wanted| frontend_scope_status(&scope.state) == wanted)
                 })
                 .filter(|scope| {
-                    include_terminal || !matches!(
-                        frontend_scope_status(&scope.state),
-                        "complete" | "cancelled" | "partial" | "blocked" | "failed" | "handoff_required"
-                    )
+                    include_terminal
+                        || !matches!(
+                            frontend_scope_status(&scope.state),
+                            "complete"
+                                | "cancelled"
+                                | "partial"
+                                | "blocked"
+                                | "failed"
+                                | "handoff_required"
+                        )
                 })
                 .filter(|scope| {
                     thread_id.is_none_or(|wanted| {
@@ -1539,7 +1691,10 @@ async fn scope_events(
         for event in page {
             last_seq = last_seq.max(event.seq);
             let kind = completion_event_kind(&event.kind, &event.body);
-            if kinds.as_ref().is_some_and(|allowed| !allowed.contains(&kind)) {
+            if kinds
+                .as_ref()
+                .is_some_and(|allowed| !allowed.contains(&kind))
+            {
                 continue;
             }
             output.push(completion_event_json(&event));
@@ -1547,7 +1702,9 @@ async fn scope_events(
                 break;
             }
         }
-        if output.len() == limit || page_len < phoenix_storage_surrealdb::capability_ledger::MAX_LIST_LIMIT {
+        if output.len() == limit
+            || page_len < phoenix_storage_surrealdb::capability_ledger::MAX_LIST_LIMIT
+        {
             break;
         }
         // Guard against a malformed adapter response that does not advance the
@@ -1639,7 +1796,10 @@ async fn create_scope(
     let requirement_inputs = body
         .get("requirements")
         .or_else(|| body.get("acceptance"))
-        .or_else(|| body.get("contract").and_then(|contract| contract.get("requirements")))
+        .or_else(|| {
+            body.get("contract")
+                .and_then(|contract| contract.get("requirements"))
+        })
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
@@ -1647,21 +1807,9 @@ async fn create_scope(
         Ok(requirements) => requirements,
         Err(error) => return unprocessable(error),
     };
-    let mut contract = engine::build_contract(
-        &format!("ct-{id}"),
-        mode,
-        requirements,
-        1,
-        1,
-        &now,
-    );
-    let findings = engine::validate_contract(
-        &contract,
-        &tasks,
-        &gates,
-        engine::REGISTERED_CHECKS,
-        &now,
-    );
+    let mut contract = engine::build_contract(&format!("ct-{id}"), mode, requirements, 1, 1, &now);
+    let findings =
+        engine::validate_contract(&contract, &tasks, &gates, engine::REGISTERED_CHECKS, &now);
     engine::apply_validation(&mut contract, findings, &now);
     let blocking = engine::blocking_findings(&contract);
     let request_snapshot = body
@@ -1803,7 +1951,14 @@ async fn start_scope(
         &ledger,
         COLLECTION,
         &scope_id,
-        &["draft", "scheduled", "blocked", "partial", "failed", "handoff_required"],
+        &[
+            "draft",
+            "scheduled",
+            "blocked",
+            "partial",
+            "failed",
+            "handoff_required",
+        ],
         "active",
         "scope_started",
         |body| {
@@ -2003,10 +2158,28 @@ async fn set_contract(
         Ok(requirements) => requirements,
         Err(error) => return unprocessable(error),
     };
-    let tasks = record.body.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
-    let gates = record.body.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
-    let mut contract = engine::build_contract(&format!("ct-{scope_id}"), mode, requirements, revision, 1, &now);
-    let findings = engine::validate_contract(&contract, &tasks, &gates, engine::REGISTERED_CHECKS, &now);
+    let tasks = record
+        .body
+        .get("tasks")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let gates = record
+        .body
+        .get("gates")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut contract = engine::build_contract(
+        &format!("ct-{scope_id}"),
+        mode,
+        requirements,
+        revision,
+        1,
+        &now,
+    );
+    let findings =
+        engine::validate_contract(&contract, &tasks, &gates, engine::REGISTERED_CHECKS, &now);
     engine::apply_validation(&mut contract, findings, &now);
     let blocking = engine::blocking_findings(&contract);
     let record = match mutate(&ledger, COLLECTION, &scope_id, |body| {
@@ -2039,7 +2212,10 @@ async fn set_contract(
     }
     let mut value = summary(&record, workspace_of(&settings));
     value["scope_id"] = json!(scope_id);
-    value["request_revision"] = contract.get("request_revision").cloned().unwrap_or(Value::Null);
+    value["request_revision"] = contract
+        .get("request_revision")
+        .cloned()
+        .unwrap_or(Value::Null);
     value["contract"] = contract.clone();
     value["valid"] = contract.get("valid").cloned().unwrap_or(Value::Null);
     value["digest"] = contract.get("digest").cloned().unwrap_or(Value::Null);
@@ -2089,11 +2265,7 @@ async fn revise_contract(
         .and_then(Value::as_i64)
         .unwrap_or(0);
     let revision = previous_revision + 1;
-    let version = previous
-        .get("version")
-        .and_then(Value::as_i64)
-        .unwrap_or(1)
-        + 1;
+    let version = previous.get("version").and_then(Value::as_i64).unwrap_or(1) + 1;
     let contract_id = previous
         .get("contract_id")
         .and_then(Value::as_str)
@@ -2114,9 +2286,26 @@ async fn revise_contract(
         Ok(requirements) => requirements,
         Err(error) => return unprocessable(error),
     };
-    let tasks = record.body.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
-    let mut gates = record.body.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
-    let mut contract = engine::build_contract(&contract_id, &mode, requirements, revision, version, &created_at);
+    let tasks = record
+        .body
+        .get("tasks")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut gates = record
+        .body
+        .get("gates")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut contract = engine::build_contract(
+        &contract_id,
+        &mode,
+        requirements,
+        revision,
+        version,
+        &created_at,
+    );
     contract["updated_at"] = json!(now);
     // The obligations moved, so a prior pass no longer answers the question now
     // being asked: demote every passed/stale gate and rebind its digest.
@@ -2132,7 +2321,8 @@ async fn revise_contract(
             gate["state"] = json!("stale");
         }
     }
-    let findings = engine::validate_contract(&contract, &tasks, &gates, engine::REGISTERED_CHECKS, &now);
+    let findings =
+        engine::validate_contract(&contract, &tasks, &gates, engine::REGISTERED_CHECKS, &now);
     engine::apply_validation(&mut contract, findings, &now);
     let blocking = engine::blocking_findings(&contract);
     let record = match mutate(&ledger, COLLECTION, &scope_id, |current| {
@@ -2184,12 +2374,24 @@ async fn create_dispatch(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let task_id = body.get("task_id").and_then(Value::as_str)
-        .map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned);
-    let agent = body.get("agent").and_then(Value::as_str).unwrap_or("").to_owned();
-    let target = body.get("target").and_then(Value::as_str)
-        .map(str::trim).filter(|target| !target.is_empty())
-        .map(str::to_owned).unwrap_or_else(|| agent.clone());
+    let task_id = body
+        .get("task_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned);
+    let agent = body
+        .get("agent")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let target = body
+        .get("target")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|target| !target.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| agent.clone());
     if task_id.is_none() && target.is_empty() {
         return bad("`task_id` or a legacy `target` is required");
     }
@@ -2253,7 +2455,10 @@ async fn create_dispatch(
         if let Some(task_id) = task_id.as_deref() {
             if let Some(task) = find_child_mut(current, "tasks", task_id).ok() {
                 if let Some(ids) = task.get_mut("dispatch_ids").and_then(Value::as_array_mut) {
-                    let dispatch_id = entry.get("dispatch_id").and_then(Value::as_str).unwrap_or("");
+                    let dispatch_id = entry
+                        .get("dispatch_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
                     if !ids.iter().any(|id| id.as_str() == Some(dispatch_id)) {
                         ids.push(json!(dispatch_id));
                     }
@@ -2305,7 +2510,10 @@ async fn set_dispatch_state(
             .and_then(Value::as_str)
             .unwrap_or("unknown");
         let allowed = match next {
-            "started" => matches!(current_state, "requested" | "queued" | "started" | "confirmed"),
+            "started" => matches!(
+                current_state,
+                "requested" | "queued" | "started" | "confirmed"
+            ),
             "returned" => matches!(current_state, "started" | "confirmed" | "returned"),
             "launch_failed" => matches!(current_state, "requested" | "queued" | "launch_failed"),
             _ => false,
@@ -2378,8 +2586,15 @@ async fn confirm_dispatch(
         Err(response) => return response,
     };
     set_dispatch_state(
-        state, principal, scope_id, dispatch_id, "started", None, json!({"handle": handle}),
-    ).await
+        state,
+        principal,
+        scope_id,
+        dispatch_id,
+        "started",
+        None,
+        json!({"handle": handle}),
+    )
+    .await
 }
 
 async fn return_dispatch(
@@ -2395,9 +2610,15 @@ async fn return_dispatch(
         .map(str::to_owned);
     let artifacts = body.get("artifacts").cloned().unwrap_or_else(|| json!([]));
     set_dispatch_state(
-        state, principal, scope_id, dispatch_id, "returned", reason.clone(),
+        state,
+        principal,
+        scope_id,
+        dispatch_id,
+        "returned",
+        reason.clone(),
         json!({"terminal_reason": reason, "reason": reason, "artifacts": artifacts}),
-    ).await
+    )
+    .await
 }
 
 async fn failed_dispatch(
@@ -2475,7 +2696,11 @@ async fn add_task(
         Ok(tasks) => tasks,
         Err(error) => return bad(error),
     };
-    let gate_inputs = body.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
+    let gate_inputs = body
+        .get("gates")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let gates: Vec<Value> = match gate_inputs.iter().map(normalize_gate_entry).collect() {
         Ok(gates) => gates,
         Err(error) => return bad(error),
@@ -2486,8 +2711,13 @@ async fn add_task(
     if let Some(id) = duplicate_child_id(&gates) {
         return bad(format!("duplicate gate id `{id}` in request"));
     }
-    let task_ids: Vec<String> = tasks.iter()
-        .filter_map(|task| task.get("task_id").and_then(Value::as_str).map(str::to_owned))
+    let task_ids: Vec<String> = tasks
+        .iter()
+        .filter_map(|task| {
+            task.get("task_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
         .collect();
     let existing = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
@@ -2496,11 +2726,19 @@ async fn add_task(
     if matches!(existing.state.as_str(), "completed" | "cancelled") {
         return conflict("this scope is terminal; its plan is frozen");
     }
-    let mut combined_tasks = existing.body.get("tasks").and_then(Value::as_array)
-        .cloned().unwrap_or_default();
+    let mut combined_tasks = existing
+        .body
+        .get("tasks")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     combined_tasks.extend(tasks.clone());
-    let mut combined_gates = existing.body.get("gates").and_then(Value::as_array)
-        .cloned().unwrap_or_default();
+    let mut combined_gates = existing
+        .body
+        .get("gates")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     combined_gates.extend(gates.clone());
     if let Err(error) = validate_scope_graph(&combined_tasks, &combined_gates) {
         return unprocessable(error);
@@ -2512,7 +2750,9 @@ async fn add_task(
             .body
             .get("contract")
             .and_then(|contract| {
-                contract.get("request_revision").or_else(|| contract.get("revision"))
+                contract
+                    .get("request_revision")
+                    .or_else(|| contract.get("revision"))
             })
             .cloned()
             .unwrap_or(json!(1));
@@ -2524,14 +2764,18 @@ async fn add_task(
     }
     let record = match mutate(&ledger, COLLECTION, &scope_id, |current| {
         for task in &tasks {
-            if task.get("id").and_then(Value::as_str)
+            if task
+                .get("id")
+                .and_then(Value::as_str)
                 .is_some_and(|id| child(current, "tasks", id).is_some())
             {
                 return Err(conflict("task ids must be unique within a scope"));
             }
         }
         for gate in &new_gates {
-            if gate.get("id").and_then(Value::as_str)
+            if gate
+                .get("id")
+                .and_then(Value::as_str)
                 .is_some_and(|id| child(current, "gates", id).is_some())
             {
                 return Err(conflict("gate ids must be unique within a scope"));
@@ -2539,15 +2783,31 @@ async fn add_task(
         }
         array_mut(current, "tasks").extend(tasks.clone());
         array_mut(current, "gates").extend(new_gates.clone());
-        let all_gates = current.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
+        let all_gates = current
+            .get("gates")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         if let Some(all_tasks) = current.get_mut("tasks").and_then(Value::as_array_mut) {
             link_gates_to_tasks(all_tasks, &all_gates);
         }
         // A plan that just grew is re-validated against its obligations; the
         // findings land on the contract the caller reads back.
-        if let Some(contract) = current.get("contract").filter(|value| !value.is_null()).cloned() {
-            let all_tasks = current.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
-            let all_gates = current.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
+        if let Some(contract) = current
+            .get("contract")
+            .filter(|value| !value.is_null())
+            .cloned()
+        {
+            let all_tasks = current
+                .get("tasks")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let all_gates = current
+                .get("gates")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
             let findings = engine::validate_contract(
                 &contract,
                 &all_tasks,
@@ -2597,8 +2857,18 @@ async fn add_task(
         json!({"tasks": tasks.len(), "gates": new_gates.len()}),
     )
     .await;
-    let all_tasks = record.body.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
-    let all_gates = record.body.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
+    let all_tasks = record
+        .body
+        .get("tasks")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let all_gates = record
+        .body
+        .get("gates")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let contract_valid = record
         .body
         .get("contract")
@@ -2640,7 +2910,9 @@ async fn block_task(
     match mutate(&ledger, COLLECTION, &scope_id, |current| {
         let task = find_child_mut(current, "tasks", &task_id)?;
         if engine::task_state(task) == "verified" {
-            return Err(conflict("a verified task must be re-opened for verification, not blocked"));
+            return Err(conflict(
+                "a verified task must be re-opened for verification, not blocked",
+            ));
         }
         task["state"] = json!("blocked");
         task["blocked_reason"] = json!(reason);
@@ -2730,7 +3002,13 @@ fn gate_event_kind(outcome: &str) -> &'static str {
     }
 }
 
-fn outcomes_map(executed: &[ExecutedGate]) -> (serde_json::Map<String, Value>, serde_json::Map<String, Value>, usize) {
+fn outcomes_map(
+    executed: &[ExecutedGate],
+) -> (
+    serde_json::Map<String, Value>,
+    serde_json::Map<String, Value>,
+    usize,
+) {
     let mut outcomes = serde_json::Map::new();
     let mut blocked = serde_json::Map::new();
     let mut charged = 0usize;
@@ -2764,11 +3042,19 @@ async fn verify_task(
         Err(response) => return response,
     };
     let settings = check_settings(&state);
-    let mode = body.get("mode").and_then(Value::as_str).unwrap_or("verify").to_owned();
+    let mode = body
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("verify")
+        .to_owned();
     if !matches!(mode.as_str(), "status" | "verify" | "reverify") {
         return unprocessable("`mode` must be `status`, `verify`, or `reverify`");
     }
-    let worker = body.get("worker").and_then(Value::as_str).unwrap_or("").to_owned();
+    let worker = body
+        .get("worker")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
         Err(response) => return response,
@@ -2779,9 +3065,19 @@ async fn verify_task(
     let task_gate_ids: Vec<String> = task
         .get("gate_ids")
         .and_then(Value::as_array)
-        .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .map(|ids| {
+            ids.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
         .unwrap_or_default();
-    let all_gates = record.body.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
+    let all_gates = record
+        .body
+        .get("gates")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let task_gates: Vec<Value> = task_gate_ids
         .iter()
         .filter_map(|id| {
@@ -2814,7 +3110,10 @@ async fn verify_task(
         let Some(id) = engine::gate_id(gate) else {
             continue;
         };
-        if selected.iter().any(|selected_gate| engine::gate_id(selected_gate) == Some(id)) {
+        if selected
+            .iter()
+            .any(|selected_gate| engine::gate_id(selected_gate) == Some(id))
+        {
             continue;
         }
         let reason = match engine::latest_evidence(&record.body, gate) {
@@ -2889,7 +3188,11 @@ async fn verify_task(
             }
         }
         engine::refresh_freshness(current, workspace);
-        let gates = current.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
+        let gates = current
+            .get("gates")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let required: Vec<Value> = task_gate_ids
             .iter()
             .filter_map(|id| {
@@ -2905,7 +3208,10 @@ async fn verify_task(
             .all(|gate| engine::current_passing(current, gate, workspace).is_some());
         let task = find_child_mut(current, "tasks", &task_id)?;
         let attempts = task.get("attempts").and_then(Value::as_u64).unwrap_or(0);
-        let max_attempts = task.get("max_attempts").and_then(Value::as_u64).unwrap_or(3);
+        let max_attempts = task
+            .get("max_attempts")
+            .and_then(Value::as_u64)
+            .unwrap_or(3);
         if all_proven {
             task["state"] = json!("verified");
             task["blocked_reason"] = Value::Null;
@@ -2976,7 +3282,11 @@ async fn verify_task(
         &ledger,
         COLLECTION,
         &scope_id,
-        if verified { "task_verified" } else { "task_returned" },
+        if verified {
+            "task_verified"
+        } else {
+            "task_returned"
+        },
         json!({"task_id": task_id, "mode": mode, "worker": worker, "ran": ran}),
     )
     .await;
@@ -3039,8 +3349,11 @@ async fn run_gate(
     let Some(gate_record) = child(&record.body, "gates", &gate) else {
         return not_found(format!("gate `{gate}`"));
     };
-    let worker = body.as_ref().and_then(|Json(body)| body.get("worker"))
-        .and_then(Value::as_str).unwrap_or("");
+    let worker = body
+        .as_ref()
+        .and_then(|Json(body)| body.get("worker"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let result = engine::execute_check(gate_record, &settings).await;
     let now = crate::routes::iso_now();
     let evidence = engine::build_evidence(
@@ -3130,8 +3443,11 @@ async fn review_gate(
     if !matches!(verdict.as_str(), "pass" | "fail") {
         return bad("`verdict` must be `pass` or `fail`");
     }
-    let note = body.get("notes").or_else(|| body.get("note"))
-        .and_then(Value::as_str).map(str::to_owned);
+    let note = body
+        .get("notes")
+        .or_else(|| body.get("note"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let record = match load(&ledger, COLLECTION, &scope_id).await {
         Ok(record) => record,
         Err(response) => return response,
@@ -3142,8 +3458,14 @@ async fn review_gate(
     if gate_record.get("check_ref").and_then(Value::as_str) != Some("manual.review") {
         return unprocessable("human review is only valid for a `manual.review` gate");
     }
-    let outcome = if verdict == "pass" { "passed" } else { "failed" };
-    let reason = note.clone().unwrap_or_else(|| format!("manual review by {reviewer}: {verdict}"));
+    let outcome = if verdict == "pass" {
+        "passed"
+    } else {
+        "failed"
+    };
+    let reason = note
+        .clone()
+        .unwrap_or_else(|| format!("manual review by {reviewer}: {verdict}"));
     let mut result = engine::CheckResult::new(outcome, reason.clone());
     result.context = json!({"reviewer": reviewer, "verdict": verdict});
     let now = crate::routes::iso_now();
@@ -3182,7 +3504,11 @@ async fn review_gate(
                 &ledger,
                 COLLECTION,
                 &scope_id,
-                if outcome == "passed" { "gate_passed" } else { "gate_failed" },
+                if outcome == "passed" {
+                    "gate_passed"
+                } else {
+                    "gate_failed"
+                },
                 json!({"gate_id": gate, "task_id": task_id, "evidence_id": evidence_id,
                        "reviewer": reviewer, "verdict": verdict, "notes": note}),
             )
@@ -3264,13 +3590,19 @@ async fn approve_gate(
             entry["approval"] = approval.clone();
             // Legacy gates used `approved` as their pass state; keep that reading
             // alive while Alpha reads the grant itself.
-            if engine::gate_status(entry) == "passed" || entry.get("state").and_then(Value::as_str) == Some("reviewed") {
+            if engine::gate_status(entry) == "passed"
+                || entry.get("state").and_then(Value::as_str) == Some("reviewed")
+            {
                 entry["state"] = json!("approved");
                 entry["status"] = json!("passed");
             }
             entry["updated_at"] = json!(now);
         }
-        if !current.get("approvals").map(Value::is_object).unwrap_or(false) {
+        if !current
+            .get("approvals")
+            .map(Value::is_object)
+            .unwrap_or(false)
+        {
             current["approvals"] = json!({});
         }
         if let Some(approvals) = current.get_mut("approvals").and_then(Value::as_object_mut) {
@@ -3458,8 +3790,16 @@ async fn schedule_scope(
         Err(response) => return response,
     };
     let body = body.map(|Json(body)| body).unwrap_or_else(|| json!({}));
-    if let Some(at) = body.get("at").and_then(Value::as_str).filter(|at| !at.trim().is_empty()) {
-        let mode = body.get("mode").and_then(Value::as_str).unwrap_or("manual").to_owned();
+    if let Some(at) = body
+        .get("at")
+        .and_then(Value::as_str)
+        .filter(|at| !at.trim().is_empty())
+    {
+        let mode = body
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or("manual")
+            .to_owned();
         return match transition(
             &ledger,
             COLLECTION,
@@ -3494,8 +3834,18 @@ async fn schedule_scope(
     if matches!(record.state.as_str(), "completed" | "cancelled") {
         return conflict("a terminal scope cannot be scheduled");
     }
-    let tasks = record.body.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
-    let gates = record.body.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
+    let tasks = record
+        .body
+        .get("tasks")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let gates = record
+        .body
+        .get("gates")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     if let Err(error) = validate_scope_graph(&tasks, &gates) {
         return unprocessable(format!("scope graph is not schedulable: {error}"));
     }
@@ -3591,7 +3941,9 @@ async fn recover_scope(
             return bad(format!("host state for `{dispatch_id}` must be a string"));
         };
         if !matches!(state, "active" | "finished" | "lost" | "unknown") {
-            return bad(format!("unsupported host state `{state}` for dispatch `{dispatch_id}`"));
+            return bad(format!(
+                "unsupported host state `{state}` for dispatch `{dispatch_id}`"
+            ));
         }
         reported_states.insert(dispatch_id.clone(), state.to_owned());
     }
@@ -3634,28 +3986,50 @@ async fn recover_scope(
                 current["ownership"] = Value::Array(retained);
             }
         }
-        let dispatches = current.get("dispatches").and_then(Value::as_array).cloned().unwrap_or_default();
+        let dispatches = current
+            .get("dispatches")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let mut updates = Vec::new();
         for dispatch in dispatches {
-            let state = dispatch.get("state").and_then(Value::as_str).unwrap_or("unknown");
-            if matches!(state, "returned" | "launch_failed" | "abandoned" | "cancelled") {
+            let state = dispatch
+                .get("state")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown");
+            if matches!(
+                state,
+                "returned" | "launch_failed" | "abandoned" | "cancelled"
+            ) {
                 continue;
             }
-            let dispatch_id = dispatch.get("dispatch_id").or_else(|| dispatch.get("id"))
-                .and_then(Value::as_str).map(str::to_owned).unwrap_or_default();
+            let dispatch_id = dispatch
+                .get("dispatch_id")
+                .or_else(|| dispatch.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_default();
             if dispatch_id.is_empty() {
                 continue;
             }
-            let host_state = reported_states.get(&dispatch_id).map(String::as_str).unwrap_or("unknown");
+            let host_state = reported_states
+                .get(&dispatch_id)
+                .map(String::as_str)
+                .unwrap_or("unknown");
             let next = match (state, host_state) {
                 ("queued", "active") | ("confirmed", "active") => None,
-                ("queued", "unknown") => Some(("launch_failed", "host has no record of this launch")),
+                ("queued", "unknown") => {
+                    Some(("launch_failed", "host has no record of this launch"))
+                }
                 (_, "finished") => Some(("returned", "host reports finished on reconnect")),
                 (_, "lost") => Some(("unknown", "host no longer knows this session")),
                 (_, "unknown") => Some(("unknown", "host state could not be read")),
                 _ => None,
             };
-            let task_id = dispatch.get("task_id").and_then(Value::as_str).map(str::to_owned);
+            let task_id = dispatch
+                .get("task_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             if let Some((next, reason)) = next {
                 updates.push((dispatch_id.clone(), task_id, next, reason));
                 changed_dispatches.push(dispatch_id.clone());
@@ -3665,10 +4039,17 @@ async fn recover_scope(
             }
         }
         for (dispatch_id, task_id, next, reason) in updates {
-            if let Some(dispatch) = current.get_mut("dispatches").and_then(Value::as_array_mut)
-                .and_then(|rows| rows.iter_mut().find(|row| {
-                    row.get("dispatch_id").or_else(|| row.get("id")).and_then(Value::as_str) == Some(dispatch_id.as_str())
-                }))
+            if let Some(dispatch) = current
+                .get_mut("dispatches")
+                .and_then(Value::as_array_mut)
+                .and_then(|rows| {
+                    rows.iter_mut().find(|row| {
+                        row.get("dispatch_id")
+                            .or_else(|| row.get("id"))
+                            .and_then(Value::as_str)
+                            == Some(dispatch_id.as_str())
+                    })
+                })
             {
                 dispatch["state"] = json!(next);
                 dispatch["recovery_reason"] = json!(reason);
@@ -3678,10 +4059,17 @@ async fn recover_scope(
                 }
             }
             if let Some(task_id) = task_id {
-                if let Some(task) = current.get_mut("tasks").and_then(Value::as_array_mut)
-                    .and_then(|rows| rows.iter_mut().find(|row| {
-                        row.get("task_id").or_else(|| row.get("id")).and_then(Value::as_str) == Some(task_id.as_str())
-                    }))
+                if let Some(task) = current
+                    .get_mut("tasks")
+                    .and_then(Value::as_array_mut)
+                    .and_then(|rows| {
+                        rows.iter_mut().find(|row| {
+                            row.get("task_id")
+                                .or_else(|| row.get("id"))
+                                .and_then(Value::as_str)
+                                == Some(task_id.as_str())
+                        })
+                    })
                 {
                     if next == "returned" {
                         task["state"] = json!("returned");
@@ -3859,7 +4247,10 @@ async fn finalize_scope(
     if record.state == "cancelled" {
         return conflict("a cancelled scope is never finalized");
     }
-    let rerun_required = body.get("rerun_required").and_then(Value::as_bool).unwrap_or(true);
+    let rerun_required = body
+        .get("rerun_required")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     let requested_reruns = match body.get("rerun_gate_ids") {
         Some(Value::Array(ids)) => {
             let mut values = BTreeSet::new();
@@ -3874,7 +4265,12 @@ async fn finalize_scope(
         Some(Value::Null) | None => None,
         _ => return bad("`rerun_gate_ids` must be an array of gate ids or null"),
     };
-    let gates = record.body.get("gates").and_then(Value::as_array).cloned().unwrap_or_default();
+    let gates = record
+        .body
+        .get("gates")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     if let Some(requested) = &requested_reruns {
         let known: BTreeSet<&str> = gates.iter().filter_map(engine::gate_id).collect();
         if let Some(unknown) = requested.iter().find(|id| !known.contains(id.as_str())) {
@@ -3883,7 +4279,12 @@ async fn finalize_scope(
     }
     let rerun_set: BTreeSet<String> = requested_reruns.unwrap_or_default();
     let now = crate::routes::iso_now();
-    let attempt = record.body.get("finalize_attempts").and_then(Value::as_u64).unwrap_or(0) + 1;
+    let attempt = record
+        .body
+        .get("finalize_attempts")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        + 1;
 
     if record.state == "completed" {
         // A completed scope is terminal in the state graph; re-finalizing it
@@ -3920,7 +4321,11 @@ async fn finalize_scope(
         .and_then(Value::as_str)
         .unwrap_or("partial")
         .to_owned();
-    let next_state = if target == "complete" { "completed" } else { target.as_str() };
+    let next_state = if target == "complete" {
+        "completed"
+    } else {
+        target.as_str()
+    };
     let has_request_blocker = report
         .get("blockers")
         .and_then(Value::as_array)

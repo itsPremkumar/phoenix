@@ -30,7 +30,8 @@ pub const PHOENIX_PRESET: RolePreset = RolePreset {
 pub const CODER_PRESET: RolePreset = RolePreset {
     role: "coder",
     display_name: "Software Engineer",
-    default_soul: "You are a senior software engineering specialist implementing tested, robust solutions.",
+    default_soul:
+        "You are a senior software engineering specialist implementing tested, robust solutions.",
     capabilities: &[
         "code_generation",
         "refactoring",
@@ -66,7 +67,8 @@ pub const RESEARCHER_PRESET: RolePreset = RolePreset {
 pub const REVIEWER_PRESET: RolePreset = RolePreset {
     role: "reviewer",
     display_name: "Code Reviewer",
-    default_soul: "You are a code review agent analyzing quality, correctness, and architectural integrity.",
+    default_soul:
+        "You are a code review agent analyzing quality, correctness, and architectural integrity.",
     capabilities: &[
         "code_review",
         "security_audit",
@@ -74,11 +76,7 @@ pub const REVIEWER_PRESET: RolePreset = RolePreset {
         "regression_testing",
     ],
     toolsets: &["git_diff", "file_read", "linter"],
-    skills: &[
-        "vulnerability_analysis",
-        "test_coverage",
-        "api_audit",
-    ],
+    skills: &["vulnerability_analysis", "test_coverage", "api_audit"],
 };
 
 pub fn get_role_preset(role: &str) -> &'static RolePreset {

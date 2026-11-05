@@ -64,6 +64,9 @@ impl ExecutionJournal {
     /// Reads back all journal entries for a run in strict chronological order.
     pub async fn read_run(&self, run_id: &str) -> Vec<JournalEntry> {
         let list = self.entries.lock().await;
-        list.iter().filter(|e| e.run_id == run_id).cloned().collect()
+        list.iter()
+            .filter(|e| e.run_id == run_id)
+            .cloned()
+            .collect()
     }
 }

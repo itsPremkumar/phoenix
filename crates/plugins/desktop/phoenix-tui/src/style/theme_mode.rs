@@ -266,7 +266,11 @@ pub fn adapt_buffer(buf: &mut Buffer, mode: ThemeMode) {
     adapt_buffer_impl(buf, mode, None);
 }
 
-fn adapt_buffer_impl(buf: &mut Buffer, mode: ThemeMode, palette: Option<&crate::style::palette::Palette>) {
+fn adapt_buffer_impl(
+    buf: &mut Buffer,
+    mode: ThemeMode,
+    palette: Option<&crate::style::palette::Palette>,
+) {
     if mode != ThemeMode::Light && palette.is_none() {
         return;
     }
@@ -277,8 +281,8 @@ fn adapt_buffer_impl(buf: &mut Buffer, mode: ThemeMode, palette: Option<&crate::
             return (c, false);
         }
         *cache.entry(c).or_insert_with(|| {
-            if let Some(chosen) =
-                palette.and_then(|palette| crate::style::palette::configured_native_color(palette, c))
+            if let Some(chosen) = palette
+                .and_then(|palette| crate::style::palette::configured_native_color(palette, c))
             {
                 (chosen, true)
             } else {

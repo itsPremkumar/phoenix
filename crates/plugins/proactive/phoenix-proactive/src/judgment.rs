@@ -111,7 +111,10 @@ pub struct Judgment {
 /// the whole reply, fences and all. Parsing, clamping and the fallback to the
 /// heuristic stay inside this crate, where they can be tested.
 pub type ModelCall = std::sync::Arc<
-    dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>
+    dyn Fn(
+            String,
+        )
+            -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>
         + Send
         + Sync,
 >;
@@ -324,11 +327,9 @@ impl HeuristicJudge {
                 "A data source went stale. Recorded for the brief.",
                 vec![],
             ),
-            SignalKind::ExternalWebhook => Self::note(
-                signal,
-                "A webhook arrived. Recorded for the brief.",
-                vec![],
-            ),
+            SignalKind::ExternalWebhook => {
+                Self::note(signal, "A webhook arrived. Recorded for the brief.", vec![])
+            }
             SignalKind::HumanResponseArrived => Self::note(
                 signal,
                 "An approval was answered. Recorded for the brief.",
@@ -350,7 +351,8 @@ impl HeuristicJudge {
             // A kind the user consistently accepts has earned the bump from a quiet
             // note to a suggestion.
             judgment.verdict = Verdict::Suggest;
-            judgment.rationale
+            judgment
+                .rationale
                 .push_str(" (raised from a note: this kind is usually accepted)");
         }
         judgment
@@ -362,7 +364,8 @@ impl HeuristicJudge {
             severity: signal.severity,
             title: signal.summary.clone(),
             body: signal.detail.clone(),
-            rationale: "worth a card: the kind and its context say the user will want this soon".into(),
+            rationale: "worth a card: the kind and its context say the user will want this soon"
+                .into(),
             proposals: Proposals(proposals),
             judged_by: Judge::Heuristic,
             evidence: evidence_for_signal(signal),
@@ -549,7 +552,9 @@ pub fn parse_model_verdict(
                     .unwrap_or(ReversibilityTier::Safe);
                 Some(Proposal::new(
                     kind,
-                    proposal.label.unwrap_or_else(|| kind_label(kind).to_string()),
+                    proposal
+                        .label
+                        .unwrap_or_else(|| kind_label(kind).to_string()),
                     requested,
                     proposal.args,
                 ))
@@ -620,22 +625,38 @@ mod tests {
 
     #[test]
     fn approval_waiting_asks() {
-        let judgment = HeuristicJudge::judge(&signal(SignalKind::ApprovalWaiting), &SensitivityModel::default(), 0);
+        let judgment = HeuristicJudge::judge(
+            &signal(SignalKind::ApprovalWaiting),
+            &SensitivityModel::default(),
+            0,
+        );
         assert_eq!(judgment.verdict, Verdict::Ask);
         assert_eq!(judgment.judged_by, Judge::Heuristic);
     }
 
     #[test]
     fn repeated_failure_escalates_to_ask() {
-        let once = HeuristicJudge::judge(&signal(SignalKind::RunFailed), &SensitivityModel::default(), 1);
+        let once = HeuristicJudge::judge(
+            &signal(SignalKind::RunFailed),
+            &SensitivityModel::default(),
+            1,
+        );
         assert_eq!(once.verdict, Verdict::Suggest);
-        let thrice = HeuristicJudge::judge(&signal(SignalKind::RunFailed), &SensitivityModel::default(), 3);
+        let thrice = HeuristicJudge::judge(
+            &signal(SignalKind::RunFailed),
+            &SensitivityModel::default(),
+            3,
+        );
         assert_eq!(thrice.verdict, Verdict::Ask);
     }
 
     #[test]
     fn completed_run_is_a_note() {
-        let judgment = HeuristicJudge::judge(&signal(SignalKind::RunCompleted), &SensitivityModel::default(), 0);
+        let judgment = HeuristicJudge::judge(
+            &signal(SignalKind::RunCompleted),
+            &SensitivityModel::default(),
+            0,
+        );
         assert_eq!(judgment.verdict, Verdict::Note);
         assert_eq!(judgment.severity, Severity::Info);
     }
@@ -674,7 +695,10 @@ mod tests {
         assert_eq!(judgment.verdict, Verdict::Ask);
         assert_eq!(judgment.severity, Severity::Info);
         assert_eq!(judgment.judged_by, Judge::Model);
-        assert_eq!(judgment.proposals.highest_tier(), ReversibilityTier::Reversible);
+        assert_eq!(
+            judgment.proposals.highest_tier(),
+            ReversibilityTier::Reversible
+        );
     }
 
     #[test]
@@ -751,29 +775,53 @@ mod tests {
             SignalKind::PredictionReady,
         ] {
             let judgment = HeuristicJudge::judge(&signal(kind), &SensitivityModel::default(), 0);
-            assert!(!judgment.evidence.is_empty(), "{kind:?} judgment had no evidence");
+            assert!(
+                !judgment.evidence.is_empty(),
+                "{kind:?} judgment had no evidence"
+            );
         }
     }
 
     #[test]
     fn security_alerts_ask_and_never_act() {
-        let judgment = HeuristicJudge::judge(&signal(SignalKind::SecurityAlert), &SensitivityModel::default(), 0);
+        let judgment = HeuristicJudge::judge(
+            &signal(SignalKind::SecurityAlert),
+            &SensitivityModel::default(),
+            0,
+        );
         assert_eq!(judgment.verdict, Verdict::Ask);
         assert!(judgment.rationale.contains("never acts autonomously"));
     }
 
     #[test]
     fn goal_discrepancy_asks_for_a_decision() {
-        let judgment = HeuristicJudge::judge(&signal(SignalKind::GoalDiscrepancy), &SensitivityModel::default(), 0);
+        let judgment = HeuristicJudge::judge(
+            &signal(SignalKind::GoalDiscrepancy),
+            &SensitivityModel::default(),
+            0,
+        );
         assert_eq!(judgment.verdict, Verdict::Ask);
-        assert!(judgment.proposals.0.iter().any(|proposal| proposal.kind == ProposalKind::CreateAutomation));
+        assert!(judgment
+            .proposals
+            .0
+            .iter()
+            .any(|proposal| proposal.kind == ProposalKind::CreateAutomation));
     }
 
     #[test]
     fn predictions_and_webhooks_stay_quiet_notes() {
-        for kind in [SignalKind::PredictionReady, SignalKind::DataStale, SignalKind::ExternalWebhook, SignalKind::HumanResponseArrived] {
+        for kind in [
+            SignalKind::PredictionReady,
+            SignalKind::DataStale,
+            SignalKind::ExternalWebhook,
+            SignalKind::HumanResponseArrived,
+        ] {
             let judgment = HeuristicJudge::judge(&signal(kind), &SensitivityModel::default(), 0);
-            assert_eq!(judgment.verdict, Verdict::Note, "{kind:?} should stay a note");
+            assert_eq!(
+                judgment.verdict,
+                Verdict::Note,
+                "{kind:?} should stay a note"
+            );
             assert_eq!(judgment.severity, Severity::Info);
         }
     }

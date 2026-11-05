@@ -39,10 +39,11 @@ fn tool_error(message: impl Into<String>) -> ToolExecutionError {
     params(path = "Path of the file to read")
 )]
 pub fn read_file(path: String) -> Result<String, ToolExecutionError> {
-    let bytes = std::fs::read(&path)
-        .map_err(|error| tool_error(format!("cannot read {path}: {error}")))?;
+    let bytes =
+        std::fs::read(&path).map_err(|error| tool_error(format!("cannot read {path}: {error}")))?;
     let truncated = bytes.len() > MAX_FILE_BYTES;
-    let mut content = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_FILE_BYTES)]).into_owned();
+    let mut content =
+        String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_FILE_BYTES)]).into_owned();
     if truncated {
         content.push_str("\n... [truncated at 64 KiB]");
     }
@@ -78,7 +79,10 @@ pub fn list_dir(path: String) -> Result<Vec<String>, ToolExecutionError> {
 /// searcher (`phoenix-file-search`), honoring gitignore rules.
 #[rig_tool(
     description = "Fuzzy-search file and directory names under a root directory, honoring gitignore rules. Returns ranked hits with relative paths.",
-    params(pattern = "Fuzzy pattern to match path names against", root = "Directory to search under")
+    params(
+        pattern = "Fuzzy pattern to match path names against",
+        root = "Directory to search under"
+    )
 )]
 pub fn search_files(pattern: String, root: String) -> Result<Vec<SearchHit>, ToolExecutionError> {
     let results = phoenix_file_search::run(

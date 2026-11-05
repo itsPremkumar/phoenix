@@ -53,7 +53,9 @@ impl IdempotencyLedger {
     ) -> Result<(), String> {
         let mut map = self.records.write().await;
         if map.contains_key(idempotency_key) {
-            return Err(format!("Idempotency key {idempotency_key} already registered"));
+            return Err(format!(
+                "Idempotency key {idempotency_key} already registered"
+            ));
         }
         map.insert(
             idempotency_key.to_string(),

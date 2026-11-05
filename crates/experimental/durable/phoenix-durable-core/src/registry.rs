@@ -73,7 +73,11 @@ impl Default for Callers {
 #[async_trait]
 pub trait DurableRuntime: Send + Sync {
     /// Commit a batch built from the closure; returns the assigned sequence.
-    async fn commit_fn(&self, build: CommitBuild, ctx: &Ctx) -> Result<crate::commit::Seq, HarnessError>;
+    async fn commit_fn(
+        &self,
+        build: CommitBuild,
+        ctx: &Ctx,
+    ) -> Result<crate::commit::Seq, HarnessError>;
 
     /// Run a nested tool call as its own durable task owned by the caller's
     /// task. Replay-safe callers reattach an interrupted call by `key`.
@@ -127,7 +131,11 @@ pub trait DurableRuntime: Send + Sync {
 
     /// Remove queued inbox items of `mode` from the conversation inbox, commit
     /// their `px.user` entries, and return the submissions (still pending).
-    async fn drain_inbox(&self, mode: &str, ctx: &Ctx) -> Result<Vec<crate::task::Submission>, HarnessError>;
+    async fn drain_inbox(
+        &self,
+        mode: &str,
+        ctx: &Ctx,
+    ) -> Result<Vec<crate::task::Submission>, HarnessError>;
 
     async fn set_submission_status(
         &self,
@@ -274,9 +282,7 @@ pub struct PromptSection {
     /// Lower renders earlier.
     pub position: i32,
     #[allow(clippy::type_complexity)]
-    pub render: Arc<
-        dyn Fn(SectionCtx) -> BoxFuture<'static, Result<String, String>> + Send + Sync,
-    >,
+    pub render: Arc<dyn Fn(SectionCtx) -> BoxFuture<'static, Result<String, String>> + Send + Sync>,
 }
 
 #[derive(Clone)]

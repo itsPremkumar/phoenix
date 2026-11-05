@@ -4,10 +4,10 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode, header, request::Parts};
+use axum::http::{header, request::Parts, HeaderMap, StatusCode};
 use axum::response::{
-    IntoResponse, Response, Sse,
     sse::{Event, KeepAlive},
+    IntoResponse, Response, Sse,
 };
 use axum::routing::get;
 use axum::{Json, Router};
@@ -18,7 +18,7 @@ use phoenix_storage_surrealdb::{
     EventRow, OwnedResource, Ownership, OwnershipRepository, RunRepository, RunRow,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::AppState;
 
@@ -462,7 +462,10 @@ async fn resume(
     if let Err(response) = require_permission(&state, &principal, Resource::Runs, Action::Execute) {
         return response;
     }
-    let agent = state.agent.clone().with_memory_owner(&crate::memory_owner_for_principal(&principal));
+    let agent = state
+        .agent
+        .clone()
+        .with_memory_owner(&crate::memory_owner_for_principal(&principal));
     match agent.resume_browser_approval(id).await {
         Ok((run_id, resumed)) => (
             StatusCode::ACCEPTED,

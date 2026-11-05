@@ -12,9 +12,8 @@ pub async fn run(thread_id: &str, json: bool) -> Result<()> {
         Err(ConfigError::NotFound(_)) => Config::default(),
         Err(error) => return Err(error.into()),
     };
-    let surreal =
-        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
-            .map_err(anyhow::Error::msg)?;
+    let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+        .map_err(anyhow::Error::msg)?;
     let repositories =
         phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
     let repository: Arc<dyn RunRepository> = Arc::clone(&repositories.runs);

@@ -61,9 +61,7 @@ impl MessagingService {
         if msg.ttl_secs.is_none() {
             msg.ttl_secs = Some(self.config.message_ttl_secs);
         }
-        msg.expires_at = msg
-            .ttl_secs
-            .map(|ttl| add_secs_rfc3339(now, ttl));
+        msg.expires_at = msg.ttl_secs.map(|ttl| add_secs_rfc3339(now, ttl));
         msg.signature = Some(sign_message(&self.secret, &msg));
 
         self.store.append_message(&msg).await?;
@@ -102,7 +100,11 @@ impl MessagingService {
     }
 
     /// Unacknowledged, still-alive messages addressed to `worker_id`.
-    pub async fn inbox_for_worker(&self, worker_id: &str, limit: usize) -> Result<Vec<PeerMessage>> {
+    pub async fn inbox_for_worker(
+        &self,
+        worker_id: &str,
+        limit: usize,
+    ) -> Result<Vec<PeerMessage>> {
         let now = now_rfc3339();
         let msgs = self.store.messages_for_worker(worker_id, limit).await?;
         Ok(msgs

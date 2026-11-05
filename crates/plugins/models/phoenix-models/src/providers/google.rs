@@ -2,11 +2,15 @@ use crate::providers::api_client::{ApiClient, AuthMethod};
 use crate::providers::base::MessageStream;
 use crate::providers::conversation::message::Message;
 use crate::providers::errors::ProviderError;
-use crate::providers::openai_compatible::{handle_status, map_http_error_to_provider_error, sanitize_url};
+use crate::providers::openai_compatible::{
+    handle_status, map_http_error_to_provider_error, sanitize_url,
+};
 use crate::providers::retry::ProviderRetry;
 
 use crate::providers::base::{known_models_from_registry, ConfigKey, Provider, ProviderMetadata};
-use crate::providers::formats::google::{create_request_with_thinking_budget, response_to_streaming_message};
+use crate::providers::formats::google::{
+    create_request_with_thinking_budget, response_to_streaming_message,
+};
 use crate::providers::model::ModelConfig;
 use crate::providers::request_log::{start_log, LoggerHandleExt};
 use anyhow::Result;

@@ -365,13 +365,17 @@ pub(crate) fn resolve_endpoint(model: &Model, options: &BedrockOptions) -> (Stri
                     &model.base_url,
                 )
             })
-            .or_else(|| env_region_or_profile(env, phoenix_agent_types::platform::home_dir().as_deref()))
+            .or_else(|| {
+                env_region_or_profile(env, phoenix_agent_types::platform::home_dir().as_deref())
+            })
             .unwrap_or_else(|| "us-east-1".to_string());
         return (model.base_url.trim_end_matches('/').to_string(), region);
     }
 
     let region = configured_region
-        .or_else(|| env_region_or_profile(env, phoenix_agent_types::platform::home_dir().as_deref()))
+        .or_else(|| {
+            env_region_or_profile(env, phoenix_agent_types::platform::home_dir().as_deref())
+        })
         .unwrap_or_else(|| "us-east-1".to_string());
     (
         format!("https://bedrock-runtime.{region}.amazonaws.com"),

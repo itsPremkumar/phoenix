@@ -13,8 +13,8 @@
 //! the tick loop failing to be supervised — an engine nobody runs is worse
 //! than no engine.
 
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{
@@ -108,12 +108,20 @@ impl ProactivePlugin {
 
     /// Returns the active [`ProactiveEngine`] once activated.
     pub async fn engine(&self) -> Option<Arc<ProactiveEngine>> {
-        self.active.read().await.as_ref().map(|a| Arc::clone(&a.engine))
+        self.active
+            .read()
+            .await
+            .as_ref()
+            .map(|a| Arc::clone(&a.engine))
     }
 
     /// Returns the active [`SuggestionInbox`] once activated.
     pub async fn inbox(&self) -> Option<Arc<SuggestionInbox>> {
-        self.active.read().await.as_ref().map(|a| Arc::clone(&a.inbox))
+        self.active
+            .read()
+            .await
+            .as_ref()
+            .map(|a| Arc::clone(&a.inbox))
     }
 
     /// Validate settings without activating — also called by the host before
@@ -157,9 +165,12 @@ impl PhoenixPlugin for ProactivePlugin {
             "proactive.feedback.learn".into(),
             "proactive.eval.replay".into(),
         ]);
-        manifest
-            .requested_permissions
-            .extend(["services.register".to_string(), "tools.register".to_string(), "tasks.spawn".to_string(), "routes.register".to_string()]);
+        manifest.requested_permissions.extend([
+            "services.register".to_string(),
+            "tools.register".to_string(),
+            "tasks.spawn".to_string(),
+            "routes.register".to_string(),
+        ]);
         manifest
     }
 
@@ -203,16 +214,25 @@ impl PhoenixPlugin for ProactivePlugin {
             .map_err(|error| error.to_string())?;
 
         // Visibility registrations: denied grants are logged, not fatal.
-        if let Err(error) = context.register_service("phoenix.proactive.inbox", Arc::clone(&inbox)) {
+        if let Err(error) = context.register_service("phoenix.proactive.inbox", Arc::clone(&inbox))
+        {
             tracing::warn!(plugin = Self::ID, %error, "inbox service not registered (grant denied?)");
         }
-        if let Err(error) = context.register_service("phoenix.proactive.engine", Arc::clone(&engine)) {
+        if let Err(error) =
+            context.register_service("phoenix.proactive.engine", Arc::clone(&engine))
+        {
             tracing::warn!(plugin = Self::ID, %error, "engine service not registered (grant denied?)");
         }
         for tool in [
-            Arc::new(ProactiveInboxTool { engine: Arc::clone(&engine) }) as Arc<dyn PhoenixTool>,
-            Arc::new(ProactiveAttentionTool { engine: Arc::clone(&engine) }) as Arc<dyn PhoenixTool>,
-            Arc::new(ProactiveFeedbackTool { engine: Arc::clone(&engine) }) as Arc<dyn PhoenixTool>,
+            Arc::new(ProactiveInboxTool {
+                engine: Arc::clone(&engine),
+            }) as Arc<dyn PhoenixTool>,
+            Arc::new(ProactiveAttentionTool {
+                engine: Arc::clone(&engine),
+            }) as Arc<dyn PhoenixTool>,
+            Arc::new(ProactiveFeedbackTool {
+                engine: Arc::clone(&engine),
+            }) as Arc<dyn PhoenixTool>,
         ] {
             if let Err(error) = context.register_tool(tool) {
                 tracing::warn!(plugin = Self::ID, %error, "tool not registered (grant denied?)");
@@ -250,7 +270,11 @@ impl PhoenixPlugin for ProactivePlugin {
             Ok(())
         });
 
-        *self.active.write().await = Some(ActiveProactive { engine, inbox, config });
+        *self.active.write().await = Some(ActiveProactive {
+            engine,
+            inbox,
+            config,
+        });
         self.stopping
             .store(false, std::sync::atomic::Ordering::SeqCst);
         tracing::info!(plugin = Self::ID, "activated Phoenix Proactive Plugin");
@@ -273,10 +297,12 @@ impl PhoenixPlugin for ProactivePlugin {
             .as_deref()
             .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
         {
-            Some(last) if chrono::Utc::now() - last.with_timezone(&chrono::Utc) > max_age => Err(format!(
-                "the proactive engine has not ticked since {}",
-                status.last_tick_at.clone().unwrap_or_default()
-            )),
+            Some(last) if chrono::Utc::now() - last.with_timezone(&chrono::Utc) > max_age => {
+                Err(format!(
+                    "the proactive engine has not ticked since {}",
+                    status.last_tick_at.clone().unwrap_or_default()
+                ))
+            }
             _ => Ok(()),
         }
     }
@@ -330,7 +356,10 @@ impl PhoenixTool for ProactiveInboxTool {
     }
 
     async fn execute(&self, arguments: &Value) -> phoenix_core::ToolOutput {
-        let action = arguments.get("action").and_then(Value::as_str).unwrap_or("list");
+        let action = arguments
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("list");
         match action {
             "list" => {
                 let cards = self.engine.inbox_handle().list_pending().await;
@@ -347,7 +376,9 @@ impl PhoenixTool for ProactiveInboxTool {
                     return phoenix_core::ToolOutput::error("decide requires decision");
                 };
                 let Some(parsed) = FeedbackDecision::parse(decision) else {
-                    return phoenix_core::ToolOutput::error(format!("unknown decision `{decision}`"));
+                    return phoenix_core::ToolOutput::error(format!(
+                        "unknown decision `{decision}`"
+                    ));
                 };
                 let status = match parsed {
                     FeedbackDecision::Accept => SuggestionStatus::Approved,
@@ -369,7 +400,9 @@ impl PhoenixTool for ProactiveInboxTool {
                             "{{\"recorded\": true, \"card_id\": \"{card_id}\"}}"
                         ))
                     }
-                    Ok(None) => phoenix_core::ToolOutput::error(format!("card {card_id} not found")),
+                    Ok(None) => {
+                        phoenix_core::ToolOutput::error(format!("card {card_id} not found"))
+                    }
                     Err(error) => phoenix_core::ToolOutput::error(error),
                 }
             }
@@ -409,7 +442,11 @@ impl PhoenixTool for ProactiveAttentionTool {
     }
 
     async fn execute(&self, arguments: &Value) -> phoenix_core::ToolOutput {
-        let Some(state) = arguments.get("state").and_then(Value::as_str).and_then(AttentionState::parse) else {
+        let Some(state) = arguments
+            .get("state")
+            .and_then(Value::as_str)
+            .and_then(AttentionState::parse)
+        else {
             return phoenix_core::ToolOutput::error("attention requires a valid state");
         };
         let focus_depth = arguments
@@ -457,10 +494,18 @@ impl PhoenixTool for ProactiveFeedbackTool {
     }
 
     async fn execute(&self, arguments: &Value) -> phoenix_core::ToolOutput {
-        let Some(kind) = arguments.get("kind").and_then(Value::as_str).and_then(SignalKind::parse) else {
+        let Some(kind) = arguments
+            .get("kind")
+            .and_then(Value::as_str)
+            .and_then(SignalKind::parse)
+        else {
             return phoenix_core::ToolOutput::error("feedback requires a valid signal kind");
         };
-        let Some(decision) = arguments.get("decision").and_then(Value::as_str).and_then(FeedbackDecision::parse) else {
+        let Some(decision) = arguments
+            .get("decision")
+            .and_then(Value::as_str)
+            .and_then(FeedbackDecision::parse)
+        else {
             return phoenix_core::ToolOutput::error("feedback requires a valid decision");
         };
         let title = arguments
@@ -486,7 +531,10 @@ mod tests {
             "proactive.goal.manage",
             "proactive.eval.replay",
         ] {
-            assert!(manifest.capabilities.iter().any(|c| c == capability), "missing {capability}");
+            assert!(
+                manifest.capabilities.iter().any(|c| c == capability),
+                "missing {capability}"
+            );
         }
         assert!(manifest.requested_permissions.contains("tasks.spawn"));
         assert!(manifest.requested_permissions.contains("services.register"));
@@ -508,7 +556,9 @@ mod tests {
             Arc::new(RwLock::new(ProactiveConfig::default())),
             Arc::new(RwLock::new(SensitivityModel::default())),
         ));
-        let tool = ProactiveAttentionTool { engine: Arc::clone(&engine) };
+        let tool = ProactiveAttentionTool {
+            engine: Arc::clone(&engine),
+        };
         let output = tool
             .execute(&json!({"state": "do_not_disturb", "focus_depth": 0.8}))
             .await;
@@ -528,7 +578,9 @@ mod tests {
             Arc::new(RwLock::new(ProactiveConfig::default())),
             Arc::new(RwLock::new(SensitivityModel::default())),
         ));
-        let tool = ProactiveFeedbackTool { engine: Arc::clone(&engine) };
+        let tool = ProactiveFeedbackTool {
+            engine: Arc::clone(&engine),
+        };
         for _ in 0..8 {
             let output = tool
                 .execute(&json!({"kind": "run_failed", "decision": "accept", "title": "t"}))
@@ -547,7 +599,9 @@ mod tests {
             Arc::new(RwLock::new(ProactiveConfig::default())),
             Arc::new(RwLock::new(SensitivityModel::default())),
         ));
-        let tool = ProactiveInboxTool { engine: Arc::clone(&engine) };
+        let tool = ProactiveInboxTool {
+            engine: Arc::clone(&engine),
+        };
         let listed = tool.execute(&json!({"action": "list"})).await;
         assert!(!listed.is_error);
         assert_eq!(listed.content.trim(), "[]");

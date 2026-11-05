@@ -101,7 +101,10 @@ mod tests {
             budget: Budget::default(),
             lineage: Lineage::root(&run_id),
             cancel: CancelFlag::new(),
-            progress: ProgressReporter::new(run_id.to_string(), Arc::new(InMemoryEventSink::new(64))),
+            progress: ProgressReporter::new(
+                run_id.to_string(),
+                Arc::new(InMemoryEventSink::new(64)),
+            ),
         }
     }
 
@@ -125,11 +128,11 @@ mod tests {
 
         let executor = ClosureExecutor::new("checking", |ctx: ChildContext| {
             Box::pin(async move {
-                ctx.progress
-                    .note("saw the flag")
-                    .await;
+                ctx.progress.note("saw the flag").await;
                 if ctx.cancelled() {
-                    return Err(crate::error::SubagentError::Cancelled(ctx.run_id.to_string()));
+                    return Err(crate::error::SubagentError::Cancelled(
+                        ctx.run_id.to_string(),
+                    ));
                 }
                 Ok(ChildResult::simple(&ctx.run_id, "unreachable"))
             })
@@ -139,8 +142,6 @@ mod tests {
 
         tokio::time::sleep(Duration::from_millis(10)).await;
         let journal = sink.list(&run_id.to_string()).await.unwrap();
-        assert!(journal
-            .iter()
-            .any(|entry| entry.event.kind() == "progress"));
+        assert!(journal.iter().any(|entry| entry.event.kind() == "progress"));
     }
 }

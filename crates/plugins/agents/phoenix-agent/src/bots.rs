@@ -41,7 +41,10 @@ impl BotDirectoryPlugin {
         manifest
             .requested_permissions
             .insert("services.register".into());
-        Self { manifest, directory }
+        Self {
+            manifest,
+            directory,
+        }
     }
 }
 

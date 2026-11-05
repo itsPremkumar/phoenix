@@ -535,7 +535,8 @@ async fn direct_upgrade_routes_attach_and_streams_events() {
             let id = envelope["id"].as_str().unwrap().to_string();
             let command_type = envelope["command"]["type"].as_str().unwrap();
             let response = if command_type == "get_direct_worker_transport" {
-                let identity = phoenix_agent_types::platform::socket_identity(&ticket_socket).unwrap();
+                let identity =
+                    phoenix_agent_types::platform::socket_identity(&ticket_socket).unwrap();
                 serde_json::json!({
                     "type": "response",
                     "id": id,

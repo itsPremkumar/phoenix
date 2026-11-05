@@ -2,13 +2,13 @@
 //!
 //! Exposes namespaced endpoints under `/api/plugins/phoenix.concurrency.core/v1/*`.
 
+use axum::http::StatusCode;
 use axum::{
+    Json, Router,
     extract::State,
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
 };
-use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -93,10 +93,6 @@ async fn heartbeat_lease(
 ) -> Response {
     match state.leases.heartbeat(&req.task_id, &req.worker_id).await {
         Ok(expires_at) => Json(json!({ "expires_at": expires_at })).into_response(),
-        Err(err) => (
-            StatusCode::CONFLICT,
-            Json(json!({ "error": err })),
-        )
-            .into_response(),
+        Err(err) => (StatusCode::CONFLICT, Json(json!({ "error": err }))).into_response(),
     }
 }

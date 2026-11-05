@@ -265,19 +265,26 @@ impl RunRepository for SurrealRunRepository {
 
     async fn set_run_model(&self, id: RunId, model: &str) -> Result<()> {
         if model.trim().is_empty() || model.len() > 512 || model == "unconfigured" {
-            return Err(PhoenixError::Invalid("run model must name a configured model".into()));
+            return Err(PhoenixError::Invalid(
+                "run model must name a configured model".into(),
+            ));
         }
         // The owner, admission state and immutable selection are checked by the
         // same update, so racing callers cannot replace an already selected model.
-        let rows: Vec<RunRecord> = self.core.engine().query_with(
-            "UPDATE $run SET model = $model WHERE owner_id = $owner \
+        let rows: Vec<RunRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "UPDATE $run SET model = $model WHERE owner_id = $owner \
              AND (model = $model OR (model = NONE AND state IN ['created','ready'])) RETURN AFTER;",
-            vec![
-                ("run", value(RecordId::new("run", id.to_string()))),
-                ("owner", value(self.owner_id.clone())),
-                ("model", value(model.to_string())),
-            ],
-        ).await.map_err(Self::storage_error)?;
+                vec![
+                    ("run", value(RecordId::new("run", id.to_string()))),
+                    ("owner", value(self.owner_id.clone())),
+                    ("model", value(model.to_string())),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
         if rows.len() != 1 || rows[0].model.as_deref() != Some(model) {
             return Err(PhoenixError::Invalid(
                 "run model could not be bound: the run is missing, no longer admitting work, or already selected another model".into(),

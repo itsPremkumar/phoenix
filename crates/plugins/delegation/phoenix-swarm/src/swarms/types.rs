@@ -130,15 +130,36 @@ pub struct ChatTurn {
 
 impl ChatTurn {
     pub fn system(content: impl Into<String>) -> Self {
-        Self { role: TurnRole::System, content: content.into(), name: None, tool_calls: None, tool_call_id: None, tool_name: None }
+        Self {
+            role: TurnRole::System,
+            content: content.into(),
+            name: None,
+            tool_calls: None,
+            tool_call_id: None,
+            tool_name: None,
+        }
     }
 
     pub fn user(content: impl Into<String>) -> Self {
-        Self { role: TurnRole::User, content: content.into(), name: None, tool_calls: None, tool_call_id: None, tool_name: None }
+        Self {
+            role: TurnRole::User,
+            content: content.into(),
+            name: None,
+            tool_calls: None,
+            tool_call_id: None,
+            tool_name: None,
+        }
     }
 
     pub fn assistant(content: impl Into<String>) -> Self {
-        Self { role: TurnRole::Assistant, content: content.into(), name: None, tool_calls: None, tool_call_id: None, tool_name: None }
+        Self {
+            role: TurnRole::Assistant,
+            content: content.into(),
+            name: None,
+            tool_calls: None,
+            tool_call_id: None,
+            tool_name: None,
+        }
     }
 }
 

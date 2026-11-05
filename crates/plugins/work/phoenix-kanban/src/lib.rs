@@ -15,11 +15,13 @@ pub use kanban::*;
 pub use services::*;
 pub use storage::*;
 
-use std::sync::Arc;
 use async_trait::async_trait;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
-use phoenix_plugin_sdk::{PhoenixPlugin, PhoenixTool, PluginCategory, PluginContext, PluginManifest};
+use phoenix_plugin_sdk::{
+    PhoenixPlugin, PhoenixTool, PluginCategory, PluginContext, PluginManifest,
+};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 pub struct KanbanPlugin {
     manifest: PluginManifest,
@@ -120,8 +122,10 @@ impl PhoenixTool for KanbanServiceTool {
                 let status = arguments["status"].as_str();
                 let assignee = arguments["assignee"].as_str();
                 match self.service.list_cards(board_id, status, assignee).await {
-                    Ok(cards) => ToolOutput::ok(format!("Found {} cards on board '{board_id}'", cards.len()))
-                        .with_structured(json!({ "board_id": board_id, "cards": cards })),
+                    Ok(cards) => {
+                        ToolOutput::ok(format!("Found {} cards on board '{board_id}'", cards.len()))
+                            .with_structured(json!({ "board_id": board_id, "cards": cards }))
+                    }
                     Err(err) => ToolOutput::error(format!("Failed to list cards: {err}")),
                 }
             }
@@ -139,17 +143,26 @@ impl PhoenixTool for KanbanServiceTool {
                     .as_str()
                     .map(CardStatus::parse)
                     .or(Some(CardStatus::Ready));
-                let priority = arguments["priority"]
-                    .as_str()
-                    .map(CardPriority::parse);
+                let priority = arguments["priority"].as_str().map(CardPriority::parse);
                 let assignee = arguments["assignee"].as_str().map(String::from);
                 match self
                     .service
-                    .create_card(board_id, title, description, status, assignee, priority, "agent")
+                    .create_card(
+                        board_id,
+                        title,
+                        description,
+                        status,
+                        assignee,
+                        priority,
+                        "agent",
+                    )
                     .await
                 {
-                    Ok(card) => ToolOutput::ok(format!("Created Kanban card '{}' ({})", card.title, card.id))
-                        .with_structured(serde_json::to_value(card).unwrap_or_default()),
+                    Ok(card) => ToolOutput::ok(format!(
+                        "Created Kanban card '{}' ({})",
+                        card.title, card.id
+                    ))
+                    .with_structured(serde_json::to_value(card).unwrap_or_default()),
                     Err(err) => ToolOutput::error(format!("Failed to create card: {err}")),
                 }
             }
@@ -167,8 +180,10 @@ impl PhoenixTool for KanbanServiceTool {
                     .move_card(board_id, card_id, new_status, note, "agent")
                     .await
                 {
-                    Ok(card) => ToolOutput::ok(format!("Moved card '{}' to {}", card.id, card.status))
-                        .with_structured(serde_json::to_value(card).unwrap_or_default()),
+                    Ok(card) => {
+                        ToolOutput::ok(format!("Moved card '{}' to {}", card.id, card.status))
+                            .with_structured(serde_json::to_value(card).unwrap_or_default())
+                    }
                     Err(err) => ToolOutput::error(format!("Failed to move card: {err}")),
                 }
             }

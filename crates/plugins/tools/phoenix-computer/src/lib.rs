@@ -33,8 +33,12 @@ impl ComputerPlugin {
             "os.keyboard".into(),
             "os.cursor_position".into(),
         ]);
-        manifest.requested_permissions.insert("os.automation".into());
-        manifest.requested_permissions.insert("tools.register".into());
+        manifest
+            .requested_permissions
+            .insert("os.automation".into());
+        manifest
+            .requested_permissions
+            .insert("tools.register".into());
 
         Self { manifest }
     }
@@ -52,7 +56,10 @@ impl PhoenixPlugin for ComputerPlugin {
     }
 
     async fn deactivate(&self) -> Result<(), String> {
-        tracing::info!(plugin = Self::ID, "Computer OS automation plugin deactivated");
+        tracing::info!(
+            plugin = Self::ID,
+            "Computer OS automation plugin deactivated"
+        );
         Ok(())
     }
 

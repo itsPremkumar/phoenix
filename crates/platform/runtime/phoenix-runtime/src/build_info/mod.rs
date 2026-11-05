@@ -20,7 +20,9 @@ static BUILD_INFO: OnceLock<BuildInfo> = OnceLock::new();
 #[macro_export]
 macro_rules! initialize {
     () => {
-        $crate::build_info::BuildInfo::initialize(option_env!("STABLE_GIT_COMMIT").unwrap_or("dev"));
+        $crate::build_info::BuildInfo::initialize(
+            option_env!("STABLE_GIT_COMMIT").unwrap_or("dev"),
+        );
     };
 }
 

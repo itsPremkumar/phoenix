@@ -39,7 +39,10 @@ pub enum ResumeTarget {
     /// External Claude Code transcript, resumed from its path.
     ClaudeCode { session_path: String },
     /// External Codex CLI session, resumed by id with its transcript path.
-    CodexSession { session_id: String, session_path: String },
+    CodexSession {
+        session_id: String,
+        session_path: String,
+    },
     /// External Pi session, resumed from its transcript path.
     PiSession { session_path: String },
 }

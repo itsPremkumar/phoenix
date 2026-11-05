@@ -134,13 +134,21 @@ async fn create_invite(
     let result = match state.peer_repository.as_ref() {
         Some(repository) => {
             repository
-                .create_peer_invite(&body.suggested_name, Some(&owner_id), body.ttl_secs.unwrap_or(3_600))
+                .create_peer_invite(
+                    &body.suggested_name,
+                    Some(&owner_id),
+                    body.ttl_secs.unwrap_or(3_600),
+                )
                 .await
         }
         None => {
             state
                 .store
-                .create_peer_invite(&body.suggested_name, Some(&owner_id), body.ttl_secs.unwrap_or(3_600))
+                .create_peer_invite(
+                    &body.suggested_name,
+                    Some(&owner_id),
+                    body.ttl_secs.unwrap_or(3_600),
+                )
                 .await
         }
     };

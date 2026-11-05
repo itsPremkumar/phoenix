@@ -69,11 +69,7 @@ impl Adjacency {
 }
 
 /// Detect up to `max_levels` levels of communities over `nodes` nodes.
-pub fn detect_levels(
-    edges: &[Edge],
-    nodes: usize,
-    max_levels: usize,
-) -> Vec<LevelPartition> {
+pub fn detect_levels(edges: &[Edge], nodes: usize, max_levels: usize) -> Vec<LevelPartition> {
     if nodes == 0 || max_levels == 0 {
         return Vec::new();
     }
@@ -226,7 +222,8 @@ fn partition(edges: &[Edge], nodes: usize) -> Vec<usize> {
                 // (w(node→label) - w(node→own)) + k_node * (K_own - K_label) / 2m
                 let degree_after_removal = community_degree[own] - adjacency.degrees[node];
                 let gain = (weight - own_weight)
-                    + adjacency.degrees[node] * (degree_after_removal - community_degree[label]) / two_m;
+                    + adjacency.degrees[node] * (degree_after_removal - community_degree[label])
+                        / two_m;
                 if gain > best_gain + 1e-12 {
                     best_gain = gain;
                     best_label = label;
@@ -267,19 +264,35 @@ mod tests {
         let mut edges = Vec::new();
         for a in 0..5 {
             for b in (a + 1)..5 {
-                edges.push(Edge { src: a, dst: b, weight: 1.0 });
+                edges.push(Edge {
+                    src: a,
+                    dst: b,
+                    weight: 1.0,
+                });
             }
         }
         for a in 5..10 {
             for b in (a + 1)..10 {
-                edges.push(Edge { src: a, dst: b, weight: 1.0 });
+                edges.push(Edge {
+                    src: a,
+                    dst: b,
+                    weight: 1.0,
+                });
             }
         }
-        edges.push(Edge { src: 2, dst: 7, weight: 0.05 });
+        edges.push(Edge {
+            src: 2,
+            dst: 7,
+            weight: 0.05,
+        });
         let levels = detect_levels(&edges, 10, 3);
         assert!(!levels.is_empty());
         let level0 = &levels[0];
-        assert_eq!(level0.communities.len(), 2, "clusters not separated: {level0:?}");
+        assert_eq!(
+            level0.communities.len(),
+            2,
+            "clusters not separated: {level0:?}"
+        );
         let first: Vec<usize> = level0.communities[0].clone();
         assert!(first.contains(&0) && first.contains(&4));
         // The hierarchy collapses to one community above.
@@ -289,7 +302,11 @@ mod tests {
 
     #[test]
     fn singletons_stay_their_own_community() {
-        let edges = vec![Edge { src: 0, dst: 1, weight: 1.0 }];
+        let edges = vec![Edge {
+            src: 0,
+            dst: 1,
+            weight: 1.0,
+        }];
         let levels = detect_levels(&edges, 3, 2);
         assert_eq!(levels[0].communities.len(), 2, "{levels:?}");
         assert!(levels[0].communities.iter().any(|c| c == &vec![2]));

@@ -1,5 +1,12 @@
 //! HTTP API and embedded Phoenix workspace.
-#![allow(dead_code, unused_variables, unused_assignments, unreachable_patterns, deprecated, unused_imports)]
+#![allow(
+    dead_code,
+    unused_variables,
+    unused_assignments,
+    unreachable_patterns,
+    deprecated,
+    unused_imports
+)]
 
 pub mod auth;
 pub mod ownership;
@@ -16,9 +23,9 @@ pub use phoenix_evolution::{self as evolution_plugin, EvolutionPlugin};
 pub use phoenix_fleet::{self as fleet_plugin, FleetPlugin};
 pub use phoenix_governance::{self as governance_plugin, GovernancePlugin};
 pub use phoenix_workforce::{self as workforce_plugin, WorkforcePlugin};
-mod background_jobs;
 #[cfg(test)]
 mod approval_tests;
+mod background_jobs;
 mod frontend;
 mod http_security;
 mod workforce;
@@ -90,11 +97,13 @@ pub struct AppState {
     pub(crate) a2a_cards: routes::a2a::CardRegistry,
     pub(crate) council_cases: routes::council::CouncilRegistry,
     /// Durable SurrealDB-backed ledger for every Alpha-parity capability.
-    pub(crate) capability_ledger: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>>,
+    pub(crate) capability_ledger:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>>,
     /// Whether the memory service is backed by an injected repository.
     pub(crate) memory_repository_injected: bool,
     /// Owner-scoped artifact lineage backend from the selected persistence engine.
-    pub(crate) artifact_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>>,
+    pub(crate) artifact_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>>,
     /// SurrealDB-only durable file-write intent and conflict inspection backend.
     pub(crate) file_intent_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::FileIntentRepository>>,
@@ -105,9 +114,11 @@ pub struct AppState {
     pub(crate) assessment_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AssessmentRepository>>,
     /// SurrealDB-only declared file/artifact scope registry and enforcement.
-    pub(crate) scope_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScopeRepository>>,
+    pub(crate) scope_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScopeRepository>>,
     /// SurrealDB-only isolated worktree tracking and integration.
-    pub(crate) worktree_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorktreeRepository>>,
+    pub(crate) worktree_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorktreeRepository>>,
     /// SurrealDB-only durable session snapshots and import adapters.
     pub(crate) session_snapshot_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SessionSnapshotRepository>>,
@@ -137,13 +148,17 @@ pub struct AppState {
     /// Optional backend for run status and replayable event journals.
     pub(crate) run_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository>>,
     /// Optional backend for persisted model-routing decisions.
-    pub(crate) routing_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RoutingRepository>>,
+    pub(crate) routing_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RoutingRepository>>,
     /// Optional owner-scoped durable goal/task repository.
-    pub(crate) task_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>>,
+    pub(crate) task_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>>,
     /// Owner-scoped durable records for remote ordinary-MCP tasks.
-    pub(crate) mcp_task_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::McpTaskRepository>>,
+    pub(crate) mcp_task_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::McpTaskRepository>>,
     /// Optional primary-database backend for war-room records and transcripts.
-    pub(crate) war_room_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WarRoomRepository>>,
+    pub(crate) war_room_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WarRoomRepository>>,
     /// True only when the durable MCP task poll/cancel worker is started.
     pub(crate) mcp_task_worker_available: bool,
     /// True only when the host started the agent task worker that advances
@@ -151,9 +166,11 @@ pub struct AppState {
     pub(crate) task_worker_available: bool,
     /// Optional backend for bot profiles and operator-visible agent catalogs.
     pub(crate) bot_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotRepository>>,
-    pub(crate) delegation_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::DelegationRepository>>,
+    pub(crate) delegation_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::DelegationRepository>>,
     /// Optional owner-scoped backend for durable swarm lifecycle and membership.
-    pub(crate) swarm_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository>>,
+    pub(crate) swarm_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository>>,
     /// Optional backend for workforce direct and swarm messages.
     pub(crate) agent_message_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>>,
@@ -164,7 +181,8 @@ pub struct AppState {
     pub(crate) managed_subagent_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ManagedSubagentRepository>>,
     /// Optional owner-scoped goal loop repository shared with agent turns.
-    pub(crate) goal_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GoalRepository>>,
+    pub(crate) goal_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GoalRepository>>,
     /// Optional owner-scoped goal contract and evidence repository.
     pub(crate) goal_contract_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GoalContractRepository>>,
@@ -172,18 +190,23 @@ pub struct AppState {
     pub(crate) tool_ledger_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository>>,
     /// Owner-scoped approval lifecycle backend shared with the agent runtime.
-    pub(crate) approval_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ApprovalRepository>,
+    pub(crate) approval_repository:
+        std::sync::Arc<dyn phoenix_storage_surrealdb::ApprovalRepository>,
     /// Owner-scoped access checks and resource claims, shared with route handlers.
-    pub(crate) ownership_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>,
+    pub(crate) ownership_repository:
+        std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>,
     /// Optional backend-neutral provider usage ledger.
-    pub(crate) usage_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::UsageRepository>>,
+    pub(crate) usage_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::UsageRepository>>,
     /// Optional backend for the cursor-addressable audit stream.
-    pub(crate) audit_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>>,
+    pub(crate) audit_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>>,
     /// Optional persistence for scheduled jobs and occurrence records.
     pub(crate) scheduled_job_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScheduledJobRepository>>,
     /// Optional owner-scoped backend for cron API jobs and their run history.
-    pub(crate) cron_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CronRepository>>,
+    pub(crate) cron_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CronRepository>>,
     /// Optional backend for owner-scoped operator notifications and preferences.
     pub(crate) notification_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::NotificationRepository>>,
@@ -191,35 +214,43 @@ pub struct AppState {
     pub(crate) operations_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OperationsRepository>>,
     /// Optional persistence for repair attempts and human handoffs.
-    pub(crate) repair_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RepairRepository>>,
+    pub(crate) repair_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RepairRepository>>,
     /// Optional persistence for emergency-stop sentinels.
-    pub(crate) estop_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::EstopRepository>>,
+    pub(crate) estop_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::EstopRepository>>,
     /// Optional backend for mod policy rules, holds and audit records.
     pub(crate) mod_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ModRepository>>,
     /// Optional backend for installed-skill metadata and curation records.
-    pub(crate) skill_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SkillRepository>>,
+    pub(crate) skill_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SkillRepository>>,
     /// Optional persistence for OpenAI-compatible assistant API mappings and resources.
     pub(crate) assistant_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AssistantRepository>>,
     /// Persistence for the native self-evolution experiment/candidate/version lifecycle.
-    pub(crate) evolution_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::EvolutionRepository>,
+    pub(crate) evolution_repository:
+        std::sync::Arc<dyn phoenix_storage_surrealdb::EvolutionRepository>,
     /// Optional backend for capability profiles, records and compositions.
     pub(crate) capability_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityRepository>>,
     /// Durable learning ledger, decision cache, and key/value belief backend.
-    pub(crate) learning_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::LearningRepository>>,
+    pub(crate) learning_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::LearningRepository>>,
     /// Durable workflow plans, runs, events, triggers and quarantine records.
-    pub(crate) workflow_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorkflowRepository>>,
+    pub(crate) workflow_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorkflowRepository>>,
     /// Optional backend for nested group parent links and message relays.
     pub(crate) group_graph_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>>,
     /// Optional owner-scoped backend for project CRUD.
-    pub(crate) project_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProjectRepository>>,
+    pub(crate) project_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProjectRepository>>,
     /// SurrealDB-backed proactive candidate agenda.
     pub(crate) proactive_candidate_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProactiveCandidateRepository>>,
     /// Owner-scoped backend for peer identities, invitations, pairings and receipts.
-    pub(crate) peer_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::PeerRepository>>,
+    pub(crate) peer_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::PeerRepository>>,
     /// Live process status for the lifecycle-managed Alpha-compatible UDP peer responder.
     pub(crate) peer_discovery_runtime:
         std::sync::Arc<routes::parity::peer_discovery::PeerDiscoveryRuntime>,
@@ -267,7 +298,9 @@ impl AppState {
         self.company_os_repository.clone()
     }
 
-    pub(crate) fn tasks(&self) -> Option<std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>> {
+    pub(crate) fn tasks(
+        &self,
+    ) -> Option<std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>> {
         self.task_repository.clone()
     }
 
@@ -347,7 +380,9 @@ impl AppState {
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn bot_config(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::BotConfigRepository> {
+    pub(crate) fn bot_config(
+        &self,
+    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::BotConfigRepository> {
         self.bot_config_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
@@ -361,7 +396,9 @@ impl AppState {
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn audit_events(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository> {
+    pub(crate) fn audit_events(
+        &self,
+    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository> {
         self.audit_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
@@ -383,7 +420,9 @@ impl AppState {
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn estop_repository(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::EstopRepository> {
+    pub(crate) fn estop_repository(
+        &self,
+    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::EstopRepository> {
         self.estop_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
@@ -401,37 +440,49 @@ impl AppState {
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn assistants(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::AssistantRepository> {
+    pub(crate) fn assistants(
+        &self,
+    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::AssistantRepository> {
         self.assistant_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn capabilities(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityRepository> {
+    pub(crate) fn capabilities(
+        &self,
+    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityRepository> {
         self.capability_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn learning(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::LearningRepository> {
+    pub(crate) fn learning(
+        &self,
+    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::LearningRepository> {
         self.learning_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn workflows(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::WorkflowRepository> {
+    pub(crate) fn workflows(
+        &self,
+    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::WorkflowRepository> {
         self.workflow_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn group_graph(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository> {
+    pub(crate) fn group_graph(
+        &self,
+    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository> {
         self.group_graph_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn groups(&self) -> std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository> {
+    pub(crate) fn groups(
+        &self,
+    ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository> {
         self.group_graph()
     }
 
@@ -722,26 +773,31 @@ pub struct Extras {
     /// Optional backend for run status and replayable event journals.
     pub run_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository>>,
     /// Optional backend for persisted model-routing decisions.
-    pub routing_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RoutingRepository>>,
+    pub routing_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RoutingRepository>>,
     /// Optional backend for agent profile and delegation target reads.
     pub bot_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotRepository>>,
-    pub delegation_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::DelegationRepository>>,
+    pub delegation_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::DelegationRepository>>,
     /// Optional owner-scoped backend for durable swarm lifecycle and membership.
     pub swarm_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SwarmRepository>>,
     /// Optional backend for workforce direct and swarm messages.
     pub agent_message_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>>,
     /// Optional backend for workforce bot settings and routines.
-    pub bot_config_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotConfigRepository>>,
+    pub bot_config_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::BotConfigRepository>>,
     /// Optional backend for adopted and managed subagent records.
     pub managed_subagent_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ManagedSubagentRepository>>,
     /// Optional owner-scoped durable goal/task repository.
     pub task_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>>,
     /// Optional owner-scoped store for external MCP task handles.
-    pub mcp_task_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::McpTaskRepository>>,
+    pub mcp_task_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::McpTaskRepository>>,
     /// Optional primary-database backend for war-room records and transcripts.
-    pub war_room_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WarRoomRepository>>,
+    pub war_room_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WarRoomRepository>>,
     /// Host lifecycle reports whether the MCP task worker is running.
     pub mcp_task_worker_available: bool,
     /// Host lifecycle reports whether the durable agent task worker is running.
@@ -752,17 +808,22 @@ pub struct Extras {
     pub goal_contract_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GoalContractRepository>>,
     /// Optional owner-scoped write-ahead tool invocation ledger.
-    pub tool_ledger_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository>>,
+    pub tool_ledger_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository>>,
     /// Optional backend for approval creation, decisions and one-time consumption.
-    pub approval_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ApprovalRepository>>,
+    pub approval_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ApprovalRepository>>,
     /// Optional backend for accounts, sessions and personal access tokens.
-    pub identity_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::IdentityRepository>>,
+    pub identity_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::IdentityRepository>>,
     /// Optional backend for owner checks and account resource claims.
-    pub ownership_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>>,
+    pub ownership_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository>>,
     /// Optional backend for provider usage observations and aggregates.
     pub usage_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::UsageRepository>>,
     /// Optional backend for the cursor-addressable audit stream.
-    pub audit_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>>,
+    pub audit_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>>,
     /// The durable agent harness (`phoenix.durable` plugin), when enabled.
     /// Mounts the `/api/durable/*` REST + SSE surface.
     pub durable: Option<phoenix_durable_api::DurableState>,
@@ -775,7 +836,8 @@ pub struct Extras {
     pub notification_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::NotificationRepository>>,
     /// Optional backend for installation-level benchmarks and operator credential requests.
-    pub operations_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OperationsRepository>>,
+    pub operations_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OperationsRepository>>,
     /// Optional persistence for repair attempts and human handoffs.
     pub repair_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RepairRepository>>,
     /// Optional persistence for emergency-stop sentinels.
@@ -785,44 +847,57 @@ pub struct Extras {
     /// Optional backend for installed-skill metadata and curation records.
     pub skill_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SkillRepository>>,
     /// Optional persistence for OpenAI-compatible assistant API mappings and resources.
-    pub assistant_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AssistantRepository>>,
+    pub assistant_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AssistantRepository>>,
     /// Optional backend for self-evolution experiments, evaluations, candidates and versions.
-    pub evolution_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::EvolutionRepository>>,
+    pub evolution_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::EvolutionRepository>>,
     /// Optional backend for capability profiles, records and compositions.
-    pub capability_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityRepository>>,
+    pub capability_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityRepository>>,
     /// Optional backend for feedback, decisions, and persisted beliefs.
-    pub learning_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::LearningRepository>>,
+    pub learning_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::LearningRepository>>,
     /// Durable workflow persistence backend.
-    pub workflow_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorkflowRepository>>,
+    pub workflow_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorkflowRepository>>,
     /// Optional backend for nested group parent links and message relays.
-    pub group_graph_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>>,
+    pub group_graph_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>>,
     /// Optional backend for owner-scoped project CRUD.
-    pub project_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProjectRepository>>,
+    pub project_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProjectRepository>>,
     /// SurrealDB-backed proactive candidate agenda.
     pub proactive_candidate_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProactiveCandidateRepository>>,
     /// Optional owner-scoped peer network persistence.
     pub peer_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::PeerRepository>>,
     /// Health checks for the selected primary database.
-    pub health_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::StorageHealthRepository>>,
+    pub health_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::StorageHealthRepository>>,
     /// Optional backend for the turn scorecards. Without one the SQLite store
     /// facade records them.
-    pub scorecard_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScorecardRepository>>,
+    pub scorecard_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScorecardRepository>>,
     /// The goal-driven autopilot, when `[autonomy] enabled` is set.
     pub autopilot: Option<std::sync::Arc<phoenix_orchestrator::goal_engine::GoalEngine>>,
     /// Owner-scoped artifact lineage backend.
-    pub artifact_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>>,
+    pub artifact_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>>,
     /// SurrealDB-only file write reservations and conflict detection.
-    pub file_intent_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::FileIntentRepository>>,
+    pub file_intent_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::FileIntentRepository>>,
     /// SurrealDB-only versioned plan evolution during execution.
     pub plan_evolution_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::PlanEvolutionRepository>>,
     /// SurrealDB-only goal assessment and hill-climbing ledger.
-    pub assessment_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AssessmentRepository>>,
+    pub assessment_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::AssessmentRepository>>,
     /// SurrealDB-only declared file/artifact scope registry and enforcement.
     pub scope_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ScopeRepository>>,
     /// SurrealDB-only isolated worktree tracking and integration.
-    pub worktree_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorktreeRepository>>,
+    pub worktree_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::WorktreeRepository>>,
     /// SurrealDB-only durable session snapshots and import adapters.
     pub session_snapshot_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::SessionSnapshotRepository>>,
@@ -830,12 +905,14 @@ pub struct Extras {
     pub provider_diagnostics_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProviderDiagnosticsRepository>>,
     /// SurrealDB-only persistent run recovery and reconciliation.
-    pub run_recovery_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RunRecoveryRepository>>,
+    pub run_recovery_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::RunRecoveryRepository>>,
     /// SurrealDB-only background/overnight run control.
     pub overnight_run_repository:
         Option<std::sync::Arc<dyn phoenix_storage_surrealdb::OvernightRunRepository>>,
     /// Company documents and append-only ticks use SurrealDB when configured.
-    pub company_os_repository: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CompanyOsRepository>>,
+    pub company_os_repository:
+        Option<std::sync::Arc<dyn phoenix_storage_surrealdb::CompanyOsRepository>>,
 }
 
 /// A named API surface owned by a plugin.
@@ -901,15 +978,13 @@ impl PluginApiRoutes {
     pub fn from_contribution(
         contribution: phoenix_plugins::ApiRouteContribution,
     ) -> Result<Self, String> {
-        let router = contribution
-            .downcast_router::<Router>()
-            .ok_or_else(|| {
-                format!(
-                    "plugin {} contributed an unsupported router type for namespace {}",
-                    contribution.plugin_id(),
-                    contribution.namespace(),
-                )
-            })?;
+        let router = contribution.downcast_router::<Router>().ok_or_else(|| {
+            format!(
+                "plugin {} contributed an unsupported router type for namespace {}",
+                contribution.plugin_id(),
+                contribution.namespace(),
+            )
+        })?;
         Self::new(
             contribution.plugin_id(),
             contribution.namespace(),
@@ -981,24 +1056,30 @@ pub fn router_with_extras(
             .into_iter()
             .partition(|surface| surface.plugin_id == "phoenix.swarm.core");
     tools
-        .register_plugin_tool(std::sync::Arc::new(routes::subagent_batches::BatchTaskTool::new(
-            config.clone(),
-            extras.capability_ledger.clone(),
-            extras.conversation_repository.clone(),
-            extras.bot_repository.clone(),
-            subagent_batch_recovery_notify.clone(),
-        )))
+        .register_plugin_tool(std::sync::Arc::new(
+            routes::subagent_batches::BatchTaskTool::new(
+                config.clone(),
+                extras.capability_ledger.clone(),
+                extras.conversation_repository.clone(),
+                extras.bot_repository.clone(),
+                subagent_batch_recovery_notify.clone(),
+            ),
+        ))
         .unwrap_or_else(|error| panic!("failed to register the durable batch tool: {error}"));
     tools
-        .register_plugin_tool(std::sync::Arc::new(phoenix_tools::bot_work_journal::BotWorkJournalTool::new(
-            extras.capability_ledger.clone(),
-            extras.bot_repository.clone(),
-        )))
-        .unwrap_or_else(|error| panic!("failed to register the SurrealDB bot journal tool: {error}"));
+        .register_plugin_tool(std::sync::Arc::new(
+            phoenix_tools::bot_work_journal::BotWorkJournalTool::new(
+                extras.capability_ledger.clone(),
+                extras.bot_repository.clone(),
+            ),
+        ))
+        .unwrap_or_else(|error| {
+            panic!("failed to register the SurrealDB bot journal tool: {error}")
+        });
     tools
-        .register_plugin_tool(std::sync::Arc::new(phoenix_tools::group_chat::GroupChatTool::new(
-            extras.group_graph_repository.clone(),
-        )))
+        .register_plugin_tool(std::sync::Arc::new(
+            phoenix_tools::group_chat::GroupChatTool::new(extras.group_graph_repository.clone()),
+        ))
         .unwrap_or_else(|error| panic!("failed to register the durable group chat tool: {error}"));
     if let Some(repository) = extras.session_search_repository.clone() {
         tools = tools.with_session_search_repository(repository);
@@ -1031,9 +1112,8 @@ pub fn router_with_extras(
     if let Some(token) = config.server.api_token.as_ref() {
         configured_secrets.push(token.expose());
     }
-    let memory_redactor = std::sync::Arc::new(
-        phoenix_security::Redactor::new().with_secrets(&configured_secrets),
-    );
+    let memory_redactor =
+        std::sync::Arc::new(phoenix_security::Redactor::new().with_secrets(&configured_secrets));
     let memory = if let Some(service) = extras.memory_service.as_ref() {
         service
             .as_ref()
@@ -1051,10 +1131,11 @@ pub fn router_with_extras(
             // retrieval work; the local embedder is the fallback when none is configured.
             .with_embedder(phoenix_memory::embedder_for(&config))
     };
-    let approval_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ApprovalRepository> = extras
-        .approval_repository
-        .clone()
-        .unwrap_or_else(|| std::sync::Arc::new(store.clone()));
+    let approval_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ApprovalRepository> =
+        extras
+            .approval_repository
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(store.clone()));
     let api_token = config.server.api_token.clone();
     let auth_enabled = config.auth.enabled;
     let auth = match extras.identity_repository.clone() {
@@ -1066,10 +1147,11 @@ pub fn router_with_extras(
     let browser_origin_policy = std::sync::Arc::new(config.server.clone());
     let voice_tickets = routes::voice_session::VoiceTickets::default();
     let middleware_voice_tickets = voice_tickets.clone();
-    let ownership_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository> = extras
-        .ownership_repository
-        .clone()
-        .unwrap_or_else(|| std::sync::Arc::new(store.clone()));
+    let ownership_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::OwnershipRepository> =
+        extras
+            .ownership_repository
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(store.clone()));
     let state_ownership_repository = ownership_repository.clone();
     // Legacy API constructors have no plugin inventory and retain their historical memory
     // capability. Once a host supplies an inventory, the core memory plugin's active state is
@@ -1104,36 +1186,32 @@ pub fn router_with_extras(
     // own routes and every plugin-contributed one — sits behind the identical middleware.
     // The layer is cloned per surface; the policy itself has exactly one definition.
     let auth_middleware = {
-        let static_token = api_token
-            .as_ref()
-            .map(|token| token.expose().to_string());
+        let static_token = api_token.as_ref().map(|token| token.expose().to_string());
         let middleware_auth = auth_for_middleware.clone();
         let middleware_tickets = middleware_voice_tickets.clone();
         let middleware_ownership = ownership_repository.clone();
         let middleware_origin_policy = browser_origin_policy.clone();
-        middleware::from_fn(
-            move |headers: HeaderMap, request, next: Next| {
-                let static_token = static_token.clone();
-                let middleware_auth = middleware_auth.clone();
-                let middleware_tickets = middleware_tickets.clone();
-                let middleware_ownership = middleware_ownership.clone();
-                let middleware_origin_policy = middleware_origin_policy.clone();
-                async move {
-                    authenticate(
-                        headers,
-                        request,
-                        next,
-                        static_token.as_deref().unwrap_or_default(),
-                        middleware_auth,
-                        middleware_ownership,
-                        auth_enabled,
-                        middleware_tickets,
-                        middleware_origin_policy,
-                    )
-                    .await
-                }
-            },
-        )
+        middleware::from_fn(move |headers: HeaderMap, request, next: Next| {
+            let static_token = static_token.clone();
+            let middleware_auth = middleware_auth.clone();
+            let middleware_tickets = middleware_tickets.clone();
+            let middleware_ownership = middleware_ownership.clone();
+            let middleware_origin_policy = middleware_origin_policy.clone();
+            async move {
+                authenticate(
+                    headers,
+                    request,
+                    next,
+                    static_token.as_deref().unwrap_or_default(),
+                    middleware_auth,
+                    middleware_ownership,
+                    auth_enabled,
+                    middleware_tickets,
+                    middleware_origin_policy,
+                )
+                .await
+            }
+        })
     };
     let app = Router::new()
         .route("/api/health", get(health))
@@ -1309,7 +1387,10 @@ pub fn router_with_extras(
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "apps/frontend/dist".to_string());
-    let app = if std::path::Path::new(&frontend_dir).join("index.html").exists() {
+    let app = if std::path::Path::new(&frontend_dir)
+        .join("index.html")
+        .exists()
+    {
         frontend::attach(app, std::path::Path::new(&frontend_dir))
     } else {
         app.route("/", get(frontend_redirect))
@@ -1317,187 +1398,189 @@ pub fn router_with_extras(
     // Production security headers on every response.
     let app = app.layer(middleware::from_fn(security_headers));
     let app_state = AppState {
-            store: store.clone(),
-            background_job_dispatcher: background_jobs::BackgroundJobDispatcher::new(
-                std::sync::Arc::new(tokio::sync::Semaphore::new(background_job_capacity)),
-            ),
-            background_job_queue_admission: std::sync::Arc::new(tokio::sync::Semaphore::new(
-                background_job_queue_capacity,
-            )),
-            background_job_cancellations: std::sync::Arc::default(),
-            channels: std::sync::Arc::new(tokio::sync::RwLock::new(
-                phoenix_channels::ChannelManager::new(store.clone()),
-            )),
-            a2a_cards: std::sync::Arc::default(),
-            council_cases: std::sync::Arc::default(),
-            capability_ledger: extras.capability_ledger.clone(),
-            config: config.clone(),
-            autopilot: extras.autopilot,
-            agent: {
-                // The stateful-agent layer rides the agent runner, so the agent
-                // sees its own memory blocks and the transcript search tool.
-                let runner =
-                    AgentRunner::new(store.clone(), config, model_router.clone(), tools.clone());
-                let runner = if extras.memory_service.is_none() && memory_plugin_available {
-                    match extras.memory_repository.clone() {
-                        Some(repository) => runner.with_memory_repository(repository),
-                        None => runner,
-                    }
-                } else {
-                    runner
-                };
-                let runner = match extras.conversation_repository.clone() {
-                    Some(repository) => runner.with_conversation_repository(repository),
+        store: store.clone(),
+        background_job_dispatcher: background_jobs::BackgroundJobDispatcher::new(
+            std::sync::Arc::new(tokio::sync::Semaphore::new(background_job_capacity)),
+        ),
+        background_job_queue_admission: std::sync::Arc::new(tokio::sync::Semaphore::new(
+            background_job_queue_capacity,
+        )),
+        background_job_cancellations: std::sync::Arc::default(),
+        channels: std::sync::Arc::new(tokio::sync::RwLock::new(
+            phoenix_channels::ChannelManager::new(store.clone()),
+        )),
+        a2a_cards: std::sync::Arc::default(),
+        council_cases: std::sync::Arc::default(),
+        capability_ledger: extras.capability_ledger.clone(),
+        config: config.clone(),
+        autopilot: extras.autopilot,
+        agent: {
+            // The stateful-agent layer rides the agent runner, so the agent
+            // sees its own memory blocks and the transcript search tool.
+            let runner =
+                AgentRunner::new(store.clone(), config, model_router.clone(), tools.clone());
+            let runner = if extras.memory_service.is_none() && memory_plugin_available {
+                match extras.memory_repository.clone() {
+                    Some(repository) => runner.with_memory_repository(repository),
                     None => runner,
-                };
-                let runner = match extras.cross_session_repository.clone() {
-                    Some(repository) => runner.with_cross_session_repository(repository),
-                    None => runner,
-                };
-                let runner = match extras.context_window_repository.clone() {
-                    Some(repository) => runner.with_context_window_repository(repository),
-                    None => runner,
-                };
-                let runner = match extras.run_repository.clone() {
-                    Some(repository) => runner.with_run_repository(repository),
-                    None => runner,
-                };
-                let runner = match extras.routing_repository.clone() {
-                    Some(repository) => runner.with_routing_repository(repository),
-                    None => runner,
-                };
-                let runner = match extras.bot_repository.clone() {
-                    Some(repository) => runner.with_bot_repository(repository),
-                    None => runner,
-                };
-                let runner = match extras.task_repository.clone() {
-                    Some(repository) => runner.with_task_repository(repository),
-                    None => runner,
-                };
-                let runner = match extras.goal_repository.clone() {
-                    Some(repository) => runner.with_goal_repository(repository),
-                    None => runner,
-                };
-                let runner = match extras.tool_ledger_repository.clone() {
-                    Some(repository) => runner.with_tool_ledger_repository(repository),
-                    None => runner,
-                };
-                let runner = runner.with_approval_repository(approval_repository.clone());
-                let runner = match extras.estop_repository.clone() {
-                    Some(repository) => runner.with_estop_repository(repository),
-                    None => runner,
-                };
-                let runner = match extras.audit_repository.clone() {
-                    Some(repository) => runner.with_audit_repository(repository),
-                    None => runner,
-                };
-                let runner = match extras.scorecard_repository.clone() {
-                    Some(repository) => runner.with_scorecard_repository(repository),
-                    // No SurrealDB scorecard store injected: scorecards are
-                    // judged but not recorded (fail-closed), never rerouted
-                    // to another store.
-                    None => runner,
-                };
-                let runner = match extras.letta.clone() {
-                    Some(service) => runner.with_letta(service),
-                    None => runner,
-                };
-                if let (Some(conversations), Some(runs)) = (
-                    extras.conversation_repository.clone(),
-                    extras.run_repository.clone(),
-                ) {
-                    if let Some(service) = tools.runtime_service::<
-                        phoenix_mcp::tasks::service::McpTaskService,
-                    >() {
-                        service.set_notification_runtime(std::sync::Arc::new(
-                            routes::mcp_tasks::McpTaskAgentNotifier::new(
-                                runner.clone(), conversations, runs,
-                            ),
-                        ));
-                    }
                 }
+            } else {
                 runner
-            },
-            tools,
-            voice_tickets,
-            vitals_sampler: std::sync::Arc::new(tokio::sync::Mutex::new(
-                phoenix_vitals::Sampler::new(),
-            )),
-            plugin_statuses,
-            plugin_health_checker: extras.plugin_health_checker,
-            memory_plugin_available,
-            memory_repository_injected: extras.memory_repository.is_some(),
-            memory,
-            conversation_repository: extras.conversation_repository,
-            cross_session_repository: extras.cross_session_repository,
-            session_search_repository: extras.session_search_repository,
-            context_window_repository: extras.context_window_repository,
-            run_repository: extras.run_repository,
-            routing_repository: extras.routing_repository,
-            task_repository: extras.task_repository,
-            mcp_task_repository: extras.mcp_task_repository,
-            war_room_repository: extras.war_room_repository,
-            mcp_task_worker_available: extras.mcp_task_worker_available,
-            task_worker_available: extras.task_worker_available,
-            swarm_repository: extras.swarm_repository,
-            bot_repository: extras.bot_repository,
-            delegation_repository: extras.delegation_repository,
-            agent_message_repository: extras.agent_message_repository,
-            bot_config_repository: extras.bot_config_repository,
-            managed_subagent_repository: extras.managed_subagent_repository,
-            goal_repository: extras.goal_repository,
-            goal_contract_repository: extras.goal_contract_repository,
-            tool_ledger_repository: extras.tool_ledger_repository,
-            approval_repository: approval_repository.clone(),
-            ownership_repository: state_ownership_repository,
-            usage_repository: extras.usage_repository,
-            audit_repository: extras.audit_repository,
-            scheduled_job_repository: extras.scheduled_job_repository,
-            cron_repository: extras.cron_repository,
-            notification_repository: extras.notification_repository,
-            operations_repository: extras.operations_repository,
-            repair_repository: extras.repair_repository,
-            estop_repository: extras.estop_repository,
-            mod_repository: extras.mod_repository,
-            skill_repository: extras.skill_repository,
-            assistant_repository: extras.assistant_repository,
-            evolution_repository: extras
-                .evolution_repository
-                .unwrap_or_else(|| std::sync::Arc::new(store.clone())),
-            capability_repository: extras.capability_repository,
-            learning_repository: extras.learning_repository,
-            workflow_repository: extras.workflow_repository,
-            group_graph_repository: extras.group_graph_repository,
-            project_repository: extras.project_repository,
-            proactive_candidate_repository: extras.proactive_candidate_repository,
-            peer_repository: extras.peer_repository,
-            peer_discovery_runtime: std::sync::Arc::new(
-                routes::parity::peer_discovery::PeerDiscoveryRuntime::default(),
-            ),
-            peer_agent_turn_admission: std::sync::Arc::new(tokio::sync::Mutex::new(0)),
-            subagent_batch_recovery_notify,
-            health_repository: extras.health_repository,
-            scorecard_repository: extras.scorecard_repository.clone(),
-            artifact_repository: extras.artifact_repository.clone(),
-            file_intent_repository: extras.file_intent_repository.clone(),
-            plan_evolution_repository: extras.plan_evolution_repository.clone(),
-            assessment_repository: extras.assessment_repository.clone(),
-            scope_repository: extras.scope_repository.clone(),
-            worktree_repository: extras.worktree_repository.clone(),
-            session_snapshot_repository: extras.session_snapshot_repository.clone(),
-            provider_diagnostics_repository: extras.provider_diagnostics_repository.clone(),
-            run_recovery_repository: extras.run_recovery_repository.clone(),
-            overnight_run_repository: extras.overnight_run_repository.clone(),
-            company_os_repository: extras.company_os_repository.clone(),
-            models: model_router,
-            auth,
-            automations: extras.automations.unwrap_or_else(|| {
-                phoenix_automations::AutomationService::new(std::sync::Arc::new(store.clone()))
-            }),
-            capture: extras.capture,
-            letta: extras.letta,
-            graph: extras.graph,
-        };
+            };
+            let runner = match extras.conversation_repository.clone() {
+                Some(repository) => runner.with_conversation_repository(repository),
+                None => runner,
+            };
+            let runner = match extras.cross_session_repository.clone() {
+                Some(repository) => runner.with_cross_session_repository(repository),
+                None => runner,
+            };
+            let runner = match extras.context_window_repository.clone() {
+                Some(repository) => runner.with_context_window_repository(repository),
+                None => runner,
+            };
+            let runner = match extras.run_repository.clone() {
+                Some(repository) => runner.with_run_repository(repository),
+                None => runner,
+            };
+            let runner = match extras.routing_repository.clone() {
+                Some(repository) => runner.with_routing_repository(repository),
+                None => runner,
+            };
+            let runner = match extras.bot_repository.clone() {
+                Some(repository) => runner.with_bot_repository(repository),
+                None => runner,
+            };
+            let runner = match extras.task_repository.clone() {
+                Some(repository) => runner.with_task_repository(repository),
+                None => runner,
+            };
+            let runner = match extras.goal_repository.clone() {
+                Some(repository) => runner.with_goal_repository(repository),
+                None => runner,
+            };
+            let runner = match extras.tool_ledger_repository.clone() {
+                Some(repository) => runner.with_tool_ledger_repository(repository),
+                None => runner,
+            };
+            let runner = runner.with_approval_repository(approval_repository.clone());
+            let runner = match extras.estop_repository.clone() {
+                Some(repository) => runner.with_estop_repository(repository),
+                None => runner,
+            };
+            let runner = match extras.audit_repository.clone() {
+                Some(repository) => runner.with_audit_repository(repository),
+                None => runner,
+            };
+            let runner = match extras.scorecard_repository.clone() {
+                Some(repository) => runner.with_scorecard_repository(repository),
+                // No SurrealDB scorecard store injected: scorecards are
+                // judged but not recorded (fail-closed), never rerouted
+                // to another store.
+                None => runner,
+            };
+            let runner = match extras.letta.clone() {
+                Some(service) => runner.with_letta(service),
+                None => runner,
+            };
+            if let (Some(conversations), Some(runs)) = (
+                extras.conversation_repository.clone(),
+                extras.run_repository.clone(),
+            ) {
+                if let Some(service) =
+                    tools.runtime_service::<phoenix_mcp::tasks::service::McpTaskService>()
+                {
+                    service.set_notification_runtime(std::sync::Arc::new(
+                        routes::mcp_tasks::McpTaskAgentNotifier::new(
+                            runner.clone(),
+                            conversations,
+                            runs,
+                        ),
+                    ));
+                }
+            }
+            runner
+        },
+        tools,
+        voice_tickets,
+        vitals_sampler: std::sync::Arc::new(
+            tokio::sync::Mutex::new(phoenix_vitals::Sampler::new()),
+        ),
+        plugin_statuses,
+        plugin_health_checker: extras.plugin_health_checker,
+        memory_plugin_available,
+        memory_repository_injected: extras.memory_repository.is_some(),
+        memory,
+        conversation_repository: extras.conversation_repository,
+        cross_session_repository: extras.cross_session_repository,
+        session_search_repository: extras.session_search_repository,
+        context_window_repository: extras.context_window_repository,
+        run_repository: extras.run_repository,
+        routing_repository: extras.routing_repository,
+        task_repository: extras.task_repository,
+        mcp_task_repository: extras.mcp_task_repository,
+        war_room_repository: extras.war_room_repository,
+        mcp_task_worker_available: extras.mcp_task_worker_available,
+        task_worker_available: extras.task_worker_available,
+        swarm_repository: extras.swarm_repository,
+        bot_repository: extras.bot_repository,
+        delegation_repository: extras.delegation_repository,
+        agent_message_repository: extras.agent_message_repository,
+        bot_config_repository: extras.bot_config_repository,
+        managed_subagent_repository: extras.managed_subagent_repository,
+        goal_repository: extras.goal_repository,
+        goal_contract_repository: extras.goal_contract_repository,
+        tool_ledger_repository: extras.tool_ledger_repository,
+        approval_repository: approval_repository.clone(),
+        ownership_repository: state_ownership_repository,
+        usage_repository: extras.usage_repository,
+        audit_repository: extras.audit_repository,
+        scheduled_job_repository: extras.scheduled_job_repository,
+        cron_repository: extras.cron_repository,
+        notification_repository: extras.notification_repository,
+        operations_repository: extras.operations_repository,
+        repair_repository: extras.repair_repository,
+        estop_repository: extras.estop_repository,
+        mod_repository: extras.mod_repository,
+        skill_repository: extras.skill_repository,
+        assistant_repository: extras.assistant_repository,
+        evolution_repository: extras
+            .evolution_repository
+            .unwrap_or_else(|| std::sync::Arc::new(store.clone())),
+        capability_repository: extras.capability_repository,
+        learning_repository: extras.learning_repository,
+        workflow_repository: extras.workflow_repository,
+        group_graph_repository: extras.group_graph_repository,
+        project_repository: extras.project_repository,
+        proactive_candidate_repository: extras.proactive_candidate_repository,
+        peer_repository: extras.peer_repository,
+        peer_discovery_runtime: std::sync::Arc::new(
+            routes::parity::peer_discovery::PeerDiscoveryRuntime::default(),
+        ),
+        peer_agent_turn_admission: std::sync::Arc::new(tokio::sync::Mutex::new(0)),
+        subagent_batch_recovery_notify,
+        health_repository: extras.health_repository,
+        scorecard_repository: extras.scorecard_repository.clone(),
+        artifact_repository: extras.artifact_repository.clone(),
+        file_intent_repository: extras.file_intent_repository.clone(),
+        plan_evolution_repository: extras.plan_evolution_repository.clone(),
+        assessment_repository: extras.assessment_repository.clone(),
+        scope_repository: extras.scope_repository.clone(),
+        worktree_repository: extras.worktree_repository.clone(),
+        session_snapshot_repository: extras.session_snapshot_repository.clone(),
+        provider_diagnostics_repository: extras.provider_diagnostics_repository.clone(),
+        run_recovery_repository: extras.run_recovery_repository.clone(),
+        overnight_run_repository: extras.overnight_run_repository.clone(),
+        company_os_repository: extras.company_os_repository.clone(),
+        models: model_router,
+        auth,
+        automations: extras.automations.unwrap_or_else(|| {
+            phoenix_automations::AutomationService::new(std::sync::Arc::new(store.clone()))
+        }),
+        capture: extras.capture,
+        letta: extras.letta,
+        graph: extras.graph,
+    };
     let app = app.with_state(app_state.clone());
     routes::parity::peer_discovery::start_responder(app_state.clone());
     routes::parity::peer_discovery::start_mdns(app_state.clone());
@@ -1526,15 +1609,13 @@ pub fn router_with_extras(
     // host's credentials — the parity gap this wrapping exists to prevent. Surfaces that
     // enforce their own credential scheme (durable adapter, Swarm worker API) are merged
     // without the shared layers, exactly where they were before the seam.
-    let app = plugin_routes
-        .into_iter()
-        .fold(app, |app, contribution| {
-            let surface = contribution
-                .router
-                .layer(auth_middleware.clone())
-                .layer(middleware::from_fn(security_headers));
-            app.nest(&contribution.namespace, surface)
-        });
+    let app = plugin_routes.into_iter().fold(app, |app, contribution| {
+        let surface = contribution
+            .router
+            .layer(auth_middleware.clone())
+            .layer(middleware::from_fn(security_headers));
+        app.nest(&contribution.namespace, surface)
+    });
     let app = self_authed_routes
         .into_iter()
         .fold(app, |app, contribution| app.merge(contribution.router));
@@ -1696,15 +1777,10 @@ mod plugin_route_seam_e2e_tests {
             manifest
         }
 
-        async fn activate(
-            &self,
-            context: phoenix_plugins::PluginContext,
-        ) -> Result<(), String> {
+        async fn activate(&self, context: phoenix_plugins::PluginContext) -> Result<(), String> {
             let router: Router = Router::new().route(
                 "/probe",
-                get(|| async {
-                    axum::Json(serde_json::json!({"plugin": "phoenix.test.seam"}))
-                }),
+                get(|| async { axum::Json(serde_json::json!({"plugin": "phoenix.test.seam"})) }),
             );
             context
                 .register_required_route(NAMESPACE, router)
@@ -1769,7 +1845,10 @@ mod plugin_route_seam_e2e_tests {
         host.mount(vec![Arc::new(SeamProbePlugin)], &config)
             .await
             .unwrap();
-        assert_eq!(host.statuses()[0].state, phoenix_plugins::PluginState::Active);
+        assert_eq!(
+            host.statuses()[0].state,
+            phoenix_plugins::PluginState::Active
+        );
 
         // 2. Mount: the host adopts the contribution exactly like serve composition does.
         let mut extras = Extras::default();
@@ -1782,14 +1861,19 @@ mod plugin_route_seam_e2e_tests {
 
         // 3. The surface requires the same bearer credential as the host's own routes and
         //    carries the host's security headers: it is inside the shared middleware.
-        assert_eq!(probe(&app, None).await.status(), axum::http::StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            probe(&app, None).await.status(),
+            axum::http::StatusCode::UNAUTHORIZED
+        );
         let response = probe(&app, Some(API_TOKEN)).await;
         assert_eq!(response.status(), axum::http::StatusCode::OK);
         assert_eq!(
             response.headers()[axum::http::header::X_CONTENT_TYPE_OPTIONS],
             "nosniff"
         );
-        let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
         let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(value["plugin"], "phoenix.test.seam");
 
@@ -1829,10 +1913,7 @@ mod plugin_route_seam_e2e_tests {
             ) -> Result<(), String> {
                 let router: Router = Router::new();
                 context
-                    .register_required_route(
-                        "/api/plugins/phoenix.test.victim/v1",
-                        router,
-                    )
+                    .register_required_route("/api/plugins/phoenix.test.victim/v1", router)
                     .map_err(|error| error.to_string())
             }
         }
@@ -1892,34 +1973,51 @@ async fn authenticate(
     // Comparing only Origin to Host would allow DNS-rebinding a loopback host.
     if cookies.contains_key(auth.cookie_name())
         && auth::bearer_token(&headers).is_none()
-        && !matches!(*request.method(), axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS)
+        && !matches!(
+            *request.method(),
+            axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
+        )
         && !http_security::origin_allowed(&browser_origin_policy, &headers, false)
     {
-        return api_error(StatusCode::FORBIDDEN, "cookie-authenticated mutations require a trusted browser Origin");
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "cookie-authenticated mutations require a trusted browser Origin",
+        );
     }
     let ticket = if path == "/api/multimodal/voice"
-        && headers.get(header::UPGRADE).and_then(|value| value.to_str().ok()).is_some_and(|value| value.eq_ignore_ascii_case("websocket")) {
+        && headers
+            .get(header::UPGRADE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
+    {
         match voice_tickets.resolve(request.uri(), &headers) {
             Ok(principal) => principal,
-            Err(()) => return api_error(StatusCode::UNAUTHORIZED, "invalid or expired voice session ticket"),
+            Err(()) => {
+                return api_error(
+                    StatusCode::UNAUTHORIZED,
+                    "invalid or expired voice session ticket",
+                )
+            }
         }
-    } else { None };
+    } else {
+        None
+    };
     let principal = if let Some(principal) = ticket {
         principal
     } else {
         match auth.resolve(&headers, &cookies).await {
-        Ok(principal) => principal,
-        Err(error) => {
-            if !is_api || is_preflight || is_probe || is_public_auth_route(&path) {
-                return next.run(request).await;
+            Ok(principal) => principal,
+            Err(error) => {
+                if !is_api || is_preflight || is_probe || is_public_auth_route(&path) {
+                    return next.run(request).await;
+                }
+                let mut response = api_error(StatusCode::UNAUTHORIZED, &error.public_message());
+                response.headers_mut().insert(
+                    header::WWW_AUTHENTICATE,
+                    axum::http::HeaderValue::from_static("Bearer"),
+                );
+                return response;
             }
-            let mut response = api_error(StatusCode::UNAUTHORIZED, &error.public_message());
-            response.headers_mut().insert(
-                header::WWW_AUTHENTICATE,
-                axum::http::HeaderValue::from_static("Bearer"),
-            );
-            return response;
-        }
         }
     };
 
@@ -1950,13 +2048,7 @@ async fn authenticate(
             // Ownership: a resource owned by another account is neither readable nor writable
             // here. A resource that does not exist is left to the handler, which answers `404`
             // for a well-formed identifier and `400` for a malformed one.
-            match ownership::check(
-                ownership_repository.as_ref(),
-                &principal,
-                &path,
-            )
-            .await
-            {
+            match ownership::check(ownership_repository.as_ref(), &principal, &path).await {
                 ownership::OwnershipVerdict::Allowed => {}
                 ownership::OwnershipVerdict::Forbidden => {
                     return api_error(
@@ -2051,10 +2143,15 @@ async fn security_headers(request: Request, next: Next) -> Response {
     let headers = response.headers_mut();
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
     headers.insert(header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
-    headers.insert(header::REFERRER_POLICY, "strict-origin-when-cross-origin".parse().unwrap());
+    headers.insert(
+        header::REFERRER_POLICY,
+        "strict-origin-when-cross-origin".parse().unwrap(),
+    );
     headers.insert(
         header::HeaderName::from_static("permissions-policy"),
-        "microphone=(self), camera=(self), geolocation=()".parse().unwrap(),
+        "microphone=(self), camera=(self), geolocation=()"
+            .parse()
+            .unwrap(),
     );
     // HSTS only when served over HTTPS; harmless otherwise but skip to avoid
     // breaking local HTTP dev.
@@ -2248,7 +2345,10 @@ async fn models(State(state): State<AppState>, principal: Principal) -> Response
     };
     for model in saved_models {
         let id = model.get("id").and_then(Value::as_str);
-        if !models.iter().any(|configured| configured.get("id").and_then(Value::as_str) == id) {
+        if !models
+            .iter()
+            .any(|configured| configured.get("id").and_then(Value::as_str) == id)
+        {
             models.push(model);
         }
     }
@@ -2279,7 +2379,12 @@ async fn model_detail(
     ) {
         return api_error(StatusCode::FORBIDDEN, "model read permission is required");
     }
-    if let Some(model) = state.config.models.iter().find(|model| model.id == model_id) {
+    if let Some(model) = state
+        .config
+        .models
+        .iter()
+        .find(|model| model.id == model_id)
+    {
         return Json(json!({
             "id": model.id,
             "provider": model.provider,
@@ -2292,13 +2397,17 @@ async fn model_detail(
             "tags": model.tags,
             "default": state.config.default_model.as_deref() == Some(model.id.as_str()),
             "runtime_applied": state.models.registry().get(&model.id).is_some(),
-        })).into_response();
+        }))
+        .into_response();
     }
     let saved_models = match saved_provider_models(&state, &principal).await {
         Ok(models) => models,
         Err(error) => return api_error(StatusCode::SERVICE_UNAVAILABLE, error.public_message()),
     };
-    match saved_models.into_iter().find(|model| model.get("id").and_then(Value::as_str) == Some(model_id.as_str())) {
+    match saved_models
+        .into_iter()
+        .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id.as_str()))
+    {
         Some(model) => Json(model).into_response(),
         None => api_error(StatusCode::NOT_FOUND, "configured model not found"),
     }
@@ -2326,7 +2435,11 @@ async fn saved_provider_models(
     let mut models = Vec::new();
     for record in records {
         if record.state == "removed"
-            || !record.body.get("configured").and_then(Value::as_bool).unwrap_or(true)
+            || !record
+                .body
+                .get("configured")
+                .and_then(Value::as_bool)
+                .unwrap_or(true)
         {
             continue;
         }
@@ -2336,7 +2449,11 @@ async fn saved_provider_models(
         let Some(ids) = record.body.get("models").and_then(Value::as_array) else {
             continue;
         };
-        let runtime_provider = state.config.providers.iter().find(|item| item.id == provider);
+        let runtime_provider = state
+            .config
+            .providers
+            .iter()
+            .find(|item| item.id == provider);
         let profile = profiles.get(provider);
         let catalog_entry = catalog.iter().find(|item| item.id == provider);
         let adapter_supported = provider == "custom"
@@ -2344,25 +2461,55 @@ async fn saved_provider_models(
             || catalog_entry
                 .and_then(|entry| entry.default_use.as_deref())
                 .is_some_and(|adapter| adapter.contains("ChatOpenAI"));
-        let endpoint_configured = record.body.get("base_url").and_then(Value::as_str).is_some_and(|url| !url.trim().is_empty())
-            || profile.is_some_and(|profile| profile.base_url.as_deref().is_some_and(|url| !url.trim().is_empty()))
-            || catalog_entry.is_some_and(|entry| entry.base_url.as_deref().is_some_and(|url| !url.trim().is_empty()));
-        let key_from_environment = record.body.get("api_key_env").and_then(Value::as_str).into_iter()
-            .chain(catalog_entry
-            .and_then(|entry| entry.key_env.as_deref())
-            .into_iter())
-            .chain(profile.into_iter().flat_map(|profile| profile.env_vars.iter().map(String::as_str)))
+        let endpoint_configured = record
+            .body
+            .get("base_url")
+            .and_then(Value::as_str)
+            .is_some_and(|url| !url.trim().is_empty())
+            || profile.is_some_and(|profile| {
+                profile
+                    .base_url
+                    .as_deref()
+                    .is_some_and(|url| !url.trim().is_empty())
+            })
+            || catalog_entry.is_some_and(|entry| {
+                entry
+                    .base_url
+                    .as_deref()
+                    .is_some_and(|url| !url.trim().is_empty())
+            });
+        let key_from_environment = record
+            .body
+            .get("api_key_env")
+            .and_then(Value::as_str)
+            .into_iter()
+            .chain(
+                catalog_entry
+                    .and_then(|entry| entry.key_env.as_deref())
+                    .into_iter(),
+            )
+            .chain(
+                profile
+                    .into_iter()
+                    .flat_map(|profile| profile.env_vars.iter().map(String::as_str)),
+            )
             .any(|name| std::env::var(name).is_ok_and(|value| !value.trim().is_empty()));
-        let vault_credential = if let Some(reference) = record.body.get("credential_ref").and_then(Value::as_str) {
-            match owner_ledger.get("credential_vault", reference).await? {
-                Some(credential) => credential.body.get("provider").and_then(Value::as_str) == Some(provider),
-                None => false,
-            }
-        } else {
-            false
-        };
-        let keyless = profile.is_some_and(|profile| profile.auth_type == phoenix_config::AuthType::None)
-            || provider_categories.get(provider).is_some_and(|category| category == "keyless_free");
+        let vault_credential =
+            if let Some(reference) = record.body.get("credential_ref").and_then(Value::as_str) {
+                match owner_ledger.get("credential_vault", reference).await? {
+                    Some(credential) => {
+                        credential.body.get("provider").and_then(Value::as_str) == Some(provider)
+                    }
+                    None => false,
+                }
+            } else {
+                false
+            };
+        let keyless = profile
+            .is_some_and(|profile| profile.auth_type == phoenix_config::AuthType::None)
+            || provider_categories
+                .get(provider)
+                .is_some_and(|category| category == "keyless_free");
         let header_auth = record
             .body
             .get("header_names")
@@ -2370,7 +2517,12 @@ async fn saved_provider_models(
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .any(|name| matches!(name.to_ascii_lowercase().as_str(), "authorization" | "x-api-key" | "api-key" | "x-auth-token"));
+            .any(|name| {
+                matches!(
+                    name.to_ascii_lowercase().as_str(),
+                    "authorization" | "x-api-key" | "api-key" | "x-auth-token"
+                )
+            });
         let credential_available = vault_credential
             || header_auth
             || runtime_provider.is_some_and(|item| !item.api_key.is_empty())
@@ -2382,15 +2534,29 @@ async fn saved_provider_models(
             if model_id.is_empty() || model_id.len() > 256 {
                 continue;
             }
-            let id = if provider == "custom" { model_id.to_owned() } else { format!("{provider}:{model_id}") };
+            let id = if provider == "custom" {
+                model_id.to_owned()
+            } else {
+                format!("{provider}:{model_id}")
+            };
             let selected = record.body.get("model_id").and_then(Value::as_str) == Some(model_id);
             let display_name = if selected {
-                record.body.get("display_name").and_then(Value::as_str).unwrap_or(model_id)
+                record
+                    .body
+                    .get("display_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or(model_id)
             } else {
                 model_id
             };
-            let category = provider_categories.get(provider).map(String::as_str).unwrap_or("custom");
-            let is_free = matches!(category, "keyless_free" | "recurring_free" | "free_gateway" | "trial_credits");
+            let category = provider_categories
+                .get(provider)
+                .map(String::as_str)
+                .unwrap_or("custom");
+            let is_free = matches!(
+                category,
+                "keyless_free" | "recurring_free" | "free_gateway" | "trial_credits"
+            );
             models.push(json!({
                 "id": id,
                 "name": id,
@@ -2782,10 +2948,11 @@ async fn list_agents(State(state): State<AppState>, principal: Principal) -> Res
         phoenix_core::SpecialistRole::Reviewer,
         phoenix_core::SpecialistRole::Tester,
     ];
-    let custom_agents = match routes::parity::agents_ext::custom_agent_catalog(&state, &principal).await {
-        Ok(agents) => agents,
-        Err(error) => return phoenix_error(error),
-    };
+    let custom_agents =
+        match routes::parity::agents_ext::custom_agent_catalog(&state, &principal).await {
+            Ok(agents) => agents,
+            Err(error) => return phoenix_error(error),
+        };
     Json(json!({
         "data": roles.into_iter().map(|role| json!({
             "id": role.as_str(),
@@ -2846,7 +3013,12 @@ async fn search_memory(
     let owned = if state.memory_repository_injected {
         None
     } else {
-        owned_ids(&state, &principal, phoenix_storage_surrealdb::OwnedResource::Memories).await
+        owned_ids(
+            &state,
+            &principal,
+            phoenix_storage_surrealdb::OwnedResource::Memories,
+        )
+        .await
     };
     let result = match query.q.as_deref().filter(|q| !q.trim().is_empty()) {
         Some(q) => memory.search(q, Some("workspace"), limit).await.map(|hits| {
@@ -2976,7 +3148,12 @@ async fn list_usage(
     // A usage record belongs to the run that incurred it, so the principal's own runs
     // decide which records it may see. A record with no run is provider-level and is
     // hidden from a user, because there is nothing to attribute it to.
-    let owned_runs = owned_ids(&state, &principal, phoenix_storage_surrealdb::OwnedResource::Runs).await;
+    let owned_runs = owned_ids(
+        &state,
+        &principal,
+        phoenix_storage_surrealdb::OwnedResource::Runs,
+    )
+    .await;
     if let (Some(run_id), Some(owned)) = (run_filter.as_ref(), owned_runs.as_ref()) {
         if !owned.iter().any(|id| id == run_id) {
             return api_error(StatusCode::FORBIDDEN, "the run belongs to another account");
@@ -3331,7 +3508,12 @@ async fn list_active_runs(State(state): State<AppState>, principal: Principal) -
     } else {
         // Preserve the legacy Store behavior when the API has no repository injected.
         // The normal SQLite compatibility path still applies the established ownership view.
-        let owned = owned_ids(&state, &principal, phoenix_storage_surrealdb::OwnedResource::Runs).await;
+        let owned = owned_ids(
+            &state,
+            &principal,
+            phoenix_storage_surrealdb::OwnedResource::Runs,
+        )
+        .await;
         state.store.list_active_runs().await.map(|rows| {
             rows.into_iter()
                 .filter(|run| owned.as_ref().is_none_or(|ids| ids.contains(&run.id)))
@@ -3404,7 +3586,10 @@ async fn cancel_run(
     Path(raw_id): Path<String>,
 ) -> Response {
     if let Err(response) = routes::browser::require_permission(
-        &state, &principal, phoenix_identity::Resource::Runs, phoenix_identity::Action::Cancel,
+        &state,
+        &principal,
+        phoenix_identity::Resource::Runs,
+        phoenix_identity::Action::Cancel,
     ) {
         return response;
     }
@@ -3433,7 +3618,10 @@ async fn cancel_thread_run(
     Path((raw_thread_id, raw_run_id)): Path<(String, String)>,
 ) -> Response {
     if let Err(response) = routes::browser::require_permission(
-        &state, &principal, phoenix_identity::Resource::Runs, phoenix_identity::Action::Cancel,
+        &state,
+        &principal,
+        phoenix_identity::Resource::Runs,
+        phoenix_identity::Action::Cancel,
     ) {
         return response;
     }
@@ -3445,7 +3633,9 @@ async fn cancel_thread_run(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
-    let repository: std::sync::Arc<dyn RunRepository> = state.run_repository.clone()
+    let repository: std::sync::Arc<dyn RunRepository> = state
+        .run_repository
+        .clone()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
         .scoped_to(&memory_owner_for_principal(&principal));
     match repository.get_run(run_id).await {
@@ -3454,7 +3644,10 @@ async fn cancel_thread_run(
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
         Err(error) => return phoenix_error(error),
     }
-    let agent = state.agent.clone().with_memory_owner(&memory_owner_for_principal(&principal));
+    let agent = state
+        .agent
+        .clone()
+        .with_memory_owner(&memory_owner_for_principal(&principal));
     match agent.request_run_cancellation(run_id).await {
         Ok(()) => (
             StatusCode::ACCEPTED,
@@ -3472,7 +3665,10 @@ async fn resume_thread_run(
     Path((raw_thread_id, raw_run_id)): Path<(String, String)>,
 ) -> Response {
     if let Err(response) = routes::browser::require_permission(
-        &state, &principal, phoenix_identity::Resource::Runs, phoenix_identity::Action::Execute,
+        &state,
+        &principal,
+        phoenix_identity::Resource::Runs,
+        phoenix_identity::Action::Execute,
     ) {
         return response;
     }
@@ -3513,7 +3709,10 @@ async fn resume_interrupted_run(
     Path(raw_id): Path<String>,
 ) -> Response {
     if let Err(response) = routes::browser::require_permission(
-        &state, &principal, phoenix_identity::Resource::Runs, phoenix_identity::Action::Execute,
+        &state,
+        &principal,
+        phoenix_identity::Resource::Runs,
+        phoenix_identity::Action::Execute,
     ) {
         return response;
     }
@@ -3521,7 +3720,10 @@ async fn resume_interrupted_run(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
-    let agent = state.agent.clone().with_memory_owner(&memory_owner_for_principal(&principal));
+    let agent = state
+        .agent
+        .clone()
+        .with_memory_owner(&memory_owner_for_principal(&principal));
     match agent.resume_interrupted_run(id).await {
         Ok(row) => (StatusCode::OK, Json(message_json(row))).into_response(),
         Err(error) => phoenix_error(error),
@@ -3538,7 +3740,10 @@ fn approval_json(row: ApprovalRow) -> Value {
 
 async fn list_pending_approvals(State(state): State<AppState>, principal: Principal) -> Response {
     if let Err(response) = routes::browser::require_permission(
-        &state, &principal, phoenix_identity::Resource::Approvals, phoenix_identity::Action::Read,
+        &state,
+        &principal,
+        phoenix_identity::Resource::Approvals,
+        phoenix_identity::Action::Read,
     ) {
         return response;
     }
@@ -3554,13 +3759,19 @@ async fn list_pending_approvals(State(state): State<AppState>, principal: Princi
 
 async fn list_resumable_approvals(State(state): State<AppState>, principal: Principal) -> Response {
     if let Err(response) = routes::browser::require_permission(
-        &state, &principal, phoenix_identity::Resource::Approvals, phoenix_identity::Action::Read,
+        &state,
+        &principal,
+        phoenix_identity::Resource::Approvals,
+        phoenix_identity::Action::Read,
     ) {
         return response;
     }
-    let repository = state.approval_repository.scoped_to(&memory_owner_for_principal(&principal));
+    let repository = state
+        .approval_repository
+        .scoped_to(&memory_owner_for_principal(&principal));
     match repository.list_resumable_approvals(200).await {
-        Ok(rows) => Json(json!({"data": rows.into_iter().map(approval_json).collect::<Vec<_>>()})).into_response(),
+        Ok(rows) => Json(json!({"data": rows.into_iter().map(approval_json).collect::<Vec<_>>()}))
+            .into_response(),
         Err(error) => phoenix_error(error),
     }
 }
@@ -3582,7 +3793,10 @@ async fn decide_approval(
     Json(input): Json<ApprovalDecisionInput>,
 ) -> Response {
     if let Err(response) = routes::browser::require_permission(
-        &state, &principal, phoenix_identity::Resource::Approvals, phoenix_identity::Action::Write,
+        &state,
+        &principal,
+        phoenix_identity::Resource::Approvals,
+        phoenix_identity::Action::Write,
     ) {
         return response;
     }
@@ -3597,15 +3811,13 @@ async fn decide_approval(
     let repository = state
         .approval_repository
         .scoped_to(&memory_owner_for_principal(&principal));
-    let actor = if principal.can_own_resources() { principal.id.to_string() } else { "local-operator".into() };
+    let actor = if principal.can_own_resources() {
+        principal.id.to_string()
+    } else {
+        "local-operator".into()
+    };
     match repository
-        .decide_tool_approval(
-            &raw_id,
-            input.allow,
-            &actor,
-            input.note.as_deref(),
-            scope,
-        )
+        .decide_tool_approval(&raw_id, input.allow, &actor, input.note.as_deref(), scope)
         .await
     {
         Ok(row) => (StatusCode::OK, Json(approval_json(row))).into_response(),
@@ -3618,9 +3830,15 @@ async fn resume_approval(
     principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
-    for resource in [phoenix_identity::Resource::Approvals, phoenix_identity::Resource::Runs] {
+    for resource in [
+        phoenix_identity::Resource::Approvals,
+        phoenix_identity::Resource::Runs,
+    ] {
         if let Err(response) = routes::browser::require_permission(
-            &state, &principal, resource, phoenix_identity::Action::Execute,
+            &state,
+            &principal,
+            resource,
+            phoenix_identity::Action::Execute,
         ) {
             return response;
         }
@@ -3653,7 +3871,10 @@ async fn get_run(
         .as_ref()
         .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)))
         .unwrap_or_else(|| {
-            state.store.repositories().runs
+            state
+                .store
+                .repositories()
+                .runs
                 .scoped_to(&memory_owner_for_principal(&principal))
         });
     match repository.get_run(id).await {
@@ -3703,15 +3924,17 @@ async fn list_run_messages(
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
-    let conversations: std::sync::Arc<dyn phoenix_storage_surrealdb::ConversationRepository> = state
-        .conversation_repository
-        .as_ref()
-        .map(|repository| repository.scoped_to(&owner_id))
-        .unwrap_or_else(|| {
-            let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ConversationRepository> =
-                std::sync::Arc::new(state.store.clone());
-            repository.scoped_to(&owner_id)
-        });
+    let conversations: std::sync::Arc<dyn phoenix_storage_surrealdb::ConversationRepository> =
+        state
+            .conversation_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(&owner_id))
+            .unwrap_or_else(|| {
+                let repository: std::sync::Arc<
+                    dyn phoenix_storage_surrealdb::ConversationRepository,
+                > = std::sync::Arc::new(state.store.clone());
+                repository.scoped_to(&owner_id)
+            });
     match conversations.list_run_messages(&id.to_string(), 5000).await {
         Ok(rows) => Json(json!({"data":rows.into_iter().map(message_json).collect::<Vec<_>>()}))
             .into_response(),
@@ -3833,7 +4056,10 @@ async fn stream_run_events(
         .as_ref()
         .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)))
         .unwrap_or_else(|| {
-            state.store.repositories().runs
+            state
+                .store
+                .repositories()
+                .runs
                 .scoped_to(&memory_owner_for_principal(&principal))
         });
     match repository.get_run(id).await {
@@ -4015,7 +4241,10 @@ async fn control_thread_run_stream(
     }
     if control.action.is_none() {
         if control.wait.unwrap_or(0) > 0 {
-            return api_error(StatusCode::BAD_REQUEST, "wait requires a cancellation action");
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "wait requires a cancellation action",
+            );
         }
         return stream_run_events(State(state), Path(raw_run_id), principal, headers).await;
     }
@@ -4029,7 +4258,12 @@ async fn control_thread_run_stream(
                 "run rollback requires the checkpoint restore capability",
             );
         }
-        Some(_) => return api_error(StatusCode::BAD_REQUEST, "action must be interrupt or rollback"),
+        Some(_) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "action must be interrupt or rollback",
+            )
+        }
         None => return api_error(StatusCode::BAD_REQUEST, "action is required"),
     }
     let agent = state
@@ -4047,7 +4281,9 @@ async fn control_thread_run_stream(
                 .get_run(run_id)
                 .await
             {
-                Ok(Some(run)) if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") => {
+                Ok(Some(run))
+                    if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") =>
+                {
                     return StatusCode::NO_CONTENT.into_response();
                 }
                 Ok(Some(_)) => {}
@@ -4076,8 +4312,12 @@ async fn list_threads(State(state): State<AppState>, principal: Principal) -> Re
     match state.store.list_threads(200).await {
         Ok(rows) => {
             // A principal only sees the threads it owns.
-            let owned =
-                owned_ids(&state, &principal, phoenix_storage_surrealdb::OwnedResource::Threads).await;
+            let owned = owned_ids(
+                &state,
+                &principal,
+                phoenix_storage_surrealdb::OwnedResource::Threads,
+            )
+            .await;
             let data = rows
                 .into_iter()
                 .filter(|row| owned.as_ref().is_none_or(|ids| ids.contains(&row.id)))
@@ -4150,7 +4390,12 @@ async fn list_goals(State(state): State<AppState>, principal: Principal) -> Resp
     match state.store.list_goals(200).await {
         Ok(rows) => {
             // A principal only sees the goals it owns.
-            let owned = owned_ids(&state, &principal, phoenix_storage_surrealdb::OwnedResource::Goals).await;
+            let owned = owned_ids(
+                &state,
+                &principal,
+                phoenix_storage_surrealdb::OwnedResource::Goals,
+            )
+            .await;
             let data = rows
                 .into_iter()
                 .filter(|row| owned.as_ref().is_none_or(|ids| ids.contains(&row.id)))
@@ -4213,7 +4458,11 @@ async fn create_goal(
             if let Some(owner) = resolve_owner(&state, &principal).await {
                 if let Err(error) = state
                     .ownership_repository
-                    .set_resource_owner(phoenix_storage_surrealdb::OwnedResource::Goals, &goal.id, &owner)
+                    .set_resource_owner(
+                        phoenix_storage_surrealdb::OwnedResource::Goals,
+                        &goal.id,
+                        &owner,
+                    )
                     .await
                 {
                     tracing::warn!(%error, "failed to record goal ownership");
@@ -4666,7 +4915,9 @@ async fn fail_worker_task(
         .fail_task_claim(task_id, input.worker_id.trim(), &input.error)
         .await
     {
-        Ok(next) => Json(json!({"task_id":task_id,"failed":true,"state":next.as_str()})).into_response(),
+        Ok(next) => {
+            Json(json!({"task_id":task_id,"failed":true,"state":next.as_str()})).into_response()
+        }
         Err(error) => phoenix_error(error),
     }
 }
@@ -5730,7 +5981,8 @@ async fn resolve_goal_task(
         Ok(ids) => ids,
         Err(response) => return response,
     };
-    let decision = match phoenix_storage_surrealdb::TaskReviewDecision::parse(input.decision.trim()) {
+    let decision = match phoenix_storage_surrealdb::TaskReviewDecision::parse(input.decision.trim())
+    {
         Some(decision) => decision,
         None => {
             return api_error(
@@ -5899,7 +6151,9 @@ async fn list_messages(
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
     let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ConversationRepository> = state
-        .conversation_repository.clone().unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+        .conversation_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
     let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
     match repository.get_thread(id).await {
         Ok(Some(_)) => {}
@@ -5992,7 +6246,10 @@ fn requested_run_settings(input: &NewThreadRun) -> Result<RunSettings, Response>
     };
     if let Some(context) = input.context.as_ref() {
         let Value::Object(context) = context else {
-            return Err(api_error(StatusCode::BAD_REQUEST, "`context` must be an object"));
+            return Err(api_error(
+                StatusCode::BAD_REQUEST,
+                "`context` must be an object",
+            ));
         };
         for key in context.keys() {
             if key != "model_name" {
@@ -6017,7 +6274,10 @@ fn requested_run_settings(input: &NewThreadRun) -> Result<RunSettings, Response>
     }
     if let Some(config) = input.config.as_ref() {
         let Value::Object(config) = config else {
-            return Err(api_error(StatusCode::BAD_REQUEST, "`config` must be an object"));
+            return Err(api_error(
+                StatusCode::BAD_REQUEST,
+                "`config` must be an object",
+            ));
         };
         for key in config.keys() {
             if key != "configurable" {
@@ -6064,9 +6324,7 @@ fn requested_run_settings(input: &NewThreadRun) -> Result<RunSettings, Response>
                         other => {
                             return Err(api_error(
                                 StatusCode::NOT_IMPLEMENTED,
-                                format!(
-                                    "thread runs do not support `config.configurable.{other}`"
-                                ),
+                                format!("thread runs do not support `config.configurable.{other}`"),
                             ));
                         }
                     }
@@ -6110,13 +6368,19 @@ async fn agent_for_run(
     let mut run_model = model.map(str::to_owned);
     let assistant_id = match assistant_id {
         Some(value) if value.trim().is_empty() => {
-            return Err(api_error(StatusCode::BAD_REQUEST, "assistant_id must not be empty"));
+            return Err(api_error(
+                StatusCode::BAD_REQUEST,
+                "assistant_id must not be empty",
+            ));
         }
         Some(value) => Some(value.trim()),
         None => None,
     };
     if let Some(reference) = assistant_id.filter(|reference| {
-        !matches!(reference.to_ascii_lowercase().as_str(), "lead_agent" | "default")
+        !matches!(
+            reference.to_ascii_lowercase().as_str(),
+            "lead_agent" | "default"
+        )
     }) {
         let bots = state.bots().scoped_to(&owner);
         let bot = match bots.get_bot(reference).await {
@@ -6128,7 +6392,10 @@ async fn agent_for_run(
             Err(error) => return Err(phoenix_error(error)),
         };
         let Some(bot) = bot else {
-            return Err(api_error(StatusCode::NOT_FOUND, format!("unknown assistant `{reference}`")));
+            return Err(api_error(
+                StatusCode::NOT_FOUND,
+                format!("unknown assistant `{reference}`"),
+            ));
         };
         if run_model.is_none() {
             run_model = bot.model.clone();
@@ -6138,7 +6405,10 @@ async fn agent_for_run(
     if let Some(model) = run_model.as_deref() {
         if state.config.resolve_model_id(model).is_none() {
             let Some((config, models)) = saved_model_runtime(state, principal, model).await? else {
-                return Err(api_error(StatusCode::BAD_REQUEST, format!("unknown configured model `{model}`")));
+                return Err(api_error(
+                    StatusCode::BAD_REQUEST,
+                    format!("unknown configured model `{model}`"),
+                ));
             };
             agent = agent.with_model_runtime(config, models);
         }
@@ -6173,7 +6443,11 @@ async fn saved_model_runtime(
     };
     for record in records {
         if record.state == "removed"
-            || !record.body.get("configured").and_then(Value::as_bool).unwrap_or(true)
+            || !record
+                .body
+                .get("configured")
+                .and_then(Value::as_bool)
+                .unwrap_or(true)
         {
             continue;
         }
@@ -6197,11 +6471,17 @@ async fn saved_model_runtime(
 
         let mut config = state.config.clone();
         let mut pinned_endpoint = None;
-        let provider_index = if let Some(index) = config.providers.iter().position(|provider| provider.id == provider_id) {
+        let provider_index = if let Some(index) = config
+            .providers
+            .iter()
+            .position(|provider| provider.id == provider_id)
+        {
             if !config.providers[index].enabled {
                 return Err(api_error(
                     StatusCode::SERVICE_UNAVAILABLE,
-                    format!("provider `{provider_id}` is disabled by Phoenix runtime configuration"),
+                    format!(
+                        "provider `{provider_id}` is disabled by Phoenix runtime configuration"
+                    ),
                 ));
             }
             index
@@ -6220,27 +6500,56 @@ async fn saved_model_runtime(
             if provider_id != "custom" && profile.is_none() && !catalog_declares_openai_compat {
                 return Err(api_error(
                     StatusCode::SERVICE_UNAVAILABLE,
-                    format!("Phoenix has no supported provider adapter profile for `{provider_id}`"),
+                    format!(
+                        "Phoenix has no supported provider adapter profile for `{provider_id}`"
+                    ),
                 ));
             }
-            let saved_base_url = record.body.get("base_url").and_then(Value::as_str).filter(|url| !url.trim().is_empty());
+            let saved_base_url = record
+                .body
+                .get("base_url")
+                .and_then(Value::as_str)
+                .filter(|url| !url.trim().is_empty());
             let base_url = saved_base_url
                 .map(str::to_owned)
-                .or_else(|| profile.as_ref().and_then(|profile| profile.base_url.clone()))
-                .or_else(|| catalog_entry.as_ref().and_then(|entry| entry.base_url.clone()))
-                .ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "saved provider has no runtime endpoint"))?;
-            let saved_kind = record.body.get("kind").and_then(Value::as_str).unwrap_or("remote");
+                .or_else(|| {
+                    profile
+                        .as_ref()
+                        .and_then(|profile| profile.base_url.clone())
+                })
+                .or_else(|| {
+                    catalog_entry
+                        .as_ref()
+                        .and_then(|entry| entry.base_url.clone())
+                })
+                .ok_or_else(|| {
+                    api_error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "saved provider has no runtime endpoint",
+                    )
+                })?;
+            let saved_kind = record
+                .body
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("remote");
             if !matches!(saved_kind, "remote" | "local") {
-                return Err(api_error(StatusCode::SERVICE_UNAVAILABLE, "saved provider kind is invalid"));
+                return Err(api_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "saved provider kind is invalid",
+                ));
             }
             let allow_local = saved_kind == "local"
-                || profile.as_ref().is_some_and(|profile| profile.auth_type == phoenix_config::AuthType::None);
-            let (hostname, addresses) = routes::parity::surfaces::resolve_provider_runtime_addresses(
-                &base_url,
-                allow_local,
-            )
-            .await
-            .map_err(|error| api_error(StatusCode::BAD_REQUEST, error))?;
+                || profile
+                    .as_ref()
+                    .is_some_and(|profile| profile.auth_type == phoenix_config::AuthType::None);
+            let (hostname, addresses) =
+                routes::parity::surfaces::resolve_provider_runtime_addresses(
+                    &base_url,
+                    allow_local,
+                )
+                .await
+                .map_err(|error| api_error(StatusCode::BAD_REQUEST, error))?;
             let profile_name = profile.as_ref().map(|profile| profile.name.clone());
             let kind = profile
                 .as_ref()
@@ -6270,59 +6579,96 @@ async fn saved_model_runtime(
             .map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, error))?
             .into_iter()
             .find(|provider| provider.id == provider_id)
-            .ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "configured provider could not be resolved"))?;
+            .ok_or_else(|| {
+                api_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "configured provider could not be resolved",
+                )
+            })?;
         if pinned_endpoint.is_none() {
             if let Some(saved_base_url) = record.body.get("base_url").and_then(Value::as_str) {
-            let saved = saved_base_url.trim_end_matches('/');
-            let configured = resolved_provider.base_url.trim_end_matches('/');
-            if !saved.is_empty() && saved != configured {
-                return Err(api_error(
+                let saved = saved_base_url.trim_end_matches('/');
+                let configured = resolved_provider.base_url.trim_end_matches('/');
+                if !saved.is_empty() && saved != configured {
+                    return Err(api_error(
                     StatusCode::CONFLICT,
                     "saved provider endpoint differs from the operator-enabled runtime endpoint",
                 ));
-            }
+                }
             }
         }
 
         if let Some(credential_ref) = record.body.get("credential_ref").and_then(Value::as_str) {
             let credential = match owner_ledger.get("credential_vault", credential_ref).await {
                 Ok(Some(credential)) => credential,
-                Ok(None) => return Err(api_error(StatusCode::SERVICE_UNAVAILABLE, "saved provider credential is missing")),
+                Ok(None) => {
+                    return Err(api_error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "saved provider credential is missing",
+                    ))
+                }
                 Err(error) => return Err(routes::parity::map_error(error)),
             };
             if credential.body.get("provider").and_then(Value::as_str) != Some(provider_id) {
-                return Err(api_error(StatusCode::SERVICE_UNAVAILABLE, "saved provider credential does not match its provider"));
+                return Err(api_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "saved provider credential does not match its provider",
+                ));
             }
-            config.providers[provider_index].api_key = routes::operations::resolve_credential_ref(
-                state,
-                principal,
-                credential_ref,
-            )
-            .await?;
+            config.providers[provider_index].api_key =
+                routes::operations::resolve_credential_ref(state, principal, credential_ref)
+                    .await?;
         }
         if let Some(env_name) = record.body.get("api_key_env").and_then(Value::as_str) {
             let value = std::env::var(env_name)
                 .ok()
                 .filter(|value| !value.trim().is_empty())
-                .ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, format!("provider credential environment variable {} is unavailable", env_name)))?;
+                .ok_or_else(|| {
+                    api_error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        format!(
+                            "provider credential environment variable {} is unavailable",
+                            env_name
+                        ),
+                    )
+                })?;
             config.providers[provider_index].api_key = phoenix_security::Secret::new(value);
         }
         if let Some(headers_ref) = record.body.get("headers_ref").and_then(Value::as_str) {
             let header_record = match owner_ledger.get("credential_vault", headers_ref).await {
                 Ok(Some(header_record)) => header_record,
-                Ok(None) => return Err(api_error(StatusCode::SERVICE_UNAVAILABLE, "saved provider headers are missing")),
+                Ok(None) => {
+                    return Err(api_error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "saved provider headers are missing",
+                    ))
+                }
                 Err(error) => return Err(routes::parity::map_error(error)),
             };
             if header_record.body.get("provider").and_then(Value::as_str) != Some(provider_id)
-                || header_record.body.get("name").and_then(Value::as_str) != Some("endpoint_headers")
+                || header_record.body.get("name").and_then(Value::as_str)
+                    != Some("endpoint_headers")
             {
-                return Err(api_error(StatusCode::SERVICE_UNAVAILABLE, "saved provider header reference is invalid"));
+                return Err(api_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "saved provider header reference is invalid",
+                ));
             }
-            let encrypted_headers = routes::operations::resolve_credential_ref(state, principal, headers_ref).await?;
-            let value: Value = serde_json::from_str(encrypted_headers.expose())
-                .map_err(|_| api_error(StatusCode::SERVICE_UNAVAILABLE, "saved provider headers are not valid JSON"))?;
-            let headers = routes::parity::surfaces::validate_provider_headers(&value)
-                .map_err(|_| api_error(StatusCode::SERVICE_UNAVAILABLE, "saved provider headers failed validation"))?;
+            let encrypted_headers =
+                routes::operations::resolve_credential_ref(state, principal, headers_ref).await?;
+            let value: Value = serde_json::from_str(encrypted_headers.expose()).map_err(|_| {
+                api_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "saved provider headers are not valid JSON",
+                )
+            })?;
+            let headers =
+                routes::parity::surfaces::validate_provider_headers(&value).map_err(|_| {
+                    api_error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "saved provider headers failed validation",
+                    )
+                })?;
             config.providers[provider_index].headers.extend(headers);
         }
         if config.providers[provider_index].api_key.is_empty() {
@@ -6343,11 +6689,10 @@ async fn saved_model_runtime(
                 }
             }
         }
-        let profile = config
-            .provider_profiles()
-            .get(provider_id)
-            .cloned();
-        let keyless = profile.as_ref().is_some_and(|profile| profile.auth_type == phoenix_config::AuthType::None)
+        let profile = config.provider_profiles().get(provider_id).cloned();
+        let keyless = profile
+            .as_ref()
+            .is_some_and(|profile| profile.auth_type == phoenix_config::AuthType::None)
             || state
                 .config
                 .model_catalog()
@@ -6372,12 +6717,21 @@ async fn saved_model_runtime(
         } else {
             format!("{provider_id}:{model_id}")
         };
-        if !config.models.iter().any(|model| model.id == runtime_model_id) {
-            let display_name = if record.body.get("model_id").and_then(Value::as_str) == Some(model_id) {
-                record.body.get("display_name").and_then(Value::as_str).unwrap_or(model_id)
-            } else {
-                model_id
-            };
+        if !config
+            .models
+            .iter()
+            .any(|model| model.id == runtime_model_id)
+        {
+            let display_name =
+                if record.body.get("model_id").and_then(Value::as_str) == Some(model_id) {
+                    record
+                        .body
+                        .get("display_name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(model_id)
+                } else {
+                    model_id
+                };
             config.models.push(phoenix_config::ModelConfig {
                 id: runtime_model_id,
                 provider: provider_id.to_owned(),
@@ -6387,12 +6741,9 @@ async fn saved_model_runtime(
             });
         }
         let router = if let Some((hostname, addresses)) = pinned_endpoint.as_ref() {
-            state.models.with_runtime_config_pinned(
-                &config,
-                provider_id,
-                hostname,
-                addresses,
-            )
+            state
+                .models
+                .with_runtime_config_pinned(&config, provider_id, hostname, addresses)
         } else {
             state.models.with_runtime_config(&config)
         }
@@ -6418,7 +6769,10 @@ async fn start_thread_run(
             phoenix_identity::Action::Execute,
         ),
     ) {
-        return api_error(StatusCode::FORBIDDEN, "thread execution permission is required");
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "thread execution permission is required",
+        );
     }
     let settings = match requested_run_settings(&input) {
         Ok(settings) => settings,
@@ -6456,10 +6810,7 @@ async fn start_thread_run(
         Ok(agent) => agent,
         Err(response) => return response,
     };
-    match agent
-        .start_api_run(run_id, thread_id, content, None)
-        .await
-    {
+    match agent.start_api_run(run_id, thread_id, content, None).await {
         Ok(created) => {
             let runs: std::sync::Arc<dyn RunRepository> = state
                 .run_repository
@@ -6515,7 +6866,10 @@ async fn wait_thread_run(
             phoenix_identity::Action::Execute,
         ),
     ) {
-        return api_error(StatusCode::FORBIDDEN, "thread execution permission is required");
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "thread execution permission is required",
+        );
     }
     let settings = match requested_run_settings(&input) {
         Ok(settings) => settings,
@@ -6556,9 +6910,18 @@ async fn wait_thread_run(
         Ok(message) => message,
         Err(error) => return phoenix_error(error),
     };
-    let run_id = match message.run_id.as_deref().and_then(|raw| RunId::from_str(raw).ok()) {
+    let run_id = match message
+        .run_id
+        .as_deref()
+        .and_then(|raw| RunId::from_str(raw).ok())
+    {
         Some(run_id) => run_id,
-        None => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "completed turn has no run identifier"),
+        None => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "completed turn has no run identifier",
+            )
+        }
     };
     let runs: std::sync::Arc<dyn RunRepository> = state
         .run_repository
@@ -6585,7 +6948,8 @@ async fn wait_thread_run(
             "total_output_tokens": run.tokens_out,
             "total_tokens": run.tokens_in.saturating_add(run.tokens_out),
             "message": message_json(message),
-        })).into_response(),
+        }))
+        .into_response(),
         Ok(_) => api_error(StatusCode::NOT_FOUND, "run not found for this thread"),
         Err(error) => phoenix_error(error),
     }
@@ -6773,39 +7137,59 @@ pub(crate) async fn messages_with_tool_receipts(
     principal: &Principal,
     messages: &[MessageRow],
 ) -> phoenix_core::Result<Vec<Value>> {
-    use phoenix_storage_surrealdb::{RunRepository, ToolInvocationRow, ToolInvocationStatus, ToolLedgerRepository};
+    use phoenix_storage_surrealdb::{
+        RunRepository, ToolInvocationRow, ToolInvocationStatus, ToolLedgerRepository,
+    };
     let owner = memory_owner_for_principal(principal);
-    let runs: std::sync::Arc<dyn RunRepository> = state.run_repository.clone()
+    let runs: std::sync::Arc<dyn RunRepository> = state
+        .run_repository
+        .clone()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
     let runs = runs.scoped_to(&owner);
-    let ledger: std::sync::Arc<dyn ToolLedgerRepository> = state.tool_ledger_repository.clone()
+    let ledger: std::sync::Arc<dyn ToolLedgerRepository> = state
+        .tool_ledger_repository
+        .clone()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
     let ledger = ledger.scoped_to(&owner);
-    let mut receipts = std::collections::HashMap::<String, Option<(String, Vec<ToolInvocationRow>)>>::new();
+    let mut receipts =
+        std::collections::HashMap::<String, Option<(String, Vec<ToolInvocationRow>)>>::new();
     let mut data = Vec::with_capacity(messages.len());
     for message in messages {
         let mut value = message_json(message.clone());
         if message.role == "tool" {
             value["status"] = json!("unknown");
             if let (Some(raw_run), Some(call_id), Some(tool)) = (
-                message.run_id.as_deref(), message.tool_call_id.as_deref(), message.name.as_deref(),
+                message.run_id.as_deref(),
+                message.tool_call_id.as_deref(),
+                message.name.as_deref(),
             ) {
                 if let Ok(run_id) = raw_run.parse::<RunId>() {
                     if !receipts.contains_key(raw_run) {
                         let run_receipts = match runs.get_run(run_id).await? {
-                            Some(run) => Some((run.thread_id, ledger.list_tool_invocations(run_id).await?)),
+                            Some(run) => {
+                                Some((run.thread_id, ledger.list_tool_invocations(run_id).await?))
+                            }
                             None => None,
                         };
                         receipts.insert(raw_run.to_string(), run_receipts);
                     }
                     if let Some(Some((thread, invocations))) = receipts.get(raw_run) {
                         if thread == &message.thread_id {
-                            let mut matching = invocations.iter().filter(|receipt|
-                                receipt.run_id == raw_run && receipt.call_id == call_id && receipt.tool == tool);
-                            if let Some(receipt) = matching.next().filter(|_| matching.next().is_none()) {
+                            let mut matching = invocations.iter().filter(|receipt| {
+                                receipt.run_id == raw_run
+                                    && receipt.call_id == call_id
+                                    && receipt.tool == tool
+                            });
+                            if let Some(receipt) =
+                                matching.next().filter(|_| matching.next().is_none())
+                            {
                                 value["status"] = json!(receipt.status.as_str());
-                                value["is_error"] = json!(matches!(receipt.status,
-                                    ToolInvocationStatus::Failed | ToolInvocationStatus::Denied | ToolInvocationStatus::Aborted));
+                                value["is_error"] = json!(matches!(
+                                    receipt.status,
+                                    ToolInvocationStatus::Failed
+                                        | ToolInvocationStatus::Denied
+                                        | ToolInvocationStatus::Aborted
+                                ));
                                 value["tool_receipt"] = json!({
                                     "source": "tool_invocation_ledger", "run_id": raw_run,
                                     "call_id": call_id, "status": receipt.status.as_str(),
@@ -7683,7 +8067,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(context_override.status(), StatusCode::OK);
-        let body = to_bytes(context_override.into_body(), 256 * 1024).await.unwrap();
+        let body = to_bytes(context_override.into_body(), 256 * 1024)
+            .await
+            .unwrap();
         let body: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(body["model"], "api-stream-model");
     }
@@ -7862,7 +8248,9 @@ mod tests {
             .await
             .unwrap();
         let hosted_engine = host
-            .service::<phoenix_graph_engine::GraphEngine>(phoenix_graph_engine::GraphPlugin::SERVICE)
+            .service::<phoenix_graph_engine::GraphEngine>(
+                phoenix_graph_engine::GraphPlugin::SERVICE,
+            )
             .unwrap();
         let app = router_with_extras(
             store,
@@ -9209,7 +9597,10 @@ mod tests {
         let current_version = wf_json(current).await["data"]["version"]
             .as_i64()
             .expect("bot version is exposed");
-        assert!(current_version > 2, "the writes above must have advanced the version");
+        assert!(
+            current_version > 2,
+            "the writes above must have advanced the version"
+        );
 
         // A stale version must be refused as a conflict, not as a permission error.
         let stale = app.clone().oneshot(wf_request("POST", format!("/api/bots/{bot_id}/profile/proposals"), json!({

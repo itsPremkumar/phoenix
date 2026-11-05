@@ -74,7 +74,12 @@ async fn discover_models(
     };
     let providers = discovered
         .into_iter()
-        .filter(|item| query.provider.as_deref().is_none_or(|provider| item.provider == provider))
+        .filter(|item| {
+            query
+                .provider
+                .as_deref()
+                .is_none_or(|provider| item.provider == provider)
+        })
         .map(|item| provider_discovery_json(&state, item))
         .collect::<Vec<_>>();
     Json(json!({"providers": providers, "supported": discovery_supported_fields()})).into_response()
@@ -92,7 +97,10 @@ async fn refresh_models(
             phoenix_identity::Action::Admin,
         ),
     ) {
-        return crate::api_error(StatusCode::FORBIDDEN, "provider administration permission is required");
+        return crate::api_error(
+            StatusCode::FORBIDDEN,
+            "provider administration permission is required",
+        );
     }
     if let Some(provider) = body.provider.as_deref() {
         if !state
@@ -101,7 +109,10 @@ async fn refresh_models(
             .iter()
             .any(|item| item.id == provider && item.enabled)
         {
-            return crate::api_error(StatusCode::BAD_REQUEST, "enabled configured provider not found");
+            return crate::api_error(
+                StatusCode::BAD_REQUEST,
+                "enabled configured provider not found",
+            );
         }
     }
     let discovered = if let Some(provider) = body.provider.as_deref() {
@@ -116,7 +127,11 @@ async fn refresh_models(
     };
     let providers = discovered
         .into_iter()
-        .filter(|item| body.provider.as_deref().is_none_or(|provider| item.provider == provider))
+        .filter(|item| {
+            body.provider
+                .as_deref()
+                .is_none_or(|provider| item.provider == provider)
+        })
         .map(|item| provider_discovery_json(&state, item))
         .collect::<Vec<_>>();
     Json(json!({"providers": providers, "supported": discovery_supported_fields()})).into_response()
@@ -141,7 +156,9 @@ fn provider_discovery_json(
             });
             let has_capability = |names: &[&str]| {
                 model.capabilities.iter().any(|capability| {
-                    names.iter().any(|name| capability.eq_ignore_ascii_case(name))
+                    names
+                        .iter()
+                        .any(|name| capability.eq_ignore_ascii_case(name))
                 })
             };
             let configured_capability =
@@ -165,8 +182,7 @@ fn provider_discovery_json(
             let configured_output_price = config
                 .map(|config| config.pricing.output_per_million)
                 .filter(|price| price.is_finite() && *price > 0.0);
-            let is_free = if configured_input_price.is_some() || configured_output_price.is_some()
-            {
+            let is_free = if configured_input_price.is_some() || configured_output_price.is_some() {
                 Some(false)
             } else {
                 None
@@ -273,7 +289,10 @@ async fn run_moa(
             phoenix_identity::Action::Execute,
         ),
     ) {
-        return crate::api_error(StatusCode::FORBIDDEN, "model execution permission is required");
+        return crate::api_error(
+            StatusCode::FORBIDDEN,
+            "model execution permission is required",
+        );
     }
     if body.prompt.trim().is_empty() {
         return crate::api_error(StatusCode::BAD_REQUEST, "prompt must not be empty");
@@ -283,20 +302,29 @@ async fn run_moa(
         .clone()
         .with_memory_owner(&crate::memory_owner_for_principal(&principal));
     let started = Instant::now();
-    match agent.run_mixture(&body.prompt, &body.candidate_models).await {
+    match agent
+        .run_mixture(&body.prompt, &body.candidate_models)
+        .await
+    {
         Ok((mixture, consensus, synthesis_error)) => {
             let candidates = mixture
                 .perspectives
                 .iter()
-                .map(|perspective| json!({
-                    "model_name": perspective.model,
-                    "success": perspective.ok,
-                    "response": perspective.content,
-                    "error": perspective.error,
-                    "duration_ms": perspective.duration_ms,
-                }))
+                .map(|perspective| {
+                    json!({
+                        "model_name": perspective.model,
+                        "success": perspective.ok,
+                        "response": perspective.content,
+                        "error": perspective.error,
+                        "duration_ms": perspective.duration_ms,
+                    })
+                })
                 .collect::<Vec<_>>();
-            let evidence_kind = if mixture.answered == 0 { "failed" } else { "real" };
+            let evidence_kind = if mixture.answered == 0 {
+                "failed"
+            } else {
+                "real"
+            };
             let evidence_note = if mixture.answered == 0 {
                 "Every configured model call failed; no generated perspectives or consensus are available."
             } else if synthesis_error.is_some() {

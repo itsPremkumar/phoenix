@@ -10,12 +10,12 @@ pub mod memory;
 #[cfg(feature = "surrealdb")]
 pub mod surrealdb;
 
+#[cfg(feature = "surrealdb")]
+use ::surrealdb::types::SurrealValue;
 use async_trait::async_trait;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-#[cfg(feature = "surrealdb")]
-use ::surrealdb::types::SurrealValue;
 
 use crate::swarms::error::Result;
 
@@ -145,8 +145,7 @@ pub trait SwarmsStore: Send + Sync + std::fmt::Debug {
 
     // Conversations
     async fn put_conversation(&self, conversation: &ConversationRecord) -> Result<()>;
-    async fn get_conversation(&self, conversation_id: &str)
-        -> Result<Option<ConversationRecord>>;
+    async fn get_conversation(&self, conversation_id: &str) -> Result<Option<ConversationRecord>>;
     async fn list_conversations(&self, limit: usize) -> Result<Vec<ConversationRecord>>;
     async fn delete_conversation(&self, conversation_id: &str) -> Result<()>;
 
@@ -161,8 +160,11 @@ pub trait SwarmsStore: Send + Sync + std::fmt::Debug {
         usage: Option<Value>,
     ) -> Result<()>;
     async fn get_run(&self, run_id: &str) -> Result<Option<SwarmRunRecord>>;
-    async fn list_runs(&self, swarm_type: Option<&str>, limit: usize)
-        -> Result<Vec<SwarmRunRecord>>;
+    async fn list_runs(
+        &self,
+        swarm_type: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SwarmRunRecord>>;
 
     // Run events
     async fn append_run_event(&self, event: &RunEventRecord) -> Result<()>;

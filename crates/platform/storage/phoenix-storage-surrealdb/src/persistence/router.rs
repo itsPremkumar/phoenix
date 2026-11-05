@@ -2,13 +2,13 @@
 //!
 //! Exposes namespaced endpoints under `/api/plugins/phoenix.persistence.core/v1/*`.
 
+use axum::http::StatusCode;
 use axum::{
     extract::{Path, State},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
-use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -120,9 +120,7 @@ async fn evaluate_recovery(
     Json(json!(report)).into_response()
 }
 
-async fn create_backup_manifest(
-    Json(req): Json<BackupRequest>,
-) -> Response {
+async fn create_backup_manifest(Json(req): Json<BackupRequest>) -> Response {
     let manifest = BackupEngine::create_manifest(
         req.tables,
         req.artifacts_count,

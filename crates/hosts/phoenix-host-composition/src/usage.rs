@@ -6,7 +6,9 @@
 
 use async_trait::async_trait;
 use phoenix_models::{UsageRecord as ProviderUsage, UsageSink};
-use phoenix_storage_surrealdb::{OwnedResource, OwnershipRepository, Store, UsageRecord, UsageRepository};
+use phoenix_storage_surrealdb::{
+    OwnedResource, OwnershipRepository, Store, UsageRecord, UsageRepository,
+};
 use std::sync::Arc;
 
 pub struct StoreUsageSink {

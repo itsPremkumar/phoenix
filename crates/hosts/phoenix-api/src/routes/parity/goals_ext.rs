@@ -11,12 +11,12 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
-use phoenix_identity::{Action, Principal, PrincipalKind, Resource};
 use super::{
     conflict, created, journal, ledger_for, load, map_error, mutate_with_state, new_id, not_found,
     ok, unprocessable,
 };
 use crate::AppState;
+use phoenix_identity::{Action, Principal, PrincipalKind, Resource};
 
 const CONTRACT: &str = "goal_contract_projection";
 const PLAN: &str = "goal_contract_plan";
@@ -27,10 +27,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/goals/contracts", post(create_contract))
         .route("/api/goals/contracts/{contract_id}", get(get_contract))
-        .route(
-            "/api/goals/contracts/{contract_id}/plans",
-            post(add_plan),
-        )
+        .route("/api/goals/contracts/{contract_id}/plans", post(add_plan))
         .route(
             "/api/goals/contracts/{contract_id}/plans/{version}/approve",
             post(approve_plan),
@@ -82,13 +79,30 @@ pub(super) fn alpha_contract_json(record: &phoenix_storage_surrealdb::LedgerReco
     })
 }
 
-fn alpha_plan_json(record: &phoenix_storage_surrealdb::LedgerRecord, contract: &phoenix_storage_surrealdb::LedgerRecord) -> Value {
-    let approved = contract.body.get("approved_plan_id").and_then(Value::as_str)
+fn alpha_plan_json(
+    record: &phoenix_storage_surrealdb::LedgerRecord,
+    contract: &phoenix_storage_surrealdb::LedgerRecord,
+) -> Value {
+    let approved = contract
+        .body
+        .get("approved_plan_id")
+        .and_then(Value::as_str)
         == Some(record.record_id.as_str());
-    let superseded = contract.body.get("superseded_plan_ids")
+    let superseded = contract
+        .body
+        .get("superseded_plan_ids")
         .and_then(Value::as_array)
-        .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(record.record_id.as_str())));
-    let status = if approved { "approved" } else if superseded { "superseded" } else { "draft" };
+        .is_some_and(|ids| {
+            ids.iter()
+                .any(|id| id.as_str() == Some(record.record_id.as_str()))
+        });
+    let status = if approved {
+        "approved"
+    } else if superseded {
+        "superseded"
+    } else {
+        "draft"
+    };
     let status_updated_at = contract
         .body
         .get("plan_status_updated_at")
@@ -116,7 +130,10 @@ fn validate_fields(body: &Value, allowed: &[&str]) -> Result<(), Response> {
     let Some(object) = body.as_object() else {
         return Err(unprocessable("request body must be a JSON object"));
     };
-    if let Some(field) = object.keys().find(|field| !allowed.contains(&field.as_str())) {
+    if let Some(field) = object
+        .keys()
+        .find(|field| !allowed.contains(&field.as_str()))
+    {
         return Err(unprocessable(format!("unknown field `{field}`")));
     }
     Ok(())
@@ -125,7 +142,9 @@ fn validate_fields(body: &Value, allowed: &[&str]) -> Result<(), Response> {
 fn required_alpha_str(body: &Value, field: &str) -> Result<String, Response> {
     match body.get(field).and_then(Value::as_str) {
         Some(value) if !value.trim().is_empty() => Ok(value.to_owned()),
-        _ => Err(unprocessable(format!("`{field}` is required and must be a non-empty string"))),
+        _ => Err(unprocessable(format!(
+            "`{field}` is required and must be a non-empty string"
+        ))),
     }
 }
 
@@ -189,9 +208,19 @@ async fn create_contract(
         "created_at": now,
         "updated_at": now,
     });
-    match ledger.put(CONTRACT, &contract_id, "active", body, Some(0)).await {
+    match ledger
+        .put(CONTRACT, &contract_id, "active", body, Some(0))
+        .await
+    {
         Ok(record) => {
-            let _ = journal(&ledger, CONTRACT, &contract_id, "contract_created", json!({})).await;
+            let _ = journal(
+                &ledger,
+                CONTRACT,
+                &contract_id,
+                "contract_created",
+                json!({}),
+            )
+            .await;
             created(alpha_contract_json(&record))
         }
         Err(error) => map_error(error),
@@ -217,11 +246,16 @@ async fn get_contract(
                 state.goal_contract_repository.as_ref(),
                 contract_id.parse::<phoenix_core::GoalId>(),
             ) {
-                return match repository.scoped_to(&crate::memory_owner_for_principal(&principal))
-                    .list_goal_contracts(goal_id).await {
+                return match repository
+                    .scoped_to(&crate::memory_owner_for_principal(&principal))
+                    .list_goal_contracts(goal_id)
+                    .await
+                {
                     Ok(contracts) if !contracts.is_empty() => {
                         let rows: Vec<Value> = contracts.iter().map(contract_json).collect();
-                        ok(json!({"contract_id": contract_id, "source": "goal-contract repository", "contracts": rows, "count": rows.len()}))
+                        ok(
+                            json!({"contract_id": contract_id, "source": "goal-contract repository", "contracts": rows, "count": rows.len()}),
+                        )
                     }
                     Ok(_) => not_found(format!("goal contract `{contract_id}`")),
                     Err(error) => map_error(error),
@@ -258,12 +292,19 @@ async fn add_plan(
         Err(response) => return response,
     };
     if contract.state != "active" {
-        return conflict(format!("contract `{contract_id}` is `{}` and cannot accept a plan", contract.state));
+        return conflict(format!(
+            "contract `{contract_id}` is `{}` and cannot accept a plan",
+            contract.state
+        ));
     }
     let mut version = 0i64;
     let mut plan_id = String::new();
     match mutate_with_state(&ledger, CONTRACT, &contract_id, None, |current| {
-        version = current.get("plan_version").and_then(Value::as_i64).unwrap_or(0) + 1;
+        version = current
+            .get("plan_version")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            + 1;
         current["plan_version"] = json!(version);
         plan_id = format!("{contract_id}-v{version}");
         current["plan_ids"][version.to_string()] = json!(plan_id.clone());
@@ -286,7 +327,14 @@ async fn add_plan(
     });
     match ledger.put(PLAN, &plan_id, "draft", record, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, PLAN, &plan_id, "plan_added", json!({"version": version})).await;
+            let _ = journal(
+                &ledger,
+                PLAN,
+                &plan_id,
+                "plan_added",
+                json!({"version": version}),
+            )
+            .await;
             let contract = match ledger.get(CONTRACT, &contract_id).await {
                 Ok(Some(contract)) => contract,
                 Ok(None) => return not_found(format!("goal contract `{contract_id}`")),
@@ -319,7 +367,10 @@ async fn approve_plan(
         Err(response) => return response,
     };
     if contract.state != "active" {
-        return conflict(format!("contract `{contract_id}` is `{}` and cannot approve a plan", contract.state));
+        return conflict(format!(
+            "contract `{contract_id}` is `{}` and cannot approve a plan",
+            contract.state
+        ));
     }
     let indexed_id = contract
         .body
@@ -331,7 +382,11 @@ async fn approve_plan(
     let plan = if let Some(plan_id) = indexed_id {
         match ledger.get(PLAN, &plan_id).await {
             Ok(Some(plan)) => Some(plan),
-            Ok(None) => return not_found(format!("plan version {version} for contract `{contract_id}`")),
+            Ok(None) => {
+                return not_found(format!(
+                    "plan version {version} for contract `{contract_id}`"
+                ))
+            }
             Err(error) => return map_error(error),
         }
     } else {
@@ -345,26 +400,46 @@ async fn approve_plan(
         })
     };
     let Some(plan) = plan else {
-        return not_found(format!("plan version {version} for contract `{contract_id}`"));
+        return not_found(format!(
+            "plan version {version} for contract `{contract_id}`"
+        ));
     };
-    if contract.body.get("approved_plan_id").and_then(Value::as_str)
+    if contract
+        .body
+        .get("approved_plan_id")
+        .and_then(Value::as_str)
         == Some(plan.record_id.as_str())
     {
         return conflict("illegal plan transition: approved -> approved");
     }
-    if contract.body.get("superseded_plan_ids").and_then(Value::as_array)
-        .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(plan.record_id.as_str())))
+    if contract
+        .body
+        .get("superseded_plan_ids")
+        .and_then(Value::as_array)
+        .is_some_and(|ids| {
+            ids.iter()
+                .any(|id| id.as_str() == Some(plan.record_id.as_str()))
+        })
     {
-        return conflict(format!("plan `{}` is superseded and cannot be approved again", plan.record_id));
+        return conflict(format!(
+            "plan `{}` is superseded and cannot be approved again",
+            plan.record_id
+        ));
     }
     let mut prior_approved = String::new();
     let approved_at = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
     match mutate_with_state(&ledger, CONTRACT, &contract_id, Some("active"), |current| {
-        prior_approved = current.get("approved_plan_id").and_then(Value::as_str)
-            .unwrap_or_default().to_owned();
+        prior_approved = current
+            .get("approved_plan_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         if !prior_approved.is_empty() {
-            let mut superseded = current.get("superseded_plan_ids").and_then(Value::as_array)
-                .cloned().unwrap_or_default();
+            let mut superseded = current
+                .get("superseded_plan_ids")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
             superseded.push(json!(prior_approved));
             current["superseded_plan_ids"] = json!(superseded);
         }
@@ -372,7 +447,6 @@ async fn approve_plan(
         current["updated_at"] = json!(approved_at);
         let mut status_timestamps = current
             .get("plan_status_updated_at")
-
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
@@ -386,7 +460,14 @@ async fn approve_plan(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, CONTRACT, &contract_id, "plan_approved", json!({"plan_id": plan.record_id, "superseded_plan_id": prior_approved})).await;
+            let _ = journal(
+                &ledger,
+                CONTRACT,
+                &contract_id,
+                "plan_approved",
+                json!({"plan_id": plan.record_id, "superseded_plan_id": prior_approved}),
+            )
+            .await;
             let updated_plan = match ledger.get(PLAN, &plan.record_id).await {
                 Ok(Some(plan)) => plan,
                 Ok(None) => return not_found(format!("plan `{}`", plan.record_id)),
@@ -416,7 +497,10 @@ async fn start_attempt(
         Err(response) => return response,
     };
     if contract.state != "active" {
-        return conflict(format!("contract `{contract_id}` is `{}` and cannot accept attempts", contract.state));
+        return conflict(format!(
+            "contract `{contract_id}` is `{}` and cannot accept attempts",
+            contract.state
+        ));
     }
     if let Err(response) = validate_fields(&body, &["plan_id", "intent"]) {
         return response;
@@ -437,7 +521,12 @@ async fn start_attempt(
     if plan.body.get("contract_id").and_then(Value::as_str) != Some(contract_id.as_str()) {
         return not_found(format!("plan `{plan_id}` for contract `{contract_id}`"));
     }
-    if contract.body.get("approved_plan_id").and_then(Value::as_str) != Some(plan_id.as_str()) {
+    if contract
+        .body
+        .get("approved_plan_id")
+        .and_then(Value::as_str)
+        != Some(plan_id.as_str())
+    {
         return conflict("the attempt requires the currently approved plan");
     }
     let attempt_id = new_id("attempt");
@@ -449,10 +538,19 @@ async fn start_attempt(
         "created_at": now,
         "updated_at": now,
     });
-    match ledger.put(ATTEMPT, &attempt_id, "pending", record, Some(0)).await {
+    match ledger
+        .put(ATTEMPT, &attempt_id, "pending", record, Some(0))
+        .await
+    {
         Ok(record) => {
-            let _ = journal(&ledger, ATTEMPT, &attempt_id, "attempt_created",
-                json!({"contract_id": contract_id})).await;
+            let _ = journal(
+                &ledger,
+                ATTEMPT,
+                &attempt_id,
+                "attempt_created",
+                json!({"contract_id": contract_id}),
+            )
+            .await;
             created(alpha_attempt_json(&record))
         }
         Err(error) => map_error(error),
@@ -479,11 +577,15 @@ async fn transition_attempt(
         Ok(status) => status,
         Err(response) => return response,
     };
-    if !matches!(to.as_str(), "pending" | "running" | "succeeded" | "failed" | "cancelled") {
+    if !matches!(
+        to.as_str(),
+        "pending" | "running" | "succeeded" | "failed" | "cancelled"
+    ) {
         return unprocessable("`status` must be pending, running, succeeded, failed or cancelled");
     }
     if to == "cancelled" {
-        if let Err(response) = require_goal_contract_permission(&state, &principal, Action::Execute) {
+        if let Err(response) = require_goal_contract_permission(&state, &principal, Action::Execute)
+        {
             return response;
         }
     }
@@ -492,7 +594,9 @@ async fn transition_attempt(
         Err(response) => return response,
     };
     if attempt.body.get("contract_id").and_then(Value::as_str) != Some(contract_id.as_str()) {
-        return not_found(format!("attempt `{attempt_id}` of contract `{contract_id}`"));
+        return not_found(format!(
+            "attempt `{attempt_id}` of contract `{contract_id}`"
+        ));
     }
     let allowed = match attempt.state.as_str() {
         "pending" => &["running", "cancelled"][..],
@@ -500,30 +604,54 @@ async fn transition_attempt(
         _ => &[][..],
     };
     if !allowed.contains(&to.as_str()) {
-        return conflict(format!("illegal attempt transition: {} -> {to}", attempt.state));
+        return conflict(format!(
+            "illegal attempt transition: {} -> {to}",
+            attempt.state
+        ));
     }
     if to == "running" {
-        let plan_id = attempt.body.get("plan_id").and_then(Value::as_str).unwrap_or_default();
+        let plan_id = attempt
+            .body
+            .get("plan_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         let contract = match load(&ledger, CONTRACT, &contract_id).await {
             Ok(contract) => contract,
             Err(response) => return response,
         };
         if contract.state != "active"
-            || contract.body.get("approved_plan_id").and_then(Value::as_str) != Some(plan_id)
+            || contract
+                .body
+                .get("approved_plan_id")
+                .and_then(Value::as_str)
+                != Some(plan_id)
         {
-            return conflict("attempt cannot run without the currently approved plan on an active contract");
+            return conflict(
+                "attempt cannot run without the currently approved plan on an active contract",
+            );
         }
     }
     let mut updated_body = attempt.body.clone();
-    updated_body["updated_at"] =
-        json!(chrono::Utc::now().timestamp_millis() as f64 / 1000.0);
+    updated_body["updated_at"] = json!(chrono::Utc::now().timestamp_millis() as f64 / 1000.0);
     match ledger
-        .put(ATTEMPT, &attempt_id, &to, updated_body, Some(attempt.version))
+        .put(
+            ATTEMPT,
+            &attempt_id,
+            &to,
+            updated_body,
+            Some(attempt.version),
+        )
         .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, ATTEMPT, &attempt_id, "attempt_finished",
-                json!({"to": to})).await;
+            let _ = journal(
+                &ledger,
+                ATTEMPT,
+                &attempt_id,
+                "attempt_finished",
+                json!({"to": to}),
+            )
+            .await;
             ok(alpha_attempt_json(&record))
         }
         Err(error) => map_error(error),

@@ -5,8 +5,8 @@
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::error::{Result, SwarmsError};
 use serde_json::Value;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 /// Parse an interval string ("45s", "10second", "5m", "3minutes", "1h", "2days").
@@ -88,7 +88,10 @@ impl CronJob {
     }
 
     pub fn execution_stats(&self) -> (u64, u64) {
-        (self.executions.load(Ordering::Relaxed), self.errors.load(Ordering::Relaxed))
+        (
+            self.executions.load(Ordering::Relaxed),
+            self.errors.load(Ordering::Relaxed),
+        )
     }
 
     /// Run the task once immediately.
@@ -153,10 +156,22 @@ mod tests {
 
     #[test]
     fn interval_parsing() {
-        assert_eq!(parse_interval("45s").unwrap(), std::time::Duration::from_secs(45));
-        assert_eq!(parse_interval("5m").unwrap(), std::time::Duration::from_secs(300));
-        assert_eq!(parse_interval("2hours").unwrap(), std::time::Duration::from_secs(7200));
-        assert_eq!(parse_interval("1d").unwrap(), std::time::Duration::from_secs(86400));
+        assert_eq!(
+            parse_interval("45s").unwrap(),
+            std::time::Duration::from_secs(45)
+        );
+        assert_eq!(
+            parse_interval("5m").unwrap(),
+            std::time::Duration::from_secs(300)
+        );
+        assert_eq!(
+            parse_interval("2hours").unwrap(),
+            std::time::Duration::from_secs(7200)
+        );
+        assert_eq!(
+            parse_interval("1d").unwrap(),
+            std::time::Duration::from_secs(86400)
+        );
         assert!(parse_interval("0m").is_err());
         assert!(parse_interval("5").is_err());
         assert!(parse_interval("5weeks").is_err());
@@ -164,8 +179,16 @@ mod tests {
 
     #[tokio::test]
     async fn cron_executes_on_interval_and_stops() {
-        let agent = Arc::new(SwarmAgent::new("ticker", Arc::new(ScriptedLlm::from_texts(vec!["tick"]))));
-        let job = Arc::new(CronJob::new(agent, std::time::Duration::from_millis(50), None, Some(3)));
+        let agent = Arc::new(SwarmAgent::new(
+            "ticker",
+            Arc::new(ScriptedLlm::from_texts(vec!["tick"])),
+        ));
+        let job = Arc::new(CronJob::new(
+            agent,
+            std::time::Duration::from_millis(50),
+            None,
+            Some(3),
+        ));
         job.start("report the time");
         tokio::time::sleep(std::time::Duration::from_millis(180)).await;
         assert!(job.is_running());

@@ -77,7 +77,14 @@ fn supervisor_config(config: &Config, program: PathBuf) -> Result<SupervisorConf
         health_base_url: format!("http://{}:{}", config.server.bind, config.server.port),
         api_token: token,
         database_path: if config.database.engine == phoenix_config::DatabaseEngine::Surreal {
-            PathBuf::from(config.database.surreal.path.as_deref().unwrap_or("phoenix.surrealdb"))
+            PathBuf::from(
+                config
+                    .database
+                    .surreal
+                    .path
+                    .as_deref()
+                    .unwrap_or("phoenix.surrealdb"),
+            )
         } else {
             PathBuf::from(&config.database.url)
         },
@@ -198,12 +205,8 @@ fn install_program(paths: &ServicePaths) -> Result<PathBuf> {
             }
             Ok(alternate)
         }
-        Err(error) => Err(error).with_context(|| {
-            format!(
-                "the program could not be installed at {}",
-                target.display()
-            )
-        }),
+        Err(error) => Err(error)
+            .with_context(|| format!("the program could not be installed at {}", target.display())),
     }
 }
 

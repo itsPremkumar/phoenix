@@ -56,6 +56,9 @@ impl SessionHandoffManager {
     /// Lists active session snapshots for a given user across devices.
     pub async fn list_user_sessions(&self, user_id: &str) -> Vec<SessionSnapshot> {
         let map = self.sessions.read().await;
-        map.values().filter(|s| s.user_id == user_id).cloned().collect()
+        map.values()
+            .filter(|s| s.user_id == user_id)
+            .cloned()
+            .collect()
     }
 }

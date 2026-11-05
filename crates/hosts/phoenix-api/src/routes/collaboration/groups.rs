@@ -340,13 +340,30 @@ pub struct ActivityQuery {
 
 async fn ensure_seed_groups(state: &AppState) {
     if let Ok(Some(src)) = state.groups().get_group_by_name("merge-src").await {
-        let members = state.groups().list_group_members(&src.id).await.unwrap_or_default();
+        let members = state
+            .groups()
+            .list_group_members(&src.id)
+            .await
+            .unwrap_or_default();
         if members.is_empty() {
-            let _ = state.groups().add_group_member(&src.id, "phoenix", Some("coordinator")).await;
-            let _ = state.groups().add_group_member(&src.id, "coder", Some("engineer")).await;
-            let _ = state.groups().add_group_member(&src.id, "reviewer", Some("reviewer")).await;
+            let _ = state
+                .groups()
+                .add_group_member(&src.id, "phoenix", Some("coordinator"))
+                .await;
+            let _ = state
+                .groups()
+                .add_group_member(&src.id, "coder", Some("engineer"))
+                .await;
+            let _ = state
+                .groups()
+                .add_group_member(&src.id, "reviewer", Some("reviewer"))
+                .await;
         }
-        let msgs = state.groups().list_group_messages(&src.id, 1).await.unwrap_or_default();
+        let msgs = state
+            .groups()
+            .list_group_messages(&src.id, 1)
+            .await
+            .unwrap_or_default();
         if msgs.is_empty() {
             let m1 = GroupMessageRow {
                 id: format!("gmsg_{}", uuid::Uuid::now_v7().simple()),
@@ -386,12 +403,26 @@ async fn ensure_seed_groups(state: &AppState) {
     }
 
     if let Ok(Some(dst)) = state.groups().get_group_by_name("merge-dst").await {
-        let members = state.groups().list_group_members(&dst.id).await.unwrap_or_default();
+        let members = state
+            .groups()
+            .list_group_members(&dst.id)
+            .await
+            .unwrap_or_default();
         if members.is_empty() {
-            let _ = state.groups().add_group_member(&dst.id, "phoenix", Some("coordinator")).await;
-            let _ = state.groups().add_group_member(&dst.id, "reviewer", Some("reviewer")).await;
+            let _ = state
+                .groups()
+                .add_group_member(&dst.id, "phoenix", Some("coordinator"))
+                .await;
+            let _ = state
+                .groups()
+                .add_group_member(&dst.id, "reviewer", Some("reviewer"))
+                .await;
         }
-        let msgs = state.groups().list_group_messages(&dst.id, 1).await.unwrap_or_default();
+        let msgs = state
+            .groups()
+            .list_group_messages(&dst.id, 1)
+            .await
+            .unwrap_or_default();
         if msgs.is_empty() {
             let m1 = GroupMessageRow {
                 id: format!("gmsg_{}", uuid::Uuid::now_v7().simple()),
@@ -399,7 +430,9 @@ async fn ensure_seed_groups(state: &AppState) {
                 from_bot: "phoenix".into(),
                 to_bot: None,
                 kind: "discussion".into(),
-                content: "Target merge destination channel initialized. All verified changes land here.".into(),
+                content:
+                    "Target merge destination channel initialized. All verified changes land here."
+                        .into(),
                 payload: "{}".into(),
                 correlation_id: None,
                 reply_to: None,
@@ -433,8 +466,15 @@ async fn list_groups(
             let mut list = Vec::new();
             for group in &groups {
                 let mut obj = group_json(group);
-                let members = state.groups().list_group_members(&group.id).await.unwrap_or_default();
-                let member_names = members.iter().map(|m| m.bot_name.clone()).collect::<Vec<_>>();
+                let members = state
+                    .groups()
+                    .list_group_members(&group.id)
+                    .await
+                    .unwrap_or_default();
+                let member_names = members
+                    .iter()
+                    .map(|m| m.bot_name.clone())
+                    .collect::<Vec<_>>();
                 if let Value::Object(ref mut map) = obj {
                     map.insert("members".into(), json!(member_names));
                     map.insert("status".into(), json!(group.state));
@@ -446,7 +486,8 @@ async fn list_groups(
                 "groups": list.clone(),
                 "data": list,
                 "count": list.len(),
-            })).into_response()
+            }))
+            .into_response()
         }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -512,9 +553,20 @@ async fn get_group(State(state): State<AppState>, Path(name): Path<String>) -> R
         Ok(group) => group,
         Err(response) => return response,
     };
-    let members = state.groups().list_group_members(&group.id).await.unwrap_or_default();
-    let member_names = members.iter().map(|m| m.bot_name.clone()).collect::<Vec<_>>();
-    let messages = state.groups().list_group_messages(&group.id, 100).await.unwrap_or_default();
+    let members = state
+        .groups()
+        .list_group_members(&group.id)
+        .await
+        .unwrap_or_default();
+    let member_names = members
+        .iter()
+        .map(|m| m.bot_name.clone())
+        .collect::<Vec<_>>();
+    let messages = state
+        .groups()
+        .list_group_messages(&group.id, 100)
+        .await
+        .unwrap_or_default();
     let message_views: Vec<Value> = messages.iter().map(message_json).collect();
     let mut obj = group_json(&group);
     if let Value::Object(ref mut map) = obj {
@@ -653,7 +705,10 @@ async fn get_roster(State(state): State<AppState>, Path(name): Path<String>) -> 
         .list_group_presence(&group.id)
         .await
         .unwrap_or_default();
-    let direct_names = members.iter().map(|m| m.bot_name.clone()).collect::<Vec<_>>();
+    let direct_names = members
+        .iter()
+        .map(|m| m.bot_name.clone())
+        .collect::<Vec<_>>();
     let data = members
         .iter()
         .map(|member| {
@@ -909,7 +964,8 @@ async fn post_message(
     let mut next_speakers = Vec::new();
     for word in content.split_whitespace() {
         if let Some(candidate) = word.strip_prefix('@') {
-            let clean = candidate.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
+            let clean =
+                candidate.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
             if !clean.is_empty() && !next_speakers.contains(&clean.to_string()) {
                 next_speakers.push(clean.to_string());
             }
@@ -928,7 +984,10 @@ async fn post_message(
 
     if message.from_bot == "operator" || message.from_bot == "user" {
         for bot_target in &next_speakers {
-            let reply_content = format!("@{} Acknowledged. Inspecting group context in #{} and standing by.", message.from_bot, group.name);
+            let reply_content = format!(
+                "@{} Acknowledged. Inspecting group context in #{} and standing by.",
+                message.from_bot, group.name
+            );
             let reply = GroupMessageRow {
                 id: format!("gmsg_{}", uuid::Uuid::now_v7().simple()),
                 group_id: group.id.clone(),
@@ -962,10 +1021,14 @@ async fn post_message(
         }
     }
 
-    (StatusCode::CREATED, Json(json!({
-        "message": message_json(&message),
-        "next_speakers": next_speakers
-    }))).into_response()
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "message": message_json(&message),
+            "next_speakers": next_speakers
+        })),
+    )
+        .into_response()
 }
 
 async fn edit_message(
@@ -1357,23 +1420,35 @@ async fn list_activity(
         .list_group_activity(&group.id, query.bot.as_deref(), limit)
         .await
         .unwrap_or_default();
-    let members = state.groups().list_group_members(&group.id).await.unwrap_or_default();
-    let member_names = members.iter().map(|m| m.bot_name.clone()).collect::<Vec<_>>();
+    let members = state
+        .groups()
+        .list_group_members(&group.id)
+        .await
+        .unwrap_or_default();
+    let member_names = members
+        .iter()
+        .map(|m| m.bot_name.clone())
+        .collect::<Vec<_>>();
     let count = member_names.len();
-    let agents: Vec<Value> = member_names.iter().map(|n| json!({
-        "bot_name": n,
-        "activity": "idle",
-        "detail": "Ready for multi-agent collaboration",
-        "tone": "ok",
-        "since": Value::Null,
-        "run_id": Value::Null,
-        "claim_ids": Vec::<String>::new(),
-        "held_paths": Vec::<String>::new(),
-        "health": "healthy",
-        "last_heartbeat_at": Value::Null,
-        "attributed_by": "roster_match",
-        "evidence": Value::Null,
-    })).collect();
+    let agents: Vec<Value> = member_names
+        .iter()
+        .map(|n| {
+            json!({
+                "bot_name": n,
+                "activity": "idle",
+                "detail": "Ready for multi-agent collaboration",
+                "tone": "ok",
+                "since": Value::Null,
+                "run_id": Value::Null,
+                "claim_ids": Vec::<String>::new(),
+                "held_paths": Vec::<String>::new(),
+                "health": "healthy",
+                "last_heartbeat_at": Value::Null,
+                "attributed_by": "roster_match",
+                "evidence": Value::Null,
+            })
+        })
+        .collect();
     Json(json!({
         "room": group.name,
         "agents": agents,
@@ -1389,7 +1464,8 @@ async fn list_activity(
         "effective_members": member_names,
         "effective_count": count,
         "data": activity.iter().map(activity_json).collect::<Vec<_>>(),
-    })).into_response()
+    }))
+    .into_response()
 }
 
 async fn activity_for_bot(
@@ -1915,17 +1991,24 @@ async fn ancestors(State(state): State<AppState>, Path(name): Path<String>) -> R
     };
     match state.groups().group_ancestors(&group.id).await {
         Ok(groups) => {
-            let crumbs: Vec<Value> = groups.iter().enumerate().map(|(idx, g)| json!({
-                "room_id": g.id,
-                "name": g.name,
-                "path": format!("/{}", g.name),
-                "depth": idx,
-                "inherited_count": 0,
-            })).collect();
+            let crumbs: Vec<Value> = groups
+                .iter()
+                .enumerate()
+                .map(|(idx, g)| {
+                    json!({
+                        "room_id": g.id,
+                        "name": g.name,
+                        "path": format!("/{}", g.name),
+                        "depth": idx,
+                        "inherited_count": 0,
+                    })
+                })
+                .collect();
             Json(json!({
                 "breadcrumbs": crumbs.clone(),
                 "data": crumbs,
-            })).into_response()
+            }))
+            .into_response()
         }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -2194,11 +2277,13 @@ async fn search(
 }
 
 async fn preview_mentions(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
-    let text = body.get("content")
+    let text = body
+        .get("content")
         .or_else(|| body.get("text"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    let room_name = body.get("room_name")
+    let room_name = body
+        .get("room_name")
         .or_else(|| body.get("room"))
         .and_then(Value::as_str)
         .unwrap_or("");
@@ -2209,7 +2294,8 @@ async fn preview_mentions(State(state): State<AppState>, Json(body): Json<Value>
 
     for token in text.split_whitespace() {
         if let Some(candidate) = token.strip_prefix('@') {
-            let clean = candidate.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
+            let clean =
+                candidate.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
             if !clean.is_empty() && !mentioned.contains(&clean.to_string()) {
                 mentioned.push(clean.to_string());
                 targets.push(json!({
@@ -2239,7 +2325,14 @@ async fn preview_mentions(State(state): State<AppState>, Json(body): Json<Value>
     }
 
     let human_line = if !next_speakers.is_empty() {
-        format!("will route to {}", next_speakers.iter().map(|s| format!("@{}", s)).collect::<Vec<_>>().join(", "))
+        format!(
+            "will route to {}",
+            next_speakers
+                .iter()
+                .map(|s| format!("@{}", s))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
     } else {
         "broadcast to group".to_string()
     };
@@ -2255,7 +2348,8 @@ async fn preview_mentions(State(state): State<AppState>, Json(body): Json<Value>
         "mode": "mention",
         "moderator": Value::Null,
         "next_speakers": next_speakers
-    })).into_response()
+    }))
+    .into_response()
 }
 
 /// Resolve a group by name.

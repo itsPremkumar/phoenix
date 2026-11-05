@@ -159,14 +159,19 @@ impl ChannelsPlugin {
 impl phoenix_plugins::PhoenixPlugin for ChannelsPlugin {
     fn manifest(&self) -> phoenix_plugins::PluginManifest {
         let mut manifest = phoenix_plugins::PluginManifest::new(Self::ID, "0.1.0");
-        manifest.category = Some(phoenix_plugins::PluginCategory::new("integration", "channels"));
+        manifest.category = Some(phoenix_plugins::PluginCategory::new(
+            "integration",
+            "channels",
+        ));
         manifest.capabilities.extend([
             "channels.messaging".into(),
             "channels.discord".into(),
             "channels.slack".into(),
             "channels.telegram".into(),
         ]);
-        manifest.requested_permissions.insert("integration.channels".into());
+        manifest
+            .requested_permissions
+            .insert("integration.channels".into());
         manifest
             .requested_permissions
             .insert("routes.register".into());

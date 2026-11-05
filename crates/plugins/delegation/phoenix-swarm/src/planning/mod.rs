@@ -6,9 +6,9 @@
 //!   listing, and fetching plans.
 //! * [`activate`] — validation-marking, activation, and rejection of proposals.
 
+pub mod activate;
 pub mod proposals;
 pub mod validate;
-pub mod activate;
 
 pub use proposals::PlanningService;
 pub use validate::validate_proposal;

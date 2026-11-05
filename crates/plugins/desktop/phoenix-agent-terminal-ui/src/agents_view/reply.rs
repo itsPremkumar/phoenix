@@ -839,8 +839,9 @@ async fn send_reply(
         // client's Herdr pane identity like every create (a client
         // outside a Herdr pane sends nothing — the wire keeps its shape).
         let client_env = {
-            let env =
-                phoenix_agent_types::daemon::herdr_env::collect_client_env(|key| std::env::var(key).ok());
+            let env = phoenix_agent_types::daemon::herdr_env::collect_client_env(|key| {
+                std::env::var(key).ok()
+            });
             (!env.is_empty()).then_some(env)
         };
         let created = client

@@ -21,11 +21,9 @@ pub mod router;
 pub mod storage;
 pub mod tools;
 
-use std::sync::Arc;
 use async_trait::async_trait;
-use phoenix_plugin_sdk::{
-    PhoenixPlugin, PluginCategory, PluginContext, PluginManifest,
-};
+use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
+use std::sync::Arc;
 use tracing::info;
 
 pub use config::SuperagentConfig;
@@ -64,9 +62,11 @@ impl PhoenixPlugin for SuperagentPlugin {
             "proactive.autonomous".into(),
             "git.worktree.isolation".into(),
         ];
-        manifest
-            .requested_permissions
-            .extend(["tools.register".into(), "tasks.spawn".into(), "routes.register".into()]);
+        manifest.requested_permissions.extend([
+            "tools.register".into(),
+            "tasks.spawn".into(),
+            "routes.register".into(),
+        ]);
         manifest
     }
 

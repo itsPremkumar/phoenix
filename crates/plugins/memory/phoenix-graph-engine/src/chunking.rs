@@ -72,7 +72,12 @@ pub fn chunk_text(text: &str, target_tokens: usize, overlap_tokens: usize) -> Ve
         .collect()
 }
 
-fn flush(chunks: &mut Vec<String>, buffer: &mut Vec<String>, words: &mut usize, overlap_words: usize) {
+fn flush(
+    chunks: &mut Vec<String>,
+    buffer: &mut Vec<String>,
+    words: &mut usize,
+    overlap_words: usize,
+) {
     if buffer.is_empty() {
         return;
     }
@@ -159,13 +164,26 @@ mod tests {
         let words: Vec<String> = (0..2000).map(|i| format!("word{i}")).collect();
         let text = words.join(" ");
         let chunks = chunk_text(&text, 128, 32);
-        assert!(chunks.len() >= 8, "expected many chunks, got {}", chunks.len());
+        assert!(
+            chunks.len() >= 8,
+            "expected many chunks, got {}",
+            chunks.len()
+        );
         // No word is ever lost, including across boundaries.
-        let joined = chunks.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join(" ");
+        let joined = chunks
+            .iter()
+            .map(|c| c.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
         assert!(joined.contains("word0"));
         assert!(joined.contains("word1999"));
         // With overlap the tail of one chunk reappears at the head of the next.
-        let tail_word = chunks[0].text.split_whitespace().last().unwrap().to_string();
+        let tail_word = chunks[0]
+            .text
+            .split_whitespace()
+            .last()
+            .unwrap()
+            .to_string();
         assert!(
             chunks[1].text.contains(&tail_word),
             "expected overlap: `{tail_word}` must reappear"

@@ -92,7 +92,13 @@ impl FrameEvent {
     }
 
     /// The wire event, matching Alpha's score/wake dicts.
-    pub fn to_event(&self, engine: &str, frames: usize, transcript: Option<&str>, transcript_error: Option<&str>) -> Value {
+    pub fn to_event(
+        &self,
+        engine: &str,
+        frames: usize,
+        transcript: Option<&str>,
+        transcript_error: Option<&str>,
+    ) -> Value {
         let base = match self {
             FrameEvent::Score { score } => json!({
                 "type": "score",
@@ -270,11 +276,13 @@ impl WakeWordSession {
 /// The request carries base64 PCM16 and the sample rate; the response must be
 /// `{"score": <number>}`. Bounded like every Phoenix audio call: a 10-second
 /// timeout and a small response ceiling.
-pub async fn score_frame(
-    config: &WakeWordConfig,
-    pcm: &[u8],
-) -> Result<f64, String> {
-    let Some(endpoint) = config.endpoint.as_deref().map(str::trim).filter(|value| !value.is_empty()) else {
+pub async fn score_frame(config: &WakeWordConfig, pcm: &[u8]) -> Result<f64, String> {
+    let Some(endpoint) = config
+        .endpoint
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
         return Err("no wake-word scorer endpoint is configured".into());
     };
     if pcm.is_empty() || pcm.len() % 2 != 0 {
@@ -384,13 +392,15 @@ mod tests {
         session.push_scored(&[3, 3], 0.1).expect("frame 3");
         session.push_scored(&[4, 4], 0.1).expect("frame 4");
         assert_eq!(session.buffered_frames(), 3, "window_frames = 3");
-        let wake = session
-            .push_scored(&[5, 5], 0.9)
-            .expect("wake");
+        let wake = session.push_scored(&[5, 5], 0.9).expect("wake");
         let FrameEvent::Wake { window_pcm, .. } = wake else {
             panic!("expected a wake");
         };
-        assert_eq!(window_pcm, vec![3, 3, 4, 4, 5, 5], "the window is the newest 3 frames");
+        assert_eq!(
+            window_pcm,
+            vec![3, 3, 4, 4, 5, 5],
+            "the window is the newest 3 frames"
+        );
         session.clear_window();
         assert_eq!(session.buffered_frames(), 0);
     }

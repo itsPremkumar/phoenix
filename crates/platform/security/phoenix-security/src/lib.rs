@@ -17,17 +17,17 @@ pub mod fs_ops;
 pub mod identity;
 pub mod keyring_store;
 pub mod path;
+pub mod plugin;
 pub mod policy;
 pub mod process_hardening;
 pub mod redact;
+pub mod router;
 pub mod scan;
 pub mod secret;
 pub mod secrets;
 pub mod ssrf;
 pub mod taint;
 pub mod trust;
-pub mod plugin;
-pub mod router;
 
 pub use plugin::SecurityPlugin;
 

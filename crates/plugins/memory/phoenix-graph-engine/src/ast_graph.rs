@@ -93,8 +93,13 @@ impl AstGraphExtractor {
                 }
             }
             // Detect function or method definitions
-            else if trimmed.starts_with("pub fn ") || trimmed.starts_with("fn ") || trimmed.starts_with("pub async fn ") || trimmed.starts_with("async fn ") {
-                let name = extract_identifier(trimmed, &["pub async fn ", "async fn ", "pub fn ", "fn "]);
+            else if trimmed.starts_with("pub fn ")
+                || trimmed.starts_with("fn ")
+                || trimmed.starts_with("pub async fn ")
+                || trimmed.starts_with("async fn ")
+            {
+                let name =
+                    extract_identifier(trimmed, &["pub async fn ", "async fn ", "pub fn ", "fn "]);
                 if let Some(fname) = name {
                     let sym_id = if let Some(parent) = &current_struct_or_impl {
                         let method_id = format!("{parent}::{fname}");

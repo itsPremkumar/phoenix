@@ -1,6 +1,5 @@
 //! HTTP API handlers for the Kanban plugin.
 
-use std::sync::Arc;
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -9,6 +8,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::json;
+use std::sync::Arc;
 
 use crate::domain::{default_columns, CardPriority, CardStatus, KanbanCard};
 use crate::services::{CardPatch, KanbanService};

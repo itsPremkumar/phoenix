@@ -61,9 +61,17 @@ pub fn transform_messages(messages: Vec<ChatTurn>, config: &TransformConfig) -> 
         };
     }
     let total = messages.len();
-    let protected_head = if config
-        .preserve_system { messages.iter().take_while(|m| m.role == TurnRole::System).count() } else { 0 };
-    let protected_tail = config.preserve_recent.min(total.saturating_sub(protected_head));
+    let protected_head = if config.preserve_system {
+        messages
+            .iter()
+            .take_while(|m| m.role == TurnRole::System)
+            .count()
+    } else {
+        0
+    };
+    let protected_tail = config
+        .preserve_recent
+        .min(total.saturating_sub(protected_head));
     let head: Vec<ChatTurn> = messages[..protected_head].to_vec();
     let tail_start = total.saturating_sub(protected_tail);
     let tail: Vec<ChatTurn> = messages[tail_start..].to_vec();
@@ -121,8 +129,12 @@ mod tests {
     fn middle_out_compresses_center_only() {
         let mut messages = vec![ChatTurn::system("system prompt")];
         for i in 0..20 {
-            messages.push(ChatTurn::user(format!("message {i} with a fair amount of padding text to fill tokens")));
-            messages.push(ChatTurn::assistant(format!("reply {i} also padded out to consume estimated tokens in the window")));
+            messages.push(ChatTurn::user(format!(
+                "message {i} with a fair amount of padding text to fill tokens"
+            )));
+            messages.push(ChatTurn::assistant(format!(
+                "reply {i} also padded out to consume estimated tokens in the window"
+            )));
         }
         let config = TransformConfig {
             enabled: true,

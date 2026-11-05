@@ -78,9 +78,7 @@ impl DatabaseSettings {
         let path = non_empty_var("PHOENIX_SURREAL_PATH");
         match (endpoint, path) {
             (Some(_), Some(_)) => {
-                return Err(
-                    "set PHOENIX_SURREAL_ENDPOINT or PHOENIX_SURREAL_PATH, not both".into(),
-                )
+                return Err("set PHOENIX_SURREAL_ENDPOINT or PHOENIX_SURREAL_PATH, not both".into())
             }
             (Some(endpoint), None) => {
                 self.endpoint = Some(endpoint);
@@ -255,7 +253,9 @@ fn resolve_reference(raw: &str) -> Result<String, String> {
         }
         return match std::env::var(name) {
             Ok(value) if !value.trim().is_empty() => Ok(value),
-            _ => Err(format!("the environment variable {name} is not set or is empty")),
+            _ => Err(format!(
+                "the environment variable {name} is not set or is empty"
+            )),
         };
     }
     if let Some(path) = reference.strip_prefix("file:") {
@@ -417,7 +417,9 @@ mod tests {
             password: Some(format!("env:{VARIABLE}")),
             ..DatabaseSettings::default()
         };
-        settings.resolve_credentials().expect("the reference resolves");
+        settings
+            .resolve_credentials()
+            .expect("the reference resolves");
         assert_eq!(
             settings.password.as_deref(),
             Some("resolved-from-the-environment")

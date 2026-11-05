@@ -569,11 +569,12 @@ impl PrimeInferenceCatalog {
         let templates = Arc::new(transports::prime_inference_offline_entries());
         let cache_path = models_dir.map(|dir| dir.join(CACHE_FILE));
         let parse_templates = Arc::clone(&templates);
-        let parse: crate::model_catalog::cache::CatalogParse<Vec<Model>> = Arc::new(move |payload, _scope| {
-            let entries = parse_prime_inference_model_catalog(payload, false)?;
-            build_prime_inference_models(&parse_templates, &entries, false, None)
-                .ok_or_else(|| "Prime Inference catalog coverage gate failed".to_string())
-        });
+        let parse: crate::model_catalog::cache::CatalogParse<Vec<Model>> =
+            Arc::new(move |payload, _scope| {
+                let entries = parse_prime_inference_model_catalog(payload, false)?;
+                build_prime_inference_models(&parse_templates, &entries, false, None)
+                    .ok_or_else(|| "Prime Inference catalog coverage gate failed".to_string())
+            });
         Self {
             cache: CatalogCache::new(
                 &format!("{PRIME_INFERENCE_BASE_URL}/models"),
@@ -594,11 +595,12 @@ impl PrimeInferenceCatalog {
         let templates = Arc::new(transports::prime_inference_offline_entries());
         let cache_path = models_dir.map(|dir| dir.join(CACHE_FILE));
         let parse_templates = Arc::clone(&templates);
-        let parse: crate::model_catalog::cache::CatalogParse<Vec<Model>> = Arc::new(move |payload, _scope| {
-            let entries = parse_prime_inference_model_catalog(payload, false)?;
-            build_prime_inference_models(&parse_templates, &entries, false, None)
-                .ok_or_else(|| "Prime Inference catalog coverage gate failed".to_string())
-        });
+        let parse: crate::model_catalog::cache::CatalogParse<Vec<Model>> =
+            Arc::new(move |payload, _scope| {
+                let entries = parse_prime_inference_model_catalog(payload, false)?;
+                build_prime_inference_models(&parse_templates, &entries, false, None)
+                    .ok_or_else(|| "Prime Inference catalog coverage gate failed".to_string())
+            });
         Self {
             cache: CatalogCache::new(
                 &format!("{base_url}/models"),

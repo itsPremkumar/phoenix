@@ -5,10 +5,10 @@
 //! audio listening, and wake-word detection capabilities.
 
 pub mod audio;
+pub mod multimodal_tools;
 pub mod ocr;
 pub mod vision;
 pub mod wake_word;
-pub mod multimodal_tools;
 pub use multimodal_tools as multimodal;
 
 use async_trait::async_trait;
@@ -36,8 +36,12 @@ impl MultimodalPlugin {
             "multimodal.audio".into(),
             "multimodal.wake_word".into(),
         ]);
-        manifest.requested_permissions.insert("multimodal.capture".into());
-        manifest.requested_permissions.insert("tools.register".into());
+        manifest
+            .requested_permissions
+            .insert("multimodal.capture".into());
+        manifest
+            .requested_permissions
+            .insert("tools.register".into());
 
         Self { manifest }
     }

@@ -842,8 +842,9 @@ impl Provider for OpenAiProvider {
         tools: &[Tool],
     ) -> Result<MessageStream, ProviderError> {
         if self.should_use_responses_api_for_provider(&model_config.model_name) {
-            let (wire_model, _) =
-                crate::providers::formats::openai::extract_reasoning_effort(&model_config.model_name);
+            let (wire_model, _) = crate::providers::formats::openai::extract_reasoning_effort(
+                &model_config.model_name,
+            );
             self.stream_for_model(
                 model_config,
                 &wire_model,
@@ -1501,7 +1502,9 @@ mod tests {
             description: None,
             api_key_env: String::new(),
             base_url: base_url.to_string(),
-            models: vec![crate::providers::base::ModelInfo::new("test-model").with_context_limit(4096)],
+            models: vec![
+                crate::providers::base::ModelInfo::new("test-model").with_context_limit(4096)
+            ],
             headers: None,
             session_id_header_override: None,
             timeout_seconds: None,
@@ -1527,12 +1530,17 @@ mod tests {
         let mut config = custom_config("http://localhost:1234");
         config.models = vec![crate::providers::base::ModelInfo {
             reasoning: true,
-            ..crate::providers::base::ModelInfo::new("unrecognized-static-model").with_context_limit(4096)
+            ..crate::providers::base::ModelInfo::new("unrecognized-static-model")
+                .with_context_limit(4096)
         }];
 
-        let provider = from_declarative_config(config, None, crate::providers::declarative::EnvKeyResolver {})
-            .unwrap()
-            .build();
+        let provider = from_declarative_config(
+            config,
+            None,
+            crate::providers::declarative::EnvKeyResolver {},
+        )
+        .unwrap()
+        .build();
 
         let models = provider.fetch_supported_model_info().await.unwrap();
 

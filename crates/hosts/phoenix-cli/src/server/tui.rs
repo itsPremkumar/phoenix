@@ -761,7 +761,11 @@ async fn event_loop(
 }
 
 /// Record an operator decision for a pending approval.
-async fn decide_approval(store: &phoenix_storage_surrealdb::Store, approval: &PendingApproval, allow: bool) {
+async fn decide_approval(
+    store: &phoenix_storage_surrealdb::Store,
+    approval: &PendingApproval,
+    allow: bool,
+) {
     let id: phoenix_core::ApprovalId = match approval.id.parse() {
         Ok(id) => id,
         Err(_) => return,

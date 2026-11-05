@@ -177,7 +177,9 @@ impl PhasedFanOutWorkflow {
             if !last_error.is_empty() {
                 user.push_str(&format!("\n\nThe previous plan was invalid: {last_error}. Fix it and emit the plan again."));
             }
-            request.messages.push(crate::swarms::types::ChatTurn::user(user));
+            request
+                .messages
+                .push(crate::swarms::types::ChatTurn::user(user));
             match request_json(self.ctx.llm.as_ref(), &request, "emit_plan", schema.clone()).await {
                 Ok(value) => {
                     let plan: WorkflowPlan = serde_json::from_value(value)
@@ -321,7 +323,8 @@ impl PhasedFanOutWorkflow {
         let plan = self.plan(task).await?;
         conversation.add_system(format!(
             "Plan: {} ({} phase(s))",
-            plan.name, plan.phases.len()
+            plan.name,
+            plan.phases.len()
         ));
         let mut outputs: BTreeMap<String, Value> = BTreeMap::new();
         for phase in &plan.phases {
@@ -330,7 +333,11 @@ impl PhasedFanOutWorkflow {
             for step in &phase.steps {
                 let items: Vec<Option<Value>> = match &step.for_each {
                     Some(source) => {
-                        let field = source.split_once('.').map(|x| x.1).unwrap_or_default().to_owned();
+                        let field = source
+                            .split_once('.')
+                            .map(|x| x.1)
+                            .unwrap_or_default()
+                            .to_owned();
                         let source_id = source.split('.').next().unwrap_or_default();
                         let source_value = outputs.get(source_id).cloned().unwrap_or(Value::Null);
                         match (field.is_empty(), source_value) {
@@ -364,13 +371,18 @@ impl PhasedFanOutWorkflow {
                     let conversation = conversation.clone();
                     let outputs = outputs.clone();
                     let plan = plan.clone();
-                    async move { self.run_step(&plan, &step, &outputs, &conversation).await.map(|v| (step.id.clone(), v)) }
+                    async move {
+                        self.run_step(&plan, &step, &outputs, &conversation)
+                            .await
+                            .map(|v| (step.id.clone(), v))
+                    }
                 })
                 .collect();
             let results = run_bounded(jobs, self.max_concurrent_agents).await;
             for result in results {
                 let (id, value) = result?;
-                let base_id = id.trim_end_matches(|c: char| c.is_ascii_digit() || c == '[' || c == ']');
+                let base_id =
+                    id.trim_end_matches(|c: char| c.is_ascii_digit() || c == '[' || c == ']');
                 let speaker = plan
                     .phases
                     .iter()

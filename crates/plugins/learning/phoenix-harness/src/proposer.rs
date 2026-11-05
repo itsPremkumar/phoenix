@@ -217,13 +217,15 @@ impl PhoenixProposer {
         // thinking: burning the rest of the step budget on a dead channel turns a clean
         // retryable error into a step-limit string, and the retry above us pays for nothing.
         let mut consecutive_failures = 0usize;
-        let deadline =
-            Instant::now() + std::time::Duration::from_secs(self.timeout_secs.max(1));
+        let deadline = Instant::now() + std::time::Duration::from_secs(self.timeout_secs.max(1));
 
         for _ in 0..self.max_steps {
             if Instant::now() >= deadline {
                 return (
-                    format!("the session exceeded its wall-clock budget of {}s", self.timeout_secs),
+                    format!(
+                        "the session exceeded its wall-clock budget of {}s",
+                        self.timeout_secs
+                    ),
                     cost,
                     steps,
                 );

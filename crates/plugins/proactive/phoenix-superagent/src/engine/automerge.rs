@@ -37,11 +37,7 @@ impl AutoMergeValidator {
     }
 
     /// Evaluates whether a PR is authorized for automated merging.
-    pub fn evaluate(
-        &self,
-        pr: &PullRequestMetadata,
-        ticket_short_slug: &str,
-    ) -> AutoMergeVerdict {
+    pub fn evaluate(&self, pr: &PullRequestMetadata, ticket_short_slug: &str) -> AutoMergeVerdict {
         if pr.is_draft {
             return AutoMergeVerdict::Ineligible("PR is marked as draft".into());
         }
@@ -72,12 +68,16 @@ impl AutoMergeValidator {
 
         // CI checks must all be passing
         if !pr.ci_all_passing {
-            return AutoMergeVerdict::Ineligible("One or more CI checks are failing or pending".into());
+            return AutoMergeVerdict::Ineligible(
+                "One or more CI checks are failing or pending".into(),
+            );
         }
 
         // Must have human approval
         if !pr.approved_by_human {
-            return AutoMergeVerdict::Ineligible("Missing required human review approval on head commit".into());
+            return AutoMergeVerdict::Ineligible(
+                "Missing required human review approval on head commit".into(),
+            );
         }
 
         AutoMergeVerdict::Eligible

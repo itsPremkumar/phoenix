@@ -15,8 +15,8 @@ pub mod tool_permissions;
 pub mod voice_session;
 pub mod webhooks;
 
-use axum::Router;
 use crate::AppState;
+use axum::Router;
 
 pub fn router() -> Router<AppState> {
     Router::new()

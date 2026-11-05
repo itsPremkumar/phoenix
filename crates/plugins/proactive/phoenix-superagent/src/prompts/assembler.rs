@@ -1,8 +1,8 @@
 //! Eight-Layer System Prompt Assembly Engine.
 
-use std::collections::HashMap;
 use super::templates::*;
 use crate::domain::policy::Policy;
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptRole {
@@ -28,7 +28,11 @@ impl PromptAssembler {
         }
     }
 
-    pub fn with_custom_section(mut self, key: impl Into<String>, content: impl Into<String>) -> Self {
+    pub fn with_custom_section(
+        mut self,
+        key: impl Into<String>,
+        content: impl Into<String>,
+    ) -> Self {
         self.custom_sections.insert(key.into(), content.into());
         self
     }
@@ -98,7 +102,10 @@ impl PromptAssembler {
             ));
             for rule in &p.rules {
                 if rule.enabled {
-                    policy_section.push_str(&format!("- **{}** ({}): {}\n", rule.name, rule.id, rule.prompt_instruction));
+                    policy_section.push_str(&format!(
+                        "- **{}** ({}): {}\n",
+                        rule.name, rule.id, rule.prompt_instruction
+                    ));
                 }
             }
             layers.push(&policy_section);

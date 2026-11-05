@@ -63,8 +63,10 @@ pub mod types;
 pub mod workflow_dag;
 
 pub use api::GraphPanelApi;
-pub use ast_graph::{AstCodeGraph, AstDependencyEdge, AstGraphExtractor, AstSymbolKind, AstSymbolNode};
-pub use chunking::{Chunk, chunk_text};
+pub use ast_graph::{
+    AstCodeGraph, AstDependencyEdge, AstGraphExtractor, AstSymbolKind, AstSymbolNode,
+};
+pub use chunking::{chunk_text, Chunk};
 pub use compute::{CpmResult, GraphEdgeData, GraphNodeData, InProcessGraph, SubgraphBudget};
 pub use domains::{
     CapabilityNode, CheckpointNode, ClaimStatus, EntityKind, EventEnvelope, GoalNode,
@@ -80,16 +82,18 @@ pub use hybrid_rag::{
     HybridSeed, RankedEvidence, RawEvidenceCandidate, StagedHybridGraphRag, StagedRetrievalResult,
 };
 pub use pcst::{PcstEdge, PcstNode, PcstPruner, PrunedSubgraph};
-pub use proactive::{ChangefeedEvent, ProactiveChangefeedWatcher, ProactiveSuggestion, ProactiveTriggerType};
+pub use proactive::{
+    ChangefeedEvent, ProactiveChangefeedWatcher, ProactiveSuggestion, ProactiveTriggerType,
+};
 pub use resolution::{EntityResolutionEngine, MatchTier, ResolutionCandidate};
 pub use workflow_dag::{DurableWorkflowManager, WorkerLease};
 // The scope is a storage concept, but every engine caller needs it, so the
 // facade re-exports it rather than making callers depend on the storage crate.
 pub use phoenix_storage_surrealdb::GraphScope;
-pub use service::{GraphEngine, GraphEngineConfig};
 pub use plugin::GraphPlugin;
+pub use service::{GraphEngine, GraphEngineConfig};
 pub use tools::{GraphComputeTool, GraphIngestTool, GraphOfThoughtsTool, GraphQueryTool};
 pub use types::{
-    AnalysisReport, ChunkHit, ClaimHit, CommunityHit, EntityHit, GraphContextBundle,
-    GraphIngest, GraphQuery, IngestReport, RelationHit, SearchMode, TraceSummary,
+    AnalysisReport, ChunkHit, ClaimHit, CommunityHit, EntityHit, GraphContextBundle, GraphIngest,
+    GraphQuery, IngestReport, RelationHit, SearchMode, TraceSummary,
 };

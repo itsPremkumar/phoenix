@@ -90,7 +90,9 @@ impl SuggestionInbox {
     /// User approves the suggestion.
     pub async fn approve(&self, id: &str) -> Result<SuggestionCard, String> {
         let mut map = self.cards.write().await;
-        let card = map.get_mut(id).ok_or_else(|| format!("Card {id} not found"))?;
+        let card = map
+            .get_mut(id)
+            .ok_or_else(|| format!("Card {id} not found"))?;
         card.status = SuggestionStatus::Approved;
         Ok(card.clone())
     }
@@ -98,7 +100,9 @@ impl SuggestionInbox {
     /// User rejects the suggestion.
     pub async fn reject(&self, id: &str) -> Result<(), String> {
         let mut map = self.cards.write().await;
-        let card = map.get_mut(id).ok_or_else(|| format!("Card {id} not found"))?;
+        let card = map
+            .get_mut(id)
+            .ok_or_else(|| format!("Card {id} not found"))?;
         card.status = SuggestionStatus::Rejected;
         Ok(())
     }
@@ -106,7 +110,9 @@ impl SuggestionInbox {
     /// User snoozes the suggestion for a given duration.
     pub async fn snooze(&self, id: &str, until: DateTime<Utc>) -> Result<(), String> {
         let mut map = self.cards.write().await;
-        let card = map.get_mut(id).ok_or_else(|| format!("Card {id} not found"))?;
+        let card = map
+            .get_mut(id)
+            .ok_or_else(|| format!("Card {id} not found"))?;
         card.status = SuggestionStatus::Snoozed;
         card.snoozed_until = Some(until);
         Ok(())
@@ -131,7 +137,11 @@ impl SuggestionInbox {
             })
             .cloned()
             .collect();
-        cards.sort_by(|a, b| b.priority.partial_cmp(&a.priority).unwrap_or(std::cmp::Ordering::Equal));
+        cards.sort_by(|a, b| {
+            b.priority
+                .partial_cmp(&a.priority)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         cards
     }
 
@@ -169,7 +179,11 @@ impl SuggestionInbox {
 
     /// Record the user's decision as a status change. Returns whether the card
     /// existed. The engine folds this into learning.
-    pub async fn decide(&self, id: &str, status: SuggestionStatus) -> Result<Option<SuggestionCard>, String> {
+    pub async fn decide(
+        &self,
+        id: &str,
+        status: SuggestionStatus,
+    ) -> Result<Option<SuggestionCard>, String> {
         let mut map = self.cards.write().await;
         match map.get_mut(id) {
             Some(card) => {

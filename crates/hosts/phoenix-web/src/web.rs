@@ -10,12 +10,12 @@
 //! for — search, read, crawl — are free, and the ones that need an account are not
 //! offered at all.
 
-use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use crate::{
-    CrawlOptions, LiveWeb, ProviderId, ProviderKind, SearchMode, SearchOptions, WebOptions,
-    archive, providers, search,
+    archive, providers, search, CrawlOptions, LiveWeb, ProviderId, ProviderKind, SearchMode,
+    SearchOptions, WebOptions,
 };
-use serde_json::{Value, json};
+use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
+use serde_json::{json, Value};
 
 /// The live web stack's configuration.
 ///

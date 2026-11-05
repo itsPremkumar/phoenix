@@ -27,8 +27,8 @@ use phoenix_identity::Principal;
 use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 
 use super::{
-    bad, conflict, created, journal, ledger_for, limit_from, load, map_error, mutate, mutate_with_state,
-    new_id, not_found, ok, record_json, required_str,
+    bad, conflict, created, journal, ledger_for, limit_from, load, map_error, mutate,
+    mutate_with_state, new_id, not_found, ok, record_json, required_str,
 };
 use crate::AppState;
 
@@ -62,14 +62,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/company/retrospective", post(retrospective))
         .route("/api/company/evolution-journal", get(evolution_journal))
         .route("/api/company/swarm/bots", get(swarm_bots))
-        .route(
-            "/api/company/production-line/submit",
-            post(line_submit),
-        )
-        .route(
-            "/api/company/production-line/advance",
-            post(line_advance),
-        )
+        .route("/api/company/production-line/submit", post(line_submit))
+        .route("/api/company/production-line/advance", post(line_advance))
         .route("/api/company/kanban/sync", post(kanban_sync))
         .route("/api/company/kanban/events/log", post(log_board_event))
         .route("/api/company/kanban/agent-check-in", post(agent_check_in))
@@ -105,7 +99,10 @@ async fn load_or_create(
     for attempt in 0..2 {
         match ledger.get(collection, id).await.map_err(map_error)? {
             Some(record) => return Ok(record),
-            None => match ledger.put(collection, id, state, initial.clone(), Some(0)).await {
+            None => match ledger
+                .put(collection, id, state, initial.clone(), Some(0))
+                .await
+            {
                 Ok(record) => return Ok(record),
                 Err(phoenix_core::PhoenixError::Invalid(message))
                     if message.starts_with("version_conflict") && attempt == 0 =>
@@ -116,7 +113,9 @@ async fn load_or_create(
             },
         }
     }
-    Err(conflict("the company record was created concurrently; retry the request"))
+    Err(conflict(
+        "the company record was created concurrently; retry the request",
+    ))
 }
 
 fn org_initial() -> Value {
@@ -129,7 +128,11 @@ fn org_initial() -> Value {
     })
 }
 
-async fn bootstrap(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn bootstrap(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -148,7 +151,8 @@ async fn bootstrap(State(state): State<AppState>, principal: Principal, Json(bod
     if let Some(archetype) = body.get("archetype").and_then(Value::as_str) {
         record["archetype"] = json!(archetype);
     }
-    if let Err(response) = load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await {
+    if let Err(response) = load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await
+    {
         return response;
     }
     if let Err(response) = load_or_create(
@@ -210,18 +214,37 @@ async fn set_org_paused(
     if record.body.get("paused").and_then(Value::as_bool) == Some(paused) {
         return ok(json!({"paused": paused, "changed": false}));
     }
-    let reason = body.get("reason").and_then(Value::as_str).map(str::to_owned);
-    match mutate_with_state(&ledger, ORG, ORG_ID, Some(if paused { "paused" } else { "active" }), |current| {
-        current["paused"] = json!(paused);
-        current["paused_reason"] = json!(reason);
-        current["changed_at"] = json!(crate::routes::iso_now());
-        Ok(())
-    })
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    match mutate_with_state(
+        &ledger,
+        ORG,
+        ORG_ID,
+        Some(if paused { "paused" } else { "active" }),
+        |current| {
+            current["paused"] = json!(paused);
+            current["paused_reason"] = json!(reason);
+            current["changed_at"] = json!(crate::routes::iso_now());
+            Ok(())
+        },
+    )
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, ORG, ORG_ID, if paused { "company_paused" } else { "company_resumed" },
-                json!({"reason": reason})).await;
+            let _ = journal(
+                &ledger,
+                ORG,
+                ORG_ID,
+                if paused {
+                    "company_paused"
+                } else {
+                    "company_resumed"
+                },
+                json!({"reason": reason}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
@@ -265,7 +288,12 @@ async fn executive_digest(State(state): State<AppState>, principal: Principal) -
         Ok(line) => line,
         Err(response) => return response,
     };
-    let cards = board.body.get("cards").and_then(Value::as_array).cloned().unwrap_or_default();
+    let cards = board
+        .body
+        .get("cards")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let done = cards
         .iter()
         .filter(|card| card.get("column").and_then(Value::as_str) == Some("done"))
@@ -297,12 +325,20 @@ async fn executive_digest(State(state): State<AppState>, principal: Principal) -
     }))
 }
 
-async fn discover_work(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn discover_work(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let source = body.get("source").and_then(Value::as_str).unwrap_or("operator").to_owned();
+    let source = body
+        .get("source")
+        .and_then(Value::as_str)
+        .unwrap_or("operator")
+        .to_owned();
     let candidates: Vec<Value> = body
         .get("candidates")
         .and_then(Value::as_array)
@@ -312,7 +348,8 @@ async fn discover_work(State(state): State<AppState>, principal: Principal, Json
         return bad("`candidates` must contain at least one work item");
     }
     let mut created_ids = Vec::new();
-    if let Err(response) = load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await {
+    if let Err(response) = load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await
+    {
         return response;
     }
     for candidate in &candidates {
@@ -350,12 +387,22 @@ async fn discover_work(State(state): State<AppState>, principal: Principal, Json
         }
         created_ids.push(card_id);
     }
-    let _ = journal(&ledger, BOARD, BOARD_ID, "work_discovered",
-        json!({"source": source, "cards": created_ids.len()})).await;
+    let _ = journal(
+        &ledger,
+        BOARD,
+        BOARD_ID,
+        "work_discovered",
+        json!({"source": source, "cards": created_ids.len()}),
+    )
+    .await;
     created(json!({"discovered": created_ids.len(), "card_ids": created_ids, "source": source}))
 }
 
-async fn strategy_replan(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn strategy_replan(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -371,9 +418,19 @@ async fn strategy_replan(State(state): State<AppState>, principal: Principal, Js
         "applied": false,
         "at": crate::routes::iso_now(),
     });
-    match ledger.put(JOURNAL, &id, "replan_requested", record, Some(0)).await {
+    match ledger
+        .put(JOURNAL, &id, "replan_requested", record, Some(0))
+        .await
+    {
         Ok(record) => {
-            let _ = journal(&ledger, JOURNAL, &id, "strategy_replanned", json!({"reason": reason})).await;
+            let _ = journal(
+                &ledger,
+                JOURNAL,
+                &id,
+                "strategy_replanned",
+                json!({"reason": reason}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -411,27 +468,49 @@ async fn transfer_responsibility(
         "responsibility": responsibility,
         "at": crate::routes::iso_now(),
     });
-    match ledger.put(JOURNAL, &id, "responsibility_transferred", record, Some(0)).await {
+    match ledger
+        .put(JOURNAL, &id, "responsibility_transferred", record, Some(0))
+        .await
+    {
         Ok(record) => {
-            let _ = journal(&ledger, JOURNAL, &id, "responsibility_transferred",
-                json!({"from": from, "to": to})).await;
+            let _ = journal(
+                &ledger,
+                JOURNAL,
+                &id,
+                "responsibility_transferred",
+                json!({"from": from, "to": to}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),
     }
 }
 
-async fn retrospective(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn retrospective(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let period = body.get("period").and_then(Value::as_str).unwrap_or("ad-hoc").to_owned();
+    let period = body
+        .get("period")
+        .and_then(Value::as_str)
+        .unwrap_or("ad-hoc")
+        .to_owned();
     let board = match load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await {
         Ok(board) => board,
         Err(response) => return response,
     };
-    let cards = board.body.get("cards").and_then(Value::as_array).cloned().unwrap_or_default();
+    let cards = board
+        .body
+        .get("cards")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let done = cards
         .iter()
         .filter(|card| card.get("column").and_then(Value::as_str) == Some("done"))
@@ -446,7 +525,14 @@ async fn retrospective(State(state): State<AppState>, principal: Principal, Json
     });
     match ledger.put(RETRO, &id, "recorded", record, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, RETRO, &id, "retrospective_recorded", json!({"period": period})).await;
+            let _ = journal(
+                &ledger,
+                RETRO,
+                &id,
+                "retrospective_recorded",
+                json!({"period": period}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -476,7 +562,12 @@ async fn swarm_bots(State(state): State<AppState>, principal: Principal) -> Resp
         Ok(board) => board,
         Err(response) => return response,
     };
-    let cards = board.body.get("cards").and_then(Value::as_array).cloned().unwrap_or_default();
+    let cards = board
+        .body
+        .get("cards")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let mut by_assignee: BTreeMap<String, usize> = BTreeMap::new();
     for card in &cards {
         if let Some(assignee) = card.get("assignee").and_then(Value::as_str) {
@@ -493,7 +584,11 @@ fn line_initial() -> Value {
     json!({"queued": [], "in_progress": [], "completed": []})
 }
 
-async fn line_submit(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn line_submit(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -525,23 +620,43 @@ async fn line_submit(State(state): State<AppState>, principal: Principal, Json(b
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, LINE, LINE_ID, "work_submitted", json!({"item_id": item_id})).await;
-            created(json!({"item_id": item_id, "queued": record.body.get("queued").and_then(Value::as_array).map(Vec::len).unwrap_or(0)}))
+            let _ = journal(
+                &ledger,
+                LINE,
+                LINE_ID,
+                "work_submitted",
+                json!({"item_id": item_id}),
+            )
+            .await;
+            created(
+                json!({"item_id": item_id, "queued": record.body.get("queued").and_then(Value::as_array).map(Vec::len).unwrap_or(0)}),
+            )
         }
         Err(response) => response,
     }
 }
 
-async fn line_advance(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn line_advance(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let stage = body.get("stage").and_then(Value::as_str).unwrap_or("start").to_owned();
+    let stage = body
+        .get("stage")
+        .and_then(Value::as_str)
+        .unwrap_or("start")
+        .to_owned();
     if !matches!(stage.as_str(), "start" | "complete") {
         return bad("`stage` must be start or complete");
     }
-    let assignee = body.get("assignee").and_then(Value::as_str).map(str::to_owned);
+    let assignee = body
+        .get("assignee")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let record = match load(&ledger, LINE, LINE_ID).await {
         Ok(record) => record,
         Err(response) => return response,
@@ -557,7 +672,9 @@ async fn line_advance(State(state): State<AppState>, principal: Principal, Json(
         }
         if stage == "start" {
             let item = {
-                let queued = current["queued"].as_array_mut().expect("array is ensured above");
+                let queued = current["queued"]
+                    .as_array_mut()
+                    .expect("array is ensured above");
                 if queued.is_empty() {
                     return Err(conflict("the production line has no queued work to start"));
                 }
@@ -598,7 +715,14 @@ async fn line_advance(State(state): State<AppState>, principal: Principal, Json(
         Ok(_) => {}
         Err(response) => return response,
     }
-    let _ = journal(&ledger, LINE, LINE_ID, "work_advanced", json!({"stage": stage})).await;
+    let _ = journal(
+        &ledger,
+        LINE,
+        LINE_ID,
+        "work_advanced",
+        json!({"stage": stage}),
+    )
+    .await;
     ok(json!({
         "stage": stage,
         "item": moved,
@@ -606,7 +730,11 @@ async fn line_advance(State(state): State<AppState>, principal: Principal, Json(
     }))
 }
 
-async fn kanban_sync(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn kanban_sync(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -615,7 +743,8 @@ async fn kanban_sync(State(state): State<AppState>, principal: Principal, Json(b
         Some(cards) => cards.clone(),
         None => return bad("`cards` is required"),
     };
-    if let Err(response) = load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await {
+    if let Err(response) = load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await
+    {
         return response;
     }
     let mut inserted = 0usize;
@@ -625,14 +754,18 @@ async fn kanban_sync(State(state): State<AppState>, principal: Principal, Json(b
         if !current.get("cards").map(Value::is_array).unwrap_or(false) {
             current["cards"] = json!([]);
         }
-        let cards = current["cards"].as_array_mut().expect("array is ensured above");
+        let cards = current["cards"]
+            .as_array_mut()
+            .expect("array is ensured above");
         for candidate in &incoming {
             let column = candidate
                 .get("column")
                 .and_then(Value::as_str)
                 .unwrap_or("backlog");
             if !COLUMNS.contains(&column) {
-                rejected.push(json!({"card": candidate, "reason": format!("column `{column}` is not valid")}));
+                rejected.push(
+                    json!({"card": candidate, "reason": format!("column `{column}` is not valid")}),
+                );
                 continue;
             }
             match candidate.get("id").and_then(Value::as_str) {
@@ -673,8 +806,14 @@ async fn kanban_sync(State(state): State<AppState>, principal: Principal, Json(b
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, BOARD, BOARD_ID, "board_synced",
-                json!({"inserted": inserted, "updated": updated, "rejected": rejected.len()})).await;
+            let _ = journal(
+                &ledger,
+                BOARD,
+                BOARD_ID,
+                "board_synced",
+                json!({"inserted": inserted, "updated": updated, "rejected": rejected.len()}),
+            )
+            .await;
             let mut value = record_json(&record);
             value["inserted"] = json!(inserted);
             value["updated"] = json!(updated);
@@ -685,7 +824,11 @@ async fn kanban_sync(State(state): State<AppState>, principal: Principal, Json(b
     }
 }
 
-async fn log_board_event(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn log_board_event(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -694,11 +837,17 @@ async fn log_board_event(State(state): State<AppState>, principal: Principal, Js
         Ok(kind) => kind,
         Err(response) => return response,
     };
-    if let Err(response) = load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await {
+    if let Err(response) = load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await
+    {
         return response;
     }
     match ledger
-        .record_event(BOARD, BOARD_ID, &kind, body.get("payload").cloned().unwrap_or(Value::Null))
+        .record_event(
+            BOARD,
+            BOARD_ID,
+            &kind,
+            body.get("payload").cloned().unwrap_or(Value::Null),
+        )
         .await
     {
         Ok(result) => created(super::record_with_events_json(&result)),
@@ -710,7 +859,11 @@ fn attendance_initial() -> Value {
     json!({"present": [], "records": []})
 }
 
-async fn agent_check_in(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn agent_check_in(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -722,7 +875,11 @@ async fn agent_check_in(State(state): State<AppState>, principal: Principal, Jso
     upsert_presence(&ledger, vec![agent], body.get("note").cloned()).await
 }
 
-async fn attendance_pulse(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn attendance_pulse(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -747,7 +904,15 @@ async fn upsert_presence(
     agents: Vec<String>,
     note: Option<Value>,
 ) -> Response {
-    if let Err(response) = load_or_create(ledger, ATTENDANCE, ATTENDANCE_ID, "active", attendance_initial()).await {
+    if let Err(response) = load_or_create(
+        ledger,
+        ATTENDANCE,
+        ATTENDANCE_ID,
+        "active",
+        attendance_initial(),
+    )
+    .await
+    {
         return response;
     }
     let now = crate::routes::iso_now();
@@ -755,7 +920,9 @@ async fn upsert_presence(
         if !current.get("present").map(Value::is_array).unwrap_or(false) {
             current["present"] = json!([]);
         }
-        let present = current["present"].as_array_mut().expect("array is ensured above");
+        let present = current["present"]
+            .as_array_mut()
+            .expect("array is ensured above");
         for agent in &agents {
             match present
                 .iter_mut()
@@ -783,20 +950,43 @@ async fn upsert_presence(
     .await
     {
         Ok(record) => {
-            let _ = journal(ledger, ATTENDANCE, ATTENDANCE_ID, "attendance_pulse", json!({})).await;
+            let _ = journal(
+                ledger,
+                ATTENDANCE,
+                ATTENDANCE_ID,
+                "attendance_pulse",
+                json!({}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
     }
 }
 
-async fn attendance_heal(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn attendance_heal(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let ttl = body.get("ttl_seconds").and_then(Value::as_i64).unwrap_or(300).clamp(30, 86_400);
-    if let Err(response) = load_or_create(&ledger, ATTENDANCE, ATTENDANCE_ID, "active", attendance_initial()).await {
+    let ttl = body
+        .get("ttl_seconds")
+        .and_then(Value::as_i64)
+        .unwrap_or(300)
+        .clamp(30, 86_400);
+    if let Err(response) = load_or_create(
+        &ledger,
+        ATTENDANCE,
+        ATTENDANCE_ID,
+        "active",
+        attendance_initial(),
+    )
+    .await
+    {
         return response;
     }
     let cutoff = (chrono::Utc::now() - chrono::Duration::seconds(ttl))
@@ -826,8 +1016,14 @@ async fn attendance_heal(State(state): State<AppState>, principal: Principal, Js
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, ATTENDANCE, ATTENDANCE_ID, "attendance_healed",
-                json!({"dropped": dropped.len(), "ttl_seconds": ttl})).await;
+            let _ = journal(
+                &ledger,
+                ATTENDANCE,
+                ATTENDANCE_ID,
+                "attendance_healed",
+                json!({"dropped": dropped.len(), "ttl_seconds": ttl}),
+            )
+            .await;
             ok(json!({
                 "dropped": dropped,
                 "dropped_count": dropped.len(),
@@ -844,9 +1040,21 @@ async fn roll_call(State(state): State<AppState>, principal: Principal) -> Respo
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    match load_or_create(&ledger, ATTENDANCE, ATTENDANCE_ID, "active", attendance_initial()).await {
+    match load_or_create(
+        &ledger,
+        ATTENDANCE,
+        ATTENDANCE_ID,
+        "active",
+        attendance_initial(),
+    )
+    .await
+    {
         Ok(record) => {
-            let present = record.body.get("present").cloned().unwrap_or_else(|| json!([]));
+            let present = record
+                .body
+                .get("present")
+                .cloned()
+                .unwrap_or_else(|| json!([]));
             let count = present.as_array().map(Vec::len).unwrap_or(0);
             ok(json!({
                 "present": present,
@@ -872,7 +1080,11 @@ async fn list_channels(State(state): State<AppState>, principal: Principal) -> R
     }
 }
 
-async fn create_channel(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn create_channel(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -905,7 +1117,11 @@ async fn create_channel(State(state): State<AppState>, principal: Principal, Jso
     }
 }
 
-async fn post_to_channel(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn post_to_channel(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -928,7 +1144,10 @@ async fn post_to_channel(State(state): State<AppState>, principal: Principal, Js
         "author": body.get("author").and_then(Value::as_str).unwrap_or("operator"),
         "at": crate::routes::iso_now(),
     });
-    match ledger.put(CHANNEL_MESSAGE, &id, "posted", record, Some(0)).await {
+    match ledger
+        .put(CHANNEL_MESSAGE, &id, "posted", record, Some(0))
+        .await
+    {
         Ok(record) => created(record_json(&record)),
         Err(error) => map_error(error),
     }
@@ -952,7 +1171,10 @@ async fn list_channel_messages(
         Ok(rows) => {
             let mut messages: Vec<Value> = rows
                 .into_iter()
-                .filter(|record| record.body.get("channel_id").and_then(Value::as_str) == Some(channel_id.as_str()))
+                .filter(|record| {
+                    record.body.get("channel_id").and_then(Value::as_str)
+                        == Some(channel_id.as_str())
+                })
                 .map(|record| record_json(&record))
                 .collect();
             messages.reverse();
@@ -969,10 +1191,19 @@ async fn archetypes(State(state): State<AppState>, principal: Principal) -> Resp
     }
     // The archetype taxonomy is code (a fixed vocabulary), not operator configuration.
     let rows = [
-        ("software", "Product engineering: discovery, build, review, release"),
-        ("agency", "Client delivery: briefs, production, QA, hand-off"),
+        (
+            "software",
+            "Product engineering: discovery, build, review, release",
+        ),
+        (
+            "agency",
+            "Client delivery: briefs, production, QA, hand-off",
+        ),
         ("research", "Hypothesis, experiment, analysis, publication"),
-        ("operations", "Run-the-business: intake, triage, execution, audit"),
+        (
+            "operations",
+            "Run-the-business: intake, triage, execution, audit",
+        ),
     ];
     let archetypes: Vec<Value> = rows
         .iter()

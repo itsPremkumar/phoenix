@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use phoenix_config::Config;
 use phoenix_storage_surrealdb::BotRepository;
@@ -93,7 +93,13 @@ impl CapabilityManifest {
             .map(|(role, active_bots)| RoleCapacity { role, active_bots })
             .collect();
         for role in [
-            "general", "researcher", "planner", "architect", "coder", "reviewer", "tester",
+            "general",
+            "researcher",
+            "planner",
+            "architect",
+            "coder",
+            "reviewer",
+            "tester",
         ] {
             if !role_capacity.iter().any(|entry| entry.role == role) {
                 role_capacity.push(RoleCapacity {
@@ -128,7 +134,13 @@ impl CapabilityManifest {
             toolsets,
             models: entries,
             roles: [
-                "general", "researcher", "planner", "architect", "coder", "reviewer", "tester",
+                "general",
+                "researcher",
+                "planner",
+                "architect",
+                "coder",
+                "reviewer",
+                "tester",
             ]
             .iter()
             .map(|role| role.to_string())
@@ -198,9 +210,21 @@ impl CapabilityManifest {
             self.max_task_concurrency,
             if self.subagents_enabled { "on" } else { "off" },
             if self.guardian_enabled { "on" } else { "off" },
-            if self.deep_research_enabled { "on" } else { "off" },
-            if self.web_tools_enabled { "available" } else { "absent" },
-            if self.filesystem_tools_enabled { "available" } else { "absent" },
+            if self.deep_research_enabled {
+                "on"
+            } else {
+                "off"
+            },
+            if self.web_tools_enabled {
+                "available"
+            } else {
+                "absent"
+            },
+            if self.filesystem_tools_enabled {
+                "available"
+            } else {
+                "absent"
+            },
             self.max_bots_per_goal,
         )
     }

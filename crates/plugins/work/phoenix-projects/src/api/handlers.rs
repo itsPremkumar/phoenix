@@ -1,6 +1,5 @@
 //! HTTP API handlers for Projects plugin.
 
-use std::sync::Arc;
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -9,6 +8,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::json;
+use std::sync::Arc;
 
 use crate::services::{ProjectPatch, ProjectService};
 
@@ -210,7 +210,11 @@ pub async fn delete_project(
     State(state): State<ProjectsApiState>,
     Path(project_id): Path<String>,
 ) -> Response {
-    match state.service.delete_project("local-user", &project_id).await {
+    match state
+        .service
+        .delete_project("local-user", &project_id)
+        .await
+    {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) | Err(_) => (
             StatusCode::NOT_FOUND,
@@ -227,7 +231,12 @@ pub async fn join_project(
 ) -> Response {
     match state
         .service
-        .join("local-user", &project_id, &body.bot_name, &body.role_in_project)
+        .join(
+            "local-user",
+            &project_id,
+            &body.bot_name,
+            &body.role_in_project,
+        )
         .await
     {
         Ok(member) => Json(member).into_response(),

@@ -68,7 +68,9 @@ use phoenix_storage_surrealdb::{GroupEventRow, GroupMessageRow, GroupPresenceRow
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::routes::parity::{bad, created, ledger_for, map_error, new_id, not_found, ok, unprocessable};
+use crate::routes::parity::{
+    bad, created, ledger_for, map_error, new_id, not_found, ok, unprocessable,
+};
 use crate::AppState;
 
 /// The ledger collection holding coordination claims.
@@ -100,11 +102,11 @@ const MAX_CLAIMS_PER_BOT: usize = 25;
 /// The coordination routes.
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/groups/{name}/coordination", get(get_room_coordination))
         .route(
-            "/api/groups/{name}/coordination/claims",
-            post(create_claim),
+            "/api/groups/{name}/coordination",
+            get(get_room_coordination),
         )
+        .route("/api/groups/{name}/coordination/claims", post(create_claim))
         .route(
             "/api/groups/{name}/coordination/claims/{claim_id}/release",
             post(release_claim),
@@ -193,7 +195,10 @@ async fn get_room_coordination(
     };
 
     let now = now_seconds();
-    let claims: Vec<Value> = records.iter().map(|record| claim_json(record, now)).collect();
+    let claims: Vec<Value> = records
+        .iter()
+        .map(|record| claim_json(record, now))
+        .collect();
     let live: Vec<Value> = claims
         .iter()
         .filter(|claim| claim.get("live").and_then(Value::as_bool) == Some(true))
@@ -329,10 +334,11 @@ async fn create_claim(
         ));
     }
     let raw_subject = body.subject.trim().to_owned();
-    if raw_subject.is_empty() || raw_subject.len() > 2_000 || raw_subject.chars().any(char::is_control) {
-        return unprocessable(
-            "subject must be 1-2000 bytes and contain no control characters",
-        );
+    if raw_subject.is_empty()
+        || raw_subject.len() > 2_000
+        || raw_subject.chars().any(char::is_control)
+    {
+        return unprocessable("subject must be 1-2000 bytes and contain no control characters");
     }
     // Alpha normalises path subjects before storing them, so `./a.py`, `a.py`
     // and a Windows-spelled path are one claim rather than three; the conflict
@@ -347,7 +353,9 @@ async fn create_claim(
     }
     if let Some(project_id) = body.project_id.as_deref() {
         if project_id.len() > 64 || project_id.chars().any(char::is_control) {
-            return unprocessable("project_id must be at most 64 bytes and contain no control characters");
+            return unprocessable(
+                "project_id must be at most 64 bytes and contain no control characters",
+            );
         }
         // A room that is bound to a project is the authority on which project its
         // claims belong to. A room with no project binding records whatever the caller
@@ -360,7 +368,9 @@ async fn create_claim(
     }
     if let Some(run_id) = body.run_id.as_deref() {
         if run_id.len() > 128 || run_id.chars().any(char::is_control) {
-            return unprocessable("run_id must be at most 128 bytes and contain no control characters");
+            return unprocessable(
+                "run_id must be at most 128 bytes and contain no control characters",
+            );
         }
     }
     let ttl = body.ttl_seconds.unwrap_or(DEFAULT_TTL_SECONDS);
@@ -412,13 +422,16 @@ async fn create_claim(
             let is_live = |record: &LedgerRecord| effective_state(&record.body, now) == "active";
             let live_in_room = records.iter().filter(|record| is_live(record)).count();
             if live_in_room >= MAX_CLAIMS_PER_ROOM {
-                return unprocessable(format!("A room holds at most {MAX_CLAIMS_PER_ROOM} live claims."));
+                return unprocessable(format!(
+                    "A room holds at most {MAX_CLAIMS_PER_ROOM} live claims."
+                ));
             }
             let live_for_holder = records
                 .iter()
                 .filter(|record| {
                     is_live(record)
-                        && record.body.get("holder").and_then(Value::as_str) == Some(holder.as_str())
+                        && record.body.get("holder").and_then(Value::as_str)
+                            == Some(holder.as_str())
                 })
                 .count();
             if live_for_holder >= MAX_CLAIMS_PER_BOT {
@@ -463,7 +476,13 @@ async fn create_claim(
                 claim["detail"] = json!(previous);
             }
         }
-        if body.run_id.as_deref().map(str::trim).filter(|value| !value.is_empty()).is_none() {
+        if body
+            .run_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .is_none()
+        {
             claim["run_id"] = record.body.get("run_id").cloned().unwrap_or(Value::Null);
         }
     }
@@ -513,7 +532,12 @@ async fn release_claim(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let requested = body.holder.as_deref().unwrap_or("supervisor").trim().to_owned();
+    let requested = body
+        .holder
+        .as_deref()
+        .unwrap_or("supervisor")
+        .trim()
+        .to_owned();
     if requested.len() > 64 || requested.chars().any(char::is_control) {
         return unprocessable("holder must be at most 64 bytes and contain no control characters");
     }
@@ -587,7 +611,9 @@ async fn reclaim_claim(
     }
     if let Some(run_id) = body.run_id.as_deref() {
         if run_id.len() > 128 || run_id.chars().any(char::is_control) {
-            return unprocessable("run_id must be at most 128 bytes and contain no control characters");
+            return unprocessable(
+                "run_id must be at most 128 bytes and contain no control characters",
+            );
         }
     }
     let ledger = match ledger_for(&state, &principal) {
@@ -699,7 +725,12 @@ async fn reconcile_room(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let actor = body.actor.as_deref().unwrap_or("operator").trim().to_owned();
+    let actor = body
+        .actor
+        .as_deref()
+        .unwrap_or("operator")
+        .trim()
+        .to_owned();
     if actor.is_empty() || actor.len() > 64 || actor.chars().any(char::is_control) {
         return unprocessable("actor must be 1-64 bytes and contain no control characters");
     }
@@ -914,9 +945,7 @@ async fn room_claims(
     let truncated = records.len() >= CLAIM_PAGE;
     let mut records: Vec<LedgerRecord> = records
         .into_iter()
-        .filter(|record| {
-            record.body.get("group_id").and_then(Value::as_str) == Some(group_id)
-        })
+        .filter(|record| record.body.get("group_id").and_then(Value::as_str) == Some(group_id))
         .collect();
     records.sort_by(|a, b| a.created_at.cmp(&b.created_at));
     Ok((records, truncated))
@@ -924,7 +953,10 @@ async fn room_claims(
 
 /// The claim state including TTL expiry, which is projected rather than rewritten.
 fn effective_state(body: &Value, now: f64) -> &'static str {
-    let stored = body.get("state").and_then(Value::as_str).unwrap_or("active");
+    let stored = body
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("active");
     match stored {
         "active" => {
             let expires_at = body
@@ -947,11 +979,7 @@ fn effective_state(body: &Value, now: f64) -> &'static str {
 fn claim_json(record: &LedgerRecord, now: f64) -> Value {
     let body = &record.body;
     let state_name = effective_state(body, now);
-    let text = |value: &str| {
-        body.get(value)
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    };
+    let text = |value: &str| body.get(value).and_then(Value::as_str).map(str::to_owned);
     json!({
         "claim_id": record.record_id,
         "room_name": text("room_name").unwrap_or_default(),
@@ -1043,7 +1071,10 @@ fn agent_json(
     now: f64,
 ) -> Value {
     let recorded = presence.map(|row| row.status.clone());
-    let mapped = recorded.as_deref().map(activity_from_presence).unwrap_or("unknown");
+    let mapped = recorded
+        .as_deref()
+        .map(activity_from_presence)
+        .unwrap_or("unknown");
     // A recorded verdict about the process itself outranks a claim: a crashed bot may
     // still hold a claim, and reporting it as `working` would hide the crash.
     let (activity, source, reason) = match mapped {
@@ -1152,15 +1183,27 @@ fn conflicts_json(live: &[Value], activity_by_bot: &BTreeMap<String, String>) ->
     let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
     for (index, first) in live.iter().enumerate() {
         for second in live.iter().skip(index + 1) {
-            let first_holder = first.get("holder").and_then(Value::as_str).unwrap_or_default();
-            let second_holder = second.get("holder").and_then(Value::as_str).unwrap_or_default();
+            let first_holder = first
+                .get("holder")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let second_holder = second
+                .get("holder")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             if first_holder == second_holder {
                 continue;
             }
             let first_kind = first.get("kind").and_then(Value::as_str).unwrap_or("file");
             let second_kind = second.get("kind").and_then(Value::as_str).unwrap_or("file");
-            let first_subject = first.get("subject").and_then(Value::as_str).unwrap_or_default();
-            let second_subject = second.get("subject").and_then(Value::as_str).unwrap_or_default();
+            let first_subject = first
+                .get("subject")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let second_subject = second
+                .get("subject")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             if !subjects_overlap(first_kind, first_subject, second_kind, second_subject) {
                 continue;
             }
@@ -1305,7 +1348,11 @@ fn normalise_subject(subject: &str, kind: &str) -> Option<String> {
         }
     }
     let collapsed = segments.join("/");
-    let result = if absolute { format!("/{collapsed}") } else { collapsed };
+    let result = if absolute {
+        format!("/{collapsed}")
+    } else {
+        collapsed
+    };
     if result.is_empty() || result == "." {
         return None;
     }
@@ -1352,9 +1399,7 @@ mod tests {
 
     #[test]
     fn a_directory_claim_covers_the_subjects_beneath_it() {
-        let claim = |holder: &str, kind: &str, subject: &str| {
-            json!({"claim_id": format!("c_{holder}"), "holder": holder, "kind": kind, "subject": subject})
-        };
+        let claim = |holder: &str, kind: &str, subject: &str| json!({"claim_id": format!("c_{holder}"), "holder": holder, "kind": kind, "subject": subject});
         // A file under a claimed directory overlaps it.
         let live = vec![
             claim("bot-a", "dir", "src/api"),

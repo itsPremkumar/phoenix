@@ -14,9 +14,7 @@ use crate::swarms::llm::{request_json, LlmRequest, LlmResponse, StreamCallback, 
 use crate::swarms::memory::{render_memory_context, SwarmsMemory};
 use crate::swarms::store::{now_string, ConversationRecord, RunState, SwarmRunRecord, SwarmsStore};
 use crate::swarms::tools::{DeferredCatalog, ToolRegistry};
-use crate::swarms::types::{
-    generate_id, OutputType, ToolCallRecord, TurnRole, UsageSnapshot,
-};
+use crate::swarms::types::{generate_id, OutputType, ToolCallRecord, TurnRole, UsageSnapshot};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -81,9 +79,7 @@ impl HandoffRegistry {
     }
 
     pub fn add(&self, agent: Arc<SwarmAgent>) {
-        self.agents
-            .write()
-            .insert(agent.name.clone(), agent);
+        self.agents.write().insert(agent.name.clone(), agent);
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<SwarmAgent>> {
@@ -176,7 +172,9 @@ impl crate::swarms::tools::SwarmTool for HandoffTool {
             .cloned()
             .unwrap_or_default();
         if handoffs.is_empty() {
-            return Err(SwarmsError::invalid("handoff_task requires at least one handoff"));
+            return Err(SwarmsError::invalid(
+                "handoff_task requires at least one handoff",
+            ));
         }
         let mut results = Vec::new();
         for handoff in handoffs {
@@ -355,7 +353,8 @@ impl SwarmAgent {
                 self.conversation.add_system(prompt);
             }
             if let Some(rules) = &self.rules {
-                self.conversation.add(self.conversation.user_name(), rules, None, None);
+                self.conversation
+                    .add(self.conversation.user_name(), rules, None, None);
             }
         }
     }
@@ -438,16 +437,24 @@ impl SwarmAgent {
     ) -> Result<Value> {
         let mut request = LlmRequest::new(self.model_name.clone(), Vec::new());
         if let Some(prompt) = self.assembled_system_prompt_rendered() {
-            request.messages.push(crate::swarms::types::ChatTurn::system(prompt));
+            request
+                .messages
+                .push(crate::swarms::types::ChatTurn::system(prompt));
         }
-        request.messages.push(crate::swarms::types::ChatTurn::user(task.to_owned()));
+        request
+            .messages
+            .push(crate::swarms::types::ChatTurn::user(task.to_owned()));
         request.temperature = self.temperature;
         request.max_tokens = self.max_tokens;
         let value = request_json(self.llm.as_ref(), &request, schema_name, schema).await?;
         Ok(value)
     }
 
-    async fn run_internal(&self, task: &str, seed_turns: Option<Vec<crate::swarms::types::ChatTurn>>) -> Result<String> {
+    async fn run_internal(
+        &self,
+        task: &str,
+        seed_turns: Option<Vec<crate::swarms::types::ChatTurn>>,
+    ) -> Result<String> {
         if task.trim().is_empty() && seed_turns.is_none() {
             return Err(SwarmsError::invalid("task cannot be empty"));
         }
@@ -460,7 +467,11 @@ impl SwarmAgent {
             }
         }
         let answer = self
-            .loop_with_seed(&self.conversation, seed_turns.unwrap_or_default(), Some(task.to_owned()))
+            .loop_with_seed(
+                &self.conversation,
+                seed_turns.unwrap_or_default(),
+                Some(task.to_owned()),
+            )
             .await?;
         self.autosave_snapshot().await;
         Ok(answer)
@@ -542,10 +553,7 @@ impl SwarmAgent {
     }
 
     fn build_request(&self, conversation: &Conversation, temperature: Option<f32>) -> LlmRequest {
-        let mut request = LlmRequest::new(
-            self.model_name.clone(),
-            conversation.to_llm_turns(0),
-        );
+        let mut request = LlmRequest::new(self.model_name.clone(), conversation.to_llm_turns(0));
         request.temperature = temperature;
         request.top_p = self.top_p;
         request.max_tokens = self.max_tokens;
@@ -557,7 +565,9 @@ impl SwarmAgent {
         let handoffs = self.handoffs.read();
         if let Some(registry) = handoffs.as_ref() {
             if !registry.is_empty() {
-                schemas.push(crate::swarms::tools::SwarmTool::schema(&HandoffTool::new(registry.clone())));
+                schemas.push(crate::swarms::tools::SwarmTool::schema(&HandoffTool::new(
+                    registry.clone(),
+                )));
             }
         }
         if !schemas.is_empty() {
@@ -583,10 +593,7 @@ impl SwarmAgent {
                     Some(cb) => {
                         let cb2 = cb.clone();
                         self.llm
-                            .stream(
-                                &model_request,
-                                Arc::new(move |chunk: &str| cb2(chunk)),
-                            )
+                            .stream(&model_request, Arc::new(move |chunk: &str| cb2(chunk)))
                             .await
                     }
                     None => self.llm.complete(&model_request).await,
@@ -609,7 +616,8 @@ impl SwarmAgent {
                 }
             }
         }
-        Err(last_err.unwrap_or_else(|| SwarmsError::llm(self.model_name.clone(), "no models configured")))
+        Err(last_err
+            .unwrap_or_else(|| SwarmsError::llm(self.model_name.clone(), "no models configured")))
     }
 
     fn accumulate_usage(&self, usage: &UsageSnapshot) {
@@ -654,7 +662,12 @@ impl SwarmAgent {
         for call in &calls {
             let outcome = if let Some(deferred) = &self.deferred {
                 deferred
-                    .execute(&self.tools, &call.name, &call.arguments, self.tool_retry_attempts)
+                    .execute(
+                        &self.tools,
+                        &call.name,
+                        &call.arguments,
+                        self.tool_retry_attempts,
+                    )
                     .await
             } else {
                 self.tools
@@ -666,10 +679,7 @@ impl SwarmAgent {
                     results.insert(call.id.clone(), output);
                 }
                 Err(e) => {
-                    results.insert(
-                        call.id.clone(),
-                        format!("Tool execution failed: {e}"),
-                    );
+                    results.insert(call.id.clone(), format!("Tool execution failed: {e}"));
                     conversation.add_tool_executor(format!(
                         "Tool '{}' failed after {} attempt(s): {}",
                         call.name, self.tool_retry_attempts, e
@@ -678,15 +688,16 @@ impl SwarmAgent {
             }
         }
         conversation.attach_tool_results(results);
-        Ok(StopCheck { stopping_met: false })
+        Ok(StopCheck {
+            stopping_met: false,
+        })
     }
 
     async fn maybe_compress(&self, conversation: &Arc<Conversation>) {
         if self.compression_threshold <= 0.0 || self.context_window_tokens == 0 {
             return;
         }
-        let ratio =
-            conversation.estimated_tokens() as f64 / self.context_window_tokens as f64;
+        let ratio = conversation.estimated_tokens() as f64 / self.context_window_tokens as f64;
         if ratio < self.compression_threshold {
             return;
         }
@@ -700,10 +711,7 @@ impl SwarmAgent {
             ],
         );
         if let Ok(summary) = self.call_with_fallback(&request).await {
-            conversation.compact(&format!(
-                "[Compressed Memory Summary] {}",
-                summary.content
-            ));
+            conversation.compact(&format!("[Compressed Memory Summary] {}", summary.content));
         }
     }
 
@@ -743,7 +751,8 @@ impl SwarmAgent {
         request.messages.push(crate::swarms::types::ChatTurn::user(format!(
             "Create a comprehensive step-by-step plan to complete the following task:\n\n{task}\n\nCall the create_plan function."
         )));
-        let plan = match request_json(self.llm.as_ref(), &request, "create_plan", plan_schema).await {
+        let plan = match request_json(self.llm.as_ref(), &request, "create_plan", plan_schema).await
+        {
             Ok(value) => value,
             Err(_) => {
                 // Unstructured fallback: a plain planning turn.
@@ -759,7 +768,10 @@ impl SwarmAgent {
             .unwrap_or_default();
         conversation.add(
             &self.name,
-            format!("Plan:\n{}", serde_json::to_string_pretty(&plan).unwrap_or_default()),
+            format!(
+                "Plan:\n{}",
+                serde_json::to_string_pretty(&plan).unwrap_or_default()
+            ),
             None,
             None,
         );
@@ -838,13 +850,17 @@ impl SwarmAgent {
     /// LLM request construction exposed for structures that run agents manually.
     pub fn request_for(&self, conversation: &Conversation, task: &str) -> LlmRequest {
         let mut request = self.build_request(conversation, self.temperature);
-        request.messages.push(crate::swarms::types::ChatTurn::user(task.to_owned()));
+        request
+            .messages
+            .push(crate::swarms::types::ChatTurn::user(task.to_owned()));
         request
     }
 
     /// Execute a tool call on this agent's registry (used by structures).
     pub async fn execute_tool(&self, name: &str, args: &Value) -> Result<String> {
-        self.tools.execute(name, args, self.tool_retry_attempts).await
+        self.tools
+            .execute(name, args, self.tool_retry_attempts)
+            .await
     }
 }
 
@@ -1253,11 +1269,16 @@ mod tests {
                 }
             }
         }
-        let agent = SwarmAgent::builder("worker", Arc::new(ModelAwareLlm { ok_model: "backup-model".into() }))
-            .model_name("primary-model")
-            .fallback_models(vec!["backup-model".to_owned()])
-            .retry_attempts(1)
-            .build();
+        let agent = SwarmAgent::builder(
+            "worker",
+            Arc::new(ModelAwareLlm {
+                ok_model: "backup-model".into(),
+            }),
+        )
+        .model_name("primary-model")
+        .fallback_models(vec!["backup-model".to_owned()])
+        .retry_attempts(1)
+        .build();
         let answer = agent.run("hello").await.unwrap();
         assert_eq!(answer, "fallback answer");
     }

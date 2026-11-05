@@ -1,5 +1,7 @@
 use crate::providers::formats::anthropic::{AnthropicFormatOptions, ANTHROPIC_PROVIDER_NAME};
-use crate::providers::formats::openai::{self, extract_reasoning_effort, is_openai_responses_model};
+use crate::providers::formats::openai::{
+    self, extract_reasoning_effort, is_openai_responses_model,
+};
 use crate::providers::http_status::{read_error_body, read_json_response};
 use crate::providers::images::ImageFormat;
 use anyhow::{anyhow, Result};
@@ -27,7 +29,9 @@ use crate::providers::errors::ProviderError;
 use crate::providers::formats::anthropic;
 use crate::providers::formats::openai_responses;
 use crate::providers::model::ModelConfig;
-use crate::providers::openai_compatible::{handle_status, stream_openai_compat, stream_responses_compat};
+use crate::providers::openai_compatible::{
+    handle_status, stream_openai_compat, stream_responses_compat,
+};
 use crate::providers::request_log::{start_log, LoggerHandleExt};
 use crate::providers::retry::ProviderRetry;
 use crate::providers::retry::{

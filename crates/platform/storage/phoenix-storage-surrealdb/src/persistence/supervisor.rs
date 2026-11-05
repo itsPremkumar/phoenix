@@ -55,16 +55,20 @@ impl ServiceSupervisor {
         let mut map = self.states.write().await;
         let now = Utc::now();
 
-        let state = map.entry(component_id.to_string()).or_insert_with(|| SupervisionState {
-            component_id: component_id.to_string(),
-            restart_count: 0,
-            last_restart_at: None,
-            is_quarantined: false,
-            current_backoff_ms: self.base_backoff_ms,
-        });
+        let state = map
+            .entry(component_id.to_string())
+            .or_insert_with(|| SupervisionState {
+                component_id: component_id.to_string(),
+                restart_count: 0,
+                last_restart_at: None,
+                is_quarantined: false,
+                current_backoff_ms: self.base_backoff_ms,
+            });
 
         if state.is_quarantined {
-            return Err(format!("Component {component_id} is quarantined due to repeated failures"));
+            return Err(format!(
+                "Component {component_id} is quarantined due to repeated failures"
+            ));
         }
 
         // Reset restart counter if previous crash was outside the time window
@@ -82,7 +86,8 @@ impl ServiceSupervisor {
             state.is_quarantined = true;
             tracing::error!(
                 "Supervision: Quarantining component {} (failed {} times within window)",
-                component_id, state.restart_count
+                component_id,
+                state.restart_count
             );
             return Err(format!(
                 "Component {component_id} quarantined: exceeded {} crashes in window",
@@ -95,7 +100,9 @@ impl ServiceSupervisor {
 
         tracing::warn!(
             "Supervision: Restarting {} in {} ms (attempt {})",
-            component_id, backoff, state.restart_count
+            component_id,
+            backoff,
+            state.restart_count
         );
         Ok(backoff)
     }

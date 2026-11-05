@@ -25,9 +25,8 @@ impl VoteStance {
     /// `Unknown`, which is an unusable vote rather than an error.
     pub fn coerce(raw: &str) -> Self {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "approve" | "accept" | "accepted" | "pass" | "passed" | "true" | "yes" | "+1" | "for" => {
-                VoteStance::Approve
-            }
+            "approve" | "accept" | "accepted" | "pass" | "passed" | "true" | "yes" | "+1"
+            | "for" => VoteStance::Approve,
             "reject" | "rejected" | "fail" | "failed" | "false" | "no" | "-1" | "against" => {
                 VoteStance::Reject
             }
@@ -131,10 +130,7 @@ pub struct ConsensusResult {
 
 /// Evaluate explicit votes with quorum, threshold, and evidence disclosure —
 /// Alpha's `evaluate_consensus`, row for row.
-pub fn evaluate_consensus(
-    votes: &[ConsensusVote],
-    policy: &ConsensusPolicy,
-) -> ConsensusResult {
+pub fn evaluate_consensus(votes: &[ConsensusVote], policy: &ConsensusPolicy) -> ConsensusResult {
     let mut normalized: Vec<(ConsensusVote, VoteStance)> = Vec::with_capacity(votes.len());
     let mut seen_voters: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut duplicate_voters: Vec<String> = Vec::new();
@@ -148,7 +144,11 @@ pub fn evaluate_consensus(
             stance = VoteStance::Unknown;
         }
         let weight = raw_vote.weight.unwrap_or(1.0);
-        let weight = if weight.is_finite() && weight > 0.0 { weight } else { 1.0 };
+        let weight = if weight.is_finite() && weight > 0.0 {
+            weight
+        } else {
+            1.0
+        };
         normalized.push((
             ConsensusVote {
                 voter,
@@ -189,12 +189,14 @@ pub fn evaluate_consensus(
     } else {
         None
     };
-    let quorum_met = total_voters > 0
-        && (counted.len() as f64 / total_voters as f64) >= policy.quorum;
+    let quorum_met =
+        total_voters > 0 && (counted.len() as f64 / total_voters as f64) >= policy.quorum;
     let threshold_met = agreement.is_some_and(|agreement| agreement >= policy.threshold);
     let missing_evidence: Vec<String> = counted
         .iter()
-        .filter(|(vote, _)| policy.require_evidence && vote.evidence.as_deref().is_none_or(str::is_empty))
+        .filter(|(vote, _)| {
+            policy.require_evidence && vote.evidence.as_deref().is_none_or(str::is_empty)
+        })
         .map(|(vote, _)| vote.voter.clone())
         .collect();
     let approved = counted.len() >= policy.min_voters as usize
@@ -236,10 +238,7 @@ pub fn evaluate_consensus(
     } else if !threshold_met {
         ("rejected", "approval threshold was not met".to_string())
     } else {
-        (
-            "approved",
-            "quorum and weighted threshold met".to_string(),
-        )
+        ("approved", "quorum and weighted threshold met".to_string())
     };
     let votes: Vec<Value> = normalized
         .iter()

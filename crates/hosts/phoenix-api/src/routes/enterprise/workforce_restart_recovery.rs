@@ -51,10 +51,7 @@ const SCAN_LIMIT: usize = 200;
 /// The restart-recovery routes.
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route(
-            "/api/swarms/restart-recovery",
-            get(restart_recovery_scan),
-        )
+        .route("/api/swarms/restart-recovery", get(restart_recovery_scan))
         .route(
             "/api/swarms/{swarm_id}/restart-recovery/resume",
             post(restart_recovery_resume),
@@ -74,7 +71,12 @@ fn stall_evidence(
 ) -> Value {
     let running: Vec<&phoenix_storage_surrealdb::TaskRow> = rows
         .iter()
-        .filter(|row| matches!(row.state.as_str(), "running" | "straggling" | "verifying" | "retrying"))
+        .filter(|row| {
+            matches!(
+                row.state.as_str(),
+                "running" | "straggling" | "verifying" | "retrying"
+            )
+        })
         .collect();
     let live_claims = running
         .iter()
@@ -104,10 +106,7 @@ fn stall_evidence(
 
 /// `GET /api/swarms/restart-recovery` — the bounded scan of restart-stalled
 /// swarms and fenced launch receipts, newest evidence first.
-async fn restart_recovery_scan(
-    State(state): State<AppState>,
-    principal: Principal,
-) -> Response {
+async fn restart_recovery_scan(State(state): State<AppState>, principal: Principal) -> Response {
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
         &principal,
@@ -139,7 +138,15 @@ async fn restart_recovery_scan(
         // A swarm the current process is actively advancing has live claims or
         // a fresh row. A stall needs both: no live-looking claim AND a still
         // row past the horizon.
-        let evidence = stall_evidence(&rows, swarm.updated_at.as_deref().and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok().map(|at| at.timestamp())), now);
+        let evidence = stall_evidence(
+            &rows,
+            swarm.updated_at.as_deref().and_then(|raw| {
+                chrono::DateTime::parse_from_rfc3339(raw)
+                    .ok()
+                    .map(|at| at.timestamp())
+            }),
+            now,
+        );
         let live = evidence
             .get("live_looking_claims")
             .and_then(Value::as_u64)
@@ -181,11 +188,7 @@ async fn restart_recovery_scan(
 
 /// Fence `launching` receipts past the stale horizon whose swarm never
 /// started. Returns how many were fenced.
-async fn fence_stale_launch_receipts(
-    state: &AppState,
-    owner: &str,
-    now: i64,
-) -> usize {
+async fn fence_stale_launch_receipts(state: &AppState, owner: &str, now: i64) -> usize {
     let Some(ledger) = state.capability_ledger.clone() else {
         return 0;
     };
@@ -196,7 +199,16 @@ async fn fence_stale_launch_receipts(
     let swarms = state.swarms().scoped_to(owner);
     let mut fenced = 0usize;
     for row in rows {
-        let Some(requested_at) = row.body.get("requested_at").and_then(Value::as_str).and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok().map(|at| at.timestamp())) else {
+        let Some(requested_at) = row
+            .body
+            .get("requested_at")
+            .and_then(Value::as_str)
+            .and_then(|raw| {
+                chrono::DateTime::parse_from_rfc3339(raw)
+                    .ok()
+                    .map(|at| at.timestamp())
+            })
+        else {
             continue;
         };
         if now.saturating_sub(requested_at) < LAUNCH_RECEIPT_STALE_SECONDS {
@@ -267,7 +279,10 @@ async fn restart_recovery_resume(
     if swarm.state != SwarmState::Running.as_str() {
         return api_error(
             StatusCode::CONFLICT,
-            format!("swarm `{swarm_id}` is `{}`, not running; only a running swarm is restart-stalled", swarm.state),
+            format!(
+                "swarm `{swarm_id}` is `{}`, not running; only a running swarm is restart-stalled",
+                swarm.state
+            ),
         );
     }
     let tasks = swarm_task_repo_owned(&state, &owner);
@@ -326,7 +341,10 @@ async fn restart_recovery_abandon(
     if swarm.state != SwarmState::Running.as_str() {
         return api_error(
             StatusCode::CONFLICT,
-            format!("swarm `{swarm_id}` is `{}`, not running; only a running swarm is restart-stalled", swarm.state),
+            format!(
+                "swarm `{swarm_id}` is `{}`, not running; only a running swarm is restart-stalled",
+                swarm.state
+            ),
         );
     }
     let reason = body
@@ -337,7 +355,12 @@ async fn restart_recovery_abandon(
         .unwrap_or("abandoned_after_restart")
         .to_string();
     let cancelled = match swarms
-        .transition_swarm_state(&swarm.id, SwarmState::Cancelled, "restart_recovery", Some(&reason))
+        .transition_swarm_state(
+            &swarm.id,
+            SwarmState::Cancelled,
+            "restart_recovery",
+            Some(&reason),
+        )
         .await
     {
         Ok(cancelled) => cancelled,
@@ -366,10 +389,7 @@ async fn restart_recovery_abandon(
     }))
 }
 
-fn require_recovery_admin(
-    state: &AppState,
-    principal: &Principal,
-) -> Result<(), Response> {
+fn require_recovery_admin(state: &AppState, principal: &Principal) -> Result<(), Response> {
     if !state.auth.is_enabled() && !principal.is_authenticated() {
         return Ok(());
     }

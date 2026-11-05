@@ -51,9 +51,9 @@ pub enum RigAgentError {
 mod tests {
     use super::*;
     use rig_core::embeddings::Embedding;
+    use rig_core::test_utils::MockEmbeddings;
     use rig_core::tool::Tool;
     use rig_core::vector_store::{InsertDocuments, VectorStoreIndex, request::VectorSearchRequest};
-    use rig_core::test_utils::MockEmbeddings;
 
     // The tool schemas: unit structs built from plain functions, no provider,
     // no API key, no network.
@@ -142,7 +142,10 @@ mod tests {
         // A second session's turns do not leak into the first's.
         let other = log.start_session("other-agent").await.expect("a session");
         assert!(
-            log.list_turns(&other).await.expect("the turns list").is_empty(),
+            log.list_turns(&other)
+                .await
+                .expect("the turns list")
+                .is_empty(),
             "a fresh session has no turns"
         );
     }

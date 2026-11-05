@@ -64,7 +64,9 @@ impl BrowserSession {
         let launched = launch(&spec, config.debug_port, config.headless).await?;
         let ws_url = match &launched.discovery {
             CdpDiscovery::WebSocket { url } => url.clone(),
-            CdpDiscovery::Http { port } => http_websocket_url(*port, config.command_timeout_ms).await?,
+            CdpDiscovery::Http { port } => {
+                http_websocket_url(*port, config.command_timeout_ms).await?
+            }
             CdpDiscovery::Remote { url } => url.clone(),
         };
         Self::connect(config, ws_url, launched.engine)
@@ -99,7 +101,11 @@ impl BrowserSession {
     }
 
     /// Send one raw browser-level command without a session scope.
-    pub async fn browser_command(&self, method: &str, params: Value) -> Result<Value, BrowserError> {
+    pub async fn browser_command(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, BrowserError> {
         self.send(None, method, params).await
     }
 
@@ -129,7 +135,8 @@ impl BrowserSession {
             .send(Message::Text(command.to_string().into()))
             .await
             .map_err(|error| BrowserError::Unreachable(error.to_string()))?;
-        let deadline = tokio::time::Duration::from_millis(self.config.command_timeout_ms.max(1_000));
+        let deadline =
+            tokio::time::Duration::from_millis(self.config.command_timeout_ms.max(1_000));
         let result = tokio::time::timeout(deadline, async {
             while let Some(message) = socket.next().await {
                 let message = match message {
@@ -238,11 +245,8 @@ impl BrowserSession {
 
     /// Close a page.
     pub async fn close_page(&self, page: &PageHandle) -> Result<(), BrowserError> {
-        self.browser_command(
-            "Target.closeTarget",
-            json!({"targetId": page.target_id}),
-        )
-        .await?;
+        self.browser_command("Target.closeTarget", json!({"targetId": page.target_id}))
+            .await?;
         Ok(())
     }
 
@@ -273,7 +277,11 @@ impl BrowserSession {
     }
 
     /// Run JavaScript in the page and return its value.
-    pub async fn evaluate(&self, page: &PageHandle, expression: &str) -> Result<Value, BrowserError> {
+    pub async fn evaluate(
+        &self,
+        page: &PageHandle,
+        expression: &str,
+    ) -> Result<Value, BrowserError> {
         let result = self
             .command(
                 page,
@@ -315,7 +323,10 @@ impl BrowserSession {
             serde_json::to_string(selector).unwrap_or_default()
         );
         let result = self.evaluate(page, &expression).await?;
-        Ok(result.get("value").and_then(Value::as_bool).unwrap_or(false))
+        Ok(result
+            .get("value")
+            .and_then(Value::as_bool)
+            .unwrap_or(false))
     }
 
     /// Type into an element, by a CSS selector.
@@ -333,11 +344,18 @@ impl BrowserSession {
             serde_json::to_string(text).unwrap_or_default()
         );
         let result = self.evaluate(page, &expression).await?;
-        Ok(result.get("value").and_then(Value::as_bool).unwrap_or(false))
+        Ok(result
+            .get("value")
+            .and_then(Value::as_bool)
+            .unwrap_or(false))
     }
 
     /// Find the elements that match a selector, and report their text.
-    pub async fn find(&self, page: &PageHandle, selector: &str) -> Result<Vec<String>, BrowserError> {
+    pub async fn find(
+        &self,
+        page: &PageHandle,
+        selector: &str,
+    ) -> Result<Vec<String>, BrowserError> {
         let expression = format!(
             "Array.from(document.querySelectorAll({})).map(element => \
              (element.innerText || element.textContent || '').trim()).filter(Boolean)",
@@ -371,7 +389,11 @@ impl BrowserSession {
                 serde_json::to_string(selector).unwrap_or_default()
             );
             let result = self.evaluate(page, &expression).await?;
-            if result.get("value").and_then(Value::as_bool).unwrap_or(false) {
+            if result
+                .get("value")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
                 return Ok(true);
             }
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -413,7 +435,9 @@ async fn http_websocket_url(port: u16, timeout_ms: u64) -> Result<String, Browse
         .get("webSocketDebuggerUrl")
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .ok_or_else(|| BrowserError::Protocol("/json/version carried no webSocketDebuggerUrl".into()))
+        .ok_or_else(|| {
+            BrowserError::Protocol("/json/version carried no webSocketDebuggerUrl".into())
+        })
 }
 
 #[cfg(test)]
@@ -432,7 +456,10 @@ mod tests {
 
     #[test]
     fn value_extraction_handles_missing_fields() {
-        assert_eq!(extract_value_string(&json!({"result": {"value": "x"}})), "x");
+        assert_eq!(
+            extract_value_string(&json!({"result": {"value": "x"}})),
+            "x"
+        );
         assert_eq!(extract_value_string(&json!({})), "");
     }
 }

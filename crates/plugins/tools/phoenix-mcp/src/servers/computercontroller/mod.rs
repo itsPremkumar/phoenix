@@ -374,7 +374,9 @@ impl ComputerControllerServer {
             cache_dir,
             instructions,
             #[cfg(target_os = "macos")]
-            peekaboo_installed: Arc::new(AtomicBool::new(crate::servers::peekaboo::is_peekaboo_installed())),
+            peekaboo_installed: Arc::new(AtomicBool::new(
+                crate::servers::peekaboo::is_peekaboo_installed(),
+            )),
         }
     }
 
@@ -834,10 +836,13 @@ impl ComputerControllerServer {
             PdfOperation::ExtractImages => "extract_images",
         };
 
-        let result =
-            crate::servers::computercontroller::pdf_tool::pdf_tool(path, operation_str, &self.cache_dir)
-                .await
-                .map_err(|e| ErrorData::new(e.code, e.message, e.data))?;
+        let result = crate::servers::computercontroller::pdf_tool::pdf_tool(
+            path,
+            operation_str,
+            &self.cache_dir,
+        )
+        .await
+        .map_err(|e| ErrorData::new(e.code, e.message, e.data))?;
 
         Ok(CallToolResult::success(result))
     }

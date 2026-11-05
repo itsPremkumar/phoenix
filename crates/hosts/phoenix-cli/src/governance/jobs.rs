@@ -2,8 +2,8 @@
 
 use crate::cli::{JobsArgs, JobsSubcommand};
 use anyhow::{bail, Context, Result};
-pub use phoenix_config::DatabaseEngine;
 use phoenix_config::ConfigError;
+pub use phoenix_config::DatabaseEngine;
 use phoenix_scheduler::{JobRequest, Scheduler};
 use std::sync::Arc;
 
@@ -13,9 +13,8 @@ pub async fn run(args: JobsArgs) -> Result<()> {
         Err(ConfigError::NotFound(_)) => phoenix_config::Config::default(),
         Err(error) => return Err(error.into()),
     };
-    let surreal =
-        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
-            .map_err(anyhow::Error::msg)?;
+    let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+        .map_err(anyhow::Error::msg)?;
     let repositories =
         phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
     let scheduler = Scheduler::with_repository(

@@ -20,7 +20,10 @@ const MAX_LEDGER_SCAN: usize = 500;
 #[derive(Debug, Clone)]
 pub(crate) enum Admission {
     Allowed,
-    Refused { reason: String, retry_after_seconds: u64 },
+    Refused {
+        reason: String,
+        retry_after_seconds: u64,
+    },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -53,7 +56,12 @@ fn caller_hash(agent_id: &str) -> String {
     hex::encode(Sha256::digest(agent_id.as_bytes()))
 }
 
-fn state_from(record: Option<&LedgerRecord>, identity_hash: Option<&str>, now: u64, window: u64) -> WindowRecord {
+fn state_from(
+    record: Option<&LedgerRecord>,
+    identity_hash: Option<&str>,
+    now: u64,
+    window: u64,
+) -> WindowRecord {
     let mut state = record
         .and_then(|record| serde_json::from_value::<WindowRecord>(record.body.clone()).ok())
         .unwrap_or_default();
@@ -103,7 +111,13 @@ async fn put_state(
     expected_version: Option<u64>,
 ) -> Result<LedgerRecord, String> {
     ledger
-        .put(COLLECTION, record_id, "active", body(state), Some(expected_version.unwrap_or(0)))
+        .put(
+            COLLECTION,
+            record_id,
+            "active",
+            body(state),
+            Some(expected_version.unwrap_or(0)),
+        )
         .await
         .map_err(|error| error.public_message())
 }
@@ -133,7 +147,9 @@ async fn caller_slot(
         .iter()
         .map(|record| record.record_id.as_str())
         .collect();
-    if let Some(slot) = (0..max_tracked).find(|slot| !occupied.contains(format!("caller_{slot:05}").as_str())) {
+    if let Some(slot) =
+        (0..max_tracked).find(|slot| !occupied.contains(format!("caller_{slot:05}").as_str()))
+    {
         return Ok((format!("caller_{slot:05}"), None));
     }
     let candidate = caller_rows
@@ -178,7 +194,10 @@ pub(crate) async fn admit(
         config.global_max_attempts,
         config.global_window_seconds,
     ) {
-        return Ok(Admission::Refused { reason, retry_after_seconds });
+        return Ok(Admission::Refused {
+            reason,
+            retry_after_seconds,
+        });
     }
 
     let (slot_id, caller_record) = caller_slot(
@@ -200,16 +219,31 @@ pub(crate) async fn admit(
         config.max_attempts_per_identity,
         config.window_seconds,
     ) {
-        return Ok(Admission::Refused { reason, retry_after_seconds });
+        return Ok(Admission::Refused {
+            reason,
+            retry_after_seconds,
+        });
     }
 
     let mut global = global;
     global.attempts = global.attempts.saturating_add(1);
-    put_state(ledger, GLOBAL_RECORD, &global, global_record.map(|row| row.version)).await?;
+    put_state(
+        ledger,
+        GLOBAL_RECORD,
+        &global,
+        global_record.map(|row| row.version),
+    )
+    .await?;
 
     let mut caller = caller;
     caller.attempts = caller.attempts.saturating_add(1);
-    put_state(ledger, &slot_id, &caller, caller_record.map(|row| row.version)).await?;
+    put_state(
+        ledger,
+        &slot_id,
+        &caller,
+        caller_record.map(|row| row.version),
+    )
+    .await?;
     Ok(Admission::Allowed)
 }
 
@@ -245,7 +279,13 @@ pub(crate) async fn record_failure(
             .locked_until_ms
             .max(now.saturating_add(cooldown.saturating_mul(1000)));
     }
-    put_state(ledger, GLOBAL_RECORD, &global, global_record.map(|row| row.version)).await?;
+    put_state(
+        ledger,
+        GLOBAL_RECORD,
+        &global,
+        global_record.map(|row| row.version),
+    )
+    .await?;
 
     let (slot_id, caller_record) = caller_slot(
         ledger,
@@ -265,7 +305,10 @@ pub(crate) async fn record_failure(
     );
     caller.failures = caller.failures.saturating_add(1);
     if caller.failures >= u64::from(config.max_failures) {
-        let exponent = caller.failures.saturating_sub(u64::from(config.max_failures)).min(20) as u32;
+        let exponent = caller
+            .failures
+            .saturating_sub(u64::from(config.max_failures))
+            .min(20) as u32;
         let lockout = config
             .base_lockout_seconds
             .saturating_mul(1_u64.checked_shl(exponent).unwrap_or(u64::MAX))
@@ -292,7 +335,12 @@ pub(crate) async fn record_success(
         .await
         .map_err(|error| error.public_message())?
     {
-        let mut global = state_from(Some(&global_record), None, now, config.global_window_seconds);
+        let mut global = state_from(
+            Some(&global_record),
+            None,
+            now,
+            config.global_window_seconds,
+        );
         global.failures = 0;
         global.locked_until_ms = 0;
         put_state(ledger, GLOBAL_RECORD, &global, Some(global_record.version)).await?;
@@ -305,7 +353,12 @@ pub(crate) async fn record_success(
     )
     .await?;
     if let Some(caller_record) = caller_record {
-        let mut caller = state_from(Some(&caller_record), Some(&identity_hash), now, config.window_seconds);
+        let mut caller = state_from(
+            Some(&caller_record),
+            Some(&identity_hash),
+            now,
+            config.window_seconds,
+        );
         caller.failures = 0;
         caller.locked_until_ms = 0;
         put_state(ledger, &slot_id, &caller, Some(caller_record.version)).await?;
@@ -323,10 +376,28 @@ pub(crate) async fn status(
         .get(COLLECTION, GLOBAL_RECORD)
         .await
         .map_err(|error| error.public_message())?;
-    let global = state_from(global_record.as_ref(), None, now, config.global_window_seconds);
-    let open = evaluate(&global, now, config.global_max_attempts, config.global_window_seconds).is_some();
+    let global = state_from(
+        global_record.as_ref(),
+        None,
+        now,
+        config.global_window_seconds,
+    );
+    let open = evaluate(
+        &global,
+        now,
+        config.global_max_attempts,
+        config.global_window_seconds,
+    )
+    .is_some();
     let rows = ledger
-        .list(COLLECTION, None, config.max_tracked_keys.saturating_add(1).min(MAX_LEDGER_SCAN))
+        .list(
+            COLLECTION,
+            None,
+            config
+                .max_tracked_keys
+                .saturating_add(1)
+                .min(MAX_LEDGER_SCAN),
+        )
         .await
         .map_err(|error| error.public_message())?;
     let caller_rows = rows
@@ -435,7 +506,10 @@ mod tests {
         };
         assert_eq!(
             evaluate(&exhausted, 2_000, 5, 300),
-            Some(("pairing attempt budget exhausted for this window".into(), 299))
+            Some((
+                "pairing attempt budget exhausted for this window".into(),
+                299
+            ))
         );
     }
 }

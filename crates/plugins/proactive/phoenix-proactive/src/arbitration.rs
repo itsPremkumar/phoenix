@@ -190,7 +190,11 @@ pub fn arbitrate(
             (candidate, priority)
         })
         .collect();
-    scored.sort_by(|a, b| b.1.priority.partial_cmp(&a.1.priority).unwrap_or(std::cmp::Ordering::Equal));
+    scored.sort_by(|a, b| {
+        b.1.priority
+            .partial_cmp(&a.1.priority)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let mut output = ArbitrationOutput::default();
     for (candidate, priority) in scored {
@@ -219,10 +223,21 @@ mod tests {
     use crate::judgment::Judge;
     use crate::signal::SignalKind;
 
-    fn candidate(kind: SignalKind, severity: Severity, verdict: Verdict, tier: ReversibilityTier, attention_cost: f64) -> Candidate {
+    fn candidate(
+        kind: SignalKind,
+        severity: Severity,
+        verdict: Verdict,
+        tier: ReversibilityTier,
+        attention_cost: f64,
+    ) -> Candidate {
         let mut signal = Signal::new(kind, "test-sig", "something happened");
         signal.severity = severity;
-        let proposals = Proposals(vec![Proposal::new(ProposalKind::RunToolApproval, "do", tier, serde_json::json!({}))]);
+        let proposals = Proposals(vec![Proposal::new(
+            ProposalKind::RunToolApproval,
+            "do",
+            tier,
+            serde_json::json!({}),
+        )]);
         let judgment = Judgment {
             verdict,
             severity,
@@ -244,8 +259,20 @@ mod tests {
 
     #[test]
     fn higher_severity_scores_higher_all_else_equal() {
-        let notable = score(&candidate(SignalKind::RunFailed, Severity::Notable, Verdict::Suggest, ReversibilityTier::Safe, 0.2));
-        let urgent = score(&candidate(SignalKind::RunFailed, Severity::Urgent, Verdict::Suggest, ReversibilityTier::Safe, 0.2));
+        let notable = score(&candidate(
+            SignalKind::RunFailed,
+            Severity::Notable,
+            Verdict::Suggest,
+            ReversibilityTier::Safe,
+            0.2,
+        ));
+        let urgent = score(&candidate(
+            SignalKind::RunFailed,
+            Severity::Urgent,
+            Verdict::Suggest,
+            ReversibilityTier::Safe,
+            0.2,
+        ));
         assert!(urgent.priority > notable.priority);
         assert_eq!(urgent.score_version, SCORE_VERSION);
         assert!(urgent.rationale.contains("score version 2"));
@@ -253,24 +280,58 @@ mod tests {
 
     #[test]
     fn attention_cost_lowers_the_score() {
-        let quiet = score(&candidate(SignalKind::RunFailed, Severity::Notable, Verdict::Suggest, ReversibilityTier::Safe, 0.1));
-        let hostile = score(&candidate(SignalKind::RunFailed, Severity::Notable, Verdict::Suggest, ReversibilityTier::Safe, 0.9));
+        let quiet = score(&candidate(
+            SignalKind::RunFailed,
+            Severity::Notable,
+            Verdict::Suggest,
+            ReversibilityTier::Safe,
+            0.1,
+        ));
+        let hostile = score(&candidate(
+            SignalKind::RunFailed,
+            Severity::Notable,
+            Verdict::Suggest,
+            ReversibilityTier::Safe,
+            0.9,
+        ));
         assert!(hostile.priority < quiet.priority);
     }
 
     #[test]
     fn wrong_moment_batches_even_a_good_card() {
-        let mut good = candidate(SignalKind::RunFailed, Severity::Notable, Verdict::Suggest, ReversibilityTier::Safe, 0.1);
+        let mut good = candidate(
+            SignalKind::RunFailed,
+            Severity::Notable,
+            Verdict::Suggest,
+            ReversibilityTier::Safe,
+            0.1,
+        );
         good.moment_score = Some(0.2);
-        let output = arbitrate(vec![good], &AttentionContext::default(), &AttentionLedger::new(10, chrono::Local::now()), 5);
+        let output = arbitrate(
+            vec![good],
+            &AttentionContext::default(),
+            &AttentionLedger::new(10, chrono::Local::now()),
+            5,
+        );
         assert!(output.emitted.is_empty());
         assert_eq!(output.batched.len(), 1);
     }
 
     #[test]
     fn notes_never_interrupt() {
-        let note = candidate(SignalKind::RunCompleted, Severity::Info, Verdict::Note, ReversibilityTier::Safe, 0.0);
-        let output = arbitrate(vec![note], &AttentionContext::default(), &AttentionLedger::new(10, chrono::Local::now()), 5);
+        let note = candidate(
+            SignalKind::RunCompleted,
+            Severity::Info,
+            Verdict::Note,
+            ReversibilityTier::Safe,
+            0.0,
+        );
+        let output = arbitrate(
+            vec![note],
+            &AttentionContext::default(),
+            &AttentionLedger::new(10, chrono::Local::now()),
+            5,
+        );
         assert!(output.emitted.is_empty());
         assert_eq!(output.batched.len(), 1);
     }
@@ -279,7 +340,11 @@ mod tests {
     fn budget_limits_emission_and_the_best_come_first() {
         let candidates: Vec<Candidate> = (0..5)
             .map(|i| {
-                let mut signal = Signal::new(SignalKind::RunFailed, format!("sig-{i}"), format!("failure {i}"));
+                let mut signal = Signal::new(
+                    SignalKind::RunFailed,
+                    format!("sig-{i}"),
+                    format!("failure {i}"),
+                );
                 signal.severity = Severity::Notable;
                 Candidate {
                     judgment: Judgment {
@@ -309,9 +374,20 @@ mod tests {
 
     #[test]
     fn nothing_worth_saying_is_first_class() {
-        let mut silent = candidate(SignalKind::RunCompleted, Severity::Info, Verdict::Note, ReversibilityTier::Safe, 0.5);
+        let mut silent = candidate(
+            SignalKind::RunCompleted,
+            Severity::Info,
+            Verdict::Note,
+            ReversibilityTier::Safe,
+            0.5,
+        );
         silent.judgment.verdict = Verdict::Ignore;
-        let output = arbitrate(vec![silent], &AttentionContext::default(), &AttentionLedger::new(0, chrono::Local::now()), 3);
+        let output = arbitrate(
+            vec![silent],
+            &AttentionContext::default(),
+            &AttentionLedger::new(0, chrono::Local::now()),
+            3,
+        );
         assert!(output.is_no_action_needed());
         // An ignored verdict does not even reach the brief — it is recorded
         // and forgotten.

@@ -37,8 +37,10 @@ pub fn detect_conflicts(notes: &[BlackboardNote]) -> Vec<(NoteId, Vec<NoteId>)> 
         }
         // Conflict if the group contains differing trust classes or confidence values.
         let trusts: std::collections::HashSet<_> = group.iter().map(|n| n.trust).collect();
-        let confs: std::collections::HashSet<_> =
-            group.iter().map(|n| (n.confidence * 100.0) as i32).collect();
+        let confs: std::collections::HashSet<_> = group
+            .iter()
+            .map(|n| (n.confidence * 100.0) as i32)
+            .collect();
         let disagreeing = trusts.len() > 1 || confs.len() > 1;
         if disagreeing {
             let ids: Vec<NoteId> = group.iter().map(|n| n.id.clone()).collect();
@@ -60,7 +62,9 @@ pub fn detect_conflicts(notes: &[BlackboardNote]) -> Vec<(NoteId, Vec<NoteId>)> 
 pub fn suggest_trust(candidate: &BlackboardNote, existing: &[BlackboardNote]) -> TrustClass {
     let same_claim: Vec<&BlackboardNote> = existing
         .iter()
-        .filter(|n| n.task_id == candidate.task_id && claim_key(&n.body) == claim_key(&candidate.body))
+        .filter(|n| {
+            n.task_id == candidate.task_id && claim_key(&n.body) == claim_key(&candidate.body)
+        })
         .collect();
 
     if same_claim.iter().any(|n| n.trust == TrustClass::Attested) {
@@ -77,9 +81,9 @@ pub fn suggest_trust(candidate: &BlackboardNote, existing: &[BlackboardNote]) ->
         return TrustClass::Corroborated;
     }
     // Treated as contested if a sibling note carries a different trust/confidence.
-    let contested = same_claim
-        .iter()
-        .any(|n| n.trust != candidate.trust || (n.confidence - candidate.confidence).abs() > f32::EPSILON);
+    let contested = same_claim.iter().any(|n| {
+        n.trust != candidate.trust || (n.confidence - candidate.confidence).abs() > f32::EPSILON
+    });
     if contested {
         TrustClass::Contested
     } else {

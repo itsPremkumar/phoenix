@@ -30,7 +30,9 @@ pub fn assemble(
                 messages.push(Message::new(Role::User, content.clone()));
             }
             EntryData::Assistant {
-                content, tool_calls, ..
+                content,
+                tool_calls,
+                ..
             } => {
                 let mut message = Message::new(Role::Assistant, content.clone());
                 message.tool_calls = tool_calls
@@ -69,9 +71,7 @@ pub fn assemble(
                     format!("Earlier context (summary): {summary}"),
                 ));
             }
-            EntryData::Custom {
-                model_content, ..
-            } => {
+            EntryData::Custom { model_content, .. } => {
                 if let Some(text) = model_content {
                     messages.push(Message::new(Role::User, text.clone()));
                 }

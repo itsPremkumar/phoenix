@@ -229,4 +229,3 @@ fn is_command_position(prefix: &str) -> bool {
         "do" | "then" | "else" | "time" | "exec" | "nohup"
     )
 }
-

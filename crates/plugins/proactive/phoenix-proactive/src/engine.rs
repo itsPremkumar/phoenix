@@ -35,8 +35,8 @@ use crate::arbitration::{arbitrate, Candidate};
 use crate::attention::{AttentionContext, AttentionLedger, AttentionState};
 use crate::brief::{render, Brief, BriefInputs, BriefKind};
 use crate::dispatch::{CardDispatcher, DispatchContext};
-use crate::evidence::{EvidenceItem, EvidenceTrail};
 use crate::envelope::PhoenixEventEnvelope;
+use crate::evidence::{EvidenceItem, EvidenceTrail};
 use crate::feedback::{FeedbackDecision, SensitivityModel};
 use crate::goals::{GoalReadings, GoalTracker, ProactiveGoal};
 use crate::inbox::{SuggestionCard, SuggestionInbox, SuggestionStatus};
@@ -74,15 +74,25 @@ impl MetricSnapshot {
     /// Every metric as `(name, value)` pairs, named fields first.
     pub fn named(&self) -> Vec<(String, f64)> {
         vec![
-            ("pending_approvals".to_string(), self.pending_approvals as f64),
+            (
+                "pending_approvals".to_string(),
+                self.pending_approvals as f64,
+            ),
             ("failed_runs_1h".to_string(), self.failed_runs_1h as f64),
             ("failed_runs_24h".to_string(), self.failed_runs_24h as f64),
-            ("completed_runs_24h".to_string(), self.completed_runs_24h as f64),
+            (
+                "completed_runs_24h".to_string(),
+                self.completed_runs_24h as f64,
+            ),
             ("pending_items".to_string(), self.pending_items as f64),
             ("items_today".to_string(), self.items_today as f64),
         ]
         .into_iter()
-        .chain(self.custom.iter().map(|(name, value)| (name.clone(), *value)))
+        .chain(
+            self.custom
+                .iter()
+                .map(|(name, value)| (name.clone(), *value)),
+        )
         .collect()
     }
 
@@ -373,11 +383,7 @@ impl ProactiveEngine {
 
     /// Check every goal against the host's readings; returns the discrepancy
     /// signals that are due. The host feeds them back on its next tick input.
-    pub async fn check_goals(
-        &self,
-        readings: GoalReadings<'_>,
-        now: DateTime<Utc>,
-    ) -> Vec<Signal> {
+    pub async fn check_goals(&self, readings: GoalReadings<'_>, now: DateTime<Utc>) -> Vec<Signal> {
         self.goals.write().await.check_all(readings, now)
     }
 
@@ -457,7 +463,10 @@ impl ProactiveEngine {
                 Utc::now(),
             );
         }
-        if matches!(decision, FeedbackDecision::Reject | FeedbackDecision::Ignore) {
+        if matches!(
+            decision,
+            FeedbackDecision::Reject | FeedbackDecision::Ignore
+        ) {
             let mut declined = self.declined_guard().await;
             declined.push(title.to_string());
             if declined.len() > 50 {
@@ -572,7 +581,9 @@ impl ProactiveEngine {
             }
 
             let mut judgment = match cfg.judgment {
-                JudgmentMode::Heuristic => HeuristicJudge::judge(signal, &sensitivity, repeat_count),
+                JudgmentMode::Heuristic => {
+                    HeuristicJudge::judge(signal, &sensitivity, repeat_count)
+                }
                 JudgmentMode::ModelAssisted => {
                     let under_cap = model_calls_spent < cfg.model_calls_per_tick_cap;
                     let model = self.model_call.read().await.clone();
@@ -612,7 +623,10 @@ impl ProactiveEngine {
             let p_accept = sensitivity.accept_probability(signal.kind);
             let attention_cost = (attention.cost(signal.severity) * pressure).clamp(0.0, 1.0);
             let moment_score = if cfg.predictor_enabled {
-                self.habits.read().await.moment_score(&signal.signature, hour)
+                self.habits
+                    .read()
+                    .await
+                    .moment_score(&signal.signature, hour)
             } else {
                 None
             };
@@ -648,7 +662,13 @@ impl ProactiveEngine {
         for (candidate, scored) in &output.emitted {
             let shadow = matches!(cfg.autonomous_mode, AutonomousMode::Observe)
                 && candidate.signal.strength == Strength::Inferred;
-            let mut card = self.card_from_candidate(candidate, scored.priority, scored.score_version, now_utc, &cfg);
+            let mut card = self.card_from_candidate(
+                candidate,
+                scored.priority,
+                scored.score_version,
+                now_utc,
+                &cfg,
+            );
             card.shadow = shadow;
             self.inbox.push(card.clone()).await;
             if shadow {
@@ -819,7 +839,10 @@ impl ProactiveEngine {
             let trust_level = trust.level_for(signal.kind, ceiling);
             let tier = judgment.proposals.highest_tier();
             let mode_permits = cfg.autonomous_mode.permits(tier);
-            if !kill_switch_eligible || trust_level < AutonomyLevel::L4BoundedExecute || !mode_permits {
+            if !kill_switch_eligible
+                || trust_level < AutonomyLevel::L4BoundedExecute
+                || !mode_permits
+            {
                 judgment.verdict = Verdict::Ask;
                 judgment
                     .rationale
@@ -833,7 +856,10 @@ impl ProactiveEngine {
                 .find(|registration| registration.id == *source_id)
             {
                 let allowed = &registration.allowed_proposal_kinds;
-                judgment.proposals.0.retain(|proposal| allowed.contains(&proposal.kind));
+                judgment
+                    .proposals
+                    .0
+                    .retain(|proposal| allowed.contains(&proposal.kind));
             }
         }
     }
@@ -889,7 +915,12 @@ impl ProactiveEngine {
             let mut signal = Signal::new(
                 SignalKind::WatchTriggered,
                 format!("watch:{}", rule.id),
-                format!("Watch `{}` matched: {} is {:.0}", rule.name, rule.metric.as_str(), value),
+                format!(
+                    "Watch `{}` matched: {} is {:.0}",
+                    rule.name,
+                    rule.metric.as_str(),
+                    value
+                ),
             );
             signal.severity = severity;
             signal.detail = rule.description.clone();
@@ -907,7 +938,11 @@ impl ProactiveEngine {
     /// The predictor's quiet suggestions that something will soon be needed.
     /// At most two per day per signature, and only once the habit model has
     /// enough data to have an opinion.
-    async fn predicted_need_signals(&self, cfg: &ProactiveConfig, now_local: chrono::DateTime<chrono::Local>) -> Vec<Signal> {
+    async fn predicted_need_signals(
+        &self,
+        cfg: &ProactiveConfig,
+        now_local: chrono::DateTime<chrono::Local>,
+    ) -> Vec<Signal> {
         if !cfg.predictor_enabled {
             return Vec::new();
         }
@@ -989,7 +1024,14 @@ impl ProactiveEngine {
                     signal.summary.clone(),
                     0.4,
                 ));
-                insights.observe(kind, &signal.signature, &signal.summary, 0.35, trail, now_utc);
+                insights.observe(
+                    kind,
+                    &signal.signature,
+                    &signal.summary,
+                    0.35,
+                    trail,
+                    now_utc,
+                );
             }
             insights.maintain(now_utc);
         }
@@ -999,7 +1041,10 @@ impl ProactiveEngine {
     /// signature, ever — an offer repeated is a nag.
     async fn routine_offer_candidate(&self, now: DateTime<Utc>) -> Option<Candidate> {
         let routines = self.routines.read().await;
-        let best = routines.mine().into_iter().find(|candidate| candidate.is_offerable())?;
+        let best = routines
+            .mine()
+            .into_iter()
+            .find(|candidate| candidate.is_offerable())?;
         let mut offered = self.offered_routines.write().await;
         if offered.contains(&best.signature) {
             return None;
@@ -1106,7 +1151,11 @@ impl ProactiveEngine {
             }
             priority_sum += scored.priority;
         }
-        let average_priority = if items == 0 { 0.0 } else { priority_sum / items as f64 };
+        let average_priority = if items == 0 {
+            0.0
+        } else {
+            priority_sum / items as f64
+        };
         let mut evidence_trail = EvidenceTrail::new();
         for item in evidence.into_iter().take(crate::evidence::MAX_EVIDENCE) {
             evidence_trail.push(item);
@@ -1137,7 +1186,11 @@ impl ProactiveEngine {
     /// Whether a scheduled brief is due on this tick, and which kind. The
     /// first configured slot of the day renders the morning brief; any later
     /// slot the same day renders the evening brief. One brief per day.
-    async fn due_brief_kind(&self, cfg: &ProactiveConfig, now_local: chrono::DateTime<chrono::Local>) -> Option<BriefKind> {
+    async fn due_brief_kind(
+        &self,
+        cfg: &ProactiveConfig,
+        now_local: chrono::DateTime<chrono::Local>,
+    ) -> Option<BriefKind> {
         if !cfg.brief_enabled || cfg.brief_times.is_empty() {
             return None;
         }
@@ -1158,10 +1211,18 @@ impl ProactiveEngine {
         }
         *last = Some(today);
         let morning = passed_slot.is_none_or(|slot| slot < 12 * 60);
-        Some(if morning { BriefKind::Morning } else { BriefKind::Evening })
+        Some(if morning {
+            BriefKind::Morning
+        } else {
+            BriefKind::Evening
+        })
     }
 
-    async fn assemble_brief_inputs(&self, metrics: &MetricSnapshot, now: DateTime<Utc>) -> BriefInputs {
+    async fn assemble_brief_inputs(
+        &self,
+        metrics: &MetricSnapshot,
+        now: DateTime<Utc>,
+    ) -> BriefInputs {
         let pending_cards = self.inbox.list_pending().await;
         let pending: Vec<ProactiveItem> = pending_cards
             .iter()
@@ -1190,11 +1251,7 @@ impl ProactiveEngine {
         let watches = self.watches.read().await.clone();
         let decisions_recorded: u32 = {
             let sensitivity = self.sensitivity.read().await;
-            sensitivity
-                .kinds
-                .values()
-                .map(|stats| stats.total())
-                .sum()
+            sensitivity.kinds.values().map(|stats| stats.total()).sum()
         };
         let insights = {
             let store = self.insights.read().await;
@@ -1242,7 +1299,12 @@ impl ProactiveEngine {
         self.triggers.read().await
     }
 
-    async fn emit_event(&self, event_type: &str, payload: serde_json::Value, idempotency_key: String) {
+    async fn emit_event(
+        &self,
+        event_type: &str,
+        payload: serde_json::Value,
+        idempotency_key: String,
+    ) {
         let sink = self.event_sink.read().await;
         if let Some(sink) = sink.as_ref() {
             let workspace_id = self.workspace_id.read().await.clone();
@@ -1369,7 +1431,9 @@ mod tests {
         let report = engine.tick(vec![failed_run("run-failed:kill")]).await;
         assert_eq!(report.summary.suggestions_created, 1);
         let pending = engine.inbox_handle().list_pending().await;
-        assert!(pending.iter().all(|card| card.autonomy_level < AutonomyLevel::L4BoundedExecute));
+        assert!(pending
+            .iter()
+            .all(|card| card.autonomy_level < AutonomyLevel::L4BoundedExecute));
     }
 
     #[tokio::test]
@@ -1410,7 +1474,9 @@ mod tests {
         let report = engine.tick(signals).await;
         assert_eq!(report.summary.suggestions_created, 1);
         let pending = engine.inbox_handle().list_pending().await;
-        assert!(pending.iter().any(|card| card.source_event_id.contains(&goal_id)));
+        assert!(pending
+            .iter()
+            .any(|card| card.source_event_id.contains(&goal_id)));
         assert!(engine.remove_goal(&goal_id).await);
     }
 
@@ -1479,7 +1545,8 @@ mod tests {
     #[tokio::test]
     async fn watches_fire_with_cooldowns() {
         let engine = engine();
-        let mut rule = phoenix_storage_surrealdb::records::proactive::system_watches(Utc::now())[0].clone();
+        let mut rule =
+            phoenix_storage_surrealdb::records::proactive::system_watches(Utc::now())[0].clone();
         rule.cooldown_minutes = 60;
         engine.set_watches(vec![rule]).await;
         let hot = MetricSnapshot {

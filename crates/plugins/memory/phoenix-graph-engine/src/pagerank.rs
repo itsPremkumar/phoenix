@@ -82,9 +82,7 @@ fn iterate(nodes: usize, edges: &[RankEdge], teleport: &[f64]) -> Vec<f64> {
         for node in 0..nodes {
             next[node] += (1.0 - damping) * teleport[node] + damping * dangling * teleport[node];
         }
-        let delta: f64 = (0..nodes)
-            .map(|node| (next[node] - rank[node]).abs())
-            .sum();
+        let delta: f64 = (0..nodes).map(|node| (next[node] - rank[node]).abs()).sum();
         rank = next;
         if delta < EPSILON {
             break;
@@ -146,7 +144,10 @@ mod tests {
         let mut seeds = HashMap::new();
         seeds.insert(0usize, 1.0);
         let rank = personalized(4, &edges, &seeds);
-        assert!(rank[1] > rank[3], "seed's partner should outrank the far pair: {rank:?}");
+        assert!(
+            rank[1] > rank[3],
+            "seed's partner should outrank the far pair: {rank:?}"
+        );
         assert!(rank[0] >= rank[2]);
     }
 
@@ -164,7 +165,10 @@ mod tests {
         let mut seeds = HashMap::new();
         seeds.insert(0usize, 1.0);
         let rank = personalized(4, &edges, &seeds);
-        assert!(rank[1] > rank[2] && rank[2] > rank[3], "chain decay: {rank:?}");
+        assert!(
+            rank[1] > rank[2] && rank[2] > rank[3],
+            "chain decay: {rank:?}"
+        );
         assert!(rank[3] > 0.0, "two hops away still activates");
     }
 }

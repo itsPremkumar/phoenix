@@ -408,7 +408,9 @@ impl phoenix_agent_terminal_ui::provider_auth::ProviderAuthCommands for Subscrip
         _provider: &phoenix_agent_terminal_ui::provider_auth::ProviderRow,
         _api_key: Option<&str>,
     ) -> phoenix_agent_terminal_ui::provider_auth::ProviderAuthFuture {
-        Box::pin(async move { phoenix_agent_terminal_ui::provider_auth::ProviderAuthOutcome::Cancelled })
+        Box::pin(
+            async move { phoenix_agent_terminal_ui::provider_auth::ProviderAuthOutcome::Cancelled },
+        )
     }
 
     fn login_on_panel(
@@ -417,7 +419,9 @@ impl phoenix_agent_terminal_ui::provider_auth::ProviderAuthCommands for Subscrip
         _panel: phoenix_agent_terminal_ui::auth_panel::AuthPanelHandle,
     ) -> phoenix_agent_terminal_ui::provider_auth::ProviderAuthFuture {
         Box::pin(async move {
-            phoenix_agent_terminal_ui::provider_auth::ProviderAuthOutcome::Status("Connected to Anthropic".to_string())
+            phoenix_agent_terminal_ui::provider_auth::ProviderAuthOutcome::Status(
+                "Connected to Anthropic".to_string(),
+            )
         })
     }
 
@@ -425,10 +429,14 @@ impl phoenix_agent_terminal_ui::provider_auth::ProviderAuthCommands for Subscrip
         &self,
         _provider: &phoenix_agent_terminal_ui::provider_auth::ProviderRow,
     ) -> phoenix_agent_terminal_ui::provider_auth::ProviderAuthFuture {
-        Box::pin(async move { phoenix_agent_terminal_ui::provider_auth::ProviderAuthOutcome::Cancelled })
+        Box::pin(
+            async move { phoenix_agent_terminal_ui::provider_auth::ProviderAuthOutcome::Cancelled },
+        )
     }
 
-    fn anthropic_subscription_warning(&self) -> phoenix_agent_terminal_ui::provider_auth::ProviderWarningFuture {
+    fn anthropic_subscription_warning(
+        &self,
+    ) -> phoenix_agent_terminal_ui::provider_auth::ProviderWarningFuture {
         Box::pin(async move { Some(DETECTION_WARNING) })
     }
 }
@@ -498,9 +506,11 @@ fn run_plan(
         width: 100,
         height: 30,
     };
-    let auth = Some(phoenix_agent_terminal_ui::provider_auth::ProviderAuthCommandsHandle(Arc::new(
-        SubscriptionAuth,
-    )));
+    let auth = Some(
+        phoenix_agent_terminal_ui::provider_auth::ProviderAuthCommandsHandle(Arc::new(
+            SubscriptionAuth,
+        )),
+    );
     let outcome = runtime
         .block_on(run_interactive(
             options(socket, settings, auth),

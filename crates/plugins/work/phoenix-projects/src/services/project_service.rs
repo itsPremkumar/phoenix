@@ -1,12 +1,10 @@
 //! Business service orchestrating Projects domain logic.
 
-use std::sync::Arc;
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
-use crate::domain::{
-    Project, ProjectDecision, ProjectEvent, ProjectLock, ProjectMember,
-};
+use crate::domain::{Project, ProjectDecision, ProjectEvent, ProjectLock, ProjectMember};
 use crate::storage::ProjectPluginRepository;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -36,7 +34,11 @@ impl ProjectService {
         self
     }
 
-    pub async fn list_projects(&self, owner_id: &str, status: Option<&str>) -> Result<Vec<Project>> {
+    pub async fn list_projects(
+        &self,
+        owner_id: &str,
+        status: Option<&str>,
+    ) -> Result<Vec<Project>> {
         self.repository.list_projects(owner_id, status).await
     }
 
@@ -202,12 +204,8 @@ impl ProjectService {
     pub async fn leave(&self, project_id: &str, bot_name: &str) -> Result<bool> {
         let ok = self.repository.remove_member(project_id, bot_name).await?;
         if ok {
-            let event = ProjectEvent::new(
-                project_id,
-                "agent_left",
-                bot_name,
-                serde_json::json!({}),
-            );
+            let event =
+                ProjectEvent::new(project_id, "agent_left", bot_name, serde_json::json!({}));
             let _ = self.repository.log_event(&event).await;
         }
         Ok(ok)

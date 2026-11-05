@@ -12,7 +12,9 @@ use axum::{Json, Router};
 use phoenix_core::Budget;
 use phoenix_core::GoalId;
 use phoenix_storage_surrealdb::GoalRow;
-use phoenix_storage_surrealdb::{ProactiveCandidate, ProactiveCandidateDecision, ProactiveCandidateInput};
+use phoenix_storage_surrealdb::{
+    ProactiveCandidate, ProactiveCandidateDecision, ProactiveCandidateInput,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 

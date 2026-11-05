@@ -3,7 +3,6 @@
 //! Provides namespaced HTTP endpoints for Phoenix Browser automation:
 //! `/api/plugins/phoenix.browser.core/v1/*`
 
-use std::sync::Arc;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -11,6 +10,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 #[derive(Clone, Default)]
 pub struct BrowserApiState;
@@ -51,7 +51,10 @@ async fn navigate_handler(
     Json(payload): Json<NavigateRequest>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     if !payload.url.starts_with("http://") && !payload.url.starts_with("https://") {
-        return Err((StatusCode::BAD_REQUEST, "URL must start with http:// or https://".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "URL must start with http:// or https://".into(),
+        ));
     }
     Ok(Json(json!({
         "status": "navigated",

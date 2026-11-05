@@ -147,8 +147,8 @@ impl_structure!(AgentRouter, SwarmType::AgentRouter);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::ScriptedLlm;
+    use crate::swarms::structures::SwarmStructure as _;
 
     #[tokio::test]
     async fn keyword_routing_picks_matching_agent() {

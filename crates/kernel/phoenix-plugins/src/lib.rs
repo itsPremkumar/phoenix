@@ -58,9 +58,10 @@ pub use phoenix_plugin_sdk::{
     validate_service_name, validate_tool_spec, ApiRouteContribution, Cleanup, ContextBackend,
     Dispatch, EffectDescriptor, EffectId, EffectKind, EffectLimits, ErasedService, EventHandler,
     EventLimits, Forward, PhoenixPlugin, PhoenixTool, PhoenixToolContext, PluginActivation,
-    PluginCategory, PluginContext, PluginError, PluginFactory, PluginHealth, PluginKernel,
-    PluginManifest, PluginState, PluginStatus, PluginTask, PluginEvent, ROUTES_REGISTER_PERMISSION,
-    SeamBinding, SeamDefinition, SeamStatus, ServiceKey, UnwindReport, PLUGIN_API_VERSION,
+    PluginCategory, PluginContext, PluginError, PluginEvent, PluginFactory, PluginHealth,
+    PluginKernel, PluginManifest, PluginState, PluginStatus, PluginTask, SeamBinding,
+    SeamDefinition, SeamStatus, ServiceKey, UnwindReport, PLUGIN_API_VERSION,
+    ROUTES_REGISTER_PERMISSION,
 };
 
 pub mod declarative;

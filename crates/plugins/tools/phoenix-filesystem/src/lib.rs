@@ -7,10 +7,10 @@
 pub mod search;
 pub mod utility;
 
-use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FilesystemConfig {
@@ -47,8 +47,12 @@ impl FilesystemPlugin {
             "filesystem.search".into(),
             "filesystem.patch".into(),
         ]);
-        manifest.requested_permissions.insert("filesystem.access".into());
-        manifest.requested_permissions.insert("tools.register".into());
+        manifest
+            .requested_permissions
+            .insert("filesystem.access".into());
+        manifest
+            .requested_permissions
+            .insert("tools.register".into());
 
         Self { manifest, config }
     }

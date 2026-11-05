@@ -6,8 +6,8 @@
 //! Solves multi-hop cross-document reasoning in a single matrix-vector pass
 //! by discovering associative conceptual bridges without chained LLM prompts.
 
-use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssociativeHit {
@@ -159,7 +159,11 @@ impl HippoMemoryGraph {
         let mut hits: Vec<AssociativeHit> = ranks
             .into_iter()
             .map(|(id, score)| {
-                let node_type = self.nodes.get(&id).cloned().unwrap_or_else(|| "Unknown".into());
+                let node_type = self
+                    .nodes
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| "Unknown".into());
                 let is_seed = seed_entity_ids.iter().any(|s| s == &id);
                 AssociativeHit {
                     node_id: id,

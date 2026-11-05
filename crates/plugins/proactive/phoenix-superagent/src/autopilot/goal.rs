@@ -49,7 +49,11 @@ pub struct StrategicGoal {
 }
 
 impl StrategicGoal {
-    pub fn new(title: impl Into<String>, rationale: impl Into<String>, domain: TicketDomain) -> Self {
+    pub fn new(
+        title: impl Into<String>,
+        rationale: impl Into<String>,
+        domain: TicketDomain,
+    ) -> Self {
         let now = Utc::now();
         Self {
             id: format!("goal_{}", Uuid::new_v4().simple()),

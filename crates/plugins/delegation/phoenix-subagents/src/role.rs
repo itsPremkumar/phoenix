@@ -166,7 +166,11 @@ impl SpecialistRoleProvider for BuiltInRoles {
 /// the concrete set the child would inherit.
 ///
 /// The rule is narrowing only: every contributed list intersects; nothing adds.
-pub fn narrow_toolsets(parent: &[String], role: Option<&RoleSpec>, request: &[String]) -> Vec<String> {
+pub fn narrow_toolsets(
+    parent: &[String],
+    role: Option<&RoleSpec>,
+    request: &[String],
+) -> Vec<String> {
     let mut allowed: Vec<String> = parent.to_vec();
     if let Some(role) = role {
         if !role.preferred_toolsets.is_empty() {
@@ -214,7 +218,11 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), 7);
         for role in BuiltInRoles::all() {
-            assert!(!role.prompt_focus.trim().is_empty(), "{} has a focus", role.id);
+            assert!(
+                !role.prompt_focus.trim().is_empty(),
+                "{} has a focus",
+                role.id
+            );
         }
     }
 
@@ -224,7 +232,12 @@ mod tests {
         // No role, no request: the parent's set, unchanged.
         assert_eq!(
             narrow_toolsets(&parent, None, &[]),
-            vec!["browser".to_string(), "code".to_string(), "fs".to_string(), "process".to_string()]
+            vec![
+                "browser".to_string(),
+                "code".to_string(),
+                "fs".to_string(),
+                "process".to_string()
+            ]
         );
 
         // A role preference narrows.
@@ -246,7 +259,12 @@ mod tests {
         // A role with no preference leaves the parent's set alone.
         assert_eq!(
             narrow_toolsets(&parent, Some(&BuiltInRoles::general()), &[]),
-            vec!["browser".to_string(), "code".to_string(), "fs".to_string(), "process".to_string()]
+            vec![
+                "browser".to_string(),
+                "code".to_string(),
+                "fs".to_string(),
+                "process".to_string()
+            ]
         );
     }
 

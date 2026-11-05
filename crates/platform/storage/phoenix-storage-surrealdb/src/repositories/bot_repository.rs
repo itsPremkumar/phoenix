@@ -124,7 +124,10 @@ impl SurrealBotRepository {
         {
             return Ok("researcher".into());
         }
-        if normalized.contains("plan") || normalized.contains("product") || normalized.contains("lead") {
+        if normalized.contains("plan")
+            || normalized.contains("product")
+            || normalized.contains("lead")
+        {
             return Ok("planner".into());
         }
         Ok("general".into())
@@ -135,7 +138,13 @@ impl SurrealBotRepository {
             .trim()
             .to_ascii_lowercase()
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '-' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                    c
+                } else {
+                    '-'
+                }
+            })
             .collect::<String>();
         while slug.contains("--") {
             slug = slug.replace("--", "-");
@@ -390,10 +399,7 @@ impl BotRepository for SurrealBotRepository {
             .engine()
             .query_with(
                 "SELECT * FROM bot WHERE id = $id OR name = $name LIMIT 1;",
-                vec![
-                    ("id", value(Self::id(id))),
-                    ("name", value(id)),
-                ],
+                vec![("id", value(Self::id(id))), ("name", value(id))],
             )
             .await
             .map_err(Self::storage_error)?;

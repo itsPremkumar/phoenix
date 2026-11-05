@@ -25,11 +25,11 @@ use parking_lot::Mutex as PlMutex;
 use crate::error::{Result, SwarmError};
 use crate::types::*;
 
+pub mod migrate;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
 #[cfg(feature = "surrealdb")]
 pub mod surrealdb;
-pub mod migrate;
 
 /// The durable contract every swarm backend satisfies.
 #[async_trait]
@@ -45,7 +45,11 @@ pub trait SwarmStore: Send + Sync + std::fmt::Debug {
     // --- Sessions ----------------------------------------------------------
     async fn put_session(&self, s: &WorkerSession) -> Result<()>;
     async fn get_session(&self, id: &str) -> Result<Option<WorkerSession>>;
-    async fn session_by_worker(&self, swarm_id: &str, worker_id: &str) -> Result<Option<WorkerSession>>;
+    async fn session_by_worker(
+        &self,
+        swarm_id: &str,
+        worker_id: &str,
+    ) -> Result<Option<WorkerSession>>;
     async fn active_sessions(&self, swarm_id: &str) -> Result<Vec<WorkerSession>>;
     /// Look up a session by its reconnect token (used to resume a dropped connection).
     async fn session_by_reconnect_token(&self, token: &str) -> Result<Option<WorkerSession>>;
@@ -67,7 +71,12 @@ pub trait SwarmStore: Send + Sync + std::fmt::Debug {
         ttl_secs: u64,
     ) -> Result<TaskLease>;
     /// Mark a held lease completed, preserving an optional partial result and reason.
-    async fn complete_lease(&self, lease_id: &str, partial: Option<serde_json::Value>, reason: Option<&str>) -> Result<()>;
+    async fn complete_lease(
+        &self,
+        lease_id: &str,
+        partial: Option<serde_json::Value>,
+        reason: Option<&str>,
+    ) -> Result<()>;
     /// Reclaim a held/expired lease: bump generation, mint a new fence, preserve the
     /// previous partial result and record `reason`.
     async fn reclaim_lease(&self, lease_id: &str, reason: &str, now: &str) -> Result<TaskLease>;
@@ -110,9 +119,10 @@ pub trait SwarmStore: Send + Sync + std::fmt::Debug {
             }
             let exhausted = page.len() < SCAN_BATCH;
             cursor = page.last().map(|event| event.seq).unwrap_or(cursor);
-            scoped.extend(page.into_iter().filter(|event| {
-                event.swarm_id.as_deref() == Some(swarm_id)
-            }));
+            scoped.extend(
+                page.into_iter()
+                    .filter(|event| event.swarm_id.as_deref() == Some(swarm_id)),
+            );
             if scoped.len() >= limit {
                 scoped.truncate(limit);
                 break;
@@ -187,7 +197,9 @@ impl SwarmStore for MemorySwarmStore {
 
     async fn revoke_credential(&self, id: &str, at: &str, reason: &str) -> Result<()> {
         let mut creds = self.credentials.lock();
-        let c = creds.get_mut(id).ok_or_else(|| SwarmError::NotFound(id.into()))?;
+        let c = creds
+            .get_mut(id)
+            .ok_or_else(|| SwarmError::NotFound(id.into()))?;
         c.revoked_at = Some(at.into());
         c.revoke_reason = Some(reason.into());
         Ok(())
@@ -202,7 +214,11 @@ impl SwarmStore for MemorySwarmStore {
         Ok(self.sessions.lock().get(id).cloned())
     }
 
-    async fn session_by_worker(&self, swarm_id: &str, worker_id: &str) -> Result<Option<WorkerSession>> {
+    async fn session_by_worker(
+        &self,
+        swarm_id: &str,
+        worker_id: &str,
+    ) -> Result<Option<WorkerSession>> {
         Ok(self
             .sessions
             .lock()
@@ -231,7 +247,9 @@ impl SwarmStore for MemorySwarmStore {
     }
 
     async fn put_lease(&self, l: &TaskLease) -> Result<()> {
-        self.task_to_lease.lock().insert(l.task_id.clone(), l.lease_id.clone());
+        self.task_to_lease
+            .lock()
+            .insert(l.task_id.clone(), l.lease_id.clone());
         self.leases.lock().insert(l.lease_id.clone(), l.clone());
         Ok(())
     }
@@ -278,9 +296,16 @@ impl SwarmStore for MemorySwarmStore {
         Ok(lease.clone())
     }
 
-    async fn complete_lease(&self, lease_id: &str, partial: Option<serde_json::Value>, reason: Option<&str>) -> Result<()> {
+    async fn complete_lease(
+        &self,
+        lease_id: &str,
+        partial: Option<serde_json::Value>,
+        reason: Option<&str>,
+    ) -> Result<()> {
         let mut leases = self.leases.lock();
-        let l = leases.get_mut(lease_id).ok_or_else(|| SwarmError::NotFound(lease_id.into()))?;
+        let l = leases
+            .get_mut(lease_id)
+            .ok_or_else(|| SwarmError::NotFound(lease_id.into()))?;
         l.state = LeaseState::Completed;
         l.partial_result = partial;
         if reason.is_some() {
@@ -291,7 +316,9 @@ impl SwarmStore for MemorySwarmStore {
 
     async fn reclaim_lease(&self, lease_id: &str, reason: &str, now: &str) -> Result<TaskLease> {
         let mut leases = self.leases.lock();
-        let l = leases.get_mut(lease_id).ok_or_else(|| SwarmError::NotFound(lease_id.into()))?;
+        let l = leases
+            .get_mut(lease_id)
+            .ok_or_else(|| SwarmError::NotFound(lease_id.into()))?;
         l.reclaim_reason = Some(reason.into());
         l.state = LeaseState::Reclaimed;
         l.worker_id = None;
@@ -321,7 +348,10 @@ impl SwarmStore for MemorySwarmStore {
 
     async fn ack_message(&self, id: &str, at: &str) -> Result<()> {
         let mut msgs = self.messages.lock();
-        let m = msgs.iter_mut().find(|m| m.id == id).ok_or_else(|| SwarmError::NotFound(id.into()))?;
+        let m = msgs
+            .iter_mut()
+            .find(|m| m.id == id)
+            .ok_or_else(|| SwarmError::NotFound(id.into()))?;
         m.acked = true;
         m.acked_at = Some(at.into());
         Ok(())
@@ -380,7 +410,10 @@ impl SwarmStore for MemorySwarmStore {
         after_seq: EventSeq,
         limit: usize,
     ) -> Result<Vec<SwarmEvent>> {
-        let out = self.events.lock().iter()
+        let out = self
+            .events
+            .lock()
+            .iter()
             .filter(|event| event.seq > after_seq && event.swarm_id.as_deref() == Some(swarm_id))
             .take(limit)
             .cloned()
@@ -402,7 +435,9 @@ impl SwarmStore for MemorySwarmStore {
             .notes
             .lock()
             .iter()
-            .filter(|n| n.swarm_id == swarm_id && (scope == "*" || n.tags.iter().any(|t| t == scope)))
+            .filter(|n| {
+                n.swarm_id == swarm_id && (scope == "*" || n.tags.iter().any(|t| t == scope))
+            })
             .cloned()
             .collect();
         Ok(out)
@@ -497,16 +532,34 @@ mod event_scope_tests {
     #[tokio::test]
     async fn scoped_replay_filters_before_limit_and_keeps_global_cursor() {
         let store = MemorySwarmStore::default();
-        for (id, swarm) in [("a1", Some("alpha")), ("b1", Some("beta")), ("a2", Some("alpha"))] {
-            store.append_event(&SwarmEvent::new(
-                id, swarm.map(str::to_owned), None, None, SwarmEventKind::MessageSent,
-                serde_json::json!({}), "2026-01-01T00:00:00Z",
-            )).await.unwrap();
+        for (id, swarm) in [
+            ("a1", Some("alpha")),
+            ("b1", Some("beta")),
+            ("a2", Some("alpha")),
+        ] {
+            store
+                .append_event(&SwarmEvent::new(
+                    id,
+                    swarm.map(str::to_owned),
+                    None,
+                    None,
+                    SwarmEventKind::MessageSent,
+                    serde_json::json!({}),
+                    "2026-01-01T00:00:00Z",
+                ))
+                .await
+                .unwrap();
         }
 
         let page = store.replay_events_for_swarm("alpha", 0, 2).await.unwrap();
-        assert_eq!(page.iter().map(|event| event.seq).collect::<Vec<_>>(), vec![1, 3]);
+        assert_eq!(
+            page.iter().map(|event| event.seq).collect::<Vec<_>>(),
+            vec![1, 3]
+        );
         let resumed = store.replay_events_for_swarm("alpha", 1, 2).await.unwrap();
-        assert_eq!(resumed.iter().map(|event| event.seq).collect::<Vec<_>>(), vec![3]);
+        assert_eq!(
+            resumed.iter().map(|event| event.seq).collect::<Vec<_>>(),
+            vec![3]
+        );
     }
 }

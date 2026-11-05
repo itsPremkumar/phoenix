@@ -19,10 +19,9 @@ impl DecisionsPlugin {
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("caching", "decisions"));
-        manifest.capabilities.extend([
-            "decisions.cache".into(),
-            "decisions.fingerprint".into(),
-        ]);
+        manifest
+            .capabilities
+            .extend(["decisions.cache".into(), "decisions.fingerprint".into()]);
         manifest.requested_permissions.insert("cache.access".into());
 
         Self { manifest }

@@ -9,8 +9,8 @@ use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 
-use phoenix_identity::Principal;
 use crate::{GraphEngine, GraphIngest, GraphQuery, GraphScope, SearchMode};
+use phoenix_identity::Principal;
 
 #[derive(Clone)]
 pub struct GraphRouteState {

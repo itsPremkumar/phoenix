@@ -13,8 +13,8 @@ use chrono::DateTime;
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-use crate::error::{Result, SwarmError};
 use crate::config::SwarmConfig;
+use crate::error::{Result, SwarmError};
 use crate::storage::SwarmStore;
 use crate::telemetry::deadletter::DeadLetter;
 use crate::types::*;
@@ -126,9 +126,7 @@ impl Telemetry {
                 Some(t) => t.clone(),
                 None => continue,
             };
-            let entry = states
-                .entry(task)
-                .or_insert((LeaseState::Available, None));
+            let entry = states.entry(task).or_insert((LeaseState::Available, None));
             match e.kind {
                 SwarmEventKind::LeaseClaimed => entry.0 = LeaseState::Claimed,
                 SwarmEventKind::LeaseExpired => {

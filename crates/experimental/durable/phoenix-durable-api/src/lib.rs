@@ -7,8 +7,8 @@
 
 pub mod routes;
 
-use std::sync::Arc;
 use phoenix_durable_core::Harness;
+use std::sync::Arc;
 
 /// Shared state for the durable API routes.
 #[derive(Clone)]

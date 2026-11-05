@@ -166,14 +166,16 @@ impl OpenAiProviderConnection {
     ) -> Result<AppendContextOutcome> {
         let event_id = format!("event_{}", uuid::Uuid::new_v4());
         self.sideband
-            .send(crate::providers::openai_live::OpenAiLiveCommand::AppendContext {
-                event_id: event_id.clone(),
-                delegation_id,
-                context: OpenAiLiveContext {
-                    text,
-                    channel: OpenAiLiveContextChannel::Commentary,
+            .send(
+                crate::providers::openai_live::OpenAiLiveCommand::AppendContext {
+                    event_id: event_id.clone(),
+                    delegation_id,
+                    context: OpenAiLiveContext {
+                        text,
+                        channel: OpenAiLiveContextChannel::Commentary,
+                    },
                 },
-            })
+            )
             .await?;
 
         match timeout(DELEGATION_UPDATE_ACK_TIMEOUT, async {

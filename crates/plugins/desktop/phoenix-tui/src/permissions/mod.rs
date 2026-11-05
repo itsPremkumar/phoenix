@@ -1,9 +1,9 @@
-use anyhow::Result;
-use chrono::Utc;
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crate::permissions::safety::{PermissionRequest, Urgency};
 use crate::permissions::util::truncate_str;
 use crate::style::rgb;
+use anyhow::Result;
+use chrono::Utc;
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
@@ -963,7 +963,8 @@ pub mod safety {
 
     fn request_from_value(mut value: Value, fallback_id: &str) -> Option<PermissionRequest> {
         let obj = value.as_object_mut()?;
-        let id = string_field(obj, &["id", "request_id"]).unwrap_or_else(|| fallback_id.to_string());
+        let id =
+            string_field(obj, &["id", "request_id"]).unwrap_or_else(|| fallback_id.to_string());
         let action =
             string_field(obj, &["action", "tool", "operation"]).unwrap_or_else(|| "unknown".into());
         let description = string_field(obj, &["description", "summary"]).unwrap_or_default();
@@ -1083,12 +1084,7 @@ pub mod safety {
                 let body_id = fs::read_to_string(&path)
                     .ok()
                     .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-                    .and_then(|value| {
-                        value
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                    });
+                    .and_then(|value| value.get("id").and_then(Value::as_str).map(str::to_string));
                 if stem == id || body_id.as_deref() == Some(id) {
                     let _ = fs::remove_file(&path);
                     break;
@@ -1100,7 +1096,13 @@ pub mod safety {
             .with_context(|| format!("creating {}", decisions.display()))?;
         let safe_name: String = id
             .chars()
-            .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .map(|c| {
+                if c.is_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
         let decision = json!({
             "id": id,

@@ -4974,7 +4974,10 @@ impl SurrealCoreStore {
                  AND run_id.owner_id = $owner AND run_id.cancel_requested = false \
                  AND run_id.state IN ['awaiting_approval', 'ready'] \
                  ORDER BY created_at ASC, record_id ASC LIMIT $limit;",
-                vec![("owner", value(owner_id)), ("limit", value(limit.min(200) as i64))],
+                vec![
+                    ("owner", value(owner_id)),
+                    ("limit", value(limit.min(200) as i64)),
+                ],
             )
             .await
     }

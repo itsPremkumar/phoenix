@@ -262,9 +262,8 @@ impl crate::spec::BenchmarkAdapter for FileTaskAdapter {
             Some(dir) => tree::read_tree(self.substrate.surface(), dir, None),
             None => tree::read_tree(self.substrate.surface(), &self.base_dir, None),
         };
-        let fingerprint = crate::report::harness_fingerprint(
-            harness_dir.unwrap_or(self.base_dir.as_path()),
-        );
+        let fingerprint =
+            crate::report::harness_fingerprint(harness_dir.unwrap_or(self.base_dir.as_path()));
         let run_dir = self.substrate.run_root(&run_id);
 
         // A finished rollout whose marker still names this configuration is reused as-is:

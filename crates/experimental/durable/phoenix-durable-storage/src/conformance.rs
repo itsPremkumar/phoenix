@@ -7,10 +7,9 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use phoenix_durable_core::commit::{CommitBatch, Tx};
-use phoenix_durable_core::entry::{EntryData, Entry};
+use phoenix_durable_core::entry::{Entry, EntryData};
 use phoenix_durable_core::storage::{
-    DocumentRow, MemoRow, OwnershipLease, SessionSnapshot, StorageBackend, StorageCaps,
-    HistoryMode,
+    DocumentRow, HistoryMode, MemoRow, OwnershipLease, SessionSnapshot, StorageBackend, StorageCaps,
 };
 use phoenix_durable_core::task::{
     ConversationRow, Ownership, Submission, SubmissionPayload, SubmissionStatus, TaskRecord,
@@ -18,17 +17,20 @@ use phoenix_durable_core::task::{
 };
 use phoenix_durable_core::{new_id, Ctx};
 
-type MakeBackend = Arc<
-    dyn Fn() -> BoxFuture<'static, Result<Arc<dyn StorageBackend>, String>> + Send + Sync,
->;
+type MakeBackend =
+    Arc<dyn Fn() -> BoxFuture<'static, Result<Arc<dyn StorageBackend>, String>> + Send + Sync>;
 
 fn batch_with_entry(cid: &str, content: &str) -> CommitBatch {
     let mut tx = Tx::new(0);
-    tx.entry(cid, Entry::USER, EntryData::User {
-        content: content.to_string(),
-        attachments: Vec::new(),
-        request_id: None,
-    });
+    tx.entry(
+        cid,
+        Entry::USER,
+        EntryData::User {
+            content: content.to_string(),
+            attachments: Vec::new(),
+            request_id: None,
+        },
+    );
     tx.into_batch().expect("batch")
 }
 
@@ -158,7 +160,10 @@ async fn submission_dedup(backend: Arc<dyn StorageBackend>, ctx: &Ctx) -> Result
         .commit(tx.into_batch().map_err(|e| e.to_string())?, ctx)
         .await;
     assert!(
-        matches!(result, Err(phoenix_durable_core::StorageError::DuplicateRequest(_, _))),
+        matches!(
+            result,
+            Err(phoenix_durable_core::StorageError::DuplicateRequest(_, _))
+        ),
         "duplicate request_id must be rejected, got {result:?}"
     );
     Ok(())
@@ -251,7 +256,10 @@ async fn tail(backend: Arc<dyn StorageBackend>, ctx: &Ctx) -> Result<(), String>
         .commit(batch_with_entry(&cid, "t2"), ctx)
         .await
         .map_err(|e| e.to_string())?;
-    let records = backend.tail(s2 - 1, 10, ctx).await.map_err(|e| e.to_string())?;
+    let records = backend
+        .tail(s2 - 1, 10, ctx)
+        .await
+        .map_err(|e| e.to_string())?;
     assert!(
         records.iter().any(|r| r.seq == s2),
         "tail must include the second commit"

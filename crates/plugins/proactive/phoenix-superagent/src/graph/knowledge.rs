@@ -1,8 +1,8 @@
 //! Knowledge Graph with Multi-Source Claim Extraction & Contradiction Detection.
 
-use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -179,7 +179,10 @@ impl KnowledgeGraphManager {
         };
 
         self.claims.insert(claim_id.clone(), claim);
-        self.entity_claims.entry(sub_id).or_default().push(claim_id.clone());
+        self.entity_claims
+            .entry(sub_id)
+            .or_default()
+            .push(claim_id.clone());
 
         claim_id
     }
@@ -210,15 +213,38 @@ mod tests {
         let mut kg = KnowledgeGraphManager::new();
 
         // 1. First claim: Company Alpha pricing is $99
-        let c1 = kg.record_claim("comp-alpha", "price", "$99", 0.9, "https://alpha.com", "Alpha Official");
-        assert_eq!(kg.claims.get(&c1).unwrap().status, VerificationStatus::Unverified);
+        let c1 = kg.record_claim(
+            "comp-alpha",
+            "price",
+            "$99",
+            0.9,
+            "https://alpha.com",
+            "Alpha Official",
+        );
+        assert_eq!(
+            kg.claims.get(&c1).unwrap().status,
+            VerificationStatus::Unverified
+        );
 
         // 2. Second claim from blog: Company Alpha pricing is $49 (Conflicting!)
-        let c2 = kg.record_claim("comp-alpha", "price", "$49", 0.8, "https://blog.com", "TechBlog");
+        let c2 = kg.record_claim(
+            "comp-alpha",
+            "price",
+            "$49",
+            0.8,
+            "https://blog.com",
+            "TechBlog",
+        );
 
         // Both should now be marked Contradicted!
-        assert_eq!(kg.claims.get(&c1).unwrap().status, VerificationStatus::Contradicted);
-        assert_eq!(kg.claims.get(&c2).unwrap().status, VerificationStatus::Contradicted);
+        assert_eq!(
+            kg.claims.get(&c1).unwrap().status,
+            VerificationStatus::Contradicted
+        );
+        assert_eq!(
+            kg.claims.get(&c2).unwrap().status,
+            VerificationStatus::Contradicted
+        );
         assert_eq!(kg.get_contradicted_claims().len(), 2);
     }
 }

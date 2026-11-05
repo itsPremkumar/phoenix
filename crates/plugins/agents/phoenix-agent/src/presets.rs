@@ -55,7 +55,12 @@ impl phoenix_subagents::SubagentExtension for PresetExtension {
             description: self.0.description.into(),
             role: self.0.role.into(),
             soul: self.0.soul.into(),
-            guidelines: self.0.guidelines.iter().map(|line| (*line).into()).collect(),
+            guidelines: self
+                .0
+                .guidelines
+                .iter()
+                .map(|line| (*line).into())
+                .collect(),
             max_steps: self.0.max_steps,
             budget: self.0.budget(),
         })
@@ -165,7 +170,9 @@ mod tests {
             .register(std::sync::Arc::new(contribution))
             .expect("existing preset satisfies the extension contract");
         assert_eq!(
-            registry.preset("deep-research").map(|preset| preset.max_steps),
+            registry
+                .preset("deep-research")
+                .map(|preset| preset.max_steps),
             Some(DEEP_RESEARCH.max_steps)
         );
     }

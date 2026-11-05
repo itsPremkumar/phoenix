@@ -76,8 +76,8 @@ fn verify_external_plugin(
     root: Option<&std::path::Path>,
     catalog_path: Option<&std::path::Path>,
 ) -> Result<()> {
-    let default_root = phoenix_plugins::default_plugin_directory()
-        .unwrap_or_else(|| registry_root());
+    let default_root =
+        phoenix_plugins::default_plugin_directory().unwrap_or_else(|| registry_root());
     let root = root.unwrap_or(&default_root);
     let default_catalog = phoenix_plugins::default_catalog_path(root);
     let catalog_path = catalog_path.unwrap_or(&default_catalog);

@@ -1,9 +1,9 @@
 //! Comprehensive Integration Test Suite for Phoenix Superagent Plugin.
 
-use std::sync::Arc;
 use phoenix_plugin_sdk::PhoenixTool;
 use phoenix_storage_surrealdb::SurrealEngine;
 use serde_json::json;
+use std::sync::Arc;
 
 use phoenix_superagent::{
     autopilot::{
@@ -15,14 +15,8 @@ use phoenix_superagent::{
         policy::{AcceptMode, AdmissionStrength, Policy},
         stage::{compute_ticket_stage, ReportStatus, TicketStage},
     },
-    engine::{
-        coordinator::SuperagentCoordinator,
-        dispatch::SlotManager,
-        eval::EvalEngine,
-    },
-    evolution::{
-        EvolutionEvaluator, FrictionSeverity, PluginScaffolder, SkillSynthesizer,
-    },
+    engine::{coordinator::SuperagentCoordinator, dispatch::SlotManager, eval::EvalEngine},
+    evolution::{EvolutionEvaluator, FrictionSeverity, PluginScaffolder, SkillSynthesizer},
     graph::{
         dag::ExecutionDag,
         knowledge::{EntityType, KnowledgeGraphManager, VerificationStatus},
@@ -95,30 +89,54 @@ fn test_eight_tier_stage_priority_resolution() {
 #[test]
 fn test_admission_policy_gate() {
     let mut policy = Policy::default();
-    policy.allowed_members.insert("github".into(), ["alice".to_string()].into());
-    policy.bot_whitelist.insert("github".into(), ["dependabot[bot]".to_string()].into());
+    policy
+        .allowed_members
+        .insert("github".into(), ["alice".to_string()].into());
+    policy
+        .bot_whitelist
+        .insert("github".into(), ["dependabot[bot]".to_string()].into());
 
     // Alice mentioning agent -> Explicit
     assert_eq!(
-        policy.evaluate_gate("github", "alice", false, phoenix_superagent::domain::policy::AddressingMode::DirectMention),
+        policy.evaluate_gate(
+            "github",
+            "alice",
+            false,
+            phoenix_superagent::domain::policy::AddressingMode::DirectMention
+        ),
         AdmissionStrength::Explicit
     );
 
     // Bob (unlisted) mentioning agent -> Inferred (under Observe mode)
     assert_eq!(
-        policy.evaluate_gate("github", "bob", false, phoenix_superagent::domain::policy::AddressingMode::DirectMention),
+        policy.evaluate_gate(
+            "github",
+            "bob",
+            false,
+            phoenix_superagent::domain::policy::AddressingMode::DirectMention
+        ),
         AdmissionStrength::Inferred
     );
 
     // Bob unaddressed -> NotAdmitted
     assert_eq!(
-        policy.evaluate_gate("github", "bob", false, phoenix_superagent::domain::policy::AddressingMode::Unaddressed),
+        policy.evaluate_gate(
+            "github",
+            "bob",
+            false,
+            phoenix_superagent::domain::policy::AddressingMode::Unaddressed
+        ),
         AdmissionStrength::NotAdmitted
     );
 
     // Dependabot -> Inferred
     assert_eq!(
-        policy.evaluate_gate("github", "dependabot[bot]", true, phoenix_superagent::domain::policy::AddressingMode::DirectMention),
+        policy.evaluate_gate(
+            "github",
+            "dependabot[bot]",
+            true,
+            phoenix_superagent::domain::policy::AddressingMode::DirectMention
+        ),
         AdmissionStrength::Inferred
     );
 }
@@ -150,14 +168,21 @@ async fn test_slot_manager_concurrency_and_human_reserve() {
 
 #[tokio::test]
 async fn test_surrealdb_repository_lifecycle() {
-    let engine = Arc::new(SurrealEngine::open_in_memory().await.expect("in-memory surreal open failed"));
+    let engine = Arc::new(
+        SurrealEngine::open_in_memory()
+            .await
+            .expect("in-memory surreal open failed"),
+    );
     let repo = SuperagentRepository::new(engine);
 
     // 1. Initialize schema
     repo.initialize_schema().await.expect("schema init failed");
 
     // 2. Thread creation and deduplication
-    let thread = repo.get_or_create_thread("github", "issue:101", Some("Fix flaky test".into())).await.expect("thread create");
+    let thread = repo
+        .get_or_create_thread("github", "issue:101", Some("Fix flaky test".into()))
+        .await
+        .expect("thread create");
     assert_eq!(thread.external_id, "issue:101");
 
     // 3. Ticket creation
@@ -185,21 +210,36 @@ async fn test_surrealdb_repository_lifecycle() {
         created_at: chrono::Utc::now(),
         updated_at: chrono::Utc::now(),
     };
-    repo.create_ticket(&ticket).await.expect("create ticket failed");
+    repo.create_ticket(&ticket)
+        .await
+        .expect("create ticket failed");
 
-    let loaded = repo.get_ticket("ticket-123").await.expect("get ticket").expect("ticket not found");
+    let loaded = repo
+        .get_ticket("ticket-123")
+        .await
+        .expect("get ticket")
+        .expect("ticket not found");
     assert_eq!(loaded.short_slug, "fix-flaky");
     assert_eq!(loaded.stage, TicketStage::Queued);
 
     // 4. Subscriptions
-    repo.add_subscription("ticket-123", &thread.id, false).await.expect("subscribe failed");
-    let subs = repo.get_subscribed_tickets_for_thread(&thread.id).await.expect("get subs");
+    repo.add_subscription("ticket-123", &thread.id, false)
+        .await
+        .expect("subscribe failed");
+    let subs = repo
+        .get_subscribed_tickets_for_thread(&thread.id)
+        .await
+        .expect("get subs");
     assert_eq!(subs, vec!["ticket-123".to_string()]);
 }
 
 #[tokio::test]
 async fn test_end_to_end_coordinator_processing() {
-    let engine = Arc::new(SurrealEngine::open_in_memory().await.expect("in-memory surreal"));
+    let engine = Arc::new(
+        SurrealEngine::open_in_memory()
+            .await
+            .expect("in-memory surreal"),
+    );
     let repo = SuperagentRepository::new(engine);
     repo.initialize_schema().await.expect("schema");
 
@@ -222,28 +262,40 @@ async fn test_end_to_end_coordinator_processing() {
 
     // Save active policy with Alice allowed
     let mut policy = Policy::default();
-    policy.allowed_members.insert("github".into(), ["alice".to_string()].into());
+    policy
+        .allowed_members
+        .insert("github".into(), ["alice".to_string()].into());
     policy.accept_mode = AcceptMode::Auto;
     repo.save_policy(&policy).await.expect("save policy");
 
     // Process event from Alice (Explicit request)
-    let ticket_id = coordinator.process_event(
-        "github",
-        "issue:500",
-        "evt:1",
-        "alice",
-        "Alice Smith",
-        false,
-        true, // addresses agent
-        json!({ "comment": "Please fix this bug" }),
-        Some("Bug 500".into()),
-    ).await.expect("process event");
+    let ticket_id = coordinator
+        .process_event(
+            "github",
+            "issue:500",
+            "evt:1",
+            "alice",
+            "Alice Smith",
+            false,
+            true, // addresses agent
+            json!({ "comment": "Please fix this bug" }),
+            Some("Bug 500".into()),
+        )
+        .await
+        .expect("process event");
 
-    assert!(ticket_id.is_some(), "expected ticket to be created for explicit request");
+    assert!(
+        ticket_id.is_some(),
+        "expected ticket to be created for explicit request"
+    );
     let tid = ticket_id.unwrap();
 
     // Verify ticket in storage
-    let ticket = repo.get_ticket(&tid).await.expect("get ticket").expect("must exist");
+    let ticket = repo
+        .get_ticket(&tid)
+        .await
+        .expect("get ticket")
+        .expect("must exist");
     assert_eq!(ticket.stage, TicketStage::Working);
 
     // Test Worker Report Tool
@@ -265,23 +317,35 @@ async fn test_end_to_end_coordinator_processing() {
 
 #[tokio::test]
 async fn test_outbox_exponential_backoff() {
-    let engine = Arc::new(SurrealEngine::open_in_memory().await.expect("in-memory surreal"));
+    let engine = Arc::new(
+        SurrealEngine::open_in_memory()
+            .await
+            .expect("in-memory surreal"),
+    );
     let repo = SuperagentRepository::new(engine);
     repo.initialize_schema().await.expect("schema");
 
     let outbox = OutboxQueue::new(repo.clone());
-    let _item_id = outbox.enqueue(
-        Some("ticket-1".into()),
-        "github",
-        "issue:42",
-        json!({ "body": "Hello from agent" }),
-    ).await.expect("enqueue");
+    let _item_id = outbox
+        .enqueue(
+            Some("ticket-1".into()),
+            "github",
+            "issue:42",
+            json!({ "body": "Hello from agent" }),
+        )
+        .await
+        .expect("enqueue");
 
     // Sender that always fails
     struct FailingSender;
     #[async_trait::async_trait]
     impl ChannelSender for FailingSender {
-        async fn send_message(&self, _: &str, _: &str, _: &serde_json::Value) -> Result<serde_json::Value, String> {
+        async fn send_message(
+            &self,
+            _: &str,
+            _: &str,
+            _: &serde_json::Value,
+        ) -> Result<serde_json::Value, String> {
             Err("network timeout 504".into())
         }
     }
@@ -319,8 +383,18 @@ fn test_strategic_goal_decomposition_and_dag() {
         TicketDomain::Coding,
         vec![
             ("step1", "Audit queries", vec!["coding.analyze"], vec![]),
-            ("step2", "Run migrations", vec!["coding.execute"], vec!["step1"]),
-            ("step3", "Run verification suite", vec!["coding.test"], vec!["step2"]),
+            (
+                "step2",
+                "Run migrations",
+                vec!["coding.execute"],
+                vec!["step1"],
+            ),
+            (
+                "step3",
+                "Run verification suite",
+                vec!["coding.test"],
+                vec!["step2"],
+            ),
         ],
     );
 
@@ -378,8 +452,16 @@ fn test_multi_agent_council_deliberation() {
 fn test_dynamic_bounded_swarm_pool() {
     let mut pool = SwarmPool::new(5, 30);
 
-    let worker1 = SwarmWorker::new("w-1", "Coding Agent 1", vec!["coding.rust".into(), "git.worktree".into()]);
-    let worker2 = SwarmWorker::new("w-2", "Research Agent", vec!["web.search".into(), "claim.verify".into()]);
+    let worker1 = SwarmWorker::new(
+        "w-1",
+        "Coding Agent 1",
+        vec!["coding.rust".into(), "git.worktree".into()],
+    );
+    let worker2 = SwarmWorker::new(
+        "w-2",
+        "Research Agent",
+        vec!["web.search".into(), "claim.verify".into()],
+    );
 
     pool.register_worker(worker1).expect("register w1");
     pool.register_worker(worker2).expect("register w2");
@@ -388,7 +470,9 @@ fn test_dynamic_bounded_swarm_pool() {
     assert_eq!(pool.active_workers(), 0);
 
     // Match worker for coding
-    let matched = pool.match_worker(&["coding.rust".into()]).expect("match worker");
+    let matched = pool
+        .match_worker(&["coding.rust".into()])
+        .expect("match worker");
     assert_eq!(matched.id, "w-1");
 
     pool.assign_task("w-1", "ticket-42").expect("assign");
@@ -405,10 +489,16 @@ fn test_working_memory_token_budget_spill() {
 
     // Add lots of scratch notes to trigger spill
     for i in 0..50 {
-        wm.put_scratch(format!("note_{i}"), "Detailed debugging trace line content here that consumes tokens");
+        wm.put_scratch(
+            format!("note_{i}"),
+            "Detailed debugging trace line content here that consumes tokens",
+        );
     }
 
-    assert!(wm.needs_spill(), "working memory should signal spill when tokens exceed budget");
+    assert!(
+        wm.needs_spill(),
+        "working memory should signal spill when tokens exceed budget"
+    );
 
     let spilled = wm.spill_entries(50);
     assert!(!spilled.is_empty(), "spilled entries should not be empty");
@@ -470,7 +560,8 @@ fn test_procedural_memory_registry() {
 
 #[test]
 fn test_reflection_engine_post_mortem() {
-    let mut episode = ExecutionEpisode::new("ticket-post-mortem", "coding", "Fix network retry logic");
+    let mut episode =
+        ExecutionEpisode::new("ticket-post-mortem", "coding", "Fix network retry logic");
     episode.record_step(
         Some("Calling remote service".into()),
         "http.request",
@@ -514,30 +605,61 @@ fn test_evolution_evaluator_and_synthesizer() {
         "Executes isolated git cherry-pick on worktree",
         "coding",
         vec!["git.worktree".into(), "git.cli".into()],
-        &["Locate commit hash", "Check working tree clean", "Execute cherry-pick"],
+        &[
+            "Locate commit hash",
+            "Check working tree clean",
+            "Execute cherry-pick",
+        ],
         Some(critical[0].id.clone()),
     );
 
     assert_eq!(skill.name, "git-cherry-pick-skill");
-    assert!(skill.instruction_markdown.contains("## Workflow Instructions"));
+    assert!(skill
+        .instruction_markdown
+        .contains("## Workflow Instructions"));
 }
 
 #[test]
 fn test_knowledge_graph_claims_and_contradictions() {
     let mut kg = KnowledgeGraphManager::new();
 
-    let entity_id = kg.add_entity("Project Phoenix", EntityType::System, "Autonomous Agent System");
+    let entity_id = kg.add_entity(
+        "Project Phoenix",
+        EntityType::System,
+        "Autonomous Agent System",
+    );
 
     // Source A asserts release year 2026
-    let _claim1_id = kg.add_claim(&entity_id, "release_year", "2026", 0.95, "https://docs.phoenix.io", "Official Docs");
+    let _claim1_id = kg.add_claim(
+        &entity_id,
+        "release_year",
+        "2026",
+        0.95,
+        "https://docs.phoenix.io",
+        "Official Docs",
+    );
 
     // Source B agrees
-    let claim2_id = kg.add_claim(&entity_id, "release_year", "2026", 0.90, "https://github.com/phoenix", "GitHub Repo");
+    let claim2_id = kg.add_claim(
+        &entity_id,
+        "release_year",
+        "2026",
+        0.90,
+        "https://github.com/phoenix",
+        "GitHub Repo",
+    );
     let c2 = kg.get_claim(&claim2_id).unwrap();
     assert_eq!(c2.status, VerificationStatus::Verified);
 
     // Source C contradicts!
-    let claim3_id = kg.add_claim(&entity_id, "release_year", "2024", 0.80, "https://legacy.blog", "Outdated Blog");
+    let claim3_id = kg.add_claim(
+        &entity_id,
+        "release_year",
+        "2024",
+        0.80,
+        "https://legacy.blog",
+        "Outdated Blog",
+    );
     let c3 = kg.get_claim(&claim3_id).unwrap();
     assert_eq!(c3.status, VerificationStatus::Contradicted);
     assert!(c3.contradiction_notes.is_some());
@@ -559,7 +681,10 @@ fn test_execution_dag_cycle_detection() {
 
     // Attempting C -> A forms a cycle and must be rejected!
     let res = dag.add_dependency("C", "A");
-    assert!(res.is_err(), "Cycle C -> A must be rejected by cycle detector");
+    assert!(
+        res.is_err(),
+        "Cycle C -> A must be rejected by cycle detector"
+    );
 
     let ready = dag.get_ready_nodes();
     assert_eq!(ready, vec!["A"]);
@@ -569,8 +694,12 @@ fn test_execution_dag_cycle_detection() {
 fn test_universal_catalogue_and_plugin_scaffolder() {
     // Check catalogue contains all major families
     assert!(UNIVERSAL_CATALOGUE.len() >= 10);
-    assert!(UNIVERSAL_CATALOGUE.iter().any(|c| c.id == "phoenix.research.web_search"));
-    assert!(UNIVERSAL_CATALOGUE.iter().any(|c| c.id == "phoenix.browser.session"));
+    assert!(UNIVERSAL_CATALOGUE
+        .iter()
+        .any(|c| c.id == "phoenix.research.web_search"));
+    assert!(UNIVERSAL_CATALOGUE
+        .iter()
+        .any(|c| c.id == "phoenix.browser.session"));
 
     // Scaffold a new plugin manifest
     let manifest = PluginScaffolder::scaffold_manifest(

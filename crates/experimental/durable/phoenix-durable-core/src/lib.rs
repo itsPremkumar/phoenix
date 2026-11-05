@@ -36,7 +36,7 @@ pub mod watch;
 
 pub use clock::{Clock, DeterministicClock, TokioClock};
 pub use commit::{CommitBatch, Seq, Tx};
-pub use conversation::{ConversationHandle, SubmitInput, SubmissionHandle, WhenBusy};
+pub use conversation::{ConversationHandle, SubmissionHandle, SubmitInput, WhenBusy};
 pub use ctx::Ctx;
 pub use doc::{AgentConfig, DocSpec, ForkPolicy, History, ModelRef};
 pub use entry::{Entry, EntryData};

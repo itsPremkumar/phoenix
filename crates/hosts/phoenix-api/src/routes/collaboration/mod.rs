@@ -14,10 +14,10 @@ pub mod subagent_batches;
 pub mod supervision;
 pub mod teams;
 
+use crate::AppState;
 use async_trait::async_trait;
 use axum::Router;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
-use crate::AppState;
 
 /// Phoenix Collaboration API Plugin (`phoenix.api.collaboration`).
 #[derive(Default)]

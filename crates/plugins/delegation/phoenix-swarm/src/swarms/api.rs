@@ -9,8 +9,8 @@
 use crate::swarms::agent::SwarmAgent;
 use crate::swarms::error::{Result, SwarmsError};
 use crate::swarms::structures::agent_loader::AgentConfig;
-use crate::swarms::structures::swarm_router::{SwarmRouter, SwarmRouterSettings};
 use crate::swarms::structures::auto_swarm_builder::AutoSwarmBuilder;
+use crate::swarms::structures::swarm_router::{SwarmRouter, SwarmRouterSettings};
 use crate::swarms::structures::{agent_from_spec, SwarmContext};
 use crate::swarms::types::{AgentSpec, OutputType, SwarmType};
 use axum::extract::{Path, Query, State};
@@ -86,7 +86,11 @@ impl IntoResponse for SwarmsError {
             SwarmsError::Storage(_) | SwarmsError::Surreal(_) => "storage",
             SwarmsError::Json(_) | SwarmsError::Io(_) | SwarmsError::Http(_) => "transport",
         };
-        (status, Json(json!({"error": self.to_string(), "kind": kind}))).into_response()
+        (
+            status,
+            Json(json!({"error": self.to_string(), "kind": kind})),
+        )
+            .into_response()
     }
 }
 
@@ -99,6 +103,7 @@ pub fn plugin_router(state: SwarmsApiState) -> Router {
 pub fn router(state: SwarmsApiState) -> Router {
     router_at("/api/swarms-orchestrator", state)
 }
+
 /// Build the router with paths relative to the owning plugin namespace.
 ///
 /// Plugin hosts nest this router under the namespace declared by the plugin manifest,
@@ -191,10 +196,16 @@ async fn run_agent(
         .get(&name)
         .ok_or_else(|| SwarmsError::NotFound(format!("agent '{name}'")))?;
     let task = body.task;
-    let run_id = state.ctx.begin_run(SwarmType::SequentialWorkflow, &name, &task).await;
+    let run_id = state
+        .ctx
+        .begin_run(SwarmType::SequentialWorkflow, &name, &task)
+        .await;
     let result = agent.run(&task).await;
     let output = result?;
-    state.ctx.finish_run(&run_id, Ok(&Value::String(output.clone()))).await;
+    state
+        .ctx
+        .finish_run(&run_id, Ok(&Value::String(output.clone())))
+        .await;
     Ok(Json(json!({
         "agent": name,
         "task": task,
@@ -226,8 +237,7 @@ async fn run_swarm(
 ) -> Result<Json<Value>> {
     let swarm_type = SwarmType::parse(&body.swarm_type)?;
     let agents = state.resolve_agents(&body.agents)?;
-    let mut settings = SwarmRouterSettings::new()
-        .max_loops(body.max_loops.unwrap_or(1).max(1));
+    let mut settings = SwarmRouterSettings::new().max_loops(body.max_loops.unwrap_or(1).max(1));
     if let Some(flow) = &body.rearrange_flow {
         settings = settings.flow(flow.clone());
     }
@@ -250,7 +260,11 @@ async fn run_swarm(
     )?;
     let run_id = state
         .ctx
-        .begin_run(swarm_type, format!("api-{}", swarm_type.as_str()).as_str(), &task)
+        .begin_run(
+            swarm_type,
+            format!("api-{}", swarm_type.as_str()).as_str(),
+            &task,
+        )
         .await;
     let result = crate::swarms::structures::SwarmStructure::run(&router, &task).await;
     state.ctx.finish_run(&run_id, result.as_ref()).await;
@@ -280,7 +294,8 @@ async fn run_auto_swarm(
     let builder = AutoSwarmBuilder::new(
         state.ctx.clone(),
         "api-auto-swarm",
-        body.model.unwrap_or_else(|| state.ctx.default_model.clone()),
+        body.model
+            .unwrap_or_else(|| state.ctx.default_model.clone()),
         1,
         body.execute,
         !body.execute,
@@ -317,7 +332,9 @@ async fn list_runs(
             "no durable store configured for this API state".into(),
         ));
     };
-    let runs = store.list_runs(query.swarm_type.as_deref(), query.limit).await?;
+    let runs = store
+        .list_runs(query.swarm_type.as_deref(), query.limit)
+        .await?;
     Ok(Json(json!({"runs": runs})))
 }
 

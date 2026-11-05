@@ -44,11 +44,7 @@ pub struct SeamDefinition {
 }
 
 impl SeamDefinition {
-    pub fn new(
-        name: impl Into<String>,
-        version: u32,
-        description: impl Into<String>,
-    ) -> Self {
+    pub fn new(name: impl Into<String>, version: u32, description: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             version,
@@ -118,7 +114,10 @@ impl SeamRegistry {
                 definition.name
             )));
         }
-        let mut state = self.state.write().unwrap_or_else(|error| error.into_inner());
+        let mut state = self
+            .state
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         if state.definitions.contains_key(&definition.name) {
             return Err(PluginError::DuplicateSeam(definition.name));
         }
@@ -127,14 +126,19 @@ impl SeamRegistry {
                 "no more than {MAX_SEAMS} seams may be declared"
             )));
         }
-        state.definitions.insert(definition.name.clone(), definition);
+        state
+            .definitions
+            .insert(definition.name.clone(), definition);
         Ok(())
     }
 
     /// Bind a plugin as the seam's implementation.
     pub fn provide(&self, seam: &str, plugin: &str) -> Result<(), PluginError> {
         require_plugin_id(plugin)?;
-        let mut state = self.state.write().unwrap_or_else(|error| error.into_inner());
+        let mut state = self
+            .state
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         if !state.definitions.contains_key(seam) {
             return Err(PluginError::UnknownSeam(seam.to_owned()));
         }
@@ -155,7 +159,10 @@ impl SeamRegistry {
     /// Record a plugin as depending on the seam.
     pub fn consume(&self, seam: &str, plugin: &str) -> Result<(), PluginError> {
         require_plugin_id(plugin)?;
-        let mut state = self.state.write().unwrap_or_else(|error| error.into_inner());
+        let mut state = self
+            .state
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         if !state.definitions.contains_key(seam) {
             return Err(PluginError::UnknownSeam(seam.to_owned()));
         }
@@ -187,7 +194,10 @@ impl SeamRegistry {
 
     /// Remove every role a plugin held. Returns the seams it touched.
     pub fn release_plugin(&self, plugin: &str) -> Vec<String> {
-        let mut state = self.state.write().unwrap_or_else(|error| error.into_inner());
+        let mut state = self
+            .state
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         let mut touched = BTreeSet::new();
         state.providers.retain(|seam, provider| {
             if provider == plugin {
@@ -275,7 +285,10 @@ pub fn validate_seam_name(name: &str) -> Result<(), PluginError> {
         && name.split('.').all(|part| {
             !part.is_empty()
                 && part.bytes().all(|byte| {
-                    byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || byte == b'-'
+                        || byte == b'_'
                 })
         });
     if valid {
@@ -294,7 +307,11 @@ mod tests {
     fn registry() -> SeamRegistry {
         let registry = SeamRegistry::new();
         registry
-            .define(SeamDefinition::new("verifier", 1, "Independent check of a finished turn"))
+            .define(SeamDefinition::new(
+                "verifier",
+                1,
+                "Independent check of a finished turn",
+            ))
             .unwrap();
         registry
     }
@@ -302,7 +319,9 @@ mod tests {
     #[test]
     fn a_defined_and_provided_seam_resolves_to_its_provider() {
         let registry = registry();
-        registry.provide("verifier", "phoenix.verify.default").unwrap();
+        registry
+            .provide("verifier", "phoenix.verify.default")
+            .unwrap();
         let binding = registry.resolve("verifier").unwrap();
         assert_eq!(binding.provider, "phoenix.verify.default");
         assert_eq!(binding.version, 1);
@@ -380,7 +399,9 @@ mod tests {
         registry
             .define(SeamDefinition::new("memory.backend", 1, "Durable memory"))
             .unwrap();
-        registry.provide("memory.backend", "phoenix.memory.surreal").unwrap();
+        registry
+            .provide("memory.backend", "phoenix.memory.surreal")
+            .unwrap();
         registry.consume("memory.backend", "phoenix.agent").unwrap();
         registry.consume("memory.backend", "phoenix.api").unwrap();
         registry.consume("verifier", "phoenix.agent").unwrap();
@@ -388,7 +409,10 @@ mod tests {
         let inventory = registry.inventory();
         assert_eq!(inventory.len(), 2);
         assert_eq!(inventory[0].name, "memory.backend");
-        assert_eq!(inventory[0].consumers, vec!["phoenix.agent".to_owned(), "phoenix.api".to_owned()]);
+        assert_eq!(
+            inventory[0].consumers,
+            vec!["phoenix.agent".to_owned(), "phoenix.api".to_owned()]
+        );
         assert_eq!(inventory[1].name, "verifier");
         assert!(inventory[1].is_dangling());
     }
@@ -398,9 +422,7 @@ mod tests {
         let registry = SeamRegistry::new();
         for name in ["", "Verifier", "a..b", "a/b", "a b"] {
             assert!(validate_seam_name(name).is_err(), "{name}");
-            assert!(registry
-                .define(SeamDefinition::new(name, 1, "x"))
-                .is_err());
+            assert!(registry.define(SeamDefinition::new(name, 1, "x")).is_err());
         }
         assert!(validate_seam_name("memory.backend").is_ok());
         registry
@@ -415,6 +437,8 @@ mod tests {
         let error = registry
             .define(SeamDefinition::new("verifier", 99, "x"))
             .unwrap_err();
-        assert!(matches!(error, PluginError::Kernel(message) if message.contains("contract version")));
+        assert!(
+            matches!(error, PluginError::Kernel(message) if message.contains("contract version"))
+        );
     }
 }

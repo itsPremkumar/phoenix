@@ -8,13 +8,33 @@
 use serde::Serialize;
 
 const CODE_KEYWORDS: &[&str] = &[
-    "refactor", "codebase", "architecture", "microservices", "frontend and backend", "full stack", "audit",
+    "refactor",
+    "codebase",
+    "architecture",
+    "microservices",
+    "frontend and backend",
+    "full stack",
+    "audit",
 ];
 const RESEARCH_KEYWORDS: &[&str] = &[
-    "research", "investigate", "benchmark", "pros and cons", "competitor", "literature", "debate",
+    "research",
+    "investigate",
+    "benchmark",
+    "pros and cons",
+    "competitor",
+    "literature",
+    "debate",
 ];
 const NUMBERED_BATCH_TARGETS: &[&str] = &[
-    "companies", "repositories", "repos", "urls", "websites", "documents", "files", "endpoints", "papers",
+    "companies",
+    "repositories",
+    "repos",
+    "urls",
+    "websites",
+    "documents",
+    "files",
+    "endpoints",
+    "papers",
 ];
 const MAX_CONCURRENCY: usize = 12;
 
@@ -50,10 +70,21 @@ pub fn estimate_swarm_benefit(goal: &str, items: Option<&[String]>) -> SwarmBene
         } else {
             format!("Batch of {item_count} items measures only a {benefit:.0}s saving ({serial:.0}s serial vs {parallel:.0}s across {workers} workers), below the 10s net-benefit floor.")
         };
-        return decision(eligible, "map_reduce", reason, serial, parallel, eligible, workers, overhead);
+        return decision(
+            eligible,
+            "map_reduce",
+            reason,
+            serial,
+            parallel,
+            eligible,
+            workers,
+            overhead,
+        );
     }
 
-    let has_code_signal = CODE_KEYWORDS.iter().any(|keyword| goal_lower.contains(keyword));
+    let has_code_signal = CODE_KEYWORDS
+        .iter()
+        .any(|keyword| goal_lower.contains(keyword));
     if has_code_signal && goal_lower.contains("frontend") && goal_lower.contains("backend") {
         let workers = 3usize;
         let serial = 180.0;
@@ -71,14 +102,22 @@ pub fn estimate_swarm_benefit(goal: &str, items: Option<&[String]>) -> SwarmBene
         );
     }
 
-    let has_research_signal = RESEARCH_KEYWORDS.iter().any(|keyword| goal_lower.contains(keyword));
+    let has_research_signal = RESEARCH_KEYWORDS
+        .iter()
+        .any(|keyword| goal_lower.contains(keyword));
     if has_research_signal
-        && ["vs", "compare", "debate"].iter().any(|keyword| goal_lower.contains(keyword))
+        && ["vs", "compare", "debate"]
+            .iter()
+            .any(|keyword| goal_lower.contains(keyword))
     {
         let serial = 120.0;
         let parallel = 45.0;
         let overhead = 10.0;
-        let mode = if goal_lower.contains("debate") { "debate" } else { "scatter_gather" };
+        let mode = if goal_lower.contains("debate") {
+            "debate"
+        } else {
+            "scatter_gather"
+        };
         return decision(
             true,
             mode,
@@ -137,7 +176,11 @@ fn decision(
         reason,
         estimated_serial_seconds: serial,
         estimated_parallel_seconds: parallel,
-        estimated_speedup: if measured_speedup { (serial / parallel.max(1.0) * 100.0).round() / 100.0 } else { 1.0 },
+        estimated_speedup: if measured_speedup {
+            (serial / parallel.max(1.0) * 100.0).round() / 100.0
+        } else {
+            1.0
+        },
         recommended_workers: if should_swarm { workers } else { 1 },
         estimated_overhead_seconds: overhead,
     }
@@ -149,7 +192,9 @@ fn numbered_batch_count(goal: &str) -> Option<usize> {
         .filter(|token| !token.is_empty())
         .collect();
     for (index, token) in tokens.iter().enumerate() {
-        let Ok(count) = token.parse::<usize>() else { continue };
+        let Ok(count) = token.parse::<usize>() else {
+            continue;
+        };
         if count == 0 {
             continue;
         }

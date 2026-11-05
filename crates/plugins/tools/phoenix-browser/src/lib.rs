@@ -52,12 +52,12 @@ pub mod setup;
 
 pub use plugin::BrowserPlugin;
 
-pub use engine::{CdpDiscovery, Engine, LaunchedEngine, LaunchSpec, ObscuraVariant, SetupError};
+pub use engine::{CdpDiscovery, Engine, LaunchSpec, LaunchedEngine, ObscuraVariant, SetupError};
 pub use session::{BrowserSession, PageHandle};
 pub use setup::{
     fetch_release, select_asset, CfTChannel, CfTDownload, CfTManifest, Release, ReleaseAsset,
-    LIGHTPANDA_DEFAULT_VERSION, LIGHTPANDA_REPO, OBSCURA_DEFAULT_VERSION, OBSCURA_REPO,
-    CHROME_FOR_TESTING_MANIFEST,
+    CHROME_FOR_TESTING_MANIFEST, LIGHTPANDA_DEFAULT_VERSION, LIGHTPANDA_REPO,
+    OBSCURA_DEFAULT_VERSION, OBSCURA_REPO,
 };
 
 /// The default port the DevTools endpoint listens on.
@@ -218,9 +218,8 @@ impl BrowserConfig {
         if lowered.starts_with("data:") || lowered.starts_with("about:") {
             return Ok(());
         }
-        let host = host_of(url).ok_or_else(|| {
-            BrowserError::Protocol(format!("{url:?} is not an absolute URL"))
-        })?;
+        let host = host_of(url)
+            .ok_or_else(|| BrowserError::Protocol(format!("{url:?} is not an absolute URL")))?;
         if !self.allows_host(&host) {
             return Err(BrowserError::Protocol(format!(
                 "the host {host:?} is not on the allowed list"

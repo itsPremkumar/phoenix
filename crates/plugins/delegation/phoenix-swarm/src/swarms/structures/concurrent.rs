@@ -75,24 +75,24 @@ impl ConcurrentWorkflow {
         *self.conversation.write() = conversation.clone();
 
         for loop_count in 0..self.max_loops {
-            let jobs: Vec<_> = self
-                .agents
-                .iter()
-                .cloned()
-                .map(|agent| {
-                    let conversation = conversation.clone();
-                    async move {
-                        let answer = agent
-                            .run_shared(&conversation, None, None)
-                            .await
-                            .map_err(|e| SwarmsError::Agent {
-                                agent: agent.name.clone(),
-                                message: e.to_string(),
-                            })?;
-                        Ok::<_, SwarmsError>((agent.name.clone(), answer))
-                    }
-                })
-                .collect();
+            let jobs: Vec<_> =
+                self.agents
+                    .iter()
+                    .cloned()
+                    .map(|agent| {
+                        let conversation = conversation.clone();
+                        async move {
+                            let answer = agent
+                                .run_shared(&conversation, None, None)
+                                .await
+                                .map_err(|e| SwarmsError::Agent {
+                                    agent: agent.name.clone(),
+                                    message: e.to_string(),
+                                })?;
+                            Ok::<_, SwarmsError>((agent.name.clone(), answer))
+                        }
+                    })
+                    .collect();
             let results = run_bounded(jobs, self.ctx.max_workers).await;
             for result in results {
                 match result {
@@ -120,7 +120,9 @@ impl ConcurrentWorkflow {
                     }
                     Err(e) => match self.on_error {
                         OnError::Raise => {
-                            self.ctx.finish_run(&run_id.map(|r| r.to_owned()), Err(&e)).await;
+                            self.ctx
+                                .finish_run(&run_id.map(|r| r.to_owned()), Err(&e))
+                                .await;
                             return Err(e);
                         }
                         OnError::Store => {
@@ -144,13 +146,16 @@ impl_structure!(ConcurrentWorkflow, SwarmType::ConcurrentWorkflow);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::ScriptedLlm;
+    use crate::swarms::structures::SwarmStructure as _;
 
     #[tokio::test]
     async fn all_agents_answer_the_same_task() {
         let make = |name: &str, text: &str| {
-            Arc::new(SwarmAgent::new(name, Arc::new(ScriptedLlm::from_texts(vec![text]))))
+            Arc::new(SwarmAgent::new(
+                name,
+                Arc::new(ScriptedLlm::from_texts(vec![text])),
+            ))
         };
         let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])));
         let swarm = ConcurrentWorkflow::new(
@@ -181,7 +186,10 @@ mod tests {
             }
         }
 
-        let good = Arc::new(SwarmAgent::new("good", Arc::new(ScriptedLlm::from_texts(vec!["ok"]))));
+        let good = Arc::new(SwarmAgent::new(
+            "good",
+            Arc::new(ScriptedLlm::from_texts(vec!["ok"])),
+        ));
         let bad = Arc::new(SwarmAgent::new("bad", Arc::new(FailingLlm)));
         let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])));
         let swarm = ConcurrentWorkflow::new(

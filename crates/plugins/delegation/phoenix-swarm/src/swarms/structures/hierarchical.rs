@@ -15,7 +15,8 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 /// Director system prompt (HIEARCHICAL_SWARM_SYSTEM_PROMPT, condensed).
-pub const HIERARCHICAL_SWARM_SYSTEM_PROMPT: &str = "You are the Director of a hierarchical agent swarm. \
+pub const HIERARCHICAL_SWARM_SYSTEM_PROMPT: &str =
+    "You are the Director of a hierarchical agent swarm. \
 Decompose the task into unambiguous subtasks and assign each to the most capable agent by name. \
 Consider agent capabilities, keep tasks prioritized and actionable, and validate that every \
 subtask has exactly one owner. Respond only through the assign_orders function.";
@@ -65,7 +66,9 @@ impl HierarchicalSwarm {
         max_reassignment_attempts: usize,
     ) -> Result<Self> {
         if agents.is_empty() {
-            return Err(SwarmsError::invalid("HierarchicalSwarm requires worker agents"));
+            return Err(SwarmsError::invalid(
+                "HierarchicalSwarm requires worker agents",
+            ));
         }
         let director = director.unwrap_or_else(|| {
             Arc::new(
@@ -126,13 +129,17 @@ impl HierarchicalSwarm {
             "required": ["orders"]
         });
         let mut request = LlmRequest::new(self.ctx.default_model.clone(), Vec::new());
-        request.messages.push(crate::swarms::types::ChatTurn::system(format!(
-            "{HIERARCHICAL_SWARM_SYSTEM_PROMPT}\n\nAvailable agents:\n{}",
-            roster.join("\n")
-        )));
-        request.messages.push(crate::swarms::types::ChatTurn::user(format!(
-            "History: {history}\n\n Task: {task}"
-        )));
+        request
+            .messages
+            .push(crate::swarms::types::ChatTurn::system(format!(
+                "{HIERARCHICAL_SWARM_SYSTEM_PROMPT}\n\nAvailable agents:\n{}",
+                roster.join("\n")
+            )));
+        request
+            .messages
+            .push(crate::swarms::types::ChatTurn::user(format!(
+                "History: {history}\n\n Task: {task}"
+            )));
         let value = request_json(self.ctx.llm.as_ref(), &request, "assign_orders", schema).await?;
         let orders: Vec<HierarchicalOrder> = value
             .get("orders")
@@ -184,12 +191,25 @@ impl HierarchicalSwarm {
                 request.messages.push(crate::swarms::types::ChatTurn::system(
                     "Some agent tasks failed. Reassign each failed task to a healthy agent. Respond only through the reassign_orders function.",
                 ));
-                request.messages.push(crate::swarms::types::ChatTurn::user(format!(
-                    "Failed tasks:\n{}\n\nAvailable agents:\n{}",
-                    failures.join("\n"),
-                    self.agents.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")
-                )));
-                match request_json(self.ctx.llm.as_ref(), &request, "reassign_orders", recovery_schema).await {
+                request
+                    .messages
+                    .push(crate::swarms::types::ChatTurn::user(format!(
+                        "Failed tasks:\n{}\n\nAvailable agents:\n{}",
+                        failures.join("\n"),
+                        self.agents
+                            .iter()
+                            .map(|a| a.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )));
+                match request_json(
+                    self.ctx.llm.as_ref(),
+                    &request,
+                    "reassign_orders",
+                    recovery_schema,
+                )
+                .await
+                {
                     Ok(value) => {
                         pending = value
                             .get("orders")
@@ -218,9 +238,16 @@ impl HierarchicalSwarm {
                         };
                         let mut last_err = None;
                         for _ in 0..self.max_agent_retries.max(1) {
-                            match agent.run_shared(&conversation, Some(&order.task), None).await {
+                            match agent
+                                .run_shared(&conversation, Some(&order.task), None)
+                                .await
+                            {
                                 Ok(answer) => {
-                                    return Ok::<_, SwarmsError>((order.agent_name.clone(), order.task, answer))
+                                    return Ok::<_, SwarmsError>((
+                                        order.agent_name.clone(),
+                                        order.task,
+                                        answer,
+                                    ))
                                 }
                                 Err(e) => {
                                     last_err = Some(e);
@@ -252,20 +279,25 @@ impl HierarchicalSwarm {
                         completed.push((name.clone(), answer));
                         if let Some(run_id) = run_id {
                             self.ctx
-                                .record_event(run_id, "order_completed", &name, json!({"task": task}))
+                                .record_event(
+                                    run_id,
+                                    "order_completed",
+                                    &name,
+                                    json!({"task": task}),
+                                )
                                 .await;
                         }
                     }
                     Err(e) => {
                         conversation.add_system(format!("Order failed: {e}"));
                         if let SwarmsError::Agent { agent, message } = &e {
-                            if let Some(order) = orders
-                                .iter()
-                                .find(|o| &o.agent_name == agent)
-                            {
+                            if let Some(order) = orders.iter().find(|o| &o.agent_name == agent) {
                                 next_pending.push(HierarchicalOrder {
                                     agent_name: agent.clone(),
-                                    task: format!("{}\n\n(previous failure: {message})", order.task),
+                                    task: format!(
+                                        "{}\n\n(previous failure: {message})",
+                                        order.task
+                                    ),
                                 });
                             }
                         }
@@ -274,7 +306,8 @@ impl HierarchicalSwarm {
             }
             pending = next_pending;
             if !pending.is_empty() && attempt == self.max_reassignment_attempts {
-                conversation.add_system("[RECOVERY INCOMPLETE] some orders remain unassigned".to_owned());
+                conversation
+                    .add_system("[RECOVERY INCOMPLETE] some orders remain unassigned".to_owned());
             }
         }
         Ok(completed)
@@ -309,7 +342,9 @@ impl HierarchicalSwarm {
             } else {
                 last_output.clone()
             };
-            let orders = self.run_director(&conversation, &loop_task, &history).await?;
+            let orders = self
+                .run_director(&conversation, &loop_task, &history)
+                .await?;
             conversation.add_system(format!(
                 "Director assigned {} order(s): {}",
                 orders.len(),
@@ -341,7 +376,9 @@ impl HierarchicalSwarm {
         let request = LlmRequest::new(
             self.ctx.default_model.clone(),
             vec![
-                crate::swarms::types::ChatTurn::system("You are the Director giving actionable feedback."),
+                crate::swarms::types::ChatTurn::system(
+                    "You are the Director giving actionable feedback.",
+                ),
                 crate::swarms::types::ChatTurn::user(
                     DIRECTOR_FEEDBACK_PROMPT.replace("{worker_responses}", worker_responses),
                 ),
@@ -375,7 +412,9 @@ impl HierarchicalSwarm {
         request.messages.push(crate::swarms::types::ChatTurn::system(
             "You are an expert judge. Score each agent's output from 0-10 and summarize overall quality. Respond only through the judge_report function.",
         ));
-        request.messages.push(crate::swarms::types::ChatTurn::user(worker_responses.to_owned()));
+        request.messages.push(crate::swarms::types::ChatTurn::user(
+            worker_responses.to_owned(),
+        ));
         let value = request_json(self.ctx.llm.as_ref(), &request, "judge_report", schema).await?;
         Ok(value.to_string())
     }
@@ -386,8 +425,8 @@ impl_structure!(HierarchicalSwarm, SwarmType::HierarchicalSwarm);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::{LlmResponse, ScriptedLlm};
+    use crate::swarms::structures::SwarmStructure as _;
 
     /// Scripted LLM whose first call is the director's structured order tool call.
     #[tokio::test]
@@ -408,8 +447,14 @@ mod tests {
             LlmResponse::text("ignored"),
         ]));
         let ctx = SwarmContext::new(llm);
-        let w1 = Arc::new(SwarmAgent::new("w1", Arc::new(ScriptedLlm::from_texts(vec!["W1-DONE"]))));
-        let w2 = Arc::new(SwarmAgent::new("w2", Arc::new(ScriptedLlm::from_texts(vec!["W2-DONE"]))));
+        let w1 = Arc::new(SwarmAgent::new(
+            "w1",
+            Arc::new(ScriptedLlm::from_texts(vec!["W1-DONE"])),
+        ));
+        let w2 = Arc::new(SwarmAgent::new(
+            "w2",
+            Arc::new(ScriptedLlm::from_texts(vec!["W2-DONE"])),
+        ));
         let swarm = HierarchicalSwarm::new(
             ctx,
             "hier",

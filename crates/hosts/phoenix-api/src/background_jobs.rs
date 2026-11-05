@@ -196,7 +196,8 @@ mod tests {
         waiting.push(ticket("critical", 2));
         waiting.push(ticket("high", 3));
 
-        let priorities: Vec<u8> = std::iter::from_fn(|| waiting.pop().map(|item| item.priority)).collect();
+        let priorities: Vec<u8> =
+            std::iter::from_fn(|| waiting.pop().map(|item| item.priority)).collect();
         assert_eq!(priorities, vec![3, 2, 1, 0]);
     }
 
@@ -207,8 +208,8 @@ mod tests {
         waiting.push(ticket("normal", 3));
         waiting.push(ticket("normal", 5));
 
-        let sequence: Vec<u64> = std::iter::from_fn(|| waiting.pop().map(|item| item.sequence)).collect();
+        let sequence: Vec<u64> =
+            std::iter::from_fn(|| waiting.pop().map(|item| item.sequence)).collect();
         assert_eq!(sequence, vec![3, 5, 8]);
     }
 }
-

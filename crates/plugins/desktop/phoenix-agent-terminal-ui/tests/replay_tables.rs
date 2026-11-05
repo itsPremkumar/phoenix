@@ -33,7 +33,9 @@ fn frame_text(session: &str, width: u16, height: u16) -> Vec<String> {
     let entries = parse_jsonl(session).expect("session parses");
     let mut stream = JsonlSessionStream::from_entries(entries);
     let mut view = AgentView::new(Theme::builtin("prime", ColorMode::TrueColor));
-    while let phoenix_agent_terminal_ui::session::SessionEvent::Item(item) = stream.poll().expect("poll") {
+    while let phoenix_agent_terminal_ui::session::SessionEvent::Item(item) =
+        stream.poll().expect("poll")
+    {
         view.push(item);
     }
     // Pin the terminal-capability gate: the fixture asserts the legacy link

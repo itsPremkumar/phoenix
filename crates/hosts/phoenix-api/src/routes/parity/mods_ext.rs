@@ -25,8 +25,8 @@ use serde_json::{json, Value};
 use phoenix_identity::Principal;
 
 use super::{
-    conflict, created, journal, ledger_for, load, map_error, mutate_with_state, new_id, not_found, ok,
-    record_json, required_str,
+    conflict, created, journal, ledger_for, load, map_error, mutate_with_state, new_id, not_found,
+    ok, record_json, required_str,
 };
 use crate::AppState;
 
@@ -228,8 +228,14 @@ async fn decide_hold(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, HOLD, &hold_id, "hold_decided",
-                json!({"decision": next, "reason": reason})).await;
+            let _ = journal(
+                &ledger,
+                HOLD,
+                &hold_id,
+                "hold_decided",
+                json!({"decision": next, "reason": reason}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
@@ -242,7 +248,10 @@ async fn approve_hold(
     Path(hold_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let reason = body.get("reason").and_then(Value::as_str).map(str::to_owned);
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     decide_hold(state, principal, hold_id, "approved", reason).await
 }
 
@@ -252,7 +261,10 @@ async fn reject_hold(
     Path(hold_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let reason = body.get("reason").and_then(Value::as_str).map(str::to_owned);
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     decide_hold(state, principal, hold_id, "rejected", reason).await
 }
 
@@ -281,15 +293,25 @@ async fn run_command(
     });
     match ledger.put(COMMAND, &id, "recorded", record, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, COMMAND, &id, "command_recorded",
-                json!({"command": command_name, "mod": mod_name})).await;
+            let _ = journal(
+                &ledger,
+                COMMAND,
+                &id,
+                "command_recorded",
+                json!({"command": command_name, "mod": mod_name}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),
     }
 }
 
-async fn mod_detail(State(state): State<AppState>, principal: Principal, Path(mod_name): Path<String>) -> Response {
+async fn mod_detail(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(mod_name): Path<String>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,

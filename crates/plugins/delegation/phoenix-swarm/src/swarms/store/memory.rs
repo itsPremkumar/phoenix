@@ -39,10 +39,7 @@ pub(crate) fn keyword_score(text: &str, query: &str) -> f64 {
     if terms.is_empty() {
         return 0.0;
     }
-    let hits = terms
-        .iter()
-        .filter(|t| lowered_text.contains(**t))
-        .count() as f64;
+    let hits = terms.iter().filter(|t| lowered_text.contains(**t)).count() as f64;
     hits / terms.len() as f64
 }
 
@@ -93,11 +90,13 @@ impl SwarmsStore for MemorySwarmsStore {
         Ok(())
     }
 
-    async fn get_conversation(
-        &self,
-        conversation_id: &str,
-    ) -> Result<Option<ConversationRecord>> {
-        Ok(self.state.lock().conversations.get(conversation_id).cloned())
+    async fn get_conversation(&self, conversation_id: &str) -> Result<Option<ConversationRecord>> {
+        Ok(self
+            .state
+            .lock()
+            .conversations
+            .get(conversation_id)
+            .cloned())
     }
 
     async fn list_conversations(&self, limit: usize) -> Result<Vec<ConversationRecord>> {
@@ -114,7 +113,10 @@ impl SwarmsStore for MemorySwarmsStore {
     }
 
     async fn put_run(&self, run: &SwarmRunRecord) -> Result<()> {
-        self.state.lock().runs.insert(run.run_id.clone(), run.clone());
+        self.state
+            .lock()
+            .runs
+            .insert(run.run_id.clone(), run.clone());
         Ok(())
     }
 
@@ -139,7 +141,10 @@ impl SwarmsStore for MemorySwarmsStore {
                 run.usage = u;
             }
             run.updated_at = now_string();
-            if matches!(state, RunState::Completed | RunState::Failed | RunState::Cancelled) {
+            if matches!(
+                state,
+                RunState::Completed | RunState::Failed | RunState::Cancelled
+            ) {
                 run.finished_at = Some(now_string());
             }
         }
@@ -235,13 +240,20 @@ impl SwarmsStore for MemorySwarmsStore {
                 }
             })
             .collect();
-        hits.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        hits.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         hits.truncate(k);
         Ok(hits)
     }
 
     async fn delete_memory(&self, memory_id: &str) -> Result<()> {
-        self.state.lock().memory.retain(|m| m.memory_id != memory_id);
+        self.state
+            .lock()
+            .memory
+            .retain(|m| m.memory_id != memory_id);
         Ok(())
     }
 }
@@ -265,7 +277,10 @@ mod tests {
             })
             .await
             .unwrap();
-        let hits = store.search_memory(Some("alpha"), "surrealdb deployment", 3).await.unwrap();
+        let hits = store
+            .search_memory(Some("alpha"), "surrealdb deployment", 3)
+            .await
+            .unwrap();
         assert_eq!(hits.len(), 1);
         assert!(hits[0].score > 0.0);
     }

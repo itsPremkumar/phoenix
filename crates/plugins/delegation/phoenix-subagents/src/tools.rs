@@ -12,8 +12,8 @@
 //! - **`list_subagents`** — the monitoring surface: live runs, a run's
 //!   children, or a run's journal.
 
+use phoenix_core::{RiskLevel, ToolOutput, ToolSource, ToolSpec};
 use phoenix_plugins::PhoenixTool;
-use phoenix_core::{RiskLevel, ToolOutput, ToolSpec, ToolSource};
 use serde_json::{json, Value};
 
 use crate::error::SubagentError;
@@ -160,7 +160,10 @@ impl DelegateTaskTool {
                 .map(str::to_string)
                 .collect();
         }
-        request.output_schema = arguments.get("output_schema").cloned().filter(Value::is_object);
+        request.output_schema = arguments
+            .get("output_schema")
+            .cloned()
+            .filter(Value::is_object);
         if let Some(images) = arguments.get("images").and_then(Value::as_array) {
             request.images = images
                 .iter()
@@ -171,12 +174,8 @@ impl DelegateTaskTool {
             .get("group")
             .and_then(Value::as_str)
             .map(str::to_string);
-        request.budget.max_steps = arguments
-            .get("max_steps")
-            .and_then(Value::as_u64);
-        request.budget.timeout_secs = arguments
-            .get("timeout_secs")
-            .and_then(Value::as_u64);
+        request.budget.max_steps = arguments.get("max_steps").and_then(Value::as_u64);
+        request.budget.timeout_secs = arguments.get("timeout_secs").and_then(Value::as_u64);
         if let Some(subgoals) = arguments.get("subgoals").and_then(Value::as_array) {
             request
                 .parameters
@@ -360,14 +359,15 @@ impl PhoenixTool for ListSubagentsTool {
 }
 
 impl ListSubagentsTool {
-    async fn dispatch(&self, arguments: &Value, limit: usize) -> Result<(String, Value), SubagentError> {
+    async fn dispatch(
+        &self,
+        arguments: &Value,
+        limit: usize,
+    ) -> Result<(String, Value), SubagentError> {
         if let Some(run_id) = arguments.get("run_id").and_then(Value::as_str) {
-            let record = self
-                .runtime
-                .store()
-                .get(run_id)
-                .await?
-                .ok_or_else(|| SubagentError::InvalidState(run_id.to_string(), "no such run".into()))?;
+            let record = self.runtime.store().get(run_id).await?.ok_or_else(|| {
+                SubagentError::InvalidState(run_id.to_string(), "no such run".into())
+            })?;
             let children = self
                 .runtime
                 .list_children_of(run_id, limit)
@@ -472,13 +472,9 @@ mod tests {
         assert_eq!(request.toolsets, vec!["fs".to_string()]);
         assert_eq!(request.group.as_deref(), Some("batch-1"));
         assert_eq!(request.budget.max_steps, Some(40));
-        assert_eq!(
-            request.parameters["subgoals"],
-            json!(["a", "b"])
-        );
+        assert_eq!(request.parameters["subgoals"], json!(["a", "b"]));
 
-        let error = DelegateTaskTool::parse_request(&json!({}))
-            .expect_err("a goal is required");
+        let error = DelegateTaskTool::parse_request(&json!({})).expect_err("a goal is required");
         assert!(error.to_string().contains("'goal'"), "{error}");
     }
 
@@ -532,10 +528,18 @@ mod tests {
 
         let lister = ListSubagentsTool::new(runtime);
         let live = lister.execute(&json!({})).await;
-        assert!(live.content.contains("live subagent run(s)"), "{}", live.content);
+        assert!(
+            live.content.contains("live subagent run(s)"),
+            "{}",
+            live.content
+        );
 
         let per_run = lister.execute(&json!({ "run_id": run_id })).await;
-        assert!(per_run.content.contains("children, "), "{}", per_run.content);
+        assert!(
+            per_run.content.contains("children, "),
+            "{}",
+            per_run.content
+        );
 
         let missing = lister.execute(&json!({ "run_id": "nope" })).await;
         assert!(missing.is_error);

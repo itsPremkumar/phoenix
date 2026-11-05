@@ -1,9 +1,9 @@
 //! Feishu / Lark Event Stream Adapter, Interactive Cards, and Message Parsing.
 
-use std::sync::Arc;
 use reqwest::header::{HeaderMap, HeaderValue, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::Arc;
 use tracing::info;
 
 use crate::engine::coordinator::SuperagentCoordinator;
@@ -39,8 +39,14 @@ pub struct FeishuSource {
 impl FeishuSource {
     pub fn new(config: FeishuConfig, coordinator: Arc<SuperagentCoordinator>) -> Self {
         let mut headers = HeaderMap::new();
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json; charset=utf-8"));
-        let client = reqwest::Client::builder().default_headers(headers).build().unwrap_or_default();
+        headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/json; charset=utf-8"),
+        );
+        let client = reqwest::Client::builder()
+            .default_headers(headers)
+            .build()
+            .unwrap_or_default();
 
         Self {
             config,
@@ -65,8 +71,13 @@ impl FeishuSource {
             let message = &event["message"];
             let message_id = message["message_id"].as_str().unwrap_or_default();
             let chat_id = message["chat_id"].as_str().unwrap_or_default();
-            let thread_id = message["root_id"].as_str().filter(|s| !s.is_empty()).unwrap_or(chat_id);
-            let sender = &event["sender"]["sender_id"]["open_id"].as_str().unwrap_or("unknown");
+            let thread_id = message["root_id"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(chat_id);
+            let sender = &event["sender"]["sender_id"]["open_id"]
+                .as_str()
+                .unwrap_or("unknown");
             let sender_type = event["sender"]["sender_type"].as_str().unwrap_or("user");
             let is_bot = sender_type == "bot";
 
@@ -91,17 +102,20 @@ impl FeishuSource {
 
             info!(message_id = %message_id, chat_id = %chat_id, "ingesting Feishu message");
 
-            return self.coordinator.process_event(
-                "feishu",
-                &external_thread,
-                &external_event,
-                sender,
-                sender,
-                is_bot,
-                addresses_agent,
-                parsed_content,
-                Some(format!("Feishu Chat {}", &chat_id[..6.min(chat_id.len())])),
-            ).await;
+            return self
+                .coordinator
+                .process_event(
+                    "feishu",
+                    &external_thread,
+                    &external_event,
+                    sender,
+                    sender,
+                    is_bot,
+                    addresses_agent,
+                    parsed_content,
+                    Some(format!("Feishu Chat {}", &chat_id[..6.min(chat_id.len())])),
+                )
+                .await;
         }
 
         Ok(None)

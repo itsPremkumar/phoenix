@@ -1,9 +1,9 @@
 //! Phoenix HTTP API Plugin (`phoenix.api.core`).
 
-use std::sync::Arc;
+use crate::AppState;
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
-use crate::AppState;
+use std::sync::Arc;
 
 pub struct ApiPlugin {
     manifest: PluginManifest,
@@ -29,8 +29,12 @@ impl ApiPlugin {
             "api.routes".into(),
             "api.plugins".into(),
         ]);
-        manifest.requested_permissions.insert("transport.http".into());
-        manifest.requested_permissions.insert("routes.register".into());
+        manifest
+            .requested_permissions
+            .insert("transport.http".into());
+        manifest
+            .requested_permissions
+            .insert("routes.register".into());
 
         Self {
             manifest,

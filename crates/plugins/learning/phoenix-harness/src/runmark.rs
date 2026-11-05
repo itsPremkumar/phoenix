@@ -65,7 +65,11 @@ pub fn mark_complete(
     let mut temporary = tempfile_name(where_);
     {
         let mut file = std::fs::File::create(&temporary)?;
-        file.write_all(serde_json::to_string_pretty(&payload).unwrap_or_default().as_bytes())?;
+        file.write_all(
+            serde_json::to_string_pretty(&payload)
+                .unwrap_or_default()
+                .as_bytes(),
+        )?;
         file.flush()?;
     }
     let final_ = where_.join(MARK);
@@ -177,7 +181,10 @@ mod tests {
     fn a_base_rollout_and_a_harnessed_rollout_have_different_identities() {
         assert_eq!(harness_identity(None), "base");
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(harness_identity(Some(&dir.path().join("missing"))), "absent");
+        assert_eq!(
+            harness_identity(Some(&dir.path().join("missing"))),
+            "absent"
+        );
         std::fs::write(dir.path().join("guardrails.md"), "rule").unwrap();
         assert_ne!(harness_identity(Some(dir.path())), "base");
         assert!(is_byproduct(&dir.path().join("notes.pyc")));

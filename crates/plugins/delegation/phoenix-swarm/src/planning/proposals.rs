@@ -110,7 +110,9 @@ impl PlanningService {
                 max_wall_secs: None,
             },
             acceptance: AcceptanceCriteria {
-                definition_of_done: format!("All subtasks for `{description}` completed and verified."),
+                definition_of_done: format!(
+                    "All subtasks for `{description}` completed and verified."
+                ),
                 required_evidence: Vec::new(),
                 min_confidence: 0.6,
             },

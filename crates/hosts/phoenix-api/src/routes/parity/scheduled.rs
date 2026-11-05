@@ -24,13 +24,13 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
-use phoenix_identity::Principal;
 use phoenix_cron::CronSchedule;
+use phoenix_identity::Principal;
 use phoenix_storage_surrealdb::scheduled::{JobState, NewScheduledJob, ScheduledJob};
 
 use super::{
-    bad, conflict, created, journal, ledger_for, limit_from, load, map_error, mutate, new_id, not_found,
-    ok, record_json, required_str, unavailable,
+    bad, conflict, created, journal, ledger_for, limit_from, load, map_error, mutate, new_id,
+    not_found, ok, record_json, required_str, unavailable,
 };
 use crate::AppState;
 
@@ -106,12 +106,9 @@ fn job_json(job: &ScheduledJob) -> Value {
 fn repository(
     state: &AppState,
 ) -> Result<std::sync::Arc<dyn phoenix_storage_surrealdb::ScheduledJobRepository>, Response> {
-    state
-        .scheduled_job_repository
-        .clone()
-        .ok_or_else(|| {
-            unavailable("the scheduled-job repository is not configured for this installation")
-        })
+    state.scheduled_job_repository.clone().ok_or_else(|| {
+        unavailable("the scheduled-job repository is not configured for this installation")
+    })
 }
 
 fn job_state(value: Option<&str>) -> JobState {
@@ -184,10 +181,20 @@ async fn create_task(
     if kind == "cron" && body.get("schedule_cron").and_then(Value::as_str).is_none() {
         return bad("`schedule_cron` is required when `schedule_kind` is `cron`");
     }
-    if kind == "every" && body.get("schedule_interval_seconds").and_then(Value::as_i64).is_none() {
+    if kind == "every"
+        && body
+            .get("schedule_interval_seconds")
+            .and_then(Value::as_i64)
+            .is_none()
+    {
         return bad("`schedule_interval_seconds` is required when `schedule_kind` is `every`");
     }
-    if kind == "once" && body.get("schedule_instant").and_then(Value::as_str).is_none() {
+    if kind == "once"
+        && body
+            .get("schedule_instant")
+            .and_then(Value::as_str)
+            .is_none()
+    {
         return bad("`schedule_instant` is required when `schedule_kind` is `once`");
     }
     let id = body
@@ -201,7 +208,9 @@ async fn create_task(
         prompt,
         schedule,
         schedule_kind: kind,
-        schedule_interval_seconds: body.get("schedule_interval_seconds").and_then(Value::as_i64),
+        schedule_interval_seconds: body
+            .get("schedule_interval_seconds")
+            .and_then(Value::as_i64),
         schedule_instant: body
             .get("schedule_instant")
             .and_then(Value::as_str)
@@ -240,11 +249,7 @@ async fn create_task(
     }
 }
 
-async fn set_state(
-    state: AppState,
-    job_id: String,
-    next: JobState,
-) -> Response {
+async fn set_state(state: AppState, job_id: String, next: JobState) -> Response {
     let repository = match repository(&state) {
         Ok(repository) => repository,
         Err(response) => return response,
@@ -358,10 +363,7 @@ async fn trigger_task(
         Err(error) => map_error(error),
     }
 }
-async fn list_blueprints(
-    State(state): State<AppState>,
-    principal: Principal,
-) -> Response {
+async fn list_blueprints(State(state): State<AppState>, principal: Principal) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -411,7 +413,10 @@ async fn create_blueprint(
         "context_from": body.get("context_from").cloned().unwrap_or(Value::Null),
         "launches": [],
     });
-    match ledger.put(BLUEPRINTS, &id, "ready", blueprint, Some(0)).await {
+    match ledger
+        .put(BLUEPRINTS, &id, "ready", blueprint, Some(0))
+        .await
+    {
         Ok(record) => {
             let _ = journal(&ledger, BLUEPRINTS, &id, "blueprint_created", json!({})).await;
             created(record_json(&record))
@@ -442,7 +447,13 @@ async fn launch_blueprint(
         .get("name")
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .or_else(|| blueprint.body.get("name").and_then(Value::as_str).map(str::to_owned))
+        .or_else(|| {
+            blueprint
+                .body
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
         .unwrap_or_else(|| blueprint_id.clone());
     let prompt = blueprint
         .body
@@ -512,7 +523,11 @@ async fn launch_blueprint(
         return map_error(error);
     }
     let launched = mutate(&ledger, BLUEPRINTS, &blueprint_id, |current| {
-        if !current.get("launches").map(Value::is_array).unwrap_or(false) {
+        if !current
+            .get("launches")
+            .map(Value::is_array)
+            .unwrap_or(false)
+        {
             current["launches"] = json!([]);
         }
         current["launches"]
@@ -524,8 +539,14 @@ async fn launch_blueprint(
     .await;
     match launched {
         Ok(_) => {
-            let _ = journal(&ledger, BLUEPRINTS, &blueprint_id, "blueprint_launched",
-                json!({"job_id": job_id})).await;
+            let _ = journal(
+                &ledger,
+                BLUEPRINTS,
+                &blueprint_id,
+                "blueprint_launched",
+                json!({"job_id": job_id}),
+            )
+            .await;
             created(json!({"job_id": job_id, "blueprint_id": blueprint_id}))
         }
         Err(response) => response,
@@ -722,7 +743,9 @@ async fn list_deliveries(
         Ok(rows) => {
             let deliveries: Vec<Value> = rows
                 .iter()
-                .filter(|record| record.body.get("job_id").and_then(Value::as_str) == Some(job_id.as_str()))
+                .filter(|record| {
+                    record.body.get("job_id").and_then(Value::as_str) == Some(job_id.as_str())
+                })
                 .map(record_json)
                 .collect();
             ok(json!({"job_id": job_id, "deliveries": deliveries, "count": deliveries.len()}))
@@ -745,7 +768,11 @@ async fn claim_delivery(
         Ok(occurrence_id) => occurrence_id,
         Err(response) => return response,
     };
-    let claimer = body.get("claimer").and_then(Value::as_str).unwrap_or("operator").to_owned();
+    let claimer = body
+        .get("claimer")
+        .and_then(Value::as_str)
+        .unwrap_or("operator")
+        .to_owned();
     let id = format!("{job_id}:{occurrence_id}");
     let record = json!({
         "job_id": job_id,
@@ -755,7 +782,14 @@ async fn claim_delivery(
     });
     match ledger.put(DELIVERY, &id, "claimed", record, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, DELIVERY, &id, "delivery_claimed", json!({"claimer": claimer})).await;
+            let _ = journal(
+                &ledger,
+                DELIVERY,
+                &id,
+                "delivery_claimed",
+                json!({"claimer": claimer}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -789,10 +823,19 @@ async fn mark_delivery(
     value["outcome"] = json!(outcome);
     value["detail"] = body.get("detail").cloned().unwrap_or(Value::Null);
     value["marked_at"] = json!(crate::routes::iso_now());
-    match ledger.put(DELIVERY, &id, &outcome, value, Some(record.version)).await {
+    match ledger
+        .put(DELIVERY, &id, &outcome, value, Some(record.version))
+        .await
+    {
         Ok(record) => {
-            let _ = journal(&ledger, DELIVERY, &id, "delivery_marked",
-                json!({"outcome": outcome})).await;
+            let _ = journal(
+                &ledger,
+                DELIVERY,
+                &id,
+                "delivery_marked",
+                json!({"outcome": outcome}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -812,7 +855,9 @@ async fn list_incidents(
         Ok(rows) => {
             let incidents: Vec<Value> = rows
                 .iter()
-                .filter(|record| record.body.get("job_id").and_then(Value::as_str) == Some(job_id.as_str()))
+                .filter(|record| {
+                    record.body.get("job_id").and_then(Value::as_str) == Some(job_id.as_str())
+                })
                 .map(record_json)
                 .collect();
             ok(json!({"job_id": job_id, "incidents": incidents, "count": incidents.len()}))
@@ -842,11 +887,24 @@ async fn resolve_incident(
     value["resolution"] = body.get("resolution").cloned().unwrap_or(Value::Null);
     value["resolved_at"] = json!(crate::routes::iso_now());
     match ledger
-        .put(INCIDENT, &incident_id, "resolved", value, Some(incident.version))
+        .put(
+            INCIDENT,
+            &incident_id,
+            "resolved",
+            value,
+            Some(incident.version),
+        )
         .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, INCIDENT, &incident_id, "incident_resolved", json!({})).await;
+            let _ = journal(
+                &ledger,
+                INCIDENT,
+                &incident_id,
+                "incident_resolved",
+                json!({}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -865,7 +923,11 @@ async fn preview_cron(
         Ok(expression) => expression,
         Err(response) => return response,
     };
-    let timezone = body.get("timezone").and_then(Value::as_str).unwrap_or("UTC").to_owned();
+    let timezone = body
+        .get("timezone")
+        .and_then(Value::as_str)
+        .unwrap_or("UTC")
+        .to_owned();
     let count = body
         .get("count")
         .and_then(Value::as_u64)

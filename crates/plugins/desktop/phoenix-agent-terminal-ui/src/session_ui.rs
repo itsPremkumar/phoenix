@@ -631,9 +631,9 @@ impl SessionUi {
             );
             return;
         }
-        let Ok(tier) =
-            serde_json::from_value::<phoenix_agent_types::ai::ServiceTier>(Value::String(requested.clone()))
-        else {
+        let Ok(tier) = serde_json::from_value::<phoenix_agent_types::ai::ServiceTier>(
+            Value::String(requested.clone()),
+        ) else {
             self.error_row(&format!("Unknown service tier: {requested}"), view);
             return;
         };

@@ -213,7 +213,9 @@ fn view_options(socket: &std::path::Path) -> AgentsViewOptions {
 
 /// Run one headless plan and return the outcome. Holds the run lock: the click dispatch gates on
 /// the process-global tracking state.
-async fn run_plan(steps: Vec<AgentsStep>) -> phoenix_agent_terminal_ui::agents_view::AgentsViewOutcome {
+async fn run_plan(
+    steps: Vec<AgentsStep>,
+) -> phoenix_agent_terminal_ui::agents_view::AgentsViewOutcome {
     let _guard = RUN_LOCK.lock().await;
     let dir = tempfile::TempDir::new().expect("temp dir");
     let socket = dir.path().join("agents-view.sock");

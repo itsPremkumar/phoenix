@@ -33,14 +33,20 @@ impl RepairDiagnostician {
                 suggested_remedy: "Increase execution timeout or decompose task".into(),
                 auto_repairable: true,
             }
-        } else if text.contains("permission") || text.contains("denied") || text.contains("forbidden") {
+        } else if text.contains("permission")
+            || text.contains("denied")
+            || text.contains("forbidden")
+        {
             DiagnosisReport {
                 failure_class: FailureClass::ToolPermissionDenied,
                 root_cause: "Missing required tool or path capability".into(),
                 suggested_remedy: "Request capability grant or elevated operator token".into(),
                 auto_repairable: false,
             }
-        } else if text.contains("context") || text.contains("token limit") || text.contains("maximum context") {
+        } else if text.contains("context")
+            || text.contains("token limit")
+            || text.contains("maximum context")
+        {
             DiagnosisReport {
                 failure_class: FailureClass::ContextLengthExceeded,
                 root_cause: "Context window budget reached".into(),

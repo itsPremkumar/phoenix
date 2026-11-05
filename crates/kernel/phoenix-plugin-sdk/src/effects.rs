@@ -11,13 +11,7 @@
 //! effect, because a plugin that fails to release a resource is a fact the operator must see,
 //! not a reason to keep running with a half-torn-down composition.
 
-use std::{
-    fmt,
-    future::Future,
-    pin::Pin,
-    sync::Mutex,
-    time::Duration,
-};
+use std::{fmt, future::Future, pin::Pin, sync::Mutex, time::Duration};
 
 use futures_util::FutureExt;
 use serde::Serialize;
@@ -158,7 +152,9 @@ impl Default for EffectLimits {
 
 impl EffectLimits {
     fn validate(&self) -> Result<(), PluginError> {
-        if !(1..=MAX_EFFECTS_TOTAL).contains(&self.per_plugin) || !(1..=MAX_EFFECTS_TOTAL).contains(&self.total) {
+        if !(1..=MAX_EFFECTS_TOTAL).contains(&self.per_plugin)
+            || !(1..=MAX_EFFECTS_TOTAL).contains(&self.total)
+        {
             return Err(PluginError::InvalidManifest(
                 "invalid reversible-effect limits".into(),
             ));
@@ -245,10 +241,7 @@ impl EffectJournal {
                 "effect label for `{plugin}` is longer than {MAX_LABEL_CHARS} characters"
             )));
         }
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         let held_by_plugin = state
             .entries
             .iter()
@@ -350,10 +343,7 @@ impl EffectJournal {
     /// resources the operating system reclaims. Relying on this during a normal unload would
     /// leak whatever the disposers were meant to release.
     pub fn forget_plugin(&self, plugin: &str) -> usize {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         let before = state.entries.len();
         state
             .entries
@@ -362,10 +352,7 @@ impl EffectJournal {
     }
 
     fn drain(&self, predicate: impl Fn(&Entry) -> bool) -> Vec<Entry> {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         let mut drained = Vec::new();
         let mut kept = Vec::with_capacity(state.entries.len());
         for entry in state.entries.drain(..) {
@@ -627,6 +614,8 @@ mod tests {
     fn an_unattributed_effect_is_refused() {
         let journal = EffectJournal::new();
         assert!(journal.record("", EffectKind::Tool, "x", None).is_err());
-        assert!(journal.record("demo", EffectKind::Tool, "x".repeat(500), None).is_err());
+        assert!(journal
+            .record("demo", EffectKind::Tool, "x".repeat(500), None)
+            .is_err());
     }
 }

@@ -3,10 +3,10 @@
 //! Run with: `cargo run --profile selfdev -p phoenix-tui-render --example swarm_gallery_preview`
 
 use phoenix_tui_render::swarm_gallery::{
-    GalleryMember, SwarmStripHint, render_swarm_compact, render_swarm_dock, render_swarm_panel,
-    render_swarm_strip, render_swarm_strip_vertical,
+    render_swarm_compact, render_swarm_dock, render_swarm_panel, render_swarm_strip,
+    render_swarm_strip_vertical, GalleryMember, SwarmStripHint,
 };
-use phoenix_tui_render::swarm_tiles::{SwarmGalleryConfig, SwarmTile, render_swarm_gallery};
+use phoenix_tui_render::swarm_tiles::{render_swarm_gallery, SwarmGalleryConfig, SwarmTile};
 use ratatui::prelude::*;
 
 fn accent(status: &str) -> Color {

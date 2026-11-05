@@ -20,9 +20,8 @@ pub struct Phase {
     pub run: PhaseFn,
 }
 
-pub type PhaseFn = Arc<
-    dyn Fn(TaskCtx) -> BoxFuture<'static, Result<PhaseResult, TaskFailure>> + Send + Sync,
->;
+pub type PhaseFn =
+    Arc<dyn Fn(TaskCtx) -> BoxFuture<'static, Result<PhaseResult, TaskFailure>> + Send + Sync>;
 
 /// A task definition. `version` must match the checkpoint's `kind_version`;
 /// on mismatch the task fails with a migration report rather than guessing.

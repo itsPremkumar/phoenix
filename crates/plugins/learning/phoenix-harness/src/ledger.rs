@@ -282,7 +282,11 @@ mod tests {
         ledger.assert_identity().unwrap();
         assert_eq!(expected_rollouts_with_probes(1, 2), 7);
         assert_eq!(expected_rollouts_with_probes(2, 1), 8);
-        assert_eq!(expected_rollouts_with_probes(3, 0), 4 * 3, "probes floors at 1");
+        assert_eq!(
+            expected_rollouts_with_probes(3, 0),
+            4 * 3,
+            "probes floors at 1"
+        );
     }
 
     #[test]

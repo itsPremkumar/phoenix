@@ -24,7 +24,9 @@ impl ResearchPlugin {
             "research.council".into(),
             "research.citations".into(),
         ]);
-        manifest.requested_permissions.insert("tools.register".into());
+        manifest
+            .requested_permissions
+            .insert("tools.register".into());
 
         Self { manifest }
     }

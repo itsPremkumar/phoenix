@@ -7,7 +7,9 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use rmcp::model::Tool;
 
-use crate::providers::anthropic::{AnthropicProvider, AnthropicProviderBuilder, ANTHROPIC_API_VERSION};
+use crate::providers::anthropic::{
+    AnthropicProvider, AnthropicProviderBuilder, ANTHROPIC_API_VERSION,
+};
 use crate::providers::api_client::{ApiClient, AuthMethod, RequestBuilderDecorator, TlsConfig};
 use crate::providers::base::{
     ConfigKey, MessageStream, ModelInfo, Provider, ProviderDescriptor, ProviderMetadata,
@@ -17,7 +19,9 @@ use crate::providers::errors::ProviderError;
 use crate::providers::formats::openai::{extract_reasoning_effort, is_openai_responses_model};
 use crate::providers::model::ModelConfig;
 use crate::providers::openai::{OpenAiProvider, OpenAiProviderBuilder};
-use crate::providers::openai_compatible::{handle_response_openai_compat, OpenAiCompatibleProvider};
+use crate::providers::openai_compatible::{
+    handle_response_openai_compat, OpenAiCompatibleProvider,
+};
 
 pub const AZURE_FOUNDRY_PROVIDER_NAME: &str = "azure_foundry";
 pub const AZURE_FOUNDRY_DEFAULT_MODEL: &str = "Phi-4";
@@ -386,26 +390,29 @@ fn with_api_version(link: &str, api_version: Option<&str>) -> String {
 }
 
 fn model_info_for_deployment(deployment_name: &str, model_name: &str) -> ModelInfo {
-    let canonical = crate::providers::canonical::maybe_get_canonical_model("azure_foundry", model_name)
-        .or_else(|| {
-            crate::providers::canonical::maybe_get_canonical_model(
-                "azure_foundry",
-                &model_name.to_ascii_lowercase(),
-            )
-        })
-        .or_else(|| {
-            let (base_model, effort) = extract_reasoning_effort(model_name);
-            effort.and_then(|_| {
-                crate::providers::canonical::maybe_get_canonical_model("azure_foundry", &base_model).or_else(
-                    || {
+    let canonical =
+        crate::providers::canonical::maybe_get_canonical_model("azure_foundry", model_name)
+            .or_else(|| {
+                crate::providers::canonical::maybe_get_canonical_model(
+                    "azure_foundry",
+                    &model_name.to_ascii_lowercase(),
+                )
+            })
+            .or_else(|| {
+                let (base_model, effort) = extract_reasoning_effort(model_name);
+                effort.and_then(|_| {
+                    crate::providers::canonical::maybe_get_canonical_model(
+                        "azure_foundry",
+                        &base_model,
+                    )
+                    .or_else(|| {
                         crate::providers::canonical::maybe_get_canonical_model(
                             "azure_foundry",
                             &base_model.to_ascii_lowercase(),
                         )
-                    },
-                )
-            })
-        });
+                    })
+                })
+            });
     ModelInfo {
         name: deployment_name.to_string(),
         resolved_model: Some(model_name.to_string()),

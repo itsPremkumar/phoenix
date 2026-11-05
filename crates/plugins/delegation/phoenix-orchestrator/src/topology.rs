@@ -72,15 +72,20 @@ pub fn compute_dag_features(dependencies: &BTreeMap<String, Vec<String>>) -> Dag
     let known: BTreeSet<&String> = dependencies.keys().collect();
 
     // children[dep] = the tasks that list dep as a dependency.
-    let mut children: BTreeMap<String, Vec<String>> =
-        dependencies.keys().map(|key| (key.clone(), Vec::new())).collect();
+    let mut children: BTreeMap<String, Vec<String>> = dependencies
+        .keys()
+        .map(|key| (key.clone(), Vec::new()))
+        .collect();
     let mut in_degree: BTreeMap<String, usize> = BTreeMap::new();
     let mut edge_count = 0usize;
     for (task_id, task_deps) in dependencies {
         let mut count = 0usize;
         for dep in task_deps {
             if known.contains(dep) && dep != task_id {
-                children.entry(dep.clone()).or_default().push(task_id.clone());
+                children
+                    .entry(dep.clone())
+                    .or_default()
+                    .push(task_id.clone());
                 edge_count += 1;
                 count += 1;
             }
@@ -210,8 +215,10 @@ fn weakly_connected_components(
     dependencies: &BTreeMap<String, Vec<String>>,
     children: &BTreeMap<String, Vec<String>>,
 ) -> usize {
-    let mut undirected: BTreeMap<String, BTreeSet<String>> =
-        dependencies.keys().map(|key| (key.clone(), BTreeSet::new())).collect();
+    let mut undirected: BTreeMap<String, BTreeSet<String>> = dependencies
+        .keys()
+        .map(|key| (key.clone(), BTreeSet::new()))
+        .collect();
     for (task_id, task_deps) in dependencies {
         for dep in task_deps {
             if undirected.contains_key(dep) {
@@ -219,7 +226,10 @@ fn weakly_connected_components(
                     .entry(task_id.clone())
                     .or_default()
                     .insert(dep.clone());
-                undirected.entry(dep.clone()).or_default().insert(task_id.clone());
+                undirected
+                    .entry(dep.clone())
+                    .or_default()
+                    .insert(task_id.clone());
             }
         }
     }

@@ -11,10 +11,7 @@ pub enum IntakeOutcome {
     /// Fan-out delivered directly to subscribed tickets as context (bypasses gate).
     DeliveredToSubscribedTickets(Vec<String>),
     /// Trigger is new and ready for evaluation by the EvalEngine.
-    ReadyForEval {
-        trigger: Trigger,
-        thread: Thread,
-    },
+    ReadyForEval { trigger: Trigger, thread: Thread },
     /// Duplicate event, dropped idempotently.
     DuplicateDropped,
 }
@@ -48,7 +45,11 @@ impl TriggerIntake {
             .await?;
 
         // 2. Check Deduplication
-        if self.repo.trigger_exists(&thread.id, external_event_id).await? {
+        if self
+            .repo
+            .trigger_exists(&thread.id, external_event_id)
+            .await?
+        {
             info!(
                 source = %source_id,
                 thread = %thread.id,
@@ -91,7 +92,9 @@ impl TriggerIntake {
                 subscribed_count = subscribed_tickets.len(),
                 "fanning out trigger directly to subscribed tickets as context (bypasses gate)"
             );
-            return Ok(IntakeOutcome::DeliveredToSubscribedTickets(subscribed_tickets));
+            return Ok(IntakeOutcome::DeliveredToSubscribedTickets(
+                subscribed_tickets,
+            ));
         }
 
         // 5. Unsubscribed: Ready for Eval

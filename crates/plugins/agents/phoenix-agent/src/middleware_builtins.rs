@@ -109,8 +109,7 @@ impl TokenBudgetMiddleware {
 
     /// Tokens charged so far, as the provider reported them.
     pub fn used_tokens(&self) -> u64 {
-        self
-            .used
+        self.used
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .values()
@@ -205,7 +204,9 @@ impl AgentMiddleware for SubagentLimitMiddleware {
         if in_flight.len() >= self.max_in_flight {
             return ToolGate::Deny(format!(
                 "run `{}` already has {}/{} subagent calls in flight; wait for one to finish",
-                context.run_id, in_flight.len(), self.max_in_flight
+                context.run_id,
+                in_flight.len(),
+                self.max_in_flight
             ));
         }
         in_flight.insert(call.id.clone());
@@ -387,7 +388,10 @@ mod tests {
             tool_calls: Vec::new(),
             reasoning_content: None,
             finish_reason: phoenix_core::FinishReason::Stop,
-            usage: phoenix_core::Usage { input_tokens: 700, ..Default::default() },
+            usage: phoenix_core::Usage {
+                input_tokens: 700,
+                ..Default::default()
+            },
             model: "test-model".into(),
             latency_ms: 0,
             raw_finish: None,
@@ -410,7 +414,10 @@ mod tests {
         let first = call("batch", json!({}));
         assert_eq!(middleware.on_tool_call(&context(), &first), ToolGate::Allow);
         let denied = call("batch", json!({}));
-        assert!(matches!(middleware.on_tool_call(&context(), &denied), ToolGate::Deny(_)));
+        assert!(matches!(
+            middleware.on_tool_call(&context(), &denied),
+            ToolGate::Deny(_)
+        ));
         // A denied call has no reservation to release and cannot free the accepted call's slot.
         middleware.on_tool_result(&context(), &denied, &ToolOutput::ok("{}"));
         assert!(matches!(

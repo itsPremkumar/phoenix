@@ -1,14 +1,14 @@
 //! Kanban API router builder.
 
-use std::sync::Arc;
 use axum::{
     routing::{get, post},
     Router,
 };
+use std::sync::Arc;
 
 use super::handlers::{
-    create_card, delete_card, get_board, get_board_metrics, get_card, get_plugin_info,
-    list_cards, list_events, move_card, sync_cards, update_card, KanbanApiState,
+    create_card, delete_card, get_board, get_board_metrics, get_card, get_plugin_info, list_cards,
+    list_events, move_card, sync_cards, update_card, KanbanApiState,
 };
 use crate::services::KanbanService;
 

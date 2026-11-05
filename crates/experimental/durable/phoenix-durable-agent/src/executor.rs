@@ -139,7 +139,9 @@ impl ToolExecutor {
         };
 
         // Structured output validation.
-        if let (Some(schema), Some(structured)) = (&tool.structured_output_schema, &result.structured) {
+        if let (Some(schema), Some(structured)) =
+            (&tool.structured_output_schema, &result.structured)
+        {
             if let Err(message) = validate(schema, structured) {
                 return Err(ToolFailure {
                     kind: ToolFailureKind::Error,
@@ -207,8 +209,7 @@ pub fn validate(schema: &Value, value: &Value) -> Result<(), String> {
     if let (Some(properties), Value::Object(map)) = (schema.get("properties"), value) {
         for (key, property_schema) in properties.as_object().expect("properties").iter() {
             if let Some(item) = map.get(key) {
-                validate(property_schema, item)
-                    .map_err(|e| format!("`{key}`: {e}"))?;
+                validate(property_schema, item).map_err(|e| format!("`{key}`: {e}"))?;
             }
         }
     }

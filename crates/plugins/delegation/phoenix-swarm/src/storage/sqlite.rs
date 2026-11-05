@@ -20,8 +20,8 @@ use async_trait::async_trait;
 use rusqlite::{params, OptionalExtension};
 
 use crate::error::{Result, SwarmError};
-use crate::types::*;
 use crate::storage::SwarmStore;
+use crate::types::*;
 
 /// A SQLite-backed durable store.
 ///
@@ -43,7 +43,9 @@ impl SqliteSwarmStore {
     pub fn open(path: &str) -> Result<Self> {
         let conn = rusqlite::Connection::open(path)?;
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
     }
 
     fn get_conn(&self) -> std::sync::MutexGuard<'_, rusqlite::Connection> {
@@ -157,11 +159,10 @@ impl SwarmStore for SqliteSwarmStore {
                 |row| row.get::<_, bool>(0),
             )?;
             if has_version_table {
-                let version = conn.query_row(
-                    "SELECT MAX(version) FROM _schema_version",
-                    [],
-                    |row| row.get::<_, Option<i64>>(0),
-                )?;
+                let version =
+                    conn.query_row("SELECT MAX(version) FROM _schema_version", [], |row| {
+                        row.get::<_, Option<i64>>(0)
+                    })?;
                 if let Some(version) = version {
                     if version < 0 {
                         return Err(SwarmError::Storage(format!(
@@ -318,8 +319,17 @@ impl SwarmStore for SqliteSwarmStore {
               rotated_from, revoked_at, revoke_reason)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
             params![
-                c.id, c.owner_id, c.worker_id, c.swarm_id, c.token_hash,
-                to_json(&c.scopes)?, c.issued_at, c.expires_at, c.rotated_from, c.revoked_at, c.revoke_reason,
+                c.id,
+                c.owner_id,
+                c.worker_id,
+                c.swarm_id,
+                c.token_hash,
+                to_json(&c.scopes)?,
+                c.issued_at,
+                c.expires_at,
+                c.rotated_from,
+                c.revoked_at,
+                c.revoke_reason,
             ],
         )?;
         Ok(())
@@ -331,7 +341,9 @@ impl SwarmStore for SqliteSwarmStore {
             "SELECT id, owner_id, worker_id, swarm_id, token_hash, scopes, issued_at, expires_at,
                     rotated_from, revoked_at, revoke_reason FROM credentials WHERE id = ?1",
         )?;
-        let row = stmt.query_row(params![id], |r| credential_from_row(r)).optional()?;
+        let row = stmt
+            .query_row(params![id], |r| credential_from_row(r))
+            .optional()?;
         Ok(row)
     }
 
@@ -355,9 +367,17 @@ impl SwarmStore for SqliteSwarmStore {
               registered_at, last_heartbeat, label, reconnect_token)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
             params![
-                s.session_id, s.worker_id, s.owner_id, s.swarm_id, s.credential_id,
-                s.fence.as_u64(), s.status.as_str(), s.registered_at, s.last_heartbeat,
-                s.label, s.reconnect_token,
+                s.session_id,
+                s.worker_id,
+                s.owner_id,
+                s.swarm_id,
+                s.credential_id,
+                s.fence.as_u64(),
+                s.status.as_str(),
+                s.registered_at,
+                s.last_heartbeat,
+                s.label,
+                s.reconnect_token,
             ],
         )?;
         Ok(())
@@ -369,20 +389,29 @@ impl SwarmStore for SqliteSwarmStore {
             "SELECT session_id, worker_id, owner_id, swarm_id, credential_id, fence, status,
                     registered_at, last_heartbeat, label, reconnect_token FROM sessions WHERE session_id = ?1",
         )?;
-        Ok(stmt.query_row(params![id], |r| session_from_row(r)).optional()?)
+        Ok(stmt
+            .query_row(params![id], |r| session_from_row(r))
+            .optional()?)
     }
 
-    async fn session_by_worker(&self, swarm_id: &str, worker_id: &str) -> Result<Option<WorkerSession>> {
+    async fn session_by_worker(
+        &self,
+        swarm_id: &str,
+        worker_id: &str,
+    ) -> Result<Option<WorkerSession>> {
         let conn = self.get_conn();
         let mut stmt = conn.prepare(
             "SELECT session_id, worker_id, owner_id, swarm_id, credential_id, fence, status,
                     registered_at, last_heartbeat, label, reconnect_token
              FROM sessions WHERE swarm_id = ?1 AND worker_id = ?2",
         )?;
-        Ok(stmt.query_row(params![swarm_id, worker_id], |r| session_from_row(r)).optional()?)
+        Ok(stmt
+            .query_row(params![swarm_id, worker_id], |r| session_from_row(r))
+            .optional()?)
     }
 
-    async fn active_sessions(&self, swarm_id: &str) -> Result<Vec<WorkerSession>> {        let conn = self.get_conn();
+    async fn active_sessions(&self, swarm_id: &str) -> Result<Vec<WorkerSession>> {
+        let conn = self.get_conn();
         let mut stmt = conn.prepare(
             "SELECT session_id, worker_id, owner_id, swarm_id, credential_id, fence, status,
                     registered_at, last_heartbeat, label, reconnect_token
@@ -419,9 +448,19 @@ impl SwarmStore for SqliteSwarmStore {
               claimed_at, expires_at, partial_result, reclaim_reason, retries)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
             params![
-                l.lease_id, l.task_id, l.swarm_id, l.owner_id, l.worker_id,
-                l.fence.as_u64(), l.generation, l.state.as_str(), l.claimed_at, l.expires_at,
-                l.partial_result.as_ref().map(to_json).transpose()?, l.reclaim_reason, l.retries,
+                l.lease_id,
+                l.task_id,
+                l.swarm_id,
+                l.owner_id,
+                l.worker_id,
+                l.fence.as_u64(),
+                l.generation,
+                l.state.as_str(),
+                l.claimed_at,
+                l.expires_at,
+                l.partial_result.as_ref().map(to_json).transpose()?,
+                l.reclaim_reason,
+                l.retries,
             ],
         )?;
         Ok(())
@@ -433,7 +472,9 @@ impl SwarmStore for SqliteSwarmStore {
             "SELECT lease_id, task_id, swarm_id, owner_id, worker_id, fence, generation, state,
                     claimed_at, expires_at, partial_result, reclaim_reason, retries FROM leases WHERE lease_id = ?1",
         )?;
-        Ok(stmt.query_row(params![id], |r| lease_from_row(r)).optional()?)
+        Ok(stmt
+            .query_row(params![id], |r| lease_from_row(r))
+            .optional()?)
     }
 
     async fn lease_for_task(&self, task_id: &str) -> Result<Option<TaskLease>> {
@@ -442,7 +483,9 @@ impl SwarmStore for SqliteSwarmStore {
             "SELECT lease_id, task_id, swarm_id, owner_id, worker_id, fence, generation, state,
                     claimed_at, expires_at, partial_result, reclaim_reason, retries FROM leases WHERE task_id = ?1",
         )?;
-        Ok(stmt.query_row(params![task_id], |r| lease_from_row(r)).optional()?)
+        Ok(stmt
+            .query_row(params![task_id], |r| lease_from_row(r))
+            .optional()?)
     }
 
     async fn claim_lease(
@@ -482,7 +525,14 @@ impl SwarmStore for SqliteSwarmStore {
         tx.execute(
             "UPDATE leases SET state = 'claimed', worker_id = ?1, fence = ?2, generation = ?3,
              claimed_at = ?4, expires_at = ?5 WHERE lease_id = ?6 AND state = 'available'",
-            params![worker_id, fence.as_u64(), generation, now, expires_at, lease_id],
+            params![
+                worker_id,
+                fence.as_u64(),
+                generation,
+                now,
+                expires_at,
+                lease_id
+            ],
         )?;
 
         let lease = tx.query_row(
@@ -631,8 +681,13 @@ impl SwarmStore for SqliteSwarmStore {
             "INSERT INTO events (seq, id, swarm_id, task_id, worker_id, kind, payload, ts)
              VALUES (NULL, ?1,?2,?3,?4,?5,?6,?7)",
             params![
-                e.id, e.swarm_id, e.task_id, e.worker_id, e.kind.as_str(),
-                to_json(&e.payload)?, e.ts,
+                e.id,
+                e.swarm_id,
+                e.task_id,
+                e.worker_id,
+                e.kind.as_str(),
+                to_json(&e.payload)?,
+                e.ts,
             ],
         )?;
         let seq = tx.last_insert_rowid() as u64;
@@ -650,13 +705,20 @@ impl SwarmStore for SqliteSwarmStore {
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
-    async fn replay_events_for_swarm(&self, swarm_id: &str, after_seq: EventSeq, limit: usize) -> Result<Vec<SwarmEvent>> {
+    async fn replay_events_for_swarm(
+        &self,
+        swarm_id: &str,
+        after_seq: EventSeq,
+        limit: usize,
+    ) -> Result<Vec<SwarmEvent>> {
         let conn = self.get_conn();
         let mut stmt = conn.prepare(
             "SELECT seq, id, swarm_id, task_id, worker_id, kind, payload, ts
              FROM events WHERE swarm_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3",
         )?;
-        let rows = stmt.query_map(params![swarm_id, after_seq, limit as i64], |r| event_from_row(r))?;
+        let rows = stmt.query_map(params![swarm_id, after_seq, limit as i64], |r| {
+            event_from_row(r)
+        })?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
@@ -676,9 +738,19 @@ impl SwarmStore for SqliteSwarmStore {
               revision_of, supersedes, tags, created_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
             params![
-                n.id, n.swarm_id, n.task_id, n.run_id, n.author, n.body, to_json(&n.evidence)?,
-                n.confidence, n.trust.as_str(), n.revision_of, to_json(&n.supersedes)?,
-                to_json(&n.tags)?, n.created_at,
+                n.id,
+                n.swarm_id,
+                n.task_id,
+                n.run_id,
+                n.author,
+                n.body,
+                to_json(&n.evidence)?,
+                n.confidence,
+                n.trust.as_str(),
+                n.revision_of,
+                to_json(&n.supersedes)?,
+                to_json(&n.tags)?,
+                n.created_at,
             ],
         )?;
         Ok(())
@@ -703,9 +775,7 @@ impl SwarmStore for SqliteSwarmStore {
 
     async fn note_conflicts(&self, swarm_id: &str) -> Result<Vec<(NoteId, Vec<NoteId>)>> {
         let conn = self.get_conn();
-        let mut stmt = conn.prepare(
-            "SELECT id, supersedes FROM notes WHERE swarm_id = ?1",
-        )?;
+        let mut stmt = conn.prepare("SELECT id, supersedes FROM notes WHERE swarm_id = ?1")?;
         let rows = stmt.query_map(params![swarm_id], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?;
@@ -744,7 +814,9 @@ impl SwarmStore for SqliteSwarmStore {
                     acceptance, status, created_at, validated_at, activated_at, activated_by, reject_reason
              FROM proposals WHERE id = ?1",
         )?;
-        Ok(stmt.query_row(params![id], |r| proposal_from_row(r)).optional()?)
+        Ok(stmt
+            .query_row(params![id], |r| proposal_from_row(r))
+            .optional()?)
     }
 
     async fn proposals_for_swarm(&self, swarm_id: &str) -> Result<Vec<PlanProposal>> {
@@ -794,7 +866,9 @@ fn credential_from_row(r: R<'_>) -> rusqlite::Result<Credential> {
         worker_id: r.get(2)?,
         swarm_id: r.get(3)?,
         token_hash: r.get(4)?,
-        scopes: serde_json::from_str(&r.get::<_, String>(5)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
+        scopes: serde_json::from_str(&r.get::<_, String>(5)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?,
         issued_at: r.get(6)?,
         expires_at: r.get(7)?,
         rotated_from: r.get(8)?,
@@ -832,7 +906,13 @@ fn lease_from_row(r: R<'_>) -> rusqlite::Result<TaskLease> {
         claimed_at: r.get(8)?,
         expires_at: r.get(9)?,
         partial_result: match r.get::<_, Option<String>>(10)? {
-            Some(s) => Some(serde_json::from_str(&s).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?),
+            Some(s) => Some(serde_json::from_str(&s).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?),
             None => None,
         },
         reclaim_reason: r.get(11)?,
@@ -845,8 +925,12 @@ fn message_from_row(r: R<'_>) -> rusqlite::Result<PeerMessage> {
         id: r.get(0)?,
         correlation_id: r.get(1)?,
         from_worker: r.get(2)?,
-        target: serde_json::from_str(&r.get::<_, String>(3)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
-        body: serde_json::from_str(&r.get::<_, String>(4)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
+        target: serde_json::from_str(&r.get::<_, String>(3)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        body: serde_json::from_str(&r.get::<_, String>(4)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?,
         ttl_secs: r.get(5)?,
         created_at: r.get(6)?,
         expires_at: r.get(7)?,
@@ -865,7 +949,9 @@ fn event_from_row(r: R<'_>) -> rusqlite::Result<SwarmEvent> {
         task_id: r.get(3)?,
         worker_id: r.get(4)?,
         kind: event_kind_from(&r.get::<_, String>(5)?)?,
-        payload: serde_json::from_str(&r.get::<_, String>(6)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
+        payload: serde_json::from_str(&r.get::<_, String>(6)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?,
         ts: r.get(7)?,
     })
 }
@@ -878,12 +964,18 @@ fn note_from_row(r: R<'_>) -> rusqlite::Result<BlackboardNote> {
         run_id: r.get(3)?,
         author: r.get(4)?,
         body: r.get(5)?,
-        evidence: serde_json::from_str(&r.get::<_, String>(6)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
+        evidence: serde_json::from_str(&r.get::<_, String>(6)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?,
         confidence: r.get(7)?,
         trust: trust_from(&r.get::<_, String>(8)?)?,
         revision_of: r.get(9)?,
-        supersedes: serde_json::from_str(&r.get::<_, String>(10)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
-        tags: serde_json::from_str(&r.get::<_, String>(11)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
+        supersedes: serde_json::from_str(&r.get::<_, String>(10)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        tags: serde_json::from_str(&r.get::<_, String>(11)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?,
         created_at: r.get(12)?,
     })
 }
@@ -894,11 +986,21 @@ fn proposal_from_row(r: R<'_>) -> rusqlite::Result<PlanProposal> {
         swarm_id: r.get(1)?,
         owner_id: r.get(2)?,
         parent_plan_id: r.get(3)?,
-        tasks: serde_json::from_str(&r.get::<_, String>(4)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
-        edges: serde_json::from_str(&r.get::<_, String>(5)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
-        requested_roles: serde_json::from_str(&r.get::<_, String>(6)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
-        budget: serde_json::from_str(&r.get::<_, String>(7)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
-        acceptance: serde_json::from_str(&r.get::<_, String>(8)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?,
+        tasks: serde_json::from_str(&r.get::<_, String>(4)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        edges: serde_json::from_str(&r.get::<_, String>(5)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        requested_roles: serde_json::from_str(&r.get::<_, String>(6)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        budget: serde_json::from_str(&r.get::<_, String>(7)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        acceptance: serde_json::from_str(&r.get::<_, String>(8)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?,
         status: proposal_status_from(&r.get::<_, String>(9)?)?,
         created_at: r.get(10)?,
         validated_at: r.get(11)?,
@@ -912,31 +1014,69 @@ fn proposal_from_row(r: R<'_>) -> rusqlite::Result<PlanProposal> {
 mod persisted_enum_tests {
     use crate::storage::SwarmStore;
     use super::{
-        event_kind_from, lease_state_from, proposal_status_from, session_status_from,
-        trust_from,
+        event_kind_from, lease_state_from, proposal_status_from, session_status_from, trust_from,
     };
 
     #[test]
     fn every_known_persisted_enum_value_round_trips() {
-        for value in ["available", "claimed", "held", "completed", "expired", "reclaimed"] {
+        for value in [
+            "available",
+            "claimed",
+            "held",
+            "completed",
+            "expired",
+            "reclaimed",
+        ] {
             assert!(lease_state_from(value).is_ok(), "lease state {value}");
         }
-        for value in ["registered", "active", "idle", "draining", "disconnected", "revoked"] {
+        for value in [
+            "registered",
+            "active",
+            "idle",
+            "draining",
+            "disconnected",
+            "revoked",
+        ] {
             assert!(session_status_from(value).is_ok(), "session status {value}");
         }
         for value in [
-            "credential_issued", "credential_rotated", "credential_revoked", "worker_registered",
-            "heartbeat", "worker_disconnected", "lease_claimed", "lease_expired", "lease_reclaimed",
-            "task_completed", "message_sent", "message_acked", "note_posted", "plan_proposed",
-            "plan_validated", "plan_activated", "capacity_changed", "dead_letter", "recovery_action",
+            "credential_issued",
+            "credential_rotated",
+            "credential_revoked",
+            "worker_registered",
+            "heartbeat",
+            "worker_disconnected",
+            "lease_claimed",
+            "lease_expired",
+            "lease_reclaimed",
+            "task_completed",
+            "message_sent",
+            "message_acked",
+            "note_posted",
+            "plan_proposed",
+            "plan_validated",
+            "plan_activated",
+            "capacity_changed",
+            "dead_letter",
+            "recovery_action",
         ] {
             assert!(event_kind_from(value).is_ok(), "event kind {value}");
         }
         for value in ["unverified", "corroborated", "attested", "contested"] {
             assert!(trust_from(value).is_ok(), "trust class {value}");
         }
-        for value in ["draft", "proposed", "validated", "activated", "rejected", "superseded"] {
-            assert!(proposal_status_from(value).is_ok(), "proposal status {value}");
+        for value in [
+            "draft",
+            "proposed",
+            "validated",
+            "activated",
+            "rejected",
+            "superseded",
+        ] {
+            assert!(
+                proposal_status_from(value).is_ok(),
+                "proposal status {value}"
+            );
         }
     }
 
@@ -966,7 +1106,10 @@ mod persisted_enum_tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version as u32, crate::storage::migrate::CURRENT_SCHEMA_VERSION);
+        assert_eq!(
+            version as u32,
+            crate::storage::migrate::CURRENT_SCHEMA_VERSION
+        );
         assert_eq!(event_scope_index, 1);
     }
 

@@ -19,7 +19,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
 
 use phoenix_core::{RiskLevel, ToolSpec};
@@ -367,7 +367,9 @@ impl Browser {
         // The URL policy floors: cloud metadata always, private addresses
         // unless the operator allows them, and secrets in query parameters. A
         // `data:text/html` page has no host, so there is nothing to check.
-        if let Some(error) = phoenix_web::url_policy::evaluate_url_safety(url, self.allow_private_urls) {
+        if let Some(error) =
+            phoenix_web::url_policy::evaluate_url_safety(url, self.allow_private_urls)
+        {
             return Err(error.message);
         }
         self.socket.call("Page.enable", json!({}))?;
@@ -522,8 +524,9 @@ impl Browser {
                     .get("url")
                     .and_then(Value::as_str)
                     .ok_or_else(|| "navigate input requires a URL".to_string())?;
-                let parsed = url::Url::parse(url)
-                    .map_err(|_| "live navigation requires a valid absolute http(s) URL".to_string())?;
+                let parsed = url::Url::parse(url).map_err(|_| {
+                    "live navigation requires a valid absolute http(s) URL".to_string()
+                })?;
                 if !matches!(parsed.scheme(), "http" | "https") {
                     return Err("live navigation only supports http(s) URLs".into());
                 }

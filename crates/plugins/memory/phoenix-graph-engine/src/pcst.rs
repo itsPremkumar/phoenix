@@ -7,8 +7,8 @@
 //! Prevents context window saturation, eliminates hallucination cascades,
 //! and supplies the LLM with the minimal sufficient evidence tree.
 
-use std::collections::{HashMap, HashSet, VecDeque};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PcstNode {
@@ -43,7 +43,8 @@ impl PcstPruner {
         seed_node_ids: &[String],
         max_nodes_budget: usize,
     ) -> PrunedSubgraph {
-        let node_map: HashMap<String, &PcstNode> = all_nodes.iter().map(|n| (n.id.clone(), n)).collect();
+        let node_map: HashMap<String, &PcstNode> =
+            all_nodes.iter().map(|n| (n.id.clone(), n)).collect();
 
         // Build adjacency graph with costs
         let mut adj: HashMap<String, Vec<&PcstEdge>> = HashMap::new();

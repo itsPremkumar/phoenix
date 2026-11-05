@@ -204,7 +204,10 @@ mod tests {
 
     #[test]
     fn a_change_inside_a_crate_selects_that_crate_and_its_dependents() {
-        let plan = plan(&planner(), &["crates/kernel/phoenix-core/src/lib.rs".to_string()]);
+        let plan = plan(
+            &planner(),
+            &["crates/kernel/phoenix-core/src/lib.rs".to_string()],
+        );
         assert!(plan.packages.contains("phoenix-core"));
         assert!(plan.packages.contains("phoenix-tools"));
         assert!(plan.packages.contains("phoenix-agent"));
@@ -235,7 +238,10 @@ mod tests {
 
     #[test]
     fn a_crate_manifest_change_selects_that_crate() {
-        let plan = plan(&planner(), &["crates/kernel/phoenix-core/Cargo.toml".to_string()]);
+        let plan = plan(
+            &planner(),
+            &["crates/kernel/phoenix-core/Cargo.toml".to_string()],
+        );
         assert!(plan.packages.contains("phoenix-core"));
     }
 }

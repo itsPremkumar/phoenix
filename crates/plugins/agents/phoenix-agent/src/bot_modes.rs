@@ -67,7 +67,10 @@ impl BotBehaviorModeRegistry {
             .write()
             .map_err(|_| "bot behavior mode registry lock is poisoned".to_string())?;
         if modes.contains_key(mode.id()) {
-            return Err(format!("bot behavior mode `{}` is already registered", mode.id()));
+            return Err(format!(
+                "bot behavior mode `{}` is already registered",
+                mode.id()
+            ));
         }
         modes.insert(mode.id().to_owned(), mode);
         Ok(())
@@ -204,7 +207,10 @@ impl PhoenixPlugin for BotBehaviorModePlugin {
         };
         if active.is_some() {
             self.registry.unregister(mode.id(), &mode);
-            return Err(format!("bot behavior mode plugin `{}` is already active", mode.id()));
+            return Err(format!(
+                "bot behavior mode plugin `{}` is already active",
+                mode.id()
+            ));
         }
         *active = Some(mode);
         Ok(())
@@ -248,7 +254,9 @@ fn validate_mode(id: &str, instruction: &str) -> Result<(), String> {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
         || !id.as_bytes()[0].is_ascii_lowercase()
     {
-        return Err("bot behavior mode ID must be 1..=64 lowercase snake_case ASCII characters".into());
+        return Err(
+            "bot behavior mode ID must be 1..=64 lowercase snake_case ASCII characters".into(),
+        );
     }
     if instruction.trim().is_empty() || instruction.len() > MAX_MODE_INSTRUCTION_BYTES {
         return Err(format!(

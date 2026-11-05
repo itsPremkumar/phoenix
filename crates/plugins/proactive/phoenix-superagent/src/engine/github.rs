@@ -1,10 +1,10 @@
 //! GitHub Event Ingestion, Issue/PR Polling, Webhook Parsing, and GraphQL Operations.
 
-use std::sync::Arc;
 use chrono::Utc;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, USER_AGENT};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::Arc;
 use tracing::info;
 
 use crate::engine::coordinator::SuperagentCoordinator;
@@ -103,17 +103,19 @@ impl GitHubSource {
         let event_id = format!("issue:{number}:{action}:{}", Utc::now().timestamp());
         let addresses = body.contains(&format!("@{}", self.config.bot_login));
 
-        self.coordinator.process_event(
-            "github",
-            &thread_id,
-            &event_id,
-            sender,
-            sender,
-            sender.ends_with("[bot]"),
-            addresses,
-            payload.clone(),
-            Some(format!("Issue #{number}: {title}")),
-        ).await
+        self.coordinator
+            .process_event(
+                "github",
+                &thread_id,
+                &event_id,
+                sender,
+                sender,
+                sender.ends_with("[bot]"),
+                addresses,
+                payload.clone(),
+                Some(format!("Issue #{number}: {title}")),
+            )
+            .await
     }
 
     async fn handle_pull_request_event(&self, payload: &Value) -> Result<Option<String>, String> {
@@ -132,17 +134,19 @@ impl GitHubSource {
         let event_id = format!("pr:{number}:{action}:{}", Utc::now().timestamp());
         let addresses = body.contains(&format!("@{}", self.config.bot_login));
 
-        self.coordinator.process_event(
-            "github",
-            &thread_id,
-            &event_id,
-            sender,
-            sender,
-            sender.ends_with("[bot]"),
-            addresses,
-            payload.clone(),
-            Some(format!("PR #{number}: {title}")),
-        ).await
+        self.coordinator
+            .process_event(
+                "github",
+                &thread_id,
+                &event_id,
+                sender,
+                sender,
+                sender.ends_with("[bot]"),
+                addresses,
+                payload.clone(),
+                Some(format!("PR #{number}: {title}")),
+            )
+            .await
     }
 
     async fn handle_issue_comment_event(&self, payload: &Value) -> Result<Option<String>, String> {
@@ -158,21 +162,27 @@ impl GitHubSource {
         }
 
         let is_pr = issue.get("pull_request").is_some();
-        let thread_id = if is_pr { format!("pr:{number}") } else { format!("issue:{number}") };
+        let thread_id = if is_pr {
+            format!("pr:{number}")
+        } else {
+            format!("issue:{number}")
+        };
         let event_id = format!("comment:{comment_id}");
         let addresses = body.contains(&format!("@{}", self.config.bot_login));
 
-        self.coordinator.process_event(
-            "github",
-            &thread_id,
-            &event_id,
-            sender,
-            sender,
-            sender.ends_with("[bot]"),
-            addresses,
-            payload.clone(),
-            None,
-        ).await
+        self.coordinator
+            .process_event(
+                "github",
+                &thread_id,
+                &event_id,
+                sender,
+                sender,
+                sender.ends_with("[bot]"),
+                addresses,
+                payload.clone(),
+                None,
+            )
+            .await
     }
 
     async fn handle_review_event(&self, payload: &Value) -> Result<Option<String>, String> {
@@ -190,17 +200,19 @@ impl GitHubSource {
         let thread_id = format!("pr:{number}");
         let event_id = format!("review:{review_id}:{state}");
 
-        self.coordinator.process_event(
-            "github",
-            &thread_id,
-            &event_id,
-            sender,
-            sender,
-            false,
-            true, // Reviews on ticket PR always address the agent
-            payload.clone(),
-            None,
-        ).await
+        self.coordinator
+            .process_event(
+                "github",
+                &thread_id,
+                &event_id,
+                sender,
+                sender,
+                false,
+                true, // Reviews on ticket PR always address the agent
+                payload.clone(),
+                None,
+            )
+            .await
     }
 
     async fn handle_review_comment_event(&self, payload: &Value) -> Result<Option<String>, String> {
@@ -217,17 +229,19 @@ impl GitHubSource {
         let thread_id = format!("pr:{number}");
         let event_id = format!("review_comment:{comment_id}");
 
-        self.coordinator.process_event(
-            "github",
-            &thread_id,
-            &event_id,
-            sender,
-            sender,
-            false,
-            true,
-            payload.clone(),
-            None,
-        ).await
+        self.coordinator
+            .process_event(
+                "github",
+                &thread_id,
+                &event_id,
+                sender,
+                sender,
+                false,
+                true,
+                payload.clone(),
+                None,
+            )
+            .await
     }
 
     async fn handle_check_run_event(&self, payload: &Value) -> Result<Option<String>, String> {
@@ -236,21 +250,25 @@ impl GitHubSource {
         let conclusion = check_run["conclusion"].as_str().unwrap_or_default();
         let status = check_run["status"].as_str().unwrap_or_default();
 
-        let branch = check_run["check_suite"]["head_branch"].as_str().unwrap_or("main");
+        let branch = check_run["check_suite"]["head_branch"]
+            .as_str()
+            .unwrap_or("main");
         let thread_id = format!("ci:{branch}");
         let event_id = format!("check_run:{check_id}:{status}:{conclusion}");
 
-        self.coordinator.process_event(
-            "github",
-            &thread_id,
-            &event_id,
-            "github-actions[bot]",
-            "GitHub Actions",
-            true,
-            false,
-            payload.clone(),
-            Some(format!("CI on {branch}: {conclusion}")),
-        ).await
+        self.coordinator
+            .process_event(
+                "github",
+                &thread_id,
+                &event_id,
+                "github-actions[bot]",
+                "GitHub Actions",
+                true,
+                false,
+                payload.clone(),
+                Some(format!("CI on {branch}: {conclusion}")),
+            )
+            .await
     }
 
     /// Resolves a review thread via GitHub GraphQL API (`resolveReviewThread`).
@@ -260,7 +278,9 @@ impl GitHubSource {
             "variables": { "id": thread_node_id }
         });
 
-        let resp = self.client.post("https://api.github.com/graphql")
+        let resp = self
+            .client
+            .post("https://api.github.com/graphql")
             .json(&mutation)
             .send()
             .await

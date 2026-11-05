@@ -116,7 +116,7 @@ impl RepositoryGoalsService {
         contracts: Option<Arc<dyn GoalContractRepository>>,
         ownership: Option<Arc<dyn OwnershipRepository>>,
     ) -> Arc<Self> {
-        Self::scoped_instance("__legacy__", tasks, goals, contracts, ownership)
+        Self::scoped_instance("local", tasks, goals, contracts, ownership)
     }
 
     fn scoped_instance(

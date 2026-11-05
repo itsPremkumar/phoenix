@@ -25,7 +25,9 @@ impl BrowserPlugin {
             "browser.screenshot".into(),
             "browser.interaction".into(),
         ]);
-        manifest.requested_permissions.insert("routes.register".into());
+        manifest
+            .requested_permissions
+            .insert("routes.register".into());
         Self { manifest }
     }
 }

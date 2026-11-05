@@ -87,10 +87,8 @@ impl ReasoningDuo {
                 .content;
             conversation.add("Reasoning-Agent", reasoning, None, None);
             // Main pass.
-            let main_request = LlmRequest::new(
-                self.main_model.clone(),
-                conversation.to_llm_turns(0),
-            );
+            let main_request =
+                LlmRequest::new(self.main_model.clone(), conversation.to_llm_turns(0));
             let answer = self
                 .ctx
                 .llm
@@ -180,7 +178,12 @@ impl SelfConsistencyAgent {
         let mut samples = Vec::new();
         for result in results {
             let (index, answer) = result?;
-            conversation.add(&format!("Sample-{index}"), answer.clone(), Some("sample"), None);
+            conversation.add(
+                &format!("Sample-{index}"),
+                answer.clone(),
+                Some("sample"),
+                None,
+            );
             samples.push(answer);
         }
         // Majority-voting aggregation.
@@ -287,7 +290,8 @@ impl TreeOfThoughts {
             "Task: {task}\n\nReasoning state so far:\n{state}\n\nPropose exactly {} candidate thoughts.",
             self.num_thoughts
         )));
-        let value = request_json(self.ctx.llm.as_ref(), &request, "propose_thoughts", schema).await?;
+        let value =
+            request_json(self.ctx.llm.as_ref(), &request, "propose_thoughts", schema).await?;
         let thoughts: Vec<String> = value
             .get("thoughts")
             .and_then(|t| t.as_array())
@@ -313,11 +317,18 @@ impl TreeOfThoughts {
         request.messages.push(crate::swarms::types::ChatTurn::system(
             "You are a thought evaluator. Score how promising a reasoning step is for solving the task. Respond only through the evaluate_thought function.",
         ));
-        request.messages.push(crate::swarms::types::ChatTurn::user(format!(
-            "Task: {task}\n\nState:\n{state}\n\nCandidate thought:\n{thought}"
-        )));
-        let value = request_json(self.ctx.llm.as_ref(), &request, "evaluate_thought", schema).await?;
-        Ok(value.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0).clamp(0.0, 1.0))
+        request
+            .messages
+            .push(crate::swarms::types::ChatTurn::user(format!(
+                "Task: {task}\n\nState:\n{state}\n\nCandidate thought:\n{thought}"
+            )));
+        let value =
+            request_json(self.ctx.llm.as_ref(), &request, "evaluate_thought", schema).await?;
+        Ok(value
+            .get("value")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0))
     }
 
     async fn synthesize(&self, task: &str, best_path: &[String]) -> Result<String> {
@@ -381,10 +392,8 @@ impl TreeOfThoughts {
                 })
                 .collect();
             let results = run_bounded(jobs, self.ctx.max_workers).await;
-            let mut scored: Vec<(String, f64)> = results
-                .into_iter()
-                .filter_map(|r| r.ok())
-                .collect();
+            let mut scored: Vec<(String, f64)> =
+                results.into_iter().filter_map(|r| r.ok()).collect();
             scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
             // Prune below threshold; BFS keeps the best of this layer, DFS descends
             // on the single best.
@@ -487,8 +496,11 @@ impl ReflexionAgent {
         request.messages.push(crate::swarms::types::ChatTurn::system(
             "You are a strict self-evaluator. Decide whether the response fully and correctly completes the task. Respond only through the self_evaluation function.",
         ));
-        request.messages.push(crate::swarms::types::ChatTurn::user(response.to_owned()));
-        let value = request_json(self.ctx.llm.as_ref(), &request, "self_evaluation", schema).await?;
+        request
+            .messages
+            .push(crate::swarms::types::ChatTurn::user(response.to_owned()));
+        let value =
+            request_json(self.ctx.llm.as_ref(), &request, "self_evaluation", schema).await?;
         Ok(value
             .get("complete_and_correct")
             .and_then(|v| v.as_bool())
@@ -520,9 +532,10 @@ impl ReflexionAgent {
                     reflections.iter().cloned().collect::<Vec<_>>().join("\n- ")
                 )
             };
-            let attempt = LlmRequest::new(self.model_name.clone(), vec![
-                crate::swarms::types::ChatTurn::user(prompt),
-            ]);
+            let attempt = LlmRequest::new(
+                self.model_name.clone(),
+                vec![crate::swarms::types::ChatTurn::user(prompt)],
+            );
             let response = self
                 .ctx
                 .llm
@@ -530,7 +543,12 @@ impl ReflexionAgent {
                 .await
                 .map_err(|e| SwarmsError::llm(&self.model_name, e.to_string()))?
                 .content;
-            conversation.add(&format!("Attempt-{}", loop_count + 1), response.clone(), None, None);
+            conversation.add(
+                &format!("Attempt-{}", loop_count + 1),
+                response.clone(),
+                None,
+                None,
+            );
             if self.evaluate(&response).await? {
                 final_answer = response;
                 break;
@@ -586,10 +604,7 @@ impl GkpAgent {
     }
 
     pub(crate) async fn run_impl(&self, task: &str) -> Result<Value> {
-        let run_id = self
-            .ctx
-            .begin_run(SwarmType::Gkp, &self.name, task)
-            .await;
+        let run_id = self.ctx.begin_run(SwarmType::Gkp, &self.name, task).await;
         let result = self.execute(task).await;
         self.ctx.finish_run(&run_id, result.as_ref()).await;
         result

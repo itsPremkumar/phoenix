@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
-use phoenix_durable_core::{ExecOutcome, ExecutionEnv, FileEntry, FileListing, HarnessError, Ctx};
+use phoenix_durable_core::{Ctx, ExecOutcome, ExecutionEnv, FileEntry, FileListing, HarnessError};
 
 const DEFAULT_MAX_OUTPUT_BYTES: usize = 256 * 1024;
 const DEFAULT_EXEC_TIMEOUT_MS: u64 = 120_000;
@@ -119,7 +119,11 @@ impl ExecutionEnv for ProcessEnv {
         };
         let args: Vec<String> = argv.iter().skip(1).cloned().collect();
 
-        let workdir = self.resolve(cwd.or_else(|| self.cwd_hint.clone()).unwrap_or_default().as_str())?;
+        let workdir = self.resolve(
+            cwd.or_else(|| self.cwd_hint.clone())
+                .unwrap_or_default()
+                .as_str(),
+        )?;
         let mut command = tokio::process::Command::new(program);
         command
             .args(args)
@@ -254,7 +258,10 @@ fn load_gitignore(dir: &Path) -> GitIgnore {
             if line.is_empty() || line.starts_with('#') || line.starts_with('!') {
                 continue;
             }
-            let pattern = line.trim_start_matches('/').trim_end_matches('/').to_string();
+            let pattern = line
+                .trim_start_matches('/')
+                .trim_end_matches('/')
+                .to_string();
             if !pattern.is_empty() {
                 patterns.push(pattern);
             }

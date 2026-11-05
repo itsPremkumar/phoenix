@@ -1,7 +1,7 @@
 //! Team Policy, Admission Matrix, and Work Mandates.
 
-use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The incoming interaction scope where a trigger was received.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -135,14 +135,19 @@ impl AdmissionMatrix {
             (SenderMembership::AllowedMember, AddressingMode::Unaddressed) => "member:unaddressed",
             (SenderMembership::UnlistedPerson, AddressingMode::DirectMention) => "unlisted:mention",
             (SenderMembership::UnlistedPerson, AddressingMode::DirectMessage) => "unlisted:direct",
-            (SenderMembership::UnlistedPerson, AddressingMode::Unaddressed) => "unlisted:unaddressed",
+            (SenderMembership::UnlistedPerson, AddressingMode::Unaddressed) => {
+                "unlisted:unaddressed"
+            }
             (SenderMembership::KnownBot, AddressingMode::DirectMention) => "unlisted:mention",
             (SenderMembership::KnownBot, AddressingMode::DirectMessage) => "unlisted:direct",
             (SenderMembership::KnownBot, AddressingMode::Unaddressed) => "unlisted:unaddressed",
             (SenderMembership::UnknownBot, _) => return MatrixCellChoice::Ignore,
         };
 
-        self.table.get(key).copied().unwrap_or(MatrixCellChoice::Ignore)
+        self.table
+            .get(key)
+            .copied()
+            .unwrap_or(MatrixCellChoice::Ignore)
     }
 }
 
@@ -153,7 +158,7 @@ pub struct Policy {
     pub accept_mode: AcceptMode,
     pub rules: Vec<PolicyRule>,
     pub allowed_members: BTreeMap<String, BTreeSet<String>>, // source_id -> allowed usernames
-    pub bot_whitelist: BTreeMap<String, BTreeSet<String>>,  // source_id -> bot names
+    pub bot_whitelist: BTreeMap<String, BTreeSet<String>>,   // source_id -> bot names
     pub admission_matrix: AdmissionMatrix,
 }
 

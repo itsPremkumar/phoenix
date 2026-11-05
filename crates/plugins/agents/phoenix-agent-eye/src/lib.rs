@@ -24,7 +24,9 @@ impl AgentEyePlugin {
             "agent_eye.perceive".into(),
             "agent_eye.trace".into(),
         ]);
-        manifest.requested_permissions.insert("tools.register".into());
+        manifest
+            .requested_permissions
+            .insert("tools.register".into());
 
         Self { manifest }
     }

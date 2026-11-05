@@ -1,7 +1,7 @@
 //! Execution Graph and Dynamic DAG Orchestrator.
 
-use std::collections::{HashMap, HashSet, VecDeque};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -108,7 +108,9 @@ impl ExecutionDag {
             // Roll back
             self.dependencies.get_mut(to).unwrap().remove(from);
             self.dependents.get_mut(from).unwrap().remove(to);
-            return Err(format!("adding edge {from} -> {to} introduces a cyclic deadlock"));
+            return Err(format!(
+                "adding edge {from} -> {to} introduces a cyclic deadlock"
+            ));
         }
 
         Ok(())

@@ -89,9 +89,16 @@ impl Blackboard {
     }
 
     /// Retrieve notes scoped to a single task.
-    pub async fn retrieve_for_task(&self, swarm_id: &str, task_id: &str) -> Result<Vec<BlackboardNote>> {
+    pub async fn retrieve_for_task(
+        &self,
+        swarm_id: &str,
+        task_id: &str,
+    ) -> Result<Vec<BlackboardNote>> {
         let all = self.store.notes(swarm_id, "*").await?;
-        Ok(all.into_iter().filter(|n| n.task_id.as_deref() == Some(task_id)).collect())
+        Ok(all
+            .into_iter()
+            .filter(|n| n.task_id.as_deref() == Some(task_id))
+            .collect())
     }
 
     /// Surface conflicts: pairs of `(note_id, superseded_ids)` where a conflict was detected.

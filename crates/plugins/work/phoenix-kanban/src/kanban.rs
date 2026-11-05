@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_plugins::PhoenixTool;
 use phoenix_storage_surrealdb::{Store, TaskAttachmentRow, TaskCommentRow, TaskRow};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 /// Which board operation one tool instance performs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -835,7 +835,8 @@ mod tests {
     }
 
     async fn board() -> (phoenix_storage_surrealdb::Store, GoalId) {
-        let store = phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:")).unwrap();
+        let store =
+            phoenix_storage_surrealdb::Store::new(std::path::Path::new(":memory:")).unwrap();
         let goal = GoalId::new();
         store
             .insert_goal(&GoalRow {
@@ -935,7 +936,9 @@ mod tests {
             store.get_task(id).await.unwrap().unwrap().state,
             TaskState::Ready.as_str()
         );
-        let comments = tool(&store, KanbanAction::Show).list_comment_values(id).await;
+        let comments = tool(&store, KanbanAction::Show)
+            .list_comment_values(id)
+            .await;
         assert!(
             comments.iter().any(|comment| comment["kind"] == "unblock"),
             "the release reason must be recorded"

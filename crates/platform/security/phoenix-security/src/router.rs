@@ -3,13 +3,13 @@
 //! Provides namespaced HTTP endpoints for Phoenix Security services:
 //! `/api/plugins/phoenix.security.core/v1/*`
 
-use std::sync::Arc;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 use crate::{scan_text, EgressPolicy, Redactor};
 
@@ -50,9 +50,7 @@ async fn health_check() -> impl IntoResponse {
     }))
 }
 
-async fn scan_handler(
-    Json(payload): Json<ScanTextRequest>,
-) -> impl IntoResponse {
+async fn scan_handler(Json(payload): Json<ScanTextRequest>) -> impl IntoResponse {
     let findings = scan_text(&payload.text, "input");
     Json(json!({
         "has_secrets": !findings.is_empty(),
@@ -61,9 +59,7 @@ async fn scan_handler(
     }))
 }
 
-async fn redact_handler(
-    Json(payload): Json<RedactRequest>,
-) -> impl IntoResponse {
+async fn redact_handler(Json(payload): Json<RedactRequest>) -> impl IntoResponse {
     let redactor = Redactor::new();
     let redacted = redactor.redact(&payload.text);
     Json(json!({

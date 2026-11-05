@@ -58,12 +58,14 @@ pub use types::{
 
 // -- Structures -------------------------------------------------------------
 
-pub use structures::util::MULTI_AGENT_COLLAB_PROMPT;
-pub use structures::{agent_from_spec, SwarmContext, SwarmStructure};
-pub use structures::auto_swarm_builder::AutoSwarmBuilder;
-pub use structures::swarm_router::{build_structure, SwarmRouter, SwarmRouterSettings, ROUTER_SUPPORTED};
 #[cfg(feature = "server")]
 pub use api::{plugin_router, router, SwarmsApiState};
+pub use structures::auto_swarm_builder::AutoSwarmBuilder;
+pub use structures::swarm_router::{
+    build_structure, SwarmRouter, SwarmRouterSettings, ROUTER_SUPPORTED,
+};
+pub use structures::util::MULTI_AGENT_COLLAB_PROMPT;
+pub use structures::{agent_from_spec, SwarmContext, SwarmStructure};
 
 #[cfg(test)]
 mod tests {

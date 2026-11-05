@@ -128,8 +128,7 @@ impl AttachmentStore for SurrealAttachmentStore {
 
             let file_id = format!("file_{}", uuid::Uuid::new_v4());
             let now = Datetime::now();
-            let size_bytes =
-                i64::try_from(request.data.len()).unwrap_or(i64::MAX);
+            let size_bytes = i64::try_from(request.data.len()).unwrap_or(i64::MAX);
             let record = AttachmentRecord {
                 file_id: file_id.clone(),
                 thread_id: request.thread_id,
@@ -166,20 +165,19 @@ impl AttachmentStore for SurrealAttachmentStore {
     }
 
     #[tracing::instrument(level = "trace", skip_all)]
-    fn resolve<'a>(&'a self, request: ResolveRequest<'a>) -> crate::attachment_store::ResolveFuture<'a> {
+    fn resolve<'a>(
+        &'a self,
+        request: ResolveRequest<'a>,
+    ) -> crate::attachment_store::ResolveFuture<'a> {
         Box::pin(async move {
             let id = RecordId::new(ATTACHMENT_TABLE, request.file_id.to_string());
             let record: Option<AttachmentRecord> =
-                self.engine
-                    .db()
-                    .select(id)
-                    .await
-                    .map_err(|error| {
-                        AttachmentStoreError::new(
-                            AttachmentStoreErrorKind::Backend,
-                            format!("cannot read the attachment: {error}"),
-                        )
-                    })?;
+                self.engine.db().select(id).await.map_err(|error| {
+                    AttachmentStoreError::new(
+                        AttachmentStoreErrorKind::Backend,
+                        format!("cannot read the attachment: {error}"),
+                    )
+                })?;
             let Some(record) = record else {
                 return Err(AttachmentStoreError::new(
                     AttachmentStoreErrorKind::NotFound,

@@ -8,8 +8,8 @@ pub mod sessions;
 pub mod threads;
 pub mod usage;
 
-use axum::Router;
 use crate::AppState;
+use axum::Router;
 
 pub fn router() -> Router<AppState> {
     Router::new()

@@ -36,7 +36,9 @@ fn frame_text(session: &str, width: u16, height: u16, show_images: bool) -> Vec<
     let mut stream = JsonlSessionStream::from_entries(entries);
     let mut view = AgentView::new(Theme::builtin("prime", ColorMode::TrueColor));
     view.show_images = show_images;
-    while let phoenix_agent_terminal_ui::session::SessionEvent::Item(item) = stream.poll().expect("poll") {
+    while let phoenix_agent_terminal_ui::session::SessionEvent::Item(item) =
+        stream.poll().expect("poll")
+    {
         view.push(item);
     }
     phoenix_agent_terminal_ui::app::render_frame_text(&mut view, width, height)

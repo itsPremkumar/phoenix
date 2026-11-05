@@ -33,6 +33,9 @@ impl GoalsPlugin {
         manifest
             .requested_permissions
             .insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("routes.register".into());
         Self { manifest, service }
     }
 }
@@ -46,6 +49,12 @@ impl PhoenixPlugin for GoalsPlugin {
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
         context
             .register_service(GOALS_SERVICE, Arc::clone(&self.service))
+            .map_err(|error| error.to_string())?;
+        context
+            .register_required_route(
+                "/api/plugins/phoenix.goals.core/v1",
+                crate::api::create_router(Arc::clone(&self.service)),
+            )
             .map_err(|error| error.to_string())?;
         tracing::info!(plugin = Self::ID, "goals core service registered");
         Ok(())

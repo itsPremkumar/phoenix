@@ -10,10 +10,10 @@ pub mod war_rooms;
 pub mod workforce;
 pub mod workforce_restart_recovery;
 
+use crate::AppState;
 use async_trait::async_trait;
 use axum::Router;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
-use crate::AppState;
 
 /// Phoenix Enterprise Company OS API Plugin (`phoenix.api.enterprise`).
 #[derive(Default)]
@@ -41,7 +41,9 @@ impl PhoenixPlugin for EnterpriseApiPlugin {
             "enterprise.war_rooms".into(),
             "enterprise.workforce".into(),
         ]);
-        manifest.requested_permissions.insert("system.company".into());
+        manifest
+            .requested_permissions
+            .insert("system.company".into());
         manifest
     }
 

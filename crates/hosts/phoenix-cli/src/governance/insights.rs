@@ -266,9 +266,8 @@ pub async fn run(args: InsightsArgs) -> Result<()> {
         Err(phoenix_config::ConfigError::NotFound(_)) => phoenix_config::Config::default(),
         Err(error) => return Err(error.into()),
     };
-    let surreal =
-        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
-            .map_err(anyhow::Error::msg)?;
+    let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+        .map_err(anyhow::Error::msg)?;
     let repositories =
         phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
     let records = repositories

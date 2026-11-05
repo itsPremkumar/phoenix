@@ -117,14 +117,16 @@ impl ExpertPanelService {
         let rows = self.repository.list_experts().await?;
         let mut panel = ExpertPanel::new();
         for row in rows {
-            panel.add(Expert {
-                id: row.id,
-                name: row.name,
-                domain: row.domain,
-                strengths: row.strengths,
-                priority: row.priority,
-                enabled: row.enabled,
-            }).map_err(phoenix_core::PhoenixError::Invalid)?;
+            panel
+                .add(Expert {
+                    id: row.id,
+                    name: row.name,
+                    domain: row.domain,
+                    strengths: row.strengths,
+                    priority: row.priority,
+                    enabled: row.enabled,
+                })
+                .map_err(phoenix_core::PhoenixError::Invalid)?;
         }
         Ok(panel)
     }
@@ -133,12 +135,23 @@ impl ExpertPanelService {
         let _guard = self.mutation_lock.lock().await;
         let rows = self.repository.list_experts().await?;
         let mut candidate = self.snapshot().await?;
-        let existing_ordinal = rows.iter().find(|held| held.id == expert.id).map(|held| held.ordinal);
-        candidate.add(expert.clone()).map_err(phoenix_core::PhoenixError::Invalid)?;
+        let existing_ordinal = rows
+            .iter()
+            .find(|held| held.id == expert.id)
+            .map(|held| held.ordinal);
+        candidate
+            .add(expert.clone())
+            .map_err(phoenix_core::PhoenixError::Invalid)?;
         let ordinal = existing_ordinal.unwrap_or_else(|| {
-            rows.iter().map(|row| row.ordinal).max().unwrap_or(0).saturating_add(1)
+            rows.iter()
+                .map(|row| row.ordinal)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1)
         });
-        self.repository.upsert_expert(&Self::to_row(&expert, ordinal)).await?;
+        self.repository
+            .upsert_expert(&Self::to_row(&expert, ordinal))
+            .await?;
         self.snapshot().await
     }
 
@@ -442,17 +455,29 @@ mod tests {
     #[tokio::test]
     async fn the_managed_catalog_shares_mutations_across_service_clones() {
         let directory = tempfile::tempdir().unwrap();
-        let store = Arc::new(phoenix_storage_surrealdb::Store::new(&directory.path().join("experts.db")).unwrap());
+        let store = Arc::new(
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("experts.db")).unwrap(),
+        );
         let service = ExpertPanelService::new(store);
         service.initialize(default_panel()).await.unwrap();
         let clone = service.clone();
         clone
-            .add(Expert::new("surreal", "SurrealDB Specialist", "surrealdb", vec!["database".into()]))
+            .add(Expert::new(
+                "surreal",
+                "SurrealDB Specialist",
+                "surrealdb",
+                vec!["database".into()],
+            ))
             .await
             .unwrap();
         let panel = service.snapshot().await.unwrap();
         assert!(panel.expert("surreal").is_some());
-        assert!(service.route("review the surrealdb database schema").await.unwrap().iter().any(|route| route.expert_id == "surreal"));
+        assert!(service
+            .route("review the surrealdb database schema")
+            .await
+            .unwrap()
+            .iter()
+            .any(|route| route.expert_id == "surreal"));
         assert!(service.remove("surreal").await.unwrap().is_some());
         assert!(clone.snapshot().await.unwrap().expert("surreal").is_none());
     }
@@ -465,7 +490,12 @@ mod tests {
         let first_process = ExpertPanelService::new(store.clone());
         first_process.initialize(default_panel()).await.unwrap();
         first_process
-            .add(Expert::new("custom", "Custom Expert", "custom", vec!["specialty".into()]))
+            .add(Expert::new(
+                "custom",
+                "Custom Expert",
+                "custom",
+                vec!["specialty".into()],
+            ))
             .await
             .unwrap();
 
@@ -479,7 +509,9 @@ mod tests {
     #[tokio::test]
     async fn an_operator_can_remove_every_expert_without_startup_reseeding_them() {
         let directory = tempfile::tempdir().unwrap();
-        let store = Arc::new(phoenix_storage_surrealdb::Store::new(&directory.path().join("empty.db")).unwrap());
+        let store = Arc::new(
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("empty.db")).unwrap(),
+        );
         let service = ExpertPanelService::new(store.clone());
         service.initialize(default_panel()).await.unwrap();
         for expert in service.snapshot().await.unwrap().experts {

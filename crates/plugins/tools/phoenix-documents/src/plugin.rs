@@ -19,11 +19,12 @@ impl DocumentsPlugin {
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("tools", "documents"));
-        manifest.capabilities.extend([
-            "documents.parse".into(),
-            "documents.generate".into(),
-        ]);
-        manifest.requested_permissions.insert("tools.register".into());
+        manifest
+            .capabilities
+            .extend(["documents.parse".into(), "documents.generate".into()]);
+        manifest
+            .requested_permissions
+            .insert("tools.register".into());
 
         Self { manifest }
     }

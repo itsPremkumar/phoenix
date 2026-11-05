@@ -330,7 +330,8 @@ impl TreeList {
                 let has_text = tree_display::assistant_has_text(assistant);
                 let is_error_or_aborted = !matches!(
                     assistant.stop_reason,
-                    phoenix_agent_types::ai::StopReason::Stop | phoenix_agent_types::ai::StopReason::ToolUse
+                    phoenix_agent_types::ai::StopReason::Stop
+                        | phoenix_agent_types::ai::StopReason::ToolUse
                 );
                 if !has_text && !is_error_or_aborted {
                     return false;

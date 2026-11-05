@@ -36,7 +36,9 @@ pub fn year_hint(text: &str) -> Option<i64> {
 
 /// The datetime for midnight UTC on January 1st of a year, if it parses.
 pub fn datetime_from_year(year: i64) -> Option<Datetime> {
-    format!("{year:04}-01-01T00:00:00Z").parse::<Datetime>().ok()
+    format!("{year:04}-01-01T00:00:00Z")
+        .parse::<Datetime>()
+        .ok()
 }
 
 /// Whether a stored relation is the same triple as an incoming one: same
@@ -54,7 +56,8 @@ pub fn same_triple(stored: &GraphRelationRow, from: &str, to: &str, predicate: &
 pub fn contradicts(stored: &GraphRelationRow, incoming_polarity: &str) -> bool {
     stored.polarity != incoming_polarity
         && stored.expired_at.is_none()
-        && incoming_polarity.eq_ignore_ascii_case("negative") != stored.polarity.eq_ignore_ascii_case("negative")
+        && incoming_polarity.eq_ignore_ascii_case("negative")
+            != stored.polarity.eq_ignore_ascii_case("negative")
 }
 
 #[cfg(test)]

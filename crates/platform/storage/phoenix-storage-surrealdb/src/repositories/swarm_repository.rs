@@ -347,8 +347,12 @@ impl SwarmRepository for SurrealSwarmRepository {
         let summary = plan_summary.map(str::to_owned);
         let actor = actor.to_owned();
         let payload = serde_json::json!({"goal_id":goal_id.to_string(),"members":members.iter()
-            .map(|(id, role)| serde_json::json!({"bot_id":id,"role":role})).collect::<Vec<_>>()}).to_string();
-        let members: Vec<_> = members.iter().map(|(id, role)| (Self::id("bot", id), role.clone())).collect();
+            .map(|(id, role)| serde_json::json!({"bot_id":id,"role":role})).collect::<Vec<_>>()})
+        .to_string();
+        let members: Vec<_> = members
+            .iter()
+            .map(|(id, role)| (Self::id("bot", id), role.clone()))
+            .collect();
         self.core.engine().transaction(move |transaction| Box::pin(async move {
             let goals: Vec<ExistsRecord> = super::task_dispatch::query(transaction,
                 "SELECT record_id FROM $goal WHERE owner_id = $owner;",

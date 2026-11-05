@@ -96,7 +96,9 @@ pub fn user_entry_text(entry: &FileEntry) -> Option<String> {
                 phoenix_agent_types::ai::UserContent::Blocks(blocks) => blocks
                     .iter()
                     .filter_map(|block| match block {
-                        phoenix_agent_types::ai::UserContentBlock::Text(text) => Some(text.text.clone()),
+                        phoenix_agent_types::ai::UserContentBlock::Text(text) => {
+                            Some(text.text.clone())
+                        }
                         _ => None,
                     })
                     .collect::<String>(),

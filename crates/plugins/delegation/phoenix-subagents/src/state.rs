@@ -92,14 +92,26 @@ impl SubagentState {
     /// The complete, explicit transition table. Anything not listed is refused.
     pub fn allowed_targets(&self) -> &'static [SubagentState] {
         match self {
-            SubagentState::Created => &[SubagentState::Routed, SubagentState::Cancelled, SubagentState::Closed],
+            SubagentState::Created => &[
+                SubagentState::Routed,
+                SubagentState::Cancelled,
+                SubagentState::Closed,
+            ],
             SubagentState::Routed => &[
                 SubagentState::Authorized,
                 SubagentState::Cancelled,
                 SubagentState::Closed,
             ],
-            SubagentState::Authorized => &[SubagentState::Ready, SubagentState::Cancelled, SubagentState::Closed],
-            SubagentState::Ready => &[SubagentState::Running, SubagentState::Cancelled, SubagentState::Closed],
+            SubagentState::Authorized => &[
+                SubagentState::Ready,
+                SubagentState::Cancelled,
+                SubagentState::Closed,
+            ],
+            SubagentState::Ready => &[
+                SubagentState::Running,
+                SubagentState::Cancelled,
+                SubagentState::Closed,
+            ],
             SubagentState::Running => &[
                 SubagentState::Verifying,
                 SubagentState::Completed,
@@ -117,7 +129,11 @@ impl SubagentState {
             SubagentState::Completed => &[SubagentState::Resumed, SubagentState::Closed],
             SubagentState::Failed => &[SubagentState::Resumed, SubagentState::Closed],
             SubagentState::Cancelled => &[SubagentState::Resumed, SubagentState::Closed],
-            SubagentState::Paused => &[SubagentState::Resumed, SubagentState::Cancelled, SubagentState::Closed],
+            SubagentState::Paused => &[
+                SubagentState::Resumed,
+                SubagentState::Cancelled,
+                SubagentState::Closed,
+            ],
             SubagentState::Resumed => &[
                 SubagentState::Running,
                 SubagentState::Cancelled,

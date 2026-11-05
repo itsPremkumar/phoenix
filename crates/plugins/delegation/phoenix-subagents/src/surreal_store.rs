@@ -159,8 +159,9 @@ impl SurrealSubagentStore {
         if let Some(object) = row.as_object_mut() {
             object.remove("id");
         }
-        let record: SubagentRunRecord = serde_json::from_value(row)
-            .map_err(|error| SubagentError::Store(format!("a stored run is unreadable: {error}")))?;
+        let record: SubagentRunRecord = serde_json::from_value(row).map_err(|error| {
+            SubagentError::Store(format!("a stored run is unreadable: {error}"))
+        })?;
         let visible = self
             .scope
             .as_deref()
@@ -269,8 +270,8 @@ impl EventSink for SurrealSubagentEventSink {
              }};
              COMMIT TRANSACTION;"
         );
-        let payload = serde_json::to_value(event)
-            .map_err(|error| Self::storage_error(error.to_string()))?;
+        let payload =
+            serde_json::to_value(event).map_err(|error| Self::storage_error(error.to_string()))?;
         let mut query = self.db.query(sql);
         query = query
             .bind(("run_table", TABLE.to_string()))
@@ -289,9 +290,9 @@ impl EventSink for SurrealSubagentEventSink {
             .check()
             .map_err(Self::storage_error)?;
 
-        let mut query = self.db.query(
-            "SELECT seq FROM type::record($event_table, $event_id) LIMIT 1;",
-        );
+        let mut query = self
+            .db
+            .query("SELECT seq FROM type::record($event_table, $event_id) LIMIT 1;");
         query = query
             .bind(("event_table", EVENT_TABLE.to_string()))
             .bind(("event_id", event_id));
@@ -299,18 +300,18 @@ impl EventSink for SurrealSubagentEventSink {
         let rows: Vec<serde_json::Value> = response.take(0).map_err(Self::storage_error)?;
         rows.first()
             .and_then(|row| row.get("seq").and_then(serde_json::Value::as_u64))
-            .ok_or_else(|| Self::storage_error(format!("event for run {run_id} was not readable after commit")))
+            .ok_or_else(|| {
+                Self::storage_error(format!(
+                    "event for run {run_id} was not readable after commit"
+                ))
+            })
     }
 
     async fn list(&self, run_id: &str) -> SubagentResult<Vec<JournalEntry>> {
         self.list_after(run_id, 0).await
     }
 
-    async fn list_after(
-        &self,
-        run_id: &str,
-        after_seq: u64,
-    ) -> SubagentResult<Vec<JournalEntry>> {
+    async fn list_after(&self, run_id: &str, after_seq: u64) -> SubagentResult<Vec<JournalEntry>> {
         let owner_clause = self.owner_clause();
         let sql = format!(
             "SELECT seq, event, recorded_at FROM {EVENT_TABLE}
@@ -399,7 +400,10 @@ impl SubagentRunStore for SurrealSubagentStore {
         result: StoredResult,
         verdict: Option<crate::verifier::Verdict>,
     ) -> SubagentResult<SubagentRunRecord> {
-        let record = self.fetch(run_id).await?.ok_or_else(|| SubagentError::Store(format!("run {run_id} was not found")))?;
+        let record = self
+            .fetch(run_id)
+            .await?
+            .ok_or_else(|| SubagentError::Store(format!("run {run_id} was not found")))?;
         let next = record.state.transition(SubagentState::Completed)?;
         self.mutate_one(
             run_id,
@@ -481,10 +485,7 @@ impl SubagentRunStore for SurrealSubagentStore {
                     "SELECT * FROM {TABLE} WHERE owner = $owner$scope_filter \
                      ORDER BY created_at DESC LIMIT $limit;"
                 ),
-                vec![
-                    ("owner", owner.into()),
-                    ("limit", (limit as i64).into()),
-                ],
+                vec![("owner", owner.into()), ("limit", (limit as i64).into())],
             )
             .await?;
         self.decode_all(rows)
@@ -507,8 +508,7 @@ impl SubagentRunStore for SurrealSubagentStore {
     }
 
     async fn record_resume(&self, run_id: &str) -> SubagentResult<SubagentRunRecord> {
-        self
-            .fetch(run_id)
+        self.fetch(run_id)
             .await?
             .ok_or_else(|| SubagentError::Store(format!("run {run_id} was not found")))?;
         self.mutate_one(
@@ -524,8 +524,7 @@ impl SubagentRunStore for SurrealSubagentStore {
         run_id: &str,
         metadata: BTreeMap<String, serde_json::Value>,
     ) -> SubagentResult<SubagentRunRecord> {
-        self
-            .fetch(run_id)
+        self.fetch(run_id)
             .await?
             .ok_or_else(|| SubagentError::Store(format!("run {run_id} was not found")))?;
         self.mutate_one(
@@ -592,7 +591,10 @@ mod tests {
         let store = SurrealSubagentStore::connect("memory")
             .await
             .expect("the in-memory engine opens");
-        store.migrate().await.expect("the subagent schema is installed");
+        store
+            .migrate()
+            .await
+            .expect("the subagent schema is installed");
         store
     }
 
@@ -678,17 +680,38 @@ mod tests {
         );
         assert_ne!(routed.is_ok(), cancelled.is_ok());
         let final_record = store.get("sr-cas").await.unwrap().unwrap();
-        assert!(matches!(final_record.state, SubagentState::Routed | SubagentState::Cancelled));
+        assert!(matches!(
+            final_record.state,
+            SubagentState::Routed | SubagentState::Cancelled
+        ));
     }
 
     #[tokio::test]
     async fn completion_persists_result_with_terminal_state_in_one_mutation() {
         let store = store().await;
-        store.create(sample("sr-complete", "owner-a")).await.unwrap();
-        for state in [SubagentState::Routed, SubagentState::Authorized, SubagentState::Ready, SubagentState::Running] {
+        store
+            .create(sample("sr-complete", "owner-a"))
+            .await
+            .unwrap();
+        for state in [
+            SubagentState::Routed,
+            SubagentState::Authorized,
+            SubagentState::Ready,
+            SubagentState::Running,
+        ] {
             store.transition("sr-complete", state, None).await.unwrap();
         }
-        let completed = store.complete("sr-complete", StoredResult { answer: "done".into(), ..Default::default() }, None).await.unwrap();
+        let completed = store
+            .complete(
+                "sr-complete",
+                StoredResult {
+                    answer: "done".into(),
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .unwrap();
         assert_eq!(completed.state, SubagentState::Completed);
         assert_eq!(completed.result.unwrap().answer, "done");
     }
@@ -698,12 +721,21 @@ mod tests {
         let store = store().await;
         store.create(sample("sr-merge", "owner-a")).await.unwrap();
         let (left, right) = tokio::join!(
-            store.merge_metadata("sr-merge", BTreeMap::from([("left".into(), serde_json::json!(1))])),
-            store.merge_metadata("sr-merge", BTreeMap::from([("right".into(), serde_json::json!(2))])),
+            store.merge_metadata(
+                "sr-merge",
+                BTreeMap::from([("left".into(), serde_json::json!(1))])
+            ),
+            store.merge_metadata(
+                "sr-merge",
+                BTreeMap::from([("right".into(), serde_json::json!(2))])
+            ),
         );
         left.unwrap();
         right.unwrap();
-        let (first, second) = tokio::join!(store.record_resume("sr-merge"), store.record_resume("sr-merge"));
+        let (first, second) = tokio::join!(
+            store.record_resume("sr-merge"),
+            store.record_resume("sr-merge")
+        );
         first.unwrap();
         second.unwrap();
         let final_record = store.get("sr-merge").await.unwrap().unwrap();
@@ -718,15 +750,24 @@ mod tests {
         store.create(sample("sr-events", "owner-a")).await.unwrap();
         let sink = store.event_sink();
         let (first, second) = tokio::join!(
-            sink.append(SubagentEvent::Progress { run_id: "sr-events".into(), note: "first concurrent note".into() }),
-            sink.append(SubagentEvent::Progress { run_id: "sr-events".into(), note: "second concurrent note".into() }),
+            sink.append(SubagentEvent::Progress {
+                run_id: "sr-events".into(),
+                note: "first concurrent note".into()
+            }),
+            sink.append(SubagentEvent::Progress {
+                run_id: "sr-events".into(),
+                note: "second concurrent note".into()
+            }),
         );
         let mut sequences = [first.unwrap(), second.unwrap()];
         sequences.sort_unstable();
         assert_eq!(sequences, [1, 2]);
 
         let entries = sink.list("sr-events").await.unwrap();
-        assert_eq!(entries.iter().map(|entry| entry.seq).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(
+            entries.iter().map(|entry| entry.seq).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
         assert_eq!(entries[0].event.run_id(), "sr-events");
         assert_eq!(sink.list_after("sr-events", 1).await.unwrap().len(), 1);
         assert_eq!(sink.list_after("sr-events", 0).await.unwrap()[1].seq, 2);
@@ -739,9 +780,24 @@ mod tests {
         store.create(sample("sr-event-b", "owner-b")).await.unwrap();
         let scoped = store.event_sink().scoped_to("owner-a");
 
-        scoped.append(SubagentEvent::Progress { run_id: "sr-event-a".into(), note: "visible".into() }).await.unwrap();
+        scoped
+            .append(SubagentEvent::Progress {
+                run_id: "sr-event-a".into(),
+                note: "visible".into(),
+            })
+            .await
+            .unwrap();
         assert_eq!(scoped.list("sr-event-b").await.unwrap().len(), 0);
-        assert!(scoped.append(SubagentEvent::Progress { run_id: "sr-event-b".into(), note: "hidden".into() }).await.is_err());
-        assert_eq!(store.event_sink().list("sr-event-b").await.unwrap().len(), 0);
+        assert!(scoped
+            .append(SubagentEvent::Progress {
+                run_id: "sr-event-b".into(),
+                note: "hidden".into()
+            })
+            .await
+            .is_err());
+        assert_eq!(
+            store.event_sink().list("sr-event-b").await.unwrap().len(),
+            0
+        );
     }
 }

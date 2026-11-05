@@ -41,7 +41,9 @@ impl BashPlugin {
             "process.terminal".into(),
         ]);
         manifest.requested_permissions.insert("process.exec".into());
-        manifest.requested_permissions.insert("tools.register".into());
+        manifest
+            .requested_permissions
+            .insert("tools.register".into());
 
         Self { manifest, config }
     }

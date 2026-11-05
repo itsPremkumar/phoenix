@@ -6,5 +6,5 @@
 //! rest of the engine and the API speak.
 
 pub use phoenix_storage_surrealdb::proactive::{
-    ItemStatus, Proposal, ProposalKind, Proposals, ProactiveItem, ReversibilityTier,
+    ItemStatus, ProactiveItem, Proposal, ProposalKind, Proposals, ReversibilityTier,
 };

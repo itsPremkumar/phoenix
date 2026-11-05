@@ -116,7 +116,10 @@ impl WatchdogSupervisor {
 
         if entries.len() >= 6 {
             let last_signature = &entries.last().unwrap().0;
-            let repetition_count = entries.iter().filter(|(sig, _)| sig == last_signature).count();
+            let repetition_count = entries
+                .iter()
+                .filter(|(sig, _)| sig == last_signature)
+                .count();
             if repetition_count >= 5 {
                 warn!(
                     ticket_id = %ticket_id,

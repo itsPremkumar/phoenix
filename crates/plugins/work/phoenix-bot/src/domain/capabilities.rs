@@ -44,11 +44,26 @@ impl Default for CapabilityScope {
             denied_capabilities: Vec::new(),
             demoted_capabilities: Vec::new(),
             known_capabilities: vec![
-                KnownCapability { name: "search".into(), rank: 1 },
-                KnownCapability { name: "summarise".into(), rank: 1 },
-                KnownCapability { name: "write".into(), rank: 2 },
-                KnownCapability { name: "test".into(), rank: 2 },
-                KnownCapability { name: "review".into(), rank: 3 },
+                KnownCapability {
+                    name: "search".into(),
+                    rank: 1,
+                },
+                KnownCapability {
+                    name: "summarise".into(),
+                    rank: 1,
+                },
+                KnownCapability {
+                    name: "write".into(),
+                    rank: 2,
+                },
+                KnownCapability {
+                    name: "test".into(),
+                    rank: 2,
+                },
+                KnownCapability {
+                    name: "review".into(),
+                    rank: 3,
+                },
             ],
             toolsets: Vec::new(),
             skills: Vec::new(),

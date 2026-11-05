@@ -18,8 +18,8 @@ use serde_json::{json, Value};
 use phoenix_identity::Principal;
 
 use super::{
-    bad, conflict, journal, ledger_for, load, map_error, mutate_with_state, not_found, ok, record_json,
-    required_str,
+    bad, conflict, journal, ledger_for, load, map_error, mutate_with_state, not_found, ok,
+    record_json, required_str,
 };
 use crate::AppState;
 
@@ -40,10 +40,7 @@ const STATES: [&str; 7] = [
 /// The apex tail routes.
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route(
-            "/api/apex/sessions/{session_id}",
-            delete(delete_session),
-        )
+        .route("/api/apex/sessions/{session_id}", delete(delete_session))
         .route(
             "/api/apex/sessions/{session_id}/events",
             get(session_events),
@@ -132,7 +129,10 @@ async fn set_session_state(
             record.state
         ));
     }
-    let reason = body.get("reason").and_then(Value::as_str).map(str::to_owned);
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let previous = record.state.clone();
     match mutate_with_state(&ledger, SESSIONS, &session_id, Some(&next), |current| {
         current["state_changed_at"] = json!(crate::routes::iso_now());
@@ -142,8 +142,14 @@ async fn set_session_state(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, SESSIONS, &session_id, "state_changed",
-                json!({"from": previous, "to": next, "reason": reason})).await;
+            let _ = journal(
+                &ledger,
+                SESSIONS,
+                &session_id,
+                "state_changed",
+                json!({"from": previous, "to": next, "reason": reason}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,

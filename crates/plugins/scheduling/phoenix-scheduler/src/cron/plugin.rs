@@ -19,11 +19,12 @@ impl CronPlugin {
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("tools", "cron"));
-        manifest.capabilities.extend([
-            "cron.manage".into(),
-            "cron.evaluate".into(),
-        ]);
-        manifest.requested_permissions.insert("tools.register".into());
+        manifest
+            .capabilities
+            .extend(["cron.manage".into(), "cron.evaluate".into()]);
+        manifest
+            .requested_permissions
+            .insert("tools.register".into());
 
         Self { manifest }
     }

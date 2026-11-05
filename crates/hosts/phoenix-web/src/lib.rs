@@ -166,15 +166,16 @@ impl WebPlugin {
 #[async_trait::async_trait]
 impl phoenix_plugin_sdk::PhoenixPlugin for WebPlugin {
     fn manifest(&self) -> phoenix_plugin_sdk::PluginManifest {
-        let mut manifest = phoenix_plugin_sdk::PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
+        let mut manifest =
+            phoenix_plugin_sdk::PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(phoenix_plugin_sdk::PluginCategory::new("tools", "web"));
-        manifest.capabilities.extend([
-            "web.search".into(),
-            "web.fetch".into(),
-            "web.crawl".into(),
-        ]);
+        manifest
+            .capabilities
+            .extend(["web.search".into(), "web.fetch".into(), "web.crawl".into()]);
         manifest.requested_permissions.insert("network.http".into());
-        manifest.requested_permissions.insert("tools.register".into());
+        manifest
+            .requested_permissions
+            .insert("tools.register".into());
         manifest
     }
 

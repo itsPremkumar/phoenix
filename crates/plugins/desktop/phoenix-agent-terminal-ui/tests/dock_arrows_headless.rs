@@ -597,11 +597,12 @@ fn up_from_a_lower_row_steps_to_the_row_above() {
 /// heartbeats row steps up to the subagents row instead of opening the heartbeats page.
 #[test]
 fn a_rebound_right_keeps_its_configured_action() {
-    let keybindings = phoenix_agent_terminal_ui::keybindings::KeybindingsManager::with_user_bindings(
-        [("tui.select.up".to_string(), vec!["right".to_string()])]
-            .into_iter()
-            .collect(),
-    );
+    let keybindings =
+        phoenix_agent_terminal_ui::keybindings::KeybindingsManager::with_user_bindings(
+            [("tui.select.up".to_string(), vec!["right".to_string()])]
+                .into_iter()
+                .collect(),
+        );
     let steps = vec![
         HeadlessStep::WaitRender {
             needle: "Pursuing goal (0s)".to_string(),

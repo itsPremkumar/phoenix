@@ -87,10 +87,7 @@ pub fn render_memory_context(hits: &[MemoryHit]) -> Option<String> {
     if hits.is_empty() {
         return None;
     }
-    let lines: Vec<String> = hits
-        .iter()
-        .map(|h| format!("- {}", h.text))
-        .collect();
+    let lines: Vec<String> = hits.iter().map(|h| format!("- {}", h.text)).collect();
     Some(format!(
         "Relevant long-term memory (highest confidence first):\n{}",
         lines.join("\n")

@@ -16,9 +16,7 @@ pub struct ContractManager {
 
 impl ContractManager {
     pub fn new() -> Self {
-        Self {
-            rules: Vec::new(),
-        }
+        Self { rules: Vec::new() }
     }
 
     pub fn add_rule(&mut self, rule: ContractRule) {

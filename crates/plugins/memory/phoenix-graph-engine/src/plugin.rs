@@ -44,9 +44,16 @@ impl GraphPlugin {
             "knowledge.graph.proactive".into(),
             "knowledge.graph.cpm".into(),
         ]);
-        manifest.requested_permissions.insert("services.register".into());
-        manifest.requested_permissions.insert("routes.register".into());
-        Self { manifest, engine: None }
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("routes.register".into());
+        Self {
+            manifest,
+            engine: None,
+        }
     }
 }
 
@@ -57,12 +64,9 @@ impl PhoenixPlugin for GraphPlugin {
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
-        let engine = self
-            .engine
-            .as_ref()
-            .ok_or_else(|| {
-                "graph plugin is enabled but graph.engine is not configured".to_string()
-            })?;
+        let engine = self.engine.as_ref().ok_or_else(|| {
+            "graph plugin is enabled but graph.engine is not configured".to_string()
+        })?;
         context
             .register_service(Self::SERVICE, engine.clone())
             .map_err(|error| error.to_string())?;
@@ -74,16 +78,16 @@ impl PhoenixPlugin for GraphPlugin {
         context
             .register_required_route(
                 format!("/api/plugins/{}/v1", Self::ID),
-                crate::router::create_router(Arc::new(crate::GraphPanelApi::new(
-                    engine.clone(),
-                ))),
+                crate::router::create_router(Arc::new(crate::GraphPanelApi::new(engine.clone()))),
             )
             .map_err(|error| error.to_string())?;
 
         let _ = context.register_tool(Arc::new(crate::tools::GraphQueryTool::new(engine.clone())));
         let _ = context.register_tool(Arc::new(crate::tools::GraphIngestTool::new(engine.clone())));
         let _ = context.register_tool(Arc::new(crate::tools::GraphComputeTool::new()));
-        let _ = context.register_tool(Arc::new(crate::tools::GraphOfThoughtsTool::new("global_got")));
+        let _ = context.register_tool(Arc::new(crate::tools::GraphOfThoughtsTool::new(
+            "global_got",
+        )));
         Ok(())
     }
 

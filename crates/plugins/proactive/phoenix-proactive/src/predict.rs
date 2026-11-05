@@ -51,11 +51,7 @@ impl HourHistogram {
 
     /// The Laplace-smoothed probability of hour `hour`.
     pub fn probability(&self, hour: u32) -> f64 {
-        let raw = self
-            .counts
-            .get(hour as usize)
-            .copied()
-            .unwrap_or(0) as f64;
+        let raw = self.counts.get(hour as usize).copied().unwrap_or(0) as f64;
         (raw + SMOOTHING) / (self.total() as f64 + f64::from(HOURS as u32))
     }
 
@@ -96,11 +92,7 @@ impl WeekdayHistogram {
 
     /// The Laplace-smoothed probability of `weekday`.
     pub fn probability(&self, weekday: u32) -> f64 {
-        let raw = self
-            .counts
-            .get(weekday as usize)
-            .copied()
-            .unwrap_or(0) as f64;
+        let raw = self.counts.get(weekday as usize).copied().unwrap_or(0) as f64;
         (raw + SMOOTHING) / (self.total() as f64 + f64::from(WEEKDAYS as u32))
     }
 }
@@ -185,7 +177,11 @@ impl HabitModel {
     ///
     /// Returns `None` while the data is too thin — the predictor stays out of
     /// the way until it has seen the rhythm at least `MIN_OBSERVATIONS` times.
-    pub fn next_expected_hour(&self, signature: &str, from_hour: u32) -> Option<crate::predict::Prediction> {
+    pub fn next_expected_hour(
+        &self,
+        signature: &str,
+        from_hour: u32,
+    ) -> Option<crate::predict::Prediction> {
         let histogram = self.by_signature.get(signature)?;
         if histogram.total() < MIN_OBSERVATIONS {
             return None;

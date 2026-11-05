@@ -51,8 +51,8 @@
 //!    leave by pointer-equality, so one plugin's shutdown cannot evict another's
 //!    work, and no contribution can replace a built-in.
 
-pub mod budget;
 pub mod advanced;
+pub mod budget;
 pub mod config;
 pub mod error;
 pub mod events;
@@ -67,8 +67,8 @@ pub mod role;
 pub mod runtime;
 pub mod spawn;
 pub mod state;
-pub mod strategy;
 pub mod store;
+pub mod strategy;
 #[cfg(feature = "surreal")]
 pub mod surreal_store;
 pub mod tools;
@@ -101,6 +101,15 @@ pub const CONTRIBUTION_PREFIX: &str = "phoenix.subagents.providers";
 // Re-exports: the surface callers and the plugin host use.
 // ---------------------------------------------------------------------------
 
+pub use advanced::{
+    advanced_patterns, builtin_scenarios, scenario_registry, A2AHandoff, AgentTrace, BattleRoyale,
+    CircuitBreaker, CodeExecutionLoop, ControlPlaneDispatch, CrewFlow, DeadLetterReplay,
+    DynamicWorkflow, EvolutionarySearch, GroupChat, GuardrailFilter, GuardrailGate,
+    HumanApprovalGate, LoopAgent, Mem0Memory, MemoryCompaction, MultiCriticEnsemble, Negotiation,
+    QuorumVoting, RetrievalMemory, Scenario, ScenarioRegistry, SelfConsistency, SelfRefine,
+    SessionHandoff, SharedMemoryCoordinator, SpeculativeExecution, SubagentMode, Supervisor, Swarm,
+    TournamentDebate, TreeOfThought, WorktreeIsolation,
+};
 pub use budget::{Budget, BudgetOverride};
 pub use config::SubagentsConfig;
 pub use error::{SubagentError, SubagentResult};
@@ -110,52 +119,42 @@ pub use lineage::{Lineage, LineageTracker, SharedLineageTracker};
 pub use phoenix_core::{RunId, ToolOutput, ToolSpec};
 pub use planner::{Assignment, Candidate, KeywordPanelPlanner, PlannedTask, SubagentPlanner};
 pub use plugin::{
-    SubagentPresetContributionPlugin, SubagentRoleContributionPlugin, SubagentRuntimePlugin,
-    SubagentPlannerContributionPlugin, SubagentStrategyContributionPlugin,
-    SubagentVerifierContributionPlugin, SubagentRecoveryContributionPlugin,
-    SubagentCollectorContributionPlugin,
-    SubagentExecutorContributionPlugin, SubagentWorkflowContributionPlugin,
+    SubagentCollectorContributionPlugin, SubagentExecutorContributionPlugin,
+    SubagentPlannerContributionPlugin, SubagentPresetContributionPlugin,
+    SubagentRecoveryContributionPlugin, SubagentRoleContributionPlugin, SubagentRuntimePlugin,
+    SubagentStrategyContributionPlugin, SubagentVerifierContributionPlugin,
+    SubagentWorkflowContributionPlugin,
 };
 #[cfg(feature = "surreal")]
-pub use plugin::{
-    SubagentEventSinkService, SubagentRunStoreService, SurrealSubagentStorePlugin,
-};
-#[cfg(feature = "surreal")]
-pub use surreal_store::SurrealSubagentEventSink;
+pub use plugin::{SubagentEventSinkService, SubagentRunStoreService, SurrealSubagentStorePlugin};
 pub use preset::{BuiltInPresets, SubagentPresetProvider, SubagentPresetSpec};
 pub use recovery::{RecoveredKind, RecoveredRun, StoreRecovery, SubagentRecovery};
 pub use registry::{Named, TypedRegistry};
 pub use role::{narrow_toolsets, BuiltInRoles, RoleSpec, SpecialistRoleProvider};
-pub use runtime::{builtin_strategy_names, ChildHandle, DurableResultCollector, RuntimeSnapshot, SubagentResultCollector, SubagentRuntime};
+pub use runtime::{
+    builtin_strategy_names, ChildHandle, DurableResultCollector, RuntimeSnapshot,
+    SubagentResultCollector, SubagentRuntime,
+};
 pub use spawn::{
     CancelFlag, ChildContext, ChildResult, ImageRef, ImageRefKind, ProgressReporter, ResolvedSpec,
     RouteHint, SpawnRequest, Usage,
 };
 pub use state::SubagentState;
+pub use store::{InMemorySubagentStore, StoredResult, SubagentRunRecord, SubagentRunStore};
 pub use strategy::{
-    BatchStrategy, DelegationStrategy, DelegateStrategy, SpawnGate, SpawnStrategy, StrategyKind,
+    BatchStrategy, DelegateStrategy, DelegationStrategy, SpawnGate, SpawnStrategy, StrategyKind,
     TransferStrategy,
 };
-pub use store::{InMemorySubagentStore, StoredResult, SubagentRunRecord, SubagentRunStore};
-pub use workflow::{
-    builtin_pattern_names, extract_json, builtin_patterns, workflow_registry, HierarchicalTeams,
-    HandoffChain, MapReduce, OrchestratorWorkers, ParallelFanOut, PlanExecute, Reflexion,
-    RouterPattern, SequentialPipeline, Blackboard, DagWorkflow, Debate, EvaluatorOptimizer,
-    Arena, Voting, WorkflowPattern, WorkflowRegistry, WorkflowRun, WorkflowStrategy,
-    WorkerTask,
-};
+#[cfg(feature = "surreal")]
+pub use surreal_store::SurrealSubagentEventSink;
 pub use verifier::{
     EvidenceVerifier, OutputSchemaVerifier, SubagentVerifier, Verdict, VerifierChain,
 };
-pub use advanced::{
-    advanced_patterns, DynamicWorkflow, GuardrailGate, GroupChat, LoopAgent, Negotiation,
-    SelfRefine, SharedMemoryCoordinator, SubagentMode, Supervisor, Swarm,
-    HumanApprovalGate, ControlPlaneDispatch, SessionHandoff, RetrievalMemory, MemoryCompaction,
-    CodeExecutionLoop, WorktreeIsolation, CircuitBreaker, DeadLetterReplay, SelfConsistency,
-    TreeOfThought, MultiCriticEnsemble, Scenario, ScenarioRegistry, builtin_scenarios,
-    scenario_registry,
-    BattleRoyale, A2AHandoff, CrewFlow, Mem0Memory, GuardrailFilter, EvolutionarySearch,
-    TournamentDebate, AgentTrace, QuorumVoting, SpeculativeExecution,
+pub use workflow::{
+    builtin_pattern_names, builtin_patterns, extract_json, workflow_registry, Arena, Blackboard,
+    DagWorkflow, Debate, EvaluatorOptimizer, HandoffChain, HierarchicalTeams, MapReduce,
+    OrchestratorWorkers, ParallelFanOut, PlanExecute, Reflexion, RouterPattern, SequentialPipeline,
+    Voting, WorkerTask, WorkflowPattern, WorkflowRegistry, WorkflowRun, WorkflowStrategy,
 };
 
 /// The result type one child execution produces.
@@ -306,10 +305,7 @@ impl SubagentExtensionRegistry {
         Self::default()
     }
 
-    pub fn register(
-        &self,
-        extension: std::sync::Arc<dyn SubagentExtension>,
-    ) -> Result<(), String> {
+    pub fn register(&self, extension: std::sync::Arc<dyn SubagentExtension>) -> Result<(), String> {
         validate_extension(extension.as_ref())?;
         let key = (extension.kind(), extension.id().to_owned());
         let mut entries = self
@@ -515,11 +511,7 @@ impl phoenix_plugins::PhoenixPlugin for SubagentExtensionPlugin {
                     "subagent extension activation rollback failed"
                 );
             }
-            host_registry.unregister(
-                self.extension.kind(),
-                self.extension.id(),
-                &self.extension,
-            );
+            host_registry.unregister(self.extension.kind(), self.extension.id(), &self.extension);
             self.clear_registry();
             return Err(error);
         }
@@ -536,11 +528,7 @@ impl phoenix_plugins::PhoenixPlugin for SubagentExtensionPlugin {
             return Ok(());
         };
         let extension_result = self.extension.deactivate().await;
-        registry.unregister(
-            self.extension.kind(),
-            self.extension.id(),
-            &self.extension,
-        );
+        registry.unregister(self.extension.kind(), self.extension.id(), &self.extension);
         extension_result
     }
 }
@@ -557,14 +545,9 @@ fn validate_extension(extension: &dyn SubagentExtension) -> Result<(), String> {
     let id = extension.id();
     let valid_id = !id.is_empty()
         && id.len() <= 64
-        && id
-            .bytes()
-            .all(|byte| {
-                byte.is_ascii_lowercase()
-                    || byte.is_ascii_digit()
-                    || byte == b'_'
-                    || byte == b'-'
-            })
+        && id.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-'
+        })
         && id.as_bytes()[0].is_ascii_lowercase();
     if !valid_id {
         return Err("subagent extension ID must be 1..=64 lowercase ASCII letters, digits, underscores, or hyphens, beginning with a letter".into());
@@ -574,13 +557,19 @@ fn validate_extension(extension: &dyn SubagentExtension) -> Result<(), String> {
     }
     match (extension.kind(), extension.preset_definition()) {
         (SubagentExtensionKind::Preset, Some(preset)) => validate_preset(extension.id(), &preset)?,
-        (SubagentExtensionKind::Preset, None) => return Err("preset contributions must provide a preset definition".into()),
-        (_, Some(_)) => return Err("only preset contributions may provide preset definitions".into()),
+        (SubagentExtensionKind::Preset, None) => {
+            return Err("preset contributions must provide a preset definition".into())
+        }
+        (_, Some(_)) => {
+            return Err("only preset contributions may provide preset definitions".into())
+        }
         (_, None) => {}
     }
     match (extension.kind(), extension.role_definition()) {
         (SubagentExtensionKind::Role, Some(role)) => validate_role(extension.id(), &role)?,
-        (SubagentExtensionKind::Role, None) => return Err("role contributions must provide a role definition".into()),
+        (SubagentExtensionKind::Role, None) => {
+            return Err("role contributions must provide a role definition".into())
+        }
         (_, Some(_)) => return Err("only role contributions may provide role definitions".into()),
         (_, None) => {}
     }
@@ -713,7 +702,9 @@ mod tests {
             description: "Decompose a goal into bounded subtasks.".into(),
         });
         registry.register(planner.clone()).unwrap();
-        assert!(registry.get(SubagentExtensionKind::Planner, "hierarchical").is_some());
+        assert!(registry
+            .get(SubagentExtensionKind::Planner, "hierarchical")
+            .is_some());
         assert!(registry
             .register(std::sync::Arc::new(TestExtension {
                 kind: SubagentExtensionKind::Planner,
@@ -721,9 +712,10 @@ mod tests {
                 description: "Duplicate planner.".into(),
             }))
             .is_err());
+        assert!(registry.unregister(SubagentExtensionKind::Planner, "hierarchical", &planner));
         assert!(registry
-            .unregister(SubagentExtensionKind::Planner, "hierarchical", &planner));
-        assert!(registry.get(SubagentExtensionKind::Planner, "hierarchical").is_none());
+            .get(SubagentExtensionKind::Planner, "hierarchical")
+            .is_none());
     }
 
     #[tokio::test]
@@ -746,23 +738,15 @@ mod tests {
         set.register(std::sync::Arc::new(service)).unwrap();
         set.register(std::sync::Arc::new(plugin)).unwrap();
         let mut service_activation = phoenix_plugins::PluginActivation::default();
-        service_activation
-            .grants
-            .insert("services.register".into());
-        set.configure(
-            SubagentExtensionPlugin::REGISTRY_PLUGIN,
-            service_activation,
-        )
-        .unwrap();
+        service_activation.grants.insert("services.register".into());
+        set.configure(SubagentExtensionPlugin::REGISTRY_PLUGIN, service_activation)
+            .unwrap();
         let mut extension_activation = phoenix_plugins::PluginActivation::default();
         extension_activation
             .accessible_services
             .insert(SubagentExtensionPlugin::REGISTRY_SERVICE.into());
-        set.configure(
-            "phoenix.subagents.verifier.evidence",
-            extension_activation,
-        )
-        .unwrap();
+        set.configure("phoenix.subagents.verifier.evidence", extension_activation)
+            .unwrap();
         let mut host = phoenix_plugins::PluginHost::new();
         set.mount(&mut host).await.unwrap();
         assert!(registry

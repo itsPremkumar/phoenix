@@ -62,7 +62,10 @@ struct ExperienceMaintenanceRequest {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/harness/status", get(status))
-        .route("/api/harness/bundles", get(list_bundles).post(create_bundle))
+        .route(
+            "/api/harness/bundles",
+            get(list_bundles).post(create_bundle),
+        )
         .route("/api/harness/promotions", get(list_promotions))
         .route(
             "/api/harness/candidates/{candidate_id}/approve",
@@ -162,7 +165,14 @@ async fn create_bundle(
     });
     match ledger.put(BUNDLES, &id, "draft", bundle, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, BUNDLES, &id, "bundle_created", json!({"label": label})).await;
+            let _ = journal(
+                &ledger,
+                BUNDLES,
+                &id,
+                "bundle_created",
+                json!({"label": label}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -192,9 +202,7 @@ async fn list_promotions(State(state): State<AppState>, principal: Principal) ->
     }))
 }
 
-async fn load_active(
-    ledger: &std::sync::Arc<dyn CapabilityLedger>,
-) -> Result<Value, Response> {
+async fn load_active(ledger: &std::sync::Arc<dyn CapabilityLedger>) -> Result<Value, Response> {
     match ledger.get(ACTIVE, ACTIVE_ID).await.map_err(map_error)? {
         Some(record) => Ok(record.body),
         None => Ok(active_initial()),
@@ -286,8 +294,14 @@ async fn approve_candidate(
             promoted = json!(bundle_id);
         }
     }
-    let _ = journal(&ledger, CANDIDATES, &candidate_id, "candidate_approved",
-        json!({"approver": approver, "promoted": promoted})).await;
+    let _ = journal(
+        &ledger,
+        CANDIDATES,
+        &candidate_id,
+        "candidate_approved",
+        json!({"approver": approver, "promoted": promoted}),
+    )
+    .await;
     let events = match ledger.events(CANDIDATES, &candidate_id, 0, 100).await {
         Ok(events) => events,
         Err(error) => return map_error(error),
@@ -304,7 +318,13 @@ async fn mutate_with_state_for_bundle(
     bundle: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
 ) -> Result<(), Response> {
     ledger
-        .put(BUNDLES, bundle_id, "promoted", bundle.body.clone(), Some(bundle.version))
+        .put(
+            BUNDLES,
+            bundle_id,
+            "promoted",
+            bundle.body.clone(),
+            Some(bundle.version),
+        )
         .await
         .map_err(map_error)?;
     let _ = journal(ledger, BUNDLES, bundle_id, "bundle_promoted", json!({})).await;
@@ -341,8 +361,14 @@ async fn reject_candidate(
     .await
     {
         Ok(updated) => {
-            let _ = journal(&ledger, CANDIDATES, &candidate_id, "candidate_rejected",
-                json!({"reason": reason})).await;
+            let _ = journal(
+                &ledger,
+                CANDIDATES,
+                &candidate_id,
+                "candidate_rejected",
+                json!({"reason": reason}),
+            )
+            .await;
             ok(record_json(&updated))
         }
         Err(response) => response,
@@ -443,8 +469,19 @@ async fn cancel_run(
         }),
     };
     let version = existing.as_ref().map(|record| record.version);
-    match ledger.put(RUNS, &run_id, "cancelled", body_value, version).await {
-        Ok(_) => match journal(&ledger, RUNS, &run_id, "run_cancel_requested", json!({"reason": reason})).await {
+    match ledger
+        .put(RUNS, &run_id, "cancelled", body_value, version)
+        .await
+    {
+        Ok(_) => match journal(
+            &ledger,
+            RUNS,
+            &run_id,
+            "run_cancel_requested",
+            json!({"reason": reason}),
+        )
+        .await
+        {
             Ok(result) => ok(record_with_events_json(&result)),
             Err(response) => response,
         },
@@ -469,7 +506,13 @@ async fn resume_run(
         return conflict("only a cancelled run control record can be resumed");
     }
     match ledger
-        .put(RUNS, &run_id, "resumed", existing.body.clone(), Some(existing.version))
+        .put(
+            RUNS,
+            &run_id,
+            "resumed",
+            existing.body.clone(),
+            Some(existing.version),
+        )
         .await
     {
         Ok(_) => match journal(&ledger, RUNS, &run_id, "run_resumed", json!({})).await {
@@ -513,7 +556,14 @@ async fn activate(
     if let Err(response) = write_active(&ledger, active).await {
         return response;
     }
-    let _ = journal(&ledger, ACTIVE, ACTIVE_ID, "bundle_activated", json!({"bundle_id": bundle_id})).await;
+    let _ = journal(
+        &ledger,
+        ACTIVE,
+        ACTIVE_ID,
+        "bundle_activated",
+        json!({"bundle_id": bundle_id}),
+    )
+    .await;
     ok(json!({"active": bundle_id, "previous": previous}))
 }
 
@@ -549,8 +599,14 @@ async fn rollback(
     if let Err(response) = write_active(&ledger, active).await {
         return response;
     }
-    let _ = journal(&ledger, ACTIVE, ACTIVE_ID, "bundle_rolled_back",
-        json!({"from": bundle_id, "to": previous})).await;
+    let _ = journal(
+        &ledger,
+        ACTIVE,
+        ACTIVE_ID,
+        "bundle_rolled_back",
+        json!({"from": bundle_id, "to": previous}),
+    )
+    .await;
     ok(json!({"active": previous, "rolled_back_from": bundle_id}))
 }
 
@@ -588,8 +644,14 @@ async fn create_run(
     });
     match ledger.put(RUNS, &run_id, "running", record, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, RUNS, &run_id, "harness_run_created",
-                json!({"bundle_id": bundle_id})).await;
+            let _ = journal(
+                &ledger,
+                RUNS,
+                &run_id,
+                "harness_run_created",
+                json!({"bundle_id": bundle_id}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -720,7 +782,10 @@ fn experience_staleness(body: &Value, now: &str) -> Vec<String> {
         .unwrap_or_default();
     let superseded_by = body.get("superseded_by").and_then(Value::as_str);
     if status == "superseded" || superseded_by.is_some() {
-        reasons.push(format!("superseded by {}", superseded_by.unwrap_or("a newer entry")));
+        reasons.push(format!(
+            "superseded by {}",
+            superseded_by.unwrap_or("a newer entry")
+        ));
     }
     if status == "stale" {
         reasons.push("entry is marked stale".to_owned());
@@ -749,7 +814,12 @@ fn experience_expired(expires_at: &str, now: &str) -> bool {
 }
 
 fn experience_projection(record: &LedgerRecord, now: &str) -> Value {
-    let mut row = record.body.as_object().cloned().map(Value::Object).unwrap_or_else(|| json!({}));
+    let mut row = record
+        .body
+        .as_object()
+        .cloned()
+        .map(Value::Object)
+        .unwrap_or_else(|| json!({}));
     if row.get("experience_id").and_then(Value::as_str).is_none() {
         row["experience_id"] = json!(record.record_id);
     }
@@ -776,21 +846,40 @@ async fn list_experiences(
     match ledger.list(EXPERIENCES, None, 500).await {
         Ok(mut records) => {
             records.sort_by(|left, right| {
-                let left_created = left.body.get("created_at").and_then(Value::as_str).unwrap_or(&left.created_at);
-                let right_created = right.body.get("created_at").and_then(Value::as_str).unwrap_or(&right.created_at);
-                right_created.cmp(left_created).then_with(|| right.record_id.cmp(&left.record_id))
+                let left_created = left
+                    .body
+                    .get("created_at")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&left.created_at);
+                let right_created = right
+                    .body
+                    .get("created_at")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&right.created_at);
+                right_created
+                    .cmp(left_created)
+                    .then_with(|| right.record_id.cmp(&left.record_id))
             });
             let now = crate::routes::iso_now();
             let mut filtered = records
                 .iter()
                 .filter(|record| {
                     let body = &record.body;
-                    (query.task_type.is_empty() || body.get("task_type").and_then(Value::as_str) == Some(query.task_type.as_str()))
-                        && (query.scope.is_empty() || body.get("scope").and_then(Value::as_str) == Some(query.scope.as_str()))
+                    (query.task_type.is_empty()
+                        || body.get("task_type").and_then(Value::as_str)
+                            == Some(query.task_type.as_str()))
+                        && (query.scope.is_empty()
+                            || body.get("scope").and_then(Value::as_str)
+                                == Some(query.scope.as_str()))
                         && (query.status.is_empty() || experience_status(record) == query.status)
                         && (query.domain_tag.is_empty() || {
                             let tags = body.get("domain_tags").and_then(Value::as_array);
-                            query.domain_tag.iter().any(|tag| tags.is_some_and(|tags| tags.iter().any(|value| value.as_str() == Some(tag.as_str()))))
+                            query.domain_tag.iter().any(|tag| {
+                                tags.is_some_and(|tags| {
+                                    tags.iter()
+                                        .any(|value| value.as_str() == Some(tag.as_str()))
+                                })
+                            })
                         })
                 })
                 .collect::<Vec<_>>();
@@ -827,9 +916,10 @@ async fn maintain_experiences(
     let apply = body.map(|Json(body)| body.apply).unwrap_or(false);
     if !principal.has_role(Role::Owner)
         && !principal.has_role(Role::Admin)
-        && !state
-            .auth
-            .allows(&principal, Permission::new(Resource::Workflows, Action::Admin))
+        && !state.auth.allows(
+            &principal,
+            Permission::new(Resource::Workflows, Action::Admin),
+        )
     {
         return (
             axum::http::StatusCode::FORBIDDEN,
@@ -844,7 +934,11 @@ async fn maintain_experiences(
     };
     let scan_complete = experiences.len() < 500;
     let plan = analyze_experience_maintenance(&experiences, &now);
-    let actions = plan.get("actions").and_then(Value::as_array).cloned().unwrap_or_default();
+    let actions = plan
+        .get("actions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let mut applied = Vec::new();
     if apply && !scan_complete {
         applied.extend(actions.iter().filter_map(|action| {
@@ -857,8 +951,12 @@ async fn maintain_experiences(
         }));
     } else if apply {
         for action in actions {
-            let Some(experience_id) = action.get("experience_id").and_then(Value::as_str) else { continue; };
-            let Some(action_name) = action.get("action").and_then(Value::as_str) else { continue; };
+            let Some(experience_id) = action.get("experience_id").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(action_name) = action.get("action").and_then(Value::as_str) else {
+                continue;
+            };
             let current = match ledger.get(EXPERIENCES, experience_id).await {
                 Ok(Some(record)) => record,
                 Ok(None) => {
@@ -874,20 +972,29 @@ async fn maintain_experiences(
             let current_status = experience_status(&current).to_owned();
             let mut next = current.body.clone();
             let mut reverse_link = None;
-            let reason = action.get("reason").and_then(Value::as_str).unwrap_or_default();
+            let reason = action
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             match action_name {
                 "stale" if matches!(current_status.as_str(), "proposed" | "active") => {
                     next["status"] = json!("stale");
                     next["last_reviewed_at"] = json!(now);
                     append_maintenance_note(&mut next, &now, reason);
                 }
-                "supersede" if matches!(current_status.as_str(), "proposed" | "active" | "stale") => {
+                "supersede"
+                    if matches!(current_status.as_str(), "proposed" | "active" | "stale") =>
+                {
                     let Some(target_id) = action.get("target_id").and_then(Value::as_str) else {
                         applied.push(json!({"experience_id":experience_id,"action":action_name,"status":"refused","detail":"supersede action has no target"}));
                         continue;
                     };
                     let target = match ledger.get(EXPERIENCES, target_id).await {
-                        Ok(Some(target)) if matches!(experience_status(&target), "proposed" | "active") => target,
+                        Ok(Some(target))
+                            if matches!(experience_status(&target), "proposed" | "active") =>
+                        {
+                            target
+                        }
                         Ok(_) => {
                             applied.push(json!({"experience_id":experience_id,"action":action_name,"status":"refused","detail":"the proposed keeper is missing or no longer current"}));
                             continue;
@@ -915,7 +1022,8 @@ async fn maintain_experiences(
                         supersedes.sort();
                         supersedes.dedup();
                         target_body["supersedes"] = json!(supersedes);
-                        reverse_link = Some((target, target_body, previous_supersedes, had_supersedes));
+                        reverse_link =
+                            Some((target, target_body, previous_supersedes, had_supersedes));
                     }
                     next["status"] = json!("superseded");
                     next["superseded_by"] = json!(target_id);
@@ -962,7 +1070,9 @@ async fn maintain_experiences(
                 .await
             {
                 Ok((_, _)) => {
-                    if let Some((target, target_body, previous_supersedes, had_supersedes)) = reverse_link {
+                    if let Some((target, target_body, previous_supersedes, had_supersedes)) =
+                        reverse_link
+                    {
                         match ledger
                             .put_and_append_event(
                                 EXPERIENCES,
@@ -1026,7 +1136,9 @@ fn append_maintenance_note(body: &mut Value, at: &str, reason: &str) {
         body["maintenance_notes"] = json!([]);
     }
     if let Some(notes) = body["maintenance_notes"].as_array_mut() {
-        notes.push(json!(format!("{at} marked by library maintenance: {reason}")));
+        notes.push(json!(format!(
+            "{at} marked by library maintenance: {reason}"
+        )));
     }
 }
 
@@ -1036,17 +1148,30 @@ fn analyze_experience_maintenance(records: &[LedgerRecord], now: &str) -> Value 
         if !matches!(experience_status(record), "proposed" | "active" | "stale") {
             continue;
         }
-        let finding = record.body.get("finding").and_then(Value::as_str).unwrap_or("benefit").to_owned();
+        let finding = record
+            .body
+            .get("finding")
+            .and_then(Value::as_str)
+            .unwrap_or("benefit")
+            .to_owned();
         let mut components = record
             .body
             .get("component_ids")
             .and_then(Value::as_array)
-            .map(|rows| rows.iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
             .unwrap_or_default();
         components.sort();
         components.dedup();
         if !components.is_empty() {
-            groups.entry((finding, components)).or_default().push(record);
+            groups
+                .entry((finding, components))
+                .or_default()
+                .push(record);
         }
     }
 
@@ -1058,9 +1183,19 @@ fn analyze_experience_maintenance(records: &[LedgerRecord], now: &str) -> Value 
             continue;
         }
         members.sort_by(|left, right| {
-            let left_created = left.body.get("created_at").and_then(Value::as_str).unwrap_or(&left.created_at);
-            let right_created = right.body.get("created_at").and_then(Value::as_str).unwrap_or(&right.created_at);
-            left_created.cmp(right_created).then_with(|| left.record_id.cmp(&right.record_id))
+            let left_created = left
+                .body
+                .get("created_at")
+                .and_then(Value::as_str)
+                .unwrap_or(&left.created_at);
+            let right_created = right
+                .body
+                .get("created_at")
+                .and_then(Value::as_str)
+                .unwrap_or(&right.created_at);
+            left_created
+                .cmp(right_created)
+                .then_with(|| left.record_id.cmp(&right.record_id))
         });
         let newest = members[members.len() - 1];
         if !matches!(experience_status(newest), "proposed" | "active") {
@@ -1091,9 +1226,17 @@ fn analyze_experience_maintenance(records: &[LedgerRecord], now: &str) -> Value 
         let status = experience_status(record);
         if matches!(status, "proposed" | "active")
             && !superseded_ids.contains(&record.record_id)
-            && record.body.get("expires_at").and_then(Value::as_str).is_some_and(|expires| experience_expired(expires, now))
+            && record
+                .body
+                .get("expires_at")
+                .and_then(Value::as_str)
+                .is_some_and(|expires| experience_expired(expires, now))
         {
-            let expires = record.body.get("expires_at").and_then(Value::as_str).unwrap_or_default();
+            let expires = record
+                .body
+                .get("expires_at")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             actions.push(json!({
                 "action":"stale","experience_id":record.record_id,"expected_version":record.version,"target_id":Value::Null,
                 "reason":format!("expired at {expires}")
@@ -1101,24 +1244,50 @@ fn analyze_experience_maintenance(records: &[LedgerRecord], now: &str) -> Value 
         }
     }
     actions.sort_by(|left, right| {
-        left.get("experience_id").and_then(Value::as_str).cmp(&right.get("experience_id").and_then(Value::as_str))
-            .then_with(|| left.get("action").and_then(Value::as_str).cmp(&right.get("action").and_then(Value::as_str)))
+        left.get("experience_id")
+            .and_then(Value::as_str)
+            .cmp(&right.get("experience_id").and_then(Value::as_str))
+            .then_with(|| {
+                left.get("action")
+                    .and_then(Value::as_str)
+                    .cmp(&right.get("action").and_then(Value::as_str))
+            })
     });
-    let actioned: HashSet<&str> = actions.iter().filter_map(|action| action.get("experience_id").and_then(Value::as_str)).collect();
+    let actioned: HashSet<&str> = actions
+        .iter()
+        .filter_map(|action| action.get("experience_id").and_then(Value::as_str))
+        .collect();
     let mut conflicts = Vec::new();
     let candidates = records
         .iter()
-        .filter(|record| matches!(experience_status(record), "proposed" | "active") && !superseded_ids.contains(&record.record_id))
+        .filter(|record| {
+            matches!(experience_status(record), "proposed" | "active")
+                && !superseded_ids.contains(&record.record_id)
+        })
         .collect::<Vec<_>>();
     for (index, left) in candidates.iter().enumerate() {
         for right in candidates.iter().skip(index + 1) {
             let left_components = left.body.get("component_ids").and_then(Value::as_array);
             let right_components = right.body.get("component_ids").and_then(Value::as_array);
-            let shared = left_components.into_iter().flatten().filter_map(Value::as_str)
-                .filter(|component| right_components.is_some_and(|rows| rows.iter().any(|row| row.as_str() == Some(component))))
+            let shared = left_components
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|component| {
+                    right_components
+                        .is_some_and(|rows| rows.iter().any(|row| row.as_str() == Some(component)))
+                })
                 .collect::<HashSet<_>>();
-            let left_finding = left.body.get("finding").and_then(Value::as_str).unwrap_or("benefit");
-            let right_finding = right.body.get("finding").and_then(Value::as_str).unwrap_or("benefit");
+            let left_finding = left
+                .body
+                .get("finding")
+                .and_then(Value::as_str)
+                .unwrap_or("benefit");
+            let right_finding = right
+                .body
+                .get("finding")
+                .and_then(Value::as_str)
+                .unwrap_or("benefit");
             if !shared.is_empty() && left_finding != right_finding {
                 let mut component_ids = shared.into_iter().collect::<Vec<_>>();
                 component_ids.sort();
@@ -1131,10 +1300,20 @@ fn analyze_experience_maintenance(records: &[LedgerRecord], now: &str) -> Value 
         }
     }
     conflicts.sort_by(|left, right| {
-        left.get("left_id").and_then(Value::as_str).cmp(&right.get("left_id").and_then(Value::as_str))
-            .then_with(|| left.get("right_id").and_then(Value::as_str).cmp(&right.get("right_id").and_then(Value::as_str)))
+        left.get("left_id")
+            .and_then(Value::as_str)
+            .cmp(&right.get("left_id").and_then(Value::as_str))
+            .then_with(|| {
+                left.get("right_id")
+                    .and_then(Value::as_str)
+                    .cmp(&right.get("right_id").and_then(Value::as_str))
+            })
     });
-    let mut current = records.iter().filter(|record| !actioned.contains(record.record_id.as_str())).map(|record| record.record_id.clone()).collect::<Vec<_>>();
+    let mut current = records
+        .iter()
+        .filter(|record| !actioned.contains(record.record_id.as_str()))
+        .map(|record| record.record_id.clone())
+        .collect::<Vec<_>>();
     current.sort();
     json!({
         "reviewed":records.len(),"actions":actions,"duplicate_groups":duplicate_groups,
@@ -1154,7 +1333,11 @@ async fn budgets(State(state): State<AppState>, principal: Principal) -> Respons
             "record": record_json(&record),
         })),
         Ok(None) => {
-            let runs = ledger.list(RUNS, None, 500).await.map(|rows| rows.len()).ok();
+            let runs = ledger
+                .list(RUNS, None, 500)
+                .await
+                .map(|rows| rows.len())
+                .ok();
             ok(json!({
                 "configured": false,
                 "reason": "no harness budget has been recorded for this owner",
@@ -1250,7 +1433,10 @@ mod experience_maintenance_tests {
 
         let plan = analyze_experience_maintenance(&[benefit, regression], "2026-03-01T00:00:00Z");
         assert_eq!(plan["actions"].as_array().expect("actions array").len(), 0);
-        assert_eq!(plan["conflicts"].as_array().expect("conflicts array").len(), 1);
+        assert_eq!(
+            plan["conflicts"].as_array().expect("conflicts array").len(),
+            1
+        );
         assert_eq!(plan["conflicts"][0]["left_id"], "benefit");
         assert_eq!(plan["conflicts"][0]["right_id"], "regression");
     }

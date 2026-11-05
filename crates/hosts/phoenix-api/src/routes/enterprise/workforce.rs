@@ -13,7 +13,9 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use phoenix_core::{GoalId, GoalState, SwarmState, TaskId, TaskState};
 use phoenix_storage_surrealdb::TaskRepository;
-use phoenix_storage_surrealdb::{BotModelConfigRow, BotRoutineRow, GoalRow, ManagedSubagentRow, SwarmIncidentRow, TaskRow};
+use phoenix_storage_surrealdb::{
+    BotModelConfigRow, BotRoutineRow, GoalRow, ManagedSubagentRow, SwarmIncidentRow, TaskRow,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::str::FromStr;
@@ -332,13 +334,20 @@ async fn bot_capabilities(State(state): State<AppState>, Path(bot_id): Path<Stri
         None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
             Some(b) => b,
             None => {
-                let all_bots = state.store.list_bots(None, None, 1000).await.unwrap_or_default();
-                match all_bots.into_iter().find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id)) {
+                let all_bots = state
+                    .store
+                    .list_bots(None, None, 1000)
+                    .await
+                    .unwrap_or_default();
+                match all_bots
+                    .into_iter()
+                    .find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id))
+                {
                     Some(b) => b,
                     None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
                 }
             }
-        }
+        },
     };
     let mut caps = parse_list(&bot.capabilities);
     let mut tools = parse_list(&bot.toolsets);
@@ -546,21 +555,37 @@ fn resolve_model_config_envelope(
         (None, "default")
     };
 
-    let (fallbacks, fallbacks_source) = if let Some(arr) = raw_config.get("fallbacks").and_then(|v| v.as_array()) {
-        let fbs: Vec<String> = arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
-        (fbs, "bot.model_config")
-    } else {
-        (vec![], "primary_model")
-    };
+    let (fallbacks, fallbacks_source) =
+        if let Some(arr) = raw_config.get("fallbacks").and_then(|v| v.as_array()) {
+            let fbs: Vec<String> = arr
+                .iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect();
+            (fbs, "bot.model_config")
+        } else {
+            (vec![], "primary_model")
+        };
 
     let counsel = raw_config.get("counsel").cloned();
-    let counsel_source = if counsel.is_some() { "bot.model_config" } else { "default" };
+    let counsel_source = if counsel.is_some() {
+        "bot.model_config"
+    } else {
+        "default"
+    };
 
     let mixture = raw_config.get("mixture").cloned();
-    let mixture_source = if mixture.is_some() { "bot.model_config" } else { "default" };
+    let mixture_source = if mixture.is_some() {
+        "bot.model_config"
+    } else {
+        "default"
+    };
 
     let sampling = raw_config.get("sampling").cloned().unwrap_or(json!({}));
-    let sampling_source = if raw_config.get("sampling").is_some() { "bot.model_config" } else { "default" };
+    let sampling_source = if raw_config.get("sampling").is_some() {
+        "bot.model_config"
+    } else {
+        "default"
+    };
 
     json!({
         "name": bot_name,
@@ -608,12 +633,27 @@ async fn bot_model_config(State(state): State<AppState>, Path(bot_id): Path<Stri
     }
     known_models.sort();
 
-    let (bot_name, bot_model, raw_config) = match state.bots().get_bot(&bot_id).await.ok().flatten()
+    let (bot_name, bot_model, raw_config) = match state
+        .bots()
+        .get_bot(&bot_id)
+        .await
+        .ok()
+        .flatten()
         .or(state.bots().get_bot_by_name(&bot_id).await.ok().flatten())
     {
         Some(b) => {
-            let raw = if let Some(row) = state.bot_config().get_model_config(&b.id).await.ok().flatten()
-                .or(state.bot_config().get_model_config(&b.name).await.ok().flatten())
+            let raw = if let Some(row) = state
+                .bot_config()
+                .get_model_config(&b.id)
+                .await
+                .ok()
+                .flatten()
+                .or(state
+                    .bot_config()
+                    .get_model_config(&b.name)
+                    .await
+                    .ok()
+                    .flatten())
             {
                 serde_json::from_str::<Value>(&row.params).unwrap_or(json!({}))
             } else {
@@ -622,10 +662,27 @@ async fn bot_model_config(State(state): State<AppState>, Path(bot_id): Path<Stri
             (b.name, b.model, raw)
         }
         None => {
-            let all_bots = state.store.list_bots(None, None, 1000).await.unwrap_or_default();
-            if let Some(b) = all_bots.into_iter().find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id)) {
-                let raw = if let Some(row) = state.bot_config().get_model_config(&b.id).await.ok().flatten()
-                    .or(state.bot_config().get_model_config(&b.name).await.ok().flatten())
+            let all_bots = state
+                .store
+                .list_bots(None, None, 1000)
+                .await
+                .unwrap_or_default();
+            if let Some(b) = all_bots
+                .into_iter()
+                .find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id))
+            {
+                let raw = if let Some(row) = state
+                    .bot_config()
+                    .get_model_config(&b.id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .or(state
+                        .bot_config()
+                        .get_model_config(&b.name)
+                        .await
+                        .ok()
+                        .flatten())
                 {
                     serde_json::from_str::<Value>(&row.params).unwrap_or(json!({}))
                 } else {
@@ -633,13 +690,22 @@ async fn bot_model_config(State(state): State<AppState>, Path(bot_id): Path<Stri
                 };
                 (b.name, b.model, raw)
             } else {
-                let fallback_model = known_models.first().cloned().unwrap_or_else(|| "nemotron".to_string());
+                let fallback_model = known_models
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| "nemotron".to_string());
                 (bot_id.clone(), Some(fallback_model), json!({}))
             }
         }
     };
 
-    Json(resolve_model_config_envelope(&bot_name, bot_model.as_deref(), raw_config, known_models)).into_response()
+    Json(resolve_model_config_envelope(
+        &bot_name,
+        bot_model.as_deref(),
+        raw_config,
+        known_models,
+    ))
+    .into_response()
 }
 
 async fn set_bot_model_config(
@@ -652,13 +718,20 @@ async fn set_bot_model_config(
         None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
             Some(b) => b,
             None => {
-                let all_bots = state.store.list_bots(None, None, 1000).await.unwrap_or_default();
-                match all_bots.into_iter().find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id)) {
+                let all_bots = state
+                    .store
+                    .list_bots(None, None, 1000)
+                    .await
+                    .unwrap_or_default();
+                match all_bots
+                    .into_iter()
+                    .find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id))
+                {
                     Some(b) => b,
                     None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
                 }
             }
-        }
+        },
     };
 
     let raw_config = if let Some(cfg) = body.get("config").and_then(|v| v.as_object()) {
@@ -700,7 +773,13 @@ async fn set_bot_model_config(
     }
     known_models.sort();
 
-    Json(resolve_model_config_envelope(&bot.name, bot.model.as_deref(), raw_config, known_models)).into_response()
+    Json(resolve_model_config_envelope(
+        &bot.name,
+        bot.model.as_deref(),
+        raw_config,
+        known_models,
+    ))
+    .into_response()
 }
 
 async fn clear_bot_model_config(
@@ -712,7 +791,7 @@ async fn clear_bot_model_config(
         None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
             Some(b) => b,
             None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
-        }
+        },
     };
     let _ = state.bot_config().delete_model_config(&bot.id).await;
     let _ = state.bot_config().delete_model_config(&bot.name).await;
@@ -734,13 +813,20 @@ async fn preview_bot_model_config(
         None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
             Some(b) => b,
             None => {
-                let all_bots = state.store.list_bots(None, None, 1000).await.unwrap_or_default();
-                match all_bots.into_iter().find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id)) {
+                let all_bots = state
+                    .store
+                    .list_bots(None, None, 1000)
+                    .await
+                    .unwrap_or_default();
+                match all_bots
+                    .into_iter()
+                    .find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id))
+                {
                     Some(b) => b,
                     None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
                 }
             }
-        }
+        },
     };
 
     let raw_config = if let Some(cfg) = body.get("config").and_then(|v| v.as_object()) {
@@ -760,7 +846,12 @@ async fn preview_bot_model_config(
     }
     known_models.sort();
 
-    let full_envelope = resolve_model_config_envelope(&bot.name, bot.model.as_deref(), raw_config.clone(), known_models);
+    let full_envelope = resolve_model_config_envelope(
+        &bot.name,
+        bot.model.as_deref(),
+        raw_config.clone(),
+        known_models,
+    );
 
     Json(json!({
         "name": bot.name,
@@ -865,13 +956,20 @@ async fn bot_performance(State(state): State<AppState>, Path(bot_id): Path<Strin
         None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
             Some(b) => b,
             None => {
-                let all_bots = state.store.list_bots(None, None, 1000).await.unwrap_or_default();
-                match all_bots.into_iter().find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id)) {
+                let all_bots = state
+                    .store
+                    .list_bots(None, None, 1000)
+                    .await
+                    .unwrap_or_default();
+                match all_bots
+                    .into_iter()
+                    .find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id))
+                {
                     Some(b) => b,
                     None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
                 }
             }
-        }
+        },
     };
     let usage = state.bots().bot_usage_totals(&bot.id).await.ok();
     let routines = state
@@ -1218,13 +1316,20 @@ async fn bot_chat(State(state): State<AppState>, Path(bot_id): Path<String>) -> 
         None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
             Some(b) => b,
             None => {
-                let all_bots = state.store.list_bots(None, None, 1000).await.unwrap_or_default();
-                match all_bots.into_iter().find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id)) {
+                let all_bots = state
+                    .store
+                    .list_bots(None, None, 1000)
+                    .await
+                    .unwrap_or_default();
+                match all_bots
+                    .into_iter()
+                    .find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id))
+                {
                     Some(b) => b,
                     None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
                 }
             }
-        }
+        },
     };
     Json(json!({
         "bot_id": bot.id,
@@ -1280,7 +1385,10 @@ pub struct BotEventsFilterQuery {
     pub target: Option<String>,
 }
 
-async fn bot_events(State(state): State<AppState>, Query(query): Query<BotEventsFilterQuery>) -> Response {
+async fn bot_events(
+    State(state): State<AppState>,
+    Query(query): Query<BotEventsFilterQuery>,
+) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     // The organisation-wide view merges the events of every bot, newest first.
     let bots = state
@@ -1306,9 +1414,15 @@ async fn bot_events(State(state): State<AppState>, Query(query): Query<BotEvents
             .find(|b| b.name.eq_ignore_ascii_case(&actor_clean))
             .map(|b| b.id.clone());
         events.retain(|e| {
-            e.actor.as_ref().map(|a| a.eq_ignore_ascii_case(&actor_clean)).unwrap_or(false)
+            e.actor
+                .as_ref()
+                .map(|a| a.eq_ignore_ascii_case(&actor_clean))
+                .unwrap_or(false)
                 || e.entity_id.eq_ignore_ascii_case(&actor_clean)
-                || matching_bot_id.as_ref().map(|id| e.entity_id.eq_ignore_ascii_case(id)).unwrap_or(false)
+                || matching_bot_id
+                    .as_ref()
+                    .map(|id| e.entity_id.eq_ignore_ascii_case(id))
+                    .unwrap_or(false)
         });
     }
 
@@ -1317,20 +1431,25 @@ async fn bot_events(State(state): State<AppState>, Query(query): Query<BotEvents
     }
 
     events.truncate(limit);
-    let events_json: Vec<Value> = events.iter().map(|event| json!({
-        "id": event.id,
-        "entity_kind": event.entity_kind,
-        "entity_id": event.entity_id,
-        "seq": event.seq,
-        "sequence": event.seq,
-        "kind": event.kind,
-        "event_type": event.kind,
-        "actor": event.actor,
-        "message": event.message,
-        "payload": serde_json::from_str::<Value>(&event.payload).unwrap_or(Value::Null),
-        "created_at": event.created_at,
-        "timestamp": event.created_at,
-    })).collect();
+    let events_json: Vec<Value> = events
+        .iter()
+        .map(|event| {
+            json!({
+                "id": event.id,
+                "entity_kind": event.entity_kind,
+                "entity_id": event.entity_id,
+                "seq": event.seq,
+                "sequence": event.seq,
+                "kind": event.kind,
+                "event_type": event.kind,
+                "actor": event.actor,
+                "message": event.message,
+                "payload": serde_json::from_str::<Value>(&event.payload).unwrap_or(Value::Null),
+                "created_at": event.created_at,
+                "timestamp": event.created_at,
+            })
+        })
+        .collect();
 
     Json(json!({
         "events": events_json,
@@ -1386,11 +1505,7 @@ async fn bot_health_overview(State(state): State<AppState>) -> Response {
         .collect();
 
     let total = bots.len();
-    let kill_switch = state
-        .store
-        .kill_switch_active()
-        .await
-        .unwrap_or(false);
+    let kill_switch = state.store.kill_switch_active().await.unwrap_or(false);
 
     let summary = json!({
         "total": total,
@@ -1404,7 +1519,8 @@ async fn bot_health_overview(State(state): State<AppState>) -> Response {
     });
 
     let health_score = if total > 0 {
-        ((healthy_count as f64 + sleeping_count as f64 * 0.9) / total as f64 * 100.0).round() / 100.0
+        ((healthy_count as f64 + sleeping_count as f64 * 0.9) / total as f64 * 100.0).round()
+            / 100.0
     } else {
         1.0
     };
@@ -1614,9 +1730,7 @@ async fn bot_work_discovery_match(
             }
             description
         }
-        Some(_) => {
-            return api_error(StatusCode::BAD_REQUEST, "task_description must be a string")
-        }
+        Some(_) => return api_error(StatusCode::BAD_REQUEST, "task_description must be a string"),
         // Preserve Phoenix's earlier capability-only request while preferring Alpha's
         // task-description contract whenever it is supplied.
         None => match body.get("capability") {
@@ -1652,9 +1766,7 @@ async fn bot_work_discovery_match(
                 "required_skills may contain at most 64 entries",
             )
         }
-        Some(_) => {
-            return api_error(StatusCode::BAD_REQUEST, "required_skills must be an array")
-        }
+        Some(_) => return api_error(StatusCode::BAD_REQUEST, "required_skills must be an array"),
     };
     let required_department = match body.get("required_department") {
         None | Some(Value::Null) => None,
@@ -1679,9 +1791,7 @@ async fn bot_work_discovery_match(
         None => 5,
         Some(value) => match value.as_u64().filter(|limit| (1..=20).contains(limit)) {
             Some(limit) => limit as usize,
-            None => {
-                return api_error(StatusCode::BAD_REQUEST, "limit must be between 1 and 20")
-            }
+            None => return api_error(StatusCode::BAD_REQUEST, "limit must be between 1 and 20"),
         },
     };
     let bots = match state.bots().list_bots(None, None, 500).await {
@@ -1745,7 +1855,11 @@ async fn bot_work_discovery_match(
                 score += (keyword_overlap.len() as f64 * 0.08).min(0.40);
                 reasons.push(format!(
                     "Keyword match: {}",
-                    keyword_overlap.into_iter().take(4).collect::<Vec<_>>().join(", ")
+                    keyword_overlap
+                        .into_iter()
+                        .take(4)
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ));
             }
 
@@ -1764,8 +1878,7 @@ async fn bot_work_discovery_match(
                     .collect::<Vec<_>>();
                 matched_skills.sort();
                 if !matched_skills.is_empty() {
-                    score += ((matched_skills.len() as f64 / required_skills.len() as f64)
-                        * 0.25)
+                    score += ((matched_skills.len() as f64 / required_skills.len() as f64) * 0.25)
                         .min(0.25);
                     reasons.push(format!("Skills matched: {}", matched_skills.join(", ")));
                 }
@@ -1854,9 +1967,7 @@ fn swarm_plan_bool(plan: &Value, key: &str) -> bool {
 }
 
 fn swarm_plan_u64(plan: &Value, key: &str, default: u64) -> u64 {
-    plan.get(key)
-        .and_then(Value::as_u64)
-        .unwrap_or(default)
+    plan.get(key).and_then(Value::as_u64).unwrap_or(default)
 }
 
 /// Seconds between two RFC-3339 stamps, when both parse.
@@ -1868,10 +1979,7 @@ fn swarm_duration_seconds(started_at: Option<&str>, ended_at: Option<&str>) -> O
 }
 
 /// The task repository, or the 503 every durable goal-graph surface answers.
-fn swarm_task_repo(
-    state: &AppState,
-    owner: &str,
-) -> Result<Arc<dyn TaskRepository>, Response> {
+fn swarm_task_repo(state: &AppState, owner: &str) -> Result<Arc<dyn TaskRepository>, Response> {
     let repository = state.task_repository.clone().ok_or_else(|| {
         api_error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -1885,8 +1993,17 @@ fn swarm_task_repo(
 async fn swarm_task_graph(
     tasks: &Arc<dyn TaskRepository>,
     goal_id: GoalId,
-) -> Result<(Vec<TaskRow>, std::collections::BTreeMap<String, Vec<String>>), Response> {
-    let rows = tasks.list_tasks_by_goal(goal_id).await.map_err(phoenix_error)?;
+) -> Result<
+    (
+        Vec<TaskRow>,
+        std::collections::BTreeMap<String, Vec<String>>,
+    ),
+    Response,
+> {
+    let rows = tasks
+        .list_tasks_by_goal(goal_id)
+        .await
+        .map_err(phoenix_error)?;
     let mut deps = std::collections::BTreeMap::new();
     for row in &rows {
         let Ok(task_id) = TaskId::from_str(&row.id) else {
@@ -1905,10 +2022,7 @@ async fn swarm_task_graph(
 }
 
 fn swarm_task_terminal(state_word: &str) -> bool {
-    matches!(
-        state_word,
-        "completed" | "failed" | "cancelled" | "skipped"
-    )
+    matches!(state_word, "completed" | "failed" | "cancelled" | "skipped")
 }
 
 /// The supervisor tick for one swarm.
@@ -1944,7 +2058,10 @@ async fn swarm_supervisor_tick(
     let Ok(goal_id) = GoalId::from_str(&swarm.goal_id) else {
         return Err(api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            format!("swarm {} references an unparsable goal id {}", swarm.id, swarm.goal_id),
+            format!(
+                "swarm {} references an unparsable goal id {}",
+                swarm.id, swarm.goal_id
+            ),
         ));
     };
     let tasks = swarm_task_repo(state, owner)?;
@@ -1953,7 +2070,10 @@ async fn swarm_supervisor_tick(
         None => {
             return Err(api_error(
                 StatusCode::NOT_FOUND,
-                format!("swarm {} is bound to goal {}, which no longer exists", swarm.id, swarm.goal_id),
+                format!(
+                    "swarm {} is bound to goal {}, which no longer exists",
+                    swarm.id, swarm.goal_id
+                ),
             ))
         }
     };
@@ -1999,7 +2119,10 @@ async fn swarm_supervisor_tick(
     //    the honest counterpart of Alpha's lease-expiry watchdog branch.
     let lease_recovered = tasks.recover_expired_task_leases().await.unwrap_or(0);
     if lease_recovered > 0 {
-        rows = tasks.list_tasks_by_goal(goal_id).await.map_err(phoenix_error)?;
+        rows = tasks
+            .list_tasks_by_goal(goal_id)
+            .await
+            .map_err(phoenix_error)?;
     }
 
     // 2. Budget gate. Alpha cancels every live task when the budget is gone.
@@ -2057,7 +2180,9 @@ async fn swarm_supervisor_tick(
     let measured: Vec<f64> = rows
         .iter()
         .filter(|row| row.state == TaskState::Completed.as_str())
-        .filter_map(|row| swarm_duration_seconds(row.started_at.as_deref(), row.ended_at.as_deref()))
+        .filter_map(|row| {
+            swarm_duration_seconds(row.started_at.as_deref(), row.ended_at.as_deref())
+        })
         .collect();
     let measured_avg = if measured.is_empty() {
         0.0
@@ -2259,16 +2384,16 @@ async fn swarm_supervisor_tick(
         let Some(row) = rows.iter().find(|row| &row.id == task_id) else {
             continue;
         };
-        if !matches!(row.state.as_str(), "pending" | "ready" | "waiting_dependency" | "retrying") {
+        if !matches!(
+            row.state.as_str(),
+            "pending" | "ready" | "waiting_dependency" | "retrying"
+        ) {
             continue;
         }
         let dead = task_deps.iter().any(|dep| {
             rows.iter().any(|parent| {
                 &parent.id == dep
-                    && matches!(
-                        parent.state.as_str(),
-                        "failed" | "cancelled"
-                    )
+                    && matches!(parent.state.as_str(), "failed" | "cancelled")
                     && !repaired.contains(dep.as_str())
             })
         });
@@ -2459,7 +2584,10 @@ async fn swarm_consensus(
     let Ok(goal_id) = GoalId::from_str(&swarm.goal_id) else {
         return api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            format!("swarm {} references an unparsable goal id {}", swarm.id, swarm.goal_id),
+            format!(
+                "swarm {} references an unparsable goal id {}",
+                swarm.id, swarm.goal_id
+            ),
         );
     };
     let policy = body.policy.unwrap_or_default();
@@ -2467,7 +2595,10 @@ async fn swarm_consensus(
         return api_error(StatusCode::UNPROCESSABLE_ENTITY, error);
     }
     if body.votes.len() > 100 {
-        return api_error(StatusCode::UNPROCESSABLE_ENTITY, "at most 100 votes are accepted per evaluation");
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "at most 100 votes are accepted per evaluation",
+        );
     }
     let tasks = match swarm_task_repo(&state, &owner) {
         Ok(tasks) => tasks,
@@ -2543,7 +2674,8 @@ async fn swarm_consensus(
     }
     let mut response = serde_json::to_value(&result).unwrap_or(json!({}));
     response["swarm_id"] = json!(swarm.id);
-    response["gates_dispatch"] = json!(swarm_plan_bool(&plan, "requires_consensus") && !result.approved);
+    response["gates_dispatch"] =
+        json!(swarm_plan_bool(&plan, "requires_consensus") && !result.approved);
     if let Some(warning) = persisted_warning {
         response["persist_warning"] = json!(warning);
     }
@@ -2551,11 +2683,7 @@ async fn swarm_consensus(
 }
 
 /// The newest consensus record for one swarm, when one exists.
-async fn newest_swarm_consensus(
-    state: &AppState,
-    owner: &str,
-    swarm_id: &str,
-) -> Option<Value> {
+async fn newest_swarm_consensus(state: &AppState, owner: &str, swarm_id: &str) -> Option<Value> {
     let ledger = state.capability_ledger.clone()?;
     let ledger = ledger.scoped_to(owner);
     let record_id = format!("cons_{}", &swarm_id[swarm_id.len().saturating_sub(16)..]);
@@ -2577,10 +2705,7 @@ pub(crate) async fn newest_swarm_consensus_body(
 /// left in `planning` with a persisted task graph but no swarm bound to them.
 /// Alpha's recovery story is the same shape: a partial create leaves a
 /// planning goal, and the operator decides whether to finish or drop it.
-async fn swarm_recovery_inventory(
-    State(state): State<AppState>,
-    principal: Principal,
-) -> Response {
+async fn swarm_recovery_inventory(State(state): State<AppState>, principal: Principal) -> Response {
     let owner = memory_owner_for_principal(&principal);
     let tasks = match swarm_task_repo(&state, &owner) {
         Ok(tasks) => tasks,
@@ -2733,14 +2858,12 @@ async fn swarm_recover(
                 .update_goal_state(goal_id, phoenix_core::GoalState::Cancelled)
                 .await
             {
-                Ok(()) => {
-                    ok(json!({
-                        "goal_id": goal_id.to_string(),
-                        "action": "discard",
-                        "cancelled": true,
-                        "note": "the planning goal is cancelled and its task graph retained for audit; the rows were never dispatched",
-                    }))
-                }
+                Ok(()) => ok(json!({
+                    "goal_id": goal_id.to_string(),
+                    "action": "discard",
+                    "cancelled": true,
+                    "note": "the planning goal is cancelled and its task graph retained for audit; the rows were never dispatched",
+                })),
                 Err(error) => return phoenix_error(error),
             }
         }
@@ -2751,10 +2874,7 @@ async fn swarm_recover(
     }
 }
 
-async fn swarm_supervise(
-    State(state): State<AppState>,
-    principal: crate::Principal,
-) -> Response {
+async fn swarm_supervise(State(state): State<AppState>, principal: crate::Principal) -> Response {
     let owner = crate::memory_owner_for_principal(&principal);
     let swarms = state.swarms().scoped_to(&owner);
     let running = match swarms
@@ -2843,7 +2963,10 @@ async fn swarm_expand_inner(
     let Ok(goal_id) = GoalId::from_str(&swarm.goal_id) else {
         return api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            format!("swarm {} references an unparsable goal id {}", swarm.id, swarm.goal_id),
+            format!(
+                "swarm {} references an unparsable goal id {}",
+                swarm.id, swarm.goal_id
+            ),
         );
     };
     let tasks = match swarm_task_repo(&state, &owner) {
@@ -2873,12 +2996,18 @@ async fn swarm_expand_inner(
         }
     };
     if new_tasks.len() > 32 {
-        return api_error(StatusCode::CONFLICT, "an expansion may add at most 32 tasks at once");
+        return api_error(
+            StatusCode::CONFLICT,
+            "an expansion may add at most 32 tasks at once",
+        );
     }
     // Phoenix's hard task-graph ceiling; Alpha bounds the same thing through
     // its max_tasks budget, which is checked below as well.
     if rows.len() + new_tasks.len() > 64 {
-        return api_error(StatusCode::CONFLICT, "dynamic expansion exceeds the 64-task plan limit");
+        return api_error(
+            StatusCode::CONFLICT,
+            "dynamic expansion exceeds the 64-task plan limit",
+        );
     }
     // The revision fence: the caller read a task count; if the count moved,
     // somebody else changed the graph and the caller must reload.
@@ -2900,7 +3029,10 @@ async fn swarm_expand_inner(
         Ok(None) => {
             return api_error(
                 StatusCode::NOT_FOUND,
-                format!("swarm {} is bound to goal {}, which no longer exists", swarm.id, swarm.goal_id),
+                format!(
+                    "swarm {} is bound to goal {}, which no longer exists",
+                    swarm.id, swarm.goal_id
+                ),
             )
         }
         Err(error) => return phoenix_error(error),
@@ -2912,12 +3044,16 @@ async fn swarm_expand_inner(
         .and_then(|budget| budget.get("max_tasks").and_then(Value::as_u64))
         .map(|limit| limit as u32);
     if max_tasks.is_some_and(|limit| rows.len() + new_tasks.len() > limit as usize) {
-        return api_error(StatusCode::CONFLICT, "dynamic expansion exceeds max_tasks budget");
+        return api_error(
+            StatusCode::CONFLICT,
+            "dynamic expansion exceeds max_tasks budget",
+        );
     }
 
     let existing_ids: std::collections::BTreeSet<&str> =
         rows.iter().map(|row| row.id.as_str()).collect();
-    let mut client_keys: std::collections::BTreeMap<String, TaskId> = std::collections::BTreeMap::new();
+    let mut client_keys: std::collections::BTreeMap<String, TaskId> =
+        std::collections::BTreeMap::new();
     let mut additions: Vec<SwarmExpansion> = Vec::with_capacity(new_tasks.len());
     for (index, raw) in new_tasks.iter().enumerate() {
         let Some(object) = raw.as_object() else {
@@ -2931,7 +3067,10 @@ async fn swarm_expand_inner(
             .map(str::to_owned)
             .unwrap_or_else(|| format!("expansion-{}", index + 1));
         if client_key.len() > 64 || client_key.chars().any(char::is_control) {
-            return api_error(StatusCode::CONFLICT, "task_id must be 1-64 bytes without control characters");
+            return api_error(
+                StatusCode::CONFLICT,
+                "task_id must be 1-64 bytes without control characters",
+            );
         }
         if existing_ids.contains(client_key.as_str()) || client_keys.contains_key(&client_key) {
             return api_error(
@@ -2967,7 +3106,12 @@ async fn swarm_expand_inner(
                     .collect()
             })
             .unwrap_or_default();
-        if let Some(parent) = body.parent_task_id.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        if let Some(parent) = body
+            .parent_task_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
             if !dependency_keys.iter().any(|dep| dep == parent) {
                 dependency_keys.push(parent.to_owned());
             }
@@ -2985,15 +3129,15 @@ async fn swarm_expand_inner(
             row: TaskRow {
                 id: task_id.to_string(),
                 goal_id: goal_id.to_string(),
-                parent_id: body.parent_task_id.clone().filter(|value| !value.is_empty()),
+                parent_id: body
+                    .parent_task_id
+                    .clone()
+                    .filter(|value| !value.is_empty()),
                 title: objective.to_owned(),
                 description: Some(objective.to_owned()),
                 role: Some("general".into()),
                 state: TaskState::Pending.as_str().into(),
-                priority: object
-                    .get("priority")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0),
+                priority: object.get("priority").and_then(Value::as_i64).unwrap_or(0),
                 acceptance: None,
                 result: None,
                 error: None,
@@ -3017,7 +3161,12 @@ async fn swarm_expand_inner(
     }
     // Parent validation runs after the additions are keyed: Alpha allows the
     // parent to be a task this same request introduces.
-    if let Some(parent) = body.parent_task_id.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+    if let Some(parent) = body
+        .parent_task_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         if !existing_ids.contains(parent) && !client_keys.contains_key(parent) {
             return api_error(
                 StatusCode::CONFLICT,
@@ -3041,7 +3190,10 @@ async fn swarm_expand_inner(
                     Err(_) => {
                         return api_error(
                             StatusCode::CONFLICT,
-                            format!("task {:?} depends on unparsable task id {key:?}", expansion.client_key),
+                            format!(
+                                "task {:?} depends on unparsable task id {key:?}",
+                                expansion.client_key
+                            ),
                         )
                     }
                 }
@@ -3093,7 +3245,10 @@ async fn swarm_expand_inner(
         added_ids.push(row.id.clone());
     }
     for (task_id, dependencies) in &resolved {
-        if let Err(error) = tasks.replace_task_dependencies(*task_id, dependencies.clone()).await {
+        if let Err(error) = tasks
+            .replace_task_dependencies(*task_id, dependencies.clone())
+            .await
+        {
             tracing::error!(swarm_id = %swarm.id, %error, "expansion dependencies could not be written");
             return api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -3131,9 +3286,7 @@ async fn swarm_expand_inner(
                         coupled.push(expansion.task_id);
                     }
                 }
-                let _ = tasks
-                    .replace_task_dependencies(synthesis_id, coupled)
-                    .await;
+                let _ = tasks.replace_task_dependencies(synthesis_id, coupled).await;
             }
         }
     }
@@ -3426,10 +3579,16 @@ async fn swarm_evaluate(
 ) -> Response {
     if let Some(goal) = body.get("goal") {
         let Some(goal) = goal.as_str().map(str::trim) else {
-            return api_error(StatusCode::BAD_REQUEST, "goal must be a string of 3..32000 bytes");
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "goal must be a string of 3..32000 bytes",
+            );
         };
         if !(3..=32_000).contains(&goal.len()) {
-            return api_error(StatusCode::BAD_REQUEST, "goal must be a string of 3..32000 bytes");
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "goal must be a string of 3..32000 bytes",
+            );
         }
         let items = match body.get("items") {
             None | Some(Value::Null) => None,
@@ -3437,28 +3596,48 @@ async fn swarm_evaluate(
                 let mut normalized = Vec::with_capacity(items.len());
                 for item in items {
                     let Some(item) = item.as_str() else {
-                        return api_error(StatusCode::BAD_REQUEST, "items must contain only strings");
+                        return api_error(
+                            StatusCode::BAD_REQUEST,
+                            "items must contain only strings",
+                        );
                     };
                     if item.len() > 32_000 {
-                        return api_error(StatusCode::BAD_REQUEST, "each item must be at most 32000 bytes");
+                        return api_error(
+                            StatusCode::BAD_REQUEST,
+                            "each item must be at most 32000 bytes",
+                        );
                     }
                     normalized.push(item.to_owned());
                 }
                 Some(normalized)
             }
             Some(Value::Array(_)) => {
-                return api_error(StatusCode::BAD_REQUEST, "items may contain at most 1000 entries");
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "items may contain at most 1000 entries",
+                );
             }
-            Some(_) => return api_error(StatusCode::BAD_REQUEST, "items must be an array of strings or null"),
+            Some(_) => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "items must be an array of strings or null",
+                )
+            }
         };
-        let decision = phoenix_orchestrator::swarm_benefit::estimate_swarm_benefit(goal, items.as_deref());
+        let decision =
+            phoenix_orchestrator::swarm_benefit::estimate_swarm_benefit(goal, items.as_deref());
         return Json(json!(decision)).into_response();
     }
 
     // Preserve Phoenix's former status projection for clients that identify an
     // existing swarm instead of asking Alpha's goal-feasibility question.
     let owner = crate::memory_owner_for_principal(&principal);
-    let swarms = match state.swarms().scoped_to(&owner).list_swarms(None, None, 1000).await {
+    let swarms = match state
+        .swarms()
+        .scoped_to(&owner)
+        .list_swarms(None, None, 1000)
+        .await
+    {
         Ok(swarms) => swarms,
         Err(error) => return crate::phoenix_error(error),
     };

@@ -55,7 +55,10 @@ impl TaskObservation {
     pub fn is_waiting(&self) -> bool {
         matches!(
             self.state,
-            TaskState::Pending | TaskState::Ready | TaskState::WaitingDependency | TaskState::Blocked
+            TaskState::Pending
+                | TaskState::Ready
+                | TaskState::WaitingDependency
+                | TaskState::Blocked
         )
     }
 }
@@ -76,11 +79,8 @@ impl GoalObservation {
     /// Whether every non-terminal task is stuck behind a terminal-failed or
     /// cancelled dependency: nothing runnable remains on any path.
     fn all_remaining_blocked_by_dead(&self) -> bool {
-        let waiting: Vec<&TaskObservation> = self
-            .tasks
-            .iter()
-            .filter(|task| task.is_waiting())
-            .collect();
+        let waiting: Vec<&TaskObservation> =
+            self.tasks.iter().filter(|task| task.is_waiting()).collect();
         if waiting.is_empty() {
             return false;
         }
@@ -90,7 +90,9 @@ impl GoalObservation {
                 .filter(|(task_id, _)| task_id == &task.id)
                 .all(|(_, dep)| {
                     self.task(dep)
-                        .map(|dep| dep.state == TaskState::Failed || dep.state == TaskState::Cancelled)
+                        .map(|dep| {
+                            dep.state == TaskState::Failed || dep.state == TaskState::Cancelled
+                        })
                         // An unknown dependency id cannot unblock anything.
                         .unwrap_or(true)
                 })
@@ -135,8 +137,11 @@ pub fn decide_actions(
         if failed.is_empty() {
             return SupervisionAction::Complete;
         }
-        let exhausted: Vec<&TaskObservation> =
-            failed.iter().filter(|task| task.is_exhausted()).copied().collect();
+        let exhausted: Vec<&TaskObservation> = failed
+            .iter()
+            .filter(|task| task.is_exhausted())
+            .copied()
+            .collect();
         if policy.allow_replan && policy.replans_left > 0 && !exhausted.is_empty() {
             let reason = exhausted
                 .first()
@@ -229,7 +234,10 @@ mod tests {
     #[test]
     fn completes_when_everything_succeeded() {
         let observation = obs(
-            vec![task("a", TaskState::Completed), task("b", TaskState::Completed)],
+            vec![
+                task("a", TaskState::Completed),
+                task("b", TaskState::Completed),
+            ],
             vec![],
         );
         assert_eq!(
@@ -249,7 +257,10 @@ mod tests {
             vec![("b", "a")],
         );
         match decide_actions(&observation, &policy(true, 3)) {
-            SupervisionAction::Repair { failed_task_ids, reason } => {
+            SupervisionAction::Repair {
+                failed_task_ids,
+                reason,
+            } => {
                 assert_eq!(failed_task_ids, vec!["a".to_string()]);
                 assert_eq!(reason, "tests red");
             }

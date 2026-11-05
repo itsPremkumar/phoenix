@@ -147,7 +147,11 @@ pub fn browser_data_root() -> PathBuf {
     let data_home = std::env::var("XDG_DATA_HOME")
         .map(PathBuf::from)
         .ok()
-        .or_else(|| std::env::var("HOME").ok().map(|home| PathBuf::from(home).join(".local/share")))
+        .or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .map(|home| PathBuf::from(home).join(".local/share"))
+        })
         .unwrap_or_else(|| PathBuf::from("."));
     data_home.join("phoenix").join("browsers")
 }
@@ -241,7 +245,11 @@ pub async fn download_and_install(
 
 /// Extract the `obscura` binary from the archive into `target_dir`.
 #[cfg(feature = "download")]
-pub fn extract_binary(asset_name: &str, bytes: &[u8], target_dir: &Path) -> Result<PathBuf, SetupError> {
+pub fn extract_binary(
+    asset_name: &str,
+    bytes: &[u8],
+    target_dir: &Path,
+) -> Result<PathBuf, SetupError> {
     if asset_name.ends_with(".zip") {
         extract_zip(bytes, target_dir)
     } else if asset_name.ends_with(".tar.gz") {
@@ -268,7 +276,8 @@ fn extract_zip(bytes: &[u8], target_dir: &Path) -> Result<PathBuf, SetupError> {
             continue;
         }
         let target = target_dir.join(file_name);
-        let mut out = std::fs::File::create(&target).map_err(|error| SetupError::Io(error.to_string()))?;
+        let mut out =
+            std::fs::File::create(&target).map_err(|error| SetupError::Io(error.to_string()))?;
         std::io::copy(&mut entry, &mut out).map_err(|error| SetupError::Io(error.to_string()))?;
         return Ok(target);
     }
@@ -299,7 +308,8 @@ fn extract_tar_gz(bytes: &[u8], target_dir: &Path) -> Result<PathBuf, SetupError
             continue;
         }
         let target = target_dir.join(file_name);
-        let mut out = std::fs::File::create(&target).map_err(|error| SetupError::Io(error.to_string()))?;
+        let mut out =
+            std::fs::File::create(&target).map_err(|error| SetupError::Io(error.to_string()))?;
         std::io::copy(&mut entry, &mut out).map_err(|error| SetupError::Io(error.to_string()))?;
         return Ok(target);
     }
@@ -353,7 +363,9 @@ impl Platform {
 /// Resolve the chrome-headless-shell download for a version. `"latest"`
 /// consults the CfT manifest (Stable channel); a pinned version constructs the
 /// deterministic storage URL directly.
-pub async fn fetch_headless_shell_download(version: &str) -> Result<(String, CfTDownload), SetupError> {
+pub async fn fetch_headless_shell_download(
+    version: &str,
+) -> Result<(String, CfTDownload), SetupError> {
     let platform_key = Platform::current().cft_platform();
     if version == "latest" {
         let response = reqwest::Client::new()
@@ -414,7 +426,10 @@ pub fn headless_shell_binary(install_dir: &Path, version: &str) -> PathBuf {
     };
     install_dir
         .join(version)
-        .join(format!("chrome-headless-shell-{}", Platform::current().cft_platform()))
+        .join(format!(
+            "chrome-headless-shell-{}",
+            Platform::current().cft_platform()
+        ))
         .join(binary)
 }
 
@@ -541,8 +556,9 @@ pub async fn download_and_install_lightpanda(
 ) -> Result<PathBuf, SetupError> {
     let release = fetch_github_release(LIGHTPANDA_REPO, version).await?;
     let platform = Platform::current();
-    let wanted = platform.lightpanda_asset_name().ok_or_else(|| {
-        SetupError::AssetNotFound {
+    let wanted = platform
+        .lightpanda_asset_name()
+        .ok_or_else(|| SetupError::AssetNotFound {
             wanted: "lightpanda-<arch>-windows (does not exist upstream)".into(),
             available: release
                 .assets
@@ -550,8 +566,7 @@ pub async fn download_and_install_lightpanda(
                 .map(|asset| asset.name.as_str())
                 .collect::<Vec<_>>()
                 .join(", "),
-        }
-    })?;
+        })?;
     let asset = release
         .assets
         .iter()
@@ -669,7 +684,8 @@ fn extract_named_zip(bytes: &[u8], target_dir: &Path, stem: &str) -> Result<Path
             continue;
         }
         let target = target_dir.join(&file_name);
-        let mut out = std::fs::File::create(&target).map_err(|error| SetupError::Io(error.to_string()))?;
+        let mut out =
+            std::fs::File::create(&target).map_err(|error| SetupError::Io(error.to_string()))?;
         std::io::copy(&mut entry, &mut out).map_err(|error| SetupError::Io(error.to_string()))?;
         return Ok(target);
     }
@@ -701,7 +717,8 @@ pub fn extract_all_zip(bytes: &[u8], target_dir: &Path) -> Result<(), SetupError
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|error| SetupError::Io(error.to_string()))?;
         }
-        let mut out = std::fs::File::create(&target).map_err(|error| SetupError::Io(error.to_string()))?;
+        let mut out =
+            std::fs::File::create(&target).map_err(|error| SetupError::Io(error.to_string()))?;
         std::io::copy(&mut entry, &mut out).map_err(|error| SetupError::Io(error.to_string()))?;
     }
     Ok(())
@@ -733,7 +750,8 @@ fn extract_named_tar_gz(
             continue;
         }
         let target = target_dir.join(&file_name);
-        let mut out = std::fs::File::create(&target).map_err(|error| SetupError::Io(error.to_string()))?;
+        let mut out =
+            std::fs::File::create(&target).map_err(|error| SetupError::Io(error.to_string()))?;
         std::io::copy(&mut entry, &mut out).map_err(|error| SetupError::Io(error.to_string()))?;
         return Ok(target);
     }
@@ -784,26 +802,54 @@ mod tests {
 
     #[test]
     fn cft_platform_keys_match_google_matrix() {
-        let platform = Platform { arch: "x86_64", os: "windows", archive_extension: "zip" };
+        let platform = Platform {
+            arch: "x86_64",
+            os: "windows",
+            archive_extension: "zip",
+        };
         assert_eq!(platform.cft_platform(), "win64");
-        let mac_arm = Platform { arch: "aarch64", os: "macos", archive_extension: "tar.gz" };
+        let mac_arm = Platform {
+            arch: "aarch64",
+            os: "macos",
+            archive_extension: "tar.gz",
+        };
         assert_eq!(mac_arm.cft_platform(), "mac-arm64");
-        let mac_intel = Platform { arch: "x86_64", os: "macos", archive_extension: "tar.gz" };
+        let mac_intel = Platform {
+            arch: "x86_64",
+            os: "macos",
+            archive_extension: "tar.gz",
+        };
         assert_eq!(mac_intel.cft_platform(), "mac-x64");
-        let linux = Platform { arch: "x86_64", os: "linux", archive_extension: "tar.gz" };
+        let linux = Platform {
+            arch: "x86_64",
+            os: "linux",
+            archive_extension: "tar.gz",
+        };
         assert_eq!(linux.cft_platform(), "linux64");
     }
 
     #[test]
     fn lightpanda_assets_exist_off_windows_only() {
-        let windows = Platform { arch: "x86_64", os: "windows", archive_extension: "zip" };
+        let windows = Platform {
+            arch: "x86_64",
+            os: "windows",
+            archive_extension: "zip",
+        };
         assert_eq!(windows.lightpanda_asset_name(), None);
-        let linux = Platform { arch: "x86_64", os: "linux", archive_extension: "tar.gz" };
+        let linux = Platform {
+            arch: "x86_64",
+            os: "linux",
+            archive_extension: "tar.gz",
+        };
         assert_eq!(
             linux.lightpanda_asset_name().as_deref(),
             Some("lightpanda-x86_64-linux")
         );
-        let mac = Platform { arch: "aarch64", os: "macos", archive_extension: "tar.gz" };
+        let mac = Platform {
+            arch: "aarch64",
+            os: "macos",
+            archive_extension: "tar.gz",
+        };
         assert_eq!(
             mac.lightpanda_asset_name().as_deref(),
             Some("lightpanda-aarch64-macos")
@@ -821,8 +867,15 @@ mod tests {
 
     #[test]
     fn asset_names_match_the_release_naming_scheme() {
-        let platform = Platform { arch: "x86_64", os: "windows", archive_extension: "zip" };
-        assert_eq!(platform.asset_name(ObscuraVariant::Full), "obscura-x86_64-windows.zip");
+        let platform = Platform {
+            arch: "x86_64",
+            os: "windows",
+            archive_extension: "zip",
+        };
+        assert_eq!(
+            platform.asset_name(ObscuraVariant::Full),
+            "obscura-x86_64-windows.zip"
+        );
         assert_eq!(
             platform.asset_name(ObscuraVariant::Stealth),
             "obscura-x86_64-windows-stealth.zip"
@@ -831,12 +884,19 @@ mod tests {
             platform.asset_name(ObscuraVariant::NoRender),
             "obscura-x86_64-windows-no-render.zip"
         );
-        let mac = Platform { arch: "aarch64", os: "macos", archive_extension: "tar.gz" };
+        let mac = Platform {
+            arch: "aarch64",
+            os: "macos",
+            archive_extension: "tar.gz",
+        };
         assert_eq!(
             mac.asset_name(ObscuraVariant::NoRenderStealth),
             "obscura-aarch64-macos-no-render-stealth.tar.gz"
         );
-        assert_eq!(mac.asset_name(ObscuraVariant::Full), "obscura-aarch64-macos.tar.gz");
+        assert_eq!(
+            mac.asset_name(ObscuraVariant::Full),
+            "obscura-aarch64-macos.tar.gz"
+        );
     }
 
     #[test]
@@ -844,18 +904,38 @@ mod tests {
         let release = Release {
             tag_name: "v0.2.5".into(),
             assets: vec![
-                ReleaseAsset { name: "obscura-aarch64-macos.tar.gz".into(), browser_download_url: "u1".into(), size: 1 },
-                ReleaseAsset { name: "obscura-x86_64-windows.zip".into(), browser_download_url: "u2".into(), size: 2 },
-                ReleaseAsset { name: "obscura-x86_64-windows-stealth.zip".into(), browser_download_url: "u3".into(), size: 3 },
+                ReleaseAsset {
+                    name: "obscura-aarch64-macos.tar.gz".into(),
+                    browser_download_url: "u1".into(),
+                    size: 1,
+                },
+                ReleaseAsset {
+                    name: "obscura-x86_64-windows.zip".into(),
+                    browser_download_url: "u2".into(),
+                    size: 2,
+                },
+                ReleaseAsset {
+                    name: "obscura-x86_64-windows-stealth.zip".into(),
+                    browser_download_url: "u3".into(),
+                    size: 3,
+                },
             ],
         };
-        let platform = Platform { arch: "x86_64", os: "windows", archive_extension: "zip" };
+        let platform = Platform {
+            arch: "x86_64",
+            os: "windows",
+            archive_extension: "zip",
+        };
         let asset = select_asset(&release, &platform, ObscuraVariant::Full).unwrap();
         assert_eq!(asset.browser_download_url, "u2");
         let stealth = select_asset(&release, &platform, ObscuraVariant::Stealth).unwrap();
         assert_eq!(stealth.browser_download_url, "u3");
         // No aarch64-windows asset exists upstream: the error lists what does.
-        let missing = Platform { arch: "aarch64", os: "windows", archive_extension: "zip" };
+        let missing = Platform {
+            arch: "aarch64",
+            os: "windows",
+            archive_extension: "zip",
+        };
         let error = select_asset(&release, &missing, ObscuraVariant::Full).unwrap_err();
         assert!(error.to_string().contains("obscura-x86_64-windows.zip"));
     }

@@ -135,14 +135,7 @@ impl CronArguments {
 
 /// The actions the tool understands.
 pub const CRON_ACTIONS: &[&str] = &[
-    "list",
-    "create",
-    "update",
-    "delete",
-    "enable",
-    "disable",
-    "run_now",
-    "status",
+    "list", "create", "update", "delete", "enable", "disable", "run_now", "status",
 ];
 
 /// Run a `cron_manage` action.
@@ -178,8 +171,7 @@ async fn list_jobs(store: &Store) -> ToolOutput {
         "count": jobs.len(),
     });
     if jobs.is_empty() {
-        return ToolOutput::ok("There are no scheduled jobs.")
-            .with_structured(structured);
+        return ToolOutput::ok("There are no scheduled jobs.").with_structured(structured);
     }
     let mut lines = vec![format!("There are {} scheduled job(s):", jobs.len())];
     for job in &jobs {
@@ -224,7 +216,10 @@ async fn status(store: &Store, arguments: &CronArguments) -> ToolOutput {
         "{} [{}] — `{}` in {}",
         job.id, job.name, job.expression, job.timezone
     )];
-    lines.push(format!("Next run: {}", job.next_run_at.as_deref().unwrap_or("not scheduled")));
+    lines.push(format!(
+        "Next run: {}",
+        job.next_run_at.as_deref().unwrap_or("not scheduled")
+    ));
     lines.push(format!(
         "Last run: {} ({})",
         job.last_run_at.as_deref().unwrap_or("never"),
@@ -341,7 +336,8 @@ async fn update_job(store: &Store, arguments: &CronArguments) -> ToolOutput {
             .unwrap_or_else(|| existing.timezone.clone());
         match CronSchedule::parse(expression, &timezone) {
             Ok(schedule) => {
-                update.next_run_at = Some(schedule.next_after(Utc::now()).map(|at| at.to_rfc3339()));
+                update.next_run_at =
+                    Some(schedule.next_after(Utc::now()).map(|at| at.to_rfc3339()));
             }
             Err(error) => {
                 let mut output = ToolOutput::error(error.to_string());
@@ -375,11 +371,7 @@ async fn delete_job(store: &Store, arguments: &CronArguments) -> ToolOutput {
 }
 
 /// Enable or disable a scheduled job.
-async fn set_enabled(
-    store: &Store,
-    arguments: &CronArguments,
-    enabled: bool,
-) -> ToolOutput {
+async fn set_enabled(store: &Store, arguments: &CronArguments, enabled: bool) -> ToolOutput {
     let Some(job_id) = arguments.job_id.as_deref() else {
         return ToolOutput::error("`job_id` is required for this action");
     };

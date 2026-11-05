@@ -41,11 +41,15 @@ impl DesiredState {
                         .unwrap_or(false)
                 })
                 .unwrap_or(false),
-            DesiredState::AtLeast(floor) => observed.map(|observed| observed >= *floor).unwrap_or(false),
-            DesiredState::AtMost(ceiling) => observed.map(|observed| observed <= *ceiling).unwrap_or(false),
-            DesiredState::FreshWithin(max_age) => {
-                now_age_minutes.map(|age| age <= f64::from(*max_age)).unwrap_or(false)
+            DesiredState::AtLeast(floor) => {
+                observed.map(|observed| observed >= *floor).unwrap_or(false)
             }
+            DesiredState::AtMost(ceiling) => observed
+                .map(|observed| observed <= *ceiling)
+                .unwrap_or(false),
+            DesiredState::FreshWithin(max_age) => now_age_minutes
+                .map(|age| age <= f64::from(*max_age))
+                .unwrap_or(false),
         }
     }
 }
@@ -202,7 +206,10 @@ impl GoalTracker {
         let mut signal = Signal::new(
             SignalKind::GoalDiscrepancy,
             format!("goal:{}:{}", goal.subject, goal.id),
-            format!("Goal `{}` is not holding: {} diverged", goal.title, goal.subject),
+            format!(
+                "Goal `{}` is not holding: {} diverged",
+                goal.title, goal.subject
+            ),
         );
         signal.severity = Severity::Notable;
         signal.detail = format!(
@@ -244,7 +251,9 @@ mod tests {
     use chrono::Utc;
 
     fn now() -> chrono::DateTime<chrono::Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).single().unwrap()
+        Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0)
+            .single()
+            .unwrap()
     }
 
     #[test]
@@ -269,42 +278,92 @@ mod tests {
     #[test]
     fn divergence_respects_grace_and_then_fires_once_per_excursion() {
         let mut tracker = GoalTracker::new();
-        let mut goal = ProactiveGoal::new("keep build green", "build:main", DesiredState::Equals("green".into()), 30, now());
+        let mut goal = ProactiveGoal::new(
+            "keep build green",
+            "build:main",
+            DesiredState::Equals("green".into()),
+            30,
+            now(),
+        );
         goal.desired = DesiredState::Equals("green".into());
         tracker.add(goal).unwrap();
 
         // In grace: red for ten minutes says nothing.
         let goal_id = tracker.goals()[0].id.clone();
         let check = tracker
-            .check(&goal_id, None, Some("red"), None, now() + chrono::Duration::minutes(10))
+            .check(
+                &goal_id,
+                None,
+                Some("red"),
+                None,
+                now() + chrono::Duration::minutes(10),
+            )
             .unwrap();
         assert!(matches!(check, GoalCheck::InGrace));
         // Past grace: a signal fires.
         let late = now() + chrono::Duration::minutes(45);
         let goal_id = tracker.goals()[0].id.clone();
-        let check = tracker.check(&goal_id, None, Some("red"), None, late).unwrap();
+        let check = tracker
+            .check(&goal_id, None, Some("red"), None, late)
+            .unwrap();
         let GoalCheck::Discrepancy(signal) = check else {
             panic!("expected discrepancy");
         };
         assert_eq!(signal.kind, SignalKind::GoalDiscrepancy);
         // The excursion is latched: checking again at the same observation
         // re-fires the reminder signal (the gate dedupes on the signature).
-        let check = tracker.check(&goal_id, None, Some("red"), None, late + chrono::Duration::minutes(5)).unwrap();
+        let check = tracker
+            .check(
+                &goal_id,
+                None,
+                Some("red"),
+                None,
+                late + chrono::Duration::minutes(5),
+            )
+            .unwrap();
         assert!(matches!(check, GoalCheck::Discrepancy(_)));
         // Recovery resets the latch.
-        let check = tracker.check(&goal_id, None, Some("green"), None, late + chrono::Duration::minutes(6)).unwrap();
+        let check = tracker
+            .check(
+                &goal_id,
+                None,
+                Some("green"),
+                None,
+                late + chrono::Duration::minutes(6),
+            )
+            .unwrap();
         assert!(matches!(check, GoalCheck::Satisfied));
         // And a fresh excursion starts its own grace window.
-        let check = tracker.check(&goal_id, None, Some("red"), None, late + chrono::Duration::minutes(7)).unwrap();
+        let check = tracker
+            .check(
+                &goal_id,
+                None,
+                Some("red"),
+                None,
+                late + chrono::Duration::minutes(7),
+            )
+            .unwrap();
         assert!(matches!(check, GoalCheck::InGrace));
     }
 
     #[test]
     fn check_all_collects_only_due_signals() {
         let mut tracker = GoalTracker::new();
-        let mut green = ProactiveGoal::new("build green", "build:main", DesiredState::Equals("green".into()), 0, now());
+        let mut green = ProactiveGoal::new(
+            "build green",
+            "build:main",
+            DesiredState::Equals("green".into()),
+            0,
+            now(),
+        );
         green.desired = DesiredState::Equals("green".into());
-        let mut fresh = ProactiveGoal::new("report fresh", "report:weekly", DesiredState::FreshWithin(10), 0, now());
+        let mut fresh = ProactiveGoal::new(
+            "report fresh",
+            "report:weekly",
+            DesiredState::FreshWithin(10),
+            0,
+            now(),
+        );
         fresh.desired = DesiredState::FreshWithin(10);
         tracker.add(green).unwrap();
         tracker.add(fresh).unwrap();
@@ -335,7 +394,15 @@ mod tests {
     #[test]
     fn duplicate_goal_ids_are_refused() {
         let mut tracker = GoalTracker::new();
-        tracker.add(ProactiveGoal::new("a", "s", DesiredState::AtLeast(1.0), 0, now())).unwrap();
+        tracker
+            .add(ProactiveGoal::new(
+                "a",
+                "s",
+                DesiredState::AtLeast(1.0),
+                0,
+                now(),
+            ))
+            .unwrap();
         let mut second = ProactiveGoal::new("b", "s", DesiredState::AtLeast(1.0), 0, now());
         second.id = tracker.goals()[0].id.clone();
         assert!(tracker.add(second).is_err());

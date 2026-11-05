@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use phoenix_durable_core::registry::{
-    Callers, DurableTool, ExtensionSpec, ReplayPolicy, ToolApi, ToolEnv, ToolControl,
-    ToolFailure, ToolFailureKind, ToolResult,
+    Callers, DurableTool, ExtensionSpec, ReplayPolicy, ToolApi, ToolControl, ToolEnv, ToolFailure,
+    ToolFailureKind, ToolResult,
 };
 use phoenix_durable_core::Ctx;
 use serde_json::json;
@@ -40,8 +40,7 @@ pub fn coding_tools_extension() -> ExtensionSpec {
 fn read_tool() -> DurableTool {
     DurableTool {
         name: "read".to_string(),
-        description: "Read a file from the workspace. Returns the text content."
-            .to_string(),
+        description: "Read a file from the workspace. Returns the text content.".to_string(),
         parameters: json!({
             "type": "object",
             "properties": { "path": { "type": "string" } },
@@ -53,7 +52,9 @@ fn read_tool() -> DurableTool {
         structured_output_schema: None,
         execute: Arc::new(|env: ToolEnv, args, _api: ToolApi, ctx: Ctx| {
             Box::pin(async move {
-                let Some(env) = env.env else { return Err(no_env()) };
+                let Some(env) = env.env else {
+                    return Err(no_env());
+                };
                 let path = args
                     .get("path")
                     .and_then(|p| p.as_str())
@@ -98,7 +99,9 @@ fn write_tool() -> DurableTool {
         structured_output_schema: None,
         execute: Arc::new(|env: ToolEnv, args, _api: ToolApi, ctx: Ctx| {
             Box::pin(async move {
-                let Some(env) = env.env else { return Err(no_env()) };
+                let Some(env) = env.env else {
+                    return Err(no_env());
+                };
                 let path = args
                     .get("path")
                     .and_then(|p| p.as_str())
@@ -147,7 +150,9 @@ fn edit_tool() -> DurableTool {
         structured_output_schema: None,
         execute: Arc::new(|env: ToolEnv, args, _api: ToolApi, ctx: Ctx| {
             Box::pin(async move {
-                let Some(env) = env.env else { return Err(no_env()) };
+                let Some(env) = env.env else {
+                    return Err(no_env());
+                };
                 let path = args
                     .get("path")
                     .and_then(|p| p.as_str())
@@ -223,7 +228,9 @@ fn bash_tool() -> DurableTool {
         structured_output_schema: None,
         execute: Arc::new(|env: ToolEnv, args, _api: ToolApi, ctx: Ctx| {
             Box::pin(async move {
-                let Some(env) = env.env else { return Err(no_env()) };
+                let Some(env) = env.env else {
+                    return Err(no_env());
+                };
                 let command = args
                     .get("command")
                     .and_then(|c| c.as_str())
@@ -277,4 +284,3 @@ fn bash_tool() -> DurableTool {
         }),
     }
 }
-

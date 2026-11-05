@@ -71,7 +71,10 @@ impl DagScheduler {
 
         for task in map.values_mut() {
             if task.state == TaskExecutionState::Created {
-                let all_deps_met = task.dependencies.iter().all(|dep| succeeded_ids.contains(dep));
+                let all_deps_met = task
+                    .dependencies
+                    .iter()
+                    .all(|dep| succeeded_ids.contains(dep));
                 if all_deps_met {
                     task.state = TaskExecutionState::Ready;
                     ready_to_queue.push(task.clone());

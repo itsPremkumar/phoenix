@@ -36,26 +36,20 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/checkpoints/{id}/diff",
-            get(
-                |State(s): State<AppState>, p: Path<String>| async move {
-                    engine_routes::checkpoint_diff(State(to_checkpoint_state(&s)), p).await
-                },
-            ),
+            get(|State(s): State<AppState>, p: Path<String>| async move {
+                engine_routes::checkpoint_diff(State(to_checkpoint_state(&s)), p).await
+            }),
         )
         .route(
             "/api/checkpoints/{id}/restore",
-            post(
-                |State(s): State<AppState>, p: Path<String>| async move {
-                    engine_routes::restore_checkpoint(State(to_checkpoint_state(&s)), p).await
-                },
-            ),
+            post(|State(s): State<AppState>, p: Path<String>| async move {
+                engine_routes::restore_checkpoint(State(to_checkpoint_state(&s)), p).await
+            }),
         )
         .route(
             "/api/checkpoints/{id}/rollback",
-            post(
-                |State(s): State<AppState>, p: Path<String>| async move {
-                    engine_routes::restore_checkpoint(State(to_checkpoint_state(&s)), p).await
-                },
-            ),
+            post(|State(s): State<AppState>, p: Path<String>| async move {
+                engine_routes::restore_checkpoint(State(to_checkpoint_state(&s)), p).await
+            }),
         )
 }

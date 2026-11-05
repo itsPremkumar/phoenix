@@ -117,7 +117,9 @@ impl MockBoot {
     }
 }
 
-fn run_boot_plan(steps: Vec<HeadlessStep>) -> phoenix_agent_terminal_ui::interactive::InteractiveOutcome {
+fn run_boot_plan(
+    steps: Vec<HeadlessStep>,
+) -> phoenix_agent_terminal_ui::interactive::InteractiveOutcome {
     std::env::remove_var("TMUX");
     let dir = tempfile::TempDir::new().expect("temp dir");
     let socket: PathBuf = dir.path().join("tui.sock");

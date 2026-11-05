@@ -265,10 +265,7 @@ impl ModelRouter {
     /// routing are retained. Enabled adapters are rebuilt from the supplied configuration,
     /// allowing an authenticated request to use an owner-resolved credential without
     /// mutating the process-wide router.
-    pub fn with_runtime_config(
-        &self,
-        config: &phoenix_config::Config,
-    ) -> PResult<Self> {
+    pub fn with_runtime_config(&self, config: &phoenix_config::Config) -> PResult<Self> {
         self.with_runtime_config_and_pin(config, None)
     }
 
@@ -289,9 +286,7 @@ impl ModelRouter {
         config: &phoenix_config::Config,
         pinned: Option<(&str, &str, &[std::net::SocketAddr])>,
     ) -> PResult<Self> {
-        let resolved = config
-            .resolve_providers()
-            .map_err(PhoenixError::Config)?;
+        let resolved = config.resolve_providers().map_err(PhoenixError::Config)?;
         let mut providers = HashMap::new();
         let mut breakers = HashMap::new();
         for provider in resolved.iter().filter(|provider| provider.enabled) {
@@ -306,7 +301,9 @@ impl ModelRouter {
                 provider.headers.clone(),
             );
             let mut adapter = match pinned {
-                Some((pinned_provider, hostname, addresses)) if pinned_provider == provider.id.as_str() => {
+                Some((pinned_provider, hostname, addresses))
+                    if pinned_provider == provider.id.as_str() =>
+                {
                     ProviderAdapter::new_with_pinned_addresses(adapter_config, hostname, addresses)?
                 }
                 _ => ProviderAdapter::new(adapter_config)?,
@@ -977,10 +974,11 @@ impl ModelRouter {
     /// failures as data so callers can distinguish an empty catalog from an
     /// unreachable provider.
     pub async fn discover_provider_models(&self) -> Vec<ProviderModelDiscovery> {
-        let results = futures_util::future::join_all(self.providers.iter().map(|(provider, entry)| {
-            discover_provider_catalog(provider.clone(), Arc::clone(&entry.adapter))
-        }))
-        .await;
+        let results =
+            futures_util::future::join_all(self.providers.iter().map(|(provider, entry)| {
+                discover_provider_catalog(provider.clone(), Arc::clone(&entry.adapter))
+            }))
+            .await;
         let mut results = results;
         results.sort_by(|left, right| left.provider.cmp(&right.provider));
         results
@@ -994,10 +992,7 @@ impl ModelRouter {
         provider: &str,
     ) -> Option<ProviderModelDiscovery> {
         let entry = self.providers.get(provider)?;
-        Some(discover_provider_catalog(
-            provider.to_owned(),
-            Arc::clone(&entry.adapter),
-        ).await)
+        Some(discover_provider_catalog(provider.to_owned(), Arc::clone(&entry.adapter)).await)
     }
 
     /// Embedding vectors for the given texts using the named model id.

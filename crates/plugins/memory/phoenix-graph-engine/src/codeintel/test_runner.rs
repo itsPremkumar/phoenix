@@ -21,7 +21,11 @@ pub struct DetectedTestCommand {
 /// executable. No scripts, custom arguments, shell strings or package-manager fallback are
 /// inferred from arbitrary source text.
 pub fn detect(root: &Path, allowlist: &[String]) -> Option<DetectedTestCommand> {
-    let allowed = |program: &str| allowlist.iter().any(|entry| entry.eq_ignore_ascii_case(program));
+    let allowed = |program: &str| {
+        allowlist
+            .iter()
+            .any(|entry| entry.eq_ignore_ascii_case(program))
+    };
 
     // Prefer the common Python test entry point when Python project markers are present.
     if root.join("pytest.ini").is_file()
@@ -124,9 +128,20 @@ mod tests {
     #[test]
     fn node_detection_requires_a_test_script_and_lockfile_for_pnpm() {
         let root = tempfile::tempdir().unwrap();
-        std::fs::write(root.path().join("package.json"), r#"{"scripts":{"test":"node test.js"}}"#).unwrap();
-        std::fs::write(root.path().join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
-        assert_eq!(detect(root.path(), &["pnpm".into()]).unwrap().program, "pnpm");
+        std::fs::write(
+            root.path().join("package.json"),
+            r#"{"scripts":{"test":"node test.js"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("pnpm-lock.yaml"),
+            "lockfileVersion: '9.0'\n",
+        )
+        .unwrap();
+        assert_eq!(
+            detect(root.path(), &["pnpm".into()]).unwrap().program,
+            "pnpm"
+        );
         assert!(detect(root.path(), &["git".into()]).is_none());
     }
 

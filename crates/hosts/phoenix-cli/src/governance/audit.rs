@@ -4,8 +4,8 @@
 //! what was said. The cursor lets an operator read "everything since I last looked".
 
 use anyhow::Result;
-use phoenix_config::{Config, ConfigError};
 pub use phoenix_config::DatabaseEngine;
+use phoenix_config::{Config, ConfigError};
 use phoenix_core::AuditKind;
 use phoenix_storage_surrealdb::AuditReadRepository;
 use std::sync::Arc;
@@ -19,9 +19,8 @@ pub async fn run(args: AuditArgs) -> Result<()> {
         Err(ConfigError::NotFound(_)) => Config::default(),
         Err(error) => return Err(error.into()),
     };
-    let surreal =
-        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
-            .map_err(anyhow::Error::msg)?;
+    let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+        .map_err(anyhow::Error::msg)?;
     let repositories =
         phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
     let repository: Arc<dyn AuditReadRepository> = Arc::clone(&repositories.audit);

@@ -10,14 +10,14 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use phoenix_config::Config;
 use phoenix_core::{
     ContentPart, PhoenixError, RiskLevel, RunId, ThreadId, ToolCall, ToolOutput, ToolSpec,
 };
 use phoenix_identity::{Action, Principal, Resource};
+use phoenix_plugins::{PhoenixTool, PhoenixToolContext};
 use phoenix_storage_surrealdb::capability_ledger::{CapabilityLedger, LedgerRecord};
 use phoenix_storage_surrealdb::{BotRepository, ConversationRepository, RunRepository};
-use phoenix_plugins::{PhoenixTool, PhoenixToolContext};
-use phoenix_config::Config;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -96,7 +96,10 @@ fn valid_item_page(limit: usize) -> bool {
     (1..=500).contains(&limit)
 }
 
-fn configured_batch_concurrency(configured: usize, requested: Option<usize>) -> Result<usize, usize> {
+fn configured_batch_concurrency(
+    configured: usize,
+    requested: Option<usize>,
+) -> Result<usize, usize> {
     let maximum = configured.clamp(1, MAX_BATCH_ITEMS);
     match requested {
         Some(value) if !(1..=maximum).contains(&value) => Err(maximum),
@@ -109,7 +112,10 @@ fn keyed_batch_id(owner_id: &str, thread_id: &str, key: &str) -> String {
     use sha2::Digest;
 
     let scoped_key = format!("phoenix.subagent-batch.v1\0{owner_id}\0{thread_id}\0{key}");
-    format!("batch_{}", hex::encode(sha2::Sha256::digest(scoped_key.as_bytes())))
+    format!(
+        "batch_{}",
+        hex::encode(sha2::Sha256::digest(scoped_key.as_bytes()))
+    )
 }
 
 fn batch_submission_digest(
@@ -256,56 +262,114 @@ async fn persist_batch_submission(
     thread_id: &ThreadId,
     input: CreateBatchRequest,
 ) -> Result<LedgerRecord, BatchSubmissionError> {
-    let subagent_type = input.subagent_type.as_deref().map(str::trim).map(str::to_owned);
-    if subagent_type.as_deref().is_some_and(|name| name.is_empty() || name.len() > 128) {
-        return Err(BatchSubmissionError::Invalid("subagent_type must be a configured Phoenix bot name of at most 128 bytes".into()));
+    let subagent_type = input
+        .subagent_type
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_owned);
+    if subagent_type
+        .as_deref()
+        .is_some_and(|name| name.is_empty() || name.len() > 128)
+    {
+        return Err(BatchSubmissionError::Invalid(
+            "subagent_type must be a configured Phoenix bot name of at most 128 bytes".into(),
+        ));
     }
     let title = input.title.trim();
     let item_count = input.items.len();
     if title.is_empty() || title.len() > 300 || item_count == 0 || item_count > MAX_BATCH_ITEMS {
-        return Err(BatchSubmissionError::Invalid("title must be non-empty (max 300 bytes) and batches may contain 1 to 100 items".into()));
+        return Err(BatchSubmissionError::Invalid(
+            "title must be non-empty (max 300 bytes) and batches may contain 1 to 100 items".into(),
+        ));
     }
     if input.items.iter().any(|item| {
-        item.label.as_deref().is_some_and(|label| label.trim().is_empty() || label.len() > 300)
-            || item.prompt.trim().is_empty() || item.prompt.len() > 32 * 1024
-    }) || total_acceptance_bytes(&input.items) > MAX_BATCH_ACCEPTANCE_BYTES {
+        item.label
+            .as_deref()
+            .is_some_and(|label| label.trim().is_empty() || label.len() > 300)
+            || item.prompt.trim().is_empty()
+            || item.prompt.len() > 32 * 1024
+    }) || total_acceptance_bytes(&input.items) > MAX_BATCH_ACCEPTANCE_BYTES
+    {
         return Err(BatchSubmissionError::Invalid("each item needs a non-empty prompt (max 32 KiB); labels must be non-empty and at most 300 bytes; acceptance criteria are limited to 256 KiB per batch".into()));
     }
     let mut keys = HashSet::new();
     if input.items.iter().any(|item| {
-        item.key.as_deref().is_some_and(|key| key.trim().is_empty() || key.len() > 128
-            || key.trim() != key || key.chars().any(char::is_control) || !keys.insert(key))
-            || !valid_acceptance_criteria(&item.acceptance_criteria)
+        item.key.as_deref().is_some_and(|key| {
+            key.trim().is_empty()
+                || key.len() > 128
+                || key.trim() != key
+                || key.chars().any(char::is_control)
+                || !keys.insert(key)
+        }) || !valid_acceptance_criteria(&item.acceptance_criteria)
     }) {
         return Err(BatchSubmissionError::Invalid("item keys must be unique and at most 128 bytes; acceptance criteria must be unique, non-empty values of at most 4,000 bytes (maximum 100)".into()));
     }
-    let requested_concurrency = effective_requested_concurrency(input.max_concurrent, input.max_running_items)
-        .map_err(|()| BatchSubmissionError::Invalid("max_concurrent and max_running_items must agree when both are supplied".into()))?;
-    let max_concurrent = configured_batch_concurrency(config.delegation.max_concurrent_children, requested_concurrency)
-        .map_err(|maximum| BatchSubmissionError::Invalid(format!("max_concurrent must be between 1 and {maximum}")))?;
-    let max_live_items = effective_live_window(input.max_live_items, item_count)
-        .map_err(|maximum| BatchSubmissionError::Invalid(format!("max_live_items must be between 1 and {maximum}")))?;
+    let requested_concurrency =
+        effective_requested_concurrency(input.max_concurrent, input.max_running_items).map_err(
+            |()| {
+                BatchSubmissionError::Invalid(
+                    "max_concurrent and max_running_items must agree when both are supplied".into(),
+                )
+            },
+        )?;
+    let max_concurrent = configured_batch_concurrency(
+        config.delegation.max_concurrent_children,
+        requested_concurrency,
+    )
+    .map_err(|maximum| {
+        BatchSubmissionError::Invalid(format!("max_concurrent must be between 1 and {maximum}"))
+    })?;
+    let max_live_items =
+        effective_live_window(input.max_live_items, item_count).map_err(|maximum| {
+            BatchSubmissionError::Invalid(format!("max_live_items must be between 1 and {maximum}"))
+        })?;
     let idempotency_key = input.idempotency_key.as_deref();
-    if idempotency_key.is_some_and(|key| key.is_empty() || key.len() > 512 || key.trim() != key || key.chars().any(char::is_control)) {
+    if idempotency_key.is_some_and(|key| {
+        key.is_empty() || key.len() > 512 || key.trim() != key || key.chars().any(char::is_control)
+    }) {
         return Err(BatchSubmissionError::Invalid("idempotency_key must be 1 to 512 bytes with no surrounding whitespace or control characters".into()));
     }
     let thread_text = thread_id.to_string();
-    let digests = idempotency_key.map(|_| batch_submission_digest_with_profile(
-        &thread_text,
-        title,
-        requested_concurrency,
-        input.max_live_items,
-        subagent_type.as_deref(),
-        &input.items,
-    )).transpose().map_err(|error| {
-        BatchSubmissionError::Storage(PhoenixError::Internal(error.to_string()))
-    })?;
+    let digests = idempotency_key
+        .map(|_| {
+            batch_submission_digest_with_profile(
+                &thread_text,
+                title,
+                requested_concurrency,
+                input.max_live_items,
+                subagent_type.as_deref(),
+                &input.items,
+            )
+        })
+        .transpose()
+        .map_err(|error| {
+            BatchSubmissionError::Storage(PhoenixError::Internal(error.to_string()))
+        })?;
     let digest = digests.as_ref().map(|(current, _)| current.as_str());
-    let id = idempotency_key.map(|key| keyed_batch_id(owner_id, &thread_text, key)).unwrap_or_else(batch_id);
+    let id = idempotency_key
+        .map(|key| keyed_batch_id(owner_id, &thread_text, key))
+        .unwrap_or_else(batch_id);
     if let Some((expected, legacy)) = digests.as_ref() {
-        match ledger.get(BATCHES, &id).await.map_err(BatchSubmissionError::Storage)? {
-            Some(existing) if batch_submission_matches(&existing, expected, legacy, subagent_type.as_deref()) => return Ok(existing),
-            Some(_) => return Err(BatchSubmissionError::Conflict("idempotency_key was already used for a different batch payload".into())),
+        match ledger
+            .get(BATCHES, &id)
+            .await
+            .map_err(BatchSubmissionError::Storage)?
+        {
+            Some(existing)
+                if batch_submission_matches(
+                    &existing,
+                    expected,
+                    legacy,
+                    subagent_type.as_deref(),
+                ) =>
+            {
+                return Ok(existing)
+            }
+            Some(_) => {
+                return Err(BatchSubmissionError::Conflict(
+                    "idempotency_key was already used for a different batch payload".into(),
+                ))
+            }
             None => {}
         }
     }
@@ -333,17 +397,40 @@ async fn persist_batch_submission(
         "status": "queued", "paused": false, "cancel_requested": false,
         "items": items, "created_at": now, "updated_at": now,
     });
-    if let Some(digest) = digest.as_deref() { body["submission_digest"] = json!(digest); }
-    match ledger.put_and_append_event(
-        BATCHES, &id, "queued", body, Some(0), "batch_created",
-        json!({"thread_id": thread_id, "item_count": item_count}),
-    ).await {
+    if let Some(digest) = digest.as_deref() {
+        body["submission_digest"] = json!(digest);
+    }
+    match ledger
+        .put_and_append_event(
+            BATCHES,
+            &id,
+            "queued",
+            body,
+            Some(0),
+            "batch_created",
+            json!({"thread_id": thread_id, "item_count": item_count}),
+        )
+        .await
+    {
         Ok((record, _)) => Ok(record),
         Err(error) => {
             if let Some((expected, legacy)) = digests.as_ref() {
-                if let Some(existing) = ledger.get(BATCHES, &id).await.map_err(BatchSubmissionError::Storage)? {
-                    if batch_submission_matches(&existing, expected, legacy, subagent_type.as_deref()) { return Ok(existing); }
-                    return Err(BatchSubmissionError::Conflict("idempotency_key was already used for a different batch payload".into()));
+                if let Some(existing) = ledger
+                    .get(BATCHES, &id)
+                    .await
+                    .map_err(BatchSubmissionError::Storage)?
+                {
+                    if batch_submission_matches(
+                        &existing,
+                        expected,
+                        legacy,
+                        subagent_type.as_deref(),
+                    ) {
+                        return Ok(existing);
+                    }
+                    return Err(BatchSubmissionError::Conflict(
+                        "idempotency_key was already used for a different batch payload".into(),
+                    ));
                 }
             }
             Err(BatchSubmissionError::Storage(error))
@@ -367,13 +454,21 @@ impl BatchTaskTool {
         bots: Option<std::sync::Arc<dyn BotRepository>>,
         recovery_notify: std::sync::Arc<Notify>,
     ) -> Self {
-        Self { config, ledger, conversations, bots, recovery_notify }
+        Self {
+            config,
+            ledger,
+            conversations,
+            bots,
+            recovery_notify,
+        }
     }
 }
 
 #[async_trait::async_trait]
 impl PhoenixTool for BatchTaskTool {
-    fn plugin_id(&self) -> &str { "phoenix.agents.subagent_batches" }
+    fn plugin_id(&self) -> &str {
+        "phoenix.agents.subagent_batches"
+    }
 
     fn spec(&self) -> ToolSpec {
         ToolSpec::new(
@@ -406,45 +501,89 @@ impl PhoenixTool for BatchTaskTool {
         ToolOutput::error("batch_task requires authenticated Phoenix invocation context")
     }
 
-    async fn execute_with_context(&self, arguments: &Value, context: &PhoenixToolContext) -> ToolOutput {
-        let Some(owner_id) = context.owner_id.as_deref().filter(|value| !value.trim().is_empty()) else {
+    async fn execute_with_context(
+        &self,
+        arguments: &Value,
+        context: &PhoenixToolContext,
+    ) -> ToolOutput {
+        let Some(owner_id) = context
+            .owner_id
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        else {
             return ToolOutput::error("batch submission requires an authenticated owner");
         };
         let Some(thread_id) = context.thread_id.as_ref() else {
             return ToolOutput::error("batch submission requires a parent thread");
         };
-        let Some(call_id) = context.call_id.as_deref().filter(|value| !value.trim().is_empty()) else {
-            return ToolOutput::error("batch submission requires a provider call id for idempotency");
+        let Some(call_id) = context
+            .call_id
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        else {
+            return ToolOutput::error(
+                "batch submission requires a provider call id for idempotency",
+            );
         };
         let Some(ledger) = self.ledger.as_ref() else {
-            return ToolOutput::error("durable subagent batches require SurrealDB capability storage");
+            return ToolOutput::error(
+                "durable subagent batches require SurrealDB capability storage",
+            );
         };
         let Some(conversations) = self.conversations.as_ref() else {
-            return ToolOutput::error("durable subagent batches require the conversation repository");
+            return ToolOutput::error(
+                "durable subagent batches require the conversation repository",
+            );
         };
-        match conversations.scoped_to(owner_id).get_thread(thread_id.clone()).await {
+        match conversations
+            .scoped_to(owner_id)
+            .get_thread(thread_id.clone())
+            .await
+        {
             Ok(Some(_)) => {}
-            Ok(None) => return ToolOutput::error("the parent thread does not exist for this owner"),
-            Err(error) => return ToolOutput::error(format!("could not validate parent thread: {error}")),
+            Ok(None) => {
+                return ToolOutput::error("the parent thread does not exist for this owner")
+            }
+            Err(error) => {
+                return ToolOutput::error(format!("could not validate parent thread: {error}"))
+            }
         }
         let mut input: CreateBatchRequest = match serde_json::from_value(arguments.clone()) {
             Ok(value) => value,
-            Err(error) => return ToolOutput::error(format!("batch arguments are invalid: {error}")),
+            Err(error) => {
+                return ToolOutput::error(format!("batch arguments are invalid: {error}"))
+            }
         };
-        let Some(name) = input.subagent_type.as_deref().map(str::trim).filter(|name| !name.is_empty()) else {
-            return ToolOutput::error("subagent_type must name an owner-scoped Phoenix bot profile");
+        let Some(name) = input
+            .subagent_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        else {
+            return ToolOutput::error(
+                "subagent_type must name an owner-scoped Phoenix bot profile",
+            );
         };
         let Some(bots) = self.bots.as_ref() else {
-            return ToolOutput::error("named subagent profiles are unavailable because bot storage is not configured");
+            return ToolOutput::error(
+                "named subagent profiles are unavailable because bot storage is not configured",
+            );
         };
         match bots.scoped_to(owner_id).get_bot_by_name(name).await {
             Ok(Some(bot)) if matches!(bot.state.as_str(), "active" | "sleeping") => {}
             Ok(Some(_)) => return ToolOutput::error("the selected bot profile is unavailable"),
-            Ok(None) => return ToolOutput::error("the selected bot profile was not found for this owner"),
-            Err(error) => return ToolOutput::error(format!("could not validate bot profile: {error}")),
+            Ok(None) => {
+                return ToolOutput::error("the selected bot profile was not found for this owner")
+            }
+            Err(error) => {
+                return ToolOutput::error(format!("could not validate bot profile: {error}"))
+            }
         }
         use sha2::Digest;
-        let idempotency_scope = context.run_id.as_ref().map(ToString::to_string)
+        let idempotency_scope = context
+            .run_id
+            .as_ref()
+            .map(ToString::to_string)
             .unwrap_or_else(|| thread_id.to_string());
         let idempotency_payload = format!("{idempotency_scope}\0{call_id}");
         input.idempotency_key = Some(format!(
@@ -452,9 +591,9 @@ impl PhoenixTool for BatchTaskTool {
             hex::encode(sha2::Sha256::digest(idempotency_payload.as_bytes()))
         ));
         let scoped_ledger = ledger.scoped_to(owner_id);
-        match persist_batch_submission(
-            &self.config, &scoped_ledger, owner_id, thread_id, input,
-        ).await {
+        match persist_batch_submission(&self.config, &scoped_ledger, owner_id, thread_id, input)
+            .await
+        {
             Ok(record) => {
                 self.recovery_notify.notify_one();
                 let summary = public_batch_summary(record.body);
@@ -465,13 +604,18 @@ impl PhoenixTool for BatchTaskTool {
                     "total_items":summary.get("total_items").cloned().unwrap_or(Value::Null),
                     "counts":summary.get("counts").cloned().unwrap_or(Value::Null)
                 });
-                ToolOutput::ok(format!("Durable subagent batch {} accepted.", result["batch_id"]))
-                    .with_structured(result)
+                ToolOutput::ok(format!(
+                    "Durable subagent batch {} accepted.",
+                    result["batch_id"]
+                ))
+                .with_structured(result)
             }
-            Err(BatchSubmissionError::Invalid(error) | BatchSubmissionError::Conflict(error)) =>
-                ToolOutput::error(error),
-            Err(BatchSubmissionError::Storage(error)) =>
-                ToolOutput::error(format!("batch submission could not be persisted: {error}")),
+            Err(BatchSubmissionError::Invalid(error) | BatchSubmissionError::Conflict(error)) => {
+                ToolOutput::error(error)
+            }
+            Err(BatchSubmissionError::Storage(error)) => {
+                ToolOutput::error(format!("batch submission could not be persisted: {error}"))
+            }
         }
     }
 }
@@ -499,7 +643,10 @@ fn effective_requested_concurrency(
 fn live_batch_item_ids(items: &[Value], max_live_items: usize) -> HashSet<String> {
     let mut live = HashSet::new();
     for item in items {
-        let status = item.get("status").and_then(Value::as_str).unwrap_or_default();
+        let status = item
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if matches!(status, "succeeded" | "failed" | "cancelled") {
             continue;
         }
@@ -543,10 +690,8 @@ fn public_batch_summary(mut body: Value) -> Value {
         // item prompts or result bodies. Phoenix currently stores batch items in the
         // batch ledger record, so compute the same compact summary before dropping
         // that internal array.
-        if let Some((total_items, counts)) = object
-            .get("items")
-            .and_then(Value::as_array)
-            .map(|items| {
+        if let Some((total_items, counts)) =
+            object.get("items").and_then(Value::as_array).map(|items| {
                 let statuses = [
                     "pending",
                     "queued",
@@ -560,9 +705,7 @@ fn public_batch_summary(mut body: Value) -> Value {
                 for status in statuses {
                     let count = items
                         .iter()
-                        .filter(|item| {
-                            item.get("status").and_then(Value::as_str) == Some(status)
-                        })
+                        .filter(|item| item.get("status").and_then(Value::as_str) == Some(status))
                         .count();
                     counts.insert(status.to_owned(), json!(count));
                 }
@@ -587,9 +730,12 @@ fn public_batch_item(
 ) -> Value {
     if let Some(object) = item.as_object_mut() {
         object.remove("prompt");
-        if let Some(result) = object.get("result").and_then(Value::as_str).map(str::to_owned) {
-            let (bounded_result, result_was_truncated) =
-                truncate_chars(&result, max_result_chars);
+        if let Some(result) = object
+            .get("result")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        {
+            let (bounded_result, result_was_truncated) = truncate_chars(&result, max_result_chars);
             let (preview, _) = truncate_chars(&result, preview_chars);
             object
                 .entry("result_preview")
@@ -598,7 +744,10 @@ fn public_batch_item(
                 .get("result_truncated")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            object.insert("result_truncated".to_string(), json!(was_already_truncated || result_was_truncated));
+            object.insert(
+                "result_truncated".to_string(),
+                json!(was_already_truncated || result_was_truncated),
+            );
             if include_result {
                 object.insert("result".to_string(), json!(bounded_result));
             }
@@ -667,7 +816,12 @@ async fn batch_agent(
         .get_bot_by_name(name)
         .await
         .map_err(crate::routes::parity::map_error)?
-        .ok_or_else(|| crate::api_error(StatusCode::NOT_FOUND, "configured subagent bot was not found"))?;
+        .ok_or_else(|| {
+            crate::api_error(
+                StatusCode::NOT_FOUND,
+                "configured subagent bot was not found",
+            )
+        })?;
     if wake_sleeping && bot.state == "sleeping" {
         bot = repository
             .wake_bot(&bot.id, actor)
@@ -798,7 +952,11 @@ async fn evaluate_batch_item_acceptance(
     if criteria.is_empty() {
         return Ok(None);
     }
-    let Some(criteria) = criteria.iter().map(Value::as_str).collect::<Option<Vec<_>>>() else {
+    let Some(criteria) = criteria
+        .iter()
+        .map(Value::as_str)
+        .collect::<Option<Vec<_>>>()
+    else {
         return Ok(None);
     };
     let Some(conversations) = state.conversation_repository.as_ref() else {
@@ -858,7 +1016,9 @@ async fn evaluate_batch_item_acceptance(
             break;
         }
     }
-    Ok(evaluate_batch_acceptance_records(&criteria, &messages, &events))
+    Ok(evaluate_batch_acceptance_records(
+        &criteria, &messages, &events,
+    ))
 }
 
 fn evaluate_batch_acceptance_records(
@@ -883,7 +1043,10 @@ fn evaluate_batch_acceptance_records(
         match event.kind.as_str() {
             "tool.requested" => {
                 let name = payload.get("tool_name").and_then(Value::as_str)?.to_owned();
-                if requests.insert(call_id.to_owned(), (name, event.seq)).is_some() {
+                if requests
+                    .insert(call_id.to_owned(), (name, event.seq))
+                    .is_some()
+                {
                     return None;
                 }
             }
@@ -982,7 +1145,8 @@ fn evaluate_batch_acceptance_records(
         });
     }
 
-    let exact_text = regex::Regex::new(r#"(?is)(?:exactly|exact(?:\s+text)?\s+of)\s+([\"'`])(.+?)\1"#).ok()?;
+    let exact_text =
+        regex::Regex::new(r#"(?is)(?:exactly|exact(?:\s+text)?\s+of)\s+([\"'`])(.+?)\1"#).ok()?;
     let artifact = regex::Regex::new(
         r#"(?i)\bfile\s+artifact\s+(?:at|path\s+is)\s+[`\"']([^`\"']+)[`\"']\s+(?:exists|is\s+present)\s+and\s+(?:is\s+)?non-empty\b"#,
     )
@@ -993,9 +1157,7 @@ fn evaluate_batch_acceptance_records(
         let lowered = criterion.to_lowercase();
         let (kind, path, expected) = if *criterion == "Auto-detected project test suite passes." {
             ("auto_test", None, None)
-        } else if lowered.contains("file")
-            && lowered.contains("read")
-            && lowered.contains("exact")
+        } else if lowered.contains("file") && lowered.contains("read") && lowered.contains("exact")
         {
             let captures = exact_text.captures(criterion)?;
             let expected = captures.get(2)?.as_str();
@@ -1014,12 +1176,8 @@ fn evaluate_batch_acceptance_records(
         };
 
         if kind == "auto_test" {
-            let (passed, evidence_text) = evaluate_auto_test_receipt(
-                &calls,
-                &requests,
-                &completions,
-                &tool_results,
-            )?;
+            let (passed, evidence_text) =
+                evaluate_auto_test_receipt(&calls, &requests, &completions, &tool_results)?;
             all_met &= passed;
             verdicts.push(json!({
                 "criterion": criterion,
@@ -1032,7 +1190,10 @@ fn evaluate_batch_acceptance_records(
 
         let mut latest_write: std::collections::HashMap<&str, &BatchToolEvidence> =
             std::collections::HashMap::new();
-        for evidence in measured.iter().filter(|evidence| evidence.name == "fs_write") {
+        for evidence in measured
+            .iter()
+            .filter(|evidence| evidence.name == "fs_write")
+        {
             let replace = latest_write
                 .get(evidence.path.as_str())
                 .is_none_or(|previous| evidence.completed_seq > previous.completed_seq);
@@ -1131,7 +1292,10 @@ fn evaluate_auto_test_receipt(
     }
     let (call_id, call, requested_seq) = candidates.pop()?;
     let args = call.arguments.as_object()?;
-    if args.keys().any(|key| !matches!(key.as_str(), "cwd" | "timeout_seconds")) {
+    if args
+        .keys()
+        .any(|key| !matches!(key.as_str(), "cwd" | "timeout_seconds"))
+    {
         return None;
     }
     if let Some(cwd) = args.get("cwd") {
@@ -1140,7 +1304,10 @@ fn evaluate_auto_test_receipt(
         }
     }
     if let Some(timeout) = args.get("timeout_seconds") {
-        if !timeout.as_u64().is_some_and(|value| (1..=600).contains(&value)) {
+        if !timeout
+            .as_u64()
+            .is_some_and(|value| (1..=600).contains(&value))
+        {
             return None;
         }
     }
@@ -1353,7 +1520,11 @@ async fn read_owned_batch(
     let ledger = ledger_for(state, principal)?;
     match ledger.get(BATCHES, id).await {
         Ok(Some(record))
-            if record.body.get("thread_id").and_then(Value::as_str).is_some_and(|value| value == thread_id.to_string()) =>
+            if record
+                .body
+                .get("thread_id")
+                .and_then(Value::as_str)
+                .is_some_and(|value| value == thread_id.to_string()) =>
         {
             Ok((ledger, record))
         }
@@ -1499,10 +1670,8 @@ async fn advance_batch(
                 match run.state.as_str() {
                     "completed" => {
                         let output = run.output.unwrap_or_default();
-                        let (stored_output, result_truncated) = truncate_chars(
-                            &output,
-                            state.config.delegation.batch_max_result_chars,
-                        );
+                        let (stored_output, result_truncated) =
+                            truncate_chars(&output, state.config.delegation.batch_max_result_chars);
                         let (result_preview, _) = truncate_chars(
                             &output,
                             state.config.delegation.batch_result_preview_chars,
@@ -1678,18 +1847,8 @@ async fn advance_batch(
     if pending.is_empty() {
         return Ok(record);
     }
-    let subagent_type = body
-        .get("subagent_type")
-        .and_then(Value::as_str);
-    let assigned_agent = match batch_agent(
-        state,
-        owner_id,
-        owner_id,
-        subagent_type,
-        true,
-    )
-    .await
-    {
+    let subagent_type = body.get("subagent_type").and_then(Value::as_str);
+    let assigned_agent = match batch_agent(state, owner_id, owner_id, subagent_type, true).await {
         Ok(agent) => agent,
         Err(response) if retryable_worker_error(&response) => return Err(response),
         Err(_) => {
@@ -1702,7 +1861,9 @@ async fn advance_batch(
                     .to_owned();
                 update_item(&mut failed, &id, |item| {
                     item["status"] = json!("failed");
-                    item["error"] = json!("The configured subagent profile is no longer available for execution.");
+                    item["error"] = json!(
+                        "The configured subagent profile is no longer available for execution."
+                    );
                     item["ended_at"] = json!(now_seconds());
                     set_acceptance_outcome(
                         item,
@@ -1921,7 +2082,9 @@ pub(crate) fn start_recovery(state: AppState) {
         return;
     };
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-        tracing::warn!("subagent batch recovery was not started because no async runtime is active");
+        tracing::warn!(
+            "subagent batch recovery was not started because no async runtime is active"
+        );
         return;
     };
     runtime.spawn(async move {
@@ -2097,18 +2260,28 @@ async fn create_batch(
     .await
     {
         Ok(record) => {
-            let batch_status = record.body.get("status").and_then(Value::as_str).unwrap_or_default();
-            if !matches!(batch_status, "completed" | "failed" | "cancelled" | "paused") {
-                spawn_batch_worker(state, owner(&principal), thread_id, record.record_id.clone());
+            let batch_status = record
+                .body
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if !matches!(
+                batch_status,
+                "completed" | "failed" | "cancelled" | "paused"
+            ) {
+                spawn_batch_worker(
+                    state,
+                    owner(&principal),
+                    thread_id,
+                    record.record_id.clone(),
+                );
             }
             (StatusCode::CREATED, Json(public_batch_summary(record.body))).into_response()
         }
         Err(BatchSubmissionError::Invalid(error)) => {
             crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, error)
         }
-        Err(BatchSubmissionError::Conflict(error)) => {
-            crate::api_error(StatusCode::CONFLICT, error)
-        }
+        Err(BatchSubmissionError::Conflict(error)) => crate::api_error(StatusCode::CONFLICT, error),
         Err(BatchSubmissionError::Storage(error)) => crate::routes::parity::map_error(error),
     }
 }
@@ -2479,14 +2652,14 @@ async fn export_results(
 #[cfg(test)]
 mod tests {
     use super::{
-        batch_submission_digest, batch_submission_digest_with_profile,
-        batch_submission_matches, configured_batch_concurrency, effective_live_window,
-        cancel_pending_item, effective_requested_concurrency, export_filename, keyed_batch_id,
-        live_batch_item_ids, public_batch_item, public_batch_summary, reset_failed_item_for_retry,
-        recover_expired_lease, retryable_worker_error, set_acceptance_outcome,
-        evaluate_auto_test_receipt, evaluate_batch_acceptance_records,
-        total_acceptance_bytes, valid_acceptance_criteria,
-        truncate_chars, valid_batch_limit, valid_item_page, CreateBatchItem,
+        batch_submission_digest, batch_submission_digest_with_profile, batch_submission_matches,
+        cancel_pending_item, configured_batch_concurrency, effective_live_window,
+        effective_requested_concurrency, evaluate_auto_test_receipt,
+        evaluate_batch_acceptance_records, export_filename, keyed_batch_id, live_batch_item_ids,
+        public_batch_item, public_batch_summary, recover_expired_lease,
+        reset_failed_item_for_retry, retryable_worker_error, set_acceptance_outcome,
+        total_acceptance_bytes, truncate_chars, valid_acceptance_criteria, valid_batch_limit,
+        valid_item_page, CreateBatchItem,
     };
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
@@ -2553,7 +2726,10 @@ mod tests {
         assert_eq!(effective_requested_concurrency(None, None), Ok(None));
         assert_eq!(effective_requested_concurrency(Some(2), None), Ok(Some(2)));
         assert_eq!(effective_requested_concurrency(None, Some(3)), Ok(Some(3)));
-        assert_eq!(effective_requested_concurrency(Some(3), Some(3)), Ok(Some(3)));
+        assert_eq!(
+            effective_requested_concurrency(Some(3), Some(3)),
+            Ok(Some(3))
+        );
         assert_eq!(effective_requested_concurrency(Some(2), Some(3)), Err(()));
     }
 
@@ -2577,7 +2753,13 @@ mod tests {
         assert_eq!(item["acceptance"]["evaluated_at"], Value::Null);
     }
 
-    fn readback_evidence(read_text: &str, fail_read: bool) -> (Vec<phoenix_storage_surrealdb::MessageRow>, Vec<phoenix_storage_surrealdb::EventRow>) {
+    fn readback_evidence(
+        read_text: &str,
+        fail_read: bool,
+    ) -> (
+        Vec<phoenix_storage_surrealdb::MessageRow>,
+        Vec<phoenix_storage_surrealdb::EventRow>,
+    ) {
         use phoenix_core::{ContentPart, ToolCall};
         use phoenix_storage_surrealdb::{EventRow, MessageRow};
 
@@ -2595,34 +2777,62 @@ mod tests {
         ];
         let messages = vec![
             MessageRow {
-                id: "assistant-1".into(), thread_id: "thread-1".into(), role: "assistant".into(),
-                parts: "[]".into(), tool_calls: Some(serde_json::to_string(&calls).unwrap()),
-                tool_call_id: None, name: None, created_at: "2026-01-01T00:00:00Z".into(), run_id: Some("run-1".into()),
+                id: "assistant-1".into(),
+                thread_id: "thread-1".into(),
+                role: "assistant".into(),
+                parts: "[]".into(),
+                tool_calls: Some(serde_json::to_string(&calls).unwrap()),
+                tool_call_id: None,
+                name: None,
+                created_at: "2026-01-01T00:00:00Z".into(),
+                run_id: Some("run-1".into()),
             },
             MessageRow {
-                id: "write-result".into(), thread_id: "thread-1".into(), role: "tool".into(),
-                parts: serde_json::to_string(&[ContentPart::text("written")]).unwrap(), tool_calls: None,
-                tool_call_id: Some("write-1".into()), name: Some("fs_write".into()),
-                created_at: "2026-01-01T00:00:01Z".into(), run_id: Some("run-1".into()),
+                id: "write-result".into(),
+                thread_id: "thread-1".into(),
+                role: "tool".into(),
+                parts: serde_json::to_string(&[ContentPart::text("written")]).unwrap(),
+                tool_calls: None,
+                tool_call_id: Some("write-1".into()),
+                name: Some("fs_write".into()),
+                created_at: "2026-01-01T00:00:01Z".into(),
+                run_id: Some("run-1".into()),
             },
             MessageRow {
-                id: "read-result".into(), thread_id: "thread-1".into(), role: "tool".into(),
-                parts: serde_json::to_string(&[ContentPart::text(read_text)]).unwrap(), tool_calls: None,
-                tool_call_id: Some("read-1".into()), name: Some("fs_read".into()),
-                created_at: "2026-01-01T00:00:02Z".into(), run_id: Some("run-1".into()),
+                id: "read-result".into(),
+                thread_id: "thread-1".into(),
+                role: "tool".into(),
+                parts: serde_json::to_string(&[ContentPart::text(read_text)]).unwrap(),
+                tool_calls: None,
+                tool_call_id: Some("read-1".into()),
+                name: Some("fs_read".into()),
+                created_at: "2026-01-01T00:00:02Z".into(),
+                run_id: Some("run-1".into()),
             },
         ];
-        let event = |seq, kind: &str, call_id: &str, tool_name: &str, is_error: Option<bool>| EventRow {
+        let event = |seq, kind: &str, call_id: &str, tool_name: &str, is_error: Option<bool>| {
+            EventRow {
             id: format!("event-{seq}"), run_id: "run-1".into(), seq, kind: kind.into(),
             severity: "info".into(), message: "tool event".into(),
             payload: json!({"call_id":call_id,"tool_name":tool_name,"is_error":is_error,"truncated":false}).to_string(),
             created_at: "2026-01-01T00:00:00Z".into(),
+        }
         };
         let events = vec![
             event(1, "tool.requested", "write-1", "fs_write", None),
             event(2, "tool.completed", "write-1", "fs_write", Some(false)),
             event(3, "tool.requested", "read-1", "fs_read", None),
-            event(4, if fail_read { "tool.failed" } else { "tool.completed" }, "read-1", "fs_read", Some(fail_read)),
+            event(
+                4,
+                if fail_read {
+                    "tool.failed"
+                } else {
+                    "tool.completed"
+                },
+                "read-1",
+                "fs_read",
+                Some(fail_read),
+            ),
         ];
         (messages, events)
     }
@@ -2630,20 +2840,19 @@ mod tests {
     #[test]
     fn acceptance_evaluator_requires_correlated_successful_exact_readback() {
         let (messages, events) = readback_evidence("hello", false);
-        let result = evaluate_batch_acceptance_records(
-            &["Read file exactly `hello`"],
-            &messages,
-            &events,
-        ).unwrap();
+        let result =
+            evaluate_batch_acceptance_records(&["Read file exactly `hello`"], &messages, &events)
+                .unwrap();
         assert_eq!(result["status"], "met");
-        assert_eq!(result["criteria"][0]["evidence_kind"], "exact_text_readback");
+        assert_eq!(
+            result["criteria"][0]["evidence_kind"],
+            "exact_text_readback"
+        );
 
         let (messages, events) = readback_evidence("different", false);
-        let result = evaluate_batch_acceptance_records(
-            &["Read file exactly `hello`"],
-            &messages,
-            &events,
-        ).unwrap();
+        let result =
+            evaluate_batch_acceptance_records(&["Read file exactly `hello`"], &messages, &events)
+                .unwrap();
         assert_eq!(result["status"], "not_met");
 
         let (messages, events) = readback_evidence("hello", false);
@@ -2673,14 +2882,16 @@ mod tests {
             &["Read file exactly `hello`"],
             &messages,
             &events,
-        ).is_none());
+        )
+        .is_none());
 
         let (messages, events) = readback_evidence("hello", false);
         assert!(evaluate_batch_acceptance_records(
             &["The implementation is production ready"],
             &messages,
             &events,
-        ).is_none());
+        )
+        .is_none());
     }
 
     #[test]
@@ -2697,9 +2908,13 @@ mod tests {
                     arguments,
                 },
             )]);
-            let requests = HashMap::from([("test-1".to_owned(), ("auto_test_and_repair".into(), 4))]);
+            let requests =
+                HashMap::from([("test-1".to_owned(), ("auto_test_and_repair".into(), 4))]);
             let completions = HashMap::from([("test-1".to_owned(), (true, false, 6))]);
-            let results = HashMap::from([("test-1".to_owned(), ("auto_test_and_repair".into(), receipt.to_string()))]);
+            let results = HashMap::from([(
+                "test-1".to_owned(),
+                ("auto_test_and_repair".into(), receipt.to_string()),
+            )]);
             (calls, requests, completions, results)
         };
         let passing = json!({
@@ -2732,13 +2947,10 @@ mod tests {
                 "timed_out":false, "truncated":true
             }),
         );
-        assert!(evaluate_auto_test_receipt(
-            &truncated.0,
-            &truncated.1,
-            &truncated.2,
-            &truncated.3,
-        )
-        .is_none());
+        assert!(
+            evaluate_auto_test_receipt(&truncated.0, &truncated.1, &truncated.2, &truncated.3,)
+                .is_none()
+        );
     }
 
     #[test]
@@ -2803,10 +3015,7 @@ mod tests {
     #[test]
     fn keyed_batch_submissions_are_stable_owner_thread_scoped_and_payload_sensitive() {
         let id = keyed_batch_id("owner-a", "thread-a", "run:tool-call");
-        assert_eq!(
-            id,
-            keyed_batch_id("owner-a", "thread-a", "run:tool-call")
-        );
+        assert_eq!(id, keyed_batch_id("owner-a", "thread-a", "run:tool-call"));
         assert_ne!(id, keyed_batch_id("owner-b", "thread-a", "run:tool-call"));
         assert_ne!(id, keyed_batch_id("owner-a", "thread-b", "run:tool-call"));
 
@@ -2840,14 +3049,26 @@ mod tests {
             acceptance_criteria: vec![],
         }];
         let (review, legacy_review) = batch_submission_digest_with_profile(
-            "thread-a", "review", None, None, Some("reviewer"), &items,
-        ).unwrap();
+            "thread-a",
+            "review",
+            None,
+            None,
+            Some("reviewer"),
+            &items,
+        )
+        .unwrap();
         let (research, _) = batch_submission_digest_with_profile(
-            "thread-a", "review", None, None, Some("researcher"), &items,
-        ).unwrap();
-        let (without_profile, legacy_without_profile) = batch_submission_digest_with_profile(
-            "thread-a", "review", None, None, None, &items,
-        ).unwrap();
+            "thread-a",
+            "review",
+            None,
+            None,
+            Some("researcher"),
+            &items,
+        )
+        .unwrap();
+        let (without_profile, legacy_without_profile) =
+            batch_submission_digest_with_profile("thread-a", "review", None, None, None, &items)
+                .unwrap();
 
         assert_ne!(review, research);
         assert_eq!(legacy_review, legacy_without_profile);
@@ -2863,8 +3084,14 @@ mod tests {
             acceptance_criteria: vec![],
         }];
         let (current, legacy) = batch_submission_digest_with_profile(
-            "thread-a", "review", None, None, Some("reviewer"), &items,
-        ).unwrap();
+            "thread-a",
+            "review",
+            None,
+            None,
+            Some("reviewer"),
+            &items,
+        )
+        .unwrap();
         let existing = super::LedgerRecord {
             collection: "thread_subagent_batch".into(),
             record_id: "batch-a".into(),
@@ -2877,10 +3104,16 @@ mod tests {
         };
 
         assert!(batch_submission_matches(
-            &existing, &current, &legacy, Some("reviewer")
+            &existing,
+            &current,
+            &legacy,
+            Some("reviewer")
         ));
         assert!(!batch_submission_matches(
-            &existing, &current, &legacy, Some("researcher")
+            &existing,
+            &current,
+            &legacy,
+            Some("researcher")
         ));
     }
 
@@ -2983,8 +3216,14 @@ mod tests {
         assert!(retryable_worker_error(
             &StatusCode::SERVICE_UNAVAILABLE.into_response()
         ));
-        assert!(retryable_worker_error(&StatusCode::CONFLICT.into_response()));
-        assert!(!retryable_worker_error(&StatusCode::NOT_FOUND.into_response()));
-        assert!(!retryable_worker_error(&StatusCode::FORBIDDEN.into_response()));
+        assert!(retryable_worker_error(
+            &StatusCode::CONFLICT.into_response()
+        ));
+        assert!(!retryable_worker_error(
+            &StatusCode::NOT_FOUND.into_response()
+        ));
+        assert!(!retryable_worker_error(
+            &StatusCode::FORBIDDEN.into_response()
+        ));
     }
 }

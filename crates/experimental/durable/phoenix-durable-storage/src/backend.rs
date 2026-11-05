@@ -129,7 +129,11 @@ pub struct SurrealStorage {
 impl SurrealStorage {
     /// Open (and migrate) the datastore at `endpoint`, selecting namespace and
     /// database. The schema applies idempotently on every open.
-    pub async fn open(endpoint: SurrealEndpoint, namespace: &str, database: &str) -> Result<Self, StorageError> {
+    pub async fn open(
+        endpoint: SurrealEndpoint,
+        namespace: &str,
+        database: &str,
+    ) -> Result<Self, StorageError> {
         let db: Db = surrealdb::engine::any::connect(endpoint.as_url())
             .await
             .map_err(|e| StorageError::Backend(format!("cannot open the datastore: {e}")))?;
@@ -261,7 +265,8 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
             seq: seq as i64,
             idx: row.idx as i64,
             conversation_id: row.conversation_id.clone(),
-            payload: serde_json::to_string(&payload).map_err(|e| StorageError::Backend(e.to_string()))?,
+            payload: serde_json::to_string(&payload)
+                .map_err(|e| StorageError::Backend(e.to_string()))?,
         };
         tx_query!(tx, "CREATE type::thing('durable_entry', $id) CONTENT $row;",
             "id" => format!("{seq}-{}", row.idx), "row" => blob);
@@ -273,7 +278,8 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
             kind: init.kind.clone(),
             version: init.version as i64,
             history_mode: history_mode_str(init.history_mode),
-            data: serde_json::to_string(&init.data).map_err(|e| StorageError::Backend(e.to_string()))?,
+            data: serde_json::to_string(&init.data)
+                .map_err(|e| StorageError::Backend(e.to_string()))?,
         };
         tx_query!(tx, "UPSERT type::thing('durable_document', [$cid, $kind]) CONTENT $row;",
             "cid" => init.conversation_id.clone(), "kind" => init.kind.clone(), "row" => blob);
@@ -285,7 +291,8 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
             kind: set.kind.clone(),
             version: set.version as i64,
             history_mode: history_mode_str(set.history_mode),
-            data: serde_json::to_string(&set.data).map_err(|e| StorageError::Backend(e.to_string()))?,
+            data: serde_json::to_string(&set.data)
+                .map_err(|e| StorageError::Backend(e.to_string()))?,
         };
         tx_query!(tx, "UPSERT type::thing('durable_document', [$cid, $kind]) CONTENT $row;",
             "cid" => set.conversation_id.clone(), "kind" => set.kind.clone(), "row" => blob);
@@ -295,7 +302,8 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
                 kind: set.kind.clone(),
                 version: set.version as i64,
                 seq: seq as i64,
-                data: serde_json::to_string(&set.data).map_err(|e| StorageError::Backend(e.to_string()))?,
+                data: serde_json::to_string(&set.data)
+                    .map_err(|e| StorageError::Backend(e.to_string()))?,
             };
             tx_query!(tx, "UPSERT type::thing('durable_document_history', [$cid, $kind, $ver]) CONTENT $row;",
                 "cid" => set.conversation_id.clone(), "kind" => set.kind.clone(),
@@ -306,7 +314,8 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
     for task in &batch.tasks {
         let blob = TaskBlob {
             id: task.id.clone(),
-            payload: serde_json::to_string(task).map_err(|e| StorageError::Backend(e.to_string()))?,
+            payload: serde_json::to_string(task)
+                .map_err(|e| StorageError::Backend(e.to_string()))?,
         };
         tx_query!(tx, "UPSERT type::thing('durable_task', $id) CONTENT $row;",
             "id" => task.id.clone(), "row" => blob);
@@ -327,7 +336,8 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
         let blob = MemoBlob {
             task_id: memo.task_id.clone(),
             key: memo.key.clone(),
-            value: serde_json::to_string(&memo.value).map_err(|e| StorageError::Backend(e.to_string()))?,
+            value: serde_json::to_string(&memo.value)
+                .map_err(|e| StorageError::Backend(e.to_string()))?,
         };
         tx_query!(tx, "UPSERT type::thing('durable_memo', [$tid, $key]) CONTENT $row;",
             "tid" => memo.task_id.clone(), "key" => memo.key.clone(), "row" => blob);
@@ -340,7 +350,9 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
     tx_query!(tx, "CREATE type::thing('durable_commit_log', $id) CONTENT $row;",
         "id" => seq.to_string(), "row" => log);
 
-    tx.commit().await.map_err(|e| query_err(format_args!("cannot commit: {e}")))?;
+    tx.commit()
+        .await
+        .map_err(|e| query_err(format_args!("cannot commit: {e}")))?;
     Ok(())
 }
 
@@ -426,8 +438,11 @@ impl StorageBackend for SurrealStorage {
         .await?;
         let documents: Vec<DocumentBlob> =
             read_all(&self.db, "SELECT * FROM durable_document;").await?;
-        let history: Vec<DocumentHistoryBlob> =
-            read_all(&self.db, "SELECT * FROM durable_document_history ORDER BY seq ASC;").await?;
+        let history: Vec<DocumentHistoryBlob> = read_all(
+            &self.db,
+            "SELECT * FROM durable_document_history ORDER BY seq ASC;",
+        )
+        .await?;
         let tasks: Vec<TaskBlob> = read_all(&self.db, "SELECT * FROM durable_task;").await?;
         let submissions: Vec<SubmissionBlob> =
             read_all(&self.db, "SELECT * FROM durable_submission;").await?;
@@ -478,7 +493,8 @@ impl StorageBackend for SurrealStorage {
         }
         for task in tasks {
             snapshot.tasks.push(
-                serde_json::from_str(&task.payload).map_err(|e| StorageError::Backend(e.to_string()))?,
+                serde_json::from_str(&task.payload)
+                    .map_err(|e| StorageError::Backend(e.to_string()))?,
             );
         }
         for submission in submissions {
@@ -625,9 +641,7 @@ impl FromStr for SurrealEndpoint {
                 path: std::path::PathBuf::from(path),
             })
         } else if s.starts_with("ws://") || s.starts_with("wss://") {
-            Ok(Self::Remote {
-                url: s.to_string(),
-            })
+            Ok(Self::Remote { url: s.to_string() })
         } else {
             Err(format!("unsupported surreal endpoint: {s}"))
         }

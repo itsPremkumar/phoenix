@@ -41,7 +41,10 @@ pub trait Connector: Send + Sync {
     fn capabilities(&self) -> ConnectorCapabilities;
 
     /// Sync cursor: fetches items newer than the cursor
-    async fn sync_incremental(&self, cursor: Option<&str>) -> Result<(Vec<IngestedItem>, Option<String>), String>;
+    async fn sync_incremental(
+        &self,
+        cursor: Option<&str>,
+    ) -> Result<(Vec<IngestedItem>, Option<String>), String>;
 
     /// Searches items in the external system
     async fn search(&self, query: &str) -> Result<Vec<IngestedItem>, String>;

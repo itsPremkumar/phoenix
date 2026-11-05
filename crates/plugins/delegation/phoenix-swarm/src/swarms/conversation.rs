@@ -329,7 +329,9 @@ impl Conversation {
         let state = self.state.lock();
         let mut turns = Vec::new();
         for m in state.messages.iter().skip(start) {
-            if m.role.as_str() == "Tool Executor" { continue }
+            if m.role.as_str() == "Tool Executor" {
+                continue;
+            }
             if let (Some(calls), Some(results)) = (&m.tool_calls, &m.tool_results) {
                 turns.push(ChatTurn {
                     role: TurnRole::Assistant,
@@ -392,10 +394,7 @@ impl Conversation {
             let mut msgs = state.messages.clone();
             while estimate_tokens(&render(&msgs)) > self.context_length && msgs.len() > 2 {
                 // Drop the oldest non-System rows.
-                let drop_idx = msgs
-                    .iter()
-                    .position(|m| m.role != "System")
-                    .unwrap_or(0);
+                let drop_idx = msgs.iter().position(|m| m.role != "System").unwrap_or(0);
                 msgs.remove(drop_idx);
             }
             render(&msgs)
@@ -419,17 +418,15 @@ impl Conversation {
         match output_type {
             OutputType::List | OutputType::Dict => Value::Array(objects),
             OutputType::Str => Value::String(self.history_string()),
-            OutputType::Final => Value::String(
-                msgs.last()
-                    .map(|m| m.content.clone())
-                    .unwrap_or_default(),
-            ),
-            OutputType::Json => Value::String(
-                serde_json::to_string(&objects).unwrap_or_else(|_| "[]".to_owned()),
-            ),
-            OutputType::Yaml => Value::String(
-                serde_json::to_string(&objects).unwrap_or_else(|_| "[]".to_owned()),
-            ),
+            OutputType::Final => {
+                Value::String(msgs.last().map(|m| m.content.clone()).unwrap_or_default())
+            }
+            OutputType::Json => {
+                Value::String(serde_json::to_string(&objects).unwrap_or_else(|_| "[]".to_owned()))
+            }
+            OutputType::Yaml => {
+                Value::String(serde_json::to_string(&objects).unwrap_or_else(|_| "[]".to_owned()))
+            }
             OutputType::DictAllExceptFirst => {
                 if !objects.is_empty() {
                     objects.remove(0);
@@ -483,7 +480,11 @@ impl Conversation {
                     .ok_or_else(|| SwarmsError::Parse("missing conversation_history".into()))?;
                 serde_json::from_value(history.clone())?
             }
-            _ => return Err(SwarmsError::Parse("conversation snapshot must be list or object".into())),
+            _ => {
+                return Err(SwarmsError::Parse(
+                    "conversation snapshot must be list or object".into(),
+                ))
+            }
         };
         self.state.lock().messages = rows;
         Ok(())
@@ -551,7 +552,8 @@ mod tests {
             Value::Array(items) => assert_eq!(items.len(), 2),
             other => panic!("expected array, got {other}"),
         }
-        assert!(conv.format(OutputType::StrAllExceptFirst)
+        assert!(conv
+            .format(OutputType::StrAllExceptFirst)
             .as_str()
             .unwrap()
             .starts_with("bot:"));

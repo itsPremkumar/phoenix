@@ -84,8 +84,14 @@ pub fn router() -> Router<AppState> {
             "/api/multimodal/requests/{request_id}/events",
             get(list_multimodal_request_events),
         )
-        .route("/api/arena/config", get(arena_config).put(update_arena_config))
-        .route("/api/arena/profiles", get(list_profiles).post(create_profile))
+        .route(
+            "/api/arena/config",
+            get(arena_config).put(update_arena_config),
+        )
+        .route(
+            "/api/arena/profiles",
+            get(list_profiles).post(create_profile),
+        )
         .route("/api/arena/runs", get(list_runs))
         .route("/api/arena/runs/{run_id}/start", post(start_run))
 }
@@ -156,7 +162,10 @@ async fn load_or_create(
     for attempt in 0..2 {
         match ledger.get(collection, id).await.map_err(map_error)? {
             Some(record) => return Ok(record),
-            None => match ledger.put(collection, id, state, initial.clone(), Some(0)).await {
+            None => match ledger
+                .put(collection, id, state, initial.clone(), Some(0))
+                .await
+            {
                 Ok(record) => return Ok(record),
                 Err(phoenix_core::PhoenixError::Invalid(message))
                     if message.starts_with("version_conflict") && attempt == 0 =>
@@ -167,7 +176,9 @@ async fn load_or_create(
             },
         }
     }
-    Err(conflict("the record was created concurrently; retry the request"))
+    Err(conflict(
+        "the record was created concurrently; retry the request",
+    ))
 }
 
 fn cards(record: &phoenix_storage_surrealdb::capability_ledger::LedgerRecord) -> Vec<Value> {
@@ -369,7 +380,8 @@ async fn create_card(
         "created_at": crate::routes::iso_now(),
         "updated_at": crate::routes::iso_now(),
     });
-    if let Err(response) = load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await {
+    if let Err(response) = load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await
+    {
         return response;
     }
     match mutate(&ledger, BOARD, BOARD_ID, |current| {
@@ -385,8 +397,14 @@ async fn create_card(
     .await
     {
         Ok(_) => {
-            let _ = journal(&ledger, BOARD, BOARD_ID, "card_created",
-                json!({"card_id": card_id, "column": column})).await;
+            let _ = journal(
+                &ledger,
+                BOARD,
+                BOARD_ID,
+                "card_created",
+                json!({"card_id": card_id, "column": column}),
+            )
+            .await;
             created(card)
         }
         Err(response) => response,
@@ -456,8 +474,14 @@ async fn update_card(
     {
         Ok(record) => {
             let to_column = target_column.unwrap_or(&from_column);
-            let _ = journal(&ledger, BOARD, BOARD_ID, "card_updated",
-                json!({"card_id": task_id, "from": from_column, "to": to_column})).await;
+            let _ = journal(
+                &ledger,
+                BOARD,
+                BOARD_ID,
+                "card_updated",
+                json!({"card_id": task_id, "from": from_column, "to": to_column}),
+            )
+            .await;
             let card = record
                 .body
                 .get("cards")
@@ -465,7 +489,9 @@ async fn update_card(
                 .and_then(|cards| {
                     cards
                         .iter()
-                        .find(|card| card.get("id").and_then(Value::as_str) == Some(task_id.as_str()))
+                        .find(|card| {
+                            card.get("id").and_then(Value::as_str) == Some(task_id.as_str())
+                        })
                         .cloned()
                 })
                 .unwrap_or(Value::Null);
@@ -480,7 +506,8 @@ async fn board_events(State(state): State<AppState>, principal: Principal) -> Re
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    if let Err(response) = load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await {
+    if let Err(response) = load_or_create(&ledger, BOARD, BOARD_ID, "active", board_initial()).await
+    {
         return response;
     }
     match ledger.events(BOARD, BOARD_ID, 0, 200).await {
@@ -494,9 +521,8 @@ async fn board_events(State(state): State<AppState>, principal: Principal) -> Re
 
 fn valid_http_endpoint(endpoint: Option<&str>) -> bool {
     endpoint.is_some_and(|endpoint| {
-        url::Url::parse(endpoint.trim()).is_ok_and(|url| {
-            matches!(url.scheme(), "https" | "http") && url.host_str().is_some()
-        })
+        url::Url::parse(endpoint.trim())
+            .is_ok_and(|url| matches!(url.scheme(), "https" | "http") && url.host_str().is_some())
     })
 }
 
@@ -670,10 +696,7 @@ async fn fail_multimodal_provider(
     multimodal_provider_failure(capability, engine, message)
 }
 
-async fn multimodal_capabilities(
-    State(state): State<AppState>,
-    principal: Principal,
-) -> Response {
+async fn multimodal_capabilities(State(state): State<AppState>, principal: Principal) -> Response {
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
         &principal,
@@ -761,12 +784,7 @@ async fn multimodal_capabilities(
         },
         "detail": "Capability status reflects configuration only; provider reachability is not probed.",
     });
-    let mut rows = vec![
-        ocr.clone(),
-        stt.clone(),
-        image_gen.clone(),
-        voice.clone(),
-    ];
+    let mut rows = vec![ocr.clone(), stt.clone(), image_gen.clone(), voice.clone()];
     rows.push(tts.clone());
     ok(json!({
         "rows": rows,
@@ -892,7 +910,9 @@ async fn queue_ocr(
                 }))
             }
             Err(_) => {
-                tracing::warn!("configured OCR vision model did not return text; advancing to the local tier");
+                tracing::warn!(
+                    "configured OCR vision model did not return text; advancing to the local tier"
+                );
                 attempts.push(json!({
                     "tier": "T1", "engine": "phoenix_vision_model", "error": "VisionModelNoText",
                     "detail": "the configured vision provider did not return extracted text",
@@ -942,16 +962,14 @@ async fn ocr_local_tier(
         phoenix_tools::ocr::ocr_local_production(&config, &image)
     })
     .await
-    .unwrap_or_else(|error| {
-        phoenix_tools::ocr::LocalOcrOutcome::Exhausted {
-            rows: vec![phoenix_tools::ocr::attempt_row(
-                "T3",
-                "tesseract",
-                "EngineError",
-                &format!("the local OCR tier could not run: {error}"),
-                Some(false),
-            )],
-        }
+    .unwrap_or_else(|error| phoenix_tools::ocr::LocalOcrOutcome::Exhausted {
+        rows: vec![phoenix_tools::ocr::attempt_row(
+            "T3",
+            "tesseract",
+            "EngineError",
+            &format!("the local OCR tier could not run: {error}"),
+            Some(false),
+        )],
     });
     attempts.extend(outcome.rows().iter().cloned());
     match &outcome {
@@ -1221,23 +1239,22 @@ async fn queue_tts(
             .map(|secret| secret.expose().to_owned()),
         ..phoenix_tools::audio::AudioConfig::default()
     };
-    let audio = match phoenix_tools::audio::synthesize(&audio_config, text, body.voice.as_deref())
-        .await
-    {
-        Ok(audio) => audio,
-        Err(_) => {
-            tracing::warn!("configured TTS provider did not return audio");
-            return fail_multimodal_provider(
-                &state,
-                &principal,
-                &execution,
-                "tts",
-                "phoenix_openai_compatible",
-                "the configured speech provider did not produce audio",
-            )
-            .await;
-        }
-    };
+    let audio =
+        match phoenix_tools::audio::synthesize(&audio_config, text, body.voice.as_deref()).await {
+            Ok(audio) => audio,
+            Err(_) => {
+                tracing::warn!("configured TTS provider did not return audio");
+                return fail_multimodal_provider(
+                    &state,
+                    &principal,
+                    &execution,
+                    "tts",
+                    "phoenix_openai_compatible",
+                    "the configured speech provider did not produce audio",
+                )
+                .await;
+            }
+        };
     if let Err(response) = finish_multimodal_execution(
         &state,
         &principal,
@@ -1337,7 +1354,10 @@ async fn list_multimodal_requests(
     }
     let limit = query.limit.unwrap_or(50);
     if !(1..=200).contains(&limit) {
-        return crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, "limit must be from 1 to 200");
+        return crate::api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "limit must be from 1 to 200",
+        );
     }
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
@@ -1392,7 +1412,10 @@ async fn list_multimodal_request_events(
     }
     let limit = query.limit.unwrap_or(50);
     if !(1..=200).contains(&limit) {
-        return crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, "limit must be from 1 to 200");
+        return crate::api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "limit must be from 1 to 200",
+        );
     }
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
@@ -1438,7 +1461,9 @@ mod multimodal_contract_tests {
     #[test]
     fn configured_multimodal_endpoints_must_be_absolute_http_urls() {
         assert!(valid_http_endpoint(Some("https://speech.example/v1/audio")));
-        assert!(valid_http_endpoint(Some("http://127.0.0.1:8080/transcribe")));
+        assert!(valid_http_endpoint(Some(
+            "http://127.0.0.1:8080/transcribe"
+        )));
         assert!(!valid_http_endpoint(None));
         assert!(!valid_http_endpoint(Some("file:///tmp/audio")));
         assert!(!valid_http_endpoint(Some("/v1/audio")));
@@ -1659,7 +1684,15 @@ async fn arena_config(State(state): State<AppState>, principal: Principal) -> Re
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    match load_or_create(&ledger, ARENA_CONFIG, ARENA_CONFIG_ID, "configured", arena_config_initial()).await {
+    match load_or_create(
+        &ledger,
+        ARENA_CONFIG,
+        ARENA_CONFIG_ID,
+        "configured",
+        arena_config_initial(),
+    )
+    .await
+    {
         Ok(record) => ok(record_json(&record)),
         Err(response) => response,
     }
@@ -1679,7 +1712,15 @@ async fn update_arena_config(
             return bad("`rounds` must be between 1 and 20");
         }
     }
-    if let Err(response) = load_or_create(&ledger, ARENA_CONFIG, ARENA_CONFIG_ID, "configured", arena_config_initial()).await {
+    if let Err(response) = load_or_create(
+        &ledger,
+        ARENA_CONFIG,
+        ARENA_CONFIG_ID,
+        "configured",
+        arena_config_initial(),
+    )
+    .await
+    {
         return response;
     }
     match mutate(&ledger, ARENA_CONFIG, ARENA_CONFIG_ID, |current| {
@@ -1694,7 +1735,14 @@ async fn update_arena_config(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, ARENA_CONFIG, ARENA_CONFIG_ID, "arena_config_updated", json!({})).await;
+            let _ = journal(
+                &ledger,
+                ARENA_CONFIG,
+                ARENA_CONFIG_ID,
+                "arena_config_updated",
+                json!({}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
@@ -1735,9 +1783,19 @@ async fn create_profile(
         "provider": body.get("provider").cloned().unwrap_or(Value::Null),
         "instructions": body.get("instructions").cloned().unwrap_or(Value::Null),
     });
-    match ledger.put(ARENA_PROFILE, &id, "ready", profile, Some(0)).await {
+    match ledger
+        .put(ARENA_PROFILE, &id, "ready", profile, Some(0))
+        .await
+    {
         Ok(record) => {
-            let _ = journal(&ledger, ARENA_PROFILE, &id, "profile_created", json!({"name": record.body["name"]})).await;
+            let _ = journal(
+                &ledger,
+                ARENA_PROFILE,
+                &id,
+                "profile_created",
+                json!({"name": record.body["name"]}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -1768,7 +1826,15 @@ async fn start_run(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let config = match load_or_create(&ledger, ARENA_CONFIG, ARENA_CONFIG_ID, "configured", arena_config_initial()).await {
+    let config = match load_or_create(
+        &ledger,
+        ARENA_CONFIG,
+        ARENA_CONFIG_ID,
+        "configured",
+        arena_config_initial(),
+    )
+    .await
+    {
         Ok(config) => config,
         Err(response) => return response,
     };
@@ -1806,10 +1872,19 @@ async fn start_run(
         "started_at": crate::routes::iso_now(),
         "config_version": config.version,
     });
-    match ledger.put(ARENA_RUN, &run_id, "running", run, Some(0)).await {
+    match ledger
+        .put(ARENA_RUN, &run_id, "running", run, Some(0))
+        .await
+    {
         Ok(record) => {
-            let _ = journal(&ledger, ARENA_RUN, &run_id, "arena_run_started",
-                json!({"profiles": record.body["profiles"]})).await;
+            let _ = journal(
+                &ledger,
+                ARENA_RUN,
+                &run_id,
+                "arena_run_started",
+                json!({"profiles": record.body["profiles"]}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),

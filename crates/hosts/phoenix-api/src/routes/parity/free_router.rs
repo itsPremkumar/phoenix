@@ -114,7 +114,10 @@ pub struct FreeRouterState {
 #[derive(Debug, Clone)]
 pub enum FreeRouterUnavailable {
     /// Every provider with models is cooling down; carries the earliest retry.
-    AllCoolingDown { count: usize, retry_after_seconds: f64 },
+    AllCoolingDown {
+        count: usize,
+        retry_after_seconds: f64,
+    },
     /// The requested model id is offered by no reachable provider.
     ModelNotOffered { model: String },
     /// No provider has discovered models yet.
@@ -244,7 +247,11 @@ impl FreeRouterState {
         let mut ordered: Vec<&String> = self
             .providers
             .keys()
-            .chain(order.iter().filter(|name| !self.providers.contains_key(*name)))
+            .chain(
+                order
+                    .iter()
+                    .filter(|name| !self.providers.contains_key(*name)),
+            )
             .collect();
         ordered.sort_by_key(|name| self.rank_key(name, now, target_provider.as_deref(), order));
         ordered.dedup();
@@ -341,7 +348,10 @@ async fn save_router_state(
     ledger: &std::sync::Arc<dyn phoenix_storage_surrealdb::CapabilityLedger>,
     state: &FreeRouterState,
 ) -> Result<(), Response> {
-    let existing = ledger.get(ROUTER_STATE, ROUTER_STATE_ID).await.map_err(map_error)?;
+    let existing = ledger
+        .get(ROUTER_STATE, ROUTER_STATE_ID)
+        .await
+        .map_err(map_error)?;
     let version = existing.as_ref().map(|record| record.version);
     ledger
         .put(
@@ -358,18 +368,13 @@ async fn save_router_state(
 
 /// The owner's configured keyless providers, in configuration order: Alpha's
 /// `free_gateways` equivalent.
-fn keyless_providers(
-    state: &AppState,
-) -> Result<Vec<(String, String)>, Response> {
-    let configured = state
-        .config
-        .resolve_providers()
-        .map_err(|error| {
-            crate::api_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                format!("the provider configuration could not be resolved: {error}"),
-            )
-        })?;
+fn keyless_providers(state: &AppState) -> Result<Vec<(String, String)>, Response> {
+    let configured = state.config.resolve_providers().map_err(|error| {
+        crate::api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("the provider configuration could not be resolved: {error}"),
+        )
+    })?;
     Ok(configured
         .into_iter()
         .filter(|provider| provider.enabled && provider.api_key.is_empty())
@@ -467,7 +472,10 @@ async fn free_chat(
     principal: Principal,
     Json(body): Json<FreeChatRequest>,
 ) -> Response {
-    if !state.auth.allows(&principal, Permission::new(Resource::Models, Action::Execute)) {
+    if !state.auth.allows(
+        &principal,
+        Permission::new(Resource::Models, Action::Execute),
+    ) {
         return crate::api_error(
             StatusCode::FORBIDDEN,
             "model execute permission is required to chat through the free router",
@@ -542,11 +550,7 @@ async fn free_chat(
             if let Some(retry_after_ms) = retry_after {
                 response["retry_after_ms"] = json!(retry_after_ms);
             }
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(response),
-            )
-                .into_response();
+            return (StatusCode::SERVICE_UNAVAILABLE, Json(response)).into_response();
         }
     };
 
@@ -565,8 +569,15 @@ async fn free_chat(
             continue;
         };
         let started = std::time::Instant::now();
-        match free_chat_completion(&http, base_url, model_id, &messages, body.max_tokens, body.temperature)
-            .await
+        match free_chat_completion(
+            &http,
+            base_url,
+            model_id,
+            &messages,
+            body.max_tokens,
+            body.temperature,
+        )
+        .await
         {
             Ok((text, completion_id)) => {
                 let latency = started.elapsed().as_secs_f64() * 1000.0;
@@ -574,11 +585,17 @@ async fn free_chat(
                 if let Err(error) = save_router_state(&ledger, &router).await {
                     return error;
                 }
-                let _ = journal(&ledger, ROUTER_STATE, ROUTER_STATE_ID, "free_chat_success", json!({
-                    "provider": provider,
-                    "model": model_id,
-                    "latency_ms": (latency * 100.0).round() / 100.0,
-                }))
+                let _ = journal(
+                    &ledger,
+                    ROUTER_STATE,
+                    ROUTER_STATE_ID,
+                    "free_chat_success",
+                    json!({
+                        "provider": provider,
+                        "model": model_id,
+                        "latency_ms": (latency * 100.0).round() / 100.0,
+                    }),
+                )
                 .await;
                 return ok(json!({
                     "text": text,
@@ -598,9 +615,15 @@ async fn free_chat(
     if let Err(error) = save_router_state(&ledger, &router).await {
         return error;
     }
-    let _ = journal(&ledger, ROUTER_STATE, ROUTER_STATE_ID, "free_chat_exhausted", json!({
-        "attempts": attempts.len(),
-    }))
+    let _ = journal(
+        &ledger,
+        ROUTER_STATE,
+        ROUTER_STATE_ID,
+        "free_chat_exhausted",
+        json!({
+            "attempts": attempts.len(),
+        }),
+    )
     .await;
     (
         StatusCode::SERVICE_UNAVAILABLE,
@@ -626,7 +649,11 @@ fn documented_models(
             }
             documented.insert(
                 entry.id.clone(),
-                entry.models.iter().map(|model| model.model_id.clone()).collect(),
+                entry
+                    .models
+                    .iter()
+                    .map(|model| model.model_id.clone())
+                    .collect(),
             );
         }
     }
@@ -640,11 +667,11 @@ fn documented_models(
 /// discovery refresh for every configured keyless provider with inconclusive
 /// probe marks, plus the durable sync stamp. Schedule this through a durable
 /// scheduled job to make it daily.
-async fn free_sync(
-    State(state): State<AppState>,
-    principal: Principal,
-) -> Response {
-    if !state.auth.allows(&principal, Permission::new(Resource::Models, Action::Admin)) {
+async fn free_sync(State(state): State<AppState>, principal: Principal) -> Response {
+    if !state
+        .auth
+        .allows(&principal, Permission::new(Resource::Models, Action::Admin))
+    {
         return crate::api_error(
             StatusCode::FORBIDDEN,
             "provider administration permission is required to sync the free catalog",
@@ -692,8 +719,16 @@ async fn free_sync(
     let mut errors = Vec::new();
     for (provider, result) in probes {
         let outcome = match result {
-            Err(_) => (false, Vec::new(), Some("discovery timed out after 12 seconds".to_string())),
-            Ok(None) => (false, Vec::new(), Some("provider is configured but absent from the active model router".to_string())),
+            Err(_) => (
+                false,
+                Vec::new(),
+                Some("discovery timed out after 12 seconds".to_string()),
+            ),
+            Ok(None) => (
+                false,
+                Vec::new(),
+                Some("provider is configured but absent from the active model router".to_string()),
+            ),
             Ok(Some(discovery)) => {
                 let models = discovery
                     .models
@@ -712,18 +747,30 @@ async fn free_sync(
         if outcome.0 {
             discovered += 1;
         }
-        router.mark_discovery(&provider, outcome.0, outcome.1, outcome.2, checked_at.clone());
+        router.mark_discovery(
+            &provider,
+            outcome.0,
+            outcome.1,
+            outcome.2,
+            checked_at.clone(),
+        );
     }
     let now_secs = chrono::Utc::now().timestamp();
     router.last_sync_at = Some(now_secs);
     if let Err(error) = save_router_state(&ledger, &router).await {
         return error;
     }
-    let _ = journal(&ledger, ROUTER_STATE, ROUTER_STATE_ID, "free_catalog_synced", json!({
-        "discovered": discovered,
-        "providers": gateways.len(),
-        "errors": errors.len(),
-    }))
+    let _ = journal(
+        &ledger,
+        ROUTER_STATE,
+        ROUTER_STATE_ID,
+        "free_catalog_synced",
+        json!({
+            "discovered": discovered,
+            "providers": gateways.len(),
+            "errors": errors.len(),
+        }),
+    )
     .await;
     ok(json!({
         "ok": errors.is_empty(),
@@ -738,11 +785,11 @@ async fn free_sync(
 /// `GET /api/models/free/router` — the router's own view: ranked eligible
 /// candidates under the current cooldowns, plus the `alpha-free`-style
 /// available-models projection Alpha's model list augments with.
-async fn free_router_view(
-    State(state): State<AppState>,
-    principal: Principal,
-) -> Response {
-    if !state.auth.allows(&principal, Permission::new(Resource::Models, Action::Read)) {
+async fn free_router_view(State(state): State<AppState>, principal: Principal) -> Response {
+    if !state
+        .auth
+        .allows(&principal, Permission::new(Resource::Models, Action::Read))
+    {
         return crate::api_error(StatusCode::FORBIDDEN, "model read permission is required");
     }
     let ledger = match ledger_for(&state, &principal) {
@@ -782,8 +829,13 @@ pub(super) async fn router_projection(
         }),
         Err(unavailable) => {
             let (reason, retry_after_ms) = match &unavailable {
-                FreeRouterUnavailable::AllCoolingDown { count, retry_after_seconds } => (
-                    format!("all {count} free provider candidate(s) are cooling down after failures"),
+                FreeRouterUnavailable::AllCoolingDown {
+                    count,
+                    retry_after_seconds,
+                } => (
+                    format!(
+                        "all {count} free provider candidate(s) are cooling down after failures"
+                    ),
                     Some((retry_after_seconds * 1000.0).round() as u64),
                 ),
                 FreeRouterUnavailable::ModelNotOffered { model } => (
@@ -791,7 +843,8 @@ pub(super) async fn router_projection(
                     None,
                 ),
                 FreeRouterUnavailable::NoDiscovery => (
-                    "no free provider candidates: discovery has not succeeded for any provider yet".to_string(),
+                    "no free provider candidates: discovery has not succeeded for any provider yet"
+                        .to_string(),
                     None,
                 ),
             };
@@ -864,7 +917,13 @@ pub(super) async fn absorb_discovery(
     let mut router = load_router_state(ledger).await?;
     let checked_at = crate::routes::iso_now();
     for (provider, ok, models, error) in outcomes {
-        router.mark_discovery(provider, *ok, models.clone(), error.clone(), checked_at.clone());
+        router.mark_discovery(
+            provider,
+            *ok,
+            models.clone(),
+            error.clone(),
+            checked_at.clone(),
+        );
     }
     save_router_state(ledger, &router).await
 }
@@ -881,7 +940,13 @@ pub fn router() -> Router<AppState> {
 mod tests {
     use super::*;
 
-    fn state_with(name: &str, healthy: Option<bool>, failures: u32, cooldown_until: f64, models: &[&str]) -> FreeRouterState {
+    fn state_with(
+        name: &str,
+        healthy: Option<bool>,
+        failures: u32,
+        cooldown_until: f64,
+        models: &[&str],
+    ) -> FreeRouterState {
         let mut state = FreeRouterState::default();
         let entry = FreeProviderState {
             healthy,
@@ -918,7 +983,10 @@ mod tests {
         state.mark_failure("a", "boom", now, now as i64);
         let second = state.providers["a"].cooldown_until - now;
         assert!(first > 0.0 && first <= COOLDOWN_MAX_SECONDS);
-        assert!(second > first * 1.5, "the window must grow: {first} then {second}");
+        assert!(
+            second > first * 1.5,
+            "the window must grow: {first} then {second}"
+        );
         for _ in 0..20 {
             state.mark_failure("a", "boom", now, now as i64);
         }
@@ -929,27 +997,46 @@ mod tests {
     #[test]
     fn an_inconclusive_probe_never_proves_death() {
         let mut state = state_with("a", None, 0, 0.0, &["m1"]);
-        state.mark_discovery("a", false, Vec::new(), Some("catalog refused".into()), "t".into());
+        state.mark_discovery(
+            "a",
+            false,
+            Vec::new(),
+            Some("catalog refused".into()),
+            "t".into(),
+        );
         assert_eq!(state.providers["a"].healthy, None);
         let mut state = state_with("a", Some(true), 0, 0.0, &["m1"]);
         state.mark_discovery("a", false, Vec::new(), None, "t".into());
-        assert_eq!(state.providers["a"].healthy, Some(true), "an observed success is not revoked by a probe");
+        assert_eq!(
+            state.providers["a"].healthy,
+            Some(true),
+            "an observed success is not revoked by a probe"
+        );
     }
 
     #[test]
     fn candidates_rank_health_then_order_and_skip_cooldowns() {
         let mut state = FreeRouterState::default();
-        let mut a = FreeProviderState { healthy: Some(false), cooldown_until: 10_000.0, ..Default::default() };
+        let mut a = FreeProviderState {
+            healthy: Some(false),
+            cooldown_until: 10_000.0,
+            ..Default::default()
+        };
         a.models = vec!["am".to_string()];
         state.providers.insert("a".to_string(), a);
-        let mut b = FreeProviderState { healthy: Some(true), ..Default::default() };
+        let mut b = FreeProviderState {
+            healthy: Some(true),
+            ..Default::default()
+        };
         b.models = vec!["bm".to_string()];
         state.providers.insert("b".to_string(), b);
         let mut c = FreeProviderState::default();
         c.models = vec!["cm".to_string()];
         state.providers.insert("c".to_string(), c);
         let order = order(&["a", "b", "c"]);
-        let pairs = state.candidates("auto", None, &order, &BTreeMap::new(), 0.0).expect("candidates");
+        let pairs = state
+            .candidates("auto", None, &order, &BTreeMap::new(), 0.0)
+            .expect("candidates");
         // `a` is cooling down and skipped; healthy `b` outranks unmeasured `c`
         // even though `a` is first in the configured order.
         assert_eq!(
@@ -964,10 +1051,16 @@ mod tests {
     #[test]
     fn all_cooling_down_reports_the_earliest_retry() {
         let mut state = FreeRouterState::default();
-        let mut a = FreeProviderState { cooldown_until: 2_000.0, ..Default::default() };
+        let mut a = FreeProviderState {
+            cooldown_until: 2_000.0,
+            ..Default::default()
+        };
         a.models = vec!["am".to_string()];
         state.providers.insert("a".to_string(), a);
-        let mut b = FreeProviderState { cooldown_until: 1_500.0, ..Default::default() };
+        let mut b = FreeProviderState {
+            cooldown_until: 1_500.0,
+            ..Default::default()
+        };
         b.models = vec!["bm".to_string()];
         state.providers.insert("b".to_string(), b);
         let order = order(&["a", "b"]);
@@ -975,7 +1068,10 @@ mod tests {
             .candidates("auto", None, &order, &BTreeMap::new(), 1_000.0)
             .expect_err("everything is cooling down");
         match error {
-            FreeRouterUnavailable::AllCoolingDown { count, retry_after_seconds } => {
+            FreeRouterUnavailable::AllCoolingDown {
+                count,
+                retry_after_seconds,
+            } => {
                 assert_eq!(count, 2);
                 assert!((retry_after_seconds - 500.0).abs() < 1.0);
             }
@@ -1003,7 +1099,9 @@ mod tests {
         let error = state
             .candidates("nope", None, &order, &BTreeMap::new(), 0.0)
             .expect_err("the model is not offered");
-        assert!(matches!(error, FreeRouterUnavailable::ModelNotOffered { model } if model == "nope"));
+        assert!(
+            matches!(error, FreeRouterUnavailable::ModelNotOffered { model } if model == "nope")
+        );
     }
 
     #[test]

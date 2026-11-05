@@ -27,9 +27,9 @@ pub use crate::records::channels;
 pub use crate::records::cognitive;
 pub use crate::records::companies;
 pub use crate::support::chunks;
+pub mod acceptance;
 pub mod company_os;
 pub mod context_windows;
-pub mod acceptance;
 pub mod conversation_repository;
 pub use crate::records::core_records;
 pub use crate::records::cron;
@@ -130,6 +130,7 @@ pub use self::capability_ledger::{
     LedgerRecord, RecordWithEvents, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
 };
 
+pub use self::acceptance::{GoalAssessment, GoalAssessmentIteration, GoalContract, GoalIntegrity};
 pub use self::capability_repository::CapabilityRepository;
 pub use self::cognitive::{
     EpisodicRow, ProceduralRow, ProspectiveRow, SemanticConflictRow, SemanticRow, Tier, WorkingRow,
@@ -139,7 +140,6 @@ pub use self::context_windows::{
     ContextWindowHit, ContextWindowMessageRow, ContextWindowRepository, ContextWindowRow,
     WindowReason,
 };
-pub use self::acceptance::{GoalAssessment, GoalAssessmentIteration, GoalContract, GoalIntegrity};
 pub use self::conversation_repository::ConversationRepository;
 pub use self::core_records::{
     ApprovalRow, ChildRunActivity, EventRow, GoalRow, MessageRow, RunRecoverySummary, RunRow,

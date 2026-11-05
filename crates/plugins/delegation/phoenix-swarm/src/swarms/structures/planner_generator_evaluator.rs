@@ -107,10 +107,12 @@ impl PlannerGeneratorEvaluator {
         request.messages.push(crate::swarms::types::ChatTurn::system(
             "You are the planner of a Planner-Generator-Evaluator harness. Decompose the task into sequential steps, each with acceptance thresholds per criterion. Respond only through the emit_plan function.",
         ));
-        request.messages.push(crate::swarms::types::ChatTurn::user(format!(
-            "Task: {task}\nMaximum steps: {}",
-            self.max_steps
-        )));
+        request
+            .messages
+            .push(crate::swarms::types::ChatTurn::user(format!(
+                "Task: {task}\nMaximum steps: {}",
+                self.max_steps
+            )));
         let value = request_json(self.ctx.llm.as_ref(), &request, "emit_plan", schema).await?;
         let mut steps: Vec<PlanStepSpec> = value
             .get("steps")
@@ -123,22 +125,36 @@ impl PlannerGeneratorEvaluator {
         // Merge default thresholds under per-step thresholds.
         for step in steps.iter_mut() {
             for (criterion, threshold) in &self.default_thresholds {
-                step.thresholds.entry(criterion.clone()).or_insert(*threshold);
+                step.thresholds
+                    .entry(criterion.clone())
+                    .or_insert(*threshold);
             }
         }
         Ok(steps)
     }
 
-    async fn generate(&self, task: &str, step: &PlanStepSpec, feedback: Option<&str>) -> Result<String> {
+    async fn generate(
+        &self,
+        task: &str,
+        step: &PlanStepSpec,
+        feedback: Option<&str>,
+    ) -> Result<String> {
         let mut request = LlmRequest::new(self.ctx.default_model.clone(), Vec::new());
         request.messages.push(crate::swarms::types::ChatTurn::system(format!(
             "You are the Generator in a Planner-Generator-Evaluator harness. Execute exactly the requested step with high quality. Harness goal: {task}"
         )));
-        let mut user = format!("Step {}: {}\n{}", step.step_number, step.title, step.description);
+        let mut user = format!(
+            "Step {}: {}\n{}",
+            step.step_number, step.title, step.description
+        );
         if let Some(feedback) = feedback {
-            user.push_str(&format!("\n\nPrevious evaluation feedback (address it):\n{feedback}"));
+            user.push_str(&format!(
+                "\n\nPrevious evaluation feedback (address it):\n{feedback}"
+            ));
         }
-        request.messages.push(crate::swarms::types::ChatTurn::user(user));
+        request
+            .messages
+            .push(crate::swarms::types::ChatTurn::user(user));
         Ok(self.ctx.llm.complete(&request).await?.content)
     }
 
@@ -166,14 +182,17 @@ impl PlannerGeneratorEvaluator {
             .iter()
             .map(|(criterion, threshold)| format!("- {criterion}: minimum {threshold}"))
             .collect();
-        request.messages.push(crate::swarms::types::ChatTurn::user(format!(
-            "Step {}: {}\nAcceptance thresholds:\n{}\n\nStep output:\n{}",
-            step.step_number,
-            step.title,
-            thresholds.join("\n"),
-            output
-        )));
-        let value = request_json(self.ctx.llm.as_ref(), &request, "evaluation_report", schema).await?;
+        request
+            .messages
+            .push(crate::swarms::types::ChatTurn::user(format!(
+                "Step {}: {}\nAcceptance thresholds:\n{}\n\nStep output:\n{}",
+                step.step_number,
+                step.title,
+                thresholds.join("\n"),
+                output
+            )));
+        let value =
+            request_json(self.ctx.llm.as_ref(), &request, "evaluation_report", schema).await?;
         let mut report: EvaluationReport =
             serde_json::from_value(value).map_err(|e| SwarmsError::Parse(e.to_string()))?;
         // Threshold enforcement is deterministic: a criterion below its threshold fails
@@ -219,7 +238,12 @@ impl PlannerGeneratorEvaluator {
             let mut passed = false;
             for _attempt in 0..self.max_retries_per_step {
                 output = self.generate(task, step, feedback.as_deref()).await?;
-                conversation.add(&format!("Generator (step {})", step.step_number), output.clone(), None, None);
+                conversation.add(
+                    &format!("Generator (step {})", step.step_number),
+                    output.clone(),
+                    None,
+                    None,
+                );
                 let report = self.evaluate(step, &output).await?;
                 conversation.add(
                     "Evaluator",
@@ -237,9 +261,7 @@ impl PlannerGeneratorEvaluator {
             if !passed {
                 return Err(SwarmsError::Run(format!(
                     "step {} '{}' failed after {} attempt(s)",
-                    step.step_number,
-                    step.title,
-                    self.max_retries_per_step
+                    step.step_number, step.title, self.max_retries_per_step
                 )));
             }
             step_outputs.push((step.step_number, output));
@@ -267,4 +289,7 @@ impl PlannerGeneratorEvaluator {
     }
 }
 
-impl_structure!(PlannerGeneratorEvaluator, SwarmType::PlannerGeneratorEvaluator);
+impl_structure!(
+    PlannerGeneratorEvaluator,
+    SwarmType::PlannerGeneratorEvaluator
+);

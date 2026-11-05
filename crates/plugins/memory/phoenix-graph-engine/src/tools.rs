@@ -7,11 +7,11 @@
 //! - `GraphOfThoughtsTool`: Non-linear deliberation (branch, merge, critique, prune)
 //! - `GraphProactiveTool`: Changefeed inspection and contradiction review
 
-use std::sync::Arc;
 use async_trait::async_trait;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_plugin_sdk::PhoenixTool;
 use serde_json::{json, Value};
+use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::compute::InProcessGraph;
@@ -165,7 +165,10 @@ impl PhoenixTool for GraphIngestTool {
             .get("source_kind")
             .and_then(|v| v.as_str())
             .unwrap_or("text");
-        let source_ref = arguments.get("source_ref").and_then(|v| v.as_str()).map(String::from);
+        let source_ref = arguments
+            .get("source_ref")
+            .and_then(|v| v.as_str())
+            .map(String::from);
         let workspace = arguments
             .get("workspace")
             .and_then(|v| v.as_str())
@@ -257,7 +260,10 @@ impl PhoenixTool for GraphComputeTool {
             for n in nodes {
                 let id = n.get("id").and_then(|v| v.as_str()).unwrap_or("");
                 let label = n.get("label").and_then(|v| v.as_str()).unwrap_or(id);
-                let duration = n.get("duration_seconds").and_then(|v| v.as_u64()).unwrap_or(0);
+                let duration = n
+                    .get("duration_seconds")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
                 graph.add_node(id, label, "node", 1.0, duration);
             }
         }
@@ -281,8 +287,14 @@ impl PhoenixTool for GraphComputeTool {
                 Err(e) => ToolOutput::error(e),
             },
             "shortest_path" => {
-                let start = arguments.get("start_node").and_then(|v| v.as_str()).unwrap_or("");
-                let target = arguments.get("target_node").and_then(|v| v.as_str()).unwrap_or("");
+                let start = arguments
+                    .get("start_node")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let target = arguments
+                    .get("target_node")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 match graph.shortest_path(start, target) {
                     Some((cost, path)) => json_output(json!({ "cost": cost, "path": path })),
                     None => ToolOutput::error("No path found between specified nodes"),
@@ -293,7 +305,10 @@ impl PhoenixTool for GraphComputeTool {
                 Err(e) => ToolOutput::error(e),
             },
             "impact_propagation" => {
-                let seed = arguments.get("start_node").and_then(|v| v.as_str()).unwrap_or("");
+                let seed = arguments
+                    .get("start_node")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 let impacted = graph.impact_propagation(seed, 4);
                 json_output(json!({ "impacted_nodes": impacted }))
             }
@@ -358,14 +373,26 @@ impl PhoenixTool for GraphOfThoughtsTool {
 
         match action {
             "create_root" => {
-                let content = arguments.get("content").and_then(|v| v.as_str()).unwrap_or("");
+                let content = arguments
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 let root_id = got.create_root(content);
                 json_output(json!({ "root_thought_id": root_id }))
             }
             "branch" => {
-                let parent_id = arguments.get("parent_id").and_then(|v| v.as_str()).unwrap_or("");
-                let content = arguments.get("content").and_then(|v| v.as_str()).unwrap_or("");
-                let score = arguments.get("score").and_then(|v| v.as_f64()).unwrap_or(0.8);
+                let parent_id = arguments
+                    .get("parent_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let content = arguments
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let score = arguments
+                    .get("score")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.8);
                 match got.branch_thought(parent_id, content, score) {
                     Ok(id) => json_output(json!({ "branch_thought_id": id })),
                     Err(e) => ToolOutput::error(e),
@@ -373,28 +400,52 @@ impl PhoenixTool for GraphOfThoughtsTool {
             }
             "merge" => {
                 let parent_ids = match arguments.get("parent_ids").and_then(|v| v.as_array()) {
-                    Some(arr) => arr.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
+                    Some(arr) => arr
+                        .iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect(),
                     None => return ToolOutput::error("Missing parent_ids array for merge"),
                 };
-                let content = arguments.get("content").and_then(|v| v.as_str()).unwrap_or("");
-                let score = arguments.get("score").and_then(|v| v.as_f64()).unwrap_or(0.9);
+                let content = arguments
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let score = arguments
+                    .get("score")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.9);
                 match got.merge_thoughts(parent_ids, content, score) {
                     Ok(id) => json_output(json!({ "merged_thought_id": id })),
                     Err(e) => ToolOutput::error(e),
                 }
             }
             "feedback_loop" => {
-                let target_id = arguments.get("parent_id").and_then(|v| v.as_str()).unwrap_or("");
-                let critique = arguments.get("critique").and_then(|v| v.as_str()).unwrap_or("");
-                let content = arguments.get("content").and_then(|v| v.as_str()).unwrap_or("");
-                let score = arguments.get("score").and_then(|v| v.as_f64()).unwrap_or(0.95);
+                let target_id = arguments
+                    .get("parent_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let critique = arguments
+                    .get("critique")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let content = arguments
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let score = arguments
+                    .get("score")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.95);
                 match got.feedback_loop(target_id, critique, content, score) {
                     Ok(id) => json_output(json!({ "refined_thought_id": id })),
                     Err(e) => ToolOutput::error(e),
                 }
             }
             "prune" => {
-                let thought_id = arguments.get("parent_id").and_then(|v| v.as_str()).unwrap_or("");
+                let thought_id = arguments
+                    .get("parent_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 got.prune_branch(thought_id);
                 json_output(json!({ "pruned": thought_id }))
             }

@@ -1,7 +1,7 @@
 //! Domain Event Notice Dispatcher and Human Follow-up Relays.
 
-use std::sync::Arc;
 use serde_json::json;
+use std::sync::Arc;
 use tracing::info;
 
 use crate::domain::model::Ticket;

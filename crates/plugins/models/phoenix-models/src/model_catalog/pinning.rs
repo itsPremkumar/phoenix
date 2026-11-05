@@ -21,7 +21,11 @@ impl PinnedTemplates {
     /// Index the compiled catalog (production use).
     #[must_use]
     pub fn from_compiled() -> Self {
-        Self::from_models(crate::model_catalog::transports::compiled_models().iter().cloned())
+        Self::from_models(
+            crate::model_catalog::transports::compiled_models()
+                .iter()
+                .cloned(),
+        )
     }
 
     /// Index an arbitrary template list (tests).

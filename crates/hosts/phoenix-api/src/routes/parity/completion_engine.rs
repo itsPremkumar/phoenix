@@ -102,11 +102,11 @@ const STOPWORDS: &[&str] = &[
     "at", "by", "with", "from", "as", "is", "are", "be", "been", "being", "it", "its", "this",
     "that", "these", "those", "i", "you", "we", "they", "he", "she", "them", "us", "my", "your",
     "our", "their", "will", "would", "can", "could", "should", "must", "may", "might", "do",
-    "does", "did", "done", "have", "has", "had", "not", "no", "yes", "so", "than", "there",
-    "here", "when", "where", "which", "who", "whom", "what", "how", "all", "any", "some",
-    "more", "most", "other", "into", "over", "under", "about", "after", "before", "again",
-    "further", "once", "please", "need", "needs", "wants", "want", "make", "makes", "made",
-    "using", "use", "used", "also", "just", "only", "very", "much", "many",
+    "does", "did", "done", "have", "has", "had", "not", "no", "yes", "so", "than", "there", "here",
+    "when", "where", "which", "who", "whom", "what", "how", "all", "any", "some", "more", "most",
+    "other", "into", "over", "under", "about", "after", "before", "again", "further", "once",
+    "please", "need", "needs", "wants", "want", "make", "makes", "made", "using", "use", "used",
+    "also", "just", "only", "very", "much", "many",
 ];
 
 /// Execution settings one check is allowed to see. Never the whole config:
@@ -226,7 +226,10 @@ pub(crate) fn digest_of(value: &Value) -> String {
 /// Digest over the obligations only. Validation findings and timestamps are
 /// deliberately excluded: re-validating is a reading, not an amendment.
 pub(crate) fn contract_digest(contract: &Value) -> String {
-    let mode = contract.get("mode").and_then(Value::as_str).unwrap_or("normal");
+    let mode = contract
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("normal");
     let version = contract.get("version").and_then(Value::as_i64).unwrap_or(1);
     let mut requirements: Vec<Value> = contract
         .get("requirements")
@@ -261,7 +264,10 @@ fn text<'a>(value: &'a Value, field: &str) -> &'a str {
 }
 
 fn bool_or(value: &Value, field: &str, fallback: bool) -> bool {
-    value.get(field).and_then(Value::as_bool).unwrap_or(fallback)
+    value
+        .get(field)
+        .and_then(Value::as_bool)
+        .unwrap_or(fallback)
 }
 
 fn int_or(value: &Value, field: &str, fallback: i64) -> i64 {
@@ -469,7 +475,10 @@ pub(crate) fn validate_contract(
 
     let mut seen_requirements = BTreeSet::new();
     for requirement in &requirements {
-        let id = requirement.get("requirement_id").and_then(Value::as_str).unwrap_or("");
+        let id = requirement
+            .get("requirement_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
         if !seen_requirements.insert(id.to_owned()) {
             findings.push(finding(
                 "duplicate_id",
@@ -654,14 +663,16 @@ pub(crate) fn validate_contract(
                 .is_some_and(|parent| parent == id)
         });
         if has_children && !bool_or(task, "integration", false) {
-            let integration_gates = gates.iter().any(|gate| {
-                text(gate, "task_id") == id && bool_or(gate, "integration", false)
-            });
+            let integration_gates = gates
+                .iter()
+                .any(|gate| text(gate, "task_id") == id && bool_or(gate, "integration", false));
             if !integration_gates {
                 findings.push(finding(
                     "parent_without_integration_gate",
                     "error",
-                    format!("parent task `{id}` has children but declares no integration criterion"),
+                    format!(
+                        "parent task `{id}` has children but declares no integration criterion"
+                    ),
                     id,
                 ));
             }
@@ -747,7 +758,11 @@ pub(crate) fn gate_status(gate: &Value) -> String {
 }
 
 pub(crate) fn task_state(task: &Value) -> String {
-    match task.get("state").and_then(Value::as_str).unwrap_or("waiting") {
+    match task
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("waiting")
+    {
         "pending" => "waiting".to_owned(),
         "in_progress" => "in_flight".to_owned(),
         other => other.to_owned(),
@@ -901,10 +916,14 @@ pub(crate) fn evaluate_freshness(
     if bool_or(evidence, "output_truncated", false) {
         return (
             "stale".into(),
-            "the captured output exceeded the ceiling, so the result was never fully observed".into(),
+            "the captured output exceeded the ceiling, so the result was never fully observed"
+                .into(),
         );
     }
-    let outcome = evidence.get("outcome").and_then(Value::as_str).unwrap_or("not_run");
+    let outcome = evidence
+        .get("outcome")
+        .and_then(Value::as_str)
+        .unwrap_or("not_run");
     if matches!(outcome, "not_run" | "invalid_configuration") {
         return (
             "unknown".into(),
@@ -1009,13 +1028,21 @@ pub(crate) fn refresh_freshness(body: &mut Value, workspace: &Path) -> Vec<Strin
         if !matches!(status.as_str(), "passed" | "stale") {
             continue;
         }
-        let current_pass = evidence_rows_for(body, gate).into_iter().rev().any(|evidence| {
-            evidence.get("outcome").and_then(Value::as_str) == Some("passed")
-                && updates
-                    .get(evidence.get("evidence_id").and_then(Value::as_str).unwrap_or(""))
-                    .map(|(freshness, _)| freshness == "current")
-                    .unwrap_or(false)
-        });
+        let current_pass = evidence_rows_for(body, gate)
+            .into_iter()
+            .rev()
+            .any(|evidence| {
+                evidence.get("outcome").and_then(Value::as_str) == Some("passed")
+                    && updates
+                        .get(
+                            evidence
+                                .get("evidence_id")
+                                .and_then(Value::as_str)
+                                .unwrap_or(""),
+                        )
+                        .map(|(freshness, _)| freshness == "current")
+                        .unwrap_or(false)
+            });
         if !current_pass {
             demote.push(index);
         }
@@ -1045,11 +1072,7 @@ fn apply_freshness(evidence: &mut Value, updates: &BTreeMap<String, (String, Str
 
 /// The latest *current* passing evidence, or `None`. This is the only
 /// predicate allowed to answer "is this gate proven right now?".
-pub(crate) fn current_passing(
-    body: &Value,
-    gate: &Value,
-    workspace: &Path,
-) -> Option<Value> {
+pub(crate) fn current_passing(body: &Value, gate: &Value, workspace: &Path) -> Option<Value> {
     evidence_rows_for(body, gate)
         .into_iter()
         .rev()
@@ -1103,7 +1126,10 @@ fn bounded_output(text: String, limit: usize) -> (String, bool) {
         start += 1;
     }
     (
-        format!("[... {omitted} earlier bytes omitted ...]\n{}", &text[start..]),
+        format!(
+            "[... {omitted} earlier bytes omitted ...]\n{}",
+            &text[start..]
+        ),
         true,
     )
 }
@@ -1135,7 +1161,10 @@ fn expectation_ok(
     if let Some(expected) = expected_exit {
         if let Some(actual) = exit_code {
             if actual != expected {
-                return (false, format!("expected exit code {expected}, got {actual}"));
+                return (
+                    false,
+                    format!("expected exit code {expected}, got {actual}"),
+                );
             }
         } else if expected != 0 {
             return (
@@ -1174,7 +1203,10 @@ fn expectation_ok(
             format!("forbidden markers present in output: {present:?}"),
         );
     }
-    if let (Some(min), Some(size)) = (expectation.get("min_bytes").and_then(Value::as_u64), size_bytes) {
+    if let (Some(min), Some(size)) = (
+        expectation.get("min_bytes").and_then(Value::as_u64),
+        size_bytes,
+    ) {
         if size < min {
             return (
                 false,
@@ -1182,7 +1214,10 @@ fn expectation_ok(
             );
         }
     }
-    if let (Some(max), Some(size)) = (expectation.get("max_bytes").and_then(Value::as_u64), size_bytes) {
+    if let (Some(max), Some(size)) = (
+        expectation.get("max_bytes").and_then(Value::as_u64),
+        size_bytes,
+    ) {
         if size > max {
             return (
                 false,
@@ -1355,9 +1390,7 @@ async fn execute_file(gate: &Value, settings: &CheckSettings) -> CheckResult {
     let size = metadata.len();
     let text = match read_text(&path) {
         Ok(text) => text,
-        Err(error) => {
-            return CheckResult::failed(format!("could not read `{relative}`: {error}"))
-        }
+        Err(error) => return CheckResult::failed(format!("could not read `{relative}`: {error}")),
     };
     let mut expectation = gate
         .get("expectation")
@@ -1400,7 +1433,11 @@ async fn execute_artifact(gate: &Value, settings: &CheckSettings) -> CheckResult
         return CheckResult::invalid("artifact gate declares no path");
     }
     let format = parameter(&parameters, "format").to_ascii_lowercase();
-    let format = if format.is_empty() { "text".to_owned() } else { format };
+    let format = if format.is_empty() {
+        "text".to_owned()
+    } else {
+        format
+    };
     if !matches!(format.as_str(), "text" | "json" | "markdown" | "csv") {
         return CheckResult::invalid(format!("unknown artifact format `{format}`"));
     }
@@ -1419,9 +1456,7 @@ async fn execute_artifact(gate: &Value, settings: &CheckSettings) -> CheckResult
     let text = match read_text(&path) {
         Ok(text) => text,
         Err(error) => {
-            return CheckResult::failed(format!(
-                "could not read artifact `{relative}`: {error}"
-            ))
+            return CheckResult::failed(format!("could not read artifact `{relative}`: {error}"))
         }
     };
     if format == "json" {
@@ -1586,7 +1621,11 @@ async fn execute_command(gate: &Value, settings: &CheckSettings) -> CheckResult 
     let outcome = if ok { "passed" } else { "failed" };
     CheckResult {
         outcome,
-        reason: if reason.is_empty() { exit_reason } else { reason },
+        reason: if reason.is_empty() {
+            exit_reason
+        } else {
+            reason
+        },
         exit_code,
         output: if ok { String::new() } else { preview(&bounded) },
         output_truncated: false,
@@ -1608,16 +1647,16 @@ async fn execute_api(gate: &Value, settings: &CheckSettings) -> CheckResult {
     let parameters = gate.get("parameters").cloned().unwrap_or_else(|| json!({}));
     let url = parameter(&parameters, "url");
     if !url.starts_with("http://") && !url.starts_with("https://") {
-        return CheckResult::invalid(format!(
-            "url `{url}` must be an absolute http(s) URL"
-        ));
+        return CheckResult::invalid(format!("url `{url}` must be an absolute http(s) URL"));
     }
     let method = parameter(&parameters, "method").to_ascii_uppercase();
-    let method = if method.is_empty() { "GET".to_owned() } else { method };
+    let method = if method.is_empty() {
+        "GET".to_owned()
+    } else {
+        method
+    };
     if !matches!(method.as_str(), "GET" | "HEAD") {
-        return CheckResult::invalid(format!(
-            "method `{method}` is not a read-only HTTP verb"
-        ));
+        return CheckResult::invalid(format!("method `{method}` is not a read-only HTTP verb"));
     }
     let client = match reqwest::Client::builder().timeout(settings.timeout).build() {
         Ok(client) => client,
@@ -1650,13 +1689,7 @@ async fn execute_api(gate: &Value, settings: &CheckSettings) -> CheckResult {
         .get("expectation")
         .cloned()
         .unwrap_or_else(|| json!({}));
-    let (ok, reason) = expectation_ok(
-        &expectation,
-        None,
-        &bounded,
-        None,
-        Some(status),
-    );
+    let (ok, reason) = expectation_ok(&expectation, None, &bounded, None, Some(status));
     CheckResult {
         outcome: if ok { "passed" } else { "failed" },
         reason,
@@ -1771,10 +1804,17 @@ pub(crate) fn insert_evidence(body: &mut Value, gate_id_value: &str, evidence: V
             if !gate
                 .get("evidence_ids")
                 .and_then(Value::as_array)
-                .map(|ids| ids.iter().any(|id| id.as_str() == Some(evidence_id.as_str())))
+                .map(|ids| {
+                    ids.iter()
+                        .any(|id| id.as_str() == Some(evidence_id.as_str()))
+                })
                 .unwrap_or(false)
             {
-                if !gate.get("evidence_ids").map(Value::is_array).unwrap_or(false) {
+                if !gate
+                    .get("evidence_ids")
+                    .map(Value::is_array)
+                    .unwrap_or(false)
+                {
                     gate["evidence_ids"] = json!([]);
                 }
                 if let Some(ids) = gate.get_mut("evidence_ids").and_then(Value::as_array_mut) {
@@ -1833,9 +1873,9 @@ pub(crate) fn extract_request_clauses(request: &str) -> Vec<String> {
                 break;
             }
         }
-        let text = text.trim().trim_matches(|character: char| {
-            matches!(character, ' ' | ',' | ':' | '!' | '?' | '.')
-        });
+        let text = text
+            .trim()
+            .trim_matches(|character: char| matches!(character, ' ' | ',' | ':' | '!' | '?' | '.'));
         if text.split_whitespace().count() >= 3 {
             clauses.push(text.to_owned());
         }
@@ -1851,7 +1891,10 @@ fn clause_covered(clause: &str, requirement: &Value) -> bool {
     if clause_tokens.is_empty() || intent_tokens.is_empty() {
         return false;
     }
-    if intent.to_ascii_lowercase().contains(&clause.to_ascii_lowercase()) {
+    if intent
+        .to_ascii_lowercase()
+        .contains(&clause.to_ascii_lowercase())
+    {
         return true;
     }
     let overlap = clause_tokens
@@ -1863,10 +1906,7 @@ fn clause_covered(clause: &str, requirement: &Value) -> bool {
 
 /// Three-valued verdict per requirement. An unreviewed requirement is
 /// `unverified`, never `met`.
-pub(crate) fn requirement_statuses(
-    body: &Value,
-    workspace: &Path,
-) -> BTreeMap<String, String> {
+pub(crate) fn requirement_statuses(body: &Value, workspace: &Path) -> BTreeMap<String, String> {
     let requirements = body
         .get("contract")
         .and_then(|contract| contract.get("requirements"))
@@ -1898,7 +1938,10 @@ pub(crate) fn requirement_statuses(
         let mut not_met = false;
         let mut unverified = false;
         for gate_id_value in bound {
-            let Some(gate) = gates.iter().find(|gate| gate_id(gate) == Some(gate_id_value)) else {
+            let Some(gate) = gates
+                .iter()
+                .find(|gate| gate_id(gate) == Some(gate_id_value))
+            else {
                 unverified = true;
                 continue;
             };
@@ -2020,7 +2063,9 @@ fn decide_target(blockers: &[Value]) -> &'static str {
         .collect();
     if kinds.contains("abandoned")
         || codes.contains("dispatch.unknown")
-        || codes.iter().any(|code| code.starts_with("dispatch.unresolved"))
+        || codes
+            .iter()
+            .any(|code| code.starts_with("dispatch.unresolved"))
     {
         return "handoff_required";
     }
@@ -2186,10 +2231,26 @@ pub(crate) fn evaluate_final(
                 "omitted",
                 "a visible decision to skip it, not a pass".to_owned(),
             ),
-            "stale" => ("gate.stale".to_owned(), "unverified", "has stale evidence and must be re-run".to_owned()),
-            "blocked" => ("gate.blocked".to_owned(), "blocked", format!("is blocked: {}", text(gate, "last_failure"))),
-            "failed" => ("gate.failed".to_owned(), "failed", format!("failed: {}", text(gate, "last_failure"))),
-            _ => ("gate.not_proven".to_owned(), "unverified", format!("is {status} — not run is never a pass")),
+            "stale" => (
+                "gate.stale".to_owned(),
+                "unverified",
+                "has stale evidence and must be re-run".to_owned(),
+            ),
+            "blocked" => (
+                "gate.blocked".to_owned(),
+                "blocked",
+                format!("is blocked: {}", text(gate, "last_failure")),
+            ),
+            "failed" => (
+                "gate.failed".to_owned(),
+                "failed",
+                format!("failed: {}", text(gate, "last_failure")),
+            ),
+            _ => (
+                "gate.not_proven".to_owned(),
+                "unverified",
+                format!("is {status} — not run is never a pass"),
+            ),
         };
         blockers.push(blocker(
             &code,
@@ -2208,7 +2269,10 @@ pub(crate) fn evaluate_final(
         match state.as_str() {
             "abandoned" => blockers.push(blocker(
                 "task.abandoned",
-                format!("task `{id}` was abandoned: {}", text(task, "blocked_reason")),
+                format!(
+                    "task `{id}` was abandoned: {}",
+                    text(task, "blocked_reason")
+                ),
                 id,
                 "abandoned",
             )),
@@ -2232,7 +2296,9 @@ pub(crate) fn evaluate_final(
                         ids.iter()
                             .filter_map(Value::as_str)
                             .filter(|gate_id_value| {
-                                gates.iter().find(|gate| gate_id(gate) == Some(*gate_id_value))
+                                gates
+                                    .iter()
+                                    .find(|gate| gate_id(gate) == Some(*gate_id_value))
                                     .map(|gate| {
                                         bool_or(gate, "required", true)
                                             && current_passing(body, gate, workspace).is_none()
@@ -2245,7 +2311,10 @@ pub(crate) fn evaluate_final(
                 let detail = if unproven.is_empty() {
                     "every required gate passes, but the task has not been verified — verify it after the worker returns".to_owned()
                 } else {
-                    format!("required gates without current passing evidence: {}", unproven.join(", "))
+                    format!(
+                        "required gates without current passing evidence: {}",
+                        unproven.join(", ")
+                    )
                 };
                 blockers.push(blocker(
                     "task.unverified",
@@ -2277,7 +2346,9 @@ pub(crate) fn evaluate_final(
             if !proven {
                 blockers.push(blocker(
                     "output.unproven",
-                    format!("task `{id}` declares outputs with no current passing gate proving them"),
+                    format!(
+                        "task `{id}` declares outputs with no current passing gate proving them"
+                    ),
                     id,
                     "unverified",
                 ));
@@ -2520,10 +2591,7 @@ mod tests {
 
     #[test]
     fn canonical_json_sorts_keys() {
-        assert_eq!(
-            canonical_json(&json!({"b": 1, "a": 2})),
-            r#"{"a":2,"b":1}"#
-        );
+        assert_eq!(canonical_json(&json!({"b": 1, "a": 2})), r#"{"a":2,"b":1}"#);
     }
 
     #[test]
@@ -2539,7 +2607,8 @@ mod tests {
 
     #[test]
     fn clauses_are_split_and_short_fragments_dropped() {
-        let clauses = extract_request_clauses("Thanks!\n- Write the report\n- publish the dashboard");
+        let clauses =
+            extract_request_clauses("Thanks!\n- Write the report\n- publish the dashboard");
         assert_eq!(clauses, vec!["Write the report", "publish the dashboard"]);
     }
 }

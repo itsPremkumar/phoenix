@@ -1,7 +1,7 @@
 //! Reliable Outbox Delivery Loop with Exponential Backoff.
 
-use std::sync::Arc;
 use async_trait::async_trait;
+use std::sync::Arc;
 use tracing::{error, info, warn};
 
 use crate::domain::model::OutboxItem;
@@ -73,7 +73,10 @@ impl OutboxDeliveryWorker {
         {
             Ok(receipt) => {
                 info!(outbox_id = %item.id, "outbox item delivered successfully");
-                let _ = self.repo.mark_outbox_delivered(&item.id, Some(receipt)).await;
+                let _ = self
+                    .repo
+                    .mark_outbox_delivered(&item.id, Some(receipt))
+                    .await;
             }
             Err(err) => {
                 let attempts = item.attempts + 1;

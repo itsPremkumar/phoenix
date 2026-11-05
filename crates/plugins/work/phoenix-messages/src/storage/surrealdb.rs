@@ -1,15 +1,13 @@
 //! SurrealDB storage adapter for Messages and Group Rooms.
 
-use std::sync::Arc;
-use tokio::sync::RwLock;
 use async_trait::async_trait;
 use phoenix_core::Result;
 use phoenix_storage_surrealdb::Store;
+use std::sync::Arc;
+use tokio::sync::RwLock;
 
-use crate::domain::{
-    ChatMessage, DmThread, GroupRoom, MemberPresence, RoomActivity,
-};
 use super::repository::MessagesPluginRepository;
+use crate::domain::{ChatMessage, DmThread, GroupRoom, MemberPresence, RoomActivity};
 
 pub struct SurrealMessagesStore {
     #[allow(dead_code)]
@@ -37,7 +35,15 @@ impl SurrealMessagesStore {
         if rooms.is_empty() {
             let r1 = GroupRoom::new("merge-src", vec!["phoenix".into(), "coder".into()]);
             let r2 = GroupRoom::new("merge-dst", vec!["phoenix".into(), "reviewer".into()]);
-            let r3 = GroupRoom::new("general", vec!["phoenix".into(), "coder".into(), "researcher".into(), "reviewer".into()]);
+            let r3 = GroupRoom::new(
+                "general",
+                vec![
+                    "phoenix".into(),
+                    "coder".into(),
+                    "researcher".into(),
+                    "reviewer".into(),
+                ],
+            );
 
             rooms.extend([r1, r2, r3]);
 
@@ -55,7 +61,8 @@ impl SurrealMessagesStore {
                 "coder",
                 "Reviewing latest patch sets and dependency trees.",
                 "action",
-            ).in_room("merge-src");
+            )
+            .in_room("merge-src");
             m2.read = Some(true);
 
             let mut m3 = ChatMessage::new(
@@ -63,7 +70,8 @@ impl SurrealMessagesStore {
                 "phoenix",
                 "Target merge destination channel initialized. All verified changes land here.",
                 "update",
-            ).in_room("merge-dst");
+            )
+            .in_room("merge-dst");
             m3.read = Some(true);
 
             msgs.extend([m1, m2, m3]);

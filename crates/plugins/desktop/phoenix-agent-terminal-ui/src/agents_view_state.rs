@@ -106,7 +106,8 @@ fn daemon_aliases(summary: &Value) -> Vec<String> {
     if get_str(summary, "runtimeKind") == Some("subagent") && summary.get("rlmChildId").is_some() {
         // The roster entry's agentId is the parent-qualified child id (TS computes it client-side;
         // phoenix-agent-types owns the one formula).
-        let agent_id = phoenix_agent_types::daemon::agent_roster::roster_agent_id_for_summary(summary);
+        let agent_id =
+            phoenix_agent_types::daemon::agent_roster::roster_agent_id_for_summary(summary);
         aliases.push(format!("agent:{agent_id}"));
     }
     if let Some(file) = get_str(summary, "sessionFile") {

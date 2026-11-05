@@ -101,4 +101,3 @@ fn split_segments(command: &str) -> Vec<String> {
 fn collapse_whitespace(segment: &str) -> String {
     segment.split_whitespace().collect::<Vec<_>>().join(" ")
 }
-

@@ -660,9 +660,9 @@ impl Sampler {
         }
         self.internet_refreshed_at = Some(now);
         let address = format!("{INTERNET_PROBE_HOST}:{INTERNET_PROBE_PORT}");
-        let target = address.parse().unwrap_or_else(|_| {
-            std::net::SocketAddr::from(([1, 1, 1, 1], INTERNET_PROBE_PORT))
-        });
+        let target = address
+            .parse()
+            .unwrap_or_else(|_| std::net::SocketAddr::from(([1, 1, 1, 1], INTERNET_PROBE_PORT)));
         let started = Instant::now();
         let probe = std::net::TcpStream::connect_timeout(&target, INTERNET_PROBE_TIMEOUT);
         self.internet = match probe {
@@ -710,8 +710,14 @@ impl Sampler {
                 }
             })
             .collect();
-        let bytes_sent: u64 = interfaces.iter().map(|interface| interface.bytes_sent).sum();
-        let bytes_recv: u64 = interfaces.iter().map(|interface| interface.bytes_recv).sum();
+        let bytes_sent: u64 = interfaces
+            .iter()
+            .map(|interface| interface.bytes_sent)
+            .sum();
+        let bytes_recv: u64 = interfaces
+            .iter()
+            .map(|interface| interface.bytes_recv)
+            .sum();
         let (upload_mbps, download_mbps) = match self.previous_network_totals {
             Some((previous_at, previous_sent, previous_recv)) => {
                 let elapsed = now.duration_since(previous_at).as_secs_f64();
@@ -719,9 +725,11 @@ impl Sampler {
                     (0.0, 0.0)
                 } else {
                     (
-                        ((bytes_sent.saturating_sub(previous_sent)) as f64 * 8.0 / elapsed
+                        ((bytes_sent.saturating_sub(previous_sent)) as f64 * 8.0
+                            / elapsed
                             / 1_000_000.0) as f32,
-                        ((bytes_recv.saturating_sub(previous_recv)) as f64 * 8.0 / elapsed
+                        ((bytes_recv.saturating_sub(previous_recv)) as f64 * 8.0
+                            / elapsed
                             / 1_000_000.0) as f32,
                     )
                 }
@@ -993,9 +1001,8 @@ fn query_nvidia_gpus() -> Vec<SystemGpu> {
                 }
                 value.parse().ok()
             };
-            let parse_int = |value: &str| -> Option<u64> {
-                parse(value).map(|value: f32| value as u64)
-            };
+            let parse_int =
+                |value: &str| -> Option<u64> { parse(value).map(|value: f32| value as u64) };
             let used = parse_int(fields[3]);
             let total = parse_int(fields[4]);
             Some(SystemGpu {
@@ -1072,9 +1079,8 @@ pub fn memory_usage() -> MemoryUsage {
 /// This reads the counter twice, a moment apart, so the number it returns means
 /// something even on the very first call.
 pub fn cpu_usage() -> CpuUsage {
-    let mut system = System::new_with_specifics(
-        RefreshKind::nothing().with_cpu(CpuRefreshKind::everything()),
-    );
+    let mut system =
+        System::new_with_specifics(RefreshKind::nothing().with_cpu(CpuRefreshKind::everything()));
     system.refresh_cpu_usage();
     std::thread::sleep(Duration::from_millis(120));
     system.refresh_cpu_usage();

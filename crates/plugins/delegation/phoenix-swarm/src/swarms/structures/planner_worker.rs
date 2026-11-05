@@ -15,7 +15,9 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 /// Task priority (`TaskPriority`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskPriority {
     Low = 0,
@@ -52,7 +54,12 @@ pub struct PlannerTask {
 }
 
 impl PlannerTask {
-    pub fn new(title: impl Into<String>, description: impl Into<String>, priority: i64, depends_on: Vec<String>) -> Self {
+    pub fn new(
+        title: impl Into<String>,
+        description: impl Into<String>,
+        priority: i64,
+        depends_on: Vec<String>,
+    ) -> Self {
         Self {
             id: generate_id("ptask"),
             title: title.into(),
@@ -110,7 +117,13 @@ impl TaskQueue {
     }
 
     /// Complete a task with a version check (`complete(task_id, expected_version)`).
-    pub fn complete(&self, task_id: &str, worker: &str, result: &str, expected_version: u64) -> bool {
+    pub fn complete(
+        &self,
+        task_id: &str,
+        worker: &str,
+        result: &str,
+        expected_version: u64,
+    ) -> bool {
         let mut tasks = self.tasks.write();
         let Some(task) = tasks.iter_mut().find(|t| t.id == task_id) else {
             return false;
@@ -146,10 +159,12 @@ impl TaskQueue {
     }
 
     pub fn is_all_done(&self) -> bool {
-        self.tasks
-            .read()
-            .iter()
-            .all(|t| matches!(t.status, PlannerTaskStatus::Completed | PlannerTaskStatus::Failed))
+        self.tasks.read().iter().all(|t| {
+            matches!(
+                t.status,
+                PlannerTaskStatus::Completed | PlannerTaskStatus::Failed
+            )
+        })
     }
 
     /// Results of completed tasks keyed by title.
@@ -216,7 +231,9 @@ impl PlannerWorkerSwarm {
         output_type: OutputType,
     ) -> Result<Self> {
         if agents.is_empty() {
-            return Err(SwarmsError::invalid("PlannerWorkerSwarm requires worker agents"));
+            return Err(SwarmsError::invalid(
+                "PlannerWorkerSwarm requires worker agents",
+            ));
         }
         Ok(Self {
             ctx,
@@ -230,7 +247,11 @@ impl PlannerWorkerSwarm {
     }
 
     /// Planner emits the task spec for a cycle.
-    async fn plan(&self, task: &str, previous: Option<&CycleVerdict>) -> Result<Vec<PlannerTaskOutput>> {
+    async fn plan(
+        &self,
+        task: &str,
+        previous: Option<&CycleVerdict>,
+    ) -> Result<Vec<PlannerTaskOutput>> {
         let schema = json!({
             "type": "object",
             "properties": {
@@ -263,7 +284,9 @@ impl PlannerWorkerSwarm {
                 verdict.follow_up_instructions
             ));
         }
-        request.messages.push(crate::swarms::types::ChatTurn::user(user));
+        request
+            .messages
+            .push(crate::swarms::types::ChatTurn::user(user));
         let value = request_json(self.ctx.llm.as_ref(), &request, "emit_tasks", schema).await?;
         let tasks: Vec<PlannerTaskOutput> = value
             .get("tasks")
@@ -293,14 +316,16 @@ impl PlannerWorkerSwarm {
         request.messages.push(crate::swarms::types::ChatTurn::system(
             "You are the quality judge of a worker swarm. Decide whether the accumulated worker output fully completes the goal. Respond only through the cycle_verdict function.",
         ));
-        request.messages.push(crate::swarms::types::ChatTurn::user(format!(
-            "Goal: {task}\n\nWorker results:\n{}",
-            results
-                .iter()
-                .map(|(title, result)| format!("## {title}\n{result}"))
-                .collect::<Vec<_>>()
-                .join("\n\n")
-        )));
+        request
+            .messages
+            .push(crate::swarms::types::ChatTurn::user(format!(
+                "Goal: {task}\n\nWorker results:\n{}",
+                results
+                    .iter()
+                    .map(|(title, result)| format!("## {title}\n{result}"))
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            )));
         let value = request_json(self.ctx.llm.as_ref(), &request, "cycle_verdict", schema).await?;
         serde_json::from_value(value).map_err(|e| SwarmsError::Parse(e.to_string()))
     }
@@ -354,18 +379,16 @@ impl PlannerWorkerSwarm {
                         let agent = self
                             .agents
                             .iter()
-                            .find(|a| a.name == planner_task.assigned_worker.clone().unwrap_or_default())
+                            .find(|a| {
+                                a.name == planner_task.assigned_worker.clone().unwrap_or_default()
+                            })
                             .cloned()
                             .unwrap_or_else(|| self.agents[0].clone());
                         let queue = queue.clone();
                         async move {
-                            let prompt = format!(
-                                "{}: {}",
-                                planner_task.title, planner_task.description
-                            );
-                            let answer = agent
-                                .run_shared(&conversation, Some(&prompt), None)
-                                .await;
+                            let prompt =
+                                format!("{}: {}", planner_task.title, planner_task.description);
+                            let answer = agent.run_shared(&conversation, Some(&prompt), None).await;
                             match answer {
                                 Ok(output) => {
                                     queue.complete(

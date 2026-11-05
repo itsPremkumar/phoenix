@@ -98,7 +98,11 @@ impl VoiceTickets {
     }
 
     /// A provided ticket is authoritative; invalid/replayed tickets do not fall back to cookies.
-    pub fn resolve(&self, uri: &axum::http::Uri, headers: &HeaderMap) -> Result<Option<Principal>, ()> {
+    pub fn resolve(
+        &self,
+        uri: &axum::http::Uri,
+        headers: &HeaderMap,
+    ) -> Result<Option<Principal>, ()> {
         let query = uri.query().unwrap_or_default();
         if query.len() > 4096 {
             return Err(());

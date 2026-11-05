@@ -479,18 +479,19 @@ mod tests {
             .validate()
             .expect_err("a schema is an object");
         assert!(error.to_string().contains("JSON schema object"), "{error}");
-        assert!(
-            SpawnRequest::new("x")
-                .with_output_schema(serde_json::json!({"type": "object"}))
-                .validate()
-                .is_ok()
-        );
+        assert!(SpawnRequest::new("x")
+            .with_output_schema(serde_json::json!({"type": "object"}))
+            .validate()
+            .is_ok());
     }
 
     #[test]
     fn the_effective_prompt_folds_soul_guidelines_goal_and_context() {
-        let mut request = SpawnRequest::new("Find the memory leak").with_context("The diff is in /tmp");
-        request.parameters.insert("depth".into(), serde_json::json!("deep"));
+        let mut request =
+            SpawnRequest::new("Find the memory leak").with_context("The diff is in /tmp");
+        request
+            .parameters
+            .insert("depth".into(), serde_json::json!("deep"));
         let context = ChildContext {
             run_id: RunId::new(),
             request: request.clone(),
@@ -508,7 +509,10 @@ mod tests {
             progress: ProgressReporter::new("x".into(), Arc::new(crate::events::NullEventSink)),
         };
         let prompt = context.effective_prompt();
-        assert!(prompt.starts_with("You are a research specialist."), "{prompt}");
+        assert!(
+            prompt.starts_with("You are a research specialist."),
+            "{prompt}"
+        );
         assert!(prompt.contains("- Cite every source."));
         assert!(prompt.contains("Goal: Find the memory leak"));
         assert!(prompt.contains("Context:\nThe diff is in /tmp"));
@@ -548,11 +552,7 @@ mod tests {
 impl SpawnRequest {
     /// Test helper to add one strategy parameter fluently.
     #[doc(hidden)]
-    pub fn parameters_push(
-        mut self,
-        name: impl Into<String>,
-        value: serde_json::Value,
-    ) -> Self {
+    pub fn parameters_push(mut self, name: impl Into<String>, value: serde_json::Value) -> Self {
         self.parameters.insert(name.into(), value);
         self
     }

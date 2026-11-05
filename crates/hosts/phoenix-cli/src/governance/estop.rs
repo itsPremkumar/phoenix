@@ -5,15 +5,14 @@
 //! the restart it is most likely needed for.
 
 use anyhow::{bail, Result};
-pub use phoenix_config::DatabaseEngine;
 use phoenix_config::Config;
+pub use phoenix_config::DatabaseEngine;
 use phoenix_storage_surrealdb::{estop::SCOPE_GLOBAL, EstopRepository};
 use std::sync::Arc;
 
 async fn repository(config: &Config) -> Result<Arc<dyn EstopRepository>> {
-    let surreal =
-        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
-            .map_err(anyhow::Error::msg)?;
+    let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+        .map_err(anyhow::Error::msg)?;
     let repositories =
         phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
     Ok(repositories.estops)

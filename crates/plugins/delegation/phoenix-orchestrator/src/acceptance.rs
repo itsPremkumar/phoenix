@@ -78,7 +78,9 @@ impl CommandRecipeCollector {
                 .map_err(|error| PhoenixError::Config(error.to_string()))?;
         }
         let root = fs::canonicalize(root.as_ref()).map_err(|error| {
-            PhoenixError::Config(format!("cannot resolve verification workspace root: {error}"))
+            PhoenixError::Config(format!(
+                "cannot resolve verification workspace root: {error}"
+            ))
         })?;
         if !root.is_dir() {
             return Err(PhoenixError::Config(
@@ -100,11 +102,18 @@ impl TaskEvidenceCollector for CommandRecipeCollector {
         if cancellation.is_cancelled() {
             return Err(PhoenixError::Cancelled);
         }
-        let criteria = parse_criteria(claim.task.acceptance.as_deref())
-            .map_err(PhoenixError::Invalid)?;
-        let required = criteria.iter().map(|criterion| criterion.trim()).collect::<BTreeSet<_>>();
+        let criteria =
+            parse_criteria(claim.task.acceptance.as_deref()).map_err(PhoenixError::Invalid)?;
+        let required = criteria
+            .iter()
+            .map(|criterion| criterion.trim())
+            .collect::<BTreeSet<_>>();
         let mut evidence = Vec::new();
-        for recipe in self.recipes.iter().filter(|recipe| required.contains(recipe.criterion.trim())) {
+        for recipe in self
+            .recipes
+            .iter()
+            .filter(|recipe| required.contains(recipe.criterion.trim()))
+        {
             if cancellation.is_cancelled() {
                 return Err(PhoenixError::Cancelled);
             }

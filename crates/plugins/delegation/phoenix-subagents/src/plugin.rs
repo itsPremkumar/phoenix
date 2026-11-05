@@ -25,17 +25,17 @@ use async_trait::async_trait;
 use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 
 use crate::error::SubagentError;
-use crate::preset::SubagentPresetSpec;
-use crate::planner::SubagentPlanner;
-use crate::recovery::SubagentRecovery;
 use crate::executor::SubagentExecutor;
+use crate::planner::SubagentPlanner;
+use crate::preset::SubagentPresetSpec;
+use crate::recovery::SubagentRecovery;
 use crate::registry::Named;
 use crate::role::RoleSpec;
+use crate::runtime::SubagentResultCollector;
 use crate::strategy::DelegationStrategy;
 use crate::tools::{DelegateTaskTool, ListSubagentsTool};
 use crate::verifier::{SubagentVerifier, VerifierChain};
 use crate::workflow::WorkflowPattern;
-use crate::runtime::SubagentResultCollector;
 use crate::SubagentRuntime;
 
 #[cfg(feature = "surreal")]
@@ -108,9 +108,9 @@ impl PhoenixPlugin for SubagentRuntimePlugin {
                 config.validate().map_err(|error| error.to_string())?;
                 let configured = serde_json::to_value(self.runtime.config())
                     .map_err(|error| format!("cannot inspect runtime settings: {error}"))?;
-                let supplied = settings.as_object().ok_or_else(|| {
-                    "subagents plugin settings must be a JSON object".to_string()
-                })?;
+                let supplied = settings
+                    .as_object()
+                    .ok_or_else(|| "subagents plugin settings must be a JSON object".to_string())?;
                 let configured = configured.as_object().ok_or_else(|| {
                     "the runtime settings did not serialize as a JSON object".to_string()
                 })?;
@@ -229,7 +229,10 @@ impl PhoenixPlugin for SurrealSubagentStorePlugin {
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
-        self.store.migrate().await.map_err(|error| error.to_string())?;
+        self.store
+            .migrate()
+            .await
+            .map_err(|error| error.to_string())?;
         let store: Arc<dyn SubagentRunStore> = self.store.clone();
         context
             .register_service(Self::SERVICE, Arc::new(SubagentRunStoreService(store)))
@@ -353,7 +356,14 @@ impl std::fmt::Debug for SubagentPresetContributionPlugin {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SubagentPresetContributionPlugin")
             .field("id", &self.manifest.id)
-            .field("presets", &self.presets.iter().map(|p| p.id.clone()).collect::<Vec<_>>())
+            .field(
+                "presets",
+                &self
+                    .presets
+                    .iter()
+                    .map(|p| p.id.clone())
+                    .collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -384,7 +394,9 @@ impl PhoenixPlugin for SubagentPresetContributionPlugin {
     async fn deactivate(&self) -> Result<(), String> {
         for (index, preset) in self.presets.iter().enumerate() {
             if let Some(registered) = self.registered.get(index) {
-                self.runtime.presets().unregister_plugin(&preset.id, registered);
+                self.runtime
+                    .presets()
+                    .unregister_plugin(&preset.id, registered);
             }
         }
         Ok(())
@@ -537,7 +549,11 @@ impl SubagentWorkflowContributionPlugin {
         modes: &[crate::advanced::SubagentMode],
         runtime: Arc<SubagentRuntime>,
     ) -> Self {
-        Self::new(provider_name, crate::advanced::SubagentMode::patterns(modes), runtime)
+        Self::new(
+            provider_name,
+            crate::advanced::SubagentMode::patterns(modes),
+            runtime,
+        )
     }
 
     /// A plugin contributing a fixed set of workflow patterns.
@@ -655,7 +671,10 @@ impl PhoenixPlugin for SubagentPlannerContributionPlugin {
         let Some(old) = previous.take() else {
             return Ok(());
         };
-        if !self.runtime.restore_planner_if_current(&self.planner, old.clone()) {
+        if !self
+            .runtime
+            .restore_planner_if_current(&self.planner, old.clone())
+        {
             *previous = Some(old);
             return Err(format!(
                 "planner plugin '{}' cannot deactivate because a later planner replaced it",
@@ -704,18 +723,32 @@ impl PhoenixPlugin for SubagentRecoveryContributionPlugin {
     }
 
     async fn activate(&self, _context: PluginContext) -> Result<(), String> {
-        let mut previous = self.previous.lock().map_err(|_| "recovery plugin lifecycle lock is poisoned")?;
+        let mut previous = self
+            .previous
+            .lock()
+            .map_err(|_| "recovery plugin lifecycle lock is poisoned")?;
         if previous.is_some() {
-            return Err(format!("recovery plugin '{}' is already active", self.manifest.id));
+            return Err(format!(
+                "recovery plugin '{}' is already active",
+                self.manifest.id
+            ));
         }
         *previous = Some(self.runtime.replace_recovery(self.recovery.clone()));
         Ok(())
     }
 
     async fn deactivate(&self) -> Result<(), String> {
-        let mut previous = self.previous.lock().map_err(|_| "recovery plugin lifecycle lock is poisoned")?;
-        let Some(old) = previous.take() else { return Ok(()); };
-        if !self.runtime.restore_recovery_if_current(&self.recovery, old.clone()) {
+        let mut previous = self
+            .previous
+            .lock()
+            .map_err(|_| "recovery plugin lifecycle lock is poisoned")?;
+        let Some(old) = previous.take() else {
+            return Ok(());
+        };
+        if !self
+            .runtime
+            .restore_recovery_if_current(&self.recovery, old.clone())
+        {
             *previous = Some(old);
             return Err(format!("recovery plugin '{}' cannot deactivate because a later recovery policy replaced it", self.manifest.id));
         }
@@ -749,10 +782,19 @@ pub struct SubagentExecutorContributionPlugin {
 }
 
 impl SubagentExecutorContributionPlugin {
-    pub fn new(provider_name: impl Into<String>, executor: Arc<dyn SubagentExecutor>, runtime: Arc<SubagentRuntime>) -> Self {
+    pub fn new(
+        provider_name: impl Into<String>,
+        executor: Arc<dyn SubagentExecutor>,
+        runtime: Arc<SubagentRuntime>,
+    ) -> Self {
         let slug = slugify(&provider_name.into());
         Self {
-            manifest: manifest(format!("{CONTRIBUTION_PREFIX}.executors.{slug}"), "executor", vec![format!("subagent.executor.{}", executor.executor_name())], vec![]),
+            manifest: manifest(
+                format!("{CONTRIBUTION_PREFIX}.executors.{slug}"),
+                "executor",
+                vec![format!("subagent.executor.{}", executor.executor_name())],
+                vec![],
+            ),
             executor,
             runtime,
             previous: std::sync::Mutex::new(None),
@@ -768,7 +810,9 @@ impl SubagentExecutorContributionPlugin {
 
 #[async_trait]
 impl PhoenixPlugin for SubagentExecutorContributionPlugin {
-    fn manifest(&self) -> PluginManifest { self.manifest.clone() }
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
+    }
 
     async fn health_check(&self) -> Result<(), String> {
         if self.executor.executor_name().trim().is_empty() {
@@ -778,28 +822,56 @@ impl PhoenixPlugin for SubagentExecutorContributionPlugin {
     }
 
     async fn activate(&self, _context: PluginContext) -> Result<(), String> {
-        let mut previous = self.previous.lock().map_err(|_| "executor plugin lifecycle lock is poisoned")?;
-        if previous.is_some() { return Err(format!("executor plugin '{}' is already active", self.manifest.id)); }
+        let mut previous = self
+            .previous
+            .lock()
+            .map_err(|_| "executor plugin lifecycle lock is poisoned")?;
+        if previous.is_some() {
+            return Err(format!(
+                "executor plugin '{}' is already active",
+                self.manifest.id
+            ));
+        }
         *previous = Some(self.runtime.replace_executor(self.executor.clone()));
         Ok(())
     }
 
     async fn deactivate(&self) -> Result<(), String> {
-        let mut previous = self.previous.lock().map_err(|_| "executor plugin lifecycle lock is poisoned")?;
-        let Some(old) = previous.take() else { return Ok(()); };
-        if !self.runtime.restore_executor_if_current(&self.executor, old.clone()) {
+        let mut previous = self
+            .previous
+            .lock()
+            .map_err(|_| "executor plugin lifecycle lock is poisoned")?;
+        let Some(old) = previous.take() else {
+            return Ok(());
+        };
+        if !self
+            .runtime
+            .restore_executor_if_current(&self.executor, old.clone())
+        {
             *previous = Some(old);
-            return Err(format!("executor plugin '{}' cannot deactivate because a later executor replaced it", self.manifest.id));
+            return Err(format!(
+                "executor plugin '{}' cannot deactivate because a later executor replaced it",
+                self.manifest.id
+            ));
         }
         Ok(())
     }
 }
 
 impl SubagentCollectorContributionPlugin {
-    pub fn new(provider_name: impl Into<String>, collector: Arc<dyn SubagentResultCollector>, runtime: Arc<SubagentRuntime>) -> Self {
+    pub fn new(
+        provider_name: impl Into<String>,
+        collector: Arc<dyn SubagentResultCollector>,
+        runtime: Arc<SubagentRuntime>,
+    ) -> Self {
         let slug = slugify(&provider_name.into());
         Self {
-            manifest: manifest(format!("{CONTRIBUTION_PREFIX}.collectors.{slug}"), "collector", vec![format!("subagent.collector.{}", collector.collector_name())], vec![]),
+            manifest: manifest(
+                format!("{CONTRIBUTION_PREFIX}.collectors.{slug}"),
+                "collector",
+                vec![format!("subagent.collector.{}", collector.collector_name())],
+                vec![],
+            ),
             collector,
             runtime,
             previous: std::sync::Mutex::new(None),
@@ -815,7 +887,9 @@ impl SubagentCollectorContributionPlugin {
 
 #[async_trait]
 impl PhoenixPlugin for SubagentCollectorContributionPlugin {
-    fn manifest(&self) -> PluginManifest { self.manifest.clone() }
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
+    }
 
     async fn health_check(&self) -> Result<(), String> {
         if self.collector.collector_name().trim().is_empty() {
@@ -825,18 +899,37 @@ impl PhoenixPlugin for SubagentCollectorContributionPlugin {
     }
 
     async fn activate(&self, _context: PluginContext) -> Result<(), String> {
-        let mut previous = self.previous.lock().map_err(|_| "collector plugin lifecycle lock is poisoned")?;
-        if previous.is_some() { return Err(format!("collector plugin '{}' is already active", self.manifest.id)); }
+        let mut previous = self
+            .previous
+            .lock()
+            .map_err(|_| "collector plugin lifecycle lock is poisoned")?;
+        if previous.is_some() {
+            return Err(format!(
+                "collector plugin '{}' is already active",
+                self.manifest.id
+            ));
+        }
         *previous = Some(self.runtime.replace_collector(self.collector.clone()));
         Ok(())
     }
 
     async fn deactivate(&self) -> Result<(), String> {
-        let mut previous = self.previous.lock().map_err(|_| "collector plugin lifecycle lock is poisoned")?;
-        let Some(old) = previous.take() else { return Ok(()); };
-        if !self.runtime.restore_collector_if_current(&self.collector, old.clone()) {
+        let mut previous = self
+            .previous
+            .lock()
+            .map_err(|_| "collector plugin lifecycle lock is poisoned")?;
+        let Some(old) = previous.take() else {
+            return Ok(());
+        };
+        if !self
+            .runtime
+            .restore_collector_if_current(&self.collector, old.clone())
+        {
             *previous = Some(old);
-            return Err(format!("collector plugin '{}' cannot deactivate because a later collector replaced it", self.manifest.id));
+            return Err(format!(
+                "collector plugin '{}' cannot deactivate because a later collector replaced it",
+                self.manifest.id
+            ));
         }
         Ok(())
     }
@@ -898,7 +991,10 @@ impl PhoenixPlugin for SubagentVerifierContributionPlugin {
         let Some((contributed, previous)) = active.take() else {
             return Ok(());
         };
-        if !self.runtime.restore_verifier_if_current(&contributed, previous.clone()) {
+        if !self
+            .runtime
+            .restore_verifier_if_current(&contributed, previous.clone())
+        {
             *active = Some((contributed, previous));
             return Err(format!(
                 "verifier plugin '{}' cannot deactivate because a later verifier chain replaced it",
@@ -971,11 +1067,16 @@ mod tests {
 
     #[async_trait]
     impl SubagentExecutor for NoopExecutor {
-        async fn execute(&self, ctx: ChildContext) -> crate::error::SubagentResult<crate::ChildResult> {
+        async fn execute(
+            &self,
+            ctx: ChildContext,
+        ) -> crate::error::SubagentResult<crate::ChildResult> {
             Ok(crate::ChildResult::simple(&ctx.run_id, "noop"))
         }
 
-        fn executor_name(&self) -> &str { "noop_test" }
+        fn executor_name(&self) -> &str {
+            "noop_test"
+        }
     }
 
     fn runtime() -> Arc<SubagentRuntime> {
@@ -1030,14 +1131,18 @@ mod tests {
 
     #[async_trait]
     impl SubagentResultCollector for NamedCollector {
-        fn collector_name(&self) -> &str { "named_test_collector" }
+        fn collector_name(&self) -> &str {
+            "named_test_collector"
+        }
 
         async fn collect(
             &self,
             store: &dyn crate::store::SubagentRunStore,
             run_id: &crate::RunId,
         ) -> crate::error::SubagentResult<crate::ChildResult> {
-            crate::runtime::DurableResultCollector.collect(store, run_id).await
+            crate::runtime::DurableResultCollector
+                .collect(store, run_id)
+                .await
         }
     }
 
@@ -1062,7 +1167,10 @@ mod tests {
         let executor: Arc<dyn SubagentExecutor> = Arc::new(NoopExecutor);
         let plugin = SubagentExecutorContributionPlugin::new("noop", executor, runtime.clone())
             .depends_on("phoenix.model_runtime");
-        assert_eq!(plugin.manifest().dependencies, vec!["phoenix.model_runtime"]);
+        assert_eq!(
+            plugin.manifest().dependencies,
+            vec!["phoenix.model_runtime"]
+        );
         let context = PluginContext::for_test(plugin.manifest().id.clone(), BTreeSet::new());
 
         plugin.activate(context).await.unwrap();
@@ -1100,7 +1208,10 @@ mod tests {
         plugin.activate(context).await.unwrap();
         let active = runtime.verifier();
         assert_eq!(active.verifier_names(), vec!["evidence", "output_schema"]);
-        assert_eq!(runtime.snapshot().verifiers, vec!["evidence", "output_schema"]);
+        assert_eq!(
+            runtime.snapshot().verifiers,
+            vec!["evidence", "output_schema"]
+        );
         plugin.deactivate().await.unwrap();
         assert!(Arc::ptr_eq(&runtime.verifier(), &original));
     }
@@ -1115,7 +1226,10 @@ mod tests {
 
         plugin.activate(context).await.unwrap();
         assert_eq!(runtime.snapshot().recovery, "reject_test");
-        let error = runtime.recover().await.expect_err("the active recovery plugin must be invoked");
+        let error = runtime
+            .recover()
+            .await
+            .expect_err("the active recovery plugin must be invoked");
         assert!(error.to_string().contains("test recovery policy invoked"));
         plugin.deactivate().await.unwrap();
         assert!(Arc::ptr_eq(&runtime.recovery(), &original));
@@ -1128,9 +1242,7 @@ mod tests {
         let mut set = PluginSet::new();
         set.register(Arc::new(plugin)).unwrap();
         let mut activation = PluginActivation::default();
-        activation
-            .grants
-            .insert("services.register".into());
+        activation.grants.insert("services.register".into());
         activation.grants.insert("tools.register".into());
         set.configure(&plugin_id, activation).unwrap();
 
@@ -1150,7 +1262,10 @@ mod tests {
         let plugin = SubagentRuntimePlugin::new(runtime());
         let context = PluginContext::for_test(
             plugin.manifest().id.clone(),
-            BTreeSet::from(["services.register".to_string(), "tools.register".to_string()]),
+            BTreeSet::from([
+                "services.register".to_string(),
+                "tools.register".to_string(),
+            ]),
         );
         plugin.activate(context.clone()).await.unwrap();
         let names = context.tool_names();
@@ -1169,12 +1284,12 @@ mod tests {
         assert!(plugin
             .validate_settings(&serde_json::json!({"max_concurrent_children": 9}))
             .is_err());
-        assert!(
-            plugin
-                .validate_settings(&serde_json::json!({"max_concurrent_children": 0}))
-                .is_err()
-        );
-        assert!(plugin.validate_settings(&serde_json::json!("junk")).is_err());
+        assert!(plugin
+            .validate_settings(&serde_json::json!({"max_concurrent_children": 0}))
+            .is_err());
+        assert!(plugin
+            .validate_settings(&serde_json::json!("junk"))
+            .is_err());
     }
 
     #[tokio::test]
@@ -1248,7 +1363,8 @@ mod tests {
         )
         .expect_err("an uppercase id and a zero budget are refused");
         assert!(
-            error.to_string().contains("lowercase") || error.to_string().contains("at least one step"),
+            error.to_string().contains("lowercase")
+                || error.to_string().contains("at least one step"),
             "{error}"
         );
     }
@@ -1260,22 +1376,35 @@ mod tests {
             "atomic-presets",
             vec![
                 SubagentPresetSpec::new(
-                    "plugin-extra", "Plugin extra", "An extra preset.", "general",
-                    "Focus on the task.", vec![], 10,
+                    "plugin-extra",
+                    "Plugin extra",
+                    "An extra preset.",
+                    "general",
+                    "Focus on the task.",
+                    vec![],
+                    10,
                 ),
                 SubagentPresetSpec::new(
-                    "deep-research", "Conflicting preset", "Conflicts with builtin.",
-                    "researcher", "Research carefully.", vec![], 10,
+                    "deep-research",
+                    "Conflicting preset",
+                    "Conflicts with builtin.",
+                    "researcher",
+                    "Research carefully.",
+                    vec![],
+                    10,
                 ),
             ],
             runtime.clone(),
         )
         .unwrap();
 
-        assert!(contribution.activate(PluginContext::for_test(
-            contribution.manifest().id,
-            BTreeSet::new(),
-        )).await.is_err());
+        assert!(contribution
+            .activate(PluginContext::for_test(
+                contribution.manifest().id,
+                BTreeSet::new(),
+            ))
+            .await
+            .is_err());
         assert!(runtime.presets().get("plugin-extra").is_none());
         assert!(runtime.presets().get("deep-research").is_some());
     }
@@ -1292,10 +1421,13 @@ mod tests {
             runtime.clone(),
         );
 
-        assert!(contribution.activate(PluginContext::for_test(
-            contribution.manifest().id,
-            BTreeSet::new(),
-        )).await.is_err());
+        assert!(contribution
+            .activate(PluginContext::for_test(
+                contribution.manifest().id,
+                BTreeSet::new(),
+            ))
+            .await
+            .is_err());
         assert!(runtime.roles().get("plugin_extra").is_none());
         assert!(runtime.roles().get("researcher").is_some());
     }
@@ -1316,10 +1448,13 @@ mod tests {
             runtime.clone(),
         );
 
-        assert!(contribution.activate(PluginContext::for_test(
-            contribution.manifest().id,
-            BTreeSet::new(),
-        )).await.is_err());
+        assert!(contribution
+            .activate(PluginContext::for_test(
+                contribution.manifest().id,
+                BTreeSet::new(),
+            ))
+            .await
+            .is_err());
         let names = runtime.strategies().names();
         assert!(!names.contains(&"plugin_extra_strategy".to_string()));
         // The built-in is untouched: a contribution can never evict it.

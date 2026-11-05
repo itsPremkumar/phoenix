@@ -28,9 +28,7 @@ use phoenix_identity::Principal;
 use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 use phoenix_storage_surrealdb::ExpertRepository;
 
-use super::{
-    bad, ledger_for, limit_from, map_error, not_found, ok, record_json,
-};
+use super::{bad, ledger_for, limit_from, map_error, not_found, ok, record_json};
 use crate::AppState;
 
 /// Every durable capability collection this installation can populate.
@@ -95,10 +93,15 @@ pub fn router() -> Router<AppState> {
         .route("/api/intelligence/difficulty", get(difficulty))
 }
 
-async fn counts(ledger: &std::sync::Arc<dyn CapabilityLedger>) -> Result<BTreeMap<String, usize>, Response> {
+async fn counts(
+    ledger: &std::sync::Arc<dyn CapabilityLedger>,
+) -> Result<BTreeMap<String, usize>, Response> {
     let mut counts = BTreeMap::new();
     for collection in COLLECTIONS {
-        let rows = ledger.list(collection, None, 500).await.map_err(map_error)?;
+        let rows = ledger
+            .list(collection, None, 500)
+            .await
+            .map_err(map_error)?;
         counts.insert(collection.to_owned(), rows.len());
     }
     Ok(counts)
@@ -106,10 +109,20 @@ async fn counts(ledger: &std::sync::Arc<dyn CapabilityLedger>) -> Result<BTreeMa
 
 async fn all_records(
     ledger: &std::sync::Arc<dyn CapabilityLedger>,
-) -> Result<Vec<(String, phoenix_storage_surrealdb::capability_ledger::LedgerRecord)>, Response> {
+) -> Result<
+    Vec<(
+        String,
+        phoenix_storage_surrealdb::capability_ledger::LedgerRecord,
+    )>,
+    Response,
+> {
     let mut rows = Vec::new();
     for collection in COLLECTIONS {
-        for record in ledger.list(collection, None, 200).await.map_err(map_error)? {
+        for record in ledger
+            .list(collection, None, 200)
+            .await
+            .map_err(map_error)?
+        {
             rows.push((collection.to_owned(), record));
         }
     }
@@ -324,7 +337,9 @@ async fn expert_graph(State(state): State<AppState>, principal: Principal) -> Re
             }
         }
     }
-    ok(json!({"nodes": nodes, "edges": edges, "node_count": nodes.len(), "edge_count": edges.len()}))
+    ok(
+        json!({"nodes": nodes, "edges": edges, "node_count": nodes.len(), "edge_count": edges.len()}),
+    )
 }
 
 async fn expert_lineage(
@@ -390,12 +405,17 @@ async fn learning(State(state): State<AppState>, principal: Principal) -> Respon
         .iter()
         .filter(|(collection, record)| {
             *collection == "completion_scope"
-                && record.body.get("tasks").and_then(Value::as_array).map(|tasks| {
-                    !tasks.is_empty()
-                        && tasks.iter().all(|task| {
-                            task.get("state").and_then(Value::as_str) == Some("verified")
-                        })
-                }).unwrap_or(false)
+                && record
+                    .body
+                    .get("tasks")
+                    .and_then(Value::as_array)
+                    .map(|tasks| {
+                        !tasks.is_empty()
+                            && tasks.iter().all(|task| {
+                                task.get("state").and_then(Value::as_str) == Some("verified")
+                            })
+                    })
+                    .unwrap_or(false)
         })
         .count();
     let completed = records
@@ -603,7 +623,10 @@ async fn difficulty(State(state): State<AppState>, principal: Principal) -> Resp
             "reason": "no completion scopes recorded yet; difficulty is derived from their outcomes",
         }));
     }
-    let completed = scopes.iter().filter(|scope| scope.state == "completed").count();
+    let completed = scopes
+        .iter()
+        .filter(|scope| scope.state == "completed")
+        .count();
     let failed = scopes
         .iter()
         .filter(|scope| matches!(scope.state.as_str(), "cancelled" | "failed"))

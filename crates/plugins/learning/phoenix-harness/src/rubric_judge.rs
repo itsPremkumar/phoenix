@@ -18,8 +18,12 @@ use crate::spec::Score;
 #[async_trait]
 pub trait TaskJudge: Send + Sync {
     /// Grade one deliverable. `None` is a judge failure, not a zero.
-    async fn score(&self, task_prompt: &str, criteria: &[String], deliverable: &str)
-        -> Option<Score>;
+    async fn score(
+        &self,
+        task_prompt: &str,
+        criteria: &[String],
+        deliverable: &str,
+    ) -> Option<Score>;
 }
 
 /// A judge that asks a model to apply the task's own criteria, one verdict per criterion.

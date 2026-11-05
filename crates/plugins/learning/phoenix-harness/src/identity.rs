@@ -124,10 +124,16 @@ impl RunIdentity {
             ));
         }
         if existing.benchmark != self.benchmark {
-            differences.push(format!("benchmark {} != {}", existing.benchmark, self.benchmark));
+            differences.push(format!(
+                "benchmark {} != {}",
+                existing.benchmark, self.benchmark
+            ));
         }
         if existing.substrate != self.substrate {
-            differences.push(format!("substrate {} != {}", existing.substrate, self.substrate));
+            differences.push(format!(
+                "substrate {} != {}",
+                existing.substrate, self.substrate
+            ));
         }
         if existing.k != self.k {
             differences.push(format!("k {} != {}", existing.k, self.k));

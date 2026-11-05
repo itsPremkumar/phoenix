@@ -220,7 +220,12 @@ pub fn execute(roots: &[PathBuf], arguments: &CodeGraphArguments) -> ToolOutput 
             let lines: Vec<String> = edges
                 .iter()
                 .take(limit)
-                .map(|edge| format!("{}:{}  {} -> {}", edge.path, edge.line, edge.caller, edge.callee))
+                .map(|edge| {
+                    format!(
+                        "{}:{}  {} -> {}",
+                        edge.path, edge.line, edge.caller, edge.callee
+                    )
+                })
                 .collect();
             ToolOutput::ok(lines.join("\n")).with_structured(structured)
         }
@@ -244,7 +249,12 @@ pub fn execute(roots: &[PathBuf], arguments: &CodeGraphArguments) -> ToolOutput 
             let lines: Vec<String> = edges
                 .iter()
                 .take(limit)
-                .map(|edge| format!("{}:{}  {} -> {}", edge.path, edge.line, edge.caller, edge.callee))
+                .map(|edge| {
+                    format!(
+                        "{}:{}  {} -> {}",
+                        edge.path, edge.line, edge.caller, edge.callee
+                    )
+                })
                 .collect();
             ToolOutput::ok(lines.join("\n")).with_structured(structured)
         }

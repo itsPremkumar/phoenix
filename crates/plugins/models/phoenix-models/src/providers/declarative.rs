@@ -7,7 +7,8 @@ use anyhow::Result;
 use include_dir::{include_dir, Dir};
 use serde::{Deserialize, Deserializer, Serialize};
 
-pub static FIXED_PROVIDERS: Dir = include_dir!("$CARGO_MANIFEST_DIR/src/providers/declarative/definitions");
+pub static FIXED_PROVIDERS: Dir =
+    include_dir!("$CARGO_MANIFEST_DIR/src/providers/declarative/definitions");
 
 pub(crate) mod declarative_providers {
     use super::*;
@@ -426,15 +427,16 @@ mod tests {
 
     #[test]
     fn groq_json_disables_thinking_preservation() {
-        let config =
-            deserialize_provider_config(crate::providers::groq::JSON).expect("groq.json should parse");
+        let config = deserialize_provider_config(crate::providers::groq::JSON)
+            .expect("groq.json should parse");
 
         assert!(!config.preserves_thinking);
     }
 
     #[test]
     fn setup_metadata_rejects_unknown_fields() {
-        let mut definition: serde_json::Value = serde_json::from_str(crate::providers::groq::JSON).unwrap();
+        let mut definition: serde_json::Value =
+            serde_json::from_str(crate::providers::groq::JSON).unwrap();
         definition["setup"]["description"] = json!("This field would be ignored");
 
         let error = deserialize_provider_config(&definition.to_string()).unwrap_err();

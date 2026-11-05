@@ -102,7 +102,7 @@ impl SubagentVerifier for EvidenceVerifier {
         let answer = input.result.answer.trim();
         if answer.is_empty() {
             return Ok(Verdict::refuse(vec![
-                "the answer is empty; an empty answer is not evidence".into()
+                "the answer is empty; an empty answer is not evidence".into(),
             ]));
         }
         if answer.chars().count() < 8 {
@@ -118,7 +118,8 @@ impl SubagentVerifier for EvidenceVerifier {
             reasons.push("the answer is a bare refusal without a follow-up".into());
         }
 
-        let cites = lowered.contains("[s1]") || lowered.contains("[s2]") || lowered.contains("[s3]");
+        let cites =
+            lowered.contains("[s1]") || lowered.contains("[s2]") || lowered.contains("[s3]");
         let says_unverified = lowered.contains("unverified") || lowered.contains("could not find");
         if self.require_citations
             && input
@@ -174,9 +175,7 @@ impl OutputSchemaVerifier {
         };
         if let Some(schema_type) = schema_type {
             if !matches_type {
-                reasons.push(format!(
-                    "{path} must be of type {schema_type}"
-                ));
+                reasons.push(format!("{path} must be of type {schema_type}"));
                 return;
             }
         }
@@ -226,7 +225,7 @@ impl SubagentVerifier for OutputSchemaVerifier {
     async fn verify(&self, input: &VerifyInput<'_>) -> SubagentResult<Verdict> {
         let Some(schema) = &input.ctx.spec.output_schema else {
             return Ok(Verdict::approve(vec![
-                "no output schema was declared; nothing to validate".into()
+                "no output schema was declared; nothing to validate".into(),
             ]));
         };
         let Some(structured) = &input.result.structured else {
@@ -238,7 +237,7 @@ impl SubagentVerifier for OutputSchemaVerifier {
         Self::validate(schema, structured, "structured", &mut reasons);
         if reasons.is_empty() {
             Ok(Verdict::approve(vec![
-                "the structured result satisfies the declared schema".into()
+                "the structured result satisfies the declared schema".into(),
             ]))
         } else {
             Ok(Verdict::refuse(reasons))
@@ -273,7 +272,10 @@ impl VerifierChain {
     /// Stable verifier IDs in evaluation order, used for diagnostics and
     /// plugin inventory without exposing mutable chain internals.
     pub fn verifier_names(&self) -> Vec<&str> {
-        self.verifiers.iter().map(|verifier| verifier.verifier_name()).collect()
+        self.verifiers
+            .iter()
+            .map(|verifier| verifier.verifier_name())
+            .collect()
     }
 
     /// Append a verifier.
@@ -367,7 +369,10 @@ mod tests {
             truncated: false,
         };
         verifier
-            .verify(&VerifyInput { ctx, result: &result })
+            .verify(&VerifyInput {
+                ctx,
+                result: &result,
+            })
             .await
             .unwrap()
     }
@@ -385,23 +390,53 @@ mod tests {
         assert!(!verdict.approved);
         assert!(verdict.reasons.iter().any(|r| r.contains("bare refusal")));
 
-        let verdict = check(&verifier, &ctx, "The leak is in parser.rs line 40, proven by the failing test.", None).await;
+        let verdict = check(
+            &verifier,
+            &ctx,
+            "The leak is in parser.rs line 40, proven by the failing test.",
+            None,
+        )
+        .await;
         assert!(verdict.approved, "{:?}", verdict.reasons);
     }
 
     #[tokio::test]
     async fn strict_citation_rules_apply_only_when_the_preset_requires_them() {
         let strict = EvidenceVerifier::strict();
-        let citing_ctx = context(None, vec!["Every claim is followed by the source that supports it, in the form [S1], [S2].".into()]);
+        let citing_ctx = context(
+            None,
+            vec![
+                "Every claim is followed by the source that supports it, in the form [S1], [S2]."
+                    .into(),
+            ],
+        );
         let plain_ctx = context(None, vec![]);
 
-        let verdict = check(&strict, &citing_ctx, "The answer, with no citations at all.", None).await;
+        let verdict = check(
+            &strict,
+            &citing_ctx,
+            "The answer, with no citations at all.",
+            None,
+        )
+        .await;
         assert!(!verdict.approved);
 
-        let verdict = check(&strict, &plain_ctx, "The answer, with no citations at all.", None).await;
+        let verdict = check(
+            &strict,
+            &plain_ctx,
+            "The answer, with no citations at all.",
+            None,
+        )
+        .await;
         assert!(verdict.approved, "no citation guideline, no citation check");
 
-        let verdict = check(&strict, &citing_ctx, "The claim [S1] holds; the rest is unverified.", None).await;
+        let verdict = check(
+            &strict,
+            &citing_ctx,
+            "The claim [S1] holds; the rest is unverified.",
+            None,
+        )
+        .await;
         assert!(verdict.approved, "explicit unverified marking passes");
     }
 
@@ -419,7 +454,11 @@ mod tests {
         let ctx = context(Some(schema), vec![]);
 
         let good = serde_json::json!({"answer": "leak in parser.rs", "confidence": 1});
-        assert!(check(&verifier, &ctx, "see structured", Some(good)).await.approved);
+        assert!(
+            check(&verifier, &ctx, "see structured", Some(good))
+                .await
+                .approved
+        );
 
         let missing = serde_json::json!({"answer": "x"});
         let verdict = check(&verifier, &ctx, "see structured", Some(missing)).await;
@@ -428,7 +467,10 @@ mod tests {
 
         let wrong_type = serde_json::json!({"answer": 4, "confidence": 1});
         let verdict = check(&verifier, &ctx, "see structured", Some(wrong_type)).await;
-        assert!(verdict.reasons.iter().any(|r| r.contains("must be of type string")));
+        assert!(verdict
+            .reasons
+            .iter()
+            .any(|r| r.contains("must be of type string")));
 
         let bad_enum = serde_json::json!({"answer": "x", "confidence": 5});
         let verdict = check(&verifier, &ctx, "see structured", Some(bad_enum)).await;
@@ -439,7 +481,11 @@ mod tests {
         assert!(verdict.reasons[0].contains("no structured result"));
 
         let no_schema_ctx = context(None, vec![]);
-        assert!(check(&verifier, &no_schema_ctx, "anything", None).await.approved);
+        assert!(
+            check(&verifier, &no_schema_ctx, "anything", None)
+                .await
+                .approved
+        );
     }
 
     #[tokio::test]

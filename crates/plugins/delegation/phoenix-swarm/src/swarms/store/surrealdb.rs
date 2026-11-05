@@ -13,8 +13,8 @@ use super::{
 };
 use crate::swarms::error::{Result, SwarmsError};
 use async_trait::async_trait;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::Deserialize;
 use serde::Serialize;
 use surrealdb::engine::any::Any;
 use surrealdb::types::SurrealValue;
@@ -80,7 +80,9 @@ async fn upsert<T: Serialize + Clone + SurrealValue>(
 impl SurrealSwarmsStore {
     /// In-memory embedded SurrealDB (development path).
     pub async fn connect_memory(namespace: &str) -> Result<Self> {
-        let db = surrealdb::engine::any::connect("mem://").await.map_err(surr)?;
+        let db = surrealdb::engine::any::connect("mem://")
+            .await
+            .map_err(surr)?;
         db.use_ns(namespace).await.map_err(surr)?;
         db.use_db(DB_NAME).await.map_err(surr)?;
         Ok(Self {
@@ -91,7 +93,9 @@ impl SurrealSwarmsStore {
 
     /// Remote SurrealDB server over WebSocket (`ws://host:8000`).
     pub async fn connect_remote(endpoint: &str, namespace: &str) -> Result<Self> {
-        let db = surrealdb::engine::any::connect(endpoint).await.map_err(surr)?;
+        let db = surrealdb::engine::any::connect(endpoint)
+            .await
+            .map_err(surr)?;
         db.use_ns(namespace).await.map_err(surr)?;
         db.use_db(DB_NAME).await.map_err(surr)?;
         Ok(Self {
@@ -233,9 +237,7 @@ impl SwarmsStore for SurrealSwarmsStore {
         let table = self.table("agent");
         let resp = self
             .db
-            .query(format!(
-                "SELECT * FROM {table} WHERE name = $name LIMIT 1;"
-            ))
+            .query(format!("SELECT * FROM {table} WHERE name = $name LIMIT 1;"))
             .bind(("name", name))
             .await
             .map_err(surr)?;
@@ -267,13 +269,16 @@ impl SwarmsStore for SurrealSwarmsStore {
 
     async fn put_conversation(&self, conversation: &ConversationRecord) -> Result<()> {
         let table = self.table("conversation");
-        upsert(&self.db, &table, &conversation.conversation_id, conversation).await
+        upsert(
+            &self.db,
+            &table,
+            &conversation.conversation_id,
+            conversation,
+        )
+        .await
     }
 
-    async fn get_conversation(
-        &self,
-        conversation_id: &str,
-    ) -> Result<Option<ConversationRecord>> {
+    async fn get_conversation(&self, conversation_id: &str) -> Result<Option<ConversationRecord>> {
         let table = self.table("conversation");
         let resp = self
             .db
@@ -393,9 +398,7 @@ impl SwarmsStore for SurrealSwarmsStore {
     async fn list_run_events(&self, run_id: &str, limit: usize) -> Result<Vec<RunEventRecord>> {
         let table = self.table("run_event");
         self.select_where(
-            format!(
-                "SELECT * FROM {table} WHERE run_id = $run_id ORDER BY seq ASC LIMIT {limit};"
-            ),
+            format!("SELECT * FROM {table} WHERE run_id = $run_id ORDER BY seq ASC LIMIT {limit};"),
             vec![bound!("run_id", run_id.to_owned())],
         )
         .await
@@ -451,10 +454,7 @@ impl SwarmsStore for SurrealSwarmsStore {
             .collect();
         for row in rows.iter_mut() {
             let text = row.text.to_lowercase();
-            let hits = terms
-                .iter()
-                .filter(|t| text.contains(**t))
-                .count() as f64;
+            let hits = terms.iter().filter(|t| text.contains(**t)).count() as f64;
             row.score = if terms.is_empty() {
                 0.0
             } else {

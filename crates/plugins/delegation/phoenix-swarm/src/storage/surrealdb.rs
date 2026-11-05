@@ -23,8 +23,8 @@ use surrealdb::types::SurrealValue;
 use surrealdb::Surreal;
 
 use crate::error::{Result, SwarmError};
-use crate::types::*;
 use crate::storage::SwarmStore;
+use crate::types::*;
 
 const DB_NAME: &str = "swarm";
 
@@ -65,19 +65,28 @@ fn surr(e: surrealdb::Error) -> SwarmError {
 }
 
 /// Run a query and collect its first result set.
-async fn many<T: DeserializeOwned + SurrealValue>(resp: surrealdb::IndexedResults) -> Result<Vec<T>> {
+async fn many<T: DeserializeOwned + SurrealValue>(
+    resp: surrealdb::IndexedResults,
+) -> Result<Vec<T>> {
     let mut resp = resp.check().map_err(surr)?;
     let v: Vec<T> = resp.take(0).map_err(surr)?;
     Ok(v)
 }
 
 /// Run a query and return at most one row.
-async fn one<T: DeserializeOwned + SurrealValue>(resp: surrealdb::IndexedResults) -> Result<Option<T>> {
+async fn one<T: DeserializeOwned + SurrealValue>(
+    resp: surrealdb::IndexedResults,
+) -> Result<Option<T>> {
     Ok(many::<T>(resp).await?.into_iter().next())
 }
 
 /// Idempotent create-or-replace of a single record under `table:<id>`.
-async fn upsert<T: Serialize + Clone + SurrealValue>(db: &Surreal<Any>, table: &str, id: &str, data: &T) -> Result<()> {
+async fn upsert<T: Serialize + Clone + SurrealValue>(
+    db: &Surreal<Any>,
+    table: &str,
+    id: &str,
+    data: &T,
+) -> Result<()> {
     let mut resp = db
         .query("UPSERT type::thing($t, $id) CONTENT $data RETURN AFTER")
         .bind(("t", table))
@@ -97,18 +106,28 @@ impl SurrealSwarmStore {
         if endpoint.is_some() {
             return Self::connect_remote(endpoint.unwrap(), namespace).await;
         }
-        let db = surrealdb::engine::any::connect("mem://").await.map_err(surr)?;
+        let db = surrealdb::engine::any::connect("mem://")
+            .await
+            .map_err(surr)?;
         db.use_ns(namespace).await.map_err(surr)?;
         db.use_db(DB_NAME).await.map_err(surr)?;
-        Ok(SurrealSwarmStore { db, table_prefix: "" })
+        Ok(SurrealSwarmStore {
+            db,
+            table_prefix: "",
+        })
     }
 
     /// Connect to a remote SurrealDB server over WebSocket.
     pub async fn connect_remote(endpoint: &str, namespace: &str) -> Result<SurrealSwarmStore> {
-        let db = surrealdb::engine::any::connect(endpoint).await.map_err(surr)?;
+        let db = surrealdb::engine::any::connect(endpoint)
+            .await
+            .map_err(surr)?;
         db.use_ns(namespace).await.map_err(surr)?;
         db.use_db(DB_NAME).await.map_err(surr)?;
-        Ok(SurrealSwarmStore { db, table_prefix: "" })
+        Ok(SurrealSwarmStore {
+            db,
+            table_prefix: "",
+        })
     }
 }
 

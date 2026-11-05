@@ -47,7 +47,6 @@ pub fn router() -> Router<AppState> {
         // mounted as a whole module. Registering heartbeat, observation, adopt
         // and recover here as well made the router panic at startup on
         // duplicate method routes.
-
         .route("/api/deliberation/run", post(run_deliberation))
         .route("/api/deliberation/evaluate", post(evaluate_deliberation))
         .route("/api/rsi/predictive/status", get(predictive_status))
@@ -67,7 +66,11 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-async fn heartbeat(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn heartbeat(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -78,7 +81,10 @@ async fn heartbeat(State(state): State<AppState>, principal: Principal, Json(bod
         "fleet": body.get("fleet").cloned().unwrap_or(Value::Null),
         "at": crate::routes::iso_now(),
     });
-    match ledger.put(HEARTBEAT, &id, "received", record, Some(0)).await {
+    match ledger
+        .put(HEARTBEAT, &id, "received", record, Some(0))
+        .await
+    {
         Ok(record) => created(record_json(&record)),
         Err(error) => map_error(error),
     }
@@ -102,7 +108,10 @@ async fn observation(State(state): State<AppState>, principal: Principal) -> Res
         Err(error) => return map_error(error),
     };
     let last_beat = beats.first().map(|record| record.updated_at.clone());
-    let open_escalations = escalations.iter().filter(|row| row.state != "resolved").count();
+    let open_escalations = escalations
+        .iter()
+        .filter(|row| row.state != "resolved")
+        .count();
     ok(json!({
         "heartbeats": beats.len(),
         "last_heartbeat": last_beat,
@@ -112,7 +121,11 @@ async fn observation(State(state): State<AppState>, principal: Principal) -> Res
     }))
 }
 
-async fn adopt(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn adopt(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -129,15 +142,25 @@ async fn adopt(State(state): State<AppState>, principal: Principal, Json(body): 
     });
     match ledger.put(ADOPTION, &id, "adopted", record, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, ADOPTION, &id, "subagent_adopted",
-                json!({"subagent_id": subagent})).await;
+            let _ = journal(
+                &ledger,
+                ADOPTION,
+                &id,
+                "subagent_adopted",
+                json!({"subagent_id": subagent}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),
     }
 }
 
-async fn recover(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn recover(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -154,21 +177,30 @@ async fn recover(State(state): State<AppState>, principal: Principal, Json(body)
         "detail": "the recovery request is durable; the supervisor performs the recovery",
         "requested_at": crate::routes::iso_now(),
     });
-    match ledger.put(RECOVERY, &id, "requested", record, Some(0)).await {
+    match ledger
+        .put(RECOVERY, &id, "requested", record, Some(0))
+        .await
+    {
         Ok(record) => {
-            let _ = journal(&ledger, RECOVERY, &id, "recovery_requested",
-                json!({"target": record.body["target"]})).await;
+            let _ = journal(
+                &ledger,
+                RECOVERY,
+                &id,
+                "recovery_requested",
+                json!({"target": record.body["target"]}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),
     }
 }
 
-
-
-
-
-async fn run_deliberation(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn run_deliberation(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -180,7 +212,11 @@ async fn run_deliberation(State(state): State<AppState>, principal: Principal, J
     let participants: Vec<String> = body
         .get("participants")
         .and_then(Value::as_array)
-        .map(|rows| rows.iter().filter_map(|row| row.as_str().map(str::to_owned)).collect())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| row.as_str().map(str::to_owned))
+                .collect()
+        })
         .unwrap_or_default();
     if participants.len() < 2 {
         return bad("a deliberation needs at least two participants");
@@ -224,7 +260,10 @@ async fn evaluate_deliberation(
         Err(response) => return response,
     };
     if record.state != "open" {
-        return conflict(format!("deliberation `{deliberation_id}` is already `{}`", record.state));
+        return conflict(format!(
+            "deliberation `{deliberation_id}` is already `{}`",
+            record.state
+        ));
     }
     let mut tally: BTreeMap<String, usize> = BTreeMap::new();
     for vote in &votes {
@@ -249,12 +288,24 @@ async fn evaluate_deliberation(
     value["winner"] = json!(winner);
     value["decided_at"] = json!(crate::routes::iso_now());
     match ledger
-        .put(DELIBERATION, &deliberation_id, decided, value, Some(record.version))
+        .put(
+            DELIBERATION,
+            &deliberation_id,
+            decided,
+            value,
+            Some(record.version),
+        )
         .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, DELIBERATION, &deliberation_id, "deliberation_decided",
-                json!({"winner": record.body["winner"]})).await;
+            let _ = journal(
+                &ledger,
+                DELIBERATION,
+                &deliberation_id,
+                "deliberation_decided",
+                json!({"winner": record.body["winner"]}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -280,9 +331,9 @@ async fn predictive_status(State(state): State<AppState>, principal: Principal) 
         .iter()
         .filter(|record| record.body.get("actual").and_then(Value::as_f64).is_some())
         .count();
-    let latest = predictions
-        .first()
-        .map(|record| json!({"id": record.record_id, "at": record.updated_at, "body": record.body}));
+    let latest = predictions.first().map(
+        |record| json!({"id": record.record_id, "at": record.updated_at, "body": record.body}),
+    );
     ok(json!({
         "predictions": predictions.len(),
         "with_outcome": with_outcome,
@@ -399,11 +450,12 @@ fn assistant_json(row: &phoenix_storage_surrealdb::assistants::AssistantCompatRo
     })
 }
 
-fn assistant_repository(state: &AppState) -> Result<std::sync::Arc<dyn AssistantRepository>, Response> {
-    state
-        .assistant_repository
-        .clone()
-        .ok_or_else(|| unavailable("the assistant repository is not configured for this installation"))
+fn assistant_repository(
+    state: &AppState,
+) -> Result<std::sync::Arc<dyn AssistantRepository>, Response> {
+    state.assistant_repository.clone().ok_or_else(|| {
+        unavailable("the assistant repository is not configured for this installation")
+    })
 }
 
 async fn get_assistant(
@@ -439,7 +491,9 @@ async fn assistant_graph(
         Err(error) => return map_error(error),
     };
     let value = assistant_json(&row);
-    let mut nodes = vec![json!({"id": assistant_id, "kind": "assistant", "label": value.get("name").cloned().unwrap_or(Value::Null)})];
+    let mut nodes = vec![
+        json!({"id": assistant_id, "kind": "assistant", "label": value.get("name").cloned().unwrap_or(Value::Null)}),
+    ];
     let mut edges = Vec::new();
     if let Some(model) = value.get("model").and_then(Value::as_str) {
         nodes.push(json!({"id": model, "kind": "model", "label": model}));

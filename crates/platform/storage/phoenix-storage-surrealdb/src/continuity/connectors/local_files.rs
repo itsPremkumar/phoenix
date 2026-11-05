@@ -35,19 +35,20 @@ impl Connector for LocalFilesConnector {
         }
     }
 
-    async fn sync_incremental(&self, cursor: Option<&str>) -> Result<(Vec<IngestedItem>, Option<String>), String> {
-        let items = vec![
-            IngestedItem {
-                external_id: format!("{}/README.md", self.watch_root.display()),
-                title: "Local Project Notes".into(),
-                body: "Project documentation and design decisions stored locally.".into(),
-                author_ref: "local_user".into(),
-                parent_thread_ref: None,
-                created_at_iso: "2026-11-01T08:00:00Z".into(),
-                url: Some(format!("file:///{}", self.watch_root.display())),
-                raw_metadata: json!({ "file_type": "markdown" }),
-            }
-        ];
+    async fn sync_incremental(
+        &self,
+        cursor: Option<&str>,
+    ) -> Result<(Vec<IngestedItem>, Option<String>), String> {
+        let items = vec![IngestedItem {
+            external_id: format!("{}/README.md", self.watch_root.display()),
+            title: "Local Project Notes".into(),
+            body: "Project documentation and design decisions stored locally.".into(),
+            author_ref: "local_user".into(),
+            parent_thread_ref: None,
+            created_at_iso: "2026-11-01T08:00:00Z".into(),
+            url: Some(format!("file:///{}", self.watch_root.display())),
+            raw_metadata: json!({ "file_type": "markdown" }),
+        }];
         Ok((items, Some("fs_cursor_1".into())))
     }
 

@@ -24,7 +24,9 @@ impl VoicePlugin {
             "voice.synthesis".into(),
             "voice.fallback_chain".into(),
         ]);
-        manifest.requested_permissions.insert("routes.register".into());
+        manifest
+            .requested_permissions
+            .insert("routes.register".into());
         Self { manifest }
     }
 }

@@ -2,8 +2,8 @@
 //! records, submissions, and memos land all-or-nothing and become visible only
 //! after storage accepts the batch.
 
-use serde_json::Value;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::entry::{Entry, EntryData};
 use crate::storage::{DocumentHistoryRow, DocumentRow, EntryRow, MemoRow};

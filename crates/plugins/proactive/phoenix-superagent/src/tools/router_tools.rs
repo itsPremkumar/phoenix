@@ -1,10 +1,10 @@
 //! Router Orchestration Tools for Phoenix Superagent.
 
-use std::sync::Arc;
 use async_trait::async_trait;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_plugin_sdk::PhoenixTool;
 use serde_json::Value;
+use std::sync::Arc;
 
 use crate::engine::SuperagentCoordinator;
 
@@ -68,24 +68,38 @@ impl PhoenixTool for SuperagentRouteTool {
                     source_id: "router".into(),
                 };
 
-                match self.coordinator.accept_work(trigger_id, &slug, "Task routed by orchestrator", mandate, thread_id).await {
-                    Ok(ticket_id) => ToolOutput::ok(format!("Successfully created ticket {ticket_id} for trigger {trigger_id}")),
+                match self
+                    .coordinator
+                    .accept_work(
+                        trigger_id,
+                        &slug,
+                        "Task routed by orchestrator",
+                        mandate,
+                        thread_id,
+                    )
+                    .await
+                {
+                    Ok(ticket_id) => ToolOutput::ok(format!(
+                        "Successfully created ticket {ticket_id} for trigger {trigger_id}"
+                    )),
                     Err(err) => ToolOutput::error(format!("Failed to accept work: {err}")),
                 }
             }
             "stop" => {
                 if let Some(ticket_id) = arguments["ticket_id"].as_str() {
                     match self.coordinator.repo().end_ticket(ticket_id, reason).await {
-                        Ok(_) => ToolOutput::ok(format!("Ticket {ticket_id} ended by stop command")),
+                        Ok(_) => {
+                            ToolOutput::ok(format!("Ticket {ticket_id} ended by stop command"))
+                        }
                         Err(err) => ToolOutput::error(format!("Failed to end ticket: {err}")),
                     }
                 } else {
                     ToolOutput::error("ticket_id required for stop action")
                 }
             }
-            "ignore" => {
-                ToolOutput::ok(format!("Trigger {trigger_id} ignored with reason: {reason}"))
-            }
+            "ignore" => ToolOutput::ok(format!(
+                "Trigger {trigger_id} ignored with reason: {reason}"
+            )),
             _ => ToolOutput::error(format!("Unsupported routing action: {action}")),
         }
     }

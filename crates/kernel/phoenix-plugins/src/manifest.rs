@@ -261,7 +261,10 @@ pub fn validate_manifest(
 /// operator believes is running.
 pub fn discover(directory: &Path) -> (Vec<ExternalPluginManifest>, Vec<ManifestError>) {
     let (plugins, issues) = discover_report(directory);
-    (plugins, issues.into_iter().map(|issue| issue.error).collect())
+    (
+        plugins,
+        issues.into_iter().map(|issue| issue.error).collect(),
+    )
 }
 
 /// Discover plugins and retain the directory identity for each manifest failure.
@@ -313,7 +316,9 @@ pub fn discover_report(
             Ok(file_type) => file_type,
             Err(error) => {
                 issues.push(PluginDiscoveryIssue {
-                    plugin_id: path.file_name().map(|name| name.to_string_lossy().into_owned()),
+                    plugin_id: path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned()),
                     path: Some(path.clone()),
                     error: ManifestError::Unreadable(format!(
                         "cannot inspect plugin path `{}`: {error}",
@@ -343,7 +348,9 @@ pub fn discover_report(
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => {
                 issues.push(PluginDiscoveryIssue {
-                    plugin_id: path.file_name().map(|name| name.to_string_lossy().into_owned()),
+                    plugin_id: path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned()),
                     path: Some(manifest_path.clone()),
                     error: ManifestError::Unreadable(format!(
                         "cannot inspect plugin manifest `{}`: {error}",
@@ -356,13 +363,14 @@ pub fn discover_report(
         match load_manifest(&manifest_path) {
             Ok(manifest) => plugins.push(manifest),
             Err(error) => issues.push(PluginDiscoveryIssue {
-                plugin_id: path.file_name().map(|name| name.to_string_lossy().into_owned()),
+                plugin_id: path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned()),
                 path: Some(manifest_path.clone()),
                 error: match error {
-                    ManifestError::Unreadable(message) => ManifestError::Unreadable(format!(
-                        "{}: {message}",
-                        manifest_path.display()
-                    )),
+                    ManifestError::Unreadable(message) => {
+                        ManifestError::Unreadable(format!("{}: {message}", manifest_path.display()))
+                    }
                     error => error,
                 },
             }),
@@ -480,7 +488,9 @@ pub(crate) fn validate_catalog_id(id: &str) -> Result<(), ManifestError> {
         && id == id.trim()
         && id != "."
         && id != ".."
-        && !id.chars().any(|character| matches!(character, '/' | '\\' | ':'))
+        && !id
+            .chars()
+            .any(|character| matches!(character, '/' | '\\' | ':'))
         && !id.chars().any(char::is_control);
     if safe {
         Ok(())
@@ -569,7 +579,11 @@ dependencies = ["demo.provider"]
 
         for (directory, id, dependencies) in [
             ("self_dep", "self_dep", "[\"self_dep\"]"),
-            ("dup_dep", "dup_dep", "[\"demo.provider\", \"demo.provider\"]"),
+            (
+                "dup_dep",
+                "dup_dep",
+                "[\"demo.provider\", \"demo.provider\"]",
+            ),
             ("bad_dep", "bad_dep", "[\"../provider\"]"),
         ] {
             let path = write_plugin(

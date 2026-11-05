@@ -23,7 +23,6 @@
 //! transitions are guarded (`start` requires stopped, `heartbeat` requires running),
 //! so two operators cannot fork a project's lifecycle.
 
-
 use axum::extract::{Path, State};
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -34,7 +33,8 @@ use phoenix_identity::Principal;
 use phoenix_storage_surrealdb::capability_ledger::{CapabilityLedger, LedgerRecord};
 
 use super::{
-    bad, conflict, created, ledger_for, load, map_error, mutate_and_journal, new_id, not_found, ok, record_json, required_str,
+    bad, conflict, created, ledger_for, load, map_error, mutate_and_journal, new_id, not_found, ok,
+    record_json, required_str,
 };
 use crate::AppState;
 
@@ -122,7 +122,11 @@ async fn load_or_init(
     initial: Value,
 ) -> Result<LedgerRecord, Response> {
     for attempt in 0..2 {
-        match ledger.get(collection, project_id).await.map_err(map_error)? {
+        match ledger
+            .get(collection, project_id)
+            .await
+            .map_err(map_error)?
+        {
             Some(record) => return Ok(record),
             None => match ledger
                 .put(collection, project_id, state, initial.clone(), Some(0))
@@ -216,10 +220,7 @@ async fn perpetual_status(
                 .iter()
                 .map(perpetual_goal_contract)
                 .collect();
-            let active_goal_id = record
-                .body
-                .get("active_goal_id")
-                .and_then(Value::as_str);
+            let active_goal_id = record.body.get("active_goal_id").and_then(Value::as_str);
             let active_goal = goals
                 .iter()
                 .find(|goal| goal.get("goal_id").and_then(Value::as_str) == active_goal_id)
@@ -251,7 +252,10 @@ async fn perpetual_status(
                 .filter(|task| task.get("goal_id").and_then(Value::as_str) == active_goal_id)
                 .count();
             let computed_goal_progress = if active_goal_task_count == 0 {
-                active_goal.get("progress_percent").and_then(Value::as_f64).unwrap_or(0.0)
+                active_goal
+                    .get("progress_percent")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)
             } else {
                 (completed_goal_tasks as f64 / active_goal_task_count as f64) * 100.0
             };
@@ -264,9 +268,17 @@ async fn perpetual_status(
                 "paused" => "paused",
                 _ => "stopped",
             };
-            let heartbeat_at = record.body.get("heartbeat_at").cloned().unwrap_or(Value::Null);
+            let heartbeat_at = record
+                .body
+                .get("heartbeat_at")
+                .cloned()
+                .unwrap_or(Value::Null);
             let last_heartbeat_at = if heartbeat_at.is_null() {
-                record.body.get("started_at").cloned().unwrap_or(Value::Null)
+                record
+                    .body
+                    .get("started_at")
+                    .cloned()
+                    .unwrap_or(Value::Null)
             } else {
                 heartbeat_at
             };
@@ -358,7 +370,10 @@ async fn perpetual_start(
     };
     let interval = match body.get("interval_seconds") {
         None | Some(Value::Null) => 900,
-        Some(value) => match value.as_i64().filter(|interval| (30..=86_400).contains(interval)) {
+        Some(value) => match value
+            .as_i64()
+            .filter(|interval| (30..=86_400).contains(interval))
+        {
             Some(interval) => interval,
             None => return bad("`interval_seconds` must be an integer from 30 through 86400"),
         },
@@ -370,7 +385,9 @@ async fn perpetual_start(
             for goal in goals {
                 match goal.as_str().map(str::trim).filter(|goal| !goal.is_empty()) {
                     Some(goal) if goal.chars().count() <= 300 => parsed.push(goal.to_owned()),
-                    _ => return bad("each `goals` item must be a non-empty string of at most 300 characters"),
+                    _ => return bad(
+                        "each `goals` item must be a non-empty string of at most 300 characters",
+                    ),
                 }
             }
             parsed
@@ -459,7 +476,11 @@ async fn perpetual_stop(
     };
     let reason = match body.get("reason") {
         None | Some(Value::Null) => "operator request".to_owned(),
-        Some(Value::String(reason)) if !reason.trim().is_empty() && reason.chars().count() <= 500 => reason.trim().to_owned(),
+        Some(Value::String(reason))
+            if !reason.trim().is_empty() && reason.chars().count() <= 500 =>
+        {
+            reason.trim().to_owned()
+        }
         Some(Value::String(_)) => return bad("`reason` must contain 1 through 500 characters"),
         Some(_) => return bad("`reason` must be a string"),
     };
@@ -517,11 +538,16 @@ async fn perpetual_heartbeat(
         "perpetual_heartbeat",
         |_value| json!({"beats": *beats.lock().expect("beats"), "note": note}),
         |value| {
-            *beats.lock().expect("beats") = value.get("heartbeats").and_then(Value::as_i64).unwrap_or(0) + 1;
+            *beats.lock().expect("beats") =
+                value.get("heartbeats").and_then(Value::as_i64).unwrap_or(0) + 1;
             value["heartbeats"] = json!(*beats.lock().expect("beats"));
             value["heartbeat_at"] = json!(crate::routes::iso_now());
             if let Some(note) = &note {
-                push(value, "heartbeat_notes", json!({"note": note, "at": crate::routes::iso_now()}));
+                push(
+                    value,
+                    "heartbeat_notes",
+                    json!({"note": note, "at": crate::routes::iso_now()}),
+                );
             }
             Ok(())
         },
@@ -531,10 +557,7 @@ async fn perpetual_heartbeat(
         Ok(updated) => updated,
         Err(response) => return response,
     };
-    let active_goal_id = updated
-        .body
-        .get("active_goal_id")
-        .and_then(Value::as_str);
+    let active_goal_id = updated.body.get("active_goal_id").and_then(Value::as_str);
     let goal_progress = entries(&updated, "goals")
         .iter()
         .find(|goal| {
@@ -616,12 +639,19 @@ async fn perpetual_discover(
             "created_at": crate::routes::iso_now(),
         })]
     } else {
-        let goals = match project_repository.list_domain_rows("goals", &project_id).await {
+        let goals = match project_repository
+            .list_domain_rows("goals", &project_id)
+            .await
+        {
             Ok(goals) => goals,
             Err(error) => return map_error(error),
         };
         let current_goal_id = match load(&ledger, PERPETUAL, &project_id).await {
-            Ok(record) => record.body.get("active_goal_id").cloned().unwrap_or_else(|| json!(project_id)),
+            Ok(record) => record
+                .body
+                .get("active_goal_id")
+                .cloned()
+                .unwrap_or_else(|| json!(project_id)),
             Err(response) => return response,
         };
         goals
@@ -667,7 +697,11 @@ async fn perpetual_discover(
         let existing = entries(&current, "discoveries");
         let known_ids: std::collections::HashSet<String> = existing
             .iter()
-            .filter_map(|task| task.get("source_goal_id").or_else(|| task.get("task_id")).or_else(|| task.get("id")))
+            .filter_map(|task| {
+                task.get("source_goal_id")
+                    .or_else(|| task.get("task_id"))
+                    .or_else(|| task.get("id"))
+            })
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect();
@@ -682,7 +716,10 @@ async fn perpetual_discover(
                 if task.get("source_goal_id").is_some() {
                     !known_ids.contains(id)
                 } else {
-                    let title = task.get("title").and_then(Value::as_str).unwrap_or_default();
+                    let title = task
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
                     !known_ids.contains(id)
                         && !existing.iter().any(|stored| {
                             stored.get("source_goal_id").is_none()
@@ -715,9 +752,11 @@ async fn perpetual_discover(
                 if let Some(goal) = updated_body
                     .get_mut("goals")
                     .and_then(Value::as_array_mut)
-                    .and_then(|goals| goals.iter_mut().find(|goal| {
-                        goal.get("goal_id").or_else(|| goal.get("id")) == Some(&active_goal_id)
-                    }))
+                    .and_then(|goals| {
+                        goals.iter_mut().find(|goal| {
+                            goal.get("goal_id").or_else(|| goal.get("id")) == Some(&active_goal_id)
+                        })
+                    })
                 {
                     let task_id = task.get("task_id").cloned().unwrap_or(Value::Null);
                     let already_present = goal
@@ -725,7 +764,10 @@ async fn perpetual_discover(
                         .and_then(Value::as_array)
                         .is_some_and(|items| items.iter().any(|item| item == &task_id));
                     if !already_present {
-                        goal["subtasks"].as_array_mut().expect("subtasks initialized").push(task_id);
+                        goal["subtasks"]
+                            .as_array_mut()
+                            .expect("subtasks initialized")
+                            .push(task_id);
                     }
                     goal["updated_at"] = json!(crate::routes::iso_now());
                 }
@@ -763,7 +805,9 @@ async fn perpetual_discover(
             Err(error) => return map_error(error),
         }
     }
-    conflict(format!("project discoveries for `{project_id}` changed concurrently; retry"))
+    conflict(format!(
+        "project discoveries for `{project_id}` changed concurrently; retry"
+    ))
 }
 
 async fn perpetual_consolidate(
@@ -814,7 +858,10 @@ async fn perpetual_consolidate(
     let mut consolidated = 0usize;
     let consolidation_id = new_id("cons");
     let mut updated_body = current.body.clone();
-    if let Some(discoveries) = updated_body.get_mut("discoveries").and_then(Value::as_array_mut) {
+    if let Some(discoveries) = updated_body
+        .get_mut("discoveries")
+        .and_then(Value::as_array_mut)
+    {
         for discovery in discoveries {
             if discovery.get("state").and_then(Value::as_str) == Some("open") {
                 discovery["state"] = json!("consolidated");
@@ -833,23 +880,26 @@ async fn perpetual_consolidate(
             "at": crate::routes::iso_now(),
         }),
     );
-    let updated = match ledger.put_and_append_event(
-        PERPETUAL,
-        &project_id,
-        &current.state,
-        updated_body,
-        Some(current.version),
-        "perpetual_consolidation",
-        json!({
-            "consolidation_id": consolidation_id,
-            "discoveries": consolidated,
-            "memory_scope": scope,
-            "memory_proposal_id": proposal.id,
-            "memory_promoted": memory_report.promoted,
-            "memory_expired": memory_report.expired,
-            "memory_linked": memory_report.linked,
-        }),
-    ).await {
+    let updated = match ledger
+        .put_and_append_event(
+            PERPETUAL,
+            &project_id,
+            &current.state,
+            updated_body,
+            Some(current.version),
+            "perpetual_consolidation",
+            json!({
+                "consolidation_id": consolidation_id,
+                "discoveries": consolidated,
+                "memory_scope": scope,
+                "memory_proposal_id": proposal.id,
+                "memory_promoted": memory_report.promoted,
+                "memory_expired": memory_report.expired,
+                "memory_linked": memory_report.linked,
+            }),
+        )
+        .await
+    {
         Ok((updated, _event)) => updated,
         Err(error) => return map_error(error),
     };
@@ -918,7 +968,15 @@ async fn meta_compile(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    if let Err(response) = load_or_init(&ledger, META, &project_id, "uncompiled", meta_initial(&project_id)).await {
+    if let Err(response) = load_or_init(
+        &ledger,
+        META,
+        &project_id,
+        "uncompiled",
+        meta_initial(&project_id),
+    )
+    .await
+    {
         return response;
     }
     let bundle = body.get("bundle").cloned().unwrap_or(Value::Null);
@@ -931,34 +989,57 @@ async fn meta_compile(
     let mut updated = None;
     for attempt in 0..2 {
         let mut body = current.body.clone();
-        revision = body.get("next_revision").and_then(Value::as_i64).unwrap_or(1);
+        revision = body
+            .get("next_revision")
+            .and_then(Value::as_i64)
+            .unwrap_or(1);
         body["next_revision"] = json!(revision + 1);
-        push(&mut body, "revisions", json!({
-            "revision": revision,
-            "label": label,
-            "bundle": bundle,
-            "state": "compiled",
-            "compiled_at": crate::routes::iso_now(),
-        }));
-        match ledger.put_and_append_event(
-            META, &project_id, "compiled", body, Some(current.version),
-            "meta_compiled", json!({"revision": revision}),
-        ).await {
-            Ok((record, _)) => { updated = Some(record); break; }
+        push(
+            &mut body,
+            "revisions",
+            json!({
+                "revision": revision,
+                "label": label,
+                "bundle": bundle,
+                "state": "compiled",
+                "compiled_at": crate::routes::iso_now(),
+            }),
+        );
+        match ledger
+            .put_and_append_event(
+                META,
+                &project_id,
+                "compiled",
+                body,
+                Some(current.version),
+                "meta_compiled",
+                json!({"revision": revision}),
+            )
+            .await
+        {
+            Ok((record, _)) => {
+                updated = Some(record);
+                break;
+            }
             Err(phoenix_core::PhoenixError::Invalid(message))
-                if message.starts_with("version_conflict") && attempt == 0 => {
-                    current = match ledger.get(META, &project_id).await {
-                        Ok(Some(record)) => record,
-                        Ok(None) => return not_found(format!("meta compiler project `{project_id}`")),
-                        Err(error) => return map_error(error),
-                    };
-                }
+                if message.starts_with("version_conflict") && attempt == 0 =>
+            {
+                current = match ledger.get(META, &project_id).await {
+                    Ok(Some(record)) => record,
+                    Ok(None) => return not_found(format!("meta compiler project `{project_id}`")),
+                    Err(error) => return map_error(error),
+                };
+            }
             Err(error) => return map_error(error),
         }
     }
     let updated = match updated {
         Some(record) => record,
-        None => return conflict(format!("meta compiler project `{project_id}` changed concurrently; retry")),
+        None => {
+            return conflict(format!(
+                "meta compiler project `{project_id}` changed concurrently; retry"
+            ))
+        }
     };
     let mut value = record_json(&updated);
     value["compiled_revision"] = json!(revision);
@@ -974,7 +1055,15 @@ async fn meta_lineage(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    match load_or_init(&ledger, META, &project_id, "uncompiled", meta_initial(&project_id)).await {
+    match load_or_init(
+        &ledger,
+        META,
+        &project_id,
+        "uncompiled",
+        meta_initial(&project_id),
+    )
+    .await
+    {
         Ok(record) => ok(json!({
             "project_id": project_id,
             "active_revision": record.body.get("active_revision").cloned().unwrap_or(Value::Null),
@@ -1004,7 +1093,15 @@ async fn meta_benchmark(
         Some(score) => score,
         None => return bad("`score` is required"),
     };
-    let record = match load_or_init(&ledger, META, &project_id, "uncompiled", meta_initial(&project_id)).await {
+    let record = match load_or_init(
+        &ledger,
+        META,
+        &project_id,
+        "uncompiled",
+        meta_initial(&project_id),
+    )
+    .await
+    {
         Ok(record) => record,
         Err(response) => return response,
     };
@@ -1028,34 +1125,61 @@ async fn meta_benchmark(
             Ok(None) => return not_found(format!("meta compiler project `{project_id}`")),
             Err(error) => return map_error(error),
         };
-        let still_known = current.body.get("revisions").and_then(Value::as_array)
-            .is_some_and(|revisions| revisions.iter().any(|entry| {
-                entry.get("revision").and_then(Value::as_i64) == Some(revision)
-            }));
+        let still_known = current
+            .body
+            .get("revisions")
+            .and_then(Value::as_array)
+            .is_some_and(|revisions| {
+                revisions
+                    .iter()
+                    .any(|entry| entry.get("revision").and_then(Value::as_i64) == Some(revision))
+            });
         if !still_known {
             return bad(format!("revision {revision} has not been compiled"));
         }
         let mut body = current.body.clone();
         let detail = body.get("detail").cloned().unwrap_or(Value::Null);
-        push(&mut body, "benchmarks", json!({
-            "revision": revision,
-            "score": score,
-            "detail": detail,
-            "at": crate::routes::iso_now(),
-        }));
-        match ledger.put_and_append_event(
-            META, &project_id, &current.state, body, Some(current.version),
-            "meta_benchmarked", json!({"revision": revision, "score": score}),
-        ).await {
-            Ok((record, _)) => { updated = Some(record); break; }
+        push(
+            &mut body,
+            "benchmarks",
+            json!({
+                "revision": revision,
+                "score": score,
+                "detail": detail,
+                "at": crate::routes::iso_now(),
+            }),
+        );
+        match ledger
+            .put_and_append_event(
+                META,
+                &project_id,
+                &current.state,
+                body,
+                Some(current.version),
+                "meta_benchmarked",
+                json!({"revision": revision, "score": score}),
+            )
+            .await
+        {
+            Ok((record, _)) => {
+                updated = Some(record);
+                break;
+            }
             Err(phoenix_core::PhoenixError::Invalid(message))
-                if message.starts_with("version_conflict") && attempt == 0 => continue,
+                if message.starts_with("version_conflict") && attempt == 0 =>
+            {
+                continue
+            }
             Err(error) => return map_error(error),
         }
     }
     let updated = match updated {
         Some(record) => record,
-        None => return conflict(format!("meta compiler project `{project_id}` changed concurrently; retry")),
+        None => {
+            return conflict(format!(
+                "meta compiler project `{project_id}` changed concurrently; retry"
+            ))
+        }
     };
     ok(record_json(&updated))
 }
@@ -1074,7 +1198,15 @@ async fn meta_hotswap(
         Some(revision) => revision,
         None => return bad("`revision` is required"),
     };
-    let record = match load_or_init(&ledger, META, &project_id, "uncompiled", meta_initial(&project_id)).await {
+    let record = match load_or_init(
+        &ledger,
+        META,
+        &project_id,
+        "uncompiled",
+        meta_initial(&project_id),
+    )
+    .await
+    {
         Ok(record) => record,
         Err(response) => return response,
     };
@@ -1098,10 +1230,24 @@ async fn meta_hotswap(
             Ok(None) => return not_found(format!("meta compiler project `{project_id}`")),
             Err(error) => return map_error(error),
         };
-        let still_benchmarked = current.body.get("benchmarks").and_then(Value::as_array)
-            .is_some_and(|items| items.iter().any(|entry| entry.get("revision").and_then(Value::as_i64) == Some(revision)));
-        let still_compiled = current.body.get("revisions").and_then(Value::as_array)
-            .is_some_and(|items| items.iter().any(|entry| entry.get("revision").and_then(Value::as_i64) == Some(revision)));
+        let still_benchmarked = current
+            .body
+            .get("benchmarks")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|entry| entry.get("revision").and_then(Value::as_i64) == Some(revision))
+            });
+        let still_compiled = current
+            .body
+            .get("revisions")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|entry| entry.get("revision").and_then(Value::as_i64) == Some(revision))
+            });
         if !still_compiled {
             return bad(format!("revision {revision} has not been compiled"));
         }
@@ -1110,20 +1256,42 @@ async fn meta_hotswap(
         }
         let mut body = current.body.clone();
         body["active_revision"] = json!(revision);
-        push(&mut body, "hotswaps", json!({"revision": revision, "at": crate::routes::iso_now()}));
-        match ledger.put_and_append_event(
-            META, &project_id, &current.state, body, Some(current.version),
-            "meta_hotswapped", json!({"revision": revision}),
-        ).await {
-            Ok((record, _)) => { updated = Some(record); break; }
+        push(
+            &mut body,
+            "hotswaps",
+            json!({"revision": revision, "at": crate::routes::iso_now()}),
+        );
+        match ledger
+            .put_and_append_event(
+                META,
+                &project_id,
+                &current.state,
+                body,
+                Some(current.version),
+                "meta_hotswapped",
+                json!({"revision": revision}),
+            )
+            .await
+        {
+            Ok((record, _)) => {
+                updated = Some(record);
+                break;
+            }
             Err(phoenix_core::PhoenixError::Invalid(message))
-                if message.starts_with("version_conflict") && attempt == 0 => continue,
+                if message.starts_with("version_conflict") && attempt == 0 =>
+            {
+                continue
+            }
             Err(error) => return map_error(error),
         }
     }
     let updated = match updated {
         Some(record) => record,
-        None => return conflict(format!("meta compiler project `{project_id}` changed concurrently; retry")),
+        None => {
+            return conflict(format!(
+                "meta compiler project `{project_id}` changed concurrently; retry"
+            ))
+        }
     };
     ok(record_json(&updated))
 }
@@ -1142,7 +1310,15 @@ async fn meta_rollback(
         Some(target) => target,
         None => return bad("`to_revision` is required"),
     };
-    let record = match load_or_init(&ledger, META, &project_id, "uncompiled", meta_initial(&project_id)).await {
+    let record = match load_or_init(
+        &ledger,
+        META,
+        &project_id,
+        "uncompiled",
+        meta_initial(&project_id),
+    )
+    .await
+    {
         Ok(record) => record,
         Err(response) => return response,
     };
@@ -1166,31 +1342,60 @@ async fn meta_rollback(
             Ok(None) => return not_found(format!("meta compiler project `{project_id}`")),
             Err(error) => return map_error(error),
         };
-        let still_known = current.body.get("revisions").and_then(Value::as_array)
-            .is_some_and(|items| items.iter().any(|entry| entry.get("revision").and_then(Value::as_i64) == Some(target)));
+        let still_known = current
+            .body
+            .get("revisions")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|entry| entry.get("revision").and_then(Value::as_i64) == Some(target))
+            });
         if !still_known {
             return bad(format!("revision {target} has never been compiled"));
         }
         let mut body = current.body.clone();
         body["active_revision"] = json!(target);
-        push(&mut body, "hotswaps", json!({
-            "revision": target,
-            "rollback": true,
-            "at": crate::routes::iso_now(),
-        }));
-        match ledger.put_and_append_event(
-            META, &project_id, &current.state, body, Some(current.version),
-            "meta_rolled_back", json!({"revision": target}),
-        ).await {
-            Ok((record, _)) => { updated = Some(record); break; }
+        push(
+            &mut body,
+            "hotswaps",
+            json!({
+                "revision": target,
+                "rollback": true,
+                "at": crate::routes::iso_now(),
+            }),
+        );
+        match ledger
+            .put_and_append_event(
+                META,
+                &project_id,
+                &current.state,
+                body,
+                Some(current.version),
+                "meta_rolled_back",
+                json!({"revision": target}),
+            )
+            .await
+        {
+            Ok((record, _)) => {
+                updated = Some(record);
+                break;
+            }
             Err(phoenix_core::PhoenixError::Invalid(message))
-                if message.starts_with("version_conflict") && attempt == 0 => continue,
+                if message.starts_with("version_conflict") && attempt == 0 =>
+            {
+                continue
+            }
             Err(error) => return map_error(error),
         }
     }
     let updated = match updated {
         Some(record) => record,
-        None => return conflict(format!("meta compiler project `{project_id}` changed concurrently; retry")),
+        None => {
+            return conflict(format!(
+                "meta compiler project `{project_id}` changed concurrently; retry"
+            ))
+        }
     };
     ok(record_json(&updated))
 }
@@ -1274,19 +1479,22 @@ async fn self_config_infer(
         "self_config_inference",
         |_value| json!({"inference_id": inference_id}),
         |value| {
-        push(
-            value,
-            "inferences",
-            json!({
-                "id": inference_id,
-                "observation": observation,
-                "proposal": proposal,
-                "state": "proposed",
-                "at": crate::routes::iso_now(),
-            }),
-        );
-        Ok(())
-    }).await {
+            push(
+                value,
+                "inferences",
+                json!({
+                    "id": inference_id,
+                    "observation": observation,
+                    "proposal": proposal,
+                    "state": "proposed",
+                    "at": crate::routes::iso_now(),
+                }),
+            );
+            Ok(())
+        },
+    )
+    .await
+    {
         Ok(updated) => updated,
         Err(response) => return response,
     };
@@ -1313,7 +1521,10 @@ async fn self_config_tune(
     if value_json.is_null() {
         return bad("`value` is required");
     }
-    let reason = body.get("reason").and_then(Value::as_str).map(str::to_owned);
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     if let Err(response) = load_or_init(
         &ledger,
         SELF_CONFIG,
@@ -1335,25 +1546,36 @@ async fn self_config_tune(
         "self_config_tuned",
         |_value| json!({"key": key, "version": *applied_version.lock().expect("applied_version")}),
         |current| {
-        *applied_version.lock().expect("applied_version") = current.get("tune_version").and_then(Value::as_i64).unwrap_or(0) + 1;
-        current["tune_version"] = json!(*applied_version.lock().expect("applied_version"));
-        if !current.get("profile").map(Value::is_object).unwrap_or(false) {
-            current["profile"] = json!({});
-        }
-        current["profile"][&key] = value_json.clone();
-        push(
-            current,
-            "tunings",
-            json!({
-                "version": applied_version,
-                "key": key,
-                "value": value_json,
-                "reason": reason,
-                "at": crate::routes::iso_now(),
-            }),
-        );
-        Ok(())
-    }).await {
+            *applied_version.lock().expect("applied_version") = current
+                .get("tune_version")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                + 1;
+            current["tune_version"] = json!(*applied_version.lock().expect("applied_version"));
+            if !current
+                .get("profile")
+                .map(Value::is_object)
+                .unwrap_or(false)
+            {
+                current["profile"] = json!({});
+            }
+            current["profile"][&key] = value_json.clone();
+            push(
+                current,
+                "tunings",
+                json!({
+                    "version": applied_version,
+                    "key": key,
+                    "value": value_json,
+                    "reason": reason,
+                    "at": crate::routes::iso_now(),
+                }),
+            );
+            Ok(())
+        },
+    )
+    .await
+    {
         Ok(updated) => updated,
         Err(response) => return response,
     };
@@ -1376,9 +1598,14 @@ async fn rsi_cycle(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let signal = body.get("signal").and_then(Value::as_str).map(str::to_owned);
+    let signal = body
+        .get("signal")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let metric = body.get("metric").and_then(Value::as_f64);
-    if let Err(response) = load_or_init(&ledger, RSI, &project_id, "idle", rsi_initial(&project_id)).await {
+    if let Err(response) =
+        load_or_init(&ledger, RSI, &project_id, "idle", rsi_initial(&project_id)).await
+    {
         return response;
     }
     let step = std::sync::Mutex::new(0i64);
@@ -1391,21 +1618,25 @@ async fn rsi_cycle(
         "rsi_cycle",
         |_value| json!({"step": *step.lock().expect("step"), "metric": metric}),
         |value| {
-        *step.lock().expect("step") = value.get("next_step").and_then(Value::as_i64).unwrap_or(1);
-        value["next_step"] = json!(*step.lock().expect("step") + 1);
-        push(
-            value,
-            "cycles",
-            json!({
-                "step": *step.lock().expect("step"),
-                "signal": signal,
-                "metric": metric,
-                "state": "recorded",
-                "at": crate::routes::iso_now(),
-            }),
-        );
-        Ok(())
-    }).await {
+            *step.lock().expect("step") =
+                value.get("next_step").and_then(Value::as_i64).unwrap_or(1);
+            value["next_step"] = json!(*step.lock().expect("step") + 1);
+            push(
+                value,
+                "cycles",
+                json!({
+                    "step": *step.lock().expect("step"),
+                    "signal": signal,
+                    "metric": metric,
+                    "state": "recorded",
+                    "at": crate::routes::iso_now(),
+                }),
+            );
+            Ok(())
+        },
+    )
+    .await
+    {
         Ok(updated) => updated,
         Err(response) => return response,
     };
@@ -1465,11 +1696,17 @@ async fn avo_iterate(
     };
     let parent_id = match body.get("parent_id") {
         None | Some(Value::Null) => None,
-        Some(Value::String(value)) if !value.trim().is_empty() && value.len() <= 200 => Some(value.trim().to_owned()),
-        Some(Value::String(_)) => return bad("`parent_id` must be a non-empty string of at most 200 bytes"),
+        Some(Value::String(value)) if !value.trim().is_empty() && value.len() <= 200 => {
+            Some(value.trim().to_owned())
+        }
+        Some(Value::String(_)) => {
+            return bad("`parent_id` must be a non-empty string of at most 200 bytes")
+        }
         Some(_) => return bad("`parent_id` must be a string when supplied"),
     };
-    if let Err(response) = load_or_init(&ledger, AVO, &project_id, "idle", avo_initial(&project_id)).await {
+    if let Err(response) =
+        load_or_init(&ledger, AVO, &project_id, "idle", avo_initial(&project_id)).await
+    {
         return response;
     }
     let iteration = std::sync::Mutex::new(0i64);
@@ -1525,16 +1762,33 @@ async fn avo_iterate(
     };
     let mut value = record_json(&updated);
     let versions = entries(&updated, "versions");
-    let pareto_frontier_size = versions.iter().filter(|candidate| {
-        let candidate_performance = candidate.get("performance_score").and_then(Value::as_f64).unwrap_or(0.0);
-        let candidate_quality = candidate.get("quality_score").and_then(Value::as_f64).unwrap_or(0.0);
-        !versions.iter().any(|other| {
-            let other_performance = other.get("performance_score").and_then(Value::as_f64).unwrap_or(0.0);
-            let other_quality = other.get("quality_score").and_then(Value::as_f64).unwrap_or(0.0);
-            other_performance >= candidate_performance && other_quality >= candidate_quality
-                && (other_performance > candidate_performance || other_quality > candidate_quality)
+    let pareto_frontier_size = versions
+        .iter()
+        .filter(|candidate| {
+            let candidate_performance = candidate
+                .get("performance_score")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let candidate_quality = candidate
+                .get("quality_score")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            !versions.iter().any(|other| {
+                let other_performance = other
+                    .get("performance_score")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                let other_quality = other
+                    .get("quality_score")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                other_performance >= candidate_performance
+                    && other_quality >= candidate_quality
+                    && (other_performance > candidate_performance
+                        || other_quality > candidate_quality)
+            })
         })
-    }).count();
+        .count();
     value["iteration"] = json!(iteration);
     value["version_id"] = json!(version_id);
     value["committed"] = json!(committed);
@@ -1595,20 +1849,43 @@ async fn avo_lineage(
         Ok(record) => {
             let iterations = entries(&record, "iterations");
             let versions = entries(&record, "versions");
-            let pareto_frontier: Vec<Value> = versions.iter().filter(|candidate| {
-                let performance = candidate.get("performance_score").and_then(Value::as_f64).unwrap_or(0.0);
-                let quality = candidate.get("quality_score").and_then(Value::as_f64).unwrap_or(0.0);
-                !versions.iter().any(|other| {
-                    let other_performance = other.get("performance_score").and_then(Value::as_f64).unwrap_or(0.0);
-                    let other_quality = other.get("quality_score").and_then(Value::as_f64).unwrap_or(0.0);
-                    other_performance >= performance && other_quality >= quality
-                        && (other_performance > performance || other_quality > quality)
+            let pareto_frontier: Vec<Value> = versions
+                .iter()
+                .filter(|candidate| {
+                    let performance = candidate
+                        .get("performance_score")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0);
+                    let quality = candidate
+                        .get("quality_score")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0);
+                    !versions.iter().any(|other| {
+                        let other_performance = other
+                            .get("performance_score")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0);
+                        let other_quality = other
+                            .get("quality_score")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0);
+                        other_performance >= performance
+                            && other_quality >= quality
+                            && (other_performance > performance || other_quality > quality)
+                    })
                 })
-            }).cloned().collect();
+                .cloned()
+                .collect();
             let improving = iterations
                 .iter()
-                .filter(|iteration| iteration.get("candidate").and_then(|candidate| candidate.get("committed")).and_then(Value::as_bool) == Some(true)
-                    || iteration.get("improved").and_then(Value::as_bool) == Some(true))
+                .filter(|iteration| {
+                    iteration
+                        .get("candidate")
+                        .and_then(|candidate| candidate.get("committed"))
+                        .and_then(Value::as_bool)
+                        == Some(true)
+                        || iteration.get("improved").and_then(Value::as_bool) == Some(true)
+                })
                 .count();
             ok(json!({
                 "project_id": project_id,
@@ -1646,13 +1923,18 @@ async fn add_perpetual_goal(
     };
     let description = match body.get("description") {
         None | Some(Value::Null) => String::new(),
-        Some(Value::String(description)) if description.chars().count() <= 2000 => description.clone(),
+        Some(Value::String(description)) if description.chars().count() <= 2000 => {
+            description.clone()
+        }
         Some(Value::String(_)) => return bad("description must be at most 2000 characters"),
         Some(_) => return bad("description must be a string"),
     };
     let priority = match body.get("priority") {
         None => 1,
-        Some(value) => match value.as_u64().filter(|priority| (1..=10).contains(priority)) {
+        Some(value) => match value
+            .as_u64()
+            .filter(|priority| (1..=10).contains(priority))
+        {
             Some(priority) => priority as u8,
             None => return bad("priority must be an integer from 1 through 10"),
         },
@@ -1714,5 +1996,7 @@ async fn add_perpetual_goal(
             Err(error) => return map_error(error),
         }
     }
-    conflict(format!("perpetual goals for `{project_id}` changed concurrently; retry"))
+    conflict(format!(
+        "perpetual goals for `{project_id}` changed concurrently; retry"
+    ))
 }

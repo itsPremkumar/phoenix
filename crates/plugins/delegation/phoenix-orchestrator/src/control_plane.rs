@@ -161,11 +161,7 @@ impl ControlPlane {
     /// Propose and immediately apply a plan change for a goal, validating that
     /// the resulting DAG stays acyclic. This is the hook the scheduler invokes
     /// when execution learns the plan must change mid-flight.
-    pub async fn evolve_plan(
-        &self,
-        goal_id: &str,
-        changes: PlanChangeSet,
-    ) -> Result<PlanRevision> {
+    pub async fn evolve_plan(&self, goal_id: &str, changes: PlanChangeSet) -> Result<PlanRevision> {
         let repo = self
             .plan_evolution
             .as_ref()
@@ -323,7 +319,8 @@ impl ControlPlane {
             .provider_diagnostics
             .as_ref()
             .ok_or_else(|| Self::unavailable("provider_diagnostics"))?;
-        repo.next_provider(capability, failed_provider, failure_class).await
+        repo.next_provider(capability, failed_provider, failure_class)
+            .await
     }
 
     // ---- Scope enforcement (Area 3) ----------------------------------------
@@ -337,13 +334,14 @@ impl ControlPlane {
         path: &str,
         access: &str,
     ) -> std::result::Result<ScopeGrant, phoenix_storage_surrealdb::ScopeViolation> {
-        let repo = self.scopes.as_ref().ok_or_else(|| {
-            phoenix_storage_surrealdb::ScopeViolation {
-                target: path.to_string(),
-                access: access.to_string(),
-                reason: "scope repository unavailable".into(),
-            }
-        })?;
+        let repo =
+            self.scopes
+                .as_ref()
+                .ok_or_else(|| phoenix_storage_surrealdb::ScopeViolation {
+                    target: path.to_string(),
+                    access: access.to_string(),
+                    reason: "scope repository unavailable".into(),
+                })?;
         repo.check_path(scope_id, path, access).await
     }
 
@@ -360,8 +358,13 @@ impl ControlPlane {
             .session_snapshots
             .as_ref()
             .ok_or_else(|| Self::unavailable("session_snapshots"))?;
-        repo.save_snapshot(session_id, goal_id, phoenix_storage_surrealdb::SNAPSHOT_FORMAT_VERSION, state)
-            .await
+        repo.save_snapshot(
+            session_id,
+            goal_id,
+            phoenix_storage_surrealdb::SNAPSHOT_FORMAT_VERSION,
+            state,
+        )
+        .await
     }
 
     /// Load the current resume point for a session.
@@ -422,7 +425,8 @@ impl ControlPlane {
             .worktrees
             .as_ref()
             .ok_or_else(|| Self::unavailable("worktrees"))?;
-        repo.provision(scope_id, base_branch, branch, path, assignee).await
+        repo.provision(scope_id, base_branch, branch, path, assignee)
+            .await
     }
 
     // ---- Supervisor ---------------------------------------------------------

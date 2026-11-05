@@ -3,9 +3,7 @@
 use async_trait::async_trait;
 use phoenix_core::Result;
 
-use crate::domain::{
-    Project, ProjectDecision, ProjectEvent, ProjectLock, ProjectMember,
-};
+use crate::domain::{Project, ProjectDecision, ProjectEvent, ProjectLock, ProjectMember};
 
 #[async_trait]
 pub trait ProjectPluginRepository: Send + Sync {

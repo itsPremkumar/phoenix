@@ -6,9 +6,9 @@
 //! - Proactive Inbox (Contradiction alerts, dependency unblocks, drift reports)
 //! - Graph of Thoughts (Visualization of branching, merging, and critique loops)
 
-use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::compute::InProcessGraph;
@@ -117,14 +117,21 @@ impl GraphPanelApi {
     }
 
     /// 2. Workflow Canvas: Evaluates Critical Path Method (CPM)
-    pub async fn get_cpm_schedule(&self, task_nodes: Value, task_edges: Value) -> Result<Value, String> {
+    pub async fn get_cpm_schedule(
+        &self,
+        task_nodes: Value,
+        task_edges: Value,
+    ) -> Result<Value, String> {
         let mut graph = InProcessGraph::new();
 
         if let Some(nodes) = task_nodes.as_array() {
             for n in nodes {
                 let id = n.get("id").and_then(|v| v.as_str()).unwrap_or("");
                 let label = n.get("title").and_then(|v| v.as_str()).unwrap_or(id);
-                let duration = n.get("duration_seconds").and_then(|v| v.as_u64()).unwrap_or(60);
+                let duration = n
+                    .get("duration_seconds")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(60);
                 graph.add_node(id, label, "task", 1.0, duration);
             }
         }
@@ -158,7 +165,11 @@ impl GraphPanelApi {
     }
 
     /// 4. Source Drift Check
-    pub async fn check_source_drift(&self, source_id: &str, current_hash: Option<&str>) -> Result<Value, String> {
+    pub async fn check_source_drift(
+        &self,
+        source_id: &str,
+        current_hash: Option<&str>,
+    ) -> Result<Value, String> {
         let mut watcher = self.drift_watcher.write().await;
         let report = watcher.check_drift(source_id, current_hash);
         Ok(json!(report))

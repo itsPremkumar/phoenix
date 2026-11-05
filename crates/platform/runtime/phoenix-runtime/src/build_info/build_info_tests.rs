@@ -4,8 +4,8 @@ use crate::install_context::InstallContext;
 use semver::Version;
 use tempfile::tempdir;
 
-use crate::build_info::BuildInfo;
 use crate::build_info::build_id;
+use crate::build_info::BuildInfo;
 
 const BUILD_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 

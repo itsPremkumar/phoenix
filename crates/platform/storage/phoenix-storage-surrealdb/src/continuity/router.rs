@@ -2,13 +2,13 @@
 //!
 //! Exposes namespaced endpoints under `/api/plugins/phoenix.continuity.core/v1/*`.
 
+use axum::http::StatusCode;
 use axum::{
     extract::{Query, State},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
-use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;

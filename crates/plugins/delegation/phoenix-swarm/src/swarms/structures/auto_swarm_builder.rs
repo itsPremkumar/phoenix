@@ -149,7 +149,9 @@ impl AutoSwarmBuilder {
             config.swarm_type.as_str()
         ));
         if self.return_agents_only || !self.auto_execute {
-            return Ok(json!({ "agents": spec_json.get("agents").cloned().unwrap_or(Value::Null) }));
+            return Ok(
+                json!({ "agents": spec_json.get("agents").cloned().unwrap_or(Value::Null) }),
+            );
         }
         // Build and run through SwarmRouter.
         let router = crate::swarms::structures::swarm_router::SwarmRouter::from_config(
@@ -178,25 +180,23 @@ mod tests {
 
     #[tokio::test]
     async fn generates_spec_without_executing() {
-        let llm = Arc::new(ScriptedLlm::new(vec![
-            LlmResponse {
-                content: String::new(),
-                tool_calls: vec![crate::swarms::llm::LlmToolCall {
-                    id: "call_1".into(),
-                    name: "design_swarm".into(),
-                    arguments: json!({
-                        "name": "pipeline",
-                        "agents": [
-                            {"agent_name": "planner", "system_prompt": "plan"},
-                            {"agent_name": "planner", "system_prompt": "plan again"},
-                            {"agent_name": "worker", "system_prompt": "work"}
-                        ],
-                        "swarm_type": "sequential_workflow"
-                    }),
-                }],
-                ..Default::default()
-            },
-        ]));
+        let llm = Arc::new(ScriptedLlm::new(vec![LlmResponse {
+            content: String::new(),
+            tool_calls: vec![crate::swarms::llm::LlmToolCall {
+                id: "call_1".into(),
+                name: "design_swarm".into(),
+                arguments: json!({
+                    "name": "pipeline",
+                    "agents": [
+                        {"agent_name": "planner", "system_prompt": "plan"},
+                        {"agent_name": "planner", "system_prompt": "plan again"},
+                        {"agent_name": "worker", "system_prompt": "work"}
+                    ],
+                    "swarm_type": "sequential_workflow"
+                }),
+            }],
+            ..Default::default()
+        }]));
         let ctx = SwarmContext::new(llm);
         let builder = AutoSwarmBuilder::new(ctx, "auto", "gpt-5.4", 1, false, true);
         let out = builder.run("organize a project").await.unwrap();
@@ -209,23 +209,21 @@ mod tests {
 
     #[tokio::test]
     async fn executes_generated_swarm() {
-        let llm = Arc::new(ScriptedLlm::new(vec![
-            LlmResponse {
-                content: String::new(),
-                tool_calls: vec![crate::swarms::llm::LlmToolCall {
-                    id: "call_1".into(),
-                    name: "design_swarm".into(),
-                    arguments: json!({
-                        "name": "pipeline",
-                        "agents": [
-                            {"agent_name": "planner", "system_prompt": "plan"}
-                        ],
-                        "swarm_type": "concurrent_workflow"
-                    }),
-                }],
-                ..Default::default()
-            },
-        ]));
+        let llm = Arc::new(ScriptedLlm::new(vec![LlmResponse {
+            content: String::new(),
+            tool_calls: vec![crate::swarms::llm::LlmToolCall {
+                id: "call_1".into(),
+                name: "design_swarm".into(),
+                arguments: json!({
+                    "name": "pipeline",
+                    "agents": [
+                        {"agent_name": "planner", "system_prompt": "plan"}
+                    ],
+                    "swarm_type": "concurrent_workflow"
+                }),
+            }],
+            ..Default::default()
+        }]));
         let ctx = SwarmContext::new(llm);
         let builder = AutoSwarmBuilder::new(ctx, "auto", "gpt-5.4", 1, true, false);
         let out = builder.run("do the thing").await.unwrap();

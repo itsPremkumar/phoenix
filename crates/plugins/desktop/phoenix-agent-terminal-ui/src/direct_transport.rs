@@ -152,7 +152,9 @@ pub(crate) fn read_session_transport_ticket(
     if expires <= unix_now_ms() {
         bail!("direct transport ticket expired");
     }
-    let Some(current) = phoenix_agent_types::platform::socket_identity(Path::new(&ticket.socket_path)) else {
+    let Some(current) =
+        phoenix_agent_types::platform::socket_identity(Path::new(&ticket.socket_path))
+    else {
         bail!("direct transport socket is gone");
     };
     if current != ticket.socket_identity {
@@ -268,8 +270,9 @@ pub(crate) async fn connect_direct(
                     continue;
                 };
                 if header_type == "response" {
-                    if let Ok(response) =
-                        serde_json::from_value::<phoenix_agent_types::daemon::DaemonResponse>(payload)
+                    if let Ok(response) = serde_json::from_value::<
+                        phoenix_agent_types::daemon::DaemonResponse,
+                    >(payload)
                     {
                         let request_id = frame
                             .header
@@ -324,7 +327,8 @@ async fn read_peer_auth_response<R: tokio::io::AsyncRead + Unpin>(
         {
             continue;
         }
-        let response: phoenix_agent_types::daemon::DaemonResponse = serde_json::from_slice(&frame.payload)?;
+        let response: phoenix_agent_types::daemon::DaemonResponse =
+            serde_json::from_slice(&frame.payload)?;
         if !response.success {
             bail!(
                 "peer authentication failed: {}",

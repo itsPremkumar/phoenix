@@ -1,13 +1,13 @@
 //! SurrealDB-backed Kanban storage adapter.
 
-use std::sync::Arc;
-use tokio::sync::RwLock;
 use async_trait::async_trait;
 use phoenix_core::Result;
 use phoenix_storage_surrealdb::Store;
+use std::sync::Arc;
+use tokio::sync::RwLock;
 
-use crate::domain::{default_columns, BoardEvent, KanbanBoard, KanbanCard};
 use super::repository::KanbanRepository;
+use crate::domain::{default_columns, BoardEvent, KanbanBoard, KanbanCard};
 
 /// Storage adapter for Kanban board and cards backed by SurrealDB.
 pub struct SurrealKanbanStore {
@@ -65,7 +65,9 @@ impl SurrealKanbanStore {
                 "Initialize Autonomous Agent Swarm & System Diagnostics",
                 crate::domain::CardStatus::Done,
             );
-            c1.description = Some("Ensure all core gateway routes and specialist worker daemons are healthy.".into());
+            c1.description = Some(
+                "Ensure all core gateway routes and specialist worker daemons are healthy.".into(),
+            );
             c1.assignee = Some("phoenix".into());
             c1.project_name = Some("Phoenix Core".into());
 
@@ -74,7 +76,10 @@ impl SurrealKanbanStore {
                 "Integrate End-to-End Kanban Plugin & Reactive Sync",
                 crate::domain::CardStatus::InProgress,
             );
-            c2.description = Some("Expose unified board APIs, real-time board events, and seamless task movement.".into());
+            c2.description = Some(
+                "Expose unified board APIs, real-time board events, and seamless task movement."
+                    .into(),
+            );
             c2.assignee = Some("coder".into());
             c2.project_name = Some("Workflow Automation".into());
 
@@ -83,7 +88,10 @@ impl SurrealKanbanStore {
                 "Verify Architecture Parity & Multi-Agent Claims",
                 crate::domain::CardStatus::Review,
             );
-            c3.description = Some("Conduct rigorous verification across frontend board, tasks, and company catalogs.".into());
+            c3.description = Some(
+                "Conduct rigorous verification across frontend board, tasks, and company catalogs."
+                    .into(),
+            );
             c3.assignee = Some("reviewer".into());
             c3.project_name = Some("Quality Assurance".into());
 
@@ -92,7 +100,10 @@ impl SurrealKanbanStore {
                 "Expand Proactive Strategy Engine & Autonomous Loops",
                 crate::domain::CardStatus::Backlog,
             );
-            c4.description = Some("Configure self-healing worker heartbeat loops and scheduled background routines.".into());
+            c4.description = Some(
+                "Configure self-healing worker heartbeat loops and scheduled background routines."
+                    .into(),
+            );
             c4.assignee = Some("researcher".into());
             c4.project_name = Some("Intelligence".into());
 
@@ -203,7 +214,11 @@ mod tests {
     async fn surreal_kanban_store_persists_cards_across_reloads() {
         let store = Store::new(std::path::Path::new(":memory:")).unwrap();
         let repo_a = SurrealKanbanStore::new(store.clone());
-        let card = KanbanCard::new("card-persisted-1", "Persisted SurrealDB Card", CardStatus::Ready);
+        let card = KanbanCard::new(
+            "card-persisted-1",
+            "Persisted SurrealDB Card",
+            CardStatus::Ready,
+        );
         repo_a.save_card("default", &card).await.unwrap();
 
         let repo_b = SurrealKanbanStore::new(store);

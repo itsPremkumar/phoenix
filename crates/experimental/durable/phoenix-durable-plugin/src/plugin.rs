@@ -14,7 +14,7 @@ use phoenix_durable_core::registry::Registry;
 use phoenix_durable_core::{Harness, HarnessError};
 use phoenix_durable_env::process::ProcessEnv;
 use phoenix_durable_storage::{SurrealEndpoint, SurrealStorage};
-use phoenix_plugins::{PLUGIN_API_VERSION, PhoenixPlugin, PluginContext, PluginManifest};
+use phoenix_plugins::{PhoenixPlugin, PluginContext, PluginManifest, PLUGIN_API_VERSION};
 use serde::Deserialize;
 
 /// Operator settings, deserialized from the plugin's `settings` value.

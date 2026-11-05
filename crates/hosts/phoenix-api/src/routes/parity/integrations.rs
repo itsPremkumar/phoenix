@@ -53,7 +53,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/integrations/lark/status", get(status))
         .route("/api/integrations/lark/install", post(install))
         .route("/api/integrations/lark/config/start", post(config_start))
-        .route("/api/integrations/lark/config/complete", post(config_complete))
+        .route(
+            "/api/integrations/lark/config/complete",
+            post(config_complete),
+        )
         .route(
             "/api/integrations/lark/config/credentials",
             post(config_credentials),
@@ -99,7 +102,11 @@ async fn status(State(state): State<AppState>, principal: Principal) -> Response
     }
 }
 
-async fn install(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn install(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -128,7 +135,10 @@ async fn install(State(state): State<AppState>, principal: Principal, Json(body)
         "detail": "installation recorded; no Lark app is created by this route",
     });
     let version = existing.as_ref().map(|record| record.version);
-    match ledger.put(LARK, LARK_ID, "installed", record, version).await {
+    match ledger
+        .put(LARK, LARK_ID, "installed", record, version)
+        .await
+    {
         Ok(record) => {
             let _ = journal(&ledger, LARK, LARK_ID, "lark_installed", json!({})).await;
             ok(record_json(&record))
@@ -137,7 +147,11 @@ async fn install(State(state): State<AppState>, principal: Principal, Json(body)
     }
 }
 
-async fn config_start(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn config_start(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -151,7 +165,10 @@ async fn config_start(State(state): State<AppState>, principal: Principal, Json(
         Err(response) => return response,
     };
     if !matches!(record.state.as_str(), "installed" | "configuring") {
-        return conflict(format!("configuration cannot start from `{}`", record.state));
+        return conflict(format!(
+            "configuration cannot start from `{}`",
+            record.state
+        ));
     }
     let session_id = new_id("larksession");
     match mutate_with_state(&ledger, LARK, LARK_ID, Some("configuring"), |current| {
@@ -164,8 +181,14 @@ async fn config_start(State(state): State<AppState>, principal: Principal, Json(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, LARK, LARK_ID, "lark_config_started",
-                json!({"session_id": session_id})).await;
+            let _ = journal(
+                &ledger,
+                LARK,
+                LARK_ID,
+                "lark_config_started",
+                json!({"session_id": session_id}),
+            )
+            .await;
             ok(json!({
                 "session_id": session_id,
                 "state": "configuring",
@@ -178,7 +201,11 @@ async fn config_start(State(state): State<AppState>, principal: Principal, Json(
     }
 }
 
-async fn config_complete(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn config_complete(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -196,7 +223,10 @@ async fn config_complete(State(state): State<AppState>, principal: Principal, Js
         Err(response) => return response,
     };
     if record.state != "configuring" {
-        return conflict(format!("configuration cannot complete from `{}`", record.state));
+        return conflict(format!(
+            "configuration cannot complete from `{}`",
+            record.state
+        ));
     }
     let session_id = record
         .body
@@ -216,15 +246,25 @@ async fn config_complete(State(state): State<AppState>, principal: Principal, Js
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, LARK, LARK_ID, "lark_configured",
-                json!({"app_id": app_id, "session_id": session_id})).await;
+            let _ = journal(
+                &ledger,
+                LARK,
+                LARK_ID,
+                "lark_configured",
+                json!({"app_id": app_id, "session_id": session_id}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
     }
 }
 
-async fn config_credentials(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn config_credentials(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -269,7 +309,11 @@ async fn config_credentials(State(state): State<AppState>, principal: Principal,
     }
 }
 
-async fn auth_start(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn auth_start(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -292,11 +336,19 @@ async fn auth_start(State(state): State<AppState>, principal: Principal, Json(bo
             record.state
         ));
     }
-    if record.body.get("credential_ref").and_then(Value::as_str).is_none() {
+    if record
+        .body
+        .get("credential_ref")
+        .and_then(Value::as_str)
+        .is_none()
+    {
         return conflict("store credentials before starting authorisation");
     }
     let session_id = new_id("larkauth");
-    let scope = body.get("scope").cloned().unwrap_or_else(|| json!(["im:message"]));
+    let scope = body
+        .get("scope")
+        .cloned()
+        .unwrap_or_else(|| json!(["im:message"]));
     match mutate_with_state(&ledger, LARK, LARK_ID, Some("authorizing"), |current| {
         current["auth_session"] = json!({
             "session_id": session_id,
@@ -308,8 +360,14 @@ async fn auth_start(State(state): State<AppState>, principal: Principal, Json(bo
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, LARK, LARK_ID, "lark_auth_started",
-                json!({"session_id": session_id})).await;
+            let _ = journal(
+                &ledger,
+                LARK,
+                LARK_ID,
+                "lark_auth_started",
+                json!({"session_id": session_id}),
+            )
+            .await;
             ok(json!({
                 "session_id": session_id,
                 "state": "authorizing",
@@ -323,7 +381,11 @@ async fn auth_start(State(state): State<AppState>, principal: Principal, Json(bo
     }
 }
 
-async fn auth_complete(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn auth_complete(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -364,8 +426,14 @@ async fn auth_complete(State(state): State<AppState>, principal: Principal, Json
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, LARK, LARK_ID, "lark_linked",
-                json!({"session_id": session_id})).await;
+            let _ = journal(
+                &ledger,
+                LARK,
+                LARK_ID,
+                "lark_linked",
+                json!({"session_id": session_id}),
+            )
+            .await;
             ok(json!({
                 "state": "linked",
                 "state_only": true,

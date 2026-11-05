@@ -2,12 +2,12 @@
 
 use std::path::PathBuf;
 
+use crate::checkpoint::CheckpointStore;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use crate::checkpoint::CheckpointStore;
 use serde::Deserialize;
 use serde_json::json;
 

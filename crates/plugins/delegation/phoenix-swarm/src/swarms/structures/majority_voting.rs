@@ -39,7 +39,9 @@ impl MajorityVoting {
         output_type: OutputType,
     ) -> Result<Self> {
         if agents.is_empty() {
-            return Err(SwarmsError::invalid("MajorityVoting requires at least one voter agent"));
+            return Err(SwarmsError::invalid(
+                "MajorityVoting requires at least one voter agent",
+            ));
         }
         let consensus = consensus_agent.unwrap_or_else(|| {
             Arc::new(
@@ -83,24 +85,24 @@ impl MajorityVoting {
                 ));
             }
             // Voters run concurrently over the shared transcript.
-            let jobs: Vec<_> = self
-                .agents
-                .iter()
-                .cloned()
-                .map(|agent| {
-                    let conversation = conversation.clone();
-                    async move {
-                        let answer = agent
-                            .run_shared(&conversation, None, None)
-                            .await
-                            .map_err(|e| SwarmsError::Agent {
-                                agent: agent.name.clone(),
-                                message: e.to_string(),
-                            })?;
-                        Ok::<_, SwarmsError>((agent.name.clone(), answer))
-                    }
-                })
-                .collect();
+            let jobs: Vec<_> =
+                self.agents
+                    .iter()
+                    .cloned()
+                    .map(|agent| {
+                        let conversation = conversation.clone();
+                        async move {
+                            let answer = agent
+                                .run_shared(&conversation, None, None)
+                                .await
+                                .map_err(|e| SwarmsError::Agent {
+                                    agent: agent.name.clone(),
+                                    message: e.to_string(),
+                                })?;
+                            Ok::<_, SwarmsError>((agent.name.clone(), answer))
+                        }
+                    })
+                    .collect();
             let results = run_bounded(jobs, self.ctx.max_workers).await;
             for result in results {
                 let (name, answer) = result?;
@@ -126,24 +128,34 @@ impl_structure!(MajorityVoting, SwarmType::MajorityVoting);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::ScriptedLlm;
+    use crate::swarms::structures::SwarmStructure as _;
 
     #[tokio::test]
     async fn voters_then_consensus() {
         let make = |name: &str, text: &str| {
-            Arc::new(SwarmAgent::new(name, Arc::new(ScriptedLlm::from_texts(vec![text]))))
+            Arc::new(SwarmAgent::new(
+                name,
+                Arc::new(ScriptedLlm::from_texts(vec![text])),
+            ))
         };
         let consensus = Arc::new(
-            SwarmAgent::builder("Consensus-Agent", Arc::new(ScriptedLlm::from_texts(vec!["CONSENSUS"])))
-                .system_prompt(CONSENSUS_AGENT_PROMPT)
-                .build(),
+            SwarmAgent::builder(
+                "Consensus-Agent",
+                Arc::new(ScriptedLlm::from_texts(vec!["CONSENSUS"])),
+            )
+            .system_prompt(CONSENSUS_AGENT_PROMPT)
+            .build(),
         );
         let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])));
         let swarm = MajorityVoting::new(
             ctx,
             "vote",
-            vec![make("v1", "vote-A"), make("v2", "vote-B"), make("v3", "vote-A")],
+            vec![
+                make("v1", "vote-A"),
+                make("v2", "vote-B"),
+                make("v3", "vote-A"),
+            ],
             Some(consensus),
             1,
             OutputType::Str,

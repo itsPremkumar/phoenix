@@ -35,9 +35,7 @@ pub use self::enterprise::{
     apex, companies, company, company_blueprints, enterprise_pipeline, enterprise_releases,
     war_rooms, workforce, workforce_restart_recovery,
 };
-pub use self::evolution::{
-    adaptive, evolution_adaptive, harness, learning, recipes, skills,
-};
+pub use self::evolution::{adaptive, evolution_adaptive, harness, learning, recipes, skills};
 pub use self::execution::{
     checkpoints, control_plane, engines, hashline, lifecycle, mods, operations, operator,
     project_instructions, projects, repo_map, repo_twin, workflows, world,

@@ -24,8 +24,8 @@ use serde_json::{json, Value};
 use phoenix_identity::Principal;
 
 use super::{
-    bad, conflict, created, journal, ledger_for, load, map_error, mutate_with_state, new_id, not_found,
-    ok, record_json, required_str,
+    bad, conflict, created, journal, ledger_for, load, map_error, mutate_with_state, new_id,
+    not_found, ok, record_json, required_str,
 };
 use crate::AppState;
 
@@ -82,7 +82,14 @@ async fn create_candidate(
     });
     match ledger.put(CANDIDATE, &id, "pending", record, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, CANDIDATE, &id, "candidate_created", json!({"kind": kind})).await;
+            let _ = journal(
+                &ledger,
+                CANDIDATE,
+                &id,
+                "candidate_created",
+                json!({"kind": kind}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -108,10 +115,17 @@ async fn benchmark_candidate(
         Err(response) => return response,
     };
     if matches!(candidate.state.as_str(), "rolled_back" | "gated_failed") {
-        return conflict(format!("candidate is `{}` and can no longer be benchmarked", candidate.state));
+        return conflict(format!(
+            "candidate is `{}` and can no longer be benchmarked",
+            candidate.state
+        ));
     }
     match mutate_with_state(&ledger, CANDIDATE, &candidate_id, None, |current| {
-        if !current.get("benchmarks").map(Value::is_array).unwrap_or(false) {
+        if !current
+            .get("benchmarks")
+            .map(Value::is_array)
+            .unwrap_or(false)
+        {
             current["benchmarks"] = json!([]);
         }
         current["benchmarks"]
@@ -127,8 +141,14 @@ async fn benchmark_candidate(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, CANDIDATE, &candidate_id, "candidate_benchmarked",
-                json!({"score": score})).await;
+            let _ = journal(
+                &ledger,
+                CANDIDATE,
+                &candidate_id,
+                "candidate_benchmarked",
+                json!({"score": score}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
@@ -168,7 +188,11 @@ async fn gate_candidate(
     if !benchmarked {
         return conflict("gate requires at least one recorded benchmark");
     }
-    let next = if verdict == "pass" { "gated_passed" } else { "gated_failed" };
+    let next = if verdict == "pass" {
+        "gated_passed"
+    } else {
+        "gated_failed"
+    };
     let note = body.get("note").and_then(Value::as_str).map(str::to_owned);
     match mutate_with_state(&ledger, CANDIDATE, &candidate_id, Some(next), |current| {
         current["gate"] = json!({
@@ -181,8 +205,14 @@ async fn gate_candidate(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, CANDIDATE, &candidate_id, "candidate_gated",
-                json!({"verdict": verdict})).await;
+            let _ = journal(
+                &ledger,
+                CANDIDATE,
+                &candidate_id,
+                "candidate_gated",
+                json!({"verdict": verdict}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
@@ -199,7 +229,11 @@ async fn rollback_candidate(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let reason = body.get("reason").and_then(Value::as_str).unwrap_or("operator rollback").to_owned();
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or("operator rollback")
+        .to_owned();
     let candidate = match load(&ledger, CANDIDATE, &candidate_id).await {
         Ok(candidate) => candidate,
         Err(response) => return response,
@@ -207,15 +241,27 @@ async fn rollback_candidate(
     if candidate.state == "rolled_back" {
         return ok(json!({"candidate_id": candidate_id, "state": "rolled_back", "changed": false}));
     }
-    match mutate_with_state(&ledger, CANDIDATE, &candidate_id, Some("rolled_back"), |current| {
-        current["rollback"] = json!({"reason": reason, "at": crate::routes::iso_now()});
-        Ok(())
-    })
+    match mutate_with_state(
+        &ledger,
+        CANDIDATE,
+        &candidate_id,
+        Some("rolled_back"),
+        |current| {
+            current["rollback"] = json!({"reason": reason, "at": crate::routes::iso_now()});
+            Ok(())
+        },
+    )
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, CANDIDATE, &candidate_id, "candidate_rolled_back",
-                json!({"reason": reason})).await;
+            let _ = journal(
+                &ledger,
+                CANDIDATE,
+                &candidate_id,
+                "candidate_rolled_back",
+                json!({"reason": reason}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
@@ -236,9 +282,19 @@ async fn identity(State(state): State<AppState>, principal: Principal) -> Respon
                 "channel": "local",
                 "created_at": crate::routes::iso_now(),
             });
-            match ledger.put(IDENTITY, IDENTITY_ID, "active", record, Some(0)).await {
+            match ledger
+                .put(IDENTITY, IDENTITY_ID, "active", record, Some(0))
+                .await
+            {
                 Ok(record) => {
-                    let _ = journal(&ledger, IDENTITY, IDENTITY_ID, "identity_created", json!({})).await;
+                    let _ = journal(
+                        &ledger,
+                        IDENTITY,
+                        IDENTITY_ID,
+                        "identity_created",
+                        json!({}),
+                    )
+                    .await;
                     ok(record_json(&record))
                 }
                 Err(error) => map_error(error),
@@ -265,7 +321,11 @@ async fn update_check(
         Err(response) => return response,
     };
     let id = new_id("update");
-    let channel = body.get("channel").and_then(Value::as_str).unwrap_or("local").to_owned();
+    let channel = body
+        .get("channel")
+        .and_then(Value::as_str)
+        .unwrap_or("local")
+        .to_owned();
     let record = json!({
         "channel": channel,
         "available": Value::Null,
@@ -275,7 +335,14 @@ async fn update_check(
     });
     match ledger.put(UPDATE, &id, "checked", record, Some(0)).await {
         Ok(record) => {
-            let _ = journal(&ledger, UPDATE, &id, "update_check", json!({"channel": channel})).await;
+            let _ = journal(
+                &ledger,
+                UPDATE,
+                &id,
+                "update_check",
+                json!({"channel": channel}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -322,8 +389,14 @@ async fn set_update_state(
         .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, UPDATE, &latest.record_id, "update_state_changed",
-                json!({"to": next})).await;
+            let _ = journal(
+                &ledger,
+                UPDATE,
+                &latest.record_id,
+                "update_state_changed",
+                json!({"to": next}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(error) => map_error(error),

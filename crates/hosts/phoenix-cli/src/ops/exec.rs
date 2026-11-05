@@ -339,13 +339,19 @@ async fn apply_configured_posture(
     Ok(())
 }
 
-pub(crate) async fn open_store(config: &Config, ephemeral: bool) -> Result<(Store, Option<PathBuf>)> {
-    let mut surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+pub(crate) async fn open_store(
+    config: &Config,
+    ephemeral: bool,
+) -> Result<(Store, Option<PathBuf>)> {
+    let mut surreal =
+        phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
     let mut cleanup_path = None;
     if ephemeral {
         let temp_dir = std::env::temp_dir().join(format!("phoenix-exec-{}", RunId::new().simple()));
-        surreal.endpoint = phoenix_storage_surrealdb::SurrealEndpoint::Local { path: temp_dir.clone() };
+        surreal.endpoint = phoenix_storage_surrealdb::SurrealEndpoint::Local {
+            path: temp_dir.clone(),
+        };
         cleanup_path = Some(temp_dir);
     }
     let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local")
@@ -707,7 +713,12 @@ async fn execute_turn(
             .is_none_or(|activation| activation.enabled);
     let (cognition_plugins, cognition_unavailable) = if cognition_enabled {
         match phoenix_cognition::service_from_config(config, "local", "default").await {
-            Ok(Some(service)) => (Some(phoenix_cognition::CognitionPlugin::builtin_plugins(service)?), None),
+            Ok(Some(service)) => (
+                Some(phoenix_cognition::CognitionPlugin::builtin_plugins(
+                    service,
+                )?),
+                None,
+            ),
             Ok(None) => (None, None),
             Err(error) => {
                 let reason = format!("cognition service could not be opened: {error}");

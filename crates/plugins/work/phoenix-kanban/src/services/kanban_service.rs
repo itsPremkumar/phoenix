@@ -1,12 +1,10 @@
 //! Kanban business service.
 
-use std::sync::Arc;
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
-use crate::domain::{
-    BoardEvent, BoardMetrics, CardPriority, CardStatus, KanbanBoard, KanbanCard,
-};
+use crate::domain::{BoardEvent, BoardMetrics, CardPriority, CardStatus, KanbanBoard, KanbanCard};
 use crate::storage::KanbanRepository;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -104,7 +102,10 @@ impl KanbanService {
             broadcaster(
                 "general",
                 "kanban-system",
-                &format!("📋 [Kanban] New card created: '{title}' in column {}", card.status),
+                &format!(
+                    "📋 [Kanban] New card created: '{title}' in column {}",
+                    card.status
+                ),
             );
         }
 
@@ -139,7 +140,10 @@ impl KanbanService {
             broadcaster(
                 "general",
                 actor,
-                &format!("🚀 [Kanban] Card '{}' moved: {} -> {}", card.title, old_status, new_status),
+                &format!(
+                    "🚀 [Kanban] Card '{}' moved: {} -> {}",
+                    card.title, old_status, new_status
+                ),
             );
         }
 

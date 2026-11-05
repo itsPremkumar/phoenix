@@ -47,7 +47,9 @@ async fn list_cards_bounded(
     let directory = safe_relative_path(&config.directory)?;
     let directory_url = contents_url(owner_repo[0], owner_repo[1], &directory, &config.branch)?;
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(config.request_timeout_seconds))
+        .timeout(std::time::Duration::from_secs(
+            config.request_timeout_seconds,
+        ))
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -60,7 +62,10 @@ async fn list_cards_bounded(
     let mut cards = Vec::new();
     for entry in entries.into_iter().take(256) {
         if entry.get("type").and_then(Value::as_str) != Some("file")
-            || !entry.get("name").and_then(Value::as_str).is_some_and(|name| name.ends_with(".json"))
+            || !entry
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|name| name.ends_with(".json"))
         {
             continue;
         }
@@ -82,7 +87,10 @@ async fn list_cards_bounded(
         let Some(content) = record.get("content").and_then(Value::as_str) else {
             continue;
         };
-        let compact: String = content.chars().filter(|character| !character.is_whitespace()).collect();
+        let compact: String = content
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .collect();
         if compact.len() > MAX_CARD_BYTES.saturating_mul(2) {
             continue;
         }
@@ -111,29 +119,29 @@ async fn github_get(
         .get(url)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
-        .header(reqwest::header::USER_AGENT, concat!("phoenix/", env!("CARGO_PKG_VERSION")));
+        .header(
+            reqwest::header::USER_AGENT,
+            concat!("phoenix/", env!("CARGO_PKG_VERSION")),
+        );
     if let Some(token) = token.filter(|token| !token.is_empty()) {
         request = request.bearer_auth(token.expose());
     }
-    bounded_json(
-        request.send().await.map_err(safe_transport_error)?,
-        true,
-    )
-    .await
+    bounded_json(request.send().await.map_err(safe_transport_error)?, true).await
 }
 
-pub(crate) async fn publish_card(
-    config: &PeerGitHubConfig,
-    card: &Value,
-) -> Result<Value, String> {
+pub(crate) async fn publish_card(config: &PeerGitHubConfig, card: &Value) -> Result<Value, String> {
     if !configured(config) {
-        return Err("GitHub rendezvous requires peer_network.github.repo in Phoenix configuration".into());
+        return Err(
+            "GitHub rendezvous requires peer_network.github.repo in Phoenix configuration".into(),
+        );
     }
     let token = config
         .token
         .as_ref()
         .filter(|token| !token.is_empty())
-        .ok_or_else(|| "GitHub rendezvous publishing requires peer_network.github.token".to_owned())?;
+        .ok_or_else(|| {
+            "GitHub rendezvous publishing requires peer_network.github.token".to_owned()
+        })?;
     if !(1..=30).contains(&config.request_timeout_seconds) {
         return Err("GitHub rendezvous request timeout must be between 1 and 30 seconds".into());
     }
@@ -158,14 +166,16 @@ pub(crate) async fn publish_card(
         .collect();
     let card_path = format!("{directory}/{safe_id}.json");
     let endpoint = contents_url(owner_repo[0], owner_repo[1], &card_path, &config.branch)?;
-    let card_bytes = serde_json::to_vec(card)
-        .map_err(|_| "could not encode the local Agent Card".to_owned())?;
+    let card_bytes =
+        serde_json::to_vec(card).map_err(|_| "could not encode the local Agent Card".to_owned())?;
     if card_bytes.len() > MAX_CARD_BYTES {
         return Err("local Agent Card exceeds the 256 KiB GitHub record limit".into());
     }
 
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(config.request_timeout_seconds))
+        .timeout(std::time::Duration::from_secs(
+            config.request_timeout_seconds,
+        ))
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -175,11 +185,19 @@ pub(crate) async fn publish_card(
             .request(reqwest::Method::GET, endpoint.clone())
             .header(reqwest::header::ACCEPT, "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
-            .header(reqwest::header::USER_AGENT, concat!("phoenix/", env!("CARGO_PKG_VERSION")))
+            .header(
+                reqwest::header::USER_AGENT,
+                concat!("phoenix/", env!("CARGO_PKG_VERSION")),
+            )
             .bearer_auth(token.expose())
     };
 
-    let existing = match bounded_json(base_request().send().await.map_err(safe_transport_error)?, true).await? {
+    let existing = match bounded_json(
+        base_request().send().await.map_err(safe_transport_error)?,
+        true,
+    )
+    .await?
+    {
         Some(value) => value,
         None => Value::Null,
     };
@@ -196,7 +214,10 @@ pub(crate) async fn publish_card(
         .put(endpoint)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
-        .header(reqwest::header::USER_AGENT, concat!("phoenix/", env!("CARGO_PKG_VERSION")))
+        .header(
+            reqwest::header::USER_AGENT,
+            concat!("phoenix/", env!("CARGO_PKG_VERSION")),
+        )
         .bearer_auth(token.expose())
         .json(&payload)
         .send()
@@ -222,9 +243,9 @@ fn valid_repository(repository: &str) -> bool {
         !part.is_empty()
             && part != "."
             && part != ".."
-            && part
-                .chars()
-                .all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.'))
+            && part.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.')
+            })
     };
     parts.next().is_some_and(|part| valid_part(part))
         && parts.next().is_some_and(|part| valid_part(part))
@@ -235,7 +256,9 @@ fn safe_relative_path(path: &str) -> Result<String, String> {
     let normalized = path.replace('\\', "/");
     if normalized.trim().is_empty()
         || normalized.starts_with('/')
-        || normalized.split('/').any(|part| part.is_empty() || part == ".." || part.contains(':'))
+        || normalized
+            .split('/')
+            .any(|part| part.is_empty() || part == ".." || part.contains(':'))
     {
         return Err("GitHub rendezvous directory must be a safe relative path".into());
     }
@@ -276,13 +299,19 @@ fn safe_transport_error(error: reqwest::Error) -> String {
     }
 }
 
-async fn bounded_json(mut response: reqwest::Response, missing_is_empty: bool) -> Result<Option<Value>, String> {
+async fn bounded_json(
+    mut response: reqwest::Response,
+    missing_is_empty: bool,
+) -> Result<Option<Value>, String> {
     let status = response.status();
     if missing_is_empty && status == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
     if !status.is_success() {
-        return Err(format!("GitHub Contents API returned HTTP {}", status.as_u16()));
+        return Err(format!(
+            "GitHub Contents API returned HTTP {}",
+            status.as_u16()
+        ));
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response
@@ -312,16 +341,22 @@ mod tests {
         }
         assert!(safe_relative_path(".alpha-network/peers").is_ok());
         for invalid in ["", "/absolute/path", "peers/../secrets", "C:/secrets"] {
-            assert!(safe_relative_path(invalid).is_err(), "{invalid} must be rejected");
+            assert!(
+                safe_relative_path(invalid).is_err(),
+                "{invalid} must be rejected"
+            );
         }
     }
 
     #[test]
     fn contents_url_encodes_path_segments_and_branch() {
-        let url = contents_url("owner", "peer-repo", "peer cards/agent.json", "release/v1")
-            .unwrap();
+        let url =
+            contents_url("owner", "peer-repo", "peer cards/agent.json", "release/v1").unwrap();
         assert_eq!(url.host_str(), Some("api.github.com"));
         assert!(url.path().contains("peer%20cards/agent.json"));
-        assert_eq!(url.query_pairs().find(|(key, _)| key == "ref").unwrap().1, "release/v1");
+        assert_eq!(
+            url.query_pairs().find(|(key, _)| key == "ref").unwrap().1,
+            "release/v1"
+        );
     }
 }

@@ -104,13 +104,26 @@ pub fn screen_deliverable(label: &str, body: &str) -> Option<String> {
             trimmed.chars().count()
         ));
     }
-    let markers = ["TODO", "FIXME", "<placeholder>", "[placeholder]", "lorem ipsum"];
+    let markers = [
+        "TODO",
+        "FIXME",
+        "<placeholder>",
+        "[placeholder]",
+        "lorem ipsum",
+    ];
     let lowered = trimmed.to_ascii_lowercase();
-    let lines: Vec<&str> = lowered.lines().filter(|line| !line.trim().is_empty()).collect();
+    let lines: Vec<&str> = lowered
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
     if !lines.is_empty() {
         let flagged = lines
             .iter()
-            .filter(|line| markers.iter().any(|marker| line.contains(&marker.to_ascii_lowercase())))
+            .filter(|line| {
+                markers
+                    .iter()
+                    .any(|marker| line.contains(&marker.to_ascii_lowercase()))
+            })
             .count();
         if flagged * 5 > lines.len() * 2 {
             return Some(format!(
@@ -253,9 +266,9 @@ fn render_pool(
     }
     if pool.is_empty() && !soft.is_empty() {
         for (label, view, gate) in soft {
-            selection
-                .screened
-                .push(format!("{label} ({gate}) -- restored: the whole field screened short"));
+            selection.screened.push(format!(
+                "{label} ({gate}) -- restored: the whole field screened short"
+            ));
             pool.insert(label.clone(), view.clone());
         }
     } else {

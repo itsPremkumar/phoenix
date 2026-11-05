@@ -50,7 +50,10 @@ fn home_override() -> Result<Option<PathBuf>> {
     };
     let expanded = expand_tilde(path)?;
     if !expanded.is_absolute() {
-        bail!("CODEWHALE_HOME must be an absolute path, got {}", expanded.display());
+        bail!(
+            "CODEWHALE_HOME must be an absolute path, got {}",
+            expanded.display()
+        );
     }
     Ok(Some(expanded))
 }
@@ -61,9 +64,8 @@ fn expand_tilde(path: PathBuf) -> Result<PathBuf> {
         return Ok(path);
     };
     if text == "~" {
-        return user_home().context(
-            "CODEWHALE_HOME uses '~', but the user home directory could not be resolved",
-        );
+        return user_home()
+            .context("CODEWHALE_HOME uses '~', but the user home directory could not be resolved");
     }
     if let Some(suffix) = text.strip_prefix('~')
         && (suffix.starts_with('/') || suffix.starts_with('\\'))

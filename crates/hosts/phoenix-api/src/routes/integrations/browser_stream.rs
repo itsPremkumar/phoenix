@@ -5,20 +5,20 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use axum::Router;
 use axum::extract::{
-    FromRequestParts, Request, State,
     ws::{Message, WebSocket, WebSocketUpgrade},
+    FromRequestParts, Request, State,
 };
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use axum::Router;
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
 use phoenix_core::ThreadId;
 use phoenix_identity::{Action, Principal, Resource};
 use phoenix_storage_surrealdb::{OwnedResource, Ownership};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tokio::time::{self, Duration, MissedTickBehavior};
 
 use crate::AppState;

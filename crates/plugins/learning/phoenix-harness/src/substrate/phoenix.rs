@@ -227,9 +227,7 @@ impl Substrate for PhoenixSubstrate {
     }
 
     fn run_root(&self, run_id: &str) -> PathBuf {
-        self.workspace_root
-            .join("runs")
-            .join(sanitize(run_id))
+        self.workspace_root.join("runs").join(sanitize(run_id))
     }
 
     async fn execute(&self, request: &RunRequest, install: &Install) -> Result<RunOutcome> {

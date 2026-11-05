@@ -1,9 +1,9 @@
 //! SurrealDB Repository Implementation for Phoenix Superagent.
 
-use std::sync::Arc;
 use chrono::Utc;
 use phoenix_storage_surrealdb::SurrealEngine;
 use serde_json::Value;
+use std::sync::Arc;
 
 use crate::domain::{
     model::{Assignment, AssignmentReport, OutboxItem, Source, Thread, Ticket, Trigger},
@@ -65,7 +65,12 @@ impl SuperagentRepository {
 
     pub async fn get_source(&self, id: &str) -> SuperagentResult<Option<Source>> {
         let stmt = format!("SELECT * FROM superagent_source:`{}` LIMIT 1;", id);
-        let mut resp = self.engine.db().query(&stmt).await.map_err(|e| e.to_string())?;
+        let mut resp = self
+            .engine
+            .db()
+            .query(&stmt)
+            .await
+            .map_err(|e| e.to_string())?;
         let rows: Vec<surrealdb::types::Value> = resp.take(0).map_err(|e| e.to_string())?;
         let sources: Vec<Source> = parse_rows(rows)?;
         Ok(sources.into_iter().next())
@@ -73,7 +78,12 @@ impl SuperagentRepository {
 
     pub async fn list_sources(&self) -> SuperagentResult<Vec<Source>> {
         let stmt = "SELECT * FROM superagent_source ORDER BY name ASC;";
-        let mut resp = self.engine.db().query(stmt).await.map_err(|e| e.to_string())?;
+        let mut resp = self
+            .engine
+            .db()
+            .query(stmt)
+            .await
+            .map_err(|e| e.to_string())?;
         let rows: Vec<surrealdb::types::Value> = resp.take(0).map_err(|e| e.to_string())?;
         parse_rows(rows)
     }
@@ -92,7 +102,12 @@ impl SuperagentRepository {
             "SELECT * FROM superagent_thread WHERE source_id = '{}' AND external_id = '{}' LIMIT 1;",
             source_id, external_id
         );
-        let mut resp = self.engine.db().query(&check_stmt).await.map_err(|e| e.to_string())?;
+        let mut resp = self
+            .engine
+            .db()
+            .query(&check_stmt)
+            .await
+            .map_err(|e| e.to_string())?;
         let rows: Vec<surrealdb::types::Value> = resp.take(0).map_err(|e| e.to_string())?;
         let existing: Vec<Thread> = parse_rows(rows)?;
         if let Some(th) = existing.into_iter().next() {
@@ -114,11 +129,18 @@ impl SuperagentRepository {
             new_id,
             serde_json::to_string(&thread).map_err(|e| e.to_string())?
         );
-        self.engine.execute(&insert_stmt).await.map_err(|e| e.to_string())?;
+        self.engine
+            .execute(&insert_stmt)
+            .await
+            .map_err(|e| e.to_string())?;
         Ok(thread)
     }
 
-    pub async fn update_thread_eval_flag(&self, thread_id: &str, eval_in_progress: bool) -> SuperagentResult<()> {
+    pub async fn update_thread_eval_flag(
+        &self,
+        thread_id: &str,
+        eval_in_progress: bool,
+    ) -> SuperagentResult<()> {
         let stmt = format!(
             "UPDATE superagent_thread:`{}` SET eval_in_progress = {}, last_trigger_at = time::now();",
             thread_id, eval_in_progress
@@ -139,15 +161,26 @@ impl SuperagentRepository {
         self.engine.execute(&stmt).await.map_err(|e| e.to_string())
     }
 
-    pub async fn trigger_exists(&self, thread_id: &str, external_event_id: &str) -> SuperagentResult<bool> {
+    pub async fn trigger_exists(
+        &self,
+        thread_id: &str,
+        external_event_id: &str,
+    ) -> SuperagentResult<bool> {
         let stmt = format!(
             "SELECT count() FROM superagent_trigger WHERE thread_id = '{}' AND external_event_id = '{}' GROUP ALL;",
             thread_id, external_event_id
         );
-        let mut resp = self.engine.db().query(&stmt).await.map_err(|e| e.to_string())?;
+        let mut resp = self
+            .engine
+            .db()
+            .query(&stmt)
+            .await
+            .map_err(|e| e.to_string())?;
         let rows: Vec<surrealdb::types::Value> = resp.take(0).unwrap_or_default();
         #[derive(serde::Deserialize)]
-        struct CountRow { count: usize }
+        struct CountRow {
+            count: usize,
+        }
         let parsed: Vec<CountRow> = parse_rows(rows).unwrap_or_default();
         Ok(parsed.first().map(|r| r.count > 0).unwrap_or(false))
     }
@@ -156,7 +189,12 @@ impl SuperagentRepository {
     // Subscriptions
     // ------------------------------------------------------------------------
 
-    pub async fn add_subscription(&self, ticket_id: &str, thread_id: &str, context_only: bool) -> SuperagentResult<()> {
+    pub async fn add_subscription(
+        &self,
+        ticket_id: &str,
+        thread_id: &str,
+        context_only: bool,
+    ) -> SuperagentResult<()> {
         let sub_id = format!("{}_{}", ticket_id, thread_id);
         let stmt = format!(
             "UPSERT superagent_subscription:`{}` CONTENT {{ ticket_id: '{}', thread_id: '{}', context_only: {}, created_at: time::now() }};",
@@ -165,15 +203,25 @@ impl SuperagentRepository {
         self.engine.execute(&stmt).await.map_err(|e| e.to_string())
     }
 
-    pub async fn get_subscribed_tickets_for_thread(&self, thread_id: &str) -> SuperagentResult<Vec<String>> {
+    pub async fn get_subscribed_tickets_for_thread(
+        &self,
+        thread_id: &str,
+    ) -> SuperagentResult<Vec<String>> {
         let stmt = format!(
             "SELECT ticket_id FROM superagent_subscription WHERE thread_id = '{}';",
             thread_id
         );
-        let mut resp = self.engine.db().query(&stmt).await.map_err(|e| e.to_string())?;
+        let mut resp = self
+            .engine
+            .db()
+            .query(&stmt)
+            .await
+            .map_err(|e| e.to_string())?;
         let rows: Vec<surrealdb::types::Value> = resp.take(0).map_err(|e| e.to_string())?;
         #[derive(serde::Deserialize)]
-        struct SubRow { ticket_id: String }
+        struct SubRow {
+            ticket_id: String,
+        }
         let parsed: Vec<SubRow> = parse_rows(rows).map_err(|e| e.to_string())?;
         Ok(parsed.into_iter().map(|r| r.ticket_id).collect())
     }
@@ -193,21 +241,38 @@ impl SuperagentRepository {
 
     pub async fn get_ticket(&self, id: &str) -> SuperagentResult<Option<Ticket>> {
         let stmt = format!("SELECT * FROM superagent_ticket:`{}` LIMIT 1;", id);
-        let mut resp = self.engine.db().query(&stmt).await.map_err(|e| e.to_string())?;
+        let mut resp = self
+            .engine
+            .db()
+            .query(&stmt)
+            .await
+            .map_err(|e| e.to_string())?;
         let rows: Vec<surrealdb::types::Value> = resp.take(0).map_err(|e| e.to_string())?;
         let tickets: Vec<Ticket> = parse_rows(rows)?;
         Ok(tickets.into_iter().next())
     }
 
     pub async fn get_ticket_by_slug(&self, slug: &str) -> SuperagentResult<Option<Ticket>> {
-        let stmt = format!("SELECT * FROM superagent_ticket WHERE short_slug = '{}' LIMIT 1;", slug);
-        let mut resp = self.engine.db().query(&stmt).await.map_err(|e| e.to_string())?;
+        let stmt = format!(
+            "SELECT * FROM superagent_ticket WHERE short_slug = '{}' LIMIT 1;",
+            slug
+        );
+        let mut resp = self
+            .engine
+            .db()
+            .query(&stmt)
+            .await
+            .map_err(|e| e.to_string())?;
         let rows: Vec<surrealdb::types::Value> = resp.take(0).map_err(|e| e.to_string())?;
         let tickets: Vec<Ticket> = parse_rows(rows)?;
         Ok(tickets.into_iter().next())
     }
 
-    pub async fn update_ticket_stage(&self, ticket_id: &str, stage: TicketStage) -> SuperagentResult<()> {
+    pub async fn update_ticket_stage(
+        &self,
+        ticket_id: &str,
+        stage: TicketStage,
+    ) -> SuperagentResult<()> {
         let stage_str = serde_json::to_string(&stage).unwrap_or_else(|_| "\"queued\"".into());
         let stmt = format!(
             "UPDATE superagent_ticket:`{}` SET stage = {}, updated_at = time::now();",
@@ -216,7 +281,11 @@ impl SuperagentRepository {
         self.engine.execute(&stmt).await.map_err(|e| e.to_string())
     }
 
-    pub async fn update_ticket_report(&self, ticket_id: &str, report: AssignmentReport) -> SuperagentResult<()> {
+    pub async fn update_ticket_report(
+        &self,
+        ticket_id: &str,
+        report: AssignmentReport,
+    ) -> SuperagentResult<()> {
         let report_json = serde_json::to_string(&report).map_err(|e| e.to_string())?;
         let stmt = format!(
             "UPDATE superagent_ticket:`{}` SET latest_report = {}, updated_at = time::now();",
@@ -234,8 +303,14 @@ impl SuperagentRepository {
     }
 
     pub async fn list_open_tickets(&self) -> SuperagentResult<Vec<Ticket>> {
-        let stmt = "SELECT * FROM superagent_ticket WHERE ended_at IS NONE ORDER BY created_at DESC;";
-        let mut resp = self.engine.db().query(stmt).await.map_err(|e| e.to_string())?;
+        let stmt =
+            "SELECT * FROM superagent_ticket WHERE ended_at IS NONE ORDER BY created_at DESC;";
+        let mut resp = self
+            .engine
+            .db()
+            .query(stmt)
+            .await
+            .map_err(|e| e.to_string())?;
         let rows: Vec<surrealdb::types::Value> = resp.take(0).map_err(|e| e.to_string())?;
         parse_rows(rows)
     }
@@ -253,20 +328,35 @@ impl SuperagentRepository {
         self.engine.execute(&stmt).await.map_err(|e| e.to_string())
     }
 
-    pub async fn get_active_assignment_for_ticket(&self, ticket_id: &str) -> SuperagentResult<Option<Assignment>> {
+    pub async fn get_active_assignment_for_ticket(
+        &self,
+        ticket_id: &str,
+    ) -> SuperagentResult<Option<Assignment>> {
         let stmt = format!(
             "SELECT * FROM superagent_assignment WHERE ticket_id = '{}' AND status != 'ended' LIMIT 1;",
             ticket_id
         );
-        let mut resp = self.engine.db().query(&stmt).await.map_err(|e| e.to_string())?;
+        let mut resp = self
+            .engine
+            .db()
+            .query(&stmt)
+            .await
+            .map_err(|e| e.to_string())?;
         let rows: Vec<surrealdb::types::Value> = resp.take(0).map_err(|e| e.to_string())?;
         let assignments: Vec<Assignment> = parse_rows(rows)?;
         Ok(assignments.into_iter().next())
     }
 
-    pub async fn end_assignment(&self, assignment_id: &str, report: Option<AssignmentReport>) -> SuperagentResult<()> {
+    pub async fn end_assignment(
+        &self,
+        assignment_id: &str,
+        report: Option<AssignmentReport>,
+    ) -> SuperagentResult<()> {
         let report_clause = if let Some(rep) = report {
-            format!(", latest_report = {}", serde_json::to_string(&rep).unwrap_or_default())
+            format!(
+                ", latest_report = {}",
+                serde_json::to_string(&rep).unwrap_or_default()
+            )
         } else {
             String::new()
         };
@@ -296,14 +386,26 @@ impl SuperagentRepository {
             "SELECT * FROM superagent_outbox WHERE delivered_at IS NONE AND next_attempt_at <= time::now() LIMIT {};",
             limit
         );
-        let mut resp = self.engine.db().query(&stmt).await.map_err(|e| e.to_string())?;
+        let mut resp = self
+            .engine
+            .db()
+            .query(&stmt)
+            .await
+            .map_err(|e| e.to_string())?;
         let rows: Vec<surrealdb::types::Value> = resp.take(0).map_err(|e| e.to_string())?;
         parse_rows(rows)
     }
 
-    pub async fn mark_outbox_delivered(&self, id: &str, receipt: Option<Value>) -> SuperagentResult<()> {
+    pub async fn mark_outbox_delivered(
+        &self,
+        id: &str,
+        receipt: Option<Value>,
+    ) -> SuperagentResult<()> {
         let receipt_clause = if let Some(r) = receipt {
-            format!(", receipt = {}", serde_json::to_string(&r).unwrap_or_default())
+            format!(
+                ", receipt = {}",
+                serde_json::to_string(&r).unwrap_or_default()
+            )
         } else {
             String::new()
         };
@@ -314,7 +416,13 @@ impl SuperagentRepository {
         self.engine.execute(&stmt).await.map_err(|e| e.to_string())
     }
 
-    pub async fn mark_outbox_failure(&self, id: &str, attempts: u32, next_attempt_seconds: u64, error: &str) -> SuperagentResult<()> {
+    pub async fn mark_outbox_failure(
+        &self,
+        id: &str,
+        attempts: u32,
+        next_attempt_seconds: u64,
+        error: &str,
+    ) -> SuperagentResult<()> {
         let stmt = format!(
             "UPDATE superagent_outbox:`{}` SET attempts = {}, next_attempt_at = time::now() + {}s, last_error = '{}';",
             id, attempts, next_attempt_seconds, error.replace('\'', "''")
@@ -328,7 +436,12 @@ impl SuperagentRepository {
 
     pub async fn get_active_policy(&self) -> SuperagentResult<Option<Policy>> {
         let stmt = "SELECT * FROM superagent_policy WHERE is_active = true ORDER BY created_at DESC LIMIT 1;";
-        let mut resp = self.engine.db().query(stmt).await.map_err(|e| e.to_string())?;
+        let mut resp = self
+            .engine
+            .db()
+            .query(stmt)
+            .await
+            .map_err(|e| e.to_string())?;
         let rows: Vec<surrealdb::types::Value> = resp.take(0).map_err(|e| e.to_string())?;
         let policies: Vec<Policy> = parse_rows(rows)?;
         Ok(policies.into_iter().next())
@@ -342,6 +455,9 @@ impl SuperagentRepository {
             "INSERT INTO superagent_policy CONTENT {};",
             serde_json::to_string(policy).map_err(|e| e.to_string())?
         );
-        self.engine.execute(&insert_stmt).await.map_err(|e| e.to_string())
+        self.engine
+            .execute(&insert_stmt)
+            .await
+            .map_err(|e| e.to_string())
     }
 }

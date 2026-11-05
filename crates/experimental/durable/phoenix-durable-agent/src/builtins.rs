@@ -8,12 +8,10 @@
 
 use std::sync::Arc;
 
-use phoenix_durable_core::doc::{AgentConfig, DOC_AGENT, DOC_PROVIDER, DOC_USAGE, UsageDoc};
+use phoenix_durable_core::doc::{AgentConfig, UsageDoc, DOC_AGENT, DOC_PROVIDER, DOC_USAGE};
 use phoenix_durable_core::entry::{Entry, EntryData, ToolCallRecord};
 use phoenix_durable_core::registry::{ExtensionSpec, Registry, ReplayPolicy, SectionCtx};
-use phoenix_durable_core::task::{
-    Ownership, TaskOutcome, TaskRecord, TaskStatus,
-};
+use phoenix_durable_core::task::{Ownership, TaskOutcome, TaskRecord, TaskStatus};
 use phoenix_durable_core::taskdef::{Phase, PhaseResult, TaskCtx, TaskFailure, TaskSpec};
 use phoenix_durable_core::watch::StreamEventKind;
 use phoenix_durable_core::{Ctx, ToolFailureKind};
@@ -172,7 +170,10 @@ async fn prepare(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
         .await
         .map_err(|e| TaskFailure::new(format!("steer drain failed: {e}")))?;
     if !steered.is_empty() {
-        tracing::info!(count = steered.len(), "durable: steering inputs joined the run");
+        tracing::info!(
+            count = steered.len(),
+            "durable: steering inputs joined the run"
+        );
     }
 
     let plan = load_plan(&ctx).await?;
@@ -229,8 +230,11 @@ async fn request(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
 
     // Rebuild the messages deterministically from committed entries.
     let entries = ctx.runtime.entries_since_reset();
-    let mut messages =
-        prompt::assemble(&entries, &plan.section_texts, plan.agent.instructions.as_deref());
+    let mut messages = prompt::assemble(
+        &entries,
+        &plan.section_texts,
+        plan.agent.instructions.as_deref(),
+    );
 
     // before_request hook may replace the messages.
     let hooks = registry.hooks(&plan.agent.extensions);
@@ -240,8 +244,9 @@ async fn request(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
         let replaced = hook(ctx.clone(), value)
             .await
             .map_err(|e| TaskFailure::new(format!("before_request failed: {e}")))?;
-        messages = serde_json::from_value(replaced)
-            .map_err(|e| TaskFailure::new(format!("before_request returned invalid messages: {e}")))?;
+        messages = serde_json::from_value(replaced).map_err(|e| {
+            TaskFailure::new(format!("before_request returned invalid messages: {e}"))
+        })?;
     }
 
     let request = GenerateRequest {
@@ -327,7 +332,9 @@ async fn request(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
             "answer": completed.content,
             "submission_id": plan.submission_id,
         });
-        return Ok(PhaseResult::Terminal(TaskOutcome::Completed { value: answer }));
+        return Ok(PhaseResult::Terminal(TaskOutcome::Completed {
+            value: answer,
+        }));
     }
 
     // Tool calls: commit the assistant entry and one px.tool child per call,
@@ -546,12 +553,13 @@ async fn collect(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
 
     // Next round wraps to prepare (cyclic machine).
     let mut checkpoint = ctx.checkpoint.clone();
-    let round = checkpoint.get("round").and_then(|v| v.as_u64()).unwrap_or(0);
+    let round = checkpoint
+        .get("round")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
     checkpoint["round"] = serde_json::json!(round + 1);
     if let Some(obj) = checkpoint.as_object_mut() {
-
         obj.remove("tool_task_ids");
-
     }
     Ok(PhaseResult::Continue { checkpoint })
 }
@@ -817,9 +825,7 @@ async fn summarize(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
         .filter(|e| {
             matches!(
                 e.data,
-                EntryData::User { .. }
-                    | EntryData::Assistant { .. }
-                    | EntryData::ToolResult { .. }
+                EntryData::User { .. } | EntryData::Assistant { .. } | EntryData::ToolResult { .. }
             )
         })
         .collect();
@@ -876,7 +882,10 @@ async fn summarize(ctx: TaskCtx) -> Result<PhaseResult, TaskFailure> {
 
     let request = GenerateRequest {
         model: None,
-        messages: vec![phoenix_core::Message::new(phoenix_core::Role::User, prompt_text)],
+        messages: vec![phoenix_core::Message::new(
+            phoenix_core::Role::User,
+            prompt_text,
+        )],
         tools: Vec::new(),
         session_id: format!("compaction-{}", ctx.task.id),
         max_tokens: Some(2048),

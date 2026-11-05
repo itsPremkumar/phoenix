@@ -8,14 +8,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use crate::{
     CitationStatus, Completer, CompletionRequest, CompletionResponse, ResearchEngine,
     ResearchError, ResearchLimits, ResearchPass, ResearchRequest, Searcher, Source, SourceContent,
 };
+use async_trait::async_trait;
 use phoenix_core::{RiskLevel, ToolSpec};
 use phoenix_web::web_search::{self, SearchBackend};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 /// The catalog entry for the research tool.
 pub fn deep_research_spec() -> ToolSpec {

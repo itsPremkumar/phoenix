@@ -95,8 +95,12 @@ impl ProactiveChangefeedWatcher {
                             id: format!("proact_{}", uuid::Uuid::new_v4().simple()),
                             trigger_type: ProactiveTriggerType::WorkflowDependencyUnblocked,
                             target_entity_id: event.record_id.clone(),
-                            explanation: format!("Prerequisite task '{}' completed successfully.", event.record_id),
-                            suggested_action: "Dispatch downstream dependent tasks to active worker slots.".into(),
+                            explanation: format!(
+                                "Prerequisite task '{}' completed successfully.",
+                                event.record_id
+                            ),
+                            suggested_action:
+                                "Dispatch downstream dependent tasks to active worker slots.".into(),
                             requires_human_approval: false,
                             created_at: Utc::now(),
                         };

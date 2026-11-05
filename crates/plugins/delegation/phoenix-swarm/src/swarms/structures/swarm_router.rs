@@ -14,23 +14,30 @@ use crate::swarms::structures::agent_rearrange::AgentRearrange;
 use crate::swarms::structures::agent_router::AgentRouter;
 use crate::swarms::structures::batched_grid::BatchedGridWorkflow;
 use crate::swarms::structures::concurrent::ConcurrentWorkflow;
-use crate::swarms::structures::council::{CouncilAsAJudge, DebateWithJudge, LlmCouncil, CouncilMember};
+use crate::swarms::structures::council::{
+    CouncilAsAJudge, CouncilMember, DebateWithJudge, LlmCouncil,
+};
+use crate::swarms::structures::graph_workflow::GraphWorkflow;
 use crate::swarms::structures::heavy_swarm::{HeavySwarm, SwarmVariant};
 use crate::swarms::structures::hierarchical::HierarchicalSwarm;
-use crate::swarms::structures::misc_structures::{AdvisorSwarm, AuctionSwarm, Broadcast, ForestSwarm, OneToOne, SelfMoaSeq, Tree};
-use crate::swarms::structures::model_router::ModelRouter;
+use crate::swarms::structures::misc_structures::{
+    AdvisorSwarm, AuctionSwarm, Broadcast, ForestSwarm, OneToOne, SelfMoaSeq, Tree,
+};
 use crate::swarms::structures::mixture_of_agents::MixtureOfAgents;
+use crate::swarms::structures::model_router::ModelRouter;
 use crate::swarms::structures::multi_agent_router::MultiAgentRouter;
 use crate::swarms::structures::phased_fan_out::PhasedFanOutWorkflow;
 use crate::swarms::structures::planner_generator_evaluator::PlannerGeneratorEvaluator;
 use crate::swarms::structures::planner_worker::PlannerWorkerSwarm;
-use crate::swarms::structures::reasoning::{ReasoningDuo, SelfConsistencyAgent, TreeOfThoughts, TreeSearchAlgorithm, ReflexionAgent, GkpAgent};
+use crate::swarms::structures::reasoning::{
+    GkpAgent, ReasoningDuo, ReflexionAgent, SelfConsistencyAgent, TreeOfThoughts,
+    TreeSearchAlgorithm,
+};
 use crate::swarms::structures::round_robin::RoundRobinSwarm;
 use crate::swarms::structures::sequential::SequentialWorkflow;
 use crate::swarms::structures::spreadsheet::SpreadSheetSwarm;
-use crate::swarms::structures::graph_workflow::GraphWorkflow;
-use crate::swarms::structures::SwarmStructure;
 use crate::swarms::structures::SwarmContext;
+use crate::swarms::structures::SwarmStructure;
 use crate::swarms::types::{OutputType, SwarmType};
 use parking_lot::RwLock;
 use serde_json::Value;
@@ -208,7 +215,14 @@ pub fn build_structure(
                 .council_judge_model_name
                 .clone()
                 .unwrap_or_else(|| ctx.default_model.clone());
-            Box::new(CouncilAsAJudge::new(ctx.clone(), name, model, Vec::new(), max_loops, output_type))
+            Box::new(CouncilAsAJudge::new(
+                ctx.clone(),
+                name,
+                model,
+                Vec::new(),
+                max_loops,
+                output_type,
+            ))
         }
         SwarmType::HeavySwarm => {
             let variant = match settings.heavy_swarm_variant.as_deref() {
@@ -227,13 +241,7 @@ pub fn build_structure(
         SwarmType::LlmCouncil => {
             let members: Vec<CouncilMember> = agents
                 .iter()
-                .map(|agent| {
-                    CouncilMember::new(
-                        agent.name.clone(),
-                        agent.model_name.clone(),
-                        0.7,
-                    )
-                })
+                .map(|agent| CouncilMember::new(agent.name.clone(), agent.model_name.clone(), 0.7))
                 .collect();
             Box::new(LlmCouncil::new(
                 ctx.clone(),
@@ -338,7 +346,12 @@ pub fn build_structure(
         )?),
         SwarmType::TreeSwarm => {
             let tree = Tree::new(name, agents);
-            Box::new(ForestSwarm::new(ctx.clone(), name, vec![tree], output_type)?)
+            Box::new(ForestSwarm::new(
+                ctx.clone(),
+                name,
+                vec![tree],
+                output_type,
+            )?)
         }
         SwarmType::SpreadSheetSwarm => Box::new(SpreadSheetSwarm::new(
             ctx.clone(),
@@ -375,15 +388,13 @@ pub fn build_structure(
         SwarmType::OneToThree => {
             let (sender, receivers) = agents.split_at(1);
             let cast: Vec<Arc<SwarmAgent>> = receivers.to_vec();
-            Box::new(
-                crate::swarms::structures::misc_structures::OneToThree::new(
-                    ctx.clone(),
-                    name,
-                    sender[0].clone(),
-                    cast,
-                    output_type,
-                )?,
-            )
+            Box::new(crate::swarms::structures::misc_structures::OneToThree::new(
+                ctx.clone(),
+                name,
+                sender[0].clone(),
+                cast,
+                output_type,
+            )?)
         }
         SwarmType::OneOnOneDebate | SwarmType::ExpertPanelDiscussion => {
             // Map to DebateWithJudge semantics (strict alternation handled there).
@@ -708,7 +719,9 @@ mod tests {
             "test router",
             SwarmType::SequentialWorkflow,
             agents,
-            SwarmRouterSettings::new().max_loops(1).output_type(OutputType::Str),
+            SwarmRouterSettings::new()
+                .max_loops(1)
+                .output_type(OutputType::Str),
             vec![],
         )
         .unwrap();
@@ -747,23 +760,26 @@ mod tests {
         let out = router.run("do it").await.unwrap();
         assert!(out.as_str().unwrap().contains("B!"));
         let attempts = router.fallback_attempts();
-        assert!(attempts.iter().any(|a| a["swarm_type"] == "sequential_workflow"));
+        assert!(attempts
+            .iter()
+            .any(|a| a["swarm_type"] == "sequential_workflow"));
     }
 
     #[tokio::test]
     async fn from_config_builds_and_runs() {
         let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])));
-        let config: crate::swarms::types::SwarmRouterConfig = serde_json::from_value(serde_json::json!({
-            "name": "cfg-router",
-            "description": "generated",
-            "agents": [
-                {"agent_name": "planner-bot", "system_prompt": "plan things"},
-                {"agent_name": "worker-bot", "system_prompt": "work things"}
-            ],
-            "swarm_type": "sequential_workflow",
-            "rules": "be concise"
-        }))
-        .unwrap();
+        let config: crate::swarms::types::SwarmRouterConfig =
+            serde_json::from_value(serde_json::json!({
+                "name": "cfg-router",
+                "description": "generated",
+                "agents": [
+                    {"agent_name": "planner-bot", "system_prompt": "plan things"},
+                    {"agent_name": "worker-bot", "system_prompt": "work things"}
+                ],
+                "swarm_type": "sequential_workflow",
+                "rules": "be concise"
+            }))
+            .unwrap();
         let router = SwarmRouter::from_config(ctx, &config).unwrap();
         let out = router.run("task").await.unwrap();
         assert!(out.to_string().contains("worker-bot"));

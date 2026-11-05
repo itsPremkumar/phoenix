@@ -219,7 +219,11 @@ impl AdvisorSwarm {
                 conversation.add(&self.advisor.name, guidance, None, None);
                 advisor_uses += 1;
             }
-            let turn_task = if turn == 0 { None } else { Some("Continue executing the task, building on the advisor's guidance.".to_owned()) };
+            let turn_task = if turn == 0 {
+                None
+            } else {
+                Some("Continue executing the task, building on the advisor's guidance.".to_owned())
+            };
             let answer = self
                 .executor
                 .run_shared(&conversation, turn_task.as_deref(), None)
@@ -231,9 +235,9 @@ impl AdvisorSwarm {
             conversation.add(&self.executor.name, answer.clone(), None, None);
         }
         Ok(match self.output_type {
-            OutputType::Final => Value::String(
-                conversation.last_agent_content().unwrap_or_default(),
-            ),
+            OutputType::Final => {
+                Value::String(conversation.last_agent_content().unwrap_or_default())
+            }
             _ => conversation.format(self.output_type),
         })
     }
@@ -309,7 +313,9 @@ impl AuctionSwarm {
             .map(|agent| {
                 let request = LlmRequest::new(
                     agent.model_name.clone(),
-                    vec![crate::swarms::types::ChatTurn::user(format!("{bid_prompt}\n\nTask: {task}"))],
+                    vec![crate::swarms::types::ChatTurn::user(format!(
+                        "{bid_prompt}\n\nTask: {task}"
+                    ))],
                 )
                 .with_temperature(0.0);
                 let llm = self.ctx.llm.clone();
@@ -318,12 +324,21 @@ impl AuctionSwarm {
                         .complete(&request)
                         .await
                         .map_err(|e| SwarmsError::llm(&agent.model_name, e.to_string()))?;
-                    let value = crate::swarms::llm::extract_json(&response.content).map_err(|e| SwarmsError::Agent {
-                        agent: agent.name.clone(),
-                        message: e.to_string(),
-                    })?;
-                    let confidence = value.get("confidence").and_then(|c| c.as_f64()).unwrap_or(0.0);
-                    let cost = value.get("estimated_cost").and_then(|c| c.as_f64()).unwrap_or(1.0);
+                    let value =
+                        crate::swarms::llm::extract_json(&response.content).map_err(|e| {
+                            SwarmsError::Agent {
+                                agent: agent.name.clone(),
+                                message: e.to_string(),
+                            }
+                        })?;
+                    let confidence = value
+                        .get("confidence")
+                        .and_then(|c| c.as_f64())
+                        .unwrap_or(0.0);
+                    let cost = value
+                        .get("estimated_cost")
+                        .and_then(|c| c.as_f64())
+                        .unwrap_or(1.0);
                     Ok::<_, SwarmsError>((agent.name.clone(), confidence, cost))
                 }
             })
@@ -402,7 +417,9 @@ impl Broadcast {
         output_type: OutputType,
     ) -> Result<Self> {
         if receivers.is_empty() {
-            return Err(SwarmsError::invalid("Broadcast requires at least one receiver"));
+            return Err(SwarmsError::invalid(
+                "Broadcast requires at least one receiver",
+            ));
         }
         Ok(Self {
             ctx,
@@ -543,7 +560,9 @@ impl OneToThree {
         output_type: OutputType,
     ) -> Result<Self> {
         if receivers.len() != 3 {
-            return Err(SwarmsError::invalid("OneToThree requires exactly three receivers"));
+            return Err(SwarmsError::invalid(
+                "OneToThree requires exactly three receivers",
+            ));
         }
         Ok(Self {
             ctx,
@@ -644,7 +663,9 @@ impl ForestSwarm {
         output_type: OutputType,
     ) -> Result<Self> {
         if trees.is_empty() {
-            return Err(SwarmsError::invalid("ForestSwarm requires at least one tree"));
+            return Err(SwarmsError::invalid(
+                "ForestSwarm requires at least one tree",
+            ));
         }
         Ok(Self {
             ctx,
@@ -680,7 +701,10 @@ impl ForestSwarm {
                         .join(" ")
                 )
                 .to_lowercase();
-                let score = terms.iter().filter(|t| profile.contains(t.as_str())).count();
+                let score = terms
+                    .iter()
+                    .filter(|t| profile.contains(t.as_str()))
+                    .count();
                 (score, tree)
             })
             .max_by_key(|(score, _)| *score)
@@ -898,14 +922,27 @@ mod tests {
     use crate::swarms::structures::SwarmStructure as _;
 
     fn make(name: &str, text: &str) -> Arc<SwarmAgent> {
-        Arc::new(SwarmAgent::new(name, Arc::new(ScriptedLlm::from_texts(vec![text]))))
+        Arc::new(SwarmAgent::new(
+            name,
+            Arc::new(ScriptedLlm::from_texts(vec![text])),
+        ))
     }
 
     #[tokio::test]
     async fn self_moa_samples_then_aggregates() {
         let llm = Arc::new(ScriptedLlm::from_texts(vec!["agg"]));
         let ctx = SwarmContext::new(llm);
-        let swarm = SelfMoaSeq::new(ctx, "self-moa", "model", 0.7, 4, 3, 0, 10, OutputType::Final);
+        let swarm = SelfMoaSeq::new(
+            ctx,
+            "self-moa",
+            "model",
+            0.7,
+            4,
+            3,
+            0,
+            10,
+            OutputType::Final,
+        );
         let out = swarm.run("question").await.unwrap();
         assert_eq!(out, Value::String("agg".into()));
     }
@@ -922,13 +959,22 @@ mod tests {
         };
         let tree_a = Tree::new(
             "database-tree",
-            vec![make_desc("db-agent", "handles SQL and database queries", "SQL answer")],
+            vec![make_desc(
+                "db-agent",
+                "handles SQL and database queries",
+                "SQL answer",
+            )],
         );
         let tree_b = Tree::new(
             "frontend-tree",
-            vec![make_desc("ui-agent", "handles web UI and styling", "UI answer")],
+            vec![make_desc(
+                "ui-agent",
+                "handles web UI and styling",
+                "UI answer",
+            )],
         );
-        let forest = ForestSwarm::new(ctx, "forest", vec![tree_a, tree_b], OutputType::Final).unwrap();
+        let forest =
+            ForestSwarm::new(ctx, "forest", vec![tree_a, tree_b], OutputType::Final).unwrap();
         let found = forest.find_relevant_tree("optimize my SQL database query");
         assert_eq!(found.unwrap().tree_name, "database-tree");
         let out = forest.run("fix my SQL query").await.unwrap();
@@ -939,7 +985,9 @@ mod tests {
     async fn star_swarm_center_first() {
         let ctx = SwarmContext::new(Arc::new(ScriptedLlm::from_texts(vec![])));
         let agents = vec![make("center", "C"), make("spoke", "S")];
-        let out = star_swarm(&ctx, &agents, &["task".to_owned()]).await.unwrap();
+        let out = star_swarm(&ctx, &agents, &["task".to_owned()])
+            .await
+            .unwrap();
         let items = out.as_array().unwrap();
         let roles: Vec<&str> = items
             .iter()
@@ -963,8 +1011,15 @@ mod tests {
         let agents2 = vec![make("a", "A-OUT"), make("b", "B-OUT")];
         let swarm2 = AuctionSwarm::new(ctx2, "auction", agents2, 1, OutputType::Final).unwrap();
         let _ = swarm.run("task").await; // bid parse may fail; ignored
-        let out = swarm2.run("task").await.unwrap_or(Value::String(String::new()));
+        let out = swarm2
+            .run("task")
+            .await
+            .unwrap_or(Value::String(String::new()));
         // Worker agents have their own scripted LLMs, so the answer is deterministic.
-        assert!(out == Value::String("A-OUT".into()) || out == Value::String("B-OUT".into()) || out == Value::String(String::new()));
+        assert!(
+            out == Value::String("A-OUT".into())
+                || out == Value::String("B-OUT".into())
+                || out == Value::String(String::new())
+        );
     }
 }

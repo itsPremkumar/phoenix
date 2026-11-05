@@ -128,48 +128,80 @@ impl PhoenixTool for BotWorkJournalTool {
             return ToolOutput::error("bot journal access requires an authenticated owner");
         };
         let Some(ledger) = self.ledger.as_ref() else {
-            return ToolOutput::error("bot journals require the durable SurrealDB capability ledger");
+            return ToolOutput::error(
+                "bot journals require the durable SurrealDB capability ledger",
+            );
         };
         let Some(bots) = self.bots.as_ref() else {
             return ToolOutput::error("bot journals require the owner-scoped bot repository");
         };
         let arguments: JournalArguments = match serde_json::from_value(arguments.clone()) {
             Ok(value) => value,
-            Err(error) => return ToolOutput::error(format!("journal arguments are invalid: {error}")),
+            Err(error) => {
+                return ToolOutput::error(format!("journal arguments are invalid: {error}"))
+            }
         };
         let ledger = ledger.scoped_to(owner_id);
         let bots = bots.scoped_to(owner_id);
 
         let result = match arguments.action.as_str() {
             "append" => {
-                let Some(name) = arguments.bot.as_deref().map(str::trim).filter(|name| !name.is_empty()) else {
+                let Some(name) = arguments
+                    .bot
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                else {
                     return ToolOutput::error("append requires a bot name");
                 };
                 let bot = match bots.get_bot_by_name(name).await {
                     Ok(Some(bot)) if bot.archived_at.is_none() => bot,
-                    Ok(Some(_)) => return ToolOutput::error("an archived bot cannot receive new journal entries"),
-                    Ok(None) => return ToolOutput::error("the bot profile was not found for this owner"),
-                    Err(error) => return ToolOutput::error(format!("could not validate bot profile: {error}")),
+                    Ok(Some(_)) => {
+                        return ToolOutput::error(
+                            "an archived bot cannot receive new journal entries",
+                        )
+                    }
+                    Ok(None) => {
+                        return ToolOutput::error("the bot profile was not found for this owner")
+                    }
+                    Err(error) => {
+                        return ToolOutput::error(format!(
+                            "could not validate bot profile: {error}"
+                        ))
+                    }
                 };
                 append_entry(&ledger, &bot, &arguments, context).await
             }
             "read" => {
-                let Some(name) = arguments.bot.as_deref().map(str::trim).filter(|name| !name.is_empty()) else {
+                let Some(name) = arguments
+                    .bot
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                else {
                     return ToolOutput::error("read requires a bot name");
                 };
                 let bot = match bots.get_bot_by_name(name).await {
                     Ok(Some(bot)) => bot,
-                    Ok(None) => return ToolOutput::error("the bot profile was not found for this owner"),
-                    Err(error) => return ToolOutput::error(format!("could not validate bot profile: {error}")),
+                    Ok(None) => {
+                        return ToolOutput::error("the bot profile was not found for this owner")
+                    }
+                    Err(error) => {
+                        return ToolOutput::error(format!(
+                            "could not validate bot profile: {error}"
+                        ))
+                    }
                 };
                 read_journal(&ledger, &bot, arguments.limit.unwrap_or(20)).await
             }
-            "waiting_on" => waiting_on_you(
-                &ledger,
-                arguments.offset.unwrap_or(0),
-                arguments.limit.unwrap_or(100),
-            )
-            .await,
+            "waiting_on" => {
+                waiting_on_you(
+                    &ledger,
+                    arguments.offset.unwrap_or(0),
+                    arguments.limit.unwrap_or(100),
+                )
+                .await
+            }
             _ => return ToolOutput::error("action must be append, read, or waiting_on"),
         };
 
@@ -188,10 +220,14 @@ async fn append_entry(
 ) -> Result<Value, PhoenixError> {
     let title = arguments.title.as_deref().unwrap_or_default().trim();
     if title.is_empty() {
-        return Err(PhoenixError::Invalid("journal entry requires a title".into()));
+        return Err(PhoenixError::Invalid(
+            "journal entry requires a title".into(),
+        ));
     }
     if arguments.evidence.len() > MAX_EVIDENCE_ITEMS {
-        return Err(PhoenixError::Invalid("journal evidence is limited to 100 items".into()));
+        return Err(PhoenixError::Invalid(
+            "journal evidence is limited to 100 items".into(),
+        ));
     }
     let tried = clean_field(arguments.tried.as_deref());
     let outcome = clean_field(arguments.outcome.as_deref());
@@ -205,21 +241,35 @@ async fn append_entry(
         .filter(|value| !value.is_empty())
         .collect();
     let content = std::iter::once(title.to_owned())
-        .chain([tried.clone(), outcome.clone(), blocker.clone(), completed.clone(), next_step.clone()])
+        .chain([
+            tried.clone(),
+            outcome.clone(),
+            blocker.clone(),
+            completed.clone(),
+            next_step.clone(),
+        ])
         .chain(evidence.iter().cloned())
         .collect::<Vec<_>>()
         .join("\n");
     if content.chars().count() > MAX_ENTRY_CHARS {
-        return Err(PhoenixError::Invalid(format!("journal entry exceeds {MAX_ENTRY_CHARS} characters")));
+        return Err(PhoenixError::Invalid(format!(
+            "journal entry exceeds {MAX_ENTRY_CHARS} characters"
+        )));
     }
     if SECRET_PATTERN.is_match(&content) {
-        return Err(PhoenixError::Invalid("journal entry refused because it contains credential-shaped content".into()));
+        return Err(PhoenixError::Invalid(
+            "journal entry refused because it contains credential-shaped content".into(),
+        ));
     }
     if PRIVATE_REASONING_PATTERN.is_match(&content) {
-        return Err(PhoenixError::Invalid("journal entry refused because it contains private reasoning".into()));
+        return Err(PhoenixError::Invalid(
+            "journal entry refused because it contains private reasoning".into(),
+        ));
     }
     let Some(call_id) = context.call_id.as_deref().filter(|call| !call.is_empty()) else {
-        return Err(PhoenixError::Invalid("append requires a provider call id for safe idempotency".into()));
+        return Err(PhoenixError::Invalid(
+            "append requires a provider call id for safe idempotency".into(),
+        ));
     };
     if context.run_id.is_none() && context.thread_id.is_none() {
         return Err(PhoenixError::Invalid(
@@ -235,18 +285,19 @@ async fn append_entry(
     } else {
         "noted"
     };
-    let run_id = context.run_id.as_ref().map(ToString::to_string).unwrap_or_default();
-    let thread_id = context.thread_id.as_ref().map(ToString::to_string).unwrap_or_default();
+    let run_id = context
+        .run_id
+        .as_ref()
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    let thread_id = context
+        .thread_id
+        .as_ref()
+        .map(ToString::to_string)
+        .unwrap_or_default();
     let event_id = stable_entry_id(&bot.id, &thread_id, &run_id, call_id);
     let payload = serde_json::to_vec(&(
-        &bot.id,
-        title,
-        &tried,
-        &outcome,
-        &evidence,
-        &blocker,
-        &completed,
-        &next_step,
+        &bot.id, title, &tried, &outcome, &evidence, &blocker, &completed, &next_step,
     ))?;
     let payload_digest = {
         use sha2::Digest;
@@ -274,21 +325,34 @@ async fn append_entry(
         let current = ledger.get(COLLECTION, &record_id).await?;
         let (version, mut body) = match current {
             Some(record) => (record.version, record.body),
-            None => (0, json!({"bot_id":bot.id,"bot":bot.name,"entries":[],"blockers":[]})),
+            None => (
+                0,
+                json!({"bot_id":bot.id,"bot":bot.name,"entries":[],"blockers":[]}),
+            ),
         };
-        let mut entries = body.get("entries").and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut entries = body
+            .get("entries")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         if let Some(existing) = entries
             .iter()
             .find(|item| item.get("id").and_then(Value::as_str) == Some(event_id.as_str()))
         {
-            if existing.get("payload_digest").and_then(Value::as_str) == Some(payload_digest.as_str()) {
+            if existing.get("payload_digest").and_then(Value::as_str)
+                == Some(payload_digest.as_str())
+            {
                 return Ok(json!({"recorded":true,"idempotent":true,"entry":existing}));
             }
             return Err(PhoenixError::Conflict(
                 "provider call id was already used for a different journal entry".into(),
             ));
         }
-        let mut blockers = body.get("blockers").and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut blockers = body
+            .get("blockers")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         apply_blocker_lifecycle(&mut blockers, &entry, &now);
         // The record is a compact projection of currently open blockers. The
         // append-only ledger event below retains closures and their evidence.
@@ -346,13 +410,29 @@ async fn read_journal(
     let Some(record) = ledger.get(COLLECTION, &journal_record_id(&bot.id)).await? else {
         return Ok(json!({"bot":bot.name,"enabled":false,"entries":[],"blockers_open":0}));
     };
-    let mut entries = record.body.get("entries").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut entries = record
+        .body
+        .get("entries")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     entries.sort_by(|left, right| {
-        right.get("at").and_then(Value::as_str).cmp(&left.get("at").and_then(Value::as_str))
+        right
+            .get("at")
+            .and_then(Value::as_str)
+            .cmp(&left.get("at").and_then(Value::as_str))
     });
     entries.truncate(limit);
-    let blockers = record.body.get("blockers").and_then(Value::as_array).cloned().unwrap_or_default();
-    let open_count = blockers.iter().filter(|item| item.get("closed_at").is_none_or(Value::is_null)).count();
+    let blockers = record
+        .body
+        .get("blockers")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let open_count = blockers
+        .iter()
+        .filter(|item| item.get("closed_at").is_none_or(Value::is_null))
+        .count();
     Ok(json!({"bot":bot.name,"enabled":true,"entries":entries,"blockers_open":open_count}))
 }
 
@@ -368,10 +448,20 @@ async fn waiting_on_you(
     let mut rows = Vec::new();
     for record in &journals {
         if let Some(blockers) = record.body.get("blockers").and_then(Value::as_array) {
-            for blocker in blockers.iter().filter(|item| item.get("closed_at").is_none_or(Value::is_null)) {
-                let opened_at = blocker.get("opened_at").and_then(Value::as_str).unwrap_or_default();
+            for blocker in blockers
+                .iter()
+                .filter(|item| item.get("closed_at").is_none_or(Value::is_null))
+            {
+                let opened_at = blocker
+                    .get("opened_at")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
                 let days_waiting = DateTime::parse_from_rfc3339(opened_at)
-                    .map(|opened| (now.signed_duration_since(opened.with_timezone(&Utc)).num_days()).max(0))
+                    .map(|opened| {
+                        (now.signed_duration_since(opened.with_timezone(&Utc))
+                            .num_days())
+                        .max(0)
+                    })
                     .unwrap_or(0);
                 rows.push(json!({
                     "bot":blocker.get("bot").and_then(Value::as_str).or_else(|| record.body.get("bot").and_then(Value::as_str)).unwrap_or("unknown"),
@@ -385,27 +475,52 @@ async fn waiting_on_you(
         }
     }
     rows.sort_by(|left, right| {
-        right.get("days_waiting").and_then(Value::as_i64)
+        right
+            .get("days_waiting")
+            .and_then(Value::as_i64)
             .cmp(&left.get("days_waiting").and_then(Value::as_i64))
-            .then_with(|| left.get("bot").and_then(Value::as_str).cmp(&right.get("bot").and_then(Value::as_str)))
-            .then_with(|| left.get("needs").and_then(Value::as_str).cmp(&right.get("needs").and_then(Value::as_str)))
+            .then_with(|| {
+                left.get("bot")
+                    .and_then(Value::as_str)
+                    .cmp(&right.get("bot").and_then(Value::as_str))
+            })
+            .then_with(|| {
+                left.get("needs")
+                    .and_then(Value::as_str)
+                    .cmp(&right.get("needs").and_then(Value::as_str))
+            })
     });
     let total = rows.len();
     let offset = offset.min(total);
     let limit = requested_limit.clamp(1, 100);
-    let page = rows.iter().skip(offset).take(limit).cloned().collect::<Vec<_>>();
+    let page = rows
+        .iter()
+        .skip(offset)
+        .take(limit)
+        .cloned()
+        .collect::<Vec<_>>();
     let summary = if rows.is_empty() {
         "Nothing is waiting on you — no open blockers across the roster.".to_owned()
     } else {
-        let parts = rows.iter().take(10).map(|row| {
-            format!(
-                "{}: {}",
-                row.get("bot").and_then(Value::as_str).unwrap_or("unknown"),
-                row.get("needs").and_then(Value::as_str).unwrap_or("unspecified blocker")
-            )
-        }).collect::<Vec<_>>().join("; ");
-        if total > 10 { format!("{total} waiting on you — {parts} (+{} more)", total - 10) }
-        else { format!("{total} waiting on you — {parts}") }
+        let parts = rows
+            .iter()
+            .take(10)
+            .map(|row| {
+                format!(
+                    "{}: {}",
+                    row.get("bot").and_then(Value::as_str).unwrap_or("unknown"),
+                    row.get("needs")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unspecified blocker")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        if total > 10 {
+            format!("{total} waiting on you — {parts} (+{} more)", total - 10)
+        } else {
+            format!("{total} waiting on you — {parts}")
+        }
     };
     Ok(json!({
         "summary":summary,
@@ -420,11 +535,17 @@ async fn waiting_on_you(
 }
 
 fn apply_blocker_lifecycle(blockers: &mut Vec<Value>, entry: &Value, now: &DateTime<Utc>) {
-    let blocker = entry.get("blocker").and_then(Value::as_str).unwrap_or_default().trim();
+    let blocker = entry
+        .get("blocker")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
     if !blocker.is_empty()
         && !blockers.iter().any(|item| {
             item.get("closed_at").is_none_or(Value::is_null)
-                && item.get("title").and_then(Value::as_str)
+                && item
+                    .get("title")
+                    .and_then(Value::as_str)
                     .is_some_and(|title| title.eq_ignore_ascii_case(blocker))
         })
     {
@@ -436,17 +557,32 @@ fn apply_blocker_lifecycle(blockers: &mut Vec<Value>, entry: &Value, now: &DateT
             "closed_at":Value::Null
         }));
     }
-    let completed = entry.get("completed").and_then(Value::as_str).unwrap_or_default();
-    let outcome = entry.get("outcome").and_then(Value::as_str).unwrap_or_default();
+    let completed = entry
+        .get("completed")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let outcome = entry
+        .get("outcome")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let outcome_terms = content_terms(outcome);
-    for item in blockers.iter_mut().filter(|item| item.get("closed_at").is_none_or(Value::is_null)) {
-        let title = item.get("title").and_then(Value::as_str).unwrap_or_default();
-        let exact_completion = !completed.trim().is_empty() && title.trim().eq_ignore_ascii_case(completed.trim());
+    for item in blockers
+        .iter_mut()
+        .filter(|item| item.get("closed_at").is_none_or(Value::is_null))
+    {
+        let title = item
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let exact_completion =
+            !completed.trim().is_empty() && title.trim().eq_ignore_ascii_case(completed.trim());
         let blocker_terms = content_terms(title);
         let outcome_closes = entry.get("state").and_then(Value::as_str) == Some("done")
             && !blocker_terms.is_empty()
             && !outcome_terms.is_empty()
-            && blocker_terms.iter().all(|term| outcome_terms.contains(term));
+            && blocker_terms
+                .iter()
+                .all(|term| outcome_terms.contains(term));
         if exact_completion || outcome_closes {
             item["closed_at"] = json!(now.to_rfc3339());
         }
@@ -455,10 +591,10 @@ fn apply_blocker_lifecycle(blockers: &mut Vec<Value>, entry: &Value, now: &DateT
 
 fn content_terms(text: &str) -> std::collections::HashSet<String> {
     const STOP: &[&str] = &[
-        "the", "and", "for", "with", "that", "this", "was", "were", "not", "but", "its",
-        "has", "have", "had", "can", "cannot", "will", "from", "into", "when", "then",
-        "than", "them", "they", "you", "your", "our", "out", "get", "got", "did", "does",
-        "all", "any", "one", "two",
+        "the", "and", "for", "with", "that", "this", "was", "were", "not", "but", "its", "has",
+        "have", "had", "can", "cannot", "will", "from", "into", "when", "then", "than", "them",
+        "they", "you", "your", "our", "out", "get", "got", "did", "does", "all", "any", "one",
+        "two",
     ];
     text.to_ascii_lowercase()
         .split(|character: char| !character.is_ascii_alphanumeric())
@@ -473,18 +609,27 @@ fn clean_field(value: Option<&str>) -> String {
 
 fn journal_record_id(bot_id: &str) -> String {
     use sha2::Digest;
-    format!("journal_{}", hex::encode(sha2::Sha256::digest(bot_id.as_bytes())))
+    format!(
+        "journal_{}",
+        hex::encode(sha2::Sha256::digest(bot_id.as_bytes()))
+    )
 }
 
 fn stable_entry_id(bot_id: &str, thread_id: &str, run_id: &str, call_id: &str) -> String {
     use sha2::Digest;
     let scope = format!("{bot_id}\0{thread_id}\0{run_id}\0{call_id}");
-    format!("entry_{}", hex::encode(sha2::Sha256::digest(scope.as_bytes())))
+    format!(
+        "entry_{}",
+        hex::encode(sha2::Sha256::digest(scope.as_bytes()))
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_blocker_lifecycle, content_terms, stable_entry_id, PRIVATE_REASONING_PATTERN, SECRET_PATTERN};
+    use super::{
+        apply_blocker_lifecycle, content_terms, stable_entry_id, PRIVATE_REASONING_PATTERN,
+        SECRET_PATTERN,
+    };
     use chrono::Utc;
     use serde_json::json;
 
@@ -498,20 +643,41 @@ mod tests {
     #[test]
     fn blocker_closes_on_exact_completion_or_evidenced_outcome() {
         let now = Utc::now();
-        let mut blockers = vec![json!({"bot":"coder","title":"publish the release","opened_at":now.to_rfc3339(),"opened_day":"2026-10-29","closed_at":null})];
-        apply_blocker_lifecycle(&mut blockers, &json!({"completed":"publish the release","state":"done"}), &now);
+        let mut blockers = vec![
+            json!({"bot":"coder","title":"publish the release","opened_at":now.to_rfc3339(),"opened_day":"2026-10-29","closed_at":null}),
+        ];
+        apply_blocker_lifecycle(
+            &mut blockers,
+            &json!({"completed":"publish the release","state":"done"}),
+            &now,
+        );
         assert!(!blockers[0]["closed_at"].is_null());
 
-        let mut blockers = vec![json!({"bot":"coder","title":"publish the release","opened_at":now.to_rfc3339(),"opened_day":"2026-10-29","closed_at":null})];
-        apply_blocker_lifecycle(&mut blockers, &json!({"outcome":"published the release","state":"done"}), &now);
+        let mut blockers = vec![
+            json!({"bot":"coder","title":"publish the release","opened_at":now.to_rfc3339(),"opened_day":"2026-10-29","closed_at":null}),
+        ];
+        apply_blocker_lifecycle(
+            &mut blockers,
+            &json!({"outcome":"published the release","state":"done"}),
+            &now,
+        );
         assert!(!blockers[0]["closed_at"].is_null());
     }
 
     #[test]
     fn journal_entry_ids_are_stable_and_terms_drop_common_words() {
-        assert_eq!(stable_entry_id("bot", "thread", "run", "call"), stable_entry_id("bot", "thread", "run", "call"));
-        assert_ne!(stable_entry_id("bot", "thread", "run", "call"), stable_entry_id("other", "thread", "run", "call"));
-        assert_ne!(stable_entry_id("bot", "thread", "run", "call"), stable_entry_id("bot", "other-thread", "run", "call"));
+        assert_eq!(
+            stable_entry_id("bot", "thread", "run", "call"),
+            stable_entry_id("bot", "thread", "run", "call")
+        );
+        assert_ne!(
+            stable_entry_id("bot", "thread", "run", "call"),
+            stable_entry_id("other", "thread", "run", "call")
+        );
+        assert_ne!(
+            stable_entry_id("bot", "thread", "run", "call"),
+            stable_entry_id("bot", "other-thread", "run", "call")
+        );
         let terms = content_terms("publish the release");
         assert!(terms.contains("publish"));
         assert!(terms.contains("release"));

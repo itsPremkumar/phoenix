@@ -3,8 +3,8 @@
 //! Prevents duplicate entities, links aliases, validates extracted facts,
 //! and maintains cryptographic provenance to source chunks.
 
-use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,8 +26,8 @@ pub struct ResolutionCandidate {
 
 pub struct EntityResolutionEngine {
     canonical_index: HashMap<String, String>, // Exact key -> Canonical ID
-    aliases: HashMap<String, Vec<String>>,     // Canonical ID -> Aliases
-    embeddings: HashMap<String, Vec<f32>>,     // Canonical ID -> Centroid Embedding
+    aliases: HashMap<String, Vec<String>>,    // Canonical ID -> Aliases
+    embeddings: HashMap<String, Vec<f32>>,    // Canonical ID -> Centroid Embedding
 }
 
 impl Default for EntityResolutionEngine {
@@ -57,10 +57,12 @@ impl EntityResolutionEngine {
         let cname = name.into();
 
         // Register exact name match
-        self.canonical_index.insert(cname.to_lowercase(), cid.clone());
+        self.canonical_index
+            .insert(cname.to_lowercase(), cid.clone());
 
         for alias in &known_aliases {
-            self.canonical_index.insert(alias.to_lowercase(), cid.clone());
+            self.canonical_index
+                .insert(alias.to_lowercase(), cid.clone());
         }
 
         self.aliases.insert(cid.clone(), known_aliases);

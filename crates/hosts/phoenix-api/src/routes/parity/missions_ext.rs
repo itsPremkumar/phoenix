@@ -40,10 +40,7 @@ pub fn router() -> Router<AppState> {
             "/api/missions/{mission_id}/transition",
             post(transition_mission),
         )
-        .route(
-            "/api/missions/{mission_id}/threads",
-            post(attach_thread),
-        )
+        .route("/api/missions/{mission_id}/threads", post(attach_thread))
         .route(
             "/api/missions/{mission_id}/artifacts",
             post(attach_artifact),
@@ -57,10 +54,7 @@ pub fn router() -> Router<AppState> {
             get(get_acceptance).post(set_acceptance),
         )
         .route("/api/missions/{mission_id}/events", get(get_events))
-        .route(
-            "/api/missions/{mission_id}/events/history",
-            get(get_events),
-        )
+        .route("/api/missions/{mission_id}/events/history", get(get_events))
 }
 
 fn array_mut<'a>(body: &'a mut Value, key: &str) -> &'a mut Vec<Value> {
@@ -99,9 +93,24 @@ async fn get_mission(
     let events = ledger.events(MISSIONS, &mission_id, 0, 200).await;
     let mut value = record_json(&record);
     value["acceptance_ready"] = json!(acceptance_ready(&record.body));
-    value["threads"] = json!(record.body.get("threads").and_then(Value::as_array).map(Vec::len).unwrap_or(0));
-    value["artifacts"] = json!(record.body.get("artifacts").and_then(Value::as_array).map(Vec::len).unwrap_or(0));
-    value["observations"] = json!(record.body.get("observations").and_then(Value::as_array).map(Vec::len).unwrap_or(0));
+    value["threads"] = json!(record
+        .body
+        .get("threads")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0));
+    value["artifacts"] = json!(record
+        .body
+        .get("artifacts")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0));
+    value["observations"] = json!(record
+        .body
+        .get("observations")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0));
     if let Ok(events) = events {
         value["events"] = json!(events.iter().map(super::event_json).collect::<Vec<_>>());
     }
@@ -122,7 +131,10 @@ async fn transition_mission(
         Ok(to) => to,
         Err(response) => return response,
     };
-    let reason = body.get("reason").and_then(Value::as_str).map(str::to_owned);
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let allowed: &[&str] = match to.as_str() {
         "active" => &["planned", "blocked", "active"],
         "blocked" => &["active"],
@@ -136,7 +148,9 @@ async fn transition_mission(
             Err(response) => return response,
         };
         if !acceptance_ready(&record.body) {
-            return conflict("every acceptance criterion must be met before the mission can complete");
+            return conflict(
+                "every acceptance criterion must be met before the mission can complete",
+            );
         }
     }
     match transition(
@@ -181,7 +195,10 @@ async fn attach_thread(
     }
     match mutate_with_state(&ledger, MISSIONS, &mission_id, None, |current| {
         let threads = array_mut(current, "threads");
-        if !threads.iter().any(|value| value.as_str() == Some(thread_id.as_str())) {
+        if !threads
+            .iter()
+            .any(|value| value.as_str() == Some(thread_id.as_str()))
+        {
             threads.push(json!(thread_id));
         }
         Ok(())
@@ -189,8 +206,14 @@ async fn attach_thread(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, MISSIONS, &mission_id, "thread_attached",
-                json!({"thread_id": thread_id})).await;
+            let _ = journal(
+                &ledger,
+                MISSIONS,
+                &mission_id,
+                "thread_attached",
+                json!({"thread_id": thread_id}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
@@ -213,7 +236,10 @@ async fn attach_artifact(
     if let Err(response) = load(&ledger, MISSIONS, &mission_id).await {
         return response;
     }
-    let artifact = body.get("artifact").cloned().unwrap_or_else(|| json!({"path": body["path"]}));
+    let artifact = body
+        .get("artifact")
+        .cloned()
+        .unwrap_or_else(|| json!({"path": body["path"]}));
     match mutate_with_state(&ledger, MISSIONS, &mission_id, None, |current| {
         array_mut(current, "artifacts").push(json!({
             "artifact": artifact,
@@ -224,7 +250,14 @@ async fn attach_artifact(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, MISSIONS, &mission_id, "artifact_attached", json!({})).await;
+            let _ = journal(
+                &ledger,
+                MISSIONS,
+                &mission_id,
+                "artifact_attached",
+                json!({}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
@@ -259,8 +292,15 @@ async fn add_observation(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, MISSIONS, &mission_id, "observation_added", json!({})).await;
-        ok(record_json(&record))
+            let _ = journal(
+                &ledger,
+                MISSIONS,
+                &mission_id,
+                "observation_added",
+                json!({}),
+            )
+            .await;
+            ok(record_json(&record))
         }
         Err(response) => response,
     }

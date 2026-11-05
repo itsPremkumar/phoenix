@@ -36,19 +36,20 @@ impl Connector for FeishuConnector {
         }
     }
 
-    async fn sync_incremental(&self, _cursor: Option<&str>) -> Result<(Vec<IngestedItem>, Option<String>), String> {
-        let items = vec![
-            IngestedItem {
-                external_id: "om_feishu_thread_987".into(),
-                title: "Engineering sync discussion on task recovery".into(),
-                body: "Agreed: all recovery tasks must check idempotency keys before retry.".into(),
-                author_ref: "ou_feishu_architect_1".into(),
-                parent_thread_ref: Some("oc_dev_chat_room".into()),
-                created_at_iso: "2026-11-01T09:30:00Z".into(),
-                url: Some("https://feishu.cn/messages/om_feishu_thread_987".into()),
-                raw_metadata: json!({ "chat_type": "group", "privacy": "confidential" }),
-            }
-        ];
+    async fn sync_incremental(
+        &self,
+        _cursor: Option<&str>,
+    ) -> Result<(Vec<IngestedItem>, Option<String>), String> {
+        let items = vec![IngestedItem {
+            external_id: "om_feishu_thread_987".into(),
+            title: "Engineering sync discussion on task recovery".into(),
+            body: "Agreed: all recovery tasks must check idempotency keys before retry.".into(),
+            author_ref: "ou_feishu_architect_1".into(),
+            parent_thread_ref: Some("oc_dev_chat_room".into()),
+            created_at_iso: "2026-11-01T09:30:00Z".into(),
+            url: Some("https://feishu.cn/messages/om_feishu_thread_987".into()),
+            raw_metadata: json!({ "chat_type": "group", "privacy": "confidential" }),
+        }];
         Ok((items, Some("feishu_cursor_987".into())))
     }
 

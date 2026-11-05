@@ -13,7 +13,7 @@ use phoenix_core::{PhoenixError, Result};
 use serde_json::Value;
 use std::sync::Arc;
 
-use crate::types::{ExtractionOutput, ExtractedClaim, ExtractedEntity, ExtractedRelation};
+use crate::types::{ExtractedClaim, ExtractedEntity, ExtractedRelation, ExtractionOutput};
 
 /// The minimal language-model surface extraction needs.
 ///
@@ -57,18 +57,143 @@ impl KnowledgeExtractor for HeuristicExtractor {
 
 /// Words never treated as entities on their own.
 const STOPWORDS: &[&str] = &[
-    "The", "A", "An", "This", "That", "These", "Those", "It", "Its", "He", "She", "They", "Them",
-    "We", "You", "I", "His", "Her", "Their", "Our", "And", "But", "Or", "If", "Then", "Else",
-    "When", "While", "Since", "Because", "Although", "However", "Therefore", "Also", "In", "On",
-    "At", "To", "For", "Of", "With", "By", "From", "As", "Is", "Are", "Was", "Were", "Be", "Been",
-    "Being", "Has", "Have", "Had", "Do", "Does", "Did", "Will", "Would", "Should", "Could", "Can",
-    "May", "Might", "Must", "There", "Here", "What", "Which", "Who", "Whom", "Whose", "How", "Why",
-    "Not", "No", "Yes", "So", "Such", "Than", "Too", "Very", "Just", "Now", "New", "First", "Last",
-    "Next", "Both", "Each", "All", "Any", "Some", "More", "Most", "Other", "Another", "Only",
-    "Own", "Same", "Few", "Many", "Much", "One", "Two", "Three", "Four", "Five", "Six", "Seven",
-    "Eight", "Nine", "Ten", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
-    "Sunday", "January", "February", "March", "April", "June", "July", "August", "September",
-    "October", "November", "December", "Chapter", "Section", "Figure", "Table", "Note", "Summary",
+    "The",
+    "A",
+    "An",
+    "This",
+    "That",
+    "These",
+    "Those",
+    "It",
+    "Its",
+    "He",
+    "She",
+    "They",
+    "Them",
+    "We",
+    "You",
+    "I",
+    "His",
+    "Her",
+    "Their",
+    "Our",
+    "And",
+    "But",
+    "Or",
+    "If",
+    "Then",
+    "Else",
+    "When",
+    "While",
+    "Since",
+    "Because",
+    "Although",
+    "However",
+    "Therefore",
+    "Also",
+    "In",
+    "On",
+    "At",
+    "To",
+    "For",
+    "Of",
+    "With",
+    "By",
+    "From",
+    "As",
+    "Is",
+    "Are",
+    "Was",
+    "Were",
+    "Be",
+    "Been",
+    "Being",
+    "Has",
+    "Have",
+    "Had",
+    "Do",
+    "Does",
+    "Did",
+    "Will",
+    "Would",
+    "Should",
+    "Could",
+    "Can",
+    "May",
+    "Might",
+    "Must",
+    "There",
+    "Here",
+    "What",
+    "Which",
+    "Who",
+    "Whom",
+    "Whose",
+    "How",
+    "Why",
+    "Not",
+    "No",
+    "Yes",
+    "So",
+    "Such",
+    "Than",
+    "Too",
+    "Very",
+    "Just",
+    "Now",
+    "New",
+    "First",
+    "Last",
+    "Next",
+    "Both",
+    "Each",
+    "All",
+    "Any",
+    "Some",
+    "More",
+    "Most",
+    "Other",
+    "Another",
+    "Only",
+    "Own",
+    "Same",
+    "Few",
+    "Many",
+    "Much",
+    "One",
+    "Two",
+    "Three",
+    "Four",
+    "Five",
+    "Six",
+    "Seven",
+    "Eight",
+    "Nine",
+    "Ten",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+    "January",
+    "February",
+    "March",
+    "April",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+    "Chapter",
+    "Section",
+    "Figure",
+    "Table",
+    "Note",
+    "Summary",
 ];
 
 /// Lowercase connector words allowed inside a multi-word entity name.
@@ -76,10 +201,37 @@ const CONNECTORS: &[&str] = &["of", "and", "the", "for", "de", "von", "van", "la
 
 /// Markers that end an organization name.
 const ORG_MARKERS: &[&str] = &[
-    "Inc", "Corp", "Corporation", "Ltd", "LLC", "GmbH", "AG", "SA", "NV", "Foundation",
-    "University", "Institute", "College", "School", "Labs", "Laboratories", "Systems", "Technologies",
-    "Software", "Group", "Holdings", "Partners", "Association", "Organization", "Committee",
-    "Council", "Agency", "Ministry", "Department", "Bank", "Capital",
+    "Inc",
+    "Corp",
+    "Corporation",
+    "Ltd",
+    "LLC",
+    "GmbH",
+    "AG",
+    "SA",
+    "NV",
+    "Foundation",
+    "University",
+    "Institute",
+    "College",
+    "School",
+    "Labs",
+    "Laboratories",
+    "Systems",
+    "Technologies",
+    "Software",
+    "Group",
+    "Holdings",
+    "Partners",
+    "Association",
+    "Organization",
+    "Committee",
+    "Council",
+    "Agency",
+    "Ministry",
+    "Department",
+    "Bank",
+    "Capital",
 ];
 
 fn is_capitalized(word: &str) -> bool {
@@ -158,7 +310,11 @@ fn entity_candidates(sentence: &str) -> Vec<String> {
             .trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-')
             .to_string();
         let word_count = name.split_whitespace().count();
-        let first_word = name.split_whitespace().next().unwrap_or_default().to_string();
+        let first_word = name
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_string();
         if name.chars().count() < 2 || name.chars().count() > 80 {
             continue;
         }
@@ -193,24 +349,55 @@ fn classify(name: &str) -> &'static str {
 
 fn sentence_has_negation(sentence: &str) -> bool {
     let lowered = sentence.to_lowercase();
-    [" not ", " no longer ", " never ", " isn't ", " isn’t ", " wasn't ", " wasn’t ", " cannot ",
-     " won't ", " won’t ", " stopped ", " denied ", " rejected "]
-        .iter()
-        .any(|marker| lowered.contains(marker))
+    [
+        " not ",
+        " no longer ",
+        " never ",
+        " isn't ",
+        " isn’t ",
+        " wasn't ",
+        " wasn’t ",
+        " cannot ",
+        " won't ",
+        " won’t ",
+        " stopped ",
+        " denied ",
+        " rejected ",
+    ]
+    .iter()
+    .any(|marker| lowered.contains(marker))
 }
 
 fn claim_type_of(sentence: &str) -> Option<&'static str> {
     let lowered = sentence.to_lowercase();
-    if [" will ", " plans to ", " intends to ", " aims to ", " expects to "]
-        .iter()
-        .any(|m| lowered.contains(m))
+    if [
+        " will ",
+        " plans to ",
+        " intends to ",
+        " aims to ",
+        " expects to ",
+    ]
+    .iter()
+    .any(|m| lowered.contains(m))
     {
         return Some("intention");
     }
-    if ["must ", " should ", " needs to ", " required to "].iter().any(|m| lowered.contains(m)) {
+    if ["must ", " should ", " needs to ", " required to "]
+        .iter()
+        .any(|m| lowered.contains(m))
+    {
         return Some("obligation");
     }
-    if ["is expected", "predicted", "forecast", "estimated", "likely to"].iter().any(|m| lowered.contains(m)) {
+    if [
+        "is expected",
+        "predicted",
+        "forecast",
+        "estimated",
+        "likely to",
+    ]
+    .iter()
+    .any(|m| lowered.contains(m))
+    {
         return Some("forecast");
     }
     None
@@ -272,8 +459,12 @@ pub fn extract_heuristically(chunk: &str) -> ExtractionOutput {
             }
         }
         // Relations between consecutive entities in the sentence.
-        let polarity =
-            if sentence_has_negation(sentence) { "negative" } else { "positive" }.to_string();
+        let polarity = if sentence_has_negation(sentence) {
+            "negative"
+        } else {
+            "positive"
+        }
+        .to_string();
         for pair in entities.iter().zip(entities.iter().skip(1)) {
             let (source, target) = pair;
             if !known(source) || !known(target) || source.eq_ignore_ascii_case(target) {
@@ -319,7 +510,10 @@ pub struct LlmExtractor {
 impl LlmExtractor {
     /// An extractor over one language model.
     pub fn new(llm: Arc<dyn GraphLlm>) -> Self {
-        LlmExtractor { llm, gleaning: true }
+        LlmExtractor {
+            llm,
+            gleaning: true,
+        }
     }
 
     /// Disable the second (gleaning) pass.
@@ -335,8 +529,9 @@ impl KnowledgeExtractor for LlmExtractor {
         let first = self.llm.complete(EXTRACTION_SYSTEM, chunk).await?;
         let mut output = parse_extraction(&first)?;
         if self.gleaning {
-            let recap = serde_json::to_string(&output)
-                .map_err(|error| PhoenixError::Internal(format!("cannot recap extraction: {error}")))?;
+            let recap = serde_json::to_string(&output).map_err(|error| {
+                PhoenixError::Internal(format!("cannot recap extraction: {error}"))
+            })?;
             let user = format!("Text:\n{chunk}\n\nAlready extracted:\n{recap}");
             if let Ok(second) = self.llm.complete(GLEANING_SYSTEM, &user).await {
                 if let Ok(missed) = parse_extraction(&second) {
@@ -365,17 +560,20 @@ pub fn parse_extraction(raw: &str) -> Result<ExtractionOutput> {
         .unwrap_or(trimmed)
         .trim()
         .trim_end_matches("```");
-    let start = unfenced
-        .find('{')
-        .ok_or_else(|| PhoenixError::Invalid("extraction answer contained no JSON object".into()))?;
-    let end = unfenced
-        .rfind('}')
-        .ok_or_else(|| PhoenixError::Invalid("extraction answer contained no JSON object".into()))?;
+    let start = unfenced.find('{').ok_or_else(|| {
+        PhoenixError::Invalid("extraction answer contained no JSON object".into())
+    })?;
+    let end = unfenced.rfind('}').ok_or_else(|| {
+        PhoenixError::Invalid("extraction answer contained no JSON object".into())
+    })?;
     let value: Value = serde_json::from_str(&unfenced[start..=end])?;
     let mut output = ExtractionOutput::default();
     if let Some(entities) = value.get("entities").and_then(Value::as_array) {
         for entity in entities {
-            let name = entity.get("name").and_then(Value::as_str).unwrap_or_default();
+            let name = entity
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             if name.trim().is_empty() {
                 continue;
             }
@@ -398,8 +596,14 @@ pub fn parse_extraction(raw: &str) -> Result<ExtractionOutput> {
     }
     if let Some(relations) = value.get("relations").and_then(Value::as_array) {
         for relation in relations {
-            let source = relation.get("source").and_then(Value::as_str).unwrap_or_default();
-            let target = relation.get("target").and_then(Value::as_str).unwrap_or_default();
+            let source = relation
+                .get("source")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let target = relation
+                .get("target")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             if source.trim().is_empty() || target.trim().is_empty() {
                 continue;
             }
@@ -439,7 +643,10 @@ pub fn parse_extraction(raw: &str) -> Result<ExtractionOutput> {
     }
     if let Some(claims) = value.get("claims").and_then(Value::as_array) {
         for claim in claims {
-            let subject = claim.get("subject").and_then(Value::as_str).unwrap_or_default();
+            let subject = claim
+                .get("subject")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             let text = claim
                 .get("text")
                 .or_else(|| claim.get("claim_text"))
@@ -455,7 +662,10 @@ pub fn parse_extraction(raw: &str) -> Result<ExtractionOutput> {
                     .and_then(Value::as_str)
                     .unwrap_or("states")
                     .to_string(),
-                object: claim.get("object").and_then(Value::as_str).map(str::to_string),
+                object: claim
+                    .get("object")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
                 claim_text: text.trim().to_string(),
                 claim_type: claim
                     .get("type")
@@ -489,13 +699,11 @@ Alpha will not support graph traversal anymore.";
             .collect();
         assert!(names.iter().any(|name| name.contains("phoenix")));
         assert!(names.iter().any(|name| name.contains("surrealdb")));
-        assert!(
-            output
-                .relations
-                .iter()
-                .any(|relation| relation.source.to_lowercase().contains("phoenix")
-                    && relation.target.to_lowercase().contains("surrealdb"))
-        );
+        assert!(output.relations.iter().any(|relation| relation
+            .source
+            .to_lowercase()
+            .contains("phoenix")
+            && relation.target.to_lowercase().contains("surrealdb")));
     }
 
     #[test]
@@ -514,13 +722,12 @@ Alpha will not support graph traversal anymore.";
 
     #[test]
     fn claims_come_from_modal_sentences() {
-        let output = extract_heuristically("itsPremkumar plans to release Phoenix soon. The sky is blue.");
-        assert!(
-            output
-                .claims
-                .iter()
-                .any(|claim| claim.claim_type == "intention")
-        );
+        let output =
+            extract_heuristically("itsPremkumar plans to release Phoenix soon. The sky is blue.");
+        assert!(output
+            .claims
+            .iter()
+            .any(|claim| claim.claim_type == "intention"));
     }
 
     #[test]

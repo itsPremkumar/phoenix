@@ -29,8 +29,8 @@ use phoenix_identity::Principal;
 use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 
 use super::{
-    bad, conflict, created, journal, ledger_for, load, map_error, mutate_with_state, new_id, not_found,
-    ok, record_json, required_str,
+    bad, conflict, created, journal, ledger_for, load, map_error, mutate_with_state, new_id,
+    not_found, ok, record_json, required_str,
 };
 use crate::AppState;
 
@@ -69,7 +69,11 @@ fn pairing_count(profiles: usize, rounds: u64) -> u64 {
     rounds * (profiles as u64) * ((profiles as u64) - 1) / 2
 }
 
-async fn estimate(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn estimate(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     if let Err(response) = ledger_for(&state, &principal) {
         return response;
     }
@@ -77,7 +81,11 @@ async fn estimate(State(state): State<AppState>, principal: Principal, Json(body
     if profiles.len() < 2 {
         return bad("at least two profiles are required to estimate an arena run");
     }
-    let rounds = body.get("rounds").and_then(Value::as_u64).unwrap_or(1).clamp(1, 50);
+    let rounds = body
+        .get("rounds")
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .clamp(1, 50);
     ok(json!({
         "profiles": profiles.len(),
         "rounds": rounds,
@@ -87,7 +95,11 @@ async fn estimate(State(state): State<AppState>, principal: Principal, Json(body
     }))
 }
 
-async fn create_run(State(state): State<AppState>, principal: Principal, Json(body): Json<Value>) -> Response {
+async fn create_run(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -96,7 +108,11 @@ async fn create_run(State(state): State<AppState>, principal: Principal, Json(bo
     if profiles.len() < 2 {
         return bad("at least two profiles are required");
     }
-    let rounds = body.get("rounds").and_then(Value::as_u64).unwrap_or(1).clamp(1, 50);
+    let rounds = body
+        .get("rounds")
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .clamp(1, 50);
     let id = body
         .get("run_id")
         .and_then(Value::as_str)
@@ -119,7 +135,11 @@ async fn create_run(State(state): State<AppState>, principal: Principal, Json(bo
     }
 }
 
-async fn get_run(State(state): State<AppState>, principal: Principal, Path(run_id): Path<String>) -> Response {
+async fn get_run(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(run_id): Path<String>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -128,7 +148,12 @@ async fn get_run(State(state): State<AppState>, principal: Principal, Path(run_i
         Ok(record) => {
             let events = ledger.events(RUN, &run_id, 0, 200).await;
             let mut value = record_json(&record);
-            value["cards"] = json!(record.body.get("cards").and_then(Value::as_array).map(Vec::len).unwrap_or(0));
+            value["cards"] = json!(record
+                .body
+                .get("cards")
+                .and_then(Value::as_array)
+                .map(Vec::len)
+                .unwrap_or(0));
             if let Ok(events) = events {
                 value["events"] = json!(events.iter().map(super::event_json).collect::<Vec<_>>());
             }
@@ -138,7 +163,11 @@ async fn get_run(State(state): State<AppState>, principal: Principal, Path(run_i
     }
 }
 
-async fn resume_run(State(state): State<AppState>, principal: Principal, Path(run_id): Path<String>) -> Response {
+async fn resume_run(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(run_id): Path<String>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -151,7 +180,10 @@ async fn resume_run(State(state): State<AppState>, principal: Principal, Path(ru
         return ok(json!({"run_id": run_id, "state": "running", "changed": false}));
     }
     if matches!(record.state.as_str(), "stopped" | "completed") {
-        return conflict(format!("run `{run_id}` is `{}` and cannot resume", record.state));
+        return conflict(format!(
+            "run `{run_id}` is `{}` and cannot resume",
+            record.state
+        ));
     }
     match mutate_with_state(&ledger, RUN, &run_id, Some("running"), |current| {
         current["resumed_at"] = json!(crate::routes::iso_now());
@@ -177,7 +209,10 @@ async fn stop_run(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let reason = body.get("reason").and_then(Value::as_str).map(str::to_owned);
+    let reason = body
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let record = match load(&ledger, RUN, &run_id).await {
         Ok(record) => record,
         Err(response) => return response,
@@ -193,14 +228,25 @@ async fn stop_run(
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, RUN, &run_id, "arena_run_stopped", json!({"reason": reason})).await;
+            let _ = journal(
+                &ledger,
+                RUN,
+                &run_id,
+                "arena_run_stopped",
+                json!({"reason": reason}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
     }
 }
 
-async fn delete_run(State(state): State<AppState>, principal: Principal, Path(run_id): Path<String>) -> Response {
+async fn delete_run(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(run_id): Path<String>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -228,7 +274,11 @@ async fn delete_run(State(state): State<AppState>, principal: Principal, Path(ru
     }
 }
 
-async fn pairings(State(state): State<AppState>, principal: Principal, Path(run_id): Path<String>) -> Response {
+async fn pairings(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(run_id): Path<String>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -241,9 +291,17 @@ async fn pairings(State(state): State<AppState>, principal: Principal, Path(run_
         .body
         .get("profiles")
         .and_then(Value::as_array)
-        .map(|rows| rows.iter().filter_map(|row| row.as_str().map(str::to_owned)).collect())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| row.as_str().map(str::to_owned))
+                .collect()
+        })
         .unwrap_or_default();
-    let rounds = record.body.get("rounds").and_then(Value::as_u64).unwrap_or(1);
+    let rounds = record
+        .body
+        .get("rounds")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
     let cards: Vec<Value> = record
         .body
         .get("cards")
@@ -278,7 +336,12 @@ async fn pairings(State(state): State<AppState>, principal: Principal, Path(run_
     }))
 }
 
-async fn record_card(State(state): State<AppState>, principal: Principal, Path(run_id): Path<String>, Json(body): Json<Value>) -> Response {
+async fn record_card(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(run_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -296,13 +359,20 @@ async fn record_card(State(state): State<AppState>, principal: Principal, Path(r
         Err(response) => return response,
     };
     if matches!(record.state.as_str(), "stopped" | "completed") {
-        return conflict(format!("run `{run_id}` is `{}`; no further cards can be recorded", record.state));
+        return conflict(format!(
+            "run `{run_id}` is `{}`; no further cards can be recorded",
+            record.state
+        ));
     }
     let known = record
         .body
         .get("profiles")
         .and_then(Value::as_array)
-        .map(|profiles| profiles.iter().any(|value| value.as_str() == Some(profile.as_str())))
+        .map(|profiles| {
+            profiles
+                .iter()
+                .any(|value| value.as_str() == Some(profile.as_str()))
+        })
         .unwrap_or(false);
     if !known {
         return bad(format!("`{profile}` is not a profile in this run"));
@@ -315,7 +385,11 @@ async fn record_card(State(state): State<AppState>, principal: Principal, Path(r
         "notes": body.get("notes").cloned().unwrap_or(Value::Null),
         "at": crate::routes::iso_now(),
     });
-    let next_state = if record.state == "created" { "running" } else { record.state.as_str() };
+    let next_state = if record.state == "created" {
+        "running"
+    } else {
+        record.state.as_str()
+    };
     match mutate_with_state(&ledger, RUN, &run_id, Some(next_state), |current| {
         if !current.get("cards").map(Value::is_array).unwrap_or(false) {
             current["cards"] = json!([]);
@@ -329,15 +403,25 @@ async fn record_card(State(state): State<AppState>, principal: Principal, Path(r
     .await
     {
         Ok(record) => {
-            let _ = journal(&ledger, RUN, &run_id, "arena_card_recorded",
-                json!({"profile": card["profile"], "score": score})).await;
+            let _ = journal(
+                &ledger,
+                RUN,
+                &run_id,
+                "arena_card_recorded",
+                json!({"profile": card["profile"], "score": score}),
+            )
+            .await;
             ok(record_json(&record))
         }
         Err(response) => response,
     }
 }
 
-async fn winner(State(state): State<AppState>, principal: Principal, Path(run_id): Path<String>) -> Response {
+async fn winner(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(run_id): Path<String>,
+) -> Response {
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
         Err(response) => return response,
@@ -386,4 +470,3 @@ async fn winner(State(state): State<AppState>, principal: Principal, Path(run_id
         "cards": cards.len(),
     }))
 }
-

@@ -113,7 +113,9 @@ fn timestamp_seconds() -> f64 {
 
 fn validate_heartbeat(body: &HeartbeatRequest) -> Result<(), &'static str> {
     if !valid_worker_id(&body.worker_id) {
-        return Err("worker_id must be non-empty, at most 128 bytes, and contain no control characters");
+        return Err(
+            "worker_id must be non-empty, at most 128 bytes, and contain no control characters",
+        );
     }
     if body
         .task_id
@@ -212,14 +214,15 @@ fn frozen_progress(history: &[Value]) -> Option<Value> {
     // Do not compare progress across task switches or idle heartbeats. A worker
     // is frozen only when the same active task remains unchanged throughout the
     // entire observation window.
-    if recent.iter().any(|heartbeat| {
-        heartbeat.get("task_id").and_then(Value::as_str) != Some(task_id)
-    }) {
+    if recent
+        .iter()
+        .any(|heartbeat| heartbeat.get("task_id").and_then(Value::as_str) != Some(task_id))
+    {
         return None;
     }
     let progress_delta = last["progress_percent"].as_f64()? - first["progress_percent"].as_f64()?;
-    let artifact_delta = last["artifacts_count"].as_u64()? as i128
-        - first["artifacts_count"].as_u64()? as i128;
+    let artifact_delta =
+        last["artifacts_count"].as_u64()? as i128 - first["artifacts_count"].as_u64()? as i128;
     let step_delta = last["step_index"].as_u64()? as i128 - first["step_index"].as_u64()? as i128;
     if last["progress_percent"].as_f64()? >= 100.0
         || progress_delta > 0.0
@@ -299,9 +302,7 @@ async fn ingest_heartbeat(
     // A fresh authenticated heartbeat proves the worker is alive again. Close
     // stale lease-expiry incidents while preserving the historical records.
     for anomaly in &mut anomalies {
-        if anomaly["state"] == "open"
-            && anomaly["anomaly_type"] == "lease_expired"
-        {
+        if anomaly["state"] == "open" && anomaly["anomaly_type"] == "lease_expired" {
             anomaly["state"] = json!("resolved");
             anomaly["resolved_at"] = json!(now);
             anomaly["resolution"] = json!("worker heartbeat resumed");
@@ -321,7 +322,10 @@ async fn ingest_heartbeat(
         }
     }
     let latest = history.last().cloned().unwrap_or(Value::Null);
-    let current_body = current.as_ref().map(|record| record.body.clone()).unwrap_or_else(|| json!({}));
+    let current_body = current
+        .as_ref()
+        .map(|record| record.body.clone())
+        .unwrap_or_else(|| json!({}));
     let next_body = json!({
         "worker_id": body.worker_id,
         "latest": latest,
@@ -378,7 +382,9 @@ fn fleet_status(record: &LedgerRecord, now: f64) -> Value {
     let latest = &record.body["latest"];
     let worker_id = latest["worker_id"].as_str().unwrap_or("unknown");
     let elapsed = (now - latest["timestamp"].as_f64().unwrap_or(now)).max(0.0);
-    let lease = latest["lease_seconds"].as_f64().unwrap_or(default_lease_seconds());
+    let lease = latest["lease_seconds"]
+        .as_f64()
+        .unwrap_or(default_lease_seconds());
     let overrides = record.body.get("status_override").and_then(Value::as_str);
     let open = effective_open_anomalies(record, now);
     let high_severity = open.iter().any(|anomaly| {
@@ -394,7 +400,8 @@ fn fleet_status(record: &LedgerRecord, now: f64) -> Value {
             "stalled"
         } else if high_severity {
             "degraded"
-        } else if latest["task_id"].is_null() || latest["progress_percent"].as_f64() == Some(100.0) {
+        } else if latest["task_id"].is_null() || latest["progress_percent"].as_f64() == Some(100.0)
+        {
             "idle"
         } else {
             "busy"
@@ -414,7 +421,10 @@ fn fleet_status(record: &LedgerRecord, now: f64) -> Value {
     })
 }
 
-async fn list_workers(state: &AppState, principal: &Principal) -> Result<Vec<LedgerRecord>, Response> {
+async fn list_workers(
+    state: &AppState,
+    principal: &Principal,
+) -> Result<Vec<LedgerRecord>, Response> {
     let ledger = ledger_for(state, principal)?;
     ledger.list(WORKER, None, 500).await.map_err(map_error)
 }
@@ -493,7 +503,11 @@ async fn list_anomalies(
     ) {
         return response;
     }
-    if query.worker_id.as_deref().is_some_and(|worker| !valid_worker_id(worker)) {
+    if query
+        .worker_id
+        .as_deref()
+        .is_some_and(|worker| !valid_worker_id(worker))
+    {
         return crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, "worker_id is invalid");
     }
     let records = match list_workers(&state, &principal).await {
@@ -538,7 +552,10 @@ async fn trigger_recovery(
             .as_deref()
             .is_some_and(|id| !valid_worker_id(id))
     {
-        return crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, "worker_id or successor_id is invalid");
+        return crate::api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "worker_id or successor_id is invalid",
+        );
     }
     let ledger = match ledger_for(&state, &principal) {
         Ok(ledger) => ledger,
@@ -676,8 +693,7 @@ async fn adopt_orphans(
 #[cfg(test)]
 mod tests {
     use super::{
-        effective_open_anomalies, fleet_status, frozen_progress, valid_worker_id,
-        worker_record_id,
+        effective_open_anomalies, fleet_status, frozen_progress, valid_worker_id, worker_record_id,
     };
     use phoenix_storage_surrealdb::capability_ledger::LedgerRecord;
     use serde_json::json;
@@ -701,7 +717,10 @@ mod tests {
         assert!(frozen_progress(&rows).is_none());
         let mut rows = rows;
         rows.push(json!({"worker_id":"w","task_id":"t","progress_percent":10.0,"artifacts_count":1,"step_index":2}));
-        assert_eq!(frozen_progress(&rows).unwrap()["anomaly_type"], "progress_frozen");
+        assert_eq!(
+            frozen_progress(&rows).unwrap()["anomaly_type"],
+            "progress_frozen"
+        );
         rows[2]["step_index"] = json!(3);
         assert!(frozen_progress(&rows).is_none());
     }

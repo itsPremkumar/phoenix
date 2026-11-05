@@ -331,7 +331,9 @@ fn task_acceptance(task: &TaskRow) -> (Value, &'static str) {
         return (json!([]), "not_required");
     };
     match serde_json::from_str::<Value>(raw) {
-        Ok(Value::Array(criteria)) if !criteria.is_empty() => (Value::Array(criteria), "unverified"),
+        Ok(Value::Array(criteria)) if !criteria.is_empty() => {
+            (Value::Array(criteria), "unverified")
+        }
         _ => (json!([{ "text": raw }]), "unverified"),
     }
 }
@@ -372,7 +374,11 @@ pub(crate) fn alpha_swarm_task_json(
         "acceptance_criteria": acceptance_criteria,
         "acceptance_status": acceptance_status,
     });
-    if let Some(description) = task.description.as_deref().filter(|value| !value.trim().is_empty()) {
+    if let Some(description) = task
+        .description
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    {
         row["description"] = json!(description);
     }
     if assigned_bot.is_some() {
@@ -532,9 +538,7 @@ fn alpha_swarm_acceptance(tasks: &[SwarmTaskRow]) -> Value {
     let mut failed = 0usize;
     for task in tasks {
         let (criteria, status) = task_acceptance(&task.task);
-        let has_criteria = criteria
-            .as_array()
-            .is_some_and(|items| !items.is_empty());
+        let has_criteria = criteria.as_array().is_some_and(|items| !items.is_empty());
         if !has_criteria {
             continue;
         }
@@ -672,11 +676,14 @@ fn alpha_swarm_view_from(
     plan.insert("mode".into(), json!(mode));
     plan.insert("tasks".into(), Value::Object(task_map));
     plan.insert("progress".into(), progress);
-    plan.insert("metrics".into(), json!({
-        "team": team,
-        "acceptance": acceptance,
-        "telemetry": telemetry,
-    }));
+    plan.insert(
+        "metrics".into(),
+        json!({
+            "team": team,
+            "acceptance": acceptance,
+            "telemetry": telemetry,
+        }),
+    );
     plan.insert("max_concurrency".into(), json!(row.max_concurrency));
     plan.insert("budget".into(), budget);
     plan.insert("created_at".into(), json!(row.created_at.clone()));
@@ -941,9 +948,15 @@ async fn auto_forge_bot(
     Json(input): Json<AutoForgeRequest>,
 ) -> Response {
     let spec = phoenix_bot::synthesize_specialist_spec(&input.prompt);
-    let department = input.department.or(spec.department).unwrap_or_else(|| "Engineering".into());
+    let department = input
+        .department
+        .or(spec.department)
+        .unwrap_or_else(|| "Engineering".into());
     let model = input.model.or(spec.model);
-    let role = input.role.or(spec.role).unwrap_or_else(|| "Specialist".into());
+    let role = input
+        .role
+        .or(spec.role)
+        .unwrap_or_else(|| "Specialist".into());
 
     // Refuse duplicate handle honestly
     if let Ok(Some(_)) = state.bots().get_bot_by_name(&spec.name).await {
@@ -1051,13 +1064,22 @@ async fn create_bot(
     };
 
     let capabilities = if input.capabilities.is_empty() {
-        vec!["code.write".into(), "task.execute".into(), "test.execute".into()]
+        vec![
+            "code.write".into(),
+            "task.execute".into(),
+            "test.execute".into(),
+        ]
     } else {
         input.capabilities
     };
 
     let toolsets = if input.toolsets.is_empty() {
-        vec!["file_read".into(), "file_write".into(), "terminal".into(), "git".into()]
+        vec![
+            "file_read".into(),
+            "file_write".into(),
+            "terminal".into(),
+            "git".into(),
+        ]
     } else {
         input.toolsets
     };
@@ -1819,9 +1841,7 @@ async fn create_alpha_swarm(
     principal: Principal,
     input: CreateSwarmRequest,
 ) -> Response {
-    if input.name.is_some()
-        || input.strategy != SwarmStrategy::GoalDag
-    {
+    if input.name.is_some() || input.strategy != SwarmStrategy::GoalDag {
         return api_error(
             StatusCode::NOT_IMPLEMENTED,
             "Phoenix swarm name and strategy-selection semantics are not yet implemented",
@@ -1839,10 +1859,22 @@ async fn create_alpha_swarm(
         (None, None) => return api_error(StatusCode::BAD_REQUEST, "goal is required"),
     };
     if objective.len() < 3 || objective.len() > 16 * 1024 {
-        return api_error(StatusCode::BAD_REQUEST, "goal must contain 3..16384 bytes for Phoenix task persistence");
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "goal must contain 3..16384 bytes for Phoenix task persistence",
+        );
     }
-    let mode = input.mode.as_deref().unwrap_or("auto").trim().to_ascii_lowercase();
-    let mode = if mode.is_empty() { "auto".to_owned() } else { mode };
+    let mode = input
+        .mode
+        .as_deref()
+        .unwrap_or("auto")
+        .trim()
+        .to_ascii_lowercase();
+    let mode = if mode.is_empty() {
+        "auto".to_owned()
+    } else {
+        mode
+    };
     let strategy = match mode.as_str() {
         "auto" | "map_reduce" | "scatter_gather" | "hierarchical" | "debate" | "ensemble"
         | "coding_worktree" => SwarmStrategy::GoalDag,
@@ -1868,12 +1900,18 @@ async fn create_alpha_swarm(
     let items_were_supplied = input.items.is_some();
     let mut items = input.items.unwrap_or_default();
     if items.len() > 64 {
-        return api_error(StatusCode::PAYLOAD_TOO_LARGE, "Phoenix task plans support at most 64 work items");
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Phoenix task plans support at most 64 work items",
+        );
     }
     for item in &mut items {
         *item = item.trim().to_owned();
         if item.is_empty() || item.len() > 512 {
-            return api_error(StatusCode::BAD_REQUEST, "each work item must contain 1..512 bytes");
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "each work item must contain 1..512 bytes",
+            );
         }
     }
     let map_reduce = mode == "map_reduce";
@@ -1887,7 +1925,10 @@ async fn create_alpha_swarm(
     }
     let max_concurrency = input.max_concurrency.unwrap_or(8);
     if max_concurrency > 16 {
-        return api_error(StatusCode::BAD_REQUEST, "Phoenix swarm concurrency is limited to 16");
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Phoenix swarm concurrency is limited to 16",
+        );
     }
     let owner = crate::memory_owner_for_principal(&principal);
     // Alpha's admission fingerprint: the canonical request a key binds to. A
@@ -1902,7 +1943,10 @@ async fn create_alpha_swarm(
         .map(str::to_owned);
     if let Some(key) = &idempotency_key {
         if key.len() > 256 {
-            return api_error(StatusCode::BAD_REQUEST, "idempotency_key is too long (at most 256 bytes)");
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "idempotency_key is too long (at most 256 bytes)",
+            );
         }
     }
     let admission_fingerprint = {
@@ -1916,7 +1960,9 @@ async fn create_alpha_swarm(
             "auto_replan": input.auto_replan,
             "requires_consensus": input.requires_consensus,
         });
-        hex::encode(Sha256::digest(serde_json::to_vec(&canonical).unwrap_or_default()))
+        hex::encode(Sha256::digest(
+            serde_json::to_vec(&canonical).unwrap_or_default(),
+        ))
     };
     if let Some(key) = &idempotency_key {
         let ledger = state.capability_ledger.clone();
@@ -1928,7 +1974,11 @@ async fn create_alpha_swarm(
             });
             match ledger.get("swarm_admission", &record_id).await {
                 Ok(Some(record)) => {
-                    let stored_fingerprint = record.body.get("fingerprint").and_then(Value::as_str).unwrap_or_default();
+                    let stored_fingerprint = record
+                        .body
+                        .get("fingerprint")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
                     if stored_fingerprint != admission_fingerprint {
                         return api_error(
                             StatusCode::CONFLICT,
@@ -1990,7 +2040,10 @@ async fn create_alpha_swarm(
                 return api_error(StatusCode::BAD_REQUEST, "member bot_id must be 1-128 bytes");
             }
             if !seen.insert(bot_id.clone()) {
-                return api_error(StatusCode::BAD_REQUEST, format!("member bot `{bot_id}` was supplied more than once"));
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    format!("member bot `{bot_id}` was supplied more than once"),
+                );
             }
             let Some(_bot) = roster.get(&bot_id) else {
                 return api_error(
@@ -1998,7 +2051,10 @@ async fn create_alpha_swarm(
                     format!("member bot `{bot_id}` is not in this account's roster"),
                 );
             };
-            bound.push((bot_id, member.role.clone().filter(|role| !role.trim().is_empty())));
+            bound.push((
+                bot_id,
+                member.role.clone().filter(|role| !role.trim().is_empty()),
+            ));
         }
         bound
     };
@@ -2010,7 +2066,10 @@ async fn create_alpha_swarm(
         Err(error) => return phoenix_error(error),
     };
     let Some(bot) = dispatchable else {
-        return api_error(StatusCode::CONFLICT, "create or activate a dispatchable bot before creating a swarm");
+        return api_error(
+            StatusCode::CONFLICT,
+            "create or activate a dispatchable bot before creating a swarm",
+        );
     };
 
     let mut task_specs = if items.is_empty() {
@@ -2089,7 +2148,10 @@ async fn create_alpha_swarm(
         .and_then(|budget| budget.max_tasks)
         .is_some_and(|limit| limit < task_specs.len() as u32)
     {
-        return api_error(StatusCode::BAD_REQUEST, "budget.max_tasks is lower than the generated executable task count");
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "budget.max_tasks is lower than the generated executable task count",
+        );
     }
     let effective_concurrency = if max_concurrency == 0 {
         task_specs.len().min(16).max(1) as u32
@@ -2130,7 +2192,9 @@ async fn create_alpha_swarm(
         created_at: now.clone(),
         updated_at: None,
         completed_at: None,
-        budget: budget.as_ref().and_then(|value| serde_json::to_string(value).ok()),
+        budget: budget
+            .as_ref()
+            .and_then(|value| serde_json::to_string(value).ok()),
         result: None,
     };
     let tasks = state
@@ -2150,7 +2214,11 @@ async fn create_alpha_swarm(
             goal_id: goal_id.to_string(),
             parent_id: None,
             title: title.clone(),
-            description: if key == "goal" { Some(objective.to_owned()) } else { None },
+            description: if key == "goal" {
+                Some(objective.to_owned())
+            } else {
+                None
+            },
             role: Some("general".into()),
             state: phoenix_core::TaskState::Pending.as_str().into(),
             priority: 0,
@@ -2230,7 +2298,12 @@ async fn create_alpha_swarm(
     });
     let plan_json = match serde_json::to_string(&persisted_plan) {
         Ok(plan) => plan,
-        Err(_) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "could not encode swarm task plan"),
+        Err(_) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not encode swarm task plan",
+            )
+        }
     };
     if let Err(error) = tasks
         .apply_goal_task_plan(goal_id, plan_json, task_rows, dependencies, Vec::new())
@@ -2239,7 +2312,9 @@ async fn create_alpha_swarm(
         tracing::error!(goal_id = %goal_id, %error, "Alpha-compatible swarm task-plan persistence failed; planning goal retained for recovery");
         return api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("swarm plan could not be persisted; recover or remove planning goal {goal_id}"),
+            &format!(
+                "swarm plan could not be persisted; recover or remove planning goal {goal_id}"
+            ),
         );
     }
     // The bound members: the caller's named bots when supplied, otherwise the
@@ -2313,11 +2388,8 @@ async fn create_alpha_swarm(
     let wall_budget_seconds = budget
         .as_ref()
         .and_then(|budget| budget.run.max_wall_clock_secs);
-    let tool_budget_calls = budget
-        .as_ref()
-        .and_then(|budget| budget.run.max_tool_calls);
-    let wall_budget_exceeded = wall_budget_seconds
-        .map(|limit| projected_wall > limit as f64);
+    let tool_budget_calls = budget.as_ref().and_then(|budget| budget.run.max_tool_calls);
+    let wall_budget_exceeded = wall_budget_seconds.map(|limit| projected_wall > limit as f64);
     let cost_projection = json!({
         "projected_tasks": task_count,
         "projected_wall_seconds": projected_wall,
@@ -2339,17 +2411,24 @@ async fn create_alpha_swarm(
     response["status"] = json!(swarm.state);
     response["auto_replan"] = json!(input.auto_replan);
     response["requires_consensus"] = json!(input.requires_consensus);
-    response["members"] = json!(members.iter().map(|(bot_id, role)| json!({
-        "bot_id": bot_id,
-        "role": role,
-    })).collect::<Vec<_>>());
+    response["members"] = json!(members
+        .iter()
+        .map(|(bot_id, role)| json!({
+            "bot_id": bot_id,
+            "role": role,
+        }))
+        .collect::<Vec<_>>());
     response["plan_summary"] = json!(plan_summary);
     response["replayed"] = json!(false);
     if let Some(route) = &topology_route {
         response["topology_route"] = serde_json::to_value(route).unwrap_or(Value::Null);
     }
     response["cost_projection"] = cost_projection;
-    response["task_plan_source"] = json!(if items_were_supplied { "user_supplied_items" } else { "single_goal_task" });
+    response["task_plan_source"] = json!(if items_were_supplied {
+        "user_supplied_items"
+    } else {
+        "single_goal_task"
+    });
     (StatusCode::CREATED, Json(response)).into_response()
 }
 
@@ -2375,10 +2454,9 @@ fn alpha_swarm_budget(mut value: Value) -> Result<(SwarmBudget, AlphaReplanLimit
         limits.max_replans = Some(parsed as u32);
     }
     if let Some(raw) = object.remove("max_consecutive_failures") {
-        let parsed = raw
-            .as_u64()
-            .filter(|limit| *limit <= 200)
-            .ok_or_else(|| "max_consecutive_failures must be an integer between 0 and 200".to_owned())?;
+        let parsed = raw.as_u64().filter(|limit| *limit <= 200).ok_or_else(|| {
+            "max_consecutive_failures must be an integer between 0 and 200".to_owned()
+        })?;
         limits.max_consecutive_failures = Some(parsed as u32);
     }
     let allowed = [
@@ -2394,11 +2472,11 @@ fn alpha_swarm_budget(mut value: Value) -> Result<(SwarmBudget, AlphaReplanLimit
         "max_steps",
     ];
     if let Some(unknown) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
-        return Err(format!("unsupported Phoenix swarm budget field `{unknown}`"));
+        return Err(format!(
+            "unsupported Phoenix swarm budget field `{unknown}`"
+        ));
     }
-    for (alpha, phoenix) in [
-        ("max_tokens", "max_total_tokens"),
-    ] {
+    for (alpha, phoenix) in [("max_tokens", "max_total_tokens")] {
         if let Some(limit) = object.remove(alpha) {
             if object.contains_key(phoenix) {
                 return Err(format!("provide only one of `{alpha}` and `{phoenix}`"));
@@ -3893,7 +3971,10 @@ mod tests {
         }
         let telemetry = alpha_swarm_telemetry(&tasks);
         assert_eq!(telemetry["subtask_completion_ratio"]["tasks_spawned"], 4);
-        assert_eq!(telemetry["subtask_completion_ratio"]["completion_ratio"], 0.25);
+        assert_eq!(
+            telemetry["subtask_completion_ratio"]["completion_ratio"],
+            0.25
+        );
         assert_eq!(telemetry["subtask_completion_ratio"]["state"], "spurious");
         // No task recorded both timestamps, so overlap stays unmeasured instead
         // of being reported as a serial run.
@@ -3910,7 +3991,10 @@ mod tests {
         assert_eq!(row["assigned_worker"], Value::Null);
         assert_eq!(row["dependencies"][0], "root");
         assert_eq!(row["acceptance_status"], "unverified");
-        assert_eq!(row["acceptance_criteria"][0]["text"], "cargo test --workspace");
+        assert_eq!(
+            row["acceptance_criteria"][0]["text"],
+            "cargo test --workspace"
+        );
         assert_eq!(row["token_usage"]["total_tokens"], 0);
         // No Phoenix measurement exists for per-task tool calls, so the key is
         // absent rather than a fabricated zero.

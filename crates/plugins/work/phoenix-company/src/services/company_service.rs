@@ -1,12 +1,11 @@
 //! Company OS service layer.
 
-use std::sync::Arc;
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use crate::domain::{
-    archetype_catalogue, ApexDirective, CompanyArchetype, CompanySpec,
-    Employment, ReleaseTracker,
+    archetype_catalogue, ApexDirective, CompanyArchetype, CompanySpec, Employment, ReleaseTracker,
 };
 use crate::storage::CompanyPluginRepository;
 
@@ -50,7 +49,10 @@ impl CompanyService {
         let arch = params.archetype.unwrap_or_else(|| "software_agency".into());
         let id = format!("co-{}", uuid::Uuid::new_v4());
         let mut co = CompanySpec::new(&id, &params.name, &arch);
-        co.description = format!("Autonomous organization created from prompt: '{}'", params.prompt);
+        co.description = format!(
+            "Autonomous organization created from prompt: '{}'",
+            params.prompt
+        );
         if let Some(tier) = params.autonomy_tier {
             co.charter.autonomy_tier = tier;
         }

@@ -282,10 +282,8 @@ impl Library {
         for name in self.entries() {
             let entry_dir = self.dir().join("harnesses").join(name.clone());
             let cue = field(&entry_dir.join("EXPERIENCE.md"), "cue");
-            let confidence = confidence_tier(&field(
-                &entry_dir.join("EXPERIENCE.md"),
-                "confidence",
-            ));
+            let confidence =
+                confidence_tier(&field(&entry_dir.join("EXPERIENCE.md"), "confidence"));
             ordered.push((name, cue, confidence));
         }
         ordered.sort_by(|left, right| {
@@ -547,9 +545,7 @@ mod tests {
         library
             .add("task-1", &harness, "why", "agg1", "run-1", &experience())
             .unwrap();
-        let retracted = library
-            .retract_regression("task-1", 0.25, 0.75)
-            .unwrap();
+        let retracted = library.retract_regression("task-1", 0.25, 0.75).unwrap();
         assert!(retracted);
         assert!(
             !library.entries().contains(&"task-1".to_string()),
@@ -557,12 +553,13 @@ mod tests {
         );
         let index = std::fs::read_to_string(library.index()).unwrap();
         assert!(!index.contains("harnesses/task-1/"));
-        let regressions =
-            std::fs::read_to_string(library.dir().join("REGRESSIONS.md")).unwrap();
+        let regressions = std::fs::read_to_string(library.dir().join("REGRESSIONS.md")).unwrap();
         assert!(regressions.contains("`task-1`"));
         assert!(regressions.contains("25%"));
         // An unknown task is not a regression; nothing is written for it.
-        assert!(!library.retract_regression("task-never-run", 0.0, 1.0).unwrap());
+        assert!(!library
+            .retract_regression("task-never-run", 0.0, 1.0)
+            .unwrap());
     }
 
     #[test]

@@ -39,11 +39,29 @@ impl SwarmVariant {
 
     fn specialist_names(&self) -> Vec<&'static str> {
         match self {
-            Self::Default => vec!["Research-Agent", "Analysis-Agent", "Alternatives-Agent", "Verification-Agent"],
+            Self::Default => vec![
+                "Research-Agent",
+                "Analysis-Agent",
+                "Alternatives-Agent",
+                "Verification-Agent",
+            ],
             Self::Medium => vec!["Harper", "Benjamin", "Lucas"],
             Self::Heavy => vec![
-                "Harper", "Benjamin", "Lucas", "Olivia", "James", "Charlotte", "Henry", "Mia",
-                "William", "Sebastian", "Jack", "Owen", "Luna", "Elizabeth", "Noah",
+                "Harper",
+                "Benjamin",
+                "Lucas",
+                "Olivia",
+                "James",
+                "Charlotte",
+                "Henry",
+                "Mia",
+                "William",
+                "Sebastian",
+                "Jack",
+                "Owen",
+                "Luna",
+                "Elizabeth",
+                "Noah",
             ],
         }
     }
@@ -53,9 +71,21 @@ impl SwarmVariant {
             Self::Default => vec!["Research", "Analysis", "Alternatives", "Verification"],
             Self::Medium => vec!["Research", "Analysis", "Alternatives"],
             Self::Heavy => vec![
-                "Research", "Analysis", "Alternatives", "Data", "Systems", "Strategy",
-                "Risk", "Ethics", "Economics", "Operations", "Security", "Legal",
-                "Innovation", "Verification", "Synthesis",
+                "Research",
+                "Analysis",
+                "Alternatives",
+                "Data",
+                "Systems",
+                "Strategy",
+                "Risk",
+                "Ethics",
+                "Economics",
+                "Operations",
+                "Security",
+                "Legal",
+                "Innovation",
+                "Verification",
+                "Synthesis",
             ],
         }
     }
@@ -174,7 +204,11 @@ impl HeavySwarm {
             roles.len(),
             roles.join(", ")
         )));
-        request.messages.push(crate::swarms::types::ChatTurn::user(format!("Task: {task}")));
+        request
+            .messages
+            .push(crate::swarms::types::ChatTurn::user(format!(
+                "Task: {task}"
+            )));
         request.max_tokens = Some(3000);
         let value = request_json(
             self.ctx.llm.as_ref(),
@@ -188,7 +222,9 @@ impl HeavySwarm {
             .and_then(|q| serde_json::from_value(q.clone()).ok())
             .unwrap_or_default();
         if questions.is_empty() {
-            return Err(SwarmsError::Parse("decomposer produced no questions".into()));
+            return Err(SwarmsError::Parse(
+                "decomposer produced no questions".into(),
+            ));
         }
         Ok(questions)
     }
@@ -226,8 +262,13 @@ impl HeavySwarm {
                     let question = questions
                         .iter()
                         .find(|q| {
-                            specialist.name.to_lowercase().starts_with(&q.role.to_lowercase())
-                                || q.role.to_lowercase().contains(&specialist_role_key(&specialist.name))
+                            specialist
+                                .name
+                                .to_lowercase()
+                                .starts_with(&q.role.to_lowercase())
+                                || q.role
+                                    .to_lowercase()
+                                    .contains(&specialist_role_key(&specialist.name))
                         })
                         .map(|q| q.question.clone())
                         .unwrap_or_else(|| loop_task.clone());
@@ -238,11 +279,9 @@ impl HeavySwarm {
                             specialist.run_shared(&conversation, Some(&question), None),
                         )
                         .await
-                        .map_err(|_| {
-                            SwarmsError::Agent {
-                                agent: specialist.name.clone(),
-                                message: format!("timed out after {}s", self.timeout_secs),
-                            }
+                        .map_err(|_| SwarmsError::Agent {
+                            agent: specialist.name.clone(),
+                            message: format!("timed out after {}s", self.timeout_secs),
                         })?
                         .map_err(|e| SwarmsError::Agent {
                             agent: specialist.name.clone(),
@@ -266,7 +305,8 @@ impl HeavySwarm {
             );
             let synthesis = tokio::time::timeout(
                 std::time::Duration::from_secs(self.timeout_secs),
-                self.synthesizer.run_shared(&conversation, Some(&synthesis_prompt), None),
+                self.synthesizer
+                    .run_shared(&conversation, Some(&synthesis_prompt), None),
             )
             .await
             .map_err(|_| SwarmsError::Agent {
@@ -297,8 +337,8 @@ impl_structure!(HeavySwarm, SwarmType::HeavySwarm);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swarms::structures::SwarmStructure as _;
     use crate::swarms::llm::{LlmResponse, ScriptedLlm};
+    use crate::swarms::structures::SwarmStructure as _;
 
     #[tokio::test]
     async fn questions_generated_and_synthesized() {

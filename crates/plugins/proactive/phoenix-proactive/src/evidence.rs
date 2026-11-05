@@ -110,9 +110,24 @@ mod tests {
     #[test]
     fn weights_clamp_and_combine_by_noisy_or() {
         let mut trail = EvidenceTrail::new();
-        trail.push(EvidenceItem::new("signal", "run-failed:a", "the run failed", 0.5));
-        trail.push(EvidenceItem::new("watch", "system-runs-failing", "watch fired", 2.0));
-        trail.push(EvidenceItem::new("operator", "mandate-1", "operator said so", -1.0));
+        trail.push(EvidenceItem::new(
+            "signal",
+            "run-failed:a",
+            "the run failed",
+            0.5,
+        ));
+        trail.push(EvidenceItem::new(
+            "watch",
+            "system-runs-failing",
+            "watch fired",
+            2.0,
+        ));
+        trail.push(EvidenceItem::new(
+            "operator",
+            "mandate-1",
+            "operator said so",
+            -1.0,
+        ));
         let weights: Vec<f64> = trail.items().iter().map(|item| item.weight).collect();
         assert_eq!(weights, vec![0.5, 1.0, 0.0]);
         // Noisy-or of 0.5 and 1.0 is exactly 1.0, and the 0.0 item adds nothing.

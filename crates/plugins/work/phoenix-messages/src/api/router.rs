@@ -1,10 +1,10 @@
 //! Router builder for Messages plugin API.
 
-use std::sync::Arc;
 use axum::{
     routing::{get, patch, post},
     Router,
 };
+use std::sync::Arc;
 
 use super::handlers::{
     create_group, delete_group, delete_message, edit_message, forward_message, get_group,

@@ -26,9 +26,7 @@ use serde_json::{json, Value};
 use phoenix_identity::Principal;
 use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 
-use super::{
-    bad, created, journal, ledger_for, load, map_error, new_id, ok, record_json,
-};
+use super::{bad, created, journal, ledger_for, load, map_error, new_id, ok, record_json};
 use crate::AppState;
 
 const REPORT: &str = "sentinel_report";
@@ -37,12 +35,30 @@ const ESCALATION: &str = "sentinel_escalation";
 
 /// The signal taxonomy the sentinel can emit.
 const KINDS: [(&str, &str); 6] = [
-    ("queue_starvation", "an active scheduled job is past its next run time"),
-    ("record_failed", "a capability record is in a failed or regressed state"),
-    ("record_blocked", "a capability record is blocked and needs attention"),
-    ("executor_missing", "queued work exists with no configured executor"),
-    ("pairing_absent", "peer conversations exist without a recorded pairing"),
-    ("scope_stalled", "a completion scope has been active without progress"),
+    (
+        "queue_starvation",
+        "an active scheduled job is past its next run time",
+    ),
+    (
+        "record_failed",
+        "a capability record is in a failed or regressed state",
+    ),
+    (
+        "record_blocked",
+        "a capability record is blocked and needs attention",
+    ),
+    (
+        "executor_missing",
+        "queued work exists with no configured executor",
+    ),
+    (
+        "pairing_absent",
+        "peer conversations exist without a recorded pairing",
+    ),
+    (
+        "scope_stalled",
+        "a completion scope has been active without progress",
+    ),
 ];
 
 /// The autonomy routes.
@@ -181,8 +197,16 @@ async fn derive_signals(
         }
     }
 
-    for collection in ["completion_scope", "harness_run_control", "group_run", "background_job"] {
-        let records = ledger.list(collection, None, 200).await.map_err(map_error)?;
+    for collection in [
+        "completion_scope",
+        "harness_run_control",
+        "group_run",
+        "background_job",
+    ] {
+        let records = ledger
+            .list(collection, None, 200)
+            .await
+            .map_err(map_error)?;
         for record in records {
             match record.state.as_str() {
                 "failed" | "regressed" => signals.push(Signal {
@@ -202,7 +226,10 @@ async fn derive_signals(
         }
     }
 
-    let queued = ledger.list("multimodal_request", Some("queued"), 200).await.map_err(map_error)?;
+    let queued = ledger
+        .list("multimodal_request", Some("queued"), 200)
+        .await
+        .map_err(map_error)?;
     if !queued.is_empty() {
         signals.push(Signal {
             kind: "executor_missing",
@@ -212,13 +239,19 @@ async fn derive_signals(
         });
     }
 
-    let conversations = ledger.list("peer_conversation", None, 200).await.map_err(map_error)?;
+    let conversations = ledger
+        .list("peer_conversation", None, 200)
+        .await
+        .map_err(map_error)?;
     if !conversations.is_empty() && state.peer_repository.is_none() {
         signals.push(Signal {
             kind: "pairing_absent",
             severity: "high",
             subject: "peer_repository".to_owned(),
-            detail: format!("{} conversation(s) exist but no peer repository is configured", conversations.len()),
+            detail: format!(
+                "{} conversation(s) exist but no peer repository is configured",
+                conversations.len()
+            ),
         });
     }
 
@@ -247,7 +280,10 @@ async fn run_sentinel(State(state): State<AppState>, principal: Principal) -> Re
             "report_id": report_id,
             "at": crate::routes::iso_now(),
         });
-        if let Err(error) = ledger.put(SIGNAL, &signal_id, "open", record, Some(0)).await {
+        if let Err(error) = ledger
+            .put(SIGNAL, &signal_id, "open", record, Some(0))
+            .await
+        {
             return map_error(error);
         }
         persisted.push(signal_id.clone());
@@ -261,7 +297,10 @@ async fn run_sentinel(State(state): State<AppState>, principal: Principal) -> Re
                 "report_id": report_id,
                 "raised_at": crate::routes::iso_now(),
             });
-            if let Err(error) = ledger.put(ESCALATION, &escalation_id, "open", escalation, Some(0)).await {
+            if let Err(error) = ledger
+                .put(ESCALATION, &escalation_id, "open", escalation, Some(0))
+                .await
+            {
                 return map_error(error);
             }
             escalations.push(escalation_id);
@@ -283,10 +322,19 @@ async fn run_sentinel(State(state): State<AppState>, principal: Principal) -> Re
         },
         "finished_at": crate::routes::iso_now(),
     });
-    match ledger.put(REPORT, &report_id, "completed", report, Some(0)).await {
+    match ledger
+        .put(REPORT, &report_id, "completed", report, Some(0))
+        .await
+    {
         Ok(record) => {
-            let _ = journal(&ledger, REPORT, &report_id, "sentinel_completed",
-                json!({"signals": signals.len()})).await;
+            let _ = journal(
+                &ledger,
+                REPORT,
+                &report_id,
+                "sentinel_completed",
+                json!({"signals": signals.len()}),
+            )
+            .await;
             created(record_json(&record))
         }
         Err(error) => map_error(error),
@@ -317,8 +365,14 @@ async fn analytics(State(state): State<AppState>, principal: Principal) -> Respo
         }
     }
     let open = escalations.iter().filter(|row| row.state == "open").count();
-    let acknowledged = escalations.iter().filter(|row| row.state == "acknowledged").count();
-    let resolved = escalations.iter().filter(|row| row.state == "resolved").count();
+    let acknowledged = escalations
+        .iter()
+        .filter(|row| row.state == "acknowledged")
+        .count();
+    let resolved = escalations
+        .iter()
+        .filter(|row| row.state == "resolved")
+        .count();
     ok(json!({
         "signals": signals.len(),
         "by_kind": by_kind,
@@ -354,12 +408,24 @@ fn escalation_state_change(
         body["state"] = json!(next);
         body["updated_at"] = json!(crate::routes::iso_now());
         match ledger
-            .put(ESCALATION, &escalation_id, next, body, Some(escalation.version))
+            .put(
+                ESCALATION,
+                &escalation_id,
+                next,
+                body,
+                Some(escalation.version),
+            )
             .await
         {
             Ok(record) => {
-                let _ = journal(&ledger, ESCALATION, &escalation_id, "escalation_updated",
-                    json!({"state": next})).await;
+                let _ = journal(
+                    &ledger,
+                    ESCALATION,
+                    &escalation_id,
+                    "escalation_updated",
+                    json!({"state": next}),
+                )
+                .await;
                 ok(record_json(&record))
             }
             Err(error) => map_error(error),

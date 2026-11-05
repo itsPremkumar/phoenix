@@ -8,7 +8,7 @@
 use base64::Engine as _;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_security::PathJail;
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 use sha1::Digest as _;
 
 /// The largest file `fs_checksum` and `fs_copy` will read.

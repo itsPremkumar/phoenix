@@ -345,18 +345,21 @@ mod scoped_reclaim_tests {
         let now = chrono::Utc::now().to_rfc3339();
 
         let reclaimed = service
-            .reclaim_expired_for_task(
-                "swarm-a",
-                "task-a",
-                "operator reassign",
-                &now,
-            )
+            .reclaim_expired_for_task("swarm-a", "task-a", "operator reassign", &now)
             .await
             .unwrap();
 
         assert_eq!(reclaimed.len(), 1);
         assert_eq!(reclaimed[0].swarm_id, "swarm-a");
-        assert_eq!(store.get_lease(&other.lease_id).await.unwrap().unwrap().state, LeaseState::Claimed);
+        assert_eq!(
+            store
+                .get_lease(&other.lease_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
+            LeaseState::Claimed
+        );
     }
 
     #[tokio::test]

@@ -92,7 +92,9 @@ impl ContextAssembler {
         approved_facts.sort_by(|a, b| {
             let score_a = self.calculate_score(a);
             let score_b = self.calculate_score(b);
-            score_b.partial_cmp(&score_a).unwrap_or(std::cmp::Ordering::Equal)
+            score_b
+                .partial_cmp(&score_a)
+                .unwrap_or(std::cmp::Ordering::Equal)
         });
 
         // 3. Assemble Markdown representation and citations within token budget
@@ -104,7 +106,10 @@ impl ContextAssembler {
         if !decisions.is_empty() {
             formatted.push_str("#### Established Decisions\n");
             for d in &decisions {
-                let entry = format!("- **{}** (Status: {}): {}\n", d.title, d.status, d.rationale);
+                let entry = format!(
+                    "- **{}** (Status: {}): {}\n",
+                    d.title, d.status, d.rationale
+                );
                 formatted.push_str(&entry);
                 total_tokens += entry.len() / 4;
             }
@@ -149,7 +154,11 @@ impl ContextAssembler {
     fn calculate_score(&self, fact: &ContextFact) -> f64 {
         let age_hours = (Utc::now() - fact.observed_at).num_hours().max(0) as f64;
         let recency_score = 1.0 / (1.0 + (age_hours / 24.0));
-        let trust_score = if fact.verified_by_user { 1.0 } else { fact.confidence };
+        let trust_score = if fact.verified_by_user {
+            1.0
+        } else {
+            fact.confidence
+        };
 
         self.config.weight_recency * recency_score + self.config.weight_trust * trust_score
     }

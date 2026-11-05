@@ -158,7 +158,11 @@ impl QueueChannel {
             if started.elapsed() >= timeout {
                 return None;
             }
-            let _ = tokio::time::timeout(timeout.saturating_sub(started.elapsed()), self.notify.notified()).await;
+            let _ = tokio::time::timeout(
+                timeout.saturating_sub(started.elapsed()),
+                self.notify.notified(),
+            )
+            .await;
         }
     }
 }
@@ -331,7 +335,11 @@ impl CommsChannel for SurrealChannel {
     async fn messages(&self) -> Result<Vec<CommsMessage>> {
         let _guard = self.lock.lock().await;
         match self.store.get_conversation(&self.conversation_id).await? {
-            Some(record) => Ok(record.messages.iter().filter_map(Self::to_message).collect()),
+            Some(record) => Ok(record
+                .messages
+                .iter()
+                .filter_map(Self::to_message)
+                .collect()),
             None => Ok(Vec::new()),
         }
     }

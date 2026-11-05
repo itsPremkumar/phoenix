@@ -1,7 +1,7 @@
 //! Direct message thread model.
 
-use serde::{Deserialize, Serialize};
 use super::message::ChatMessage;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DmThread {

@@ -2,13 +2,13 @@
 //!
 //! Exposes namespaced endpoints under `/api/plugins/phoenix.graph.engine/v1/*`.
 
+use axum::http::StatusCode;
 use axum::{
     extract::{Query, State},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
-use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -63,28 +63,17 @@ async fn get_neighborhood(
         .await
     {
         Ok(json_data) => Json(json_data).into_response(),
-        Err(err) => (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": err })),
-        )
-            .into_response(),
+        Err(err) => (StatusCode::NOT_FOUND, Json(json!({ "error": err }))).into_response(),
     }
 }
 
-async fn compute_cpm(
-    State(state): State<GraphApiState>,
-    Json(payload): Json<Value>,
-) -> Response {
+async fn compute_cpm(State(state): State<GraphApiState>, Json(payload): Json<Value>) -> Response {
     let nodes = payload.get("nodes").cloned().unwrap_or_else(|| json!([]));
     let edges = payload.get("edges").cloned().unwrap_or_else(|| json!([]));
 
     match state.panel_api.get_cpm_schedule(nodes, edges).await {
         Ok(result) => Json(result).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": err })),
-        )
-            .into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response(),
     }
 }
 
@@ -121,11 +110,7 @@ async fn get_deliberation_graph(
     State(state): State<GraphApiState>,
     Query(params): Query<DeliberationParams>,
 ) -> Response {
-    match state
-        .panel_api
-        .get_thought_graph(&params.goal_id)
-        .await
-    {
+    match state.panel_api.get_thought_graph(&params.goal_id).await {
         Ok(top) => Json(top).into_response(),
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,

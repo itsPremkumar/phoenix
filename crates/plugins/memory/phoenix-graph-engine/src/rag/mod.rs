@@ -32,8 +32,8 @@ pub use store::{ScoredNode, StoredNode, SurrealNodeStore};
 mod tests {
     use std::collections::HashMap;
     use std::path::PathBuf;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
     use async_trait::async_trait;
     use phoenix_storage_surrealdb::engine::SurrealEngine;
@@ -42,7 +42,6 @@ mod tests {
     use swiftide_core::indexing::TextNode;
     use swiftide_core::type_aliases::{Embedding, Embeddings};
     use swiftide_core::{EmbeddingModel, NodeCache, Persist};
-
 
     use super::*;
 
@@ -180,9 +179,21 @@ mod tests {
             .unwrap();
 
         for (id, chunk, embedding) in [
-            ("22222222-0000-0000-0000-000000000001", "near", vec![1.0, 0.0, 0.0, 0.0]),
-            ("22222222-0000-0000-0000-000000000002", "far", vec![-1.0, 0.0, 0.0, 0.0]),
-            ("22222222-0000-0000-0000-000000000003", "mid", vec![0.0, 1.0, 0.0, 0.0]),
+            (
+                "22222222-0000-0000-0000-000000000001",
+                "near",
+                vec![1.0, 0.0, 0.0, 0.0],
+            ),
+            (
+                "22222222-0000-0000-0000-000000000002",
+                "far",
+                vec![-1.0, 0.0, 0.0, 0.0],
+            ),
+            (
+                "22222222-0000-0000-0000-000000000003",
+                "mid",
+                vec![0.0, 1.0, 0.0, 0.0],
+            ),
         ] {
             store
                 .store_node(StoredNode {
@@ -238,11 +249,9 @@ mod tests {
 
         let chunks = store.fetch_all().await.unwrap();
         assert!(chunks.len() >= 2, "both files must produce chunks");
-        assert!(
-            chunks
-                .iter()
-                .all(|node| node.embedding.as_ref().is_some_and(|v| v.len() == 8))
-        );
+        assert!(chunks
+            .iter()
+            .all(|node| node.embedding.as_ref().is_some_and(|v| v.len() == 8)));
 
         let calls_after_first_run = calls.load(Ordering::SeqCst);
         assert!(calls_after_first_run > 0);

@@ -30,9 +30,15 @@ pub fn router(state: DurableState) -> Router {
             "/api/durable/conversations/{id}/events",
             get(conversation_events),
         )
-        .route("/api/durable/documents/{conversation}/{kind}", get(document))
+        .route(
+            "/api/durable/documents/{conversation}/{kind}",
+            get(document),
+        )
         .route("/api/durable/submissions/{id}", get(submission))
-        .route("/api/durable/submissions/{id}/abort", post(abort_submission))
+        .route(
+            "/api/durable/submissions/{id}/abort",
+            post(abort_submission),
+        )
         .route("/api/durable/task-graph", get(task_graph))
         .route("/api/durable/tasks/{id}/retry", post(retry_task))
         .route("/api/durable/tasks/{id}/abort", post(abort_task))
@@ -61,11 +67,7 @@ async fn create_conversation(
     let agent = body.and_then(|Json(b)| b.agent);
     match state
         .harness
-        .create_conversation(
-            phoenix_durable_core::Ownership::Ownerless,
-            agent,
-            &ctx(),
-        )
+        .create_conversation(phoenix_durable_core::Ownership::Ownerless, agent, &ctx())
         .await
     {
         Ok(handle) => (
@@ -164,7 +166,12 @@ async fn configure(
     Path(id): Path<String>,
     Json(agent): Json<AgentConfig>,
 ) -> Json<Value> {
-    match state.harness.conversation(&id).configure(agent, &ctx()).await {
+    match state
+        .harness
+        .conversation(&id)
+        .configure(agent, &ctx())
+        .await
+    {
         Ok(seq) => Json(json!({ "committed": seq })),
         Err(e) => error(e),
     }
@@ -176,8 +183,7 @@ async fn reset(
     Path(id): Path<String>,
     body: Option<Json<Value>>,
 ) -> Json<Value> {
-    let note = body
-        .and_then(|Json(v)| v.get("note").and_then(|n| n.as_str()).map(String::from));
+    let note = body.and_then(|Json(v)| v.get("note").and_then(|n| n.as_str()).map(String::from));
     match state.harness.conversation(&id).reset(note, &ctx()).await {
         Ok(seq) => Json(json!({ "committed": seq })),
         Err(e) => error(e),
@@ -196,17 +202,19 @@ async fn compact(
     body: Option<Json<CompactBody>>,
 ) -> Json<Value> {
     let instructions = body.and_then(|Json(b)| b.instructions);
-    match state.harness.conversation(&id).compact(instructions, &ctx()).await {
+    match state
+        .harness
+        .conversation(&id)
+        .compact(instructions, &ctx())
+        .await
+    {
         Ok(task_id) => Json(json!({ "task_id": task_id })),
         Err(e) => error(e),
     }
 }
 
 #[axum::debug_handler]
-async fn abort(
-    State(state): State<Arc<DurableState>>,
-    Path(id): Path<String>,
-) -> Json<Value> {
+async fn abort(State(state): State<Arc<DurableState>>, Path(id): Path<String>) -> Json<Value> {
     match state.harness.conversation(&id).abort(&ctx()).await {
         Ok(()) => Json(json!({ "aborted": true })),
         Err(e) => error(e),
@@ -242,14 +250,16 @@ async fn conversation_events(
     let live = tokio_stream::wrappers::BroadcastStream::new(rx).filter_map(move |item| {
         let id = id.clone();
         async move {
-        match item {
-            Ok(event) if event.conversation_id == id => Some(Ok::<_, std::convert::Infallible>(
-                Event::default()
-                    .event(format!("{:?}", event.kind))
-                    .data(serde_json::to_string(&event).unwrap_or_default()),
-            )),
-            _ => None,
-        }
+            match item {
+                Ok(event) if event.conversation_id == id => {
+                    Some(Ok::<_, std::convert::Infallible>(
+                        Event::default()
+                            .event(format!("{:?}", event.kind))
+                            .data(serde_json::to_string(&event).unwrap_or_default()),
+                    ))
+                }
+                _ => None,
+            }
         }
     });
     Sse::new(live).keep_alive(KeepAlive::default())
@@ -265,14 +275,9 @@ async fn document(
     }
 }
 
-async fn submission(
-    State(state): State<Arc<DurableState>>,
-    Path(id): Path<String>,
-) -> Json<Value> {
+async fn submission(State(state): State<Arc<DurableState>>, Path(id): Path<String>) -> Json<Value> {
     match state.harness.submission(&id) {
-        Some(submission) => Json(
-            serde_json::to_value(&submission).unwrap_or(json!({})),
-        ),
+        Some(submission) => Json(serde_json::to_value(&submission).unwrap_or(json!({}))),
         None => error("submission not found"),
     }
 }
@@ -284,7 +289,8 @@ async fn abort_submission(
     let harness = &state.harness;
     match harness.submission(&id) {
         Some(_) => {
-            let handle = phoenix_durable_core::SubmissionHandle::restore(harness.clone(), id.clone());
+            let handle =
+                phoenix_durable_core::SubmissionHandle::restore(harness.clone(), id.clone());
             match handle.abort(&ctx()).await {
                 Ok(()) => Json(json!({ "withdrawn": true })),
                 Err(e) => error(e),
@@ -323,10 +329,7 @@ async fn task_graph(State(state): State<Arc<DurableState>>) -> Json<Value> {
     Json(json!({ "tasks": nodes }))
 }
 
-async fn retry_task(
-    State(state): State<Arc<DurableState>>,
-    Path(id): Path<String>,
-) -> Json<Value> {
+async fn retry_task(State(state): State<Arc<DurableState>>, Path(id): Path<String>) -> Json<Value> {
     match state.harness.retry_task(&id).await {
         Ok(()) => Json(json!({ "retried": true })),
         Err(e) => error(e),
@@ -334,10 +337,7 @@ async fn retry_task(
 }
 
 #[axum::debug_handler]
-async fn abort_task(
-    State(state): State<Arc<DurableState>>,
-    Path(id): Path<String>,
-) -> Json<Value> {
+async fn abort_task(State(state): State<Arc<DurableState>>, Path(id): Path<String>) -> Json<Value> {
     match state.harness.abort_task(&id).await {
         Ok(()) => Json(json!({ "aborted": true })),
         Err(e) => error(e),

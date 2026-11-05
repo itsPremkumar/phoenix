@@ -153,7 +153,8 @@ impl ReplayReport {
     pub fn dominates(&self, other: &ReplayReport) -> bool {
         self.false_alarms <= other.false_alarms
             && self.correct_detections >= other.correct_detections
-            && (self.false_alarms, self.correct_detections) != (other.false_alarms, other.correct_detections)
+            && (self.false_alarms, self.correct_detections)
+                != (other.false_alarms, other.correct_detections)
     }
 }
 
@@ -183,7 +184,11 @@ pub fn replay(
             }
             _ => false,
         };
-        let action = if interrupted { Action::Interrupted } else { Action::Silent };
+        let action = if interrupted {
+            Action::Interrupted
+        } else {
+            Action::Silent
+        };
         report.record(classify(action, case.label));
     }
     report
@@ -210,21 +215,55 @@ mod tests {
 
     #[test]
     fn classification_is_the_confusion_matrix() {
-        assert_eq!(classify(Action::Interrupted, Label::Needed), Outcome::CorrectDetection);
-        assert_eq!(classify(Action::Interrupted, Label::NotNeeded), Outcome::FalseAlarm);
+        assert_eq!(
+            classify(Action::Interrupted, Label::Needed),
+            Outcome::CorrectDetection
+        );
+        assert_eq!(
+            classify(Action::Interrupted, Label::NotNeeded),
+            Outcome::FalseAlarm
+        );
         assert_eq!(classify(Action::Silent, Label::Needed), Outcome::MissedNeed);
-        assert_eq!(classify(Action::Silent, Label::NotNeeded), Outcome::NonResponse);
+        assert_eq!(
+            classify(Action::Silent, Label::NotNeeded),
+            Outcome::NonResponse
+        );
     }
 
     #[test]
     fn a_clean_gate_run_alarms_on_needs_and_stays_quiet_on_noise() {
         let cases = vec![
-            case(SignalKind::RunFailed, Severity::Notable, "run-failed:a", Label::Needed),
-            case(SignalKind::RunFailed, Severity::Notable, "run-failed:b", Label::Needed),
-            case(SignalKind::RunCompleted, Severity::Info, "run-done:a", Label::NotNeeded),
-            case(SignalKind::RunCompleted, Severity::Info, "run-done:b", Label::NotNeeded),
+            case(
+                SignalKind::RunFailed,
+                Severity::Notable,
+                "run-failed:a",
+                Label::Needed,
+            ),
+            case(
+                SignalKind::RunFailed,
+                Severity::Notable,
+                "run-failed:b",
+                Label::Needed,
+            ),
+            case(
+                SignalKind::RunCompleted,
+                Severity::Info,
+                "run-done:a",
+                Label::NotNeeded,
+            ),
+            case(
+                SignalKind::RunCompleted,
+                Severity::Info,
+                "run-done:b",
+                Label::NotNeeded,
+            ),
         ];
-        let report = replay(&cases, &ProactiveConfig::default(), &SensitivityModel::default(), daytime());
+        let report = replay(
+            &cases,
+            &ProactiveConfig::default(),
+            &SensitivityModel::default(),
+            daytime(),
+        );
         assert_eq!(report.correct_detections, 2);
         assert_eq!(report.non_responses, 2);
         assert_eq!(report.false_alarms, 0);
@@ -239,9 +278,25 @@ mod tests {
     #[test]
     fn an_always_interrupting_gate_has_a_perfect_recall_and_a_terrible_false_alarm_rate() {
         let cases: Vec<ReplayCase> = (0..10)
-            .map(|i| case(SignalKind::RunFailed, Severity::Notable, &format!("unique-{i}"), if i < 5 { Label::Needed } else { Label::NotNeeded }))
+            .map(|i| {
+                case(
+                    SignalKind::RunFailed,
+                    Severity::Notable,
+                    &format!("unique-{i}"),
+                    if i < 5 {
+                        Label::Needed
+                    } else {
+                        Label::NotNeeded
+                    },
+                )
+            })
             .collect();
-        let report = replay(&cases, &ProactiveConfig::default(), &SensitivityModel::default(), daytime());
+        let report = replay(
+            &cases,
+            &ProactiveConfig::default(),
+            &SensitivityModel::default(),
+            daytime(),
+        );
         assert_eq!(report.correct_detections, 5);
         assert_eq!(report.false_alarms, 5);
         assert!((report.recall() - 1.0).abs() < 1e-9);
@@ -254,9 +309,21 @@ mod tests {
     #[test]
     fn a_silent_gate_misses_everything_and_costs_nothing() {
         let cases: Vec<ReplayCase> = (0..4)
-            .map(|i| case(SignalKind::RunCompleted, Severity::Info, &format!("quiet-{i}"), Label::Needed))
+            .map(|i| {
+                case(
+                    SignalKind::RunCompleted,
+                    Severity::Info,
+                    &format!("quiet-{i}"),
+                    Label::Needed,
+                )
+            })
             .collect();
-        let report = replay(&cases, &ProactiveConfig::default(), &SensitivityModel::default(), daytime());
+        let report = replay(
+            &cases,
+            &ProactiveConfig::default(),
+            &SensitivityModel::default(),
+            daytime(),
+        );
         assert_eq!(report.missed_needs, 4);
         assert!((report.recall() - 0.0).abs() < 1e-9);
         assert!((report.f1() - 0.0).abs() < 1e-9);
@@ -264,8 +331,18 @@ mod tests {
 
     #[test]
     fn dominance_prefers_fewer_false_alarms_at_equal_detection() {
-        let better = ReplayReport { correct_detections: 5, false_alarms: 1, missed_needs: 0, non_responses: 9 };
-        let worse = ReplayReport { correct_detections: 5, false_alarms: 3, missed_needs: 0, non_responses: 7 };
+        let better = ReplayReport {
+            correct_detections: 5,
+            false_alarms: 1,
+            missed_needs: 0,
+            non_responses: 9,
+        };
+        let worse = ReplayReport {
+            correct_detections: 5,
+            false_alarms: 3,
+            missed_needs: 0,
+            non_responses: 7,
+        };
         assert!(better.dominates(&worse));
         assert!(!worse.dominates(&better));
         assert!(!better.dominates(&better));
@@ -273,7 +350,12 @@ mod tests {
 
     #[test]
     fn reports_serialize_for_the_api() {
-        let report = ReplayReport { correct_detections: 3, false_alarms: 1, missed_needs: 1, non_responses: 3 };
+        let report = ReplayReport {
+            correct_detections: 3,
+            false_alarms: 1,
+            missed_needs: 1,
+            non_responses: 3,
+        };
         let json = serde_json::to_string(&report).unwrap();
         let restored: ReplayReport = serde_json::from_str(&json).unwrap();
         assert_eq!(restored, report);
