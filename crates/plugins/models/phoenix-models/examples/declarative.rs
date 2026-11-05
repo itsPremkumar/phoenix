@@ -1,6 +1,6 @@
 use anyhow::Result;
 use futures::StreamExt;
-use phoenix_providers::{
+use phoenix_models::providers::{
     base::Provider, conversation::message::Message, declarative::EnvKeyResolver, model::ModelConfig,
 };
 
@@ -20,7 +20,7 @@ async fn complete(provider: &dyn Provider, model: ModelConfig) -> Result<()> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let model = ModelConfig::new("deepseek-v4-flash");
-    let provider = phoenix_providers::deepseek::create(None, EnvKeyResolver {})?;
+    let provider = phoenix_models::providers::deepseek::create(None, EnvKeyResolver {})?;
     complete(provider.as_ref(), model).await?;
 
     Ok(())

@@ -14,6 +14,7 @@ default = []
 rustls-tls = ["reqwest13/rustls", "rmcp/reqwest"]
 live-websocket = ["dep:reqwest-websocket"]
 native-tls = ["dep:pem", "dep:pkcs8", "dep:sec1", "reqwest13/native-tls", "rmcp/reqwest-native-tls"]
+local-inference = []
 
 [dependencies]
 phoenix-config.workspace = true
