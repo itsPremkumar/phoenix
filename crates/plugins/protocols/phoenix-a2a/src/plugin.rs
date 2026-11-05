@@ -24,6 +24,7 @@ impl CollaborationPlugin {
             "collaboration.acp".into(),
             "collaboration.agent_card".into(),
         ]);
+        manifest.requested_permissions.insert("routes.register".into());
         Self { manifest }
     }
 }
@@ -34,7 +35,12 @@ impl PhoenixPlugin for CollaborationPlugin {
         self.manifest.clone()
     }
 
-    async fn activate(&self, _context: PluginContext) -> Result<(), String> {
-        Ok(())
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        context
+            .register_route(
+                "/api/plugins/phoenix.collaboration.core/v1",
+                crate::router::create_router(),
+            )
+            .map_err(|error| error.to_string())
     }
 }

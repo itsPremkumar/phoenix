@@ -330,6 +330,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     host_plugins.push(company_plugin);
     host_plugins.push(Arc::new(phoenix_codeintel::CodeIntelPlugin::new()));
     host_plugins.push(Arc::new(phoenix_channels::ChannelsPlugin::new()));
+    host_plugins.push(Arc::new(phoenix_a2a::CollaborationPlugin::new()));
     host_plugins.push(Arc::new(phoenix_evolution::EvolutionPlugin::new()));
     let bot_directory = Arc::new(phoenix_agent::BotDirectory::new(repos.bots()));
     host_plugins.push(Arc::new(phoenix_agent::BotDirectoryPlugin::new(
@@ -1109,16 +1110,6 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     ) {
         let _ = extras.register_plugin_routes(routes);
         tracing::info!("mounted phoenix.voice.core API routes");
-    }
-
-    // Mount Collaboration Plugin routes
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_a2a::plugin::CollaborationPlugin::ID,
-        "/api/plugins/phoenix.collaboration.core/v1",
-        phoenix_a2a::router::create_router(),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.collaboration.core API routes");
     }
 
     // Mount Security Plugin routes

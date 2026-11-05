@@ -1089,6 +1089,16 @@ pub async fn build_tooling_with(
             if !linked_plugins.contains(&id) {
                 linked_plugins.register(plugin)?;
             }
+        } else if plugin
+            .manifest()
+            .requested_permissions
+            .contains("routes.register")
+        {
+            // Extra plugins that contribute an API surface are composed through the same
+            // route capability without adding a host-crate dependency on their implementation.
+            let activation = plugin_config.entry(id.clone()).or_default();
+            activation.grants.insert("routes.register".into());
+            linked_plugins.register(plugin)?;
         } else if plugin_config.contains_key(&id) {
             linked_plugins.register(plugin)?;
         } else {
