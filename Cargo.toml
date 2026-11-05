@@ -59,6 +59,7 @@ members = [
     "crates/hosts/phoenix-api",
     "crates/hosts/phoenix-cli",
     "crates/hosts/phoenix-host-composition",
+    "crates/plugins/goals/phoenix-goals-core",
     "crates/plugins/learning/phoenix-harness",
     "crates/plugins/memory/phoenix-graph-engine",
     "crates/compat/memory/phoenix-letta",
@@ -226,6 +227,7 @@ phoenix-secrets = { path = "crates/compat/security/phoenix-secrets" }
 phoenix-api = { path = "crates/hosts/phoenix-api" }
 phoenix-host-composition = { path = "crates/hosts/phoenix-host-composition" }
 phoenix-harness = { path = "crates/plugins/learning/phoenix-harness" }
+phoenix-goals-core = { path = "crates/plugins/goals/phoenix-goals-core" }
 phoenix-graph-engine = { path = "crates/plugins/memory/phoenix-graph-engine" }
 phoenix-continuity = { path = "crates/compat/storage/phoenix-continuity" }
 phoenix-concurrency = { path = "crates/compat/delegation/phoenix-concurrency" }

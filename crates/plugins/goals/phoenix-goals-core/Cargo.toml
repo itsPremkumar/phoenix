@@ -1,0 +1,19 @@
+[package]
+name = "phoenix-goals-core"
+description = "Canonical goals.core service: one typed contract over Phoenix's durable goal and goal-loop repositories"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-core.workspace = true
+phoenix-plugin-sdk.workspace = true
+phoenix-storage-surrealdb.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+phoenix-plugins.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

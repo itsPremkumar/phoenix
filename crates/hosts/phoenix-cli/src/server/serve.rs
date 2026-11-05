@@ -316,6 +316,17 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     ));
 
     host_plugins.push(Arc::new(phoenix_continuity::ContinuityPlugin::new()));
+    let repositories = match &repos {
+        EngineRepos::Surreal(repositories) => repositories,
+    };
+    host_plugins.push(Arc::new(phoenix_goals_core::GoalsPlugin::new(
+        phoenix_goals_core::RepositoryGoalsService::new(
+            repositories.tasks.clone(),
+            repositories.goals.clone(),
+            Some(repositories.goal_contracts.clone()),
+            Some(repositories.ownership.clone()),
+        ),
+    )));
     host_plugins.push(Arc::new(phoenix_concurrency::ConcurrencyPlugin::new()));
     host_plugins.push(proactive_plugin.clone());
     host_plugins.push(superagent_plugin.clone());

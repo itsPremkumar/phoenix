@@ -744,6 +744,18 @@ pub async fn build_tooling_with(
         &mut plugin_config,
         phoenix_scheduler::SchedulerPlugin::new(scheduler),
     )?;
+    let repositories = store.repositories();
+    let goals = phoenix_goals_core::RepositoryGoalsService::new(
+        repositories.tasks.clone(),
+        repositories.goals.clone(),
+        Some(repositories.goal_contracts.clone()),
+        Some(repositories.ownership.clone()),
+    );
+    add_builtin_plugin(
+        &mut linked_plugins,
+        &mut plugin_config,
+        phoenix_goals_core::GoalsPlugin::new(goals),
+    )?;
     let middleware_registry = Arc::new(phoenix_agent::AgentMiddlewareRegistry::default());
     add_builtin_plugin(
         &mut linked_plugins,

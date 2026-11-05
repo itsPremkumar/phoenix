@@ -8112,6 +8112,7 @@ dependencies = [
  "phoenix-evolution",
  "phoenix-execpolicy",
  "phoenix-fleet",
+ "phoenix-goals-core",
  "phoenix-governance",
  "phoenix-graph-engine",
  "phoenix-harness",
@@ -8674,6 +8675,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-goals-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-plugins",
+ "phoenix-storage-surrealdb",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "phoenix-governance"
 version = "0.1.0"
 dependencies = [
@@ -8805,6 +8820,7 @@ dependencies = [
  "phoenix-evolution",
  "phoenix-execpolicy",
  "phoenix-fleet",
+ "phoenix-goals-core",
  "phoenix-governance",
  "phoenix-graph-engine",
  "phoenix-kanban",
