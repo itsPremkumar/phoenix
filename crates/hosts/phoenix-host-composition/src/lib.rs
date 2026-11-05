@@ -1364,6 +1364,33 @@ fn validate_plugin_identities(statuses: &[phoenix_plugins::PluginStatus]) -> Res
     Ok(())
 }
 
+/// Mount one host-constructed plugin after the linked composition is complete and splice its
+/// lifecycle status into the reported inventory.
+///
+/// This is the one place the post-composition mount policy lives: the plugin's activation
+/// starts from the operator's `[plugins."<id>"]` entry, host-required grants are unioned in, and
+/// the resulting status replaces any stale inventory row. Use this for capabilities whose
+/// concrete dependencies are only created by the first phase of host composition.
+pub async fn mount_additional_plugin(
+    plugin_host: &mut phoenix_plugins::PluginHost,
+    plugin_statuses: &mut Vec<phoenix_plugins::PluginStatus>,
+    config: &Config,
+    plugin: Arc<dyn phoenix_plugins::PhoenixPlugin>,
+    extra_grants: &[&str],
+) -> Result<(), phoenix_plugins::PluginError> {
+    let plugin_id = plugin.manifest().id.clone();
+    let mut activation = config.plugins.get(&plugin_id).cloned().unwrap_or_default();
+    activation
+        .grants
+        .extend(extra_grants.iter().map(|grant| (*grant).to_string()));
+    plugin_host.mount_additional(plugin, activation).await?;
+    if let Some(status) = plugin_host.statuses().iter().find(|status| status.id == plugin_id) {
+        plugin_statuses.retain(|existing| existing.id != plugin_id);
+        plugin_statuses.push(status.clone());
+    }
+    Ok(())
+}
+
 fn add_builtin_tool_plugin(
     plugins: &mut phoenix_plugins::PluginSet,
     config: &mut std::collections::BTreeMap<String, phoenix_plugins::PluginActivation>,
@@ -1500,6 +1527,137 @@ mod tests {
         let (allowed, denied) = merge_network_hosts(&["blocked.example".to_string()], &policy);
         assert!(!allowed.contains(&"blocked.example".to_string()));
         assert_eq!(denied, vec!["blocked.example".to_string()]);
+    }
+
+    struct AdditionalMountTestPlugin {
+        manifest: phoenix_plugins::PluginManifest,
+        activated: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    #[async_trait::async_trait]
+    impl phoenix_plugins::PhoenixPlugin for AdditionalMountTestPlugin {
+        fn manifest(&self) -> phoenix_plugins::PluginManifest {
+            self.manifest.clone()
+        }
+
+        async fn activate(&self, _context: phoenix_plugins::PluginContext) -> Result<(), String> {
+            self.activated
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    async fn base_plugin_host() -> phoenix_plugins::PluginHost {
+        let mut manifest = phoenix_plugins::PluginManifest::new("phoenix.test.base", "1.0.0");
+        manifest.requested_permissions.insert("services.register".into());
+        let base: Arc<dyn phoenix_plugins::PhoenixPlugin> =
+            Arc::new(AdditionalMountTestPlugin {
+                manifest,
+                activated: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            });
+        let mut host = phoenix_plugins::PluginHost::new();
+        let mut base_activation = phoenix_plugins::PluginActivation::default();
+        base_activation.grants.insert("services.register".into());
+        let authorized = std::collections::BTreeMap::from([(
+            "phoenix.test.base".to_string(),
+            base_activation,
+        )]);
+        host.mount(vec![base], &authorized)
+            .await
+            .expect("the base plugin mounts");
+        host
+    }
+
+    fn additional_mount_test_plugin() -> (
+        Arc<dyn phoenix_plugins::PhoenixPlugin>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        let mut manifest = phoenix_plugins::PluginManifest::new("phoenix.test.additional", "1.0.0");
+        manifest.requested_permissions.insert("routes.register".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
+        let activated = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        (
+            Arc::new(AdditionalMountTestPlugin {
+                manifest,
+                activated: activated.clone(),
+            }),
+            activated,
+        )
+    }
+
+    #[tokio::test]
+    async fn post_composition_mounts_union_host_grants_and_splice_the_inventory() {
+        let mut host = base_plugin_host().await;
+        let stale = phoenix_plugins::PluginStatus {
+            id: "phoenix.test.additional".into(),
+            version: "1.0.0".into(),
+            category: None,
+            dependencies: Vec::new(),
+            capabilities: Vec::new(),
+            requested_permissions: Vec::new(),
+            granted_permissions: Vec::new(),
+            state: phoenix_plugins::PluginState::Failed,
+            failure_reason: Some("stale".into()),
+        };
+        let mut statuses = vec![stale];
+        let mut config = phoenix_config::Config::default();
+        let mut activation = phoenix_plugins::PluginActivation::default();
+        activation.grants.insert("services.register".into());
+        config
+            .plugins
+            .insert("phoenix.test.additional".into(), activation);
+        let (plugin, activated) = additional_mount_test_plugin();
+
+        mount_additional_plugin(&mut host, &mut statuses, &config, plugin, &["routes.register"])
+            .await
+            .expect("the post-composition mount succeeds");
+
+        assert!(activated.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(
+            statuses
+                .iter()
+                .filter(|status| status.id == "phoenix.test.additional")
+                .count(),
+            1,
+            "the stale inventory row is replaced, not duplicated"
+        );
+        let status = statuses
+            .iter()
+            .find(|status| status.id == "phoenix.test.additional")
+            .expect("the inventory row is present");
+        assert_eq!(status.state, phoenix_plugins::PluginState::Active);
+        assert!(status
+            .granted_permissions
+            .contains(&"services.register".to_string()));
+        assert!(status
+            .granted_permissions
+            .contains(&"routes.register".to_string()));
+    }
+
+    #[tokio::test]
+    async fn post_composition_mounts_respect_an_operator_disable() {
+        let mut host = base_plugin_host().await;
+        let mut statuses = Vec::new();
+        let mut config = phoenix_config::Config::default();
+        let mut activation = phoenix_plugins::PluginActivation::default();
+        activation.enabled = false;
+        config
+            .plugins
+            .insert("phoenix.test.additional".into(), activation);
+        let (plugin, activated) = additional_mount_test_plugin();
+
+        mount_additional_plugin(&mut host, &mut statuses, &config, plugin, &["routes.register"])
+            .await
+            .expect("the disabled mount succeeds without activating");
+
+        assert!(!activated.load(std::sync::atomic::Ordering::SeqCst));
+        let status = statuses
+            .iter()
+            .find(|status| status.id == "phoenix.test.additional")
+            .expect("the inventory row is present");
+        assert_eq!(status.state, phoenix_plugins::PluginState::Disabled);
     }
 
     #[tokio::test]
