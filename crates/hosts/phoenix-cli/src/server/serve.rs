@@ -376,6 +376,19 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             ),
         );
         host_plugins.push(Arc::new(phoenix_swarm::SwarmPlugin::new(swarm_store)));
+        let swarms_store = Arc::new(
+            phoenix_swarm::swarms::store::surrealdb::SurrealSwarmsStore::from_shared_database(
+                repositories.engine.db().clone(),
+            ),
+        );
+        let swarms_context = phoenix_swarm::swarms::SwarmContext::new(Arc::new(
+            phoenix_swarm::swarms::llm::ModelRouterLlm::new(models.clone()),
+        ))
+        .with_store(swarms_store)
+        .with_model(models.default_model().unwrap_or_default());
+        host_plugins.push(Arc::new(phoenix_swarm::SwarmsApiPlugin::new(
+            swarms_context,
+        )));
         let subagent_store = Arc::new(
             phoenix_subagents::surreal_store::SurrealSubagentStore::from_primary_database(
                 repositories.engine.db().clone(),

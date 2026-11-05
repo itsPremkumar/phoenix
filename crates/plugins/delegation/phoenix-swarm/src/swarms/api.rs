@@ -99,6 +99,13 @@ pub fn plugin_router(state: SwarmsApiState) -> Router {
 pub fn router(state: SwarmsApiState) -> Router {
     router_at("/api/swarms-orchestrator", state)
 }
+/// Build the router with paths relative to the owning plugin namespace.
+///
+/// Plugin hosts nest this router under the namespace declared by the plugin manifest,
+/// applying their shared authentication and transport policy around the complete surface.
+pub fn create_router(state: SwarmsApiState) -> Router {
+    router_at("", state)
+}
 
 fn router_at(prefix: &str, state: SwarmsApiState) -> Router {
     Router::new()

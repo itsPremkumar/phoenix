@@ -35,6 +35,8 @@ pub mod plugin;
 pub mod recovery;
 pub mod storage;
 pub mod swarms;
+#[cfg(feature = "server")]
+pub mod swarms_plugin;
 pub mod telemetry;
 pub mod types;
 
@@ -53,6 +55,8 @@ pub use lease::LeaseService;
 pub use messaging::MessagingService;
 pub use planning::PlanningService;
 pub use plugin::{SwarmConfigService, SwarmPlugin, SwarmPluginSettings, SwarmStoreService};
+#[cfg(feature = "server")]
+pub use swarms_plugin::SwarmsApiPlugin;
 pub use telemetry::{SwarmMetrics, Telemetry};
 
 #[cfg(feature = "server")]

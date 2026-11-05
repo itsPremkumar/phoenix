@@ -38,7 +38,7 @@ phoenix-scheduler.workspace = true
 phoenix-storage-surrealdb.workspace = true
 phoenix-subagents = { workspace = true, features = ["surreal"] }
 phoenix-superagent.workspace = true
-phoenix-swarm.workspace = true
+phoenix-swarm = { workspace = true, features = ["router"] }
 phoenix-tools.workspace = true
 phoenix-trust.workspace = true
 phoenix-workforce.workspace = true
