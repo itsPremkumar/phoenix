@@ -23,6 +23,9 @@ use sysinfo::{
     System,
 };
 
+mod plugin;
+pub use plugin::VitalsPlugin;
+
 /// The capacity of one filesystem.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DiskSpace {

@@ -27,6 +27,7 @@ phoenix-letta.workspace = true
 phoenix-memory.workspace = true
 phoenix-messages.workspace = true
 phoenix-models.workspace = true
+phoenix-vitals.workspace = true
 phoenix-orchestrator.workspace = true
 phoenix-persistence.workspace = true
 phoenix-plugins.workspace = true

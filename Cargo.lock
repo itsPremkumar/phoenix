@@ -8146,6 +8146,7 @@ dependencies = [
  "phoenix-swarm",
  "phoenix-tools",
  "phoenix-trust",
+ "phoenix-vitals",
  "phoenix-voice",
  "phoenix-workforce",
  "ratatui 0.29.0",
@@ -8844,6 +8845,7 @@ dependencies = [
  "phoenix-swarm",
  "phoenix-tools",
  "phoenix-trust",
+ "phoenix-vitals",
  "phoenix-workforce",
  "tempfile",
  "tokio",
@@ -10086,10 +10088,16 @@ dependencies = [
 name = "phoenix-vitals"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "axum",
  "chrono",
  "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-security",
  "serde",
+ "serde_json",
  "sysinfo 0.33.1",
+ "tokio",
 ]
 
 [[package]]

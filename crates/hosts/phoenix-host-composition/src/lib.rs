@@ -1017,6 +1017,7 @@ pub async fn build_tooling_with(
         if id == phoenix_cognition::CognitionPlugin::ID
             || id == phoenix_goals_core::GoalsPlugin::ID
             || id == phoenix_models::ModelCatalogPlugin::ID
+            || id == phoenix_vitals::VitalsPlugin::ID
             || id == phoenix_swarm::SwarmPlugin::ID
             || id == phoenix_swarm::SwarmsApiPlugin::ID
             || id == phoenix_subagents::SurrealSubagentStorePlugin::ID

@@ -137,6 +137,15 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         Arc::new(models.clone()),
         phoenix_api::auth::build_policy(&config)?,
     )?));
+    let watched_path = std::path::Path::new(&config.database.url)
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    host_plugins.push(Arc::new(phoenix_vitals::VitalsPlugin::new(
+        phoenix_api::auth::build_policy(&config)?,
+        watched_path,
+    )));
     let audit_recorder = Arc::new(phoenix_storage_surrealdb::AuditRecorder::with_repository(
         audit_repository.clone(),
         "local",
