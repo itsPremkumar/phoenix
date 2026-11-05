@@ -2590,7 +2590,7 @@ async fn saved_provider_models(
 }
 
 async fn list_tools(State(state): State<AppState>) -> Json<Value> {
-    Json(json!({"data":state.tools.specs()}))
+    Json(phoenix_tools::router::tools_json(&state.tools))
 }
 
 /// The catalogue as the model sees it: the operator's toolset selection applied, and the tool
@@ -2599,46 +2599,12 @@ async fn list_tools(State(state): State<AppState>) -> Json<Value> {
 /// The registry's own list and the model's list differ when a toolset narrows the catalogue
 /// or when the bridge hides the deferrable tools, so both are reported together.
 async fn list_visible_tools(State(state): State<AppState>) -> Json<Value> {
-    let plan = state.tools.tool_search_plan();
-    let visible_specs = state.tools.visible_specs();
-    let visible: Vec<&str> = visible_specs
-        .iter()
-        .map(|spec| spec.name.as_str())
-        .collect();
-    let deferred: Vec<&str> = plan
-        .deferred
-        .iter()
-        .map(|spec| spec.name.as_str())
-        .collect();
-    Json(json!({
-        "data": visible_specs,
-        "visible": visible,
-        "deferred": deferred,
-        "tool_search": state.tools.tool_search_config().mode.as_str(),
-    }))
+    Json(phoenix_tools::router::visible_tools_json(&state.tools))
 }
 
 /// The toolset groups and which tools each one contributes.
 async fn list_toolsets(State(state): State<AppState>) -> Json<Value> {
-    let registry = state.tools.toolsets();
-    let active = registry
-        .active_summary()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(name, tools)| json!({"name": name, "tools": tools}))
-        .collect::<Vec<_>>();
-    let known = registry
-        .names()
-        .into_iter()
-        .map(|name| {
-            json!({
-                "name": name,
-                "description": registry.description(&name).unwrap_or_default(),
-                "enabled": registry.is_enabled(&name),
-            })
-        })
-        .collect::<Vec<_>>();
-    Json(json!({"data": known, "active": active}))
+    Json(phoenix_tools::router::toolsets_json(&state.tools))
 }
 
 /// The scheduled jobs that run unattended.

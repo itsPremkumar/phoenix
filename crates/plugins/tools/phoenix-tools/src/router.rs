@@ -39,9 +39,73 @@ pub fn create_router(registry: Arc<ToolRegistry>) -> Router {
         .route("/health", get(health_check))
         .route("/specs", get(list_specs))
         .route("/catalog", get(catalog_handler))
+        .route("/tools", get(list_compat_tools))
+        .route("/tools/visible", get(list_compat_visible_tools))
+        .route("/toolsets", get(list_compat_toolsets))
         .route("/invoke", post(invoke_handler))
         .route("/mcp/spend", get(mcp_spend_handler))
         .with_state(state)
+}
+
+/// The compatibility API's complete tool list envelope.
+pub fn tools_json(registry: &ToolRegistry) -> Value {
+    json!({"data": registry.specs()})
+}
+
+/// The compatibility API's model-visible and deferred tool list envelope.
+pub fn visible_tools_json(registry: &ToolRegistry) -> Value {
+    let plan = registry.tool_search_plan();
+    let visible_specs = registry.visible_specs();
+    let visible = visible_specs
+        .iter()
+        .map(|spec| spec.name.as_str())
+        .collect::<Vec<_>>();
+    let deferred = plan
+        .deferred
+        .iter()
+        .map(|spec| spec.name.as_str())
+        .collect::<Vec<_>>();
+    json!({
+        "data": visible_specs,
+        "visible": visible,
+        "deferred": deferred,
+        "tool_search": registry.tool_search_config().mode.as_str(),
+    })
+}
+
+/// The compatibility API's toolset summary envelope.
+pub fn toolsets_json(registry: &ToolRegistry) -> Value {
+    let toolsets = registry.toolsets();
+    let active = toolsets
+        .active_summary()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, tools)| json!({"name": name, "tools": tools}))
+        .collect::<Vec<_>>();
+    let known = toolsets
+        .names()
+        .into_iter()
+        .map(|name| {
+            json!({
+                "name": name,
+                "description": toolsets.description(&name).unwrap_or_default(),
+                "enabled": toolsets.is_enabled(&name),
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({"data": known, "active": active})
+}
+
+async fn list_compat_tools(State(state): State<Arc<ToolsApiState>>) -> Json<Value> {
+    Json(tools_json(&state.registry))
+}
+
+async fn list_compat_visible_tools(State(state): State<Arc<ToolsApiState>>) -> Json<Value> {
+    Json(visible_tools_json(&state.registry))
+}
+
+async fn list_compat_toolsets(State(state): State<Arc<ToolsApiState>>) -> Json<Value> {
+    Json(toolsets_json(&state.registry))
 }
 
 async fn health_check() -> impl IntoResponse {
@@ -129,4 +193,20 @@ async fn mcp_spend_handler(State(state): State<Arc<ToolsApiState>>) -> impl Into
         "status": "active",
         "mcp_enabled": true
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn compatibility_catalogues_keep_the_expected_envelopes() {
+        let registry = crate::ToolRegistry::new(&[], true, &[]).unwrap();
+        assert!(super::tools_json(&registry)["data"].is_array());
+        let visible = super::visible_tools_json(&registry);
+        assert!(visible["data"].is_array());
+        assert!(visible["visible"].is_array());
+        assert!(visible["deferred"].is_array());
+        let toolsets = super::toolsets_json(&registry);
+        assert!(toolsets["data"].is_array());
+        assert!(toolsets["active"].is_array());
+    }
 }
