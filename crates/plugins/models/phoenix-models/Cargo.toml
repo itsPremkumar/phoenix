@@ -22,6 +22,7 @@ phoenix-plugin-sdk.workspace = true
 axum.workspace = true
 phoenix-observability.workspace = true
 phoenix-security.workspace = true
+phoenix-storage-surrealdb.workspace = true
 # model_catalog module (former phoenix-model-catalog)
 phoenix-agent-ai.workspace = true
 phoenix-agent-types.workspace = true
