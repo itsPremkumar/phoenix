@@ -2885,35 +2885,7 @@ async fn list_learning_graph(State(state): State<AppState>) -> Json<Value> {
     else {
         return Json(json!({"data": {"nodes": [], "edges": [], "stats": {}}}));
     };
-    let library = phoenix_skills::SkillLibrary::new(root.join(".phoenix").join("skills"), None);
-    let skills: Vec<phoenix_learning::SkillCard> = library
-        .list()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|skill| phoenix_learning::SkillCard {
-            name: skill.name,
-            category: "skills".to_string(),
-            agent_created: skill.agent_created,
-            use_count: skill.use_count,
-            related: Vec::new(),
-            body: std::fs::read_to_string(skill.path).unwrap_or_default(),
-        })
-        .collect();
-    let store = phoenix_learning::MemoryStore::new(root.join(".phoenix").join("memories"));
-    let mut memories: Vec<phoenix_learning::MemoryCard> = Vec::new();
-    for target in [
-        phoenix_learning::StoreTarget::Memory,
-        phoenix_learning::StoreTarget::User,
-    ] {
-        for entry in store.read(target).unwrap_or_default() {
-            memories.push(phoenix_learning::MemoryCard {
-                source: target.file_name().to_string(),
-                content: entry.content,
-                kind: entry.kind,
-            });
-        }
-    }
-    let graph = phoenix_learning::build_learning_graph(&skills, &memories);
+    let graph = phoenix_learning::workspace_learning_graph(root);
     Json(json!({"data": graph}))
 }
 

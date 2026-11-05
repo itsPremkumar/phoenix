@@ -146,6 +146,10 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         phoenix_api::auth::build_policy(&config)?,
         watched_path,
     )));
+    host_plugins.push(Arc::new(phoenix_learning::LearningGraphPlugin::new(
+        phoenix_api::auth::build_policy(&config)?,
+        config.security.workspace_roots.first().cloned(),
+    )));
     let audit_recorder = Arc::new(phoenix_storage_surrealdb::AuditRecorder::with_repository(
         audit_repository.clone(),
         "local",

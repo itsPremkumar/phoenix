@@ -8828,6 +8828,7 @@ dependencies = [
  "phoenix-governance",
  "phoenix-graph-engine",
  "phoenix-kanban",
+ "phoenix-learning",
  "phoenix-letta",
  "phoenix-memory",
  "phoenix-messages",
@@ -8981,16 +8982,21 @@ dependencies = [
 name = "phoenix-learning"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "axum",
  "chrono",
  "hex",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-security",
  "phoenix-skills",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

@@ -21,6 +21,7 @@ phoenix-execpolicy.workspace = true
 phoenix-fleet.workspace = true
 phoenix-governance.workspace = true
 phoenix-goals-core.workspace = true
+phoenix-learning.workspace = true
 phoenix-graph-engine.workspace = true
 phoenix-kanban.workspace = true
 phoenix-letta.workspace = true
