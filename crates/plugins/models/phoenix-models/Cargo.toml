@@ -18,6 +18,8 @@ native-tls = ["dep:pem", "dep:pkcs8", "dep:sec1", "reqwest13/native-tls", "rmcp/
 [dependencies]
 phoenix-config.workspace = true
 phoenix-core.workspace = true
+phoenix-plugin-sdk.workspace = true
+axum.workspace = true
 phoenix-observability.workspace = true
 phoenix-security.workspace = true
 # model_catalog module (former phoenix-model-catalog)
@@ -63,6 +65,7 @@ reqwest-websocket = { version = "0.6", default-features = false, optional = true
 
 [dev-dependencies]
 axum.workspace = true
+tower.workspace = true
 tempfile.workspace = true
 http = "1"
 test-case = "3"

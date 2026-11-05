@@ -551,7 +551,7 @@ impl AuthService {
     }
 }
 
-fn build_policy(config: &Config) -> Result<RbacPolicy> {
+pub fn build_policy(config: &Config) -> Result<RbacPolicy> {
     if config.auth.roles.is_empty() {
         return Ok(RbacPolicy::default_policy());
     }

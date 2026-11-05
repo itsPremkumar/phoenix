@@ -9,6 +9,7 @@
 pub mod adapters;
 pub mod auxiliary;
 pub mod capabilities;
+pub mod catalog_plugin;
 pub mod capture;
 pub mod circuit;
 pub mod credentials;
@@ -42,6 +43,7 @@ pub use capture::{
     CoverageStatus, CoverageSummary, FileCaptureSink, MemoryCaptureSink, NoopCaptureSink,
     TeeCaptureSink,
 };
+pub use catalog_plugin::ModelCatalogPlugin;
 pub use circuit::CircuitBreaker;
 pub use credentials::{Credential, CredentialPool};
 pub use diagnostics::PublicDiagnostic;

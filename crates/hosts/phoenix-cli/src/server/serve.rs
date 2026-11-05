@@ -132,6 +132,11 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // SurrealDB is its only persistent backend (ADR-012); settings come from the
     // plugin's TOML settings and the model client adapts the router built above.
     let mut host_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>> = Vec::new();
+    host_plugins.push(Arc::new(phoenix_models::ModelCatalogPlugin::new(
+        &config,
+        Arc::new(models.clone()),
+        phoenix_api::auth::build_policy(&config)?,
+    )?));
     let audit_recorder = Arc::new(phoenix_storage_surrealdb::AuditRecorder::with_repository(
         audit_repository.clone(),
         "local",
