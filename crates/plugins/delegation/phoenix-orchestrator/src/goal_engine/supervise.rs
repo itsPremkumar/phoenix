@@ -76,27 +76,56 @@ impl GoalObservation {
         self.tasks.iter().find(|task| task.id == id)
     }
 
-    /// Whether every non-terminal task is stuck behind a terminal-failed or
-    /// cancelled dependency: nothing runnable remains on any path.
+    /// Whether every waiting task is stuck behind a terminal-failed or
+    /// cancelled dependency, transitively: nothing runnable remains on any path.
+    /// A waiting task with no dependencies is never blocked; a task blocked
+    /// behind a blocked task is blocked. Cycles resolve to "not blocked".
     fn all_remaining_blocked_by_dead(&self) -> bool {
-        let waiting: Vec<&TaskObservation> =
-            self.tasks.iter().filter(|task| task.is_waiting()).collect();
-        if waiting.is_empty() {
-            return false;
-        }
-        waiting.iter().all(|task| {
-            self.dependencies
-                .iter()
-                .filter(|(task_id, _)| task_id == &task.id)
-                .all(|(_, dep)| {
-                    self.task(dep)
-                        .map(|dep| {
-                            dep.state == TaskState::Failed || dep.state == TaskState::Cancelled
-                        })
+        let mut blocked: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        loop {
+            let mut changed = false;
+            for task in &self.tasks {
+                if !task.is_waiting() || blocked.contains(task.id.as_str()) {
+                    continue;
+                }
+                let dependencies: Vec<&str> = self
+                    .dependencies
+                    .iter()
+                    .filter(|(task_id, _)| task_id == &task.id)
+                    .map(|(_, dep)| dep.as_str())
+                    .collect();
+                // A task with no dependency edges is runnable, never blocked.
+                if dependencies.is_empty() {
+                    continue;
+                }
+                let every_edge_dead_or_blocked = dependencies.iter().all(|dependency| {
+                    match self.task(dependency) {
+                        Some(dependency) => {
+                            dependency.state == TaskState::Failed
+                                || dependency.state == TaskState::Cancelled
+                                || blocked.contains(dependency.id.as_str())
+                        }
                         // An unknown dependency id cannot unblock anything.
-                        .unwrap_or(true)
-                })
-        })
+                        None => true,
+                    }
+                });
+                if every_edge_dead_or_blocked {
+                    blocked.insert(task.id.as_str());
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let mut found_blocked = false;
+        for task in self.tasks.iter().filter(|task| task.is_waiting()) {
+            if !blocked.contains(task.id.as_str()) {
+                return false;
+            }
+            found_blocked = true;
+        }
+        found_blocked
     }
 }
 

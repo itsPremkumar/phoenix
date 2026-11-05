@@ -22,7 +22,7 @@ pub fn staffing_deficits(
     active_bots: &[BotSlot<'_>],
     max_new_bots: usize,
 ) -> Vec<RoleDemand> {
-    let mut deficit = 0usize;
+    let mut deficit_total = 0usize;
     let mut deficits = Vec::new();
     for (role, needed) in required {
         let available = active_bots
@@ -31,33 +31,45 @@ pub fn staffing_deficits(
             .count();
         let missing = needed.saturating_sub(available);
         if missing > 0 {
-            deficit += missing;
+            deficit_total += missing;
             deficits.push((role.clone(), missing));
         }
     }
-    let mut budget_used = 0usize;
-    if deficit > max_new_bots {
+    if deficit_total > max_new_bots {
         // Spread the creation budget: one bot at a time to the role with the
         // largest remaining deficit (ties by role name), so one hungry role
-        // cannot consume the whole budget.
-        let mut remaining: Vec<(String, usize)> = deficits;
-        loop {
-            let Some(largest) = remaining
-                .iter_mut()
-                .filter(|(_, count)| *count > 0)
-                .max_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)))
-            else {
-                break;
-            };
-            largest.1 -= 1;
-            budget_used += 1;
-            if budget_used >= max_new_bots {
-                break;
+        // cannot consume the whole budget. The result is the capped
+        // allocation, whose total equals the budget.
+        deficits.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut allocated: HashMap<&str, usize> = HashMap::new();
+        let mut remaining = deficits.clone();
+        for _ in 0..max_new_bots {
+            let mut best: Option<usize> = None;
+            for (index, (role, count)) in remaining.iter().enumerate() {
+                if *count == 0 {
+                    continue;
+                }
+                best = Some(match best {
+                    None => index,
+                    Some(current) => {
+                        if *count > remaining[current].1
+                            || (*count == remaining[current].1 && *role < remaining[current].0)
+                        {
+                            index
+                        } else {
+                            current
+                        }
+                    }
+                });
             }
+            let Some(index) = best else { break };
+            remaining[index].1 -= 1;
+            *allocated.entry(remaining[index].0.as_str()).or_insert(0) += 1;
         }
-        remaining.retain(|(_, count)| *count > 0);
-        remaining.sort_by(|a, b| a.0.cmp(&b.0));
-        deficits = remaining;
+        deficits = remaining
+            .into_iter()
+            .filter_map(|(role, _)| allocated.get(role.as_str()).map(|count| (role, *count)))
+            .collect();
     }
     deficits.sort_by(|a, b| a.0.cmp(&b.0));
     deficits

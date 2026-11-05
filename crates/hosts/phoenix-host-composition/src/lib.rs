@@ -544,6 +544,42 @@ pub fn guardian_approval_reviewer(
     Some(reviewer)
 }
 
+/// Build the acceptance verifier plugin from operator configuration.
+///
+/// The operator configures acceptance recipes on `[orchestrator.verification_recipes]`;
+/// when none are configured the mounted verifier is fail-closed (zero evidence, so a
+/// task's acceptance gate never passes on model prose alone). An invalid recipe fails
+/// before the host activates, matching configuration-time failure rather than a runtime
+/// silent fallback.
+fn acceptance_verifier_plugin(
+    config: &Config,
+) -> Result<
+    phoenix_orchestrator::plugin::AcceptanceVerifierPlugin,
+    Box<dyn std::error::Error + Send + Sync>,
+> {
+    let verification_root = match config.security.workspace_roots.first() {
+        Some(root) => root.clone(),
+        None => std::env::current_dir()?,
+    };
+    let recipes = config
+        .orchestrator
+        .verification_recipes
+        .iter()
+        .map(|recipe| phoenix_orchestrator::acceptance::CommandRecipe {
+            criterion: recipe.criterion.clone(),
+            program: recipe.program.clone(),
+            args: recipe.args.clone(),
+            cwd: recipe.cwd.clone(),
+            timeout_ms: recipe.timeout_ms,
+            expected_exit_code: recipe.expected_exit_code,
+        })
+        .collect::<Vec<_>>();
+    Ok(phoenix_orchestrator::plugin::AcceptanceVerifierPlugin::new(
+        verification_root,
+        recipes,
+    )?)
+}
+
 /// Assemble the linked plugin host and the bounded tool registry for one process.
 ///
 /// The execpolicy `.rules` layers are loaded here and travel to every registry built from the
@@ -743,6 +779,11 @@ pub async fn build_tooling_with(
         &mut linked_plugins,
         &mut plugin_config,
         phoenix_scheduler::SchedulerPlugin::new(scheduler),
+    )?;
+    add_builtin_plugin(
+        &mut linked_plugins,
+        &mut plugin_config,
+        acceptance_verifier_plugin(config)?,
     )?;
     let repositories = store.repositories();
     let goals = phoenix_goals_core::RepositoryGoalsService::new(
@@ -989,6 +1030,27 @@ pub async fn build_tooling_with(
         linked_plugins.register(plugin)?;
     }
     let mut plugin_host = phoenix_plugins::PluginHost::new();
+    // Host-owned capability seams. Definitions are host authority: plugins provide
+    // implementations against them, and a missing provider fails activation or
+    // consumption instead of silently defaulting. The `verifier` seam binds the
+    // acceptance-evidence provider used by agent and Kanban task completion.
+    if !plugin_host
+        .kernel()
+        .seams
+        .inventory()
+        .iter()
+        .any(|seam| seam.name == "verifier")
+    {
+        plugin_host
+            .kernel()
+            .seams
+            .define(phoenix_plugins::SeamDefinition::new(
+                "verifier",
+                1,
+                "Independent acceptance-evidence provider for agent and Kanban task completion",
+            ))
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+    }
     // Declarative packages from the registry mount next to the linked plugins. A package that
     // is disabled, or whose permissions were not granted, is never mounted.
     for (id, manifest, activation) in load_registry_packages() {
@@ -1658,6 +1720,42 @@ mod tests {
             .find(|status| status.id == "phoenix.test.additional")
             .expect("the inventory row is present");
         assert_eq!(status.state, phoenix_plugins::PluginState::Disabled);
+    }
+
+    #[tokio::test]
+    async fn the_verifier_seam_is_defined_and_provided_by_the_composition() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(&directory.path().join("verifier-seam.db"))
+            .unwrap();
+        let config = phoenix_config::Config::default();
+        let (_tools, host, statuses) = build_tooling(&config, store, false).await.unwrap();
+
+        // The host defines the seam; the linked acceptance-verifier plugin provides it.
+        let seam = host
+            .kernel()
+            .seams
+            .inventory()
+            .into_iter()
+            .find(|seam| seam.name == "verifier")
+            .expect("the host defines the verifier seam");
+        assert_eq!(seam.version, 1);
+        assert_eq!(
+            seam.provider.as_deref(),
+            Some(phoenix_orchestrator::plugin::AcceptanceVerifierPlugin::ID)
+        );
+        assert!(seam.resolved);
+
+        // The published verifier service is resolvable from this host.
+        host.service::<phoenix_orchestrator::acceptance::AcceptanceTaskVerifier>(
+            phoenix_orchestrator::plugin::AcceptanceVerifierPlugin::SERVICE,
+        )
+        .expect("the acceptance verifier plugin registered its service");
+
+        let status = statuses
+            .iter()
+            .find(|status| status.id == phoenix_orchestrator::plugin::AcceptanceVerifierPlugin::ID)
+            .expect("the verifier provider is part of the default composition");
+        assert_eq!(status.state, phoenix_plugins::PluginState::Active);
     }
 
     #[tokio::test]

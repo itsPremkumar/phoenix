@@ -9273,6 +9273,7 @@ dependencies = [
  "phoenix-core",
  "phoenix-cron",
  "phoenix-models",
+ "phoenix-plugin-sdk",
  "phoenix-runtime",
  "phoenix-storage-surrealdb",
  "phoenix-tools",

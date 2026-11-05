@@ -832,68 +832,52 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             Some(repository) => agent.with_scorecard_repository(repository),
             None => agent,
         };
-        // The runner resolves cognition from this same plugin host on both database paths.
-        // No second service or independent connection is opened during agent construction.
-        let verification_root = config
-            .security
-            .workspace_roots
-            .first()
-            .cloned()
-            .unwrap_or(std::env::current_dir()?);
-        let verification_recipes: Vec<phoenix_orchestrator::acceptance::CommandRecipe> = config
-            .orchestrator
-            .verification_recipes
-            .iter()
-            .map(|recipe| phoenix_orchestrator::acceptance::CommandRecipe {
-                criterion: recipe.criterion.clone(),
-                program: recipe.program.clone(),
-                args: recipe.args.clone(),
-                cwd: recipe.cwd.clone(),
-                timeout_ms: recipe.timeout_ms,
-                expected_exit_code: recipe.expected_exit_code,
-            })
-            .collect();
-        let evidence_collector: Arc<dyn phoenix_orchestrator::acceptance::TaskEvidenceCollector> =
-            if verification_recipes.is_empty() {
-                Arc::new(phoenix_orchestrator::acceptance::NoEvidenceCollector)
-            } else {
-                Arc::new(
-                    phoenix_orchestrator::acceptance::CommandRecipeCollector::new(
-                        verification_root,
-                        verification_recipes,
-                    )?,
+        // The acceptance verifier is a lifecycle-managed provider for the host's `verifier`
+        // seam; this host composes it like any other plugin. An explicit plugin disable
+        // leaves the subagent verification worker out entirely instead of letting model
+        // prose certify task success.
+        let executor = match plugin_host.service::<phoenix_orchestrator::acceptance::AcceptanceTaskVerifier>(
+            phoenix_orchestrator::plugin::AcceptanceVerifierPlugin::SERVICE,
+        ) {
+            Ok(verifier) => {
+                let verifier: Arc<dyn phoenix_orchestrator::TaskVerifier> = verifier;
+                let executor = phoenix_orchestrator::AgentTaskExecutor::new(
+                    agent,
+                    verifier,
+                    store.clone(),
                 )
-            };
-        let verifier = phoenix_orchestrator::acceptance::AcceptanceTaskVerifier::new(
-            evidence_collector,
-            if config.orchestrator.verification_recipes.is_empty() {
-                "phoenix.no_evidence_configured"
-            } else {
-                "phoenix.configured_command_recipes"
-            },
-        )?;
-        let executor =
-            phoenix_orchestrator::AgentTaskExecutor::new(agent, Arc::new(verifier), store.clone())
                 .with_task_repository(task_repository.clone())
                 .with_swarm_repository(repos.swarms());
-        let executor = match repos.artifacts() {
-            Some(repository) => executor.with_artifact_repository(repository),
-            None => executor,
+                let executor = match repos.artifacts() {
+                    Some(repository) => executor.with_artifact_repository(repository),
+                    None => executor,
+                };
+                Some(Arc::new(executor.with_collaboration(collaboration)))
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    plugin = phoenix_orchestrator::plugin::AcceptanceVerifierPlugin::ID,
+                    "the acceptance verifier plugin is unavailable; the subagent verification worker is disabled"
+                );
+                None
+            }
         };
-        let executor = Arc::new(executor.with_collaboration(collaboration));
         let worker_shutdown = cancellation.clone();
         let concurrency = config.orchestrator.max_concurrency;
-        Some(tokio::spawn(async move {
-            scheduler
-                .run_worker(
-                    "phoenix-local-subagents",
-                    Duration::from_secs(2),
-                    worker_shutdown,
-                    executor,
-                )
-                .await
-                .map(|summary| (summary, concurrency))
-        }))
+        executor.map(|executor| {
+            tokio::spawn(async move {
+                scheduler
+                    .run_worker(
+                        "phoenix-local-subagents",
+                        Duration::from_secs(2),
+                        worker_shutdown,
+                        executor,
+                    )
+                    .await
+                    .map(|summary| (summary, concurrency))
+            })
+        })
     } else {
         None
     };

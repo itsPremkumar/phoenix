@@ -30,6 +30,7 @@ pub mod guardian;
 pub mod hierarchical_plan;
 pub mod mods;
 pub mod parallel;
+pub mod plugin;
 pub mod projection;
 pub mod proposals;
 pub mod quality;

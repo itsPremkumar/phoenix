@@ -15,6 +15,7 @@ phoenix-cron.workspace = true
 phoenix-models.workspace = true
 phoenix-runtime.workspace = true
 phoenix-config.workspace = true
+phoenix-plugin-sdk.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 hex.workspace = true
