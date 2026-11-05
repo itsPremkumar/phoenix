@@ -331,6 +331,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     host_plugins.push(Arc::new(phoenix_codeintel::CodeIntelPlugin::new()));
     host_plugins.push(Arc::new(phoenix_channels::ChannelsPlugin::new()));
     host_plugins.push(Arc::new(phoenix_a2a::CollaborationPlugin::new()));
+    host_plugins.push(Arc::new(phoenix_browser::BrowserPlugin::new()));
+    host_plugins.push(Arc::new(phoenix_voice::VoicePlugin::new()));
     host_plugins.push(Arc::new(phoenix_evolution::EvolutionPlugin::new()));
     let bot_directory = Arc::new(phoenix_agent::BotDirectory::new(repos.bots()));
     host_plugins.push(Arc::new(phoenix_agent::BotDirectoryPlugin::new(
@@ -1090,26 +1092,6 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     ) {
         let _ = extras.register_plugin_routes(routes);
         tracing::info!("mounted phoenix.tools.core API routes");
-    }
-
-    // Mount Browser Plugin routes
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_browser::plugin::BrowserPlugin::ID,
-        "/api/plugins/phoenix.browser.core/v1",
-        phoenix_browser::router::create_router(),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.browser.core API routes");
-    }
-
-    // Mount Voice Plugin routes
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_voice::plugin::VoicePlugin::ID,
-        "/api/plugins/phoenix.voice.core/v1",
-        phoenix_voice::router::create_router(),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.voice.core API routes");
     }
 
     // Mount Security Plugin routes
