@@ -3644,54 +3644,134 @@ mod tests {
 
         // A deterministic signal key: owner + source + event_id all fixed.
         let owner_id = "test-owner";
-        let source = "phoenix_test";
-        let event_id = "test-event-001";
-        let signal_key = repo.signal_key(owner_id, source, event_id);
+        let source = "phoenix_run_failure";
+        let record_id = "test-event-001";
+        let signal_key =
+            SurrealProactiveCandidateRepository::signal_key(owner_id, source, record_id);
 
-        // Run two overlapping collector passes that both INSERT IGNORE.
-        // Each pass checks existence then creates; without IGNORE the second
-        // would abort the whole transaction with a duplicate key error.
-        let r1 = repo
+        // Seed the durable source cursor and a failing run *before* the first
+        // collector pass. Without an existing cursor the collector baselines "now"
+        // and never emits rows for pre-existing failures, so an empty pass would
+        // not prove anything.
+        let baseline = "2000-01-01T00:00:00Z"
+            .parse::<Datetime>()
+            .expect("parse baseline");
+
+        #[derive(Serialize, SurrealValue)]
+        struct FailingRunSeed {
+            record_id: String,
+            owner_id: String,
+            state: String,
+            error: String,
+            failure_class: String,
+            steps: i64,
+            tokens_in: i64,
+            tokens_out: i64,
+            cost_micros: i64,
+            created_at: Datetime,
+            started_at: Datetime,
+            finished_at: Datetime,
+        }
+
+        let seeded_at = "2001-01-01T00:00:00Z"
+            .parse::<Datetime>()
+            .expect("parse seeded_at");
+        let seed_cursor = |last_event_at: Option<Datetime>, last_event_id: Option<String>| {
+            ProactiveSourceCursorRecord {
+                id: RecordId::new("proactive_source_cursor", "phoenix_run_failure_v1"),
+                record_id: "phoenix_run_failure_v1".into(),
+                source: "phoenix_run".into(),
+                last_event_at,
+                last_event_id,
+                updated_at: seeded_at.clone(),
+            }
+        };
+        engine
+            .execute_with(
+                "CREATE $id CONTENT $record;",
+                vec![
+                    ("id", value(RecordId::new("proactive_source_cursor", "phoenix_run_failure_v1"))),
+                    ("record", value(seed_cursor(Some(baseline.clone()), Some(String::new())))),
+                ],
+            )
+            .await
+            .expect("seed source cursor");
+        engine
+            .execute_with(
+                "CREATE $id CONTENT $record;",
+                vec![
+                    ("id", value(RecordId::new("run", record_id))),
+                    (
+                        "record",
+                        value(FailingRunSeed {
+                            record_id: record_id.to_string(),
+                            owner_id: owner_id.to_string(),
+                            state: "failed".into(),
+                            error: "boom".into(),
+                            failure_class: "test".into(),
+                            steps: 1,
+                            tokens_in: 0,
+                            tokens_out: 0,
+                            cost_micros: 0,
+                            created_at: baseline.clone(),
+                            started_at: baseline.clone(),
+                            finished_at: seeded_at,
+                        }),
+                    ),
+                ],
+            )
+            .await
+            .expect("seed failing run");
+
+        // The first pass enqueues the failing run; the second pass sees the
+        // advanced cursor and inserts nothing new. Neither may abort even
+        // though both are candidate INSERT IGNORE sites.
+        let first = repo
             .collect_run_failure_signals(10)
             .await
             .expect("first pass");
-        let r2 = repo
+        assert_eq!(first, 1, "the failing run should be enqueued exactly once");
+        let second = repo
             .collect_run_failure_signals(10)
             .await
             .expect("second pass");
+        assert_eq!(second, 0, "the advanced cursor suppresses re-enqueueing");
 
-        // Both passes should have completed successfully; the batch should not
-        // be aborted because of a duplicate INSERT into proactive_signal_inbox.
-        assert!(r1 >= 0, "first pass enqueued {} signals", r1);
-        assert!(r2 >= 0, "second pass enqueued {} signals", r2);
-
-        // Verify that the inbox record exists and has the deterministic key.
-        // We use the repo's own signal key for the query.
-        let rows = engine
-            .query_with::<surrealdb::types::Value>(
-                "SELECT record_id FROM proactive_signal_inbox WHERE record_id = $key LIMIT 1;",
-                vec![("key", value(signal_key))],
+        // Rewind the source cursor and collect again: the inbox already holds
+        // the signal row, so the existence check suppresses the duplicate and
+        // exactly one record may exist.
+        engine
+            .execute_with(
+                "UPSERT $id CONTENT $record;",
+                vec![
+                    ("id", value(RecordId::new("proactive_source_cursor", "phoenix_run_failure_v1"))),
+                    ("record", value(seed_cursor(Some(baseline.clone()), Some(String::new())))),
+                ],
             )
             .await
-            .expect("query inbox")
-            .check()
-            .await;
-        let record_ids: Vec<String> = rows
-            .into_iter()
-            .map(|r| r.take(0).expect("take record_id").to_string())
-            .collect();
-        assert!(
-            !record_ids.is_empty(),
-            "at least one record should exist for key {signal_key}"
-        );
+            .expect("rewind source cursor");
+        let third = repo
+            .collect_run_failure_signals(10)
+            .await
+            .expect("overlapping pass");
+        assert_eq!(third, 0, "an overlapping pass must not duplicate the signal");
 
-        // The key insight: both passes produced the same key without aborting.
-        // With the old check-then-CREATE pattern, the second pass would fail
-        // and abort the whole transaction, so this assertion proves the fix.
+        // Verify that the inbox record exists and has the deterministic key.
+        let rows = engine
+            .query_with::<SignalInboxRecord>(
+                "SELECT * FROM proactive_signal_inbox WHERE record_id = $key LIMIT 1;",
+                vec![("key", value(signal_key.clone()))],
+            )
+            .await
+            .expect("query inbox");
         assert_eq!(
-            record_ids.len(),
+            rows.len(),
             1,
             "exactly one inbox record should exist (idempotent INSERT IGNORE)"
         );
+        assert_eq!(rows[0].source, source);
+        assert_eq!(rows[0].source_event_id, record_id);
+        assert_eq!(rows[0].owner_id, owner_id);
+        assert_eq!(rows[0].status, "queued");
     }
 }

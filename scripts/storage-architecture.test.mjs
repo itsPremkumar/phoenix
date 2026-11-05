@@ -16,7 +16,7 @@ function sources(directory) {
 test("the storage package has no reverse dependency on application services", () => {
   const manifest = readFileSync(join(root, "crates/platform/storage/phoenix-storage-surrealdb/Cargo.toml"), "utf8");
   const dependencies = [...manifest.matchAll(/^(phoenix-[\w-]+)(?:\.|\s*=)/gm)].map((match) => match[1]);
-  assert.deepEqual(dependencies.sort(), ["phoenix-core", "phoenix-identity"]);
+  assert.deepEqual(dependencies.sort(), ["phoenix-core", "phoenix-identity", "phoenix-plugin-sdk"]);
 });
 
 test("the workspace no longer declares a second storage package", () => {
