@@ -41,7 +41,7 @@ pub fn staffing_deficits(
         // cannot consume the whole budget. The result is the capped
         // allocation, whose total equals the budget.
         deficits.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut allocated: HashMap<&str, usize> = HashMap::new();
+        let mut allocated: HashMap<String, usize> = HashMap::new();
         let mut remaining = deficits.clone();
         for _ in 0..max_new_bots {
             let mut best: Option<usize> = None;
@@ -64,11 +64,11 @@ pub fn staffing_deficits(
             }
             let Some(index) = best else { break };
             remaining[index].1 -= 1;
-            *allocated.entry(remaining[index].0.as_str()).or_insert(0) += 1;
+            *allocated.entry(remaining[index].0.clone()).or_insert(0) += 1;
         }
         deficits = remaining
             .into_iter()
-            .filter_map(|(role, _)| allocated.get(role.as_str()).map(|count| (role, *count)))
+            .filter_map(|(role, _)| allocated.get(&role).map(|count| (role, *count)))
             .collect();
     }
     deficits.sort_by(|a, b| a.0.cmp(&b.0));
