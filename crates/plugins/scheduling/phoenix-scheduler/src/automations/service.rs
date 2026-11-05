@@ -265,8 +265,8 @@ impl AutomationService {
     }
 
     /// Attach the executor that runs jobs.
-    pub fn with_executor(self, executor: Arc<dyn AutomationExecutor>) -> Self {
-        self.set_executor(executor);
+    pub fn with_executor(mut self, executor: Arc<dyn AutomationExecutor>) -> Self {
+        self.executor = Arc::new(std::sync::RwLock::new(Some(executor)));
         self
     }
 
