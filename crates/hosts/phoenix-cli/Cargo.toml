@@ -44,6 +44,7 @@ phoenix-voice.workspace = true
 phoenix-core.workspace = true
 phoenix-execpolicy.workspace = true
 phoenix-evolution.workspace = true
+phoenix-evals.workspace = true
 phoenix-harness.workspace = true
 phoenix-identity.workspace = true
 phoenix-letta.workspace = true

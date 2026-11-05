@@ -22,6 +22,7 @@ pub mod provider;
 pub mod search;
 pub mod tokens;
 pub mod toolsearch;
+mod plugin;
 
 pub use batch::{
     batch_path, build_trajectory, read_dataset, tool_stats, write_batch, BatchError, Prompt,
@@ -38,3 +39,4 @@ pub use provider::{FallbackDecision, FallbackPolicy, ProviderWireReport};
 pub use search::{SchemaCheck, SearchSchemaReport};
 pub use tokens::{TokenAccount, TokenReport, TokenUsage};
 pub use toolsearch::{ToolSearchCase, ToolSearchReport};
+pub use plugin::{live_report, EvalDiagnosticsPlugin};

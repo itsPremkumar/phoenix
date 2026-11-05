@@ -635,6 +635,51 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         plugin_statuses.retain(|existing| existing.id != tools_plugin_id);
         plugin_statuses.push(status.clone());
     }
+    let tool_names = tools
+        .specs()
+        .into_iter()
+        .map(|spec| spec.name)
+        .collect::<Vec<_>>();
+    let visible_tool_names = tools
+        .visible_specs()
+        .into_iter()
+        .map(|spec| spec.name)
+        .collect::<Vec<_>>();
+    let deferred_tool_names = tools
+        .tool_search_plan()
+        .deferred
+        .into_iter()
+        .map(|spec| spec.name)
+        .collect::<Vec<_>>();
+    let eval_plugin_id = phoenix_evals::EvalDiagnosticsPlugin::ID;
+    let mut eval_plugin_activation = config
+        .plugins
+        .get(eval_plugin_id)
+        .cloned()
+        .unwrap_or_default();
+    eval_plugin_activation
+        .grants
+        .insert("routes.register".into());
+    plugin_host
+        .mount_additional(
+            Arc::new(phoenix_evals::EvalDiagnosticsPlugin::new(
+                phoenix_api::auth::build_policy(&config)?,
+                tool_names,
+                visible_tool_names,
+                deferred_tool_names,
+                usage_repository.clone(),
+            )),
+            eval_plugin_activation,
+        )
+        .await?;
+    if let Some(status) = plugin_host
+        .statuses()
+        .iter()
+        .find(|status| status.id == eval_plugin_id)
+    {
+        plugin_statuses.retain(|existing| existing.id != eval_plugin_id);
+        plugin_statuses.push(status.clone());
+    }
     // The stateful-agent service is resolved from this host's plugin lifecycle on both
     // database paths. The plugin uses the primary SurrealDB connection where available; an
     // explicit plugin disable removes the feature from this host composition.

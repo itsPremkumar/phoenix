@@ -2793,43 +2793,17 @@ async fn run_evals(State(state): State<AppState>) -> Json<Value> {
         .into_iter()
         .map(|spec| spec.name)
         .collect();
-    let tool_search = phoenix_evals::toolsearch::check(&catalogue, &visible, &deferred);
-
-    // SQLite's FTS5 table/trigger diagnostic does not describe SurrealDB's native
-    // FULLTEXT index. Do not fabricate legacy index facts to make it look healthy.
-    let search = json!({
-        "available": false,
-        "engine": "surreal",
-        "checks": [{
-            "name": "native session index diagnostic",
-            "ok": false,
-            "detail": "The legacy FTS5 diagnostic has been removed; a native SurrealDB index diagnostic is not yet implemented. Session search itself uses the SurrealDB repository."
-        }]
-    });
-
-    // The provider harness: the fallback decisions must match the table.
-    let provider =
-        phoenix_evals::provider::check(&phoenix_evals::provider::FallbackPolicy::default());
-
-    // The token harness: the recorded usage must be complete.
     let usage = match state.usage_repository.as_ref() {
         Some(repository) => repository.usage_totals(None).await,
         None => state.store.usage_totals(None).await,
-    };
-    let tokens = phoenix_evals::tokens::check(&[]);
-
-    Json(json!({
-        "tool_search": tool_search,
-        "session_search": search,
-        "provider": provider,
-        "tokens": tokens,
-        "usage": usage.map(|totals| json!({
-            "input": totals.input_tokens,
-            "output": totals.output_tokens,
-            "cached": totals.cached_input_tokens,
-            "cost_micros": totals.cost_micros,
-        })).unwrap_or(Value::Null),
-    }))
+    }
+    .ok();
+    Json(phoenix_evals::live_report(
+        &catalogue,
+        &visible,
+        &deferred,
+        usage,
+    ))
 }
 
 /// The learning graph: the skills and memories the agent has accumulated, and how they

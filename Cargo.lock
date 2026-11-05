@@ -8109,6 +8109,7 @@ dependencies = [
  "phoenix-durable-core",
  "phoenix-durable-plugin",
  "phoenix-durable-storage",
+ "phoenix-evals",
  "phoenix-evolution",
  "phoenix-execpolicy",
  "phoenix-fleet",
@@ -8521,8 +8522,12 @@ dependencies = [
 name = "phoenix-evals"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "axum",
  "chrono",
  "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-security",
  "phoenix-storage-surrealdb",
  "serde",
  "serde_json",
