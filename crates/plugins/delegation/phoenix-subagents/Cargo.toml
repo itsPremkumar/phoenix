@@ -19,13 +19,8 @@ tokio.workspace = true
 tracing.workspace = true
 
 # Keep SurrealDB optional for the subagent repository adapter as that durable path is added.
-surrealdb = { version = "3.3.4", optional = true, default-features = false, features = [
-    "kv-surrealkv",
-    "kv-mem",
-    "protocol-ws",
-    "rustls",
-    "parse",
-] }
+# Inherited from the workspace so the version stays pinned in one place (gate G5).
+surrealdb = { workspace = true, optional = true }
 
 [features]
 default = []

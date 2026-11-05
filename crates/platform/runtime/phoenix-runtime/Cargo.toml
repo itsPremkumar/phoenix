@@ -10,14 +10,8 @@ license.workspace = true
 phoenix-apply-patch.workspace = true
 phoenix-config.workspace = true
 phoenix-core.workspace = true
-phoenix-mcp.workspace = true
-phoenix-memory.workspace = true
-phoenix-models.workspace = true
 phoenix-observability.workspace = true
-phoenix-python.workspace = true
 phoenix-security.workspace = true
-phoenix-skills.workspace = true
-phoenix-tools.workspace = true
 # install_context / build_info modules (former phoenix-install-context / phoenix-build-info)
 phoenix-utils-absolute-path.workspace = true
 phoenix-utils-home-dir.workspace = true

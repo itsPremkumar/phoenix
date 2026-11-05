@@ -1,0 +1,18 @@
+{
+  "requirements": {
+    "3.3.4": [
+      "phoenix-api"
+    ],
+    "=3.3.5": [
+      "phoenix-cli",
+      "phoenix-graph-engine",
+      "phoenix-memory",
+      "phoenix-rig-agent",
+      "phoenix-storage-surrealdb",
+      "phoenix-subagents",
+      "phoenix-superagent",
+      "phoenix-swarm",
+      "workspace"
+    ]
+  }
+}

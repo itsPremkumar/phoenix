@@ -4,12 +4,15 @@
 //! cannot be skipped by forgetting to run a script, and they fail with the same output
 //! as every other test.
 //!
-//! Four gates:
+//! Five gates:
 //!
 //! * [`boundaries`] — the declared dependency matrix between workspace crates.
 //! * [`composition`] — a per-crate source-line budget.
 //! * [`panics`] — a ratchet on panicking code in production crates.
 //! * [`affected`] — the affected-area planner that decides what a change can break.
+//! * [`gates`] — the architecture ratchets G2–G6: engine-dep containment, SurrealQL
+//!   containment, unused workspace dependencies, the SurrealDB version pin and the
+//!   compat-shim burn-down.
 //!
 //! Each gate is *declarative*. The expected state lives in a file next to this crate,
 //! so tightening a rule is a diff a reviewer can read, not a code change hidden in a
@@ -18,6 +21,7 @@
 pub mod affected;
 pub mod boundaries;
 pub mod composition;
+pub mod gates;
 pub mod panics;
 pub mod sources;
 
