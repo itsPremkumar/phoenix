@@ -4,6 +4,7 @@
 //! runs a single non-interactive turn against the same persisted run lifecycle.
 
 pub(crate) mod cli;
+pub mod commands;
 pub mod cognitive;
 pub mod config;
 pub mod governance;
@@ -903,7 +904,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        Some(cli::Command::Tui) => match tui::run() {
+        Some(cli::Command::Tui) => match commands::tui::run() {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");
