@@ -79,7 +79,6 @@ phoenix-concurrency.workspace = true
 phoenix-proactive.workspace = true
 phoenix-persistence.workspace = true
 phoenix-governance.workspace = true
-phoenix-goals-core.workspace = true
 phoenix-bot.workspace = true
 phoenix-kanban.workspace = true
 phoenix-projects.workspace = true
