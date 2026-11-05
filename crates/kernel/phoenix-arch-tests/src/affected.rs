@@ -79,6 +79,8 @@ impl Default for Planner {
 
 /// Where a path sits.
 pub fn classify_path(planner: &Planner, path: &str) -> Origin {
+    let normalized = path.replace('\\', "/");
+    let path = normalized.as_str();
     if planner
         .ignored_prefixes
         .iter()
@@ -93,40 +95,33 @@ pub fn classify_path(planner: &Planner, path: &str) -> Origin {
     if path.starts_with(".cargo/") {
         return Origin::Global;
     }
-    // A crate's own manifest affects that crate's dependents.
-    if let Some(rest) = path.strip_prefix("crates/") {
-        if let Some((directory, tail)) = rest.split_once('/') {
-            if tail == "Cargo.toml" {
-                return Origin::Package;
-            }
-            let _ = directory;
-        }
-    }
-    for prefix in &planner.package_prefixes {
-        if let Some(rest) = path.strip_prefix(prefix) {
-            if let Some((directory, _)) = rest.split_once('/') {
-                if planner.packages.contains(&format!("phoenix-{directory}"))
-                    || planner.packages.contains(directory)
-                {
-                    return Origin::Package;
-                }
-            }
-        }
+    if package_for_path(planner, path).is_some() {
+        return Origin::Package;
     }
     Origin::Unclassified
 }
 
 /// The package a path belongs to.
 pub fn package_for_path(planner: &Planner, path: &str) -> Option<String> {
+    let normalized = path.replace('\\', "/");
+    let path = normalized.as_str();
     for prefix in &planner.package_prefixes {
         if let Some(rest) = path.strip_prefix(prefix) {
-            if let Some((directory, _)) = rest.split_once('/') {
-                let candidate = format!("phoenix-{directory}");
+            for segment in rest.split('/') {
+                if segment == "src"
+                    || segment == "tests"
+                    || segment == "benches"
+                    || segment == "examples"
+                    || segment == "Cargo.toml"
+                {
+                    break;
+                }
+                let candidate = format!("phoenix-{segment}");
                 if planner.packages.contains(&candidate) {
                     return Some(candidate);
                 }
-                if planner.packages.contains(directory) {
-                    return Some(directory.to_string());
+                if planner.packages.contains(segment) {
+                    return Some(segment.to_string());
                 }
             }
         }
@@ -243,5 +238,64 @@ mod tests {
             &["crates/kernel/phoenix-core/Cargo.toml".to_string()],
         );
         assert!(plan.packages.contains("phoenix-core"));
+    }
+
+    #[test]
+    fn a_windows_separator_change_selects_that_crate() {
+        let plan = plan(
+            &planner(),
+            &["crates\\kernel\\phoenix-core\\src\\lib.rs".to_string()],
+        );
+        assert!(plan.packages.contains("phoenix-core"));
+        assert!(plan.packages.contains("phoenix-tools"));
+        assert!(plan.packages.contains("phoenix-agent"));
+        assert!(plan.is_actionable());
+    }
+
+    #[test]
+    fn a_windows_separator_manifest_change_selects_that_crate() {
+        let plan = plan(
+            &planner(),
+            &["crates\\kernel\\phoenix-core\\Cargo.toml".to_string()],
+        );
+        assert!(plan.packages.contains("phoenix-core"));
+        assert!(plan.is_actionable());
+    }
+
+    #[test]
+    fn a_deeply_nested_crate_path_selects_that_package() {
+        let mut nested = planner();
+        nested
+            .packages
+            .insert("phoenix-storage-surrealdb".to_string());
+        let deep = "crates/platform/storage/phoenix-storage-surrealdb/src/repositories/proactive_repository.rs";
+        assert_eq!(
+            package_for_path(&nested, deep).as_deref(),
+            Some("phoenix-storage-surrealdb")
+        );
+        let win = "crates\\platform\\storage\\phoenix-storage-surrealdb\\src\\lib.rs";
+        assert_eq!(
+            package_for_path(&nested, win).as_deref(),
+            Some("phoenix-storage-surrealdb")
+        );
+        assert_eq!(classify_path(&nested, &format!("\\{deep}")), Origin::Unclassified);
+        assert_eq!(classify_path(&nested, deep), Origin::Package);
+        let nested_plan = plan(&nested, &[deep.to_string()]);
+        assert!(nested_plan.packages.contains("phoenix-storage-surrealdb"));
+        assert!(nested_plan.is_actionable());
+    }
+
+    #[test]
+    fn a_nested_crate_manifest_change_selects_that_crate() {
+        let mut nested = planner();
+        nested
+            .packages
+            .insert("phoenix-storage-surrealdb".to_string());
+        let manifest = "crates/platform/storage/phoenix-storage-surrealdb/Cargo.toml";
+        assert_eq!(classify_path(&nested, manifest), Origin::Package);
+        assert_eq!(
+            package_for_path(&nested, manifest).as_deref(),
+            Some("phoenix-storage-surrealdb")
+        );
     }
 }

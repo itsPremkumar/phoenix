@@ -29,6 +29,11 @@ use std::path::{Path, PathBuf};
 /// directory. Walking up to the workspace root keeps them working from anywhere.
 pub fn repo_root() -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for ancestor in manifest.ancestors() {
+        if ancestor.join("Cargo.toml").is_file() && ancestor.join("crates").is_dir() {
+            return ancestor.to_path_buf();
+        }
+    }
     manifest
         .parent()
         .and_then(Path::parent)
