@@ -578,6 +578,31 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         (tools, None)
     };
+    let tools_plugin_id = phoenix_tools::plugin::ToolsPlugin::ID;
+    let mut tools_plugin_activation = config
+        .plugins
+        .get(tools_plugin_id)
+        .cloned()
+        .unwrap_or_default();
+    tools_plugin_activation
+        .grants
+        .extend(["services.register".into(), "routes.register".into()]);
+    plugin_host
+        .mount_additional(
+            Arc::new(phoenix_tools::plugin::ToolsPlugin::new(Arc::new(
+                tools.clone(),
+            ))),
+            tools_plugin_activation,
+        )
+        .await?;
+    if let Some(status) = plugin_host
+        .statuses()
+        .iter()
+        .find(|status| status.id == tools_plugin_id)
+    {
+        plugin_statuses.retain(|existing| existing.id != tools_plugin_id);
+        plugin_statuses.push(status.clone());
+    }
     // The stateful-agent service is resolved from this host's plugin lifecycle on both
     // database paths. The plugin uses the primary SurrealDB connection where available; an
     // explicit plugin disable removes the feature from this host composition.
@@ -1042,16 +1067,6 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // plugins through the kernel's `api.routes` seam during activation. The engine handle is
     // still read from the activated plugin here for the supervised ticket worker below.
     let proactive_engine = proactive_plugin.engine().await;
-
-    // Mount Tools Plugin routes
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_tools::plugin::ToolsPlugin::ID,
-        "/api/plugins/phoenix.tools.core/v1",
-        phoenix_tools::router::create_router(Arc::new(tools.clone())),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.tools.core API routes");
-    }
 
     // Governance and workforce route surfaces are contributed by their lifecycle-managed
     // plugins through the kernel's `api.routes` seam during activation.

@@ -669,6 +669,147 @@ impl PluginHost {
         Ok(())
     }
 
+    /// Activate one host-constructed plugin after the initial composition is mounted.
+    ///
+    /// This is for capabilities whose concrete dependencies are created by the first phase of
+    /// host composition (for example, an API plugin that serves the final tool registry). The
+    /// added plugin uses this host's service store, route seam, kernel, limits and shutdown
+    /// lifecycle. Its declared dependencies must already be active.
+    pub async fn mount_additional(
+        &mut self,
+        plugin: Arc<dyn PhoenixPlugin>,
+        mut activation: PluginActivation,
+    ) -> Result<(), PluginError> {
+        if self.active.is_empty() || self.pending.is_some() {
+            return Err(PluginError::InvalidManifest(
+                "additional plugins require a mounted host with no activation in progress".into(),
+            ));
+        }
+
+        let manifest = plugin.manifest();
+        validate_manifest(&manifest)?;
+        if self.statuses.iter().any(|status| status.id == manifest.id) {
+            return Err(PluginError::DuplicatePlugin(manifest.id));
+        }
+
+        if activation.enabled {
+            for dependency in &manifest.dependencies {
+                if !self
+                    .active
+                    .iter()
+                    .any(|active| active.manifest.id == *dependency)
+                {
+                    return Err(PluginError::MissingDependency {
+                        plugin: manifest.id.clone(),
+                        dependency: dependency.clone(),
+                    });
+                }
+            }
+            for permission in &manifest.requested_permissions {
+                if !activation.grants.contains(permission) {
+                    return Err(PluginError::PermissionDenied {
+                        plugin: manifest.id.clone(),
+                        permission: permission.clone(),
+                    });
+                }
+            }
+        }
+
+        let requested_permissions = manifest.requested_permissions.iter().cloned().collect();
+        activation
+            .grants
+            .retain(|permission| manifest.requested_permissions.contains(permission));
+        let status = PluginStatus {
+            id: manifest.id.clone(),
+            version: manifest.version.clone(),
+            category: manifest.category.clone(),
+            dependencies: manifest.dependencies.clone(),
+            capabilities: manifest.capabilities.iter().cloned().collect(),
+            requested_permissions,
+            granted_permissions: activation.grants.iter().cloned().collect(),
+            state: if activation.enabled {
+                PluginState::Stopped
+            } else {
+                PluginState::Disabled
+            },
+            failure_reason: None,
+        };
+        self.statuses.push(status);
+        if !activation.enabled {
+            return Ok(());
+        }
+
+        if let Err(message) = plugin.validate_settings(&activation.settings) {
+            if let Some(status) = self.statuses.last_mut() {
+                status.state = PluginState::Failed;
+                status.failure_reason = Some(message.clone());
+            }
+            return Err(PluginError::Activation {
+                plugin: manifest.id,
+                message: format!("invalid plugin settings: {message}"),
+            });
+        }
+
+        let scope = Arc::new(PluginScope::new(manifest.id.clone(), self.limits.clone()));
+        let backend = Arc::new(ScopedContext {
+            owner: manifest.id.clone(),
+            scope: scope.clone(),
+            services: self.services.clone(),
+            tools: self.tools.clone(),
+            routes: self.routes.clone(),
+            kernel: self.kernel.clone(),
+        });
+        let context = PluginContext::from_backend(manifest.id.clone(), activation, backend.clone());
+        self.pending = Some(ActivePlugin {
+            plugin: plugin.clone(),
+            manifest: manifest.clone(),
+            scope,
+            backend: backend.clone(),
+        });
+        let mut guard = ActivationGuard {
+            context: backend,
+            armed: true,
+        };
+        use futures_util::FutureExt;
+        let result = std::panic::AssertUnwindSafe(plugin.activate(context))
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|_| Err("plugin activation panicked".into()));
+        guard.armed = false;
+        if let Err(message) = result {
+            let mut reported_message = message.clone();
+            if let Some(pending) = self.pending.take() {
+                if let Some(cleanup_error) = self.stop_plugin(&pending).await {
+                    tracing::error!(
+                        plugin = %manifest.id,
+                        activation_error = %message,
+                        cleanup_error = %cleanup_error,
+                        "plugin cleanup failed after additional activation error"
+                    );
+                    reported_message = format!(
+                        "{message}; cleanup after failed activation also failed: {cleanup_error}"
+                    );
+                }
+            }
+            if let Some(status) = self.statuses.last_mut() {
+                status.state = PluginState::Failed;
+                status.failure_reason = Some(reported_message.clone());
+            }
+            return Err(PluginError::Activation {
+                plugin: manifest.id,
+                message: reported_message,
+            });
+        }
+
+        if let Some(status) = self.statuses.last_mut() {
+            status.state = PluginState::Active;
+        }
+        if let Some(active) = self.pending.take() {
+            self.active.push(active);
+        }
+        Ok(())
+    }
+
     pub fn statuses(&self) -> &[PluginStatus] {
         &self.statuses
     }
@@ -1404,6 +1545,128 @@ mod tests {
             .statuses()
             .iter()
             .all(|s| s.state == PluginState::Stopped));
+    }
+
+    #[tokio::test]
+    async fn an_additional_plugin_uses_active_dependencies_and_the_shared_lifecycle() {
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let mut host = PluginHost::new();
+        host.mount(
+            vec![plugin("core", &[], order.clone(), false)],
+            &BTreeMap::from([(
+                "core".into(),
+                PluginActivation {
+                    grants: BTreeSet::from(["services.register".into()]),
+                    ..Default::default()
+                },
+            )]),
+        )
+        .await
+        .unwrap();
+
+        host.mount_additional(
+            plugin("app", &["core"], order.clone(), false),
+            PluginActivation {
+                grants: BTreeSet::from(["services.register".into()]),
+                accessible_services: BTreeSet::from(["test.value.core".into()]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(*order.lock().unwrap(), ["+core", "+app"]);
+        assert_eq!(
+            host.service::<String>("test.value.app").unwrap().as_str(),
+            "app"
+        );
+        assert_eq!(host.statuses().len(), 2);
+        assert!(host
+            .statuses()
+            .iter()
+            .all(|status| status.state == PluginState::Active));
+
+        host.shutdown().await.unwrap();
+        assert_eq!(*order.lock().unwrap(), ["+core", "+app", "-app", "-core"]);
+    }
+
+    #[tokio::test]
+    async fn an_additional_plugin_contributes_routes_to_the_existing_host() {
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let mut host = PluginHost::new();
+        host.mount(
+            vec![plugin("core", &[], order.clone(), false)],
+            &BTreeMap::from([(
+                "core".into(),
+                PluginActivation {
+                    grants: BTreeSet::from(["services.register".into()]),
+                    ..Default::default()
+                },
+            )]),
+        )
+        .await
+        .unwrap();
+
+        host.mount_additional(
+            Arc::new(RouteContributionPlugin {
+                id: "phoenix.test.late_surface",
+                namespace: "/api/plugins/phoenix.test.late_surface/v1",
+            }),
+            PluginActivation {
+                grants: BTreeSet::from(["routes.register".into()]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let contributions = host.route_contributions();
+        assert_eq!(contributions.len(), 1);
+        assert_eq!(contributions[0].plugin_id(), "phoenix.test.late_surface");
+        host.shutdown().await.unwrap();
+        assert!(host.route_contributions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_additional_plugin_failure_does_not_unmount_the_existing_host() {
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let mut host = PluginHost::new();
+        host.mount(
+            vec![plugin("core", &[], order.clone(), false)],
+            &BTreeMap::from([(
+                "core".into(),
+                PluginActivation {
+                    grants: BTreeSet::from(["services.register".into()]),
+                    ..Default::default()
+                },
+            )]),
+        )
+        .await
+        .unwrap();
+
+        let error = host
+            .mount_additional(
+                plugin("late.failure", &[], order.clone(), true),
+                PluginActivation {
+                    grants: BTreeSet::from(["services.register".into()]),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, PluginError::Activation { .. }));
+        assert_eq!(host.statuses()[0].state, PluginState::Active);
+        assert_eq!(host.statuses()[1].state, PluginState::Failed);
+        assert_eq!(
+            host.service::<String>("test.value.core").unwrap().as_str(),
+            "core"
+        );
+        host.shutdown().await.unwrap();
+        assert_eq!(
+            *order.lock().unwrap(),
+            ["+core", "+late.failure", "-late.failure", "-core"]
+        );
     }
 
     #[tokio::test]

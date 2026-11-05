@@ -23,7 +23,12 @@ impl ToolsPlugin {
             "tools.permissions".into(),
             "tools.mcp".into(),
         ]);
-        manifest.requested_permissions.insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("routes.register".into());
         Self { manifest, registry }
     }
 
@@ -41,6 +46,12 @@ impl PhoenixPlugin for ToolsPlugin {
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
         context
             .register_service(Self::SERVICE, self.registry.clone())
+            .map_err(|e| e.to_string())?;
+        context
+            .register_required_route(
+                "/api/plugins/phoenix.tools.core/v1",
+                crate::router::create_router(self.registry.clone()),
+            )
             .map_err(|e| e.to_string())
     }
 }
