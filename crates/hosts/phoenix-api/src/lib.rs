@@ -3148,24 +3148,7 @@ async fn list_usage(
                 .is_some_and(|run_id| ids.iter().any(|id| id == run_id)),
         })
         .collect();
-    Json(json!({
-        "scope": {"run_id": run_filter},
-        "totals": {
-            "requests": totals.requests,
-            "failures": totals.failures,
-            "input_tokens": totals.input_tokens,
-            "output_tokens": totals.output_tokens,
-            "cost_micros": totals.cost_micros,
-        },
-        "data": records.into_iter().map(|record| json!({
-            "id": record.id, "ts": record.ts, "provider": record.provider, "model": record.model,
-            "run_id": record.run_id, "input_tokens": record.input_tokens,
-            "output_tokens": record.output_tokens, "cached": record.cached,
-            "reasoning": record.reasoning, "cost_micros": record.cost_micros,
-            "latency_ms": record.latency_ms, "ok": record.ok, "error_kind": record.error_kind,
-        })).collect::<Vec<_>>(),
-    }))
-    .into_response()
+    Json(phoenix_models::usage_response_json(run_filter, totals, records)).into_response()
 }
 
 #[derive(Deserialize)]

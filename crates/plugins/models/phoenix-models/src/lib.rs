@@ -10,6 +10,7 @@ pub mod adapters;
 pub mod auxiliary;
 pub mod capabilities;
 pub mod catalog_plugin;
+mod usage_plugin;
 pub mod capture;
 pub mod circuit;
 pub mod credentials;
@@ -44,6 +45,7 @@ pub use capture::{
     TeeCaptureSink,
 };
 pub use catalog_plugin::ModelCatalogPlugin;
+pub use usage_plugin::{usage_response_json, UsagePlugin};
 pub use circuit::CircuitBreaker;
 pub use credentials::{Credential, CredentialPool};
 pub use diagnostics::PublicDiagnostic;

@@ -9170,6 +9170,7 @@ dependencies = [
  "phoenix-plugin-sdk",
  "phoenix-provider-types",
  "phoenix-security",
+ "phoenix-storage-surrealdb",
  "pkcs8 0.11.0",
  "rand 0.8.8",
  "rcgen",

@@ -137,6 +137,11 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         Arc::new(models.clone()),
         phoenix_api::auth::build_policy(&config)?,
     )?));
+    host_plugins.push(Arc::new(phoenix_models::UsagePlugin::new(
+        phoenix_api::auth::build_policy(&config)?,
+        usage_repository.clone(),
+        run_repository.clone(),
+    )));
     let watched_path = std::path::Path::new(&config.database.url)
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
