@@ -1070,17 +1070,6 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("mounted phoenix.persistence.core API routes");
     }
 
-    // Mount Memory Plugin routes
-    let memory_service = phoenix_memory::service::MemoryService::new(repos.memory());
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_memory::plugin::MemoryPlugin::ID,
-        "/api/plugins/phoenix.memory.core/v1",
-        phoenix_memory::router::create_router(memory_service),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.memory.core API routes");
-    }
-
     // Mount Automation Plugin routes
     let automation_service = Arc::new(phoenix_automations::service::AutomationService::new(repos.automations()));
     if let Ok(routes) = phoenix_api::PluginApiRoutes::new(

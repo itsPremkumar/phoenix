@@ -730,6 +730,12 @@ pub async fn build_tooling_with(
             let manifest = phoenix_plugins::PhoenixPlugin::manifest(plugin.as_ref());
             let activation = plugin_config.entry(manifest.id.clone()).or_default();
             activation.grants.insert("services.register".into());
+            if manifest
+                .requested_permissions
+                .contains("routes.register")
+            {
+                activation.grants.insert("routes.register".into());
+            }
             linked_plugins.register(plugin)?;
         }
     }

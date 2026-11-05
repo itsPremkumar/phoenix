@@ -309,6 +309,7 @@ impl MemoryPlugin {
             "memory.preferences".into(),
         ]);
         manifest.requested_permissions.insert("services.register".into());
+        manifest.requested_permissions.insert("routes.register".into());
         Self { manifest, service }
     }
 
@@ -603,6 +604,12 @@ impl PhoenixPlugin for MemoryPlugin {
                 Self::PREFERENCE_SERVICE,
                 std::sync::Arc::new(PreferenceService::new(self.service.clone())),
             )
+            .map_err(|error| error.to_string())?;
+        context
+            .register_route(
+                "/api/plugins/phoenix.memory.core/v1",
+                crate::router::create_router(self.service.clone()),
+            )
             .map_err(|error| error.to_string())
     }
 }
@@ -628,6 +635,7 @@ mod tests {
 
         let mut activation = PluginActivation::default();
         activation.grants.insert("services.register".into());
+        activation.grants.insert("routes.register".into());
         plugins.configure(MemoryPlugin::ID, activation).unwrap();
         let mut host = PluginHost::new();
         plugins.mount(&mut host).await.unwrap();
@@ -663,7 +671,11 @@ mod tests {
         for plugin in plugins {
             let mut activation = PluginActivation::default();
             activation.grants.insert("services.register".into());
-            let plugin_id = plugin.manifest().id;
+            let manifest = plugin.manifest();
+            if manifest.requested_permissions.contains("routes.register") {
+                activation.grants.insert("routes.register".into());
+            }
+            let plugin_id = manifest.id;
             plugin_set.register(plugin).unwrap();
             plugin_set
                 .configure(&plugin_id, activation)
@@ -737,9 +749,13 @@ mod tests {
         let plugins = MemoryPlugin::builtin_plugins(MemoryService::new(store)).unwrap();
         let mut plugin_set = PluginSet::new();
         for plugin in plugins {
-            let id = plugin.manifest().id;
+            let manifest = plugin.manifest();
+            let id = manifest.id.clone();
             let mut activation = PluginActivation::default();
             activation.grants.insert("services.register".into());
+            if manifest.requested_permissions.contains("routes.register") {
+                activation.grants.insert("routes.register".into());
+            }
             if id == MemoryPlugin::RETRIEVAL_PLUGIN {
                 activation.settings = serde_json::json!({"reranker": TRUST_RERANKER_PLUGIN});
             }
