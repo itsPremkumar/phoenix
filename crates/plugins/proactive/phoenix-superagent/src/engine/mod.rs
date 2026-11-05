@@ -6,6 +6,7 @@ pub mod dispatch;
 pub mod eval;
 pub mod feishu;
 pub mod github;
+pub mod github_source;
 pub mod intake;
 pub mod notices;
 pub mod watchdog;

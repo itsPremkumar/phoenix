@@ -449,17 +449,26 @@ mod tests {
             // --- 1. source_enabled gates everything -------------------------
             (
                 "source_off_refuses_a_listed_sender_mention",
-                input(true, Addressing::Mention, false, false, false, all_explicit),
+                GateInput {
+                    source_enabled: false,
+                    ..input(true, Addressing::Mention, false, false, false, all_explicit)
+                },
                 refused(GateCode::SourceOff),
             ),
             (
                 "source_off_refuses_a_bot_even_when_addressed",
-                input(true, Addressing::Mention, true, true, false, all_explicit),
+                GateInput {
+                    source_enabled: false,
+                    ..input(true, Addressing::Mention, true, true, false, all_explicit)
+                },
                 refused(GateCode::SourceOff),
             ),
             (
                 "source_off_wins_over_follow_up_and_cells",
-                input(false, Addressing::None, false, true, true, all_explicit),
+                GateInput {
+                    source_enabled: false,
+                    ..input(false, Addressing::None, false, true, true, all_explicit)
+                },
                 refused(GateCode::SourceOff),
             ),
             // --- 2. bots ----------------------------------------------------
@@ -583,7 +592,19 @@ mod tests {
             ),
             (
                 "unlisted_addressed_inferred_cell_is_inferred",
-                input(false, Addressing::Direct, false, false, false, support_channel),
+                // The point of this case is the unlisted+addressed cell being
+                // `Inferred` — none of the shared fixtures has that cell set
+                // (the default table leaves it `Ignore`,
+                // `support_channel` upgrades it to `Explicit`), so pin it
+                // with dedicated cells where ONLY this cell is Inferred.
+                input(
+                    false,
+                    Addressing::Direct,
+                    false,
+                    false,
+                    false,
+                    cells(Cell::Ignore, Cell::Inferred, Cell::Ignore),
+                ),
                 inferred(Basis::Admission {
                     row: AdmissionRow::UnlistedAddressed,
                 }),

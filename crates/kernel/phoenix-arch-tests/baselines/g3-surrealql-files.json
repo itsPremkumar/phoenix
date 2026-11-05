@@ -403,9 +403,11 @@
       "src/durable_store.rs",
       "src/effects.rs",
       "src/engine/coordinator.rs",
+      "src/engine/intake.rs",
       "src/receipts.rs",
       "src/storage/repository.rs",
       "src/storage/schema.rs",
+      "src/tools/router_tools.rs",
       "tests/superagent_tests.rs"
     ],
     "phoenix-supervisor": [

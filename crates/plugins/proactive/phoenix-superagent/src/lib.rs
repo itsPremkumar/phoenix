@@ -109,6 +109,75 @@ impl PhoenixPlugin for SuperagentPlugin {
             self.coordinator.clone(),
         )));
 
+        // 2b. Durable spine schema (effect queue + outbox receipts). The
+        // coordinator's spine handles stay at their safe defaults until the
+        // host composition wires them; the tables exist and the tools use
+        // them directly (see receipts::Outbox below).
+        let spine_store = durable_store::DurableStore::new(
+            self.coordinator.repo().engine().clone(),
+        );
+        if self.config.auto_schema {
+            spine_store
+                .apply_schema()
+                .await
+                .map_err(|e| format!("Superagent durable spine schema failed: {e}"))?;
+        }
+        let spine_effects = effects::Effects::new(spine_store.clone());
+        let spine_outbox = Arc::new(receipts::Outbox::new(
+            spine_store,
+            spine_effects.clone(),
+        ));
+
+        // 2c. Assessment context + policy snapshot for the eval tool family.
+        // The snapshot is the safe default (no enabled rules) until the
+        // policy table wave provides the live seal.
+        let read_model = Arc::new(tools::EngineEvalReadModel::new(
+            self.coordinator.repo().clone(),
+        ));
+        let policy_snapshot = Arc::new(policy::PolicySnapshot::default());
+
+        let _ = context.register_tool(Arc::new(tools::SuperagentEvalTool::new(
+            read_model.clone(),
+            policy_snapshot.clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentEvalReadTool::new(
+            read_model.clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentEvalDecideTool::new(
+            read_model.clone(),
+            self.coordinator.clone(),
+            policy_snapshot.clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentTicketRetryTool::new(
+            self.coordinator.repo().clone(),
+            self.coordinator.clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentTicketStatusTool::new(
+            self.coordinator.repo().clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentTicketNoteTool::new(
+            self.coordinator.repo().clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentTriggerRequeueTool::new(
+            read_model.clone(),
+            self.coordinator.repo().clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentReplyTool::new(
+            self.coordinator.repo().clone(),
+            Some(spine_outbox.clone()),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentWorkerAckTool::new(
+            self.coordinator.repo().clone(),
+            self.coordinator.clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentWorkerHandbackTool::new(
+            self.coordinator.repo().clone(),
+            self.coordinator.clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentWorkerUnrelatedTool::new(
+            self.coordinator.repo().clone(),
+        )));
+
         // 3. Contribute the panel's HTTP surface through the `api.routes` seam. The surface is
         // plugin-owned and required: the API host mounts this contribution behind its shared
         // auth and request-bounds policy, and a host that cannot mount it fails this activation

@@ -21,6 +21,10 @@ pub enum SourceKind {
 }
 
 /// An integration source instance.
+///
+/// Option fields are skipped (rather than serialized as JSON `null`) when
+/// absent: the SurrealDB SCHEMAFULL columns they land in are `option<...>`
+/// and an explicit JSON `null` is rejected on `CONTENT` writes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Source {
     pub id: String,
@@ -29,6 +33,7 @@ pub struct Source {
     pub enabled: bool,
     pub config: Value,
     pub bot_identities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_cursor: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -50,11 +55,14 @@ pub struct Trigger {
 }
 
 /// A conversation or activity thread grouping related triggers in time order.
+/// Option fields are skipped when absent (see [`Source`]: the SCHEMAFULL
+/// columns are `option<...>` and JSON `null` is rejected on writes).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Thread {
     pub id: String,
     pub source_id: String,
     pub external_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub eval_in_progress: bool,
     pub last_trigger_at: DateTime<Utc>,
@@ -97,16 +105,20 @@ pub struct Attention {
 }
 
 /// Progress report emitted by a Worker assignment.
+/// Option fields are skipped when absent (see [`Source`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssignmentReport {
     pub status: ReportStatus,
     pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull_request_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<String>,
     pub reported_at: DateTime<Utc>,
 }
 
 /// The Ticket: Aggregate root representing authorized autonomous work.
+/// Option fields are skipped when absent (see [`Source`]).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Ticket {
     pub id: String,
@@ -118,9 +130,13 @@ pub struct Ticket {
     pub origin_trigger_id: String,
     pub work_directory: String,
     pub channels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_attention: Option<Attention>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest_report: Option<AssignmentReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_reason: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -142,6 +158,7 @@ pub enum AssignmentStatus {
 }
 
 /// The Assignment: Binding of a Ticket to an isolated worker session.
+/// Option fields are skipped when absent (see [`Source`]).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Assignment {
     pub id: String,
@@ -151,21 +168,28 @@ pub struct Assignment {
     pub status: AssignmentStatus,
     pub interrupted: bool,
     pub started_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest_report: Option<AssignmentReport>,
 }
 
 /// Outbox item for at-least-once external messaging delivery.
+/// Option fields are skipped when absent (see [`Source`]).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutboxItem {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket_id: Option<String>,
     pub source_id: String,
     pub channel_address: String,
     pub content: Value,
     pub attempts: u32,
     pub next_attempt_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
 }

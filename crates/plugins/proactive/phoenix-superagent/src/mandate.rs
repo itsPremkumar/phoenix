@@ -389,7 +389,16 @@ mod tests {
         assert_eq!(clamped.shell_allow, vec!["cargo"]);
         assert!(clamped.shell_block.contains(&"rm -rf".to_string()));
         assert!(!clamped.scm_open_pr && !clamped.scm_merge);
-        assert!(!clamped.merge_requires_approval, "neither side required it");
+        // The policy maximum DOES require approval for merges
+        // (`policy_max().merge_requires_approval == true`) even though this
+        // proposal does not. Clamp can only narrow, and an approval
+        // requirement is a restriction: requirements union (OR) exactly like
+        // the shell_block blocklist above — AND-ing it away would widen
+        // authority. Only grants may shrink; requirements never do.
+        assert!(
+            clamped.merge_requires_approval,
+            "a policy-side approval requirement survives clamping even when the proposal did not ask for it"
+        );
         assert_eq!(clamped.max_turns, 10);
         assert_eq!(clamped.max_wall_ms, 60_000);
         assert_eq!(

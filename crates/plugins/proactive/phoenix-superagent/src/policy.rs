@@ -696,8 +696,15 @@ mod tests {
 
     fn upgraded_cells() -> AdmissionCells {
         AdmissionCells {
+            // "Still granting": every cell a consumer of this fixture
+            // revalidates against must grant at least the mandate's original
+            // strength. The revalidation matrix cases consult the
+            // `ListedUnaddressed` row (explicit mandates), and the
+            // `revalidate_in_source` case consults the `UnlistedAddressed`
+            // row (the cell that admitted the stranger) — so both rows grant
+            // explicit here.
             listed_unaddressed: Cell::Explicit,
-            unlisted_addressed: Cell::Ignore,
+            unlisted_addressed: Cell::Explicit,
             unlisted_unaddressed: Cell::Ignore,
         }
     }
@@ -1300,8 +1307,11 @@ mod tests {
 
     #[test]
     fn accept_mode_defaults_to_observe() {
-        let back: AcceptMode = serde_json::from_value(serde_json::json!({})).unwrap();
-        assert_eq!(back, AcceptMode::Observe, "the plan's dark-rollout default");
+        // The default is observable through `Rule`'s serde field default: a
+        // rule deserialized from a partial object carries `Observe` (an enum
+        // itself has no "missing field" representation).
+        let back: Rule = serde_json::from_value(serde_json::json!({"id": "r1"})).unwrap();
+        assert_eq!(back.mode, AcceptMode::Observe, "the plan's dark-rollout default");
     }
 
     #[test]

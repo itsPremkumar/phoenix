@@ -18,7 +18,33 @@ fn parse_rows<T: serde::de::DeserializeOwned>(
 ) -> SuperagentResult<Vec<T>> {
     let mut results = Vec::with_capacity(values.len());
     for val in values {
-        let json_val = serde_json::to_value(&val).map_err(|e| e.to_string())?;
+        // The SDK's total `Value -> JSON` conversion: record ids and datetimes
+        // become plain strings. (`serde_json::to_value(&val)` would instead
+        // produce the SDK's internally-tagged enum shape, which no domain
+        // struct deserializes from.)
+        let mut json_val = val.into_json_value();
+        // Record ids decode as `table:key`; the domain structs carry the bare
+        // key. Table names never contain `:`, so stripping up to the first
+        // colon restores the key the writer used (keys may themselves contain
+        // colons, e.g. `issue:42`).
+        if let Some(id) = json_val.get_mut("id") {
+            if let serde_json::Value::String(id) = id {
+                if let Some(pos) = id.find(':') {
+                    let mut key = id[pos + 1..].to_string();
+                    // The SDK renders escaped record keys wrapped in
+                    // backticks (hyphenated UUID keys and keys containing
+                    // `:` both come back as `table:`key``); the writers used
+                    // the bare key, so unwrap it. (`⟨...⟩` is the other
+                    // SurrealDB escaping form — handled the same way.)
+                    for (open, close) in [('`', '`'), ('\u{27E8}', '\u{27E9}')] {
+                        if key.starts_with(open) && key.ends_with(close) && key.len() >= 2 {
+                            key = key[1..key.len() - 1].to_string();
+                        }
+                    }
+                    *id = key;
+                }
+            }
+        }
         let item: T = serde_json::from_value(json_val).map_err(|e| e.to_string())?;
         results.push(item);
     }
@@ -125,7 +151,7 @@ impl SuperagentRepository {
         };
 
         let insert_stmt = format!(
-            "INSERT INTO superagent_thread:`{}` CONTENT {};",
+            "UPSERT superagent_thread:`{}` CONTENT {};",
             new_id,
             serde_json::to_string(&thread).map_err(|e| e.to_string())?
         );
@@ -141,9 +167,14 @@ impl SuperagentRepository {
         thread_id: &str,
         eval_in_progress: bool,
     ) -> SuperagentResult<()> {
+        // `last_trigger_at` is an RFC 3339 string column (the JSON writers
+        // cannot produce SurrealDB datetimes), and SurrealDB only coerces a
+        // `time::now()` datetime into a string column on CREATE — an UPDATE
+        // of an existing row rejects it — so the timestamp is rendered here.
+        let now = Utc::now().to_rfc3339();
         let stmt = format!(
-            "UPDATE superagent_thread:`{}` SET eval_in_progress = {}, last_trigger_at = time::now();",
-            thread_id, eval_in_progress
+            "UPDATE superagent_thread:`{}` SET eval_in_progress = {}, last_trigger_at = '{}';",
+            thread_id, eval_in_progress, now
         );
         self.engine.execute(&stmt).await.map_err(|e| e.to_string())
     }
@@ -154,7 +185,7 @@ impl SuperagentRepository {
 
     pub async fn insert_trigger(&self, trigger: &Trigger) -> SuperagentResult<()> {
         let stmt = format!(
-            "INSERT INTO superagent_trigger:`{}` CONTENT {};",
+            "UPSERT superagent_trigger:`{}` CONTENT {};",
             trigger.id,
             serde_json::to_string(trigger).map_err(|e| e.to_string())?
         );
@@ -232,7 +263,7 @@ impl SuperagentRepository {
 
     pub async fn create_ticket(&self, ticket: &Ticket) -> SuperagentResult<()> {
         let stmt = format!(
-            "INSERT INTO superagent_ticket:`{}` CONTENT {};",
+            "UPSERT superagent_ticket:`{}` CONTENT {};",
             ticket.id,
             serde_json::to_string(ticket).map_err(|e| e.to_string())?
         );
@@ -274,9 +305,10 @@ impl SuperagentRepository {
         stage: TicketStage,
     ) -> SuperagentResult<()> {
         let stage_str = serde_json::to_string(&stage).unwrap_or_else(|_| "\"queued\"".into());
+        let now = Utc::now().to_rfc3339();
         let stmt = format!(
-            "UPDATE superagent_ticket:`{}` SET stage = {}, updated_at = time::now();",
-            ticket_id, stage_str
+            "UPDATE superagent_ticket:`{}` SET stage = {}, updated_at = '{}';",
+            ticket_id, stage_str, now
         );
         self.engine.execute(&stmt).await.map_err(|e| e.to_string())
     }
@@ -287,17 +319,24 @@ impl SuperagentRepository {
         report: AssignmentReport,
     ) -> SuperagentResult<()> {
         let report_json = serde_json::to_string(&report).map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
         let stmt = format!(
-            "UPDATE superagent_ticket:`{}` SET latest_report = {}, updated_at = time::now();",
-            ticket_id, report_json
+            "UPDATE superagent_ticket:`{}` SET latest_report = {}, updated_at = '{}';",
+            ticket_id, report_json, now
         );
         self.engine.execute(&stmt).await.map_err(|e| e.to_string())
     }
 
     pub async fn end_ticket(&self, ticket_id: &str, reason: &str) -> SuperagentResult<()> {
+        // `ended_at`/`updated_at` are RFC 3339 string columns; datetimes are
+        // only coerced into string columns on CREATE, not on UPDATE.
+        let now = Utc::now().to_rfc3339();
         let stmt = format!(
-            "UPDATE superagent_ticket:`{}` SET ended_at = time::now(), end_reason = '{}', updated_at = time::now();",
-            ticket_id, reason
+            "UPDATE superagent_ticket:`{}` SET ended_at = '{}', end_reason = '{}', updated_at = '{}';",
+            ticket_id,
+            now,
+            reason.replace('\'', "''"),
+            now
         );
         self.engine.execute(&stmt).await.map_err(|e| e.to_string())
     }
@@ -321,7 +360,7 @@ impl SuperagentRepository {
 
     pub async fn create_assignment(&self, assignment: &Assignment) -> SuperagentResult<()> {
         let stmt = format!(
-            "INSERT INTO superagent_assignment:`{}` CONTENT {};",
+            "UPSERT superagent_assignment:`{}` CONTENT {};",
             assignment.id,
             serde_json::to_string(assignment).map_err(|e| e.to_string())?
         );
@@ -361,9 +400,12 @@ impl SuperagentRepository {
             String::new()
         };
 
+        // `completed_at` is an RFC 3339 string column; datetimes are only
+        // coerced into string columns on CREATE, not on UPDATE.
+        let now = Utc::now().to_rfc3339();
         let stmt = format!(
-            "UPDATE superagent_assignment:`{}` SET status = 'ended', completed_at = time::now() {};",
-            assignment_id, report_clause
+            "UPDATE superagent_assignment:`{}` SET status = 'ended', completed_at = '{}' {};",
+            assignment_id, now, report_clause
         );
         self.engine.execute(&stmt).await.map_err(|e| e.to_string())
     }
@@ -374,7 +416,7 @@ impl SuperagentRepository {
 
     pub async fn enqueue_outbox(&self, item: &OutboxItem) -> SuperagentResult<()> {
         let stmt = format!(
-            "INSERT INTO superagent_outbox:`{}` CONTENT {};",
+            "UPSERT superagent_outbox:`{}` CONTENT {};",
             item.id,
             serde_json::to_string(item).map_err(|e| e.to_string())?
         );
@@ -382,8 +424,13 @@ impl SuperagentRepository {
     }
 
     pub async fn fetch_due_outbox(&self, limit: usize) -> SuperagentResult<Vec<OutboxItem>> {
+        // `next_attempt_at` is stored as an RFC 3339 string (the writer sends
+        // chrono JSON), so it is cast back to a datetime for the due
+        // comparison. Receipt rows (which always set `status`) are not legacy
+        // outbox items and are excluded so the decode below stays total.
         let stmt = format!(
-            "SELECT * FROM superagent_outbox WHERE delivered_at IS NONE AND next_attempt_at <= time::now() LIMIT {};",
+            "SELECT * FROM superagent_outbox WHERE delivered_at IS NONE AND status IS NONE \
+             AND <datetime>next_attempt_at <= time::now() LIMIT {};",
             limit
         );
         let mut resp = self
@@ -409,9 +456,12 @@ impl SuperagentRepository {
         } else {
             String::new()
         };
+        // `delivered_at` is an RFC 3339 string column; datetimes are only
+        // coerced into string columns on CREATE, not on UPDATE.
+        let now = Utc::now().to_rfc3339();
         let stmt = format!(
-            "UPDATE superagent_outbox:`{}` SET delivered_at = time::now() {};",
-            id, receipt_clause
+            "UPDATE superagent_outbox:`{}` SET delivered_at = '{}' {};",
+            id, now, receipt_clause
         );
         self.engine.execute(&stmt).await.map_err(|e| e.to_string())
     }
@@ -423,9 +473,17 @@ impl SuperagentRepository {
         next_attempt_seconds: u64,
         error: &str,
     ) -> SuperagentResult<()> {
+        // `next_attempt_at` is an RFC 3339 string column; the backoff delay
+        // is computed here instead of `time::now() + Ns` (datetimes are only
+        // coerced into string columns on CREATE, not on UPDATE).
+        let next_attempt = (Utc::now() + chrono::Duration::seconds(next_attempt_seconds as i64))
+            .to_rfc3339();
         let stmt = format!(
-            "UPDATE superagent_outbox:`{}` SET attempts = {}, next_attempt_at = time::now() + {}s, last_error = '{}';",
-            id, attempts, next_attempt_seconds, error.replace('\'', "''")
+            "UPDATE superagent_outbox:`{}` SET attempts = {}, next_attempt_at = '{}', last_error = '{}';",
+            id,
+            attempts,
+            next_attempt,
+            error.replace('\'', "''")
         );
         self.engine.execute(&stmt).await.map_err(|e| e.to_string())
     }
@@ -452,7 +510,7 @@ impl SuperagentRepository {
         let _ = self.engine.execute(deactivate_stmt).await;
 
         let insert_stmt = format!(
-            "INSERT INTO superagent_policy CONTENT {};",
+            "CREATE superagent_policy CONTENT {};",
             serde_json::to_string(policy).map_err(|e| e.to_string())?
         );
         self.engine

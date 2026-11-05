@@ -124,12 +124,12 @@ impl SlotGuard {
     /// Release the slot early. Dropping the guard afterwards is a no-op, so
     /// callers may `release()` for clarity and still move the value around.
     pub fn release(mut self) {
-        self.released = true;
+        self.release_now();
     }
-}
 
-impl Drop for SlotGuard {
-    fn drop(&mut self) {
+    /// Free the held slot exactly once — the single code path shared by
+    /// [`SlotGuard::release`] and [`Drop::drop`].
+    fn release_now(&mut self) {
         if self.released {
             return;
         }
@@ -139,6 +139,12 @@ impl Drop for SlotGuard {
             Lane::HumanPriority => inner.human_lane = inner.human_lane.saturating_sub(1),
         }
         self.released = true;
+    }
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        self.release_now();
     }
 }
 
@@ -404,19 +410,26 @@ mod tests {
         let handles: Vec<_> = (0..4)
             .map(|_| {
                 let s = Arc::clone(&s2);
-                std::thread::spawn(move || s.reserve(SlotKind::Launch).is_ok())
+                // The guard moves to the joining thread, so a winner's slot
+                // stays occupied until the assertions below finish — an early
+                // drop must not hand capacity to a later racer.
+                std::thread::spawn(move || s.reserve(SlotKind::Launch))
             })
             .collect();
-        let granted = handles
-            .into_iter()
-            .map(|handle| handle.join().expect("reservation thread did not panic"))
-            .filter(|granted| *granted)
-            .count();
+        let mut granted = 0;
+        let mut live_guards = Vec::new();
+        for handle in handles {
+            if let Ok(guard) = handle.join().expect("reservation thread did not panic") {
+                granted += 1;
+                live_guards.push(guard);
+            }
+        }
         assert_eq!(
             granted, 2,
             "exactly `max` of the four racing reservations win"
         );
         assert_eq!(slots.used(), 2);
+        drop(live_guards);
     }
 
     #[test]

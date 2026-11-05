@@ -152,8 +152,10 @@ pub struct EffectRow {
     /// Current queue state.
     #[serde(default)]
     pub state: EffectState,
-    /// Last failure message, if any.
-    #[serde(default)]
+    /// Last failure message, if any. Skipped when absent: the SCHEMAFULL
+    /// column is `option<string>`, and SurrealDB rejects an explicit JSON
+    /// `null` for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
@@ -291,15 +293,25 @@ impl Effects {
                 coalesced: false,
                 seq: row.seq,
             }),
-            Err(_) => {
+            Err(insert_error) => {
                 // A concurrent writer inserted the same deterministic key
-                // between our read and our insert. Coalesce onto the winner.
-                let existing = self.store.get_effect(key).await?.ok_or_else(|| {
-                    format!("effect insert for key {key} failed and the row is missing")
-                })?;
-                // `payload` moved into `row` above; the coalesced winner
-                // keeps the caller's payload either way.
-                self.coalesce(kind, existing, row.payload, now).await
+                // between our read and our insert; coalesce onto the winner.
+                // If the row really is missing, the insert failed for its own
+                // reasons (schema rejection, ...) — surface that error instead
+                // of reporting the race-path message and hiding the truth.
+                match self.store.get_effect(key).await {
+                    Ok(Some(existing)) => {
+                        // `payload` moved into `row` above; the coalesced
+                        // winner keeps the caller's payload either way.
+                        self.coalesce(kind, existing, row.payload, now).await
+                    }
+                    Ok(None) => Err(format!(
+                        "effect insert for key {key} failed and the row is missing: {insert_error}"
+                    )),
+                    Err(read_error) => Err(format!(
+                        "effect insert for key {key} failed ({insert_error}) and the read-back failed too: {read_error}"
+                    )),
+                }
             }
         }
     }
@@ -340,8 +352,17 @@ impl Effects {
     /// [`ordered_claim_head`].
     pub async fn claim(&self, kind: &str, limit: usize, now: i64) -> DurableResult<Vec<EffectRow>> {
         if self.is_ordered(kind) {
-            // Single-flight: only the head (minimum pending seq) is claimable.
-            let candidates = self.store.select_pending_effects(kind, 1, None).await?;
+            // Single-flight: only the kind's head is claimable. The head scan
+            // looks at the oldest row that has not cleared (pending **or**
+            // running): a running head holds its kind back just like a
+            // backing-off one, because a follower claimed while the head is in
+            // flight could run before a head that later fails back into the
+            // queue — that would break strict `seq` order.
+            let candidates = match self.store.select_oldest_open_effect(kind).await? {
+                Some(row) if row.state == EffectState::Pending => vec![row],
+                // A running head (or, vacuously, no open row) claims nothing.
+                _ => Vec::new(),
+            };
             let head = match ordered_claim_head(&candidates, now) {
                 Some(head) => head.clone(),
                 None => return Ok(Vec::new()),

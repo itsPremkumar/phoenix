@@ -1,14 +1,40 @@
 //! Worker Session Tools for Phoenix Superagent.
+//!
+//! The execution-side tool surface: the report, attention, and follow tools
+//! (existing) plus the plan §7 worker additions — the acknowledgement
+//! ([`SuperagentWorkerAckTool`]), the handback
+//! ([`SuperagentWorkerHandbackTool`]), and the unrelated-thread declaration
+//! ([`SuperagentWorkerUnrelatedTool`]). All follow the same dependency
+//! pattern: dependencies held Arc-style, serde-defaulted argument structs,
+//! validation as pure helpers (shared with the router tools via
+//! `super::router_tools`), and delegation through the
+//! [`SuperagentCoordinator`] handle. Stage-rule refusals (`crate::stage`)
+//! refuse every operation against an ended ticket.
 
 use async_trait::async_trait;
 use chrono::Utc;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_plugin_sdk::PhoenixTool;
+use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 
-use crate::domain::stage::ReportStatus;
+use super::router_tools::{
+    null_as_default, parse_args, refuse_ended, resolve_unique_open_ticket_for_trigger,
+    validate_char_budget, validate_word_budget,
+};
+use crate::domain::model::{AssignmentReport, Ticket};
+use crate::domain::stage::{ReportStatus, TicketStage};
 use crate::engine::SuperagentCoordinator;
+use crate::storage::SuperagentRepository;
+
+/// Maximum words of a worker acknowledgement ([`SuperagentWorkerAckTool`]).
+pub const ACK_MAX_WORDS: usize = 100;
+/// Maximum characters of a handback reason ([`SuperagentWorkerHandbackTool`]).
+pub const HANDBACK_MAX_CHARS: usize = 300;
+/// Maximum characters of an unrelated-thread reason
+/// ([`SuperagentWorkerUnrelatedTool`]).
+pub const UNRELATED_MAX_CHARS: usize = 300;
 
 /// Worker tool to report progress and completion.
 pub struct SuperagentWorkerReportTool {
@@ -212,5 +238,523 @@ impl PhoenixTool for SuperagentWorkerFollowTool {
             )),
             Err(err) => ToolOutput::error(format!("Failed to follow thread: {err}")),
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Serde-defaulted argument structs
+// ---------------------------------------------------------------------------
+
+/// Arguments of `superagent_worker_ack`.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct WorkerAckArgs {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub trigger_id: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub text: String,
+}
+
+/// Arguments of `superagent_worker_handback`.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct WorkerHandbackArgs {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub trigger_id: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub reason: String,
+}
+
+/// Arguments of `superagent_worker_unrelated`.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct WorkerUnrelatedArgs {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub thread: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub reason: String,
+}
+
+// ---------------------------------------------------------------------------
+// Pure helpers
+// ---------------------------------------------------------------------------
+
+/// Partition the thread's subscribed tickets into the open ticket ids to
+/// demote and the ended count. Refuses when the thread has no subscriptions
+/// at all, or when every subscribed ticket has ended (stage rules).
+/// `None` entries are vanished rows and are ignored.
+pub(crate) fn plan_unrelated(
+    subscribed: Vec<Option<Ticket>>,
+) -> Result<(Vec<String>, usize), String> {
+    if subscribed.is_empty() {
+        return Err("no tickets are subscribed to the thread; nothing to mark unrelated".into());
+    }
+    let mut open = Vec::new();
+    let mut ended = 0usize;
+    for ticket in subscribed.into_iter().flatten() {
+        if ticket.ended_at.is_none() {
+            open.push(ticket.id);
+        } else {
+            ended += 1;
+        }
+    }
+    if open.is_empty() {
+        return Err(format!(
+            "all {ended} ticket(s) subscribed to the thread are ended; the stage rules refuse the operation"
+        ));
+    }
+    Ok((open, ended))
+}
+
+// ---------------------------------------------------------------------------
+// superagent_worker_ack
+// ---------------------------------------------------------------------------
+
+/// Worker tool: acknowledge taking the trigger's work (plan §7
+/// `superagent_ack`).
+///
+/// The acknowledgement rides the wired report path: a `working` progress
+/// report whose summary is the ack text, recorded through the coordinator
+/// handle — the same pattern as [`SuperagentWorkerReportTool`]. The text is
+/// capped at [`ACK_MAX_WORDS`] words. Stage rules (`crate::stage`): the
+/// tool operates on the one open ticket originating from the trigger — an
+/// ended ticket is never visible there and is refused — and an ack applies
+/// to a live worker assignment only (a report on a queued ticket would
+/// corrupt its stage).
+pub struct SuperagentWorkerAckTool {
+    repo: SuperagentRepository,
+    coordinator: Arc<SuperagentCoordinator>,
+}
+
+impl SuperagentWorkerAckTool {
+    pub fn new(repo: SuperagentRepository, coordinator: Arc<SuperagentCoordinator>) -> Self {
+        Self { repo, coordinator }
+    }
+}
+
+#[async_trait]
+impl PhoenixTool for SuperagentWorkerAckTool {
+    fn plugin_id(&self) -> &str {
+        "phoenix.superagent"
+    }
+
+    fn spec(&self) -> ToolSpec {
+        let mut spec = ToolSpec::new(
+            "superagent_worker_ack",
+            "Acknowledges taking the trigger's work in the worker session (100 words max). The ack is recorded as a working progress report on the ticket's live assignment.",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "trigger_id": { "type": "string" },
+                    "text": { "type": "string" }
+                },
+                "required": ["trigger_id", "text"]
+            }),
+            RiskLevel::Mutating,
+        );
+        spec.timeout_ms = 5000;
+        spec.max_output_bytes = 4096;
+        spec.categories = vec!["worker".into(), "acknowledgement".into()];
+        spec
+    }
+
+    async fn execute(&self, arguments: &Value) -> ToolOutput {
+        let args = match parse_args::<WorkerAckArgs>(arguments) {
+            Ok(args) => args,
+            Err(err) => return ToolOutput::error(err),
+        };
+        if args.trigger_id.trim().is_empty() {
+            return ToolOutput::error("trigger_id is required");
+        }
+        if args.text.trim().is_empty() {
+            return ToolOutput::error("text is required");
+        }
+        if let Err(err) = validate_word_budget(&args.text, ACK_MAX_WORDS, "text") {
+            return ToolOutput::error(err);
+        }
+
+        let ticket = match resolve_unique_open_ticket_for_trigger(&self.repo, &args.trigger_id)
+            .await
+        {
+            Ok(ticket) => ticket,
+            Err(err) => return ToolOutput::error(err),
+        };
+        if let Err(err) = refuse_ended(&ticket) {
+            return ToolOutput::error(err);
+        }
+        let assignment = match self
+            .repo
+            .get_active_assignment_for_ticket(&ticket.id)
+            .await
+        {
+            Ok(Some(assignment)) => assignment,
+            Ok(None) => {
+                return ToolOutput::error(format!(
+                    "no active assignment on ticket {}; an ack applies to a live worker assignment",
+                    ticket.id
+                ))
+            }
+            Err(err) => return ToolOutput::error(err),
+        };
+
+        let report = AssignmentReport {
+            status: ReportStatus::Working,
+            summary: args.text,
+            pull_request_url: None,
+            details: None,
+            reported_at: Utc::now(),
+        };
+        match self
+            .coordinator
+            .handle_worker_report(&ticket.id, &assignment.id, report)
+            .await
+        {
+            Ok(()) => ToolOutput::ok(format!(
+                "Ack recorded on ticket {} (assignment {}).",
+                ticket.id, assignment.id
+            )),
+            Err(err) => ToolOutput::error(format!("Failed to record ack: {err}")),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// superagent_worker_handback
+// ---------------------------------------------------------------------------
+
+/// Worker tool: hand the trigger's work back to the router for re-delegation
+/// (plan §7 `superagent_trigger_handback`, B2).
+///
+/// Delegation through the wired handles: the reason is recorded as a
+/// `dropped` report through the coordinator's report path (which releases
+/// the worker slot), the assignment binding is closed, and the ticket is
+/// re-queued so the pass cycle re-dispatches it when a slot frees. The
+/// reason is capped at [`HANDBACK_MAX_CHARS`] characters. Stage rules
+/// (`crate::stage`): the trigger's open ticket only — an ended ticket is
+/// refused — and a handback returns live worker work, so an active
+/// assignment is required.
+pub struct SuperagentWorkerHandbackTool {
+    repo: SuperagentRepository,
+    coordinator: Arc<SuperagentCoordinator>,
+}
+
+impl SuperagentWorkerHandbackTool {
+    pub fn new(repo: SuperagentRepository, coordinator: Arc<SuperagentCoordinator>) -> Self {
+        Self { repo, coordinator }
+    }
+}
+
+#[async_trait]
+impl PhoenixTool for SuperagentWorkerHandbackTool {
+    fn plugin_id(&self) -> &str {
+        "phoenix.superagent"
+    }
+
+    fn spec(&self) -> ToolSpec {
+        let mut spec = ToolSpec::new(
+            "superagent_worker_handback",
+            "Hands the trigger's work back to the router for re-delegation: the reason is recorded durably, the assignment is closed, and the ticket is re-queued for a fresh dispatch (reason max 300 characters).",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "trigger_id": { "type": "string" },
+                    "reason": { "type": "string" }
+                },
+                "required": ["trigger_id", "reason"]
+            }),
+            RiskLevel::Mutating,
+        );
+        spec.timeout_ms = 5000;
+        spec.max_output_bytes = 4096;
+        spec.categories = vec!["worker".into(), "handback".into()];
+        spec
+    }
+
+    async fn execute(&self, arguments: &Value) -> ToolOutput {
+        let args = match parse_args::<WorkerHandbackArgs>(arguments) {
+            Ok(args) => args,
+            Err(err) => return ToolOutput::error(err),
+        };
+        if args.trigger_id.trim().is_empty() {
+            return ToolOutput::error("trigger_id is required");
+        }
+        if args.reason.trim().is_empty() {
+            return ToolOutput::error("reason is required");
+        }
+        if let Err(err) = validate_char_budget(&args.reason, HANDBACK_MAX_CHARS, "reason") {
+            return ToolOutput::error(err);
+        }
+
+        let ticket = match resolve_unique_open_ticket_for_trigger(&self.repo, &args.trigger_id)
+            .await
+        {
+            Ok(ticket) => ticket,
+            Err(err) => return ToolOutput::error(err),
+        };
+        if let Err(err) = refuse_ended(&ticket) {
+            return ToolOutput::error(err);
+        }
+        let assignment = match self
+            .repo
+            .get_active_assignment_for_ticket(&ticket.id)
+            .await
+        {
+            Ok(Some(assignment)) => assignment,
+            Ok(None) => {
+                return ToolOutput::error(format!(
+                    "no active assignment on ticket {}; a handback returns live worker work",
+                    ticket.id
+                ))
+            }
+            Err(err) => return ToolOutput::error(err),
+        };
+
+        let report = AssignmentReport {
+            status: ReportStatus::Dropped,
+            summary: format!("handback: {}", args.reason),
+            pull_request_url: None,
+            details: None,
+            reported_at: Utc::now(),
+        };
+        if let Err(err) = self
+            .coordinator
+            .handle_worker_report(&ticket.id, &assignment.id, report.clone())
+            .await
+        {
+            return ToolOutput::error(format!("Failed to record handback: {err}"));
+        }
+        // Close the assignment binding (the coordinator only ends it on
+        // `ready`; a handback ends it too, carrying the same report).
+        if let Err(err) = self.repo.end_assignment(&assignment.id, Some(report)).await {
+            return ToolOutput::error(format!(
+                "Failed to end the handed-back assignment: {err}"
+            ));
+        }
+        // Return the ticket to the dispatch queue: the pass cycle launches
+        // queued tickets when a slot frees (B4).
+        if let Err(err) = self
+            .repo
+            .update_ticket_stage(&ticket.id, TicketStage::Queued)
+            .await
+        {
+            return ToolOutput::error(format!(
+                "Failed to re-queue the handed-back ticket: {err}"
+            ));
+        }
+
+        ToolOutput::ok(format!(
+            "Ticket {} handed back and re-queued for re-dispatch (assignment {} closed).",
+            ticket.id, assignment.id
+        ))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// superagent_worker_unrelated
+// ---------------------------------------------------------------------------
+
+/// Worker tool: declare a thread unrelated to the work (plan §7
+/// `superagent_thread_unrelated`, B2 fan-out containment).
+///
+/// The storage layer exposes no unsubscribe today, so the wired effect is
+/// the subscription demotion: `SuperagentRepository::add_subscription` is an
+/// UPSERT, and re-subscribing `context_only: true` demotes every open
+/// ticket's subscription on the thread — no further work admissions from it,
+/// context observation only. A hard unsubscribe is a repository-method gap
+/// the orchestrator owns. Tickets that have ended are skipped; when every
+/// subscribed ticket has ended the tool refuses per the stage rules. The
+/// reason (≤ [`UNRELATED_MAX_CHARS`] characters) is carried in the
+/// tool-call audit trail; no separate thread-notes store exists yet.
+pub struct SuperagentWorkerUnrelatedTool {
+    repo: SuperagentRepository,
+}
+
+impl SuperagentWorkerUnrelatedTool {
+    pub fn new(repo: SuperagentRepository) -> Self {
+        Self { repo }
+    }
+}
+
+#[async_trait]
+impl PhoenixTool for SuperagentWorkerUnrelatedTool {
+    fn plugin_id(&self) -> &str {
+        "phoenix.superagent"
+    }
+
+    fn spec(&self) -> ToolSpec {
+        let mut spec = ToolSpec::new(
+            "superagent_worker_unrelated",
+            "Declares a thread unrelated to the work: the open tickets' subscriptions on it are demoted to context-only (no further work admissions from it). Refused when the thread's tickets are all ended.",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "thread": { "type": "string" },
+                    "reason": { "type": "string" }
+                },
+                "required": ["thread", "reason"]
+            }),
+            RiskLevel::Mutating,
+        );
+        spec.timeout_ms = 5000;
+        spec.max_output_bytes = 4096;
+        spec.categories = vec!["worker".into(), "subscriptions".into()];
+        spec
+    }
+
+    async fn execute(&self, arguments: &Value) -> ToolOutput {
+        let args = match parse_args::<WorkerUnrelatedArgs>(arguments) {
+            Ok(args) => args,
+            Err(err) => return ToolOutput::error(err),
+        };
+        if args.thread.trim().is_empty() {
+            return ToolOutput::error("thread is required");
+        }
+        if args.reason.trim().is_empty() {
+            return ToolOutput::error("reason is required");
+        }
+        if let Err(err) = validate_char_budget(&args.reason, UNRELATED_MAX_CHARS, "reason") {
+            return ToolOutput::error(err);
+        }
+
+        let subscribed_ids = match self
+            .repo
+            .get_subscribed_tickets_for_thread(&args.thread)
+            .await
+        {
+            Ok(ids) => ids,
+            Err(err) => return ToolOutput::error(err),
+        };
+        let mut subscribed: Vec<Option<Ticket>> = Vec::with_capacity(subscribed_ids.len());
+        for ticket_id in subscribed_ids {
+            match self.repo.get_ticket(&ticket_id).await {
+                Ok(ticket) => subscribed.push(ticket),
+                Err(err) => return ToolOutput::error(err),
+            }
+        }
+        let (open_ids, ended) = match plan_unrelated(subscribed) {
+            Ok(plan) => plan,
+            Err(err) => return ToolOutput::error(err),
+        };
+        for ticket_id in &open_ids {
+            if let Err(err) = self.repo.add_subscription(ticket_id, &args.thread, true).await {
+                return ToolOutput::error(format!(
+                    "Failed to demote the subscription of ticket {ticket_id}: {err}"
+                ));
+            }
+        }
+
+        ToolOutput::ok(format!(
+            "Thread {:?} marked unrelated: {} ticket subscription(s) demoted to context-only, {} ended ticket(s) skipped. Reason carried in the tool-call audit trail.",
+            args.thread,
+            open_ids.len(),
+            ended
+        ))
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::model::TicketDomain;
+    use crate::domain::policy::{AdmissionStrength, Mandate as DomainMandate};
+
+    fn ticket_fixture(id: &str) -> Ticket {
+        Ticket {
+            id: id.into(),
+            short_slug: format!("slug-{id}"),
+            title: format!("Ticket {id}"),
+            domain_kind: TicketDomain::Coding,
+            stage: TicketStage::Queued,
+            mandate: DomainMandate {
+                policy_version: "test".into(),
+                strength: AdmissionStrength::Explicit,
+                authorized_scope: "test".into(),
+                matched_rule_ids: Vec::new(),
+                requester_id: "octocat".into(),
+                source_id: "github".into(),
+            },
+            origin_trigger_id: "trigger-1".into(),
+            work_directory: "/tmp/work".into(),
+            channels: vec!["thread-1".into()],
+            active_attention: None,
+            latest_report: None,
+            ended_at: None,
+            end_reason: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    // --- text budgets ------------------------------------------------------
+
+    #[test]
+    fn ack_text_budget_is_enforced() {
+        assert!(validate_word_budget(&"word ".repeat(ACK_MAX_WORDS), ACK_MAX_WORDS, "text").is_ok());
+        assert!(validate_word_budget(&"word ".repeat(ACK_MAX_WORDS + 1), ACK_MAX_WORDS, "text").is_err());
+    }
+
+    #[test]
+    fn handback_reason_budget_is_enforced() {
+        let reason = "x".repeat(HANDBACK_MAX_CHARS);
+        assert!(validate_char_budget(&reason, HANDBACK_MAX_CHARS, "reason").is_ok());
+        assert!(validate_char_budget(&format!("{reason}x"), HANDBACK_MAX_CHARS, "reason").is_err());
+        // Character (not byte) budgeting.
+        assert!(validate_char_budget(&"é".repeat(UNRELATED_MAX_CHARS), UNRELATED_MAX_CHARS, "reason").is_ok());
+    }
+
+    // --- stage-rule refusals -------------------------------------------------
+
+    #[test]
+    fn ended_tickets_are_refused() {
+        assert_eq!(refuse_ended(&ticket_fixture("t1")), Ok(()));
+        let mut ended = ticket_fixture("t2");
+        ended.ended_at = Some(Utc::now());
+        ended.end_reason = Some("merged upstream".into());
+        assert!(refuse_ended(&ended).is_err());
+    }
+
+    #[test]
+    fn plan_unrelated_partitions_and_refuses() {
+        // Nothing subscribed at all: refuse rather than silently succeed.
+        assert!(plan_unrelated(Vec::new()).is_err());
+
+        // Every subscribed ticket ended: the stage rules refuse.
+        let mut ended = ticket_fixture("t-e");
+        ended.ended_at = Some(Utc::now());
+        assert!(plan_unrelated(vec![Some(ended.clone()), Some(ended)]).is_err());
+
+        // Mixed: open ids are collected, ended ones counted, vanished rows
+        // (None) ignored.
+        let mut ended = ticket_fixture("t-e");
+        ended.ended_at = Some(Utc::now());
+        let (open, ended_count) =
+            plan_unrelated(vec![Some(ticket_fixture("t1")), None, Some(ended)])
+                .expect("mixed plan");
+        assert_eq!(open, vec!["t1".to_string()]);
+        assert_eq!(ended_count, 1);
+    }
+
+    // --- argument structs ------------------------------------------------------
+
+    #[test]
+    fn worker_arg_structs_default_and_tolerate_nulls() {
+        let args: WorkerAckArgs = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(args.trigger_id.is_empty());
+        assert!(args.text.is_empty());
+
+        let args: WorkerHandbackArgs =
+            serde_json::from_value(serde_json::json!({ "trigger_id": "t1", "reason": null }))
+                .unwrap();
+        assert_eq!(args.trigger_id, "t1");
+        assert!(args.reason.is_empty());
+
+        let args: WorkerUnrelatedArgs = serde_json::from_value(serde_json::json!({
+            "thread": "thread-1", "reason": "not our scope"
+        }))
+        .unwrap();
+        assert_eq!(args.thread, "thread-1");
+        assert_eq!(args.reason, "not our scope");
     }
 }

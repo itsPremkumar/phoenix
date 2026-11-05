@@ -112,7 +112,9 @@ pub struct OutboxReceipt {
     #[serde(default)]
     pub attempts: u32,
     /// Set only when the receipt was dropped with a validated reason.
-    #[serde(default)]
+    /// Skipped when absent: the SCHEMAFULL column is `option<string>`, and
+    /// SurrealDB rejects an explicit JSON `null` for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drop_reason: Option<String>,
 }
 

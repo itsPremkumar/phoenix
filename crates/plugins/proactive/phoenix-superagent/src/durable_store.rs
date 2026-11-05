@@ -87,7 +87,7 @@ pub fn schema_statements() -> Vec<&'static str> {
         "DEFINE TABLE IF NOT EXISTS superagent_effect SCHEMAFULL;",
         "DEFINE FIELD IF NOT EXISTS kind ON TABLE superagent_effect TYPE string;",
         "DEFINE FIELD IF NOT EXISTS key ON TABLE superagent_effect TYPE string;",
-        "DEFINE FIELD IF NOT EXISTS payload ON TABLE superagent_effect TYPE object;",
+        "DEFINE FIELD IF NOT EXISTS payload ON TABLE superagent_effect TYPE object FLEXIBLE;",
         // Queue position: epoch ms at first insert; preserved by coalescing.
         "DEFINE FIELD IF NOT EXISTS seq ON TABLE superagent_effect TYPE int;",
         // Claim lease generation; bumped on every claim.
@@ -305,6 +305,26 @@ impl DurableStore {
                 .await
             }
         }
+    }
+
+    /// Read a kind's oldest non-done row (pending **or** running), oldest
+    /// queue position first — the ordered-claim head scan.
+    ///
+    /// Unlike [`Self::select_pending_effects`], a `running` row is returned
+    /// too: an ordered kind processes strictly in `seq` order, so a head that
+    /// is still running (its worker has not completed or failed it yet) must
+    /// hold its kind back exactly like a backing-off head does — otherwise a
+    /// follower claimed while the head is in flight could run before a head
+    /// that later fails back into the queue.
+    pub async fn select_oldest_open_effect(&self, kind: &str) -> DurableResult<Option<EffectRow>> {
+        let rows = self
+            .rows::<EffectRow>(
+                "SELECT * FROM superagent_effect WHERE kind = $kind AND state != 'done' \
+                 ORDER BY seq ASC, key ASC LIMIT 1;",
+                vec![("kind", value(kind.to_string()))],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
     }
 
     /// Atomically claim one effect row, mirroring the scheduler's at-most-once
