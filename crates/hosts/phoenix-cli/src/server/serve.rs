@@ -331,6 +331,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     host_plugins.push(proactive_plugin.clone());
     host_plugins.push(superagent_plugin.clone());
     host_plugins.push(Arc::new(phoenix_persistence::PersistencePlugin::new()));
+    host_plugins.push(Arc::new(phoenix_security::plugin::SecurityPlugin::new()));
     host_plugins.push(governance_plugin.clone());
     host_plugins.push(workforce_plugin.clone());
     host_plugins.push(bot_plugin);
@@ -1027,62 +1028,10 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // The graph engine route surface is contributed by its lifecycle-managed plugin through the
     // kernel's `api.routes` seam during activation.
 
-    // Mount Continuity Plugin routes
-    let continuity_identity = Arc::new(phoenix_continuity::IdentityResolver::new());
-    let continuity_handoff = Arc::new(phoenix_continuity::SessionHandoffManager::new());
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_continuity::ContinuityPlugin::ID,
-        "/api/plugins/phoenix.continuity.core/v1",
-        phoenix_continuity::router::create_router(continuity_identity, continuity_handoff, None),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.continuity.core API routes");
-    }
-
-    // Mount Concurrency Plugin routes
-    let concurrency_intake = phoenix_concurrency::TaskIntakeQueue::default();
-    let concurrency_scheduler = Arc::new(phoenix_concurrency::DagScheduler::new(concurrency_intake.clone()));
-    let concurrency_pools = phoenix_concurrency::WorkerPoolManager::new(phoenix_concurrency::WorkerPoolConfig::default());
-    let concurrency_backpressure = Arc::new(phoenix_concurrency::DynamicBackpressureController::default());
-    let concurrency_leases = Arc::new(phoenix_concurrency::LeaseManager::default());
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_concurrency::ConcurrencyPlugin::ID,
-        "/api/plugins/phoenix.concurrency.core/v1",
-        phoenix_concurrency::router::create_router(
-            concurrency_intake,
-            concurrency_scheduler,
-            concurrency_pools,
-            concurrency_backpressure,
-            concurrency_leases,
-        ),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.concurrency.core API routes");
-    }
-
     // The proactive and superagent route surfaces are contributed by their lifecycle-managed
     // plugins through the kernel's `api.routes` seam during activation. The engine handle is
     // still read from the activated plugin here for the supervised ticket worker below.
     let proactive_engine = proactive_plugin.engine().await;
-
-    // Mount Persistence Plugin routes
-    let persistence_checkpoints = Arc::new(phoenix_persistence::CheckpointStore::new());
-    let persistence_journal = Arc::new(phoenix_persistence::ExecutionJournal::new());
-    let persistence_idempotency = Arc::new(phoenix_persistence::IdempotencyLedger::new());
-    let persistence_supervisor = Arc::new(phoenix_persistence::ServiceSupervisor::default());
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_persistence::PersistencePlugin::ID,
-        "/api/plugins/phoenix.persistence.core/v1",
-        phoenix_persistence::router::create_router(
-            persistence_checkpoints,
-            persistence_journal,
-            persistence_idempotency,
-            persistence_supervisor,
-        ),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.persistence.core API routes");
-    }
 
     // Mount Automation Plugin routes
     let automation_service = Arc::new(phoenix_automations::service::AutomationService::new(repos.automations()));
@@ -1103,16 +1052,6 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     ) {
         let _ = extras.register_plugin_routes(routes);
         tracing::info!("mounted phoenix.tools.core API routes");
-    }
-
-    // Mount Security Plugin routes
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_security::plugin::SecurityPlugin::ID,
-        "/api/plugins/phoenix.security.core/v1",
-        phoenix_security::router::create_router(),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.security.core API routes");
     }
 
     // Governance and workforce route surfaces are contributed by their lifecycle-managed

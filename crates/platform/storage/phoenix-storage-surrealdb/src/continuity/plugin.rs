@@ -19,6 +19,14 @@ impl ContinuityPlugin {
     pub fn new() -> Self {
         Self { enabled: true }
     }
+
+    fn routes(&self) -> axum::Router {
+        crate::continuity::router::create_router(
+            std::sync::Arc::new(crate::continuity::IdentityResolver::new()),
+            std::sync::Arc::new(crate::continuity::SessionHandoffManager::new()),
+            None,
+        )
+    }
 }
 
 #[async_trait]
@@ -33,9 +41,15 @@ impl PhoenixPlugin for ContinuityPlugin {
             "continuity.connector.sync".into(),
         ]);
         manifest
+            .requested_permissions
+            .insert("routes.register".into());
+        manifest
     }
 
-    async fn activate(&self, _context: PluginContext) -> Result<(), String> {
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        context
+            .register_required_route("/api/plugins/phoenix.continuity.core/v1", self.routes())
+            .map_err(|error| error.to_string())?;
         tracing::info!("Activated Phoenix Continuity Plugin ({})", Self::ID);
         Ok(())
     }
