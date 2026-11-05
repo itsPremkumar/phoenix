@@ -7850,6 +7850,9 @@ mod tests {
         plugins.register(plugin).unwrap();
         let mut activation = phoenix_plugins::PluginActivation::default();
         activation.grants.insert("services.register".to_string());
+        // The graph plugin's manifest declares its panel HTTP surface; the host grants
+        // exactly what the manifest requests.
+        activation.grants.insert("routes.register".to_string());
         plugins
             .configure(phoenix_graph_engine::GraphPlugin::ID, activation)
             .unwrap();

@@ -1002,9 +1002,17 @@ pub async fn build_tooling_with(
             || id == phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID
         {
             // These feature plugins default on when composed, while an explicit operator
-            // disable remains authoritative. Grant only service registration.
-            let activation = plugin_config.entry(id).or_default();
+            // disable remains authoritative. Grant service registration and — where a
+            // plugin's manifest declares its HTTP surface (the graph panel) — the route
+            // registration it needs; nothing beyond what the manifest requests.
+            let activation = plugin_config.entry(id.clone()).or_default();
             activation.grants.insert("services.register".into());
+            let requested = plugin.manifest().requested_permissions;
+            for permission in requested {
+                if permission == "routes.register" {
+                    activation.grants.insert(permission);
+                }
+            }
             linked_plugins.register(plugin)?;
         } else if id == phoenix_memory::MemoryPlugin::ID
             || id == phoenix_agent::BotDirectoryPlugin::ID
@@ -1335,22 +1343,9 @@ fn add_builtin_tool_plugin(
     plugins.register(Arc::new(plugin))
 }
 
-fn add_builtin_service_plugin<T>(
-    plugins: &mut phoenix_plugins::PluginSet,
-    config: &mut std::collections::BTreeMap<String, phoenix_plugins::PluginActivation>,
-    plugin: phoenix_plugins::SharedServicePlugin<T>,
-) -> Result<(), phoenix_plugins::PluginError>
-where
-    T: Send + Sync + 'static,
-{
-    let manifest = phoenix_plugins::PhoenixPlugin::manifest(&plugin);
-    let activation = config.entry(manifest.id.clone()).or_default();
-    // Preserve this host-owned service's availability and grant only the narrow registration
-    // permission requested by the adapter. No tool or data access permission is implied.
-    activation.enabled = true;
-    activation.grants.insert("services.register".into());
-    plugins.register(Arc::new(plugin))
-}
+// The generic SharedServicePlugin helper was removed once every typed registry plugin
+// replaced its generic wrapper; `add_builtin_plugin` carries the same grant policy for
+// plugins that declare their own manifests.
 
 fn add_builtin_plugin<P>(
     plugins: &mut phoenix_plugins::PluginSet,

@@ -66,7 +66,7 @@ impl PhoenixPlugin for SuperagentPlugin {
         ];
         manifest
             .requested_permissions
-            .extend(["tools.register".into(), "tasks.spawn".into()]);
+            .extend(["tools.register".into(), "tasks.spawn".into(), "routes.register".into()]);
         manifest
     }
 
@@ -97,7 +97,20 @@ impl PhoenixPlugin for SuperagentPlugin {
             self.coordinator.clone(),
         )));
 
-        // 3. Spawn Background Passes Loop (2-second cycle)
+        // 3. Contribute the panel's HTTP surface through the `api.routes` seam. The surface is
+        // plugin-owned and required: the API host mounts this contribution behind its shared
+        // auth and request-bounds policy, and a host that cannot mount it fails this activation
+        // instead of reporting a surfaceless panel.
+        context
+            .register_required_route(
+                format!("/api/plugins/{}/v1", Self::ID),
+                create_superagent_router(Arc::new(api::routes::SuperagentPanelApi::new(
+                    self.coordinator.clone(),
+                ))),
+            )
+            .map_err(|error| error.to_string())?;
+
+        // 4. Spawn Background Passes Loop (2-second cycle)
         let coord = self.coordinator.clone();
         let cancel = context.cancellation();
         context

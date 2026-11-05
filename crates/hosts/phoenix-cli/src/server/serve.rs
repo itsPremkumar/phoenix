@@ -1010,18 +1010,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     }
     repos.configure_extras(&mut extras);
 
-    // Mount Graph Engine Plugin routes
-    if let Some(engine) = graph_engine.as_ref() {
-        let panel_api = Arc::new(phoenix_graph_engine::GraphPanelApi::new(Arc::new(engine.clone())));
-        if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-            phoenix_graph_engine::GraphPlugin::ID,
-            "/api/plugins/phoenix.graph.engine/v1",
-            phoenix_graph_engine::router::create_router(panel_api),
-        ) {
-            let _ = extras.register_plugin_routes(routes);
-            tracing::info!("mounted phoenix.graph.engine API routes");
-        }
-    }
+    // The graph engine route surface is contributed by its lifecycle-managed plugin through the
+    // kernel's `api.routes` seam during activation.
 
     // Mount Continuity Plugin routes
     let continuity_identity = Arc::new(phoenix_continuity::IdentityResolver::new());
@@ -1056,36 +1046,10 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("mounted phoenix.concurrency.core API routes");
     }
 
-    // Mount Proactive Plugin routes connected to the active ProactiveEngine and Kanban dispatcher
-    let proactive_inbox = proactive_plugin
-        .inbox()
-        .await
-        .unwrap_or_else(|| Arc::new(phoenix_proactive::SuggestionInbox::new()));
+    // The proactive and superagent route surfaces are contributed by their lifecycle-managed
+    // plugins through the kernel's `api.routes` seam during activation. The engine handle is
+    // still read from the activated plugin here for the supervised ticket worker below.
     let proactive_engine = proactive_plugin.engine().await;
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_proactive::ProactivePlugin::ID,
-        "/api/plugins/phoenix.proactive.core/v1",
-        phoenix_proactive::router::create_router_with_engine(
-            proactive_inbox,
-            proactive_engine.clone(),
-        ),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.proactive.core API routes (engine + kanban dispatcher bound)");
-    }
-
-    // Mount Superagent Plugin routes
-    let superagent_panel_api = Arc::new(phoenix_superagent::api::routes::SuperagentPanelApi::new(
-        superagent_coordinator.clone(),
-    ));
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_superagent::SuperagentPlugin::ID,
-        "/api/plugins/phoenix.superagent/v1",
-        phoenix_superagent::create_superagent_router(superagent_panel_api),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.superagent API routes");
-    }
 
     // Mount Persistence Plugin routes
     let persistence_checkpoints = Arc::new(phoenix_persistence::CheckpointStore::new());

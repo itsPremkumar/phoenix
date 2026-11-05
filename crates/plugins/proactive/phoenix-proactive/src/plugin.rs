@@ -159,7 +159,7 @@ impl PhoenixPlugin for ProactivePlugin {
         ]);
         manifest
             .requested_permissions
-            .extend(["services.register".to_string(), "tools.register".to_string(), "tasks.spawn".to_string()]);
+            .extend(["services.register".to_string(), "tools.register".to_string(), "tasks.spawn".to_string(), "routes.register".to_string()]);
         manifest
     }
 
@@ -187,6 +187,20 @@ impl PhoenixPlugin for ProactivePlugin {
         if let Some(model_call) = &self.model_call {
             engine.attach_model_call(Some(Arc::clone(model_call))).await;
         }
+
+        // Unlike the visibility registrations below, the inbox's HTTP surface is plugin-owned
+        // and required: the API host mounts this contribution behind its shared auth and
+        // request-bounds policy, and a host that cannot mount it fails this activation instead
+        // of reporting a surfaceless inbox.
+        context
+            .register_required_route(
+                format!("/api/plugins/{}/v1", Self::ID),
+                crate::router::create_router_with_engine(
+                    Arc::clone(&inbox),
+                    Some(Arc::clone(&engine)),
+                ),
+            )
+            .map_err(|error| error.to_string())?;
 
         // Visibility registrations: denied grants are logged, not fatal.
         if let Err(error) = context.register_service("phoenix.proactive.inbox", Arc::clone(&inbox)) {

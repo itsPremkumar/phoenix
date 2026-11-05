@@ -45,6 +45,7 @@ impl GraphPlugin {
             "knowledge.graph.cpm".into(),
         ]);
         manifest.requested_permissions.insert("services.register".into());
+        manifest.requested_permissions.insert("routes.register".into());
         Self { manifest, engine: None }
     }
 }
@@ -64,6 +65,19 @@ impl PhoenixPlugin for GraphPlugin {
             })?;
         context
             .register_service(Self::SERVICE, engine.clone())
+            .map_err(|error| error.to_string())?;
+
+        // The graph panel's HTTP surface is plugin-owned and required: the API host mounts this
+        // contribution behind its shared auth and request-bounds policy, and a host that cannot
+        // mount it fails this activation instead of reporting a surfaceless graph. A disabled
+        // graph never reaches activation, so it contributes nothing.
+        context
+            .register_required_route(
+                format!("/api/plugins/{}/v1", Self::ID),
+                crate::router::create_router(Arc::new(crate::GraphPanelApi::new(
+                    engine.clone(),
+                ))),
+            )
             .map_err(|error| error.to_string())?;
 
         let _ = context.register_tool(Arc::new(crate::tools::GraphQueryTool::new(engine.clone())));
@@ -108,7 +122,10 @@ mod tests {
         let mut set = PluginSet::new();
         set.register(plugin.clone()).unwrap();
         let mut activation = PluginActivation::default();
-        activation.grants = BTreeSet::from(["services.register".to_string()]);
+        activation.grants = BTreeSet::from([
+            "services.register".to_string(),
+            "routes.register".to_string(),
+        ]);
         set.configure(GraphPlugin::ID, activation).unwrap();
         let mut host = PluginHost::new();
         set.mount_with_config(&mut host, &BTreeMap::new())
@@ -120,6 +137,15 @@ mod tests {
             hosted.as_ref(),
             plugin.engine.as_ref().unwrap().as_ref()
         ));
+        let contribution = host
+            .route_contributions()
+            .into_iter()
+            .find(|route| route.plugin_id() == GraphPlugin::ID)
+            .expect("graph plugin contributes its API route surface");
+        assert_eq!(
+            contribution.namespace(),
+            "/api/plugins/phoenix.graph.engine/v1"
+        );
         host.shutdown().await.unwrap();
     }
 
