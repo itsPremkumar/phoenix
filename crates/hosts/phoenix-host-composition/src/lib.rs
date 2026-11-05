@@ -1080,6 +1080,7 @@ pub async fn build_tooling_with(
             id.as_str(),
             phoenix_proactive::ProactivePlugin::ID
                 | phoenix_superagent::SuperagentPlugin::ID
+                | phoenix_scheduler::automations::plugin::AutomationPlugin::ID
                 | phoenix_continuity::ContinuityPlugin::ID
                 | phoenix_concurrency::ConcurrencyPlugin::ID
                 | phoenix_persistence::PersistencePlugin::ID

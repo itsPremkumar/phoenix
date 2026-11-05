@@ -464,6 +464,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             service,
         )?);
     }
+    // Register one shared automation service before composition so its plugin owns both the
+    // service and route. Attach its runtime executor once the composed tool registry is ready.
+    let automation_service = Arc::new(
+        phoenix_automations::AutomationService::new(repos.automations())
+            .with_preflight(phoenix_automations::local_endpoints(&config)),
+    );
+    let automation_plugin = Arc::new(phoenix_automations::plugin::AutomationPlugin::new(
+        automation_service.clone(),
+    ));
+    host_plugins.push(automation_plugin);
     let (tools, mut plugin_host, mut plugin_statuses) = setup::build_tooling_with(
         &config,
         store.clone(),
@@ -678,10 +688,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("startup checkpoint 1: background workers spawned");
     // The scheduler and the HTTP API share one automation service, so a job the API runs is
     // recorded exactly like a job the scheduler runs.
-    let automations = build_automation_service_with_repositories(
+    automation_service.set_executor(build_automation_executor_with_repositories(
         &config,
         store.clone(),
-        repos.automations(),
         memory_repository.clone(),
         repos.goals(),
         repos.runs(),
@@ -690,7 +699,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         repos.audit(),
         models.clone(),
         tools.clone(),
-    );
+    ));
+    let automations = automation_service.as_ref().clone();
     tracing::info!("startup checkpoint 2: automation service built");
     let automation_worker = spawn_automation_scheduler(
         automations.clone(),
@@ -1033,17 +1043,6 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // still read from the activated plugin here for the supervised ticket worker below.
     let proactive_engine = proactive_plugin.engine().await;
 
-    // Mount Automation Plugin routes
-    let automation_service = Arc::new(phoenix_automations::service::AutomationService::new(repos.automations()));
-    if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
-        phoenix_automations::plugin::AutomationPlugin::ID,
-        "/api/plugins/phoenix.automation.core/v1",
-        phoenix_automations::router::create_router(automation_service),
-    ) {
-        let _ = extras.register_plugin_routes(routes);
-        tracing::info!("mounted phoenix.automation.core API routes");
-    }
-
     // Mount Tools Plugin routes
     if let Ok(routes) = phoenix_api::PluginApiRoutes::new(
         phoenix_tools::plugin::ToolsPlugin::ID,
@@ -1205,6 +1204,43 @@ pub fn build_automation_service_with_repositories(
     models: phoenix_models::ModelRouter,
     tools: phoenix_tools::ToolRegistry,
 ) -> phoenix_automations::AutomationService {
+    let executor = build_automation_executor_with_repositories(
+        config,
+        store,
+        memory_repository,
+        goal_repository,
+        run_repository,
+        task_repository,
+        tool_ledger_repository,
+        audit_repository,
+        models,
+        tools,
+    );
+    let endpoints = phoenix_automations::local_endpoints(config);
+    if !endpoints.is_empty() {
+        tracing::info!(
+            count = endpoints.len(),
+            "the scheduler checks the local provider endpoints before a run"
+        );
+    }
+    phoenix_automations::AutomationService::new(automation_repository)
+        .with_executor(executor)
+        .with_preflight(endpoints)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_automation_executor_with_repositories(
+    config: &Config,
+    store: phoenix_storage_surrealdb::Store,
+    memory_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository>,
+    goal_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::GoalRepository>,
+    run_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository>,
+    task_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>,
+    tool_ledger_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository>,
+    audit_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>,
+    models: phoenix_models::ModelRouter,
+    tools: phoenix_tools::ToolRegistry,
+) -> std::sync::Arc<dyn phoenix_automations::AutomationExecutor> {
     let mut agent =
         phoenix_agent::AgentRunner::new(store.clone(), config.clone(), models, tools.clone())
             .with_memory_repository(memory_repository)
@@ -1232,16 +1268,7 @@ pub fn build_automation_service_with_repositories(
         tools,
         workspace,
     ));
-    let endpoints = phoenix_automations::local_endpoints(config);
-    if !endpoints.is_empty() {
-        tracing::info!(
-            count = endpoints.len(),
-            "the scheduler checks the local provider endpoints before a run"
-        );
-    }
-    phoenix_automations::AutomationService::new(automation_repository)
-        .with_executor(executor)
-        .with_preflight(endpoints)
+    executor
 }
 
 /// Spawn a background worker that is restarted when it fails.

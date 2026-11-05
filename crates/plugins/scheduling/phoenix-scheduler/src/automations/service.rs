@@ -183,7 +183,7 @@ pub trait AutomationExecutor: Send + Sync {
 #[derive(Clone)]
 pub struct AutomationService {
     store: Arc<dyn AutomationRepository>,
-    executor: Option<Arc<dyn AutomationExecutor>>,
+    executor: Arc<std::sync::RwLock<Option<Arc<dyn AutomationExecutor>>>>,
     /// The local endpoints checked before a run, if the operator configured any.
     preflight: Arc<Preflight>,
 }
@@ -259,15 +259,25 @@ impl AutomationService {
     pub fn new(store: Arc<dyn AutomationRepository>) -> Self {
         Self {
             store,
-            executor: None,
+            executor: Arc::new(std::sync::RwLock::new(None)),
             preflight: Arc::new(Preflight::default()),
         }
     }
 
     /// Attach the executor that runs jobs.
-    pub fn with_executor(mut self, executor: Arc<dyn AutomationExecutor>) -> Self {
-        self.executor = Some(executor);
+    pub fn with_executor(self, executor: Arc<dyn AutomationExecutor>) -> Self {
+        self.set_executor(executor);
         self
+    }
+
+    /// Attach or replace the executor after the shared service has been registered with the
+    /// plugin host. This lets the API and scheduler retain one service instance while the host
+    /// builds the final tool registry.
+    pub fn set_executor(&self, executor: Arc<dyn AutomationExecutor>) {
+        *self
+            .executor
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(executor);
     }
 
     /// Check the configured local endpoints before a run.
@@ -569,9 +579,14 @@ impl AutomationService {
         } else {
             None
         };
+        let executor = self
+            .executor
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         let outcome = match preflight {
             Some(reason) => ExecutionOutcome::skipped(reason),
-            None => match &self.executor {
+            None => match executor {
                 Some(executor) => executor.execute(job).await,
                 None => ExecutionOutcome::skipped("no automation executor is attached"),
             },
@@ -1118,6 +1133,26 @@ mod tests {
         assert!(job.enabled);
         assert!(job.state.next_run_at.is_some());
         assert_eq!(job.owner_id.as_deref(), Some("owner-1"));
+    }
+
+    #[tokio::test]
+    async fn executor_attached_after_composition_is_shared_by_service_clones() {
+        let dir = tempdir().unwrap();
+        let service = service(&dir, None);
+        let scheduler_handle = service.clone();
+        let job = service
+            .create(request(
+                "shared-executor",
+                Schedule::at(Utc::now() + Duration::minutes(5)),
+            ))
+            .await
+            .unwrap();
+        service.set_executor(RecordingExecutor::new(ExecutionOutcome::ok("done")));
+
+        let run = scheduler_handle.run_now(&job.id).await.unwrap().unwrap();
+
+        assert_eq!(run.status, RunStatus::Ok);
+        assert_eq!(run.output.as_deref(), Some("done"));
     }
 
     #[tokio::test]

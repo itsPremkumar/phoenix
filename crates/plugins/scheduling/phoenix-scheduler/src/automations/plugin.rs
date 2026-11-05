@@ -23,6 +23,7 @@ impl AutomationPlugin {
             "automation.job_store".into(),
         ]);
         manifest.requested_permissions.insert("services.register".into());
+        manifest.requested_permissions.insert("routes.register".into());
         Self { manifest, service }
     }
 
@@ -40,6 +41,12 @@ impl PhoenixPlugin for AutomationPlugin {
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
         context
             .register_service(Self::SERVICE, self.service.clone())
+            .map_err(|e| e.to_string())?;
+        context
+            .register_required_route(
+                "/api/plugins/phoenix.automation.core/v1",
+                crate::automations::router::create_router(self.service.clone()),
+            )
             .map_err(|e| e.to_string())
     }
 }
