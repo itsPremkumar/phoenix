@@ -113,7 +113,13 @@ impl SwarmPlugin {
             "swarm.config".into(),
             "swarm.schema.migration".into(),
         ]);
-        manifest.requested_permissions.insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
+        #[cfg(feature = "server")]
+        manifest
+            .requested_permissions
+            .insert("routes.register".into());
         Self { manifest, store }
     }
 
@@ -135,13 +141,30 @@ impl PhoenixPlugin for SwarmPlugin {
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
         let settings = SwarmPluginSettings::from_value(context.settings())?;
         let config = Arc::new(settings.runtime_config());
-        self.store.migrate().await.map_err(|error| error.to_string())?;
-        context
-            .register_service(Self::STORE_SERVICE, Arc::new(SwarmStoreService(self.store.clone())))
+        self.store
+            .migrate()
+            .await
             .map_err(|error| error.to_string())?;
         context
-            .register_service(Self::CONFIG_SERVICE, Arc::new(SwarmConfigService(config)))
-            .map_err(|error| error.to_string())
+            .register_service(
+                Self::STORE_SERVICE,
+                Arc::new(SwarmStoreService(self.store.clone())),
+            )
+            .map_err(|error| error.to_string())?;
+        context
+            .register_service(
+                Self::CONFIG_SERVICE,
+                Arc::new(SwarmConfigService(config.clone())),
+            )
+            .map_err(|error| error.to_string())?;
+        #[cfg(feature = "server")]
+        context
+            .register_required_route(
+                "/api/plugins/phoenix.swarm/v1",
+                self.api_router(config)?,
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
     }
 
     /// Verify the registered backend remains reachable after activation. This is a
@@ -154,6 +177,49 @@ impl PhoenixPlugin for SwarmPlugin {
             .map(|_| ())
             .map_err(|error| format!("swarm store health probe failed: {error}"))
     }
+}
+
+#[cfg(feature = "server")]
+impl SwarmPlugin {
+    fn api_router(&self, config: Arc<SwarmConfig>) -> Result<axum::Router, String> {
+        let operator_token = std::env::var("PHOENIX_SWARM_OPERATOR_TOKEN")
+            .or_else(|error| match error {
+                std::env::VarError::NotPresent => Ok(generated_swarm_secret()),
+                other => Err(other),
+            })
+            .map_err(|error| {
+                format!("PHOENIX_SWARM_OPERATOR_TOKEN is not valid Unicode: {error}")
+            })?;
+        let identity_secret = std::env::var("PHOENIX_SWARM_IDENTITY_SECRET")
+            .or_else(|error| match error {
+                std::env::VarError::NotPresent => Ok(generated_swarm_secret()),
+                other => Err(other),
+            })
+            .map_err(|error| {
+                format!("PHOENIX_SWARM_IDENTITY_SECRET is not valid Unicode: {error}")
+            })?;
+        if identity_secret.as_bytes().len() < 32 {
+            return Err("PHOENIX_SWARM_IDENTITY_SECRET must contain at least 32 bytes".into());
+        }
+
+        let state = crate::api::SwarmApiState::new(
+            self.store.clone(),
+            config,
+            identity_secret,
+        )
+        .with_operator_token(operator_token.as_str())
+        .map_err(|error| format!("invalid PHOENIX_SWARM_OPERATOR_TOKEN: {error}"))?;
+        Ok(crate::api::plugin_router(state))
+    }
+}
+
+#[cfg(feature = "server")]
+fn generated_swarm_secret() -> String {
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
 }
 
 #[cfg(test)]
@@ -173,10 +239,18 @@ mod tests {
     #[test]
     fn settings_are_backward_compatible_validated_and_storage_neutral() {
         let defaults = SwarmPluginSettings::from_value(&Value::Object(Default::default())).unwrap();
-        assert_eq!(defaults.worker_capacity, SwarmConfig::default().worker_capacity);
+        assert_eq!(
+            defaults.worker_capacity,
+            SwarmConfig::default().worker_capacity
+        );
         assert!(defaults.runtime_config().enable_surrealdb);
         assert!(defaults.runtime_config().surrealdb_endpoint.is_none());
-        assert!(SwarmPluginSettings::from_value(&serde_json::json!({ "replay_batch": 0 })).is_err());
-        assert!(SwarmPluginSettings::from_value(&serde_json::json!({ "operator_token": "secret" })).is_err());
+        assert!(
+            SwarmPluginSettings::from_value(&serde_json::json!({ "replay_batch": 0 })).is_err()
+        );
+        assert!(SwarmPluginSettings::from_value(
+            &serde_json::json!({ "operator_token": "secret" })
+        )
+        .is_err());
     }
 }

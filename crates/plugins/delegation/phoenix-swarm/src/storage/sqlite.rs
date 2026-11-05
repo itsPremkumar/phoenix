@@ -910,6 +910,7 @@ fn proposal_from_row(r: R<'_>) -> rusqlite::Result<PlanProposal> {
 
 #[cfg(test)]
 mod persisted_enum_tests {
+    use crate::storage::SwarmStore;
     use super::{
         event_kind_from, lease_state_from, proposal_status_from, session_status_from,
         trust_from,
