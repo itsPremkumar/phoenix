@@ -437,9 +437,19 @@ async fn run_async(config: Config) -> Result<()> {
             .collect::<Vec<_>>(),
     );
     let mut terminal = ratatui::init();
+    let restore_terminal = RestoreTerminalOnDrop;
     let result = event_loop(&mut terminal, &mut app, &mut agent, &store).await;
-    ratatui::restore();
+    drop(restore_terminal);
     result
+}
+
+/// Restore terminal modes even when the interactive loop unwinds through a panic.
+struct RestoreTerminalOnDrop;
+
+impl Drop for RestoreTerminalOnDrop {
+    fn drop(&mut self) {
+        ratatui::restore();
+    }
 }
 
 async fn event_loop(
