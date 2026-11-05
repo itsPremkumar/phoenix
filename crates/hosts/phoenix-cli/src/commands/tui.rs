@@ -7,7 +7,6 @@
 
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use phoenix_agent::AgentRunner;
 use phoenix_config::Config;
 use phoenix_core::ThreadId;
 use ratatui::layout::{Constraint, Direction, Layout};
@@ -15,7 +14,6 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use ratatui::DefaultTerminal;
-use std::sync::Arc;
 
 /// A row in the transcript.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -402,19 +400,7 @@ pub fn run() -> Result<()> {
 }
 
 async fn run_async(config: Config) -> Result<()> {
-    let (store, _ephemeral) = crate::exec::open_store(&config, false).await?;
-    let usage_sink = Arc::new(crate::usage::StoreUsageSink::new(store.clone()));
-    let models = phoenix_models::build_router(&config, Some(usage_sink), None)
-        .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?;
-    let (tools, _plugin_host, _statuses) =
-        crate::setup::build_tooling(&config, store.clone(), false)
-            .await
-            .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
-    let reviewer = crate::setup::guardian_approval_reviewer(&config, &models);
-    let mut agent = AgentRunner::new(store.clone(), config.clone(), models, tools);
-    if let Some(reviewer) = reviewer {
-        agent = agent.with_approval_reviewer(reviewer);
-    }
+    let mut runtime = super::tui_adapter::TuiRuntimeAdapter::build(&config).await?;
     let model = config
         .default_model
         .clone()
@@ -438,7 +424,8 @@ async fn run_async(config: Config) -> Result<()> {
     );
     let mut terminal = ratatui::init();
     let restore_terminal = RestoreTerminalOnDrop;
-    let result = event_loop(&mut terminal, &mut app, &mut agent, &store).await;
+    let (agent, store) = runtime.agent_and_store();
+    let result = event_loop(&mut terminal, &mut app, agent, store).await;
     drop(restore_terminal);
     result
 }
