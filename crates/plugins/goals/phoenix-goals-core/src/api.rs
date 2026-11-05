@@ -283,6 +283,7 @@ mod tests {
         let repositories = repositories.scoped_to("local");
         (
             RepositoryGoalsService::new(
+                "local",
                 repositories.tasks.clone(),
                 repositories.goals.clone(),
                 Some(repositories.goal_contracts.clone()),

@@ -321,6 +321,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     };
     host_plugins.push(Arc::new(phoenix_goals_core::GoalsPlugin::new(
         phoenix_goals_core::RepositoryGoalsService::new(
+            "local",
             repositories.tasks.clone(),
             repositories.goals.clone(),
             Some(repositories.goal_contracts.clone()),

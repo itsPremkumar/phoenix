@@ -746,6 +746,7 @@ pub async fn build_tooling_with(
     )?;
     let repositories = store.repositories();
     let goals = phoenix_goals_core::RepositoryGoalsService::new(
+        store.owner_id(),
         repositories.tasks.clone(),
         repositories.goals.clone(),
         Some(repositories.goal_contracts.clone()),

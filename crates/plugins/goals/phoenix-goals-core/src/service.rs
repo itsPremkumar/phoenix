@@ -111,12 +111,13 @@ impl RepositoryGoalsService {
     /// their owner in the cross-cutting ownership ledger, as the host API does today.
     /// Per-owner instances come from [`GoalsService::scoped_to`].
     pub fn new(
+        owner: impl Into<String>,
         tasks: Arc<dyn TaskRepository>,
         goals: Arc<dyn GoalRepository>,
         contracts: Option<Arc<dyn GoalContractRepository>>,
         ownership: Option<Arc<dyn OwnershipRepository>>,
     ) -> Arc<Self> {
-        Self::scoped_instance("local", tasks, goals, contracts, ownership)
+        Self::scoped_instance(&owner.into(), tasks, goals, contracts, ownership)
     }
 
     fn scoped_instance(
