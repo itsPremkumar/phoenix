@@ -3188,22 +3188,9 @@ async fn list_routing_decisions(
         .clone()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
     match repository.list_routing_decisions(limit).await {
-        Ok(decisions) => Json(json!({
-            "data": decisions.into_iter().map(|decision| json!({
-                "id": decision.id,
-                "run_id": decision.run_id,
-                "parent_run_id": decision.parent_run_id,
-                "task_digest": decision.task_digest,
-                "required_capabilities": decision.required_capabilities,
-                "candidates": decision.candidates,
-                "selected_bot_id": decision.selected_bot_id,
-                "selected_bot_name": decision.selected_bot_name,
-                "method": decision.method,
-                "reason": decision.reason,
-                "created_at": decision.created_at,
-            })).collect::<Vec<_>>(),
-        }))
-        .into_response(),
+        Ok(decisions) => {
+            Json(phoenix_workforce::routing_decisions_json(decisions)).into_response()
+        }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }

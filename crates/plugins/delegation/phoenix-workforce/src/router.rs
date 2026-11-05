@@ -3,12 +3,15 @@
 //! Exposes namespaced endpoints under `/api/plugins/phoenix.workforce.core/v1/*`.
 
 use axum::{
-    extract::{Path, State},
+    extract::{Extension, Path, Query, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
 use chrono::Utc;
+use phoenix_security::identity::{Action, Permission, Principal, RbacPolicy, Resource};
+use phoenix_storage_surrealdb::{RoutingDecisionRow, RoutingRepository};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -37,6 +40,74 @@ pub fn create_router(roster: Arc<WorkforceRoster>) -> Router {
         .route("/roster", get(list_roster).post(register_worker))
         .route("/roster/{id}", get(get_worker))
         .with_state(state)
+}
+
+#[derive(Clone)]
+struct RoutingApiState {
+    repository: Arc<dyn RoutingRepository>,
+    policy: Arc<RbacPolicy>,
+}
+
+#[derive(Deserialize)]
+struct RoutingDecisionQuery {
+    limit: Option<usize>,
+}
+
+/// Add the durable routing-decision surface to the workforce plugin router.
+pub fn create_router_with_routing(
+    roster: Arc<WorkforceRoster>,
+    repository: Arc<dyn RoutingRepository>,
+    policy: Arc<RbacPolicy>,
+) -> Router {
+    let routing_state = RoutingApiState { repository, policy };
+    create_router(roster).merge(
+        Router::new()
+            .route("/routing/decisions", get(list_routing_decisions))
+            .with_state(routing_state),
+    )
+}
+
+/// Serialize routing-decision rows for both the plugin route and the compatibility API.
+pub fn routing_decisions_json(decisions: Vec<RoutingDecisionRow>) -> Value {
+    json!({
+        "data": decisions.into_iter().map(|decision| json!({
+            "id": decision.id,
+            "run_id": decision.run_id,
+            "parent_run_id": decision.parent_run_id,
+            "task_digest": decision.task_digest,
+            "required_capabilities": decision.required_capabilities,
+            "candidates": decision.candidates,
+            "selected_bot_id": decision.selected_bot_id,
+            "selected_bot_name": decision.selected_bot_name,
+            "method": decision.method,
+            "reason": decision.reason,
+            "created_at": decision.created_at,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+async fn list_routing_decisions(
+    State(state): State<RoutingApiState>,
+    Extension(principal): Extension<Principal>,
+    Query(query): Query<RoutingDecisionQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    if !state
+        .policy
+        .allows(&principal, Permission::new(Resource::Bots, Action::Read))
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let limit = query.limit.unwrap_or(50).clamp(1, 500);
+    let repository = if principal.can_own_resources() {
+        state.repository.scoped_to(&principal.id.to_string())
+    } else {
+        state.repository
+    };
+    let decisions = repository
+        .list_routing_decisions(limit)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(routing_decisions_json(decisions)))
 }
 
 async fn health_check() -> Response {
@@ -80,4 +151,13 @@ async fn register_worker(
     };
     let registered = state.roster.register(spec);
     Json(json!(registered)).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn routing_decisions_keep_the_legacy_data_envelope() {
+        let report = super::routing_decisions_json(Vec::new());
+        assert_eq!(report["data"], serde_json::json!([]));
+    }
 }

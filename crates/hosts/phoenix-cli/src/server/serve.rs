@@ -287,7 +287,11 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             .with_model_call(proactive_model_call.clone()),
     );
     let governance_plugin = Arc::new(phoenix_governance::GovernancePlugin::new());
-    let workforce_plugin = Arc::new(phoenix_workforce::WorkforcePlugin::new());
+    let workforce_plugin = Arc::new(
+        phoenix_workforce::WorkforcePlugin::new()
+            .with_routing_repository(repos.routing())
+            .with_policy(phoenix_api::auth::build_policy(&config)?),
+    );
     let bot_plugin = Arc::new(phoenix_bot::PhoenixBotPlugin::new(bot_service.clone()));
     let kanban_plugin = Arc::new(
         phoenix_kanban::KanbanPlugin::new().with_service(kanban_service.clone()),

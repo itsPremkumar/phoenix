@@ -11,6 +11,7 @@ phoenix-bot.workspace = true
 phoenix-plugins.workspace = true
 phoenix-core.workspace = true
 phoenix-storage-surrealdb.workspace = true
+phoenix-security.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 chrono.workspace = true

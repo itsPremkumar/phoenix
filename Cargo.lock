@@ -10192,6 +10192,7 @@ dependencies = [
  "phoenix-bot",
  "phoenix-core",
  "phoenix-plugins",
+ "phoenix-security",
  "phoenix-storage-surrealdb",
  "serde",
  "serde_json",

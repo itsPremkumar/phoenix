@@ -21,11 +21,16 @@ use std::sync::Arc;
 pub use bots::{BotProfile, KillSwitchState};
 pub use councils::{CouncilCase, CouncilRegistry};
 pub use roster::{WorkerSpec, WorkforceRoster};
-pub use router::{create_router, WorkforceApiState};
+pub use router::{
+    create_router, create_router_with_routing, routing_decisions_json, WorkforceApiState,
+};
 pub use war_room::WarRoomSession;
+use phoenix_security::identity::RbacPolicy;
 
 pub struct WorkforcePlugin {
     roster: Arc<WorkforceRoster>,
+    routing_repository: Option<Arc<dyn phoenix_storage_surrealdb::RoutingRepository>>,
+    policy: Arc<RbacPolicy>,
 }
 
 impl Default for WorkforcePlugin {
@@ -41,11 +46,28 @@ impl WorkforcePlugin {
     pub fn new() -> Self {
         Self {
             roster: Arc::new(WorkforceRoster::new()),
+            routing_repository: None,
+            policy: Arc::new(RbacPolicy::default_policy()),
         }
     }
 
     pub fn roster(&self) -> Arc<WorkforceRoster> {
         self.roster.clone()
+    }
+
+    /// Attach the durable routing ledger used by the plugin's routing diagnostics route.
+    pub fn with_routing_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage_surrealdb::RoutingRepository>,
+    ) -> Self {
+        self.routing_repository = Some(repository);
+        self
+    }
+
+    /// Use the host's configured authorization policy for plugin-owned HTTP reads.
+    pub fn with_policy(mut self, policy: RbacPolicy) -> Self {
+        self.policy = Arc::new(policy);
+        self
     }
 }
 
@@ -114,6 +136,7 @@ impl PhoenixPlugin for WorkforcePlugin {
             "workforce.roster".into(),
             "workforce.war_room".into(),
             "workforce.councils".into(),
+            "workforce.routing_diagnostics.read".into(),
         ]);
         manifest.requested_permissions.extend([
             "agents.workforce".into(),
@@ -131,10 +154,18 @@ impl PhoenixPlugin for WorkforcePlugin {
         }));
         // The roster's HTTP surface is plugin-owned, required, and shares this plugin's own
         // roster; a host that cannot mount it fails this activation.
+        let router = match self.routing_repository.as_ref() {
+            Some(repository) => crate::create_router_with_routing(
+                self.roster.clone(),
+                repository.clone(),
+                self.policy.clone(),
+            ),
+            None => crate::create_router(self.roster.clone()),
+        };
         context
             .register_required_route(
                 format!("/api/plugins/{}/v1", Self::ID),
-                crate::create_router(self.roster.clone()),
+                router,
             )
             .map_err(|error| error.to_string())?;
         tracing::info!(plugin = Self::ID, "workforce plugin activated");
