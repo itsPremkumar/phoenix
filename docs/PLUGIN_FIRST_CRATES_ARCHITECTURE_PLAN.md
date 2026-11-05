@@ -295,8 +295,100 @@ The current workspace has roughly 160 crate directories and more package manifes
 | `phoenix-evolution`, `phoenix-skill-evolution`, `phoenix-learning`, `phoenix-harness`, `phoenix-epistemic`, `phoenix-research`, `phoenix-brain` | `plugins/learning/` | Share evidence, lineage, and promotion contracts. Self-modification never gains implicit execution or promotion authority. |
 | `phoenix-governance`, `phoenix-evals`, `phoenix-decisions`, `phoenix-hooks`, `phoenix-vitals` | `plugins/governance/` and `plugins/diagnostics/` | Keep policy enforcement in host security; optional plugins provide audit/evaluation/UI/workflow capabilities. Avoid duplicate decisions ownership. |
 | `phoenix-a2a`, `phoenix-acp`, `phoenix-acp-macros`, `phoenix-gateway`, `phoenix-extensions` | `plugins/protocols/` | Protocol implementations are adapters; shared wire types/macros remain contracts/support crates. |
-| `phoenix-tui`, `phoenix-tui-*`, `phoenix-palette`, `phoenix-ansi-escape`, `phoenix-terminal-detection`, `phoenix-localization`, `phoenix-agent-terminal-ui` | `plugins/desktop/` plus TUI host | Keep terminal rendering libraries shared; make optional panels/plugins only where lifecycle/settings are independent. Avoid two canonical palette/style implementations. |
+| `phoenix-tui`, `phoenix-tui-*`, `phoenix-palette`, `phoenix-ansi-escape`, `phoenix-terminal-detection`, `phoenix-localization`, `phoenix-agent-terminal-ui` | `plugins/desktop/` plus CLI host adapter | Keep `phoenix-agent-terminal-ui` as the interactive agent UI and `phoenix-tui` as shared presentation support. The CLI owns startup/command dispatch and connects through an adapter; keep compatibility crates forwarding until callers migrate. Compare palette/theme APIs before consolidating; do not merge UI with process/PTY execution. |
 | `phoenix-diagnostics`, `phoenix-file-search`, `phoenix-file-watcher`, `phoenix-tcp-tunnel`, `phoenix-vitals` | `plugins/diagnostics/` or platform support | Decide whether each is user-facing independent capability or internal support; do not duplicate file search across diagnostics and filesystem tools. |
+
+### CLI and terminal UI consolidation plan
+
+This is a staged, feature-preserving migration proposal based on the current
+checkout. It does not claim the CLI and agent TUI are already unified.
+
+#### Current boundaries and migration constraints
+
+- `phoenix-cli` is the host entry point. `phoenix tui` is currently a no-argument
+  command dispatched from the CLI, while its implementation lives at
+  `crates/hosts/phoenix-cli/src/server/tui.rs`. Keep the command name, no-argument
+  contract, help behavior, and exit behavior stable.
+- `phoenix-agent-terminal-ui` is the feature-rich interactive agent UI and has
+  daemon and direct transport modules. It should not depend on CLI or server
+  internals. The CLI should provide runtime composition through a narrow
+  adapter under its command surface (for example `src/tui_adapter.rs`), not
+  under `server/`.
+- `phoenix-tui` is shared terminal presentation support: palette/style,
+  rendering, permission UI, session picker, usage overlay, terminal detection,
+  and related helpers. Reuse shared components where behavior matches; keep
+  agent-specific screens and interactions in the agent UI.
+- `phoenix-unified-exec` is a process/PTY execution backend used by
+  `phoenix-tools`; it is not a UI crate and must not be folded into CLI/TUI.
+  Interactive UI consumes tool/run events through the runtime interface while
+  execution remains under the existing policy, approval, sandbox, and bounded
+  output path.
+- The CLI currently declares Ratatui 0.29 and Crossterm 0.28; the desktop UI
+  crates use Ratatui 0.30 and Crossterm 0.29. Record and test the selected crate
+  boundary/version alignment. Do not downgrade the desktop crates to preserve
+  the CLI's standalone UI implementation.
+- Theme code exists in three places: the CLI's six-role theme,
+  `phoenix-agent-terminal-ui`'s product theme, and `phoenix-tui`'s style/palette
+  APIs. Compare actual semantics before consolidating. `phoenix-tui` exposes
+  palette theme data (including `UiTheme`); do not assume a
+  `phoenix_tui::style::Theme` type exists. Preserve product-specific behavior
+  through explicit mapping or extension.
+- Preserve the CLI TUI's `orchestrator.tui.theme` and
+  `orchestrator.tui.keymap` behavior and dotenv loading. The current TUI uses
+  `Config::load().unwrap_or_default()`; explicitly decide whether to preserve
+  that fallback or change it as a separately reviewed behavior change.
+- Verify approvals end to end. The CLI TUI constructs an `AgentRunner` with the
+  guardian reviewer and records operator decisions through the store. The
+  adapter must preserve the same authorization, policy, audit, and failure
+  behavior as other execution paths; a matching prompt alone is not proof.
+- Treat terminal restoration as safety-critical. Verify normal exit, returned
+  errors, panic, suspend, and resume for both implementations before switching
+  the command. Do not assume a restore call after the event loop covers panic.
+
+#### Staged migration
+
+1. **Inventory parity.** List commands, interactions, config, approval,
+   session, model, usage, diff, status, terminal lifecycle, and error behavior
+   from both UIs. Record which implementation owns each and identify callers
+   and tests before moving code.
+2. **Define the adapter contract.** Specify session start/resume, message
+   submission, assistant/tool event streaming, cancellation, model changes,
+   approvals, session metadata, usage, diffs, and status. Keep server startup
+   and runtime construction in the host; keep presentation in the UI.
+3. **Harden lifecycle and approval paths.** Add or confirm parity tests for
+   terminal restoration, suspend/resume, approval decisions, policy errors,
+   and cancellation before routing users to the new path.
+4. **Migrate incrementally.** Keep the existing CLI implementation available
+   while the agent TUI adapter adopts behavior in this order: terminal setup;
+   conversation and streaming; tool events; approvals; cancellation; model and
+   session behavior; slash commands and usage; diffs and status; error/resize
+   handling. Add focused tests per feature.
+5. **Unify shared presentation.** Compare the CLI and agent themes against
+   `phoenix-tui` palette roles and `UiTheme`; share only common primitives and
+   retain agent-specific theme options. Align terminal library versions at
+   intentional crate boundaries and test the backend used by each UI.
+6. **Switch the command after parity.** Route the existing no-argument
+   `phoenix tui` command through the CLI adapter only after checklist coverage
+   and tests show the current behavior is preserved. Keep a forwarding API if
+   callers still use the old implementation.
+7. **Migrate compatibility callers separately.** Keep `phoenix-tui-*` shims
+   under `compat/` during this task. Move callers to `phoenix-tui` only after
+   inventory; retire shims in a later, separately scoped change.
+
+#### Acceptance gates
+
+- The no-argument `phoenix tui` command, help, errors, and exit behavior remain
+  compatible.
+- Every inventoried TUI feature is present and tested on the canonical agent
+  UI path; no feature is removed based on name or apparent overlap alone.
+- Configuration and dotenv behavior, session persistence, streaming,
+  cancellation, approvals, and policy enforcement are verified through the
+  real runtime adapter.
+- Terminal restoration passes normal, error, panic, suspend, and resume paths.
+- `phoenix-unified-exec` remains in the execution/tool path, and compatibility
+  crate callers continue to work during migration.
+- Targeted crate checks, headless UI tests, adapter tests, and a manual CLI TUI
+  smoke run pass. A successful build alone does not prove runtime parity.
 
 ### Compatibility, unfinished, and duplicate implementation audit list
 
