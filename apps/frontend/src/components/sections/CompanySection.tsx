@@ -42,6 +42,7 @@ import { Section, Btn, Badge, EmptyState, ErrorBox, Field, Notice, inputCls } fr
 import { serverReason } from "@/lib/server-reasons";
 import * as api from "@/lib/company";
 import type { CompanySummary, Overview, TickRecord } from "@/lib/company";
+import { CompanyWorkspacePanel } from "@/components/workspace/CompanyWorkspacePanel";
 
 type Panel =
   | "overview"
@@ -95,6 +96,8 @@ export function CompanySection(props: {
   const [loadingList, setLoadingList] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel>("overview");
+  const [directory, setDirectory] = useState<"workspaces" | "company-os">("workspaces");
+  const [showCreate, setShowCreate] = useState(false);
   /**
    * Why the last company request was not applied, or null.
    *
@@ -146,6 +149,22 @@ export function CompanySection(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.openCompanyRequest, companies]);
 
+  if (directory === "workspaces") {
+    return (
+      <Section
+        title="Companies"
+        hint="Company workspaces with bots, projects, kanban boards, group rooms and direct chats."
+        actions={
+          <Btn variant="ghost" onClick={() => setDirectory("company-os")}>
+            Company OS
+          </Btn>
+        }
+      >
+        <CompanyWorkspacePanel />
+      </Section>
+    );
+  }
+
   if (loadingList) {
     return (
       <Section title="Companies" hint="Loading your portfolio…">
@@ -162,10 +181,13 @@ export function CompanySection(props: {
       hint="Autonomous organizations with their own charter, workforce, projects, board and perpetual loop."
       actions={
         <>
+          <Btn variant="ghost" onClick={() => setDirectory("workspaces")}>
+            Company workspaces
+          </Btn>
           <Btn variant="ghost" onClick={loadList}>
             <RefreshCw className="size-3.5" /> Refresh
           </Btn>
-          <Btn onClick={() => setPanel("overview")}>
+          <Btn onClick={() => setShowCreate((open) => !open)}>
             <Plus className="size-3.5" /> New company
           </Btn>
         </>
@@ -227,7 +249,7 @@ export function CompanySection(props: {
         )
       )}
 
-      {selectedId === null && companies.length === 0 && !listError && <NewCompanyForm onCreated={loadList} />}
+      {showCreate && <NewCompanyForm onCreated={async () => { setShowCreate(false); await loadList(); }} />}
     </Section>
   );
 }

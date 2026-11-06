@@ -17,6 +17,7 @@ phoenix-config.workspace = true
 phoenix-continuity.workspace = true
 phoenix-concurrency.workspace = true
 phoenix-core.workspace = true
+phoenix-decisions.workspace = true
 phoenix-evolution.workspace = true
 phoenix-execpolicy.workspace = true
 phoenix-fleet.workspace = true

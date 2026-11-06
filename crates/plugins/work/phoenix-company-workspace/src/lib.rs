@@ -418,6 +418,9 @@ pub struct RoomSummary {
     pub purpose: String,
     /// Mode.
     pub mode: String,
+    /// Room kind, such as a group channel or a one-to-one chat.
+    #[serde(default)]
+    pub category: Option<String>,
     /// Member count.
     pub members: usize,
     /// Message count.
@@ -444,8 +447,9 @@ struct WorkspaceState {
 /// The workspace service.
 pub struct CompanyWorkspace {
     repository: Arc<dyn CompanyPluginRepository>,
-    state: Mutex<WorkspaceState>,
+    state: Arc<Mutex<WorkspaceState>>,
     snapshots: Mutex<Option<Arc<dyn SnapshotStore>>>,
+    snapshot_writes: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl std::fmt::Debug for CompanyWorkspace {
@@ -459,8 +463,9 @@ impl CompanyWorkspace {
     pub fn new(repository: Arc<dyn CompanyPluginRepository>) -> Self {
         Self {
             repository,
-            state: Mutex::new(WorkspaceState::default()),
+            state: Arc::new(Mutex::new(WorkspaceState::default())),
             snapshots: Mutex::new(None),
+            snapshot_writes: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -639,7 +644,9 @@ impl CompanyWorkspace {
 
         let mut board = KanbanBoard::new(format!("board-{slug}"), plan.board_name.clone());
         let mut rooms: Vec<CompanyRoom> = Vec::new();
-        let members: Vec<String> = bots.iter().map(|bot| bot.id.clone()).collect();
+        let members: Vec<String> = std::iter::once(HUMAN.to_string())
+            .chain(bots.iter().map(|bot| bot.id.clone()))
+            .collect();
         for (room_index, plan_room) in plan.rooms.iter().enumerate() {
             let mut room = GroupRoom::new(plan_room.name.clone(), members.clone());
             room.mode = parse_mode(&plan_room.mode);
@@ -810,6 +817,7 @@ impl CompanyWorkspace {
                         name: entry.room.name.clone(),
                         purpose: entry.room.description.clone().unwrap_or_default(),
                         mode: format!("{:?}", entry.room.mode).to_lowercase(),
+                        category: entry.room.category.clone(),
                         members: entry.room.members.len(),
                         messages: entry.messages.len(),
                     })
@@ -899,7 +907,11 @@ impl CompanyWorkspace {
             id: format!("prj-{sequence}"),
             company_id: company_id.to_string(),
             name: name.clone(),
-            summary: request.summary.clone(),
+            summary: if request.summary.trim().is_empty() {
+                format!("Workstream for {name}")
+            } else {
+                request.summary.trim().to_string()
+            },
             status: ProjectStatus::Planned,
             lead_bot: request.lead_bot,
             milestones: vec![Milestone {
@@ -914,10 +926,10 @@ impl CompanyWorkspace {
             .entry(company_id.to_string())
             .or_default()
             .push(project.clone());
-        let mut room = GroupRoom::new(
-            format!("project-{}", slug_for(&name)),
-            bots.iter().map(|bot| bot.id.clone()).collect(),
-        );
+        let room_members = std::iter::once(HUMAN.to_string())
+            .chain(bots.iter().map(|bot| bot.id.clone()))
+            .collect();
+        let mut room = GroupRoom::new(format!("project-{}", slug_for(&name)), room_members);
         room.mode = RoomMode::RoundRobin;
         room.description = Some(format!("Delivery room for {name}"));
         room.category = Some("project".into());
@@ -930,6 +942,14 @@ impl CompanyWorkspace {
                 room,
                 messages: Vec::new(),
             });
+        drop(state);
+        self.push_audit(
+            company_id,
+            SYSTEM,
+            "project.created",
+            &project.id,
+            Some(project.name.clone()),
+        );
         Ok(project)
     }
 
@@ -1191,6 +1211,50 @@ impl CompanyWorkspace {
             .ok_or_else(|| WorkspaceError::UnknownRoom(name.to_string()))
     }
 
+    /// Open or create a company-scoped one-to-one room between the operator and one bot.
+    /// The stable room id makes retries idempotent and keeps direct messages inside the
+    /// owning company's snapshot and access boundary.
+    pub fn direct_room(&self, company_id: &str, bot_id: &str) -> Result<CompanyRoom, WorkspaceError> {
+        let bot = self
+            .bots(company_id)?
+            .into_iter()
+            .find(|bot| bot.id == bot_id)
+            .ok_or_else(|| WorkspaceError::UnknownBot(bot_id.to_string()))?;
+        let room_name = format!("direct-{}", slugify(&bot.id));
+        {
+            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            if let Some(room) = state
+                .rooms
+                .get(company_id)
+                .and_then(|rooms| rooms.iter().find(|entry| entry.room.name == room_name))
+            {
+                return Ok(room.clone());
+            }
+        }
+
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let rooms = state
+            .rooms
+            .get_mut(company_id)
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+        // Another concurrent request may have opened the same room after the first check.
+        if let Some(room) = rooms.iter().find(|entry| entry.room.name == room_name) {
+            return Ok(room.clone());
+        }
+        let mut room = GroupRoom::new(room_name.clone(), vec![HUMAN.to_string(), bot.id.clone()]);
+        room.category = Some("direct".into());
+        room.description = Some(format!("Private conversation with {}", bot.name));
+        let entry = CompanyRoom {
+            company_id: company_id.to_string(),
+            room,
+            messages: Vec::new(),
+        };
+        rooms.push(entry.clone());
+        drop(state);
+        self.push_audit(company_id, HUMAN, "direct_room.opened", &room_name, Some(bot.id));
+        Ok(entry)
+    }
+
     /// Post one message.
     pub fn post_message(
         &self,
@@ -1213,6 +1277,18 @@ impl CompanyWorkspace {
                 .unwrap_or(false);
         if !owns_sender {
             return Err(WorkspaceError::UnknownBot(sender.to_string()));
+        }
+        let room = state
+            .rooms
+            .get(company_id)
+            .and_then(|rooms| rooms.iter().find(|entry| entry.room.name == room_name))
+            .ok_or_else(|| WorkspaceError::UnknownRoom(room_name.to_string()))?;
+        if sender != SYSTEM && !room.room.members.iter().any(|member| member == sender) {
+            return Err(WorkspaceError::Denied {
+                member: sender.to_string(),
+                capability: "post messages to this room",
+                company: company_id.to_string(),
+            });
         }
         let sequence = {
             state.sequence += 1;

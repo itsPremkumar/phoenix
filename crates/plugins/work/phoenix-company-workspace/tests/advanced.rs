@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use phoenix_company_workspace::{
     AutomationRule, Capability, CompanyPolicy, CompanyWorkspace, InMemoryCompanyRepository, Member,
-    NewCard, ProvisionRequest, Role, Trigger, Action, WorkspaceError,
+    MemorySnapshotStore, NewCard, NewProject, ProvisionRequest, Role, SnapshotStore, Trigger, Action,
+    WorkspaceError,
 };
 use phoenix_kanban::CardStatus;
 
@@ -27,6 +28,77 @@ async fn company(workspace: &CompanyWorkspace) -> phoenix_company::CompanySpec {
         .provision(request("Alpha Works", "software_agency"))
         .await
         .unwrap()
+}
+
+#[tokio::test]
+async fn direct_chat_is_company_scoped_idempotent_and_messageable() {
+    let snapshots = Arc::new(MemorySnapshotStore::new());
+    let workspace = CompanyWorkspace::new(Arc::new(InMemoryCompanyRepository::new()));
+    workspace.attach_store(snapshots.clone());
+    let company = company(&workspace).await;
+    let bot = workspace.bots(&company.company_id).unwrap().remove(0);
+
+    let first = workspace.direct_room(&company.company_id, &bot.id).unwrap();
+    let second = workspace.direct_room(&company.company_id, &bot.id).unwrap();
+    assert_eq!(first.room.name, second.room.name);
+    assert_eq!(first.room.category.as_deref(), Some("direct"));
+    assert_eq!(first.room.members, vec!["human", bot.id.as_str()]);
+    let other_bot = workspace.bots(&company.company_id).unwrap()[1].id.clone();
+    assert!(matches!(
+        workspace.post_message(&company.company_id, &first.room.name, &other_bot, "not invited"),
+        Err(WorkspaceError::Denied { .. })
+    ));
+
+    workspace
+        .post_message(&company.company_id, &first.room.name, "human", "Can you review this card?")
+        .unwrap();
+    workspace
+        .create_project(
+            &company.company_id,
+            NewProject {
+                name: "Direct chat persistence".into(),
+                summary: String::new(),
+                lead_bot: Some(bot.id.clone()),
+            },
+        )
+        .unwrap();
+    workspace.save_now(&company.company_id).await.unwrap();
+    let mut legacy_snapshot = workspace.snapshot(&company.company_id).unwrap();
+    legacy_snapshot
+        .rooms
+        .iter_mut()
+        .find(|room| room.room.name == "general")
+        .unwrap()
+        .room
+        .remove_member("human");
+    snapshots
+        .put(
+            &format!("company.workspace:{}", company.company_id),
+            &serde_json::to_string(&legacy_snapshot).unwrap(),
+        )
+        .await
+        .unwrap();
+    let transcript = workspace.room(&company.company_id, &first.room.name).unwrap();
+    assert_eq!(transcript.messages.len(), 1);
+    assert_eq!(transcript.messages[0].content, "Can you review this card?");
+
+    assert!(matches!(
+        workspace.direct_room(&company.company_id, "bot-from-another-company"),
+        Err(WorkspaceError::UnknownBot(_))
+    ));
+
+    let restored = CompanyWorkspace::new(Arc::new(InMemoryCompanyRepository::new()));
+    restored.attach_store(snapshots);
+    assert_eq!(restored.restore().await.unwrap(), 1);
+    assert_eq!(restored.room(&company.company_id, &first.room.name).unwrap().messages.len(), 1);
+    assert!(restored.projects(&company.company_id).unwrap().iter().any(|p| p.name == "Direct chat persistence"));
+    restored
+        .post_message(&company.company_id, "general", "human", "Legacy group still accepts its operator.")
+        .unwrap();
+    assert!(matches!(
+        restored.post_message(&company.company_id, &first.room.name, &other_bot, "still not invited"),
+        Err(WorkspaceError::Denied { .. })
+    ));
 }
 
 fn card(title: &str, status: &str) -> NewCard {

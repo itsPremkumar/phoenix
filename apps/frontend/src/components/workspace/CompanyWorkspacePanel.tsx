@@ -60,6 +60,11 @@ export function CompanyWorkspacePanel({ api }: { api?: WorkspaceApi }) {
   const [analytics, setAnalytics] = useState<CompanyAnalytics | null>(null);
   const [room, setRoom] = useState<CompanyRoom | null>(null);
   const [draft, setDraft] = useState("");
+  const [companyName, setCompanyName] = useState("");
+  const [blueprint, setBlueprint] = useState("software_agency");
+  const [tagline, setTagline] = useState("");
+  const [projectName, setProjectName] = useState("");
+  const [cardTitle, setCardTitle] = useState("");
   const [tab, setTab] = useState<Tab>("bots");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -105,6 +110,10 @@ export function CompanyWorkspacePanel({ api }: { api?: WorkspaceApi }) {
     [client],
   );
 
+  useEffect(() => {
+    if (!selected && companies[0]) void open(companies[0].slug);
+  }, [companies, open, selected]);
+
   const seed = useCallback(async () => {
     setBusy(true);
     try {
@@ -119,6 +128,31 @@ export function CompanyWorkspacePanel({ api }: { api?: WorkspaceApi }) {
     }
   }, [client, open, refresh]);
 
+  const createCompany = useCallback(async () => {
+    if (!companyName.trim()) {
+      setError("Enter a company name.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await client.createCompany({
+        name: companyName.trim(),
+        blueprint,
+        tagline: tagline.trim() || undefined,
+      });
+      setCompanyName("");
+      setTagline("");
+      const rows = await refresh();
+      const created = rows.find((company) => company.slug === result.company.slug);
+      if (created) await open(created.slug);
+      else setError("Company was created, but it was not returned by the refreshed list.");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not create the company.");
+    } finally {
+      setBusy(false);
+    }
+  }, [blueprint, client, companyName, open, refresh, tagline]);
+
   const openRoom = useCallback(
     async (name: string) => {
       if (!selected) return;
@@ -130,6 +164,59 @@ export function CompanyWorkspacePanel({ api }: { api?: WorkspaceApi }) {
     },
     [client, selected],
   );
+
+  const openDirect = useCallback(
+    async (bot: Bot) => {
+      if (!selected) return;
+      setBusy(true);
+      try {
+        setRoom(await client.directRoom(selected, bot.id));
+        setView(await client.workspace(selected));
+        setTab("rooms");
+        setError(null);
+      } catch (failure) {
+        setError(failure instanceof Error ? failure.message : "Could not open the direct chat.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client, selected],
+  );
+
+  const createProject = useCallback(async () => {
+    if (!selected || !projectName.trim()) return;
+    setBusy(true);
+    try {
+      await client.createProject(selected, { name: projectName.trim() });
+      setProjectName("");
+      setView(await client.workspace(selected));
+      setError(null);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not create the project.");
+    } finally {
+      setBusy(false);
+    }
+  }, [client, projectName, selected]);
+
+  const createCard = useCallback(async () => {
+    if (!selected || !cardTitle.trim()) return;
+    setBusy(true);
+    try {
+      await client.createCard(selected, { title: cardTitle.trim() });
+      setCardTitle("");
+      const [nextView, nextAnalytics] = await Promise.all([
+        client.workspace(selected),
+        client.analytics(selected),
+      ]);
+      setView(nextView);
+      setAnalytics(nextAnalytics);
+      setError(null);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not create the kanban card.");
+    } finally {
+      setBusy(false);
+    }
+  }, [cardTitle, client, selected]);
 
   const send = useCallback(async () => {
     if (!selected || !room || draft.trim().length === 0) return;
@@ -172,6 +259,36 @@ export function CompanyWorkspacePanel({ api }: { api?: WorkspaceApi }) {
             Seed demo
           </button>
         </header>
+        <div style={{ display: "grid", gap: 6, padding: 10, border: "1px solid rgba(127,127,127,0.25)", borderRadius: 10 }}>
+          <strong style={{ fontSize: 12 }}>Create a company</strong>
+          <input
+            aria-label="Company name"
+            value={companyName}
+            onChange={(event) => setCompanyName(event.target.value)}
+            placeholder="Company name"
+            style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid rgba(127,127,127,0.3)" }}
+          />
+          <select
+            aria-label="Company blueprint"
+            value={blueprint}
+            onChange={(event) => setBlueprint(event.target.value)}
+            style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid rgba(127,127,127,0.3)" }}
+          >
+            <option value="software_agency">Software agency</option>
+            <option value="design_studio">Design studio</option>
+            <option value="research_lab">Research lab</option>
+          </select>
+          <input
+            aria-label="Company tagline"
+            value={tagline}
+            onChange={(event) => setTagline(event.target.value)}
+            placeholder="Tagline (optional)"
+            style={{ padding: "7px 9px", borderRadius: 7, border: "1px solid rgba(127,127,127,0.3)" }}
+          />
+          <button type="button" onClick={() => void createCompany()} disabled={busy || !companyName.trim()} style={styles.tab(true)}>
+            Create company
+          </button>
+        </div>
         {companies.length === 0 && <p style={styles.muted}>No companies yet.</p>}
         {companies.map((company) => (
           <button
@@ -225,25 +342,54 @@ export function CompanyWorkspacePanel({ api }: { api?: WorkspaceApi }) {
             {tab === "bots" && (
               <div style={styles.grid}>
                 {view.bots.map((bot) => (
-                  <BotCard key={bot.id} bot={bot} />
+                  <BotCard key={bot.id} bot={bot} onMessage={() => void openDirect(bot)} />
                 ))}
               </div>
             )}
 
             {tab === "projects" && (
-              <div style={styles.grid}>
-                {view.projects.map((project) => (
-                  <article key={project.id} style={styles.card}>
-                    <strong>{project.name}</strong>
-                    <p style={styles.muted}>{project.summary}</p>
-                    <span style={styles.muted}>{project.status.replace("_", " ")}</span>
-                  </article>
-                ))}
+              <div style={{ display: "grid", gap: 12 }}>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input
+                    aria-label="New project name"
+                    value={projectName}
+                    onChange={(event) => setProjectName(event.target.value)}
+                    onKeyDown={(event) => { if (event.key === "Enter") void createProject(); }}
+                    placeholder="New project name"
+                    style={{ flex: 1, padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(127,127,127,0.3)" }}
+                  />
+                  <button type="button" style={styles.tab(true)} disabled={busy || !projectName.trim()} onClick={() => void createProject()}>
+                    Add project
+                  </button>
+                </div>
+                <div style={styles.grid}>
+                  {view.projects.map((project) => (
+                    <article key={project.id} style={styles.card}>
+                      <strong>{project.name}</strong>
+                      <p style={styles.muted}>{project.summary}</p>
+                      <span style={styles.muted}>{project.status.replace("_", " ")}</span>
+                    </article>
+                  ))}
+                </div>
               </div>
             )}
 
             {tab === "board" && (
-              <div style={styles.grid}>
+              <div style={{ display: "grid", gap: 12 }}>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input
+                    aria-label="New kanban card title"
+                    value={cardTitle}
+                    onChange={(event) => setCardTitle(event.target.value)}
+                    onKeyDown={(event) => { if (event.key === "Enter") void createCard(); }}
+                    placeholder="New kanban card"
+                    style={{ flex: 1, padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(127,127,127,0.3)" }}
+                  />
+                  <button type="button" style={styles.tab(true)} disabled={busy || !cardTitle.trim()} onClick={() => void createCard()}>
+                    Add card
+                  </button>
+                </div>
+                <div style={styles.grid}>
                 {view.board.columns.map((column) => {
                   const cards = view.board.cards.filter((card) => card.column_id === column.id);
                   return (
@@ -280,6 +426,7 @@ export function CompanyWorkspacePanel({ api }: { api?: WorkspaceApi }) {
                     </article>
                   );
                 })}
+                </div>
               </div>
             )}
 
@@ -295,12 +442,13 @@ export function CompanyWorkspacePanel({ api }: { api?: WorkspaceApi }) {
                     >
                       <span>#{entry.name}</span>
                       <span style={styles.muted}>{entry.messages} messages</span>
+                      {entry.category === "direct" && <span style={styles.muted}>1:1</span>}
                     </button>
                   ))}
                 </div>
                 {room && (
                   <article style={styles.card}>
-                    <strong>#{room.room.name}</strong>
+                    <strong>{room.room.category === "direct" ? `Direct · ${room.room.description ?? room.room.name}` : `#${room.room.name}`}</strong>
                     <div style={{ display: "grid", gap: 6, margin: "10px 0", maxHeight: 260, overflowY: "auto" }}>
                       {room.messages.map((message) => (
                         <p key={message.id} style={{ margin: 0, fontSize: 13 }}>
@@ -312,7 +460,7 @@ export function CompanyWorkspacePanel({ api }: { api?: WorkspaceApi }) {
                       <input
                         value={draft}
                         onChange={(event) => setDraft(event.target.value)}
-                        placeholder="Message the room"
+                        placeholder={room.room.category === "direct" ? "Message this bot" : "Message the room"}
                         style={{ flex: 1, padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(127,127,127,0.3)" }}
                       />
                       <button type="button" style={styles.tab(true)} onClick={() => void send()}>
@@ -330,7 +478,7 @@ export function CompanyWorkspacePanel({ api }: { api?: WorkspaceApi }) {
   );
 }
 
-function BotCard({ bot }: { bot: Bot }) {
+function BotCard({ bot, onMessage }: { bot: Bot; onMessage: () => void }) {
   return (
     <article style={styles.card}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
@@ -350,6 +498,9 @@ function BotCard({ bot }: { bot: Bot }) {
       <div style={styles.muted}>
         {bot.active_cards} active · {bot.department_name}
       </div>
+      <button type="button" style={{ ...styles.tab(false), marginTop: 8 }} onClick={onMessage}>
+        Open direct chat
+      </button>
     </article>
   );
 }

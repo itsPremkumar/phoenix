@@ -75,7 +75,18 @@ impl ApiRouteContribution {
             return Err(format!("invalid plugin API namespace `{namespace}`"));
         }
         let bound = format!("{}{}", PLUGIN_NAMESPACE_PREFIX, plugin_id);
-        if namespace != bound && !namespace.starts_with(&format!("{bound}/")) {
+        // Core plugins keep the shorter product namespace used before the
+        // `.core` identity suffix was introduced (for example,
+        // `phoenix.swarm.core` owns `/api/plugins/phoenix.swarm/v1`). This
+        // exception only removes that terminal suffix; arbitrary cross-plugin
+        // route claims remain rejected.
+        let legacy_core_namespace = plugin_id
+            .strip_suffix(".core")
+            .is_some_and(|base| namespace == format!("{PLUGIN_NAMESPACE_PREFIX}{base}/v1"));
+        if namespace != bound
+            && !namespace.starts_with(&format!("{bound}/"))
+            && !legacy_core_namespace
+        {
             return Err(format!(
                 "plugin `{plugin_id}` claims namespace `{namespace}` outside its own \
                  `/api/plugins/{plugin_id}/` surface"
@@ -175,6 +186,27 @@ mod tests {
             "phoenix.test",
             "/api/plugins/phoenix.test.extension/v1",
             ()
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_core_plugin_may_keep_its_shorter_legacy_product_namespace() {
+        let contribution = ApiRouteContribution::new_required(
+            "phoenix.swarm.core",
+            "/api/plugins/phoenix.swarm/v1",
+            (),
+        )
+        .unwrap();
+        assert_eq!(contribution.namespace(), "/api/plugins/phoenix.swarm/v1");
+    }
+
+    #[test]
+    fn a_core_plugin_cannot_claim_an_unrelated_product_namespace() {
+        assert!(ApiRouteContribution::new_required(
+            "phoenix.swarm.core",
+            "/api/plugins/phoenix.other/v1",
+            (),
         )
         .is_err());
     }

@@ -1089,6 +1089,7 @@ pub async fn build_tooling_with(
             continue;
         }
         if id == phoenix_cognition::CognitionPlugin::ID
+            || id == phoenix_decisions::DecisionsPlugin::ID
             || id == phoenix_goals_core::GoalsPlugin::ID
             || id == phoenix_learning::LearningGraphPlugin::ID
             || id == phoenix_models::ModelCatalogPlugin::ID
@@ -1104,6 +1105,9 @@ pub async fn build_tooling_with(
             // registration only when the manifest declares each capability.
             let activation = plugin_config.entry(id.clone()).or_default();
             activation.grants.insert("services.register".into());
+            if id == phoenix_decisions::DecisionsPlugin::ID {
+                activation.grants.insert("cache.access".into());
+            }
             let requested = plugin.manifest().requested_permissions;
             for permission in requested {
                 if permission == "routes.register" {
@@ -1122,6 +1126,13 @@ pub async fn build_tooling_with(
             // by default and grant only host-service registration, not tool execution or data access.
             // An explicit operator disable is authoritative.
             activation.grants.insert("services.register".into());
+            if plugin
+                .manifest()
+                .requested_permissions
+                .contains("routes.register")
+            {
+                activation.grants.insert("routes.register".into());
+            }
             linked_plugins.register(plugin)?;
         } else if id.starts_with("phoenix.memory.") {
             // Memory specialists are independent plugins over the core memory service.

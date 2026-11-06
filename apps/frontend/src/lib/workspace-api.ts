@@ -85,7 +85,7 @@ export interface ChatMessage {
 
 export interface CompanyRoom {
   company_id: string;
-  room: { name: string; description?: string; members: string[] };
+  room: { name: string; description?: string; members: string[]; category?: string | null };
   messages: ChatMessage[];
 }
 
@@ -93,8 +93,14 @@ export interface RoomSummary {
   name: string;
   purpose: string;
   mode: string;
+  category?: string | null;
   members: number;
   messages: number;
+}
+
+export interface WorkspaceCompany {
+  company_id: string;
+  slug: string;
 }
 
 export interface WorkspaceView {
@@ -154,7 +160,7 @@ export function createWorkspaceApi(options: ApiOptions = {}) {
       name: string;
       blueprint: string;
       tagline?: string;
-    }): Promise<unknown> =>
+    }): Promise<{ company: WorkspaceCompany }> =>
       call(`${PLUGIN}/companies`, { method: "POST", body: JSON.stringify(input) }, options),
 
     workspace: async (company: string): Promise<WorkspaceView> =>
@@ -172,6 +178,18 @@ export function createWorkspaceApi(options: ApiOptions = {}) {
         )
       ).projects,
 
+    createProject: async (
+      company: string,
+      input: { name: string; summary?: string; lead_bot?: string },
+    ): Promise<Project> =>
+      (
+        await call<{ project: Project }>(
+          `${PLUGIN}/companies/${encode(company)}/projects`,
+          { method: "POST", body: JSON.stringify(input) },
+          options,
+        )
+      ).project,
+
     board: async (
       company: string,
       project?: string,
@@ -182,7 +200,14 @@ export function createWorkspaceApi(options: ApiOptions = {}) {
 
     createCard: async (
       company: string,
-      input: { title: string; status?: string; project_id?: string; assignee?: string },
+      input: {
+        title: string;
+        description?: string;
+        status?: string;
+        project_id?: string;
+        assignee?: string;
+        priority?: string;
+      },
     ): Promise<KanbanCard> =>
       (
         await call<{ card: KanbanCard }>(
@@ -206,6 +231,13 @@ export function createWorkspaceApi(options: ApiOptions = {}) {
 
     readRoom: async (company: string, room: string): Promise<CompanyRoom> =>
       call(`${PLUGIN}/companies/${encode(company)}/rooms/${encode(room)}`, {}, options),
+
+    directRoom: async (company: string, bot: string): Promise<CompanyRoom> =>
+      (await call<{ room: CompanyRoom }>(
+        `${PLUGIN}/companies/${encode(company)}/direct/${encode(bot)}`,
+        { method: "POST", body: "{}" },
+        options,
+      )).room,
 
     postMessage: async (company: string, room: string, content: string, sender?: string) =>
       call(

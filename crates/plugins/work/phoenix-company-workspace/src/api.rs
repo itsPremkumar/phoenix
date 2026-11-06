@@ -95,6 +95,7 @@ pub fn create_router(workspace: Arc<CompanyWorkspace>) -> Router {
         .route("/companies/{company}/cards/{card}/move", post(move_card))
         .route("/companies/{company}/rooms", get(list_rooms))
         .route("/companies/{company}/rooms/{room}", get(read_room))
+        .route("/companies/{company}/direct/{bot}", post(open_direct_room))
         .route(
             "/companies/{company}/rooms/{room}/messages",
             post(post_message),
@@ -242,6 +243,15 @@ async fn read_room(
     let resolved = state.workspace.resolve(&company).await?;
     let room = state.workspace.room(&resolved.company_id, &room)?;
     Ok(Json(json!(room)))
+}
+
+async fn open_direct_room(
+    State(state): State<ApiState>,
+    Path((company, bot)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let resolved = state.workspace.resolve(&company).await?;
+    let room = state.workspace.direct_room(&resolved.company_id, &bot)?;
+    Ok(Json(json!({"room": room})))
 }
 
 async fn post_message(

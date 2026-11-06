@@ -8826,6 +8826,7 @@ dependencies = [
  "phoenix-config",
  "phoenix-continuity",
  "phoenix-core",
+ "phoenix-decisions",
  "phoenix-evolution",
  "phoenix-execpolicy",
  "phoenix-fleet",

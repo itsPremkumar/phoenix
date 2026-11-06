@@ -238,7 +238,7 @@ impl PluginBackend for SurrealDbBackend {
         // Mark forgotten; purge derived vectors/relations/traces (hard delete).
         self.db
             .query(
-                "UPDATE type::thing('memory_item', $id) SET state = 'forgotten' WHERE owner = $owner AND scope = $scope",
+                "UPDATE type::record('memory_item', $id) SET state = 'forgotten' WHERE owner = $owner AND scope = $scope",
             )
             .bind(("id", id.clone()))
             .bind(("owner", ctx.owner.clone()))

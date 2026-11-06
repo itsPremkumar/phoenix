@@ -251,7 +251,7 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
                 .map_err(|e| StorageError::Backend(e.to_string()))?,
             created_at: conv.created_at,
         };
-        tx_query!(tx, "UPSERT type::thing('durable_conversation', $id) CONTENT $row;",
+        tx_query!(tx, "UPSERT type::record('durable_conversation', $id) CONTENT $row;",
             "id" => conv.id.clone(), "row" => blob);
     }
 
@@ -268,7 +268,7 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
             payload: serde_json::to_string(&payload)
                 .map_err(|e| StorageError::Backend(e.to_string()))?,
         };
-        tx_query!(tx, "CREATE type::thing('durable_entry', $id) CONTENT $row;",
+        tx_query!(tx, "CREATE type::record('durable_entry', $id) CONTENT $row;",
             "id" => format!("{seq}-{}", row.idx), "row" => blob);
     }
 
@@ -281,7 +281,7 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
             data: serde_json::to_string(&init.data)
                 .map_err(|e| StorageError::Backend(e.to_string()))?,
         };
-        tx_query!(tx, "UPSERT type::thing('durable_document', [$cid, $kind]) CONTENT $row;",
+        tx_query!(tx, "UPSERT type::record('durable_document', [$cid, $kind]) CONTENT $row;",
             "cid" => init.conversation_id.clone(), "kind" => init.kind.clone(), "row" => blob);
     }
 
@@ -294,7 +294,7 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
             data: serde_json::to_string(&set.data)
                 .map_err(|e| StorageError::Backend(e.to_string()))?,
         };
-        tx_query!(tx, "UPSERT type::thing('durable_document', [$cid, $kind]) CONTENT $row;",
+        tx_query!(tx, "UPSERT type::record('durable_document', [$cid, $kind]) CONTENT $row;",
             "cid" => set.conversation_id.clone(), "kind" => set.kind.clone(), "row" => blob);
         if set.history_mode == phoenix_durable_core::storage::HistoryMode::Rewindable {
             let hist = DocumentHistoryBlob {
@@ -305,7 +305,7 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
                 data: serde_json::to_string(&set.data)
                     .map_err(|e| StorageError::Backend(e.to_string()))?,
             };
-            tx_query!(tx, "UPSERT type::thing('durable_document_history', [$cid, $kind, $ver]) CONTENT $row;",
+            tx_query!(tx, "UPSERT type::record('durable_document_history', [$cid, $kind, $ver]) CONTENT $row;",
                 "cid" => set.conversation_id.clone(), "kind" => set.kind.clone(),
                 "ver" => set.version as i64, "row" => hist);
         }
@@ -317,7 +317,7 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
             payload: serde_json::to_string(task)
                 .map_err(|e| StorageError::Backend(e.to_string()))?,
         };
-        tx_query!(tx, "UPSERT type::thing('durable_task', $id) CONTENT $row;",
+        tx_query!(tx, "UPSERT type::record('durable_task', $id) CONTENT $row;",
             "id" => task.id.clone(), "row" => blob);
     }
 
@@ -327,7 +327,7 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
             payload: serde_json::to_string(submission)
                 .map_err(|e| StorageError::Backend(e.to_string()))?,
         };
-        tx_query!(tx, "UPSERT type::thing('durable_submission', $id) CONTENT $row;",
+        tx_query!(tx, "UPSERT type::record('durable_submission', $id) CONTENT $row;",
             "id" => submission.id.clone(), "row" => blob);
     }
 
@@ -339,7 +339,7 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
             value: serde_json::to_string(&memo.value)
                 .map_err(|e| StorageError::Backend(e.to_string()))?,
         };
-        tx_query!(tx, "UPSERT type::thing('durable_memo', [$tid, $key]) CONTENT $row;",
+        tx_query!(tx, "UPSERT type::record('durable_memo', [$tid, $key]) CONTENT $row;",
             "tid" => memo.task_id.clone(), "key" => memo.key.clone(), "row" => blob);
     }
 
@@ -347,7 +347,7 @@ async fn tx_commit_batch(db: &Db, seq: Seq, batch: &CommitBatch) -> Result<(), S
         seq: seq as i64,
         batch: batch_json,
     };
-    tx_query!(tx, "CREATE type::thing('durable_commit_log', $id) CONTENT $row;",
+    tx_query!(tx, "CREATE type::record('durable_commit_log', $id) CONTENT $row;",
         "id" => seq.to_string(), "row" => log);
 
     tx.commit()

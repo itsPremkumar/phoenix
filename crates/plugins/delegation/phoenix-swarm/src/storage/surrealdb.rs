@@ -88,7 +88,7 @@ async fn upsert<T: Serialize + Clone + SurrealValue>(
     data: &T,
 ) -> Result<()> {
     let mut resp = db
-        .query("UPSERT type::thing($t, $id) CONTENT $data RETURN AFTER")
+        .query("UPSERT type::record($t, $id) CONTENT $data RETURN AFTER")
         .bind(("t", table))
         .bind(("id", id))
         .bind(("data", data.clone()))
@@ -228,7 +228,7 @@ macro_rules! impl_swarm_store_for {
             async fn get_credential(&self, id: &str) -> Result<Option<Credential>> {
                 let resp = self
                     .db
-                    .query("SELECT * FROM type::thing($table, $id)")
+                    .query("SELECT * FROM type::record($table, $id)")
                     .bind(("table", self.table("credential")))
                     .bind(("id", id))
                     .await
@@ -240,7 +240,7 @@ macro_rules! impl_swarm_store_for {
                 let mut resp = self
                     .db
                     .query(
-                        "UPDATE type::thing($table, $id) SET revoked_at = $at, revoke_reason = $r RETURN AFTER",
+                        "UPDATE type::record($table, $id) SET revoked_at = $at, revoke_reason = $r RETURN AFTER",
                     )
                     .bind(("table", self.table("credential")))
                     .bind(("id", id))
@@ -265,7 +265,7 @@ macro_rules! impl_swarm_store_for {
             async fn get_session(&self, id: &str) -> Result<Option<WorkerSession>> {
                 let resp = self
                     .db
-                    .query("SELECT * FROM type::thing($table, $id)")
+                    .query("SELECT * FROM type::record($table, $id)")
                     .bind(("table", self.table("session")))
                     .bind(("id", id))
                     .await
@@ -314,7 +314,7 @@ macro_rules! impl_swarm_store_for {
             async fn get_lease(&self, id: &str) -> Result<Option<TaskLease>> {
                 let resp = self
                     .db
-                    .query("SELECT * FROM type::thing($table, $id)")
+                    .query("SELECT * FROM type::record($table, $id)")
                     .bind(("table", self.table("task_lease")))
                     .bind(("id", id))
                     .await
@@ -374,7 +374,7 @@ macro_rules! impl_swarm_store_for {
                 let mut resp = self
                     .db
                     .query(
-                        "UPDATE type::thing($table, $id) SET state = 'completed',
+                        "UPDATE type::record($table, $id) SET state = 'completed',
                          partial_result = $p, reclaim_reason = $r RETURN AFTER",
                     )
                     .bind(("table", self.table("task_lease")))
@@ -396,7 +396,7 @@ macro_rules! impl_swarm_store_for {
                 let mut resp = self
                     .db
                     .query(
-                        "UPDATE type::thing($table, $id)
+                        "UPDATE type::record($table, $id)
                          SET state = 'reclaimed', worker_id = NONE, generation = generation + 1,
                              fence = fence + 1, reclaim_reason = $r, expires_at = $now
                          WHERE state != 'completed' AND state != 'reclaimed' RETURN AFTER",
@@ -460,7 +460,7 @@ macro_rules! impl_swarm_store_for {
                 let mut resp = self
                     .db
                     .query(
-                        "UPDATE type::thing($table, $id) SET acked = true, acked_at = $at RETURN AFTER",
+                        "UPDATE type::record($table, $id) SET acked = true, acked_at = $at RETURN AFTER",
                     )
                     .bind(("table", self.table("message")))
                     .bind(("id", id))
@@ -618,7 +618,7 @@ macro_rules! impl_swarm_store_for {
             async fn get_proposal(&self, id: &str) -> Result<Option<PlanProposal>> {
                 let resp = self
                     .db
-                    .query("SELECT * FROM type::thing($table, $id)")
+                    .query("SELECT * FROM type::record($table, $id)")
                     .bind(("table", self.table("proposal")))
                     .bind(("id", id))
                     .await

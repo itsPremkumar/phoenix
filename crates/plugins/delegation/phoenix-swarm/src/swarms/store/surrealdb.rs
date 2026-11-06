@@ -67,7 +67,7 @@ async fn upsert<T: Serialize + Clone + SurrealValue>(
     data: &T,
 ) -> Result<()> {
     let resp = db
-        .query("UPSERT type::thing($t, $id) CONTENT $data RETURN AFTER")
+        .query("UPSERT type::record($t, $id) CONTENT $data RETURN AFTER")
         .bind(("t", table))
         .bind(("id", id))
         .bind(("data", data.clone()))
@@ -160,7 +160,7 @@ impl SwarmsStore for SurrealSwarmsStore {
         resp.check().map_err(surr)?;
         let existing: Vec<SchemaVersionRecord> = many(
             self.db
-                .query("SELECT version FROM type::thing($t, $id) LIMIT 1;".to_string())
+                .query("SELECT version FROM type::record($t, $id) LIMIT 1;".to_string())
                 .bind(("t", schema_version.clone()))
                 .bind(("id", "current"))
                 .await
@@ -225,7 +225,7 @@ impl SwarmsStore for SurrealSwarmsStore {
         let table = self.table("agent");
         let resp = self
             .db
-            .query("SELECT * FROM type::thing($t, $id) LIMIT 1")
+            .query("SELECT * FROM type::record($t, $id) LIMIT 1")
             .bind(("t", table))
             .bind(("id", agent_id))
             .await
@@ -258,7 +258,7 @@ impl SwarmsStore for SurrealSwarmsStore {
         let table = self.table("agent");
         let resp = self
             .db
-            .query("DELETE type::thing($t, $id)")
+            .query("DELETE type::record($t, $id)")
             .bind(("t", table))
             .bind(("id", agent_id))
             .await
@@ -282,7 +282,7 @@ impl SwarmsStore for SurrealSwarmsStore {
         let table = self.table("conversation");
         let resp = self
             .db
-            .query("SELECT * FROM type::thing($t, $id) LIMIT 1")
+            .query("SELECT * FROM type::record($t, $id) LIMIT 1")
             .bind(("t", table))
             .bind(("id", conversation_id))
             .await
@@ -306,7 +306,7 @@ impl SwarmsStore for SurrealSwarmsStore {
         let table = self.table("conversation");
         let resp = self
             .db
-            .query("DELETE type::thing($t, $id)")
+            .query("DELETE type::record($t, $id)")
             .bind(("t", table))
             .bind(("id", conversation_id))
             .await
@@ -332,7 +332,7 @@ impl SwarmsStore for SurrealSwarmsStore {
         let resp = self
             .db
             .query(
-                "UPDATE type::thing($t, $id) SET \
+                "UPDATE type::record($t, $id) SET \
                  state = $state, updated_at = time::now(), \
                  output = $output, error = $error, usage = $usage, \
                  finished_at = IF $state IN ['completed', 'failed', 'cancelled'] THEN time::now() END \
@@ -354,7 +354,7 @@ impl SwarmsStore for SurrealSwarmsStore {
         let table = self.table("run");
         let resp = self
             .db
-            .query("SELECT * FROM type::thing($t, $id) LIMIT 1")
+            .query("SELECT * FROM type::record($t, $id) LIMIT 1")
             .bind(("t", table))
             .bind(("id", run_id))
             .await
@@ -475,7 +475,7 @@ impl SwarmsStore for SurrealSwarmsStore {
         let table = self.table("memory");
         let resp = self
             .db
-            .query("DELETE type::thing($t, $id)")
+            .query("DELETE type::record($t, $id)")
             .bind(("t", table))
             .bind(("id", memory_id))
             .await

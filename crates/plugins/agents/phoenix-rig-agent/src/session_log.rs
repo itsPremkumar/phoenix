@@ -7,7 +7,7 @@
 //!
 //! Record ids are never written into query strings: the engine's rule about
 //! hyphens in UUIDs. Each row's id is generated in Rust and bound as a
-//! parameter through `type::thing`.
+//! parameter through `type::record`.
 
 use chrono::Utc;
 use phoenix_storage_surrealdb::engine::{SurrealEngine, optional, value};

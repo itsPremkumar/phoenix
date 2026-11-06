@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::automation::AutomationRuleSet;
 use crate::policy::{CompanyPolicy, Member};
-use crate::{Bot, CompanyRoom, CompanyWorkspace, Project, WorkspaceError};
+use crate::{Bot, CompanyRoom, CompanyWorkspace, Project, WorkspaceError, WorkspaceState};
 
 /// The key holding the newline-separated company ids.
 pub const INDEX_KEY: &str = "company.workspace:index";
@@ -150,6 +150,10 @@ impl SnapshotStore for MemorySnapshotStore {
 }
 
 impl CompanyWorkspace {
+    fn snapshot_write_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.snapshot_writes)
+    }
+
     /// Attach a durable snapshot store.
     pub fn attach_store(&self, store: Arc<dyn SnapshotStore>) {
         *self
@@ -212,11 +216,12 @@ impl CompanyWorkspace {
         let Some(store) = self.store() else {
             return Ok(());
         };
+        let lock = self.snapshot_write_lock();
+        let _guard = lock.lock().await;
         let snapshot = self.snapshot(company_id)?;
         let value = serde_json::to_string(&snapshot)
             .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
-        store
-            .put(&format!("{SNAPSHOT_PREFIX}{company_id}"), &value)
+        put_with_retry(&store, &format!("{SNAPSHOT_PREFIX}{company_id}"), &value)
             .await
             .map_err(WorkspaceError::Storage)
     }
@@ -226,6 +231,8 @@ impl CompanyWorkspace {
         let Some(store) = self.store() else {
             return Ok(());
         };
+        let lock = self.snapshot_write_lock();
+        let _guard = lock.lock().await;
         let mut ids: Vec<String> = store
             .get(INDEX_KEY)
             .await
@@ -240,8 +247,7 @@ impl CompanyWorkspace {
             .unwrap_or_default();
         if !ids.iter().any(|id| id == company_id) {
             ids.push(company_id.to_string());
-            store
-                .put(INDEX_KEY, &ids.join("\n"))
+            put_with_retry(&store, INDEX_KEY, &ids.join("\n"))
                 .await
                 .map_err(WorkspaceError::Storage)?;
         }
@@ -253,18 +259,30 @@ impl CompanyWorkspace {
         let Some(store) = self.store() else {
             return;
         };
-        let Ok(snapshot) = self.snapshot(company_id) else {
-            return;
-        };
-        let Ok(value) = serde_json::to_string(&snapshot) else {
-            return;
-        };
         let key = format!("{SNAPSHOT_PREFIX}{company_id}");
+        let company_id = company_id.to_string();
+        let state = Arc::clone(&self.state);
+        let lock = self.snapshot_write_lock();
         if tokio::runtime::Handle::try_current().is_err() {
             return;
         }
         tokio::spawn(async move {
-            if let Err(error) = store.put(&key, &value).await {
+            let _guard = lock.lock().await;
+            let snapshot = {
+                let state = state.lock().unwrap_or_else(|error| error.into_inner());
+                snapshot_from_state(&state, &company_id)
+            };
+            let value = match snapshot.and_then(|snapshot| {
+                serde_json::to_string(&snapshot)
+                    .map_err(|error| WorkspaceError::Storage(error.to_string()))
+            }) {
+                Ok(value) => value,
+                Err(error) => {
+                    tracing::warn!(%error, "workspace snapshot could not be prepared");
+                    return;
+                }
+            };
+            if let Err(error) = put_with_retry(&store, &key, &value).await {
                 tracing::warn!(%error, "workspace snapshot save failed");
             }
         });
@@ -309,12 +327,21 @@ impl CompanyWorkspace {
     }
 
     /// Put one snapshot into the live state and the company repository.
-    pub async fn install(&self, snapshot: WorkspaceSnapshot) -> Result<(), WorkspaceError> {
+    pub async fn install(&self, mut snapshot: WorkspaceSnapshot) -> Result<(), WorkspaceError> {
         if snapshot.version > SNAPSHOT_VERSION {
             return Err(WorkspaceError::Invalid(format!(
                 "snapshot version {} is newer than {SNAPSHOT_VERSION}",
                 snapshot.version
             )));
+        }
+        // Older workspace snapshots listed bots in group rooms but omitted the
+        // operator. Migrate those rooms on restore so sender membership checks
+        // do not lock operators out of existing conversations. Direct rooms keep
+        // their explicit two-person membership unchanged.
+        for entry in &mut snapshot.rooms {
+            if entry.room.category.as_deref() != Some("direct") {
+                entry.room.add_member(crate::HUMAN);
+            }
         }
         let company_id = snapshot.company.company_id.clone();
         self.repository
@@ -335,4 +362,57 @@ impl CompanyWorkspace {
         state.wip.insert(company_id, snapshot.wip);
         Ok(())
     }
+}
+
+fn snapshot_from_state(
+    state: &WorkspaceState,
+    company_id: &str,
+) -> Result<WorkspaceSnapshot, WorkspaceError> {
+    let company = state
+        .companies
+        .get(company_id)
+        .cloned()
+        .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+    Ok(WorkspaceSnapshot {
+        version: SNAPSHOT_VERSION,
+        company,
+        bots: state.bots.get(company_id).cloned().unwrap_or_default(),
+        projects: state.projects.get(company_id).cloned().unwrap_or_default(),
+        board: state
+            .boards
+            .get(company_id)
+            .cloned()
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?,
+        rooms: state.rooms.get(company_id).cloned().unwrap_or_default(),
+        policy: state
+            .policies
+            .get(company_id)
+            .cloned()
+            .unwrap_or_default(),
+        rules: state
+            .automation
+            .get(company_id)
+            .cloned()
+            .unwrap_or_else(AutomationRuleSet::shipped),
+        members: state.members.get(company_id).cloned().unwrap_or_default(),
+        wip: state.wip.get(company_id).cloned().unwrap_or_default(),
+    })
+}
+
+async fn put_with_retry(store: &Arc<dyn SnapshotStore>, key: &str, value: &str) -> Result<(), String> {
+    const RETRY_DELAYS_MS: [u64; 3] = [10, 25, 50];
+    for attempt in 0..=RETRY_DELAYS_MS.len() {
+        match store.put(key, value).await {
+            Ok(()) => return Ok(()),
+            Err(error)
+                if attempt < RETRY_DELAYS_MS.len()
+                    && error.contains("Transaction write conflict") =>
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(RETRY_DELAYS_MS[attempt]))
+                    .await;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("the retry loop always returns on its final attempt")
 }

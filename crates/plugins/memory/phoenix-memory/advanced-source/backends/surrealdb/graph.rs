@@ -18,7 +18,7 @@ impl super::SurrealDbBackend {
     ) -> Result<(), MemoryError> {
         self.db
             .query(
-                "RELATE type::thing('memory_item', $from) -> memory_rel -> type::thing('memory_item', $to) SET kind = $kind, confidence = $conf",
+                "RELATE type::record('memory_item', $from) -> memory_rel -> type::record('memory_item', $to) SET kind = $kind, confidence = $conf",
             )
             .bind(("from", from.to_string()))
             .bind(("to", to.to_string()))
@@ -39,7 +39,7 @@ impl super::SurrealDbBackend {
     ) -> Result<Vec<String>, MemoryError> {
         let hops = hops.min(2);
         let q = format!(
-            "SELECT value ->memory_rel[..{h}]->memory_item.id FROM type::thing('memory_item', $root) \
+            "SELECT value ->memory_rel[..{h}]->memory_item.id FROM type::record('memory_item', $root) \
              WHERE owner = $owner AND scope = $scope",
             h = hops as usize
         );
