@@ -8161,6 +8161,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-company-workspace"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "phoenix-company",
+ "phoenix-core",
+ "phoenix-kanban",
+ "phoenix-messages",
+ "phoenix-plugin-sdk",
+ "phoenix-storage-surrealdb",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-computer"
 version = "0.1.0"
 dependencies = [
@@ -8800,6 +8821,7 @@ dependencies = [
  "phoenix-codeintel",
  "phoenix-cognition",
  "phoenix-company",
+ "phoenix-company-workspace",
  "phoenix-concurrency",
  "phoenix-config",
  "phoenix-continuity",
