@@ -19,6 +19,8 @@
 //! - [`terminal_workspace`] — the terminal workspace map.
 //! - [`ansi_escape`] — ANSI escape-sequence helpers.
 //! - [`palette`] — colour tokens, themes and contrast math.
+//! - [`transcript`] — the interactive transcript surface (rows, composer,
+//!   themes, keymap) a terminal driver renders.
 
 pub mod ansi_escape;
 pub mod palette;
@@ -29,5 +31,6 @@ pub mod style;
 pub mod terminal_detection;
 pub mod terminal_tool_display;
 pub mod terminal_workspace;
+pub mod transcript;
 pub mod usage_overlay;
 pub mod visual_debug;

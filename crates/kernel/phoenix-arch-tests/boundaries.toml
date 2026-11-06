@@ -138,6 +138,8 @@ depends_on = [
     "phoenix-supervisor",
     "phoenix-tools",
     "phoenix-trust",
+    "phoenix-tui",
+    "phoenix-tui-session",
 ]
 
 [crates.phoenix-tui-session]

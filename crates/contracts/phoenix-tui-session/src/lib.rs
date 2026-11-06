@@ -59,12 +59,12 @@ pub enum TuiStreamEvent {
     },
     /// The run's accumulated workspace diff changed. An empty diff means
     /// diff tracking became inexact for the rest of the run.
-    TurnDiff { run_id: String, unified_diff: String },
-    /// The turn completed and its assistant message is persisted.
-    Completed {
-        message_id: String,
+    TurnDiff {
         run_id: String,
+        unified_diff: String,
     },
+    /// The turn completed and its assistant message is persisted.
+    Completed { message_id: String, run_id: String },
     /// The turn failed or was interrupted.
     Error {
         message: String,
@@ -115,6 +115,16 @@ impl TuiRunState {
             self,
             TuiRunState::Completed | TuiRunState::Failed | TuiRunState::Cancelled
         )
+    }
+
+    /// The persisted state string the runtime uses.
+    pub fn as_str(&self) -> &str {
+        match self {
+            TuiRunState::Completed => "completed",
+            TuiRunState::Failed => "failed",
+            TuiRunState::Cancelled => "cancelled",
+            TuiRunState::Other(other) => other,
+        }
     }
 }
 
@@ -241,6 +251,11 @@ mod tests {
         assert!(TuiRunState::Failed.is_terminal());
         assert!(TuiRunState::Cancelled.is_terminal());
         assert!(!TuiRunState::Other("running".into()).is_terminal());
+        // The persisted strings round-trip.
+        assert_eq!(TuiRunState::Completed.as_str(), "completed");
+        assert_eq!(TuiRunState::Failed.as_str(), "failed");
+        assert_eq!(TuiRunState::Cancelled.as_str(), "cancelled");
+        assert_eq!(TuiRunState::Other("queued".into()).as_str(), "queued");
     }
 
     #[test]
