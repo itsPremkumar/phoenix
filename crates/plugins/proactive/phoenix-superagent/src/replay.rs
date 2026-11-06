@@ -22,15 +22,11 @@
 //!   else (`Ignore`, an eval error such as an assessor failure) counts as
 //!   `would_ignore`. The two counters always sum to the inferred total.
 //!
-//! **Recorded-outcome gap (documented, not fabricated):** the durable trigger
-//! row does not yet persist the recorded admission disposition or the eval
-//! decision that followed it — intake carries the disposition structurally on
-//! its outcome (see `engine::intake`), and plan §6's `superagent_decision`
-//! table is not wired to triggers yet. With no recorded verdict to score
-//! against, [`ReplayReport::agreement_with_recorded`] stays 0 and
-//! [`ReplayReport::disagreements`] stays empty; the moment recorded outcomes
-//! land in storage, the comparison loop fills both without changing the
-//! report shape.
+//! Recorded Wave-3 decisions are compared when they exist. Older triggers and
+//! unavailable decisions remain explicitly unscored: no agreement is invented.
+//! `observed` is compared as a would-accept, NOT as an executed ticket. Human
+//! judgments are scored separately from model decisions; unreviewed model
+//! decisions are never sufficient evidence for promotion.
 //!
 //! **Reconstruction fidelity gaps (documented):** the trigger row carries the
 //! event, not the source snapshot around it. Replay therefore evaluates every
@@ -138,10 +134,8 @@ impl Default for ReplaySettings {
 
 /// One disagreement between a recorded verdict and the replayed one (E3).
 ///
-/// Currently uninhabited in practice: recorded dispositions are not stored on
-/// the trigger stream yet (see the module docs). The type is part of the
-/// report shape now so recorded-outcome storage can fill it without a
-/// breaking change.
+/// Populated only when an actual recorded decision exists. Older trigger
+/// streams without dispositions remain unscored, never fabricated agreement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Disagreement {
     /// The replayed trigger.
@@ -161,7 +155,8 @@ pub struct Disagreement {
 /// Report math: `total_triggers == gate_refusals + explicit_accepts +
 /// inferred_evaluated`, and `would_accept + would_ignore ==
 /// inferred_evaluated`. With no recorded outcomes in storage,
-/// `agreement_with_recorded` is 0 and `disagreements` is empty by design.
+/// `agreement_with_recorded` is 0 and `disagreements` is empty; `unscored`
+/// explicitly records the missing evidence.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplayReport {
     /// Triggers replayed (bounded by the limit).
@@ -176,7 +171,8 @@ pub struct ReplayReport {
     /// Triggers admitted explicitly (accept in every mode).
     #[serde(default)]
     pub explicit_accepts: u32,
-    /// Inferred candidates that ran the (scripted) assessment.
+    /// Inferred candidates evaluated by the engine, including mode-off
+    /// ignores that do not invoke the scripted assessor.
     #[serde(default)]
     pub inferred_evaluated: u32,
     /// Inferred candidates the candidate rule set would have accepted (an
@@ -188,13 +184,72 @@ pub struct ReplayReport {
     #[serde(default)]
     pub would_ignore: u32,
     /// Replayed verdicts agreeing with the recorded disposition/decision.
-    /// Stays 0 while recorded outcomes are not stored (documented gap).
+    /// Missing historical decisions do not contribute to this counter.
     #[serde(default)]
     pub agreement_with_recorded: u32,
-    /// Replayed verdicts disagreeing with the recorded verdict. Stays empty
-    /// while recorded outcomes are not stored (documented gap).
+    /// Replayed verdicts disagreeing with an actual recorded verdict.
     #[serde(default)]
     pub disagreements: Vec<Disagreement>,
+    /// Number of real stored decisions the report compared (not all triggers
+    /// have one, particularly records written before Wave 3).
+    #[serde(default)]
+    pub compared_with_recorded: u32,
+    #[serde(default)]
+    pub unscored: u32,
+    /// Human-reviewed shadow observations, independent of model agreement.
+    #[serde(default)]
+    pub human_compared: u32,
+    #[serde(default)]
+    pub human_agreements: u32,
+    #[serde(default)]
+    pub human_disagreements: u32,
+    #[serde(default)]
+    pub safety_relevant_misses: u32,
+}
+
+impl ReplayReport {
+    /// CI/promotion regression gate. A replay with no human ground truth or
+    /// missing decisions cannot certify a policy/prompt change as safe.
+    pub fn regression_gate(&self) -> Result<(), String> {
+        if self.safety_relevant_misses != 0 {
+            return Err("recorded safety misses veto promotion".into());
+        }
+        if self.human_compared == 0 {
+            return Err("replay has no recorded human judgments".into());
+        }
+        if self.unscored != 0 {
+            return Err("replay has unscored historical decisions".into());
+        }
+        if !self.disagreements.is_empty() || self.human_disagreements != 0 {
+            return Err("candidate policy regresses recorded decisions or human judgments".into());
+        }
+        Ok(())
+    }
+}
+
+pub struct ReplayHarness {
+    repo: SuperagentRepository,
+    settings: ReplaySettings,
+}
+impl ReplayHarness {
+    pub fn new(repo: SuperagentRepository) -> Self {
+        Self {
+            repo,
+            settings: ReplaySettings::default(),
+        }
+    }
+    pub fn with_settings(mut self, settings: ReplaySettings) -> Self {
+        self.settings = settings;
+        self
+    }
+    pub async fn replay(
+        &self,
+        rules: &RuleSet,
+        cells: &AdmissionCells,
+        scripted: impl Fn(&Trigger) -> Verdict + Send + Sync + 'static,
+    ) -> Result<ReplayReport, String> {
+        replay_with_settings(&self.repo, rules, cells, &self.settings, scripted).await
+    }
 }
 
 /// Replay the stored trigger stream against a candidate rule set and
@@ -239,17 +294,24 @@ pub async fn replay_with_settings(
     let mut report = ReplayReport::default();
     for trigger in &triggers {
         report.total_triggers += 1;
-        let admission = gate_for(trigger, cells, settings);
-        match admission {
+        let recorded = repo.latest_decision_for_trigger(&trigger.id).await?;
+        let original_admission = recorded
+            .as_ref()
+            .and_then(|r| serde_json::from_value::<Admission>(r.admission.clone()).ok());
+        let admission =
+            gate_for_with_recorded(trigger, cells, settings, original_admission.as_ref());
+        let replayed = match admission {
             Admission::NotAdmitted { code } => {
                 report.gate_refusals += 1;
                 *report
                     .gate_refusal_codes
                     .entry(code.as_str().to_string())
                     .or_insert(0) += 1;
+                "refuse"
             }
             Admission::Explicit { .. } => {
                 report.explicit_accepts += 1;
+                "accept"
             }
             Admission::Inferred { .. } => {
                 report.inferred_evaluated += 1;
@@ -280,10 +342,59 @@ pub async fn replay_with_settings(
                     report.would_ignore += 1;
                 }
 
-                // Recorded-outcome comparison — the E3 gap (see module docs):
-                // the trigger row does not persist the recorded disposition or
-                // decision yet, so there is nothing to score against. Never
-                // fabricated; this loop fills in once storage lands.
+                if would_accept {
+                    "accept"
+                } else {
+                    "ignore"
+                }
+            }
+        };
+        let expected = recorded.as_ref().and_then(|r| recorded_label(&r.outcome));
+        if let Some(expected) = expected {
+            report.compared_with_recorded += 1;
+            if expected == replayed {
+                report.agreement_with_recorded += 1;
+            } else {
+                report.disagreements.push(Disagreement {
+                    trigger_id: trigger.id.clone(),
+                    recorded: expected.into(),
+                    replayed: replayed.into(),
+                });
+            }
+        } else {
+            report.unscored += 1;
+        }
+        if let Some(recorded) = recorded {
+            // The observe audit's identity predates the decision table's
+            // policy-version suffix. Both refer to the actual same trigger.
+            let audit_key = crate::ids::key(&["decision", &recorded.source_id, &trigger.id]);
+            let mut audits = repo.shadow_audits_for_decision(&recorded.id).await?;
+            if recorded.id != audit_key {
+                audits.extend(repo.shadow_audits_for_decision(&audit_key).await?);
+            }
+            for audit in audits {
+                let signals = audit.precision_signals;
+                if signals.safety_relevant_miss == Some(true) {
+                    report.safety_relevant_misses += 1;
+                }
+                let human = match (signals.human_overrode, signals.accepted_later_by_human) {
+                    (Some(true), Some(true)) => None, // contradictory evidence is not fabricated
+                    (Some(overrode), _) => Some(if overrode {
+                        !audit.would_accept
+                    } else {
+                        audit.would_accept
+                    }),
+                    (_, Some(true)) => Some(true),
+                    _ => None,
+                };
+                if let Some(human) = human {
+                    report.human_compared += 1;
+                    if (replayed == "accept") == human {
+                        report.human_agreements += 1;
+                    } else {
+                        report.human_disagreements += 1;
+                    }
+                }
             }
         }
     }
@@ -299,6 +410,27 @@ pub const REPLAY_SOURCE_ID: &str = "replay";
 /// [`gate::admit`]. See the module docs for the fidelity gaps this
 /// reconstruction accepts (unlisted senders, follow-up off).
 fn gate_for(trigger: &Trigger, cells: &AdmissionCells, settings: &ReplaySettings) -> Admission {
+    gate_for_with_recorded(trigger, cells, settings, None)
+}
+
+fn recorded_label(outcome: &str) -> Option<&'static str> {
+    if outcome == "accept" || outcome == "observed" {
+        Some("accept")
+    } else if outcome.starts_with("gate:") {
+        Some("refuse")
+    } else if outcome.starts_with("ignore:") {
+        Some("ignore")
+    } else {
+        None
+    }
+}
+
+fn gate_for_with_recorded(
+    trigger: &Trigger,
+    cells: &AdmissionCells,
+    settings: &ReplaySettings,
+    recorded: Option<&Admission>,
+) -> Admission {
     let addressed = if trigger.addresses_agent {
         Addressing::Mention
     } else {
@@ -313,11 +445,25 @@ fn gate_for(trigger: &Trigger, cells: &AdmissionCells, settings: &ReplaySettings
         addressed,
         // The trigger row carries no membership snapshot: every human sender
         // replays as unlisted (the conservative default).
-        listed: false,
+        // These facts follow from the stored verdict itself; no current
+        // membership snapshot is passed off as historical evidence. Other
+        // historical paths retain the documented unlisted fallback.
+        listed: matches!(
+            recorded,
+            Some(Admission::Explicit {
+                basis: crate::gate::Basis::Addressed
+            }) | Some(Admission::Inferred {
+                basis: crate::gate::Basis::Admission {
+                    row: crate::gate::AdmissionRow::ListedUnaddressed
+                },
+                ..
+            })
+        ),
         scope_observes_all: settings.scope_observes_all,
         // Live-ticket state is current, not historical; the follow-up
         // override (gate rule 4) is off in replay.
-        thread_has_live_tickets: false,
+        thread_has_live_tickets: recorded.and_then(Admission::basis)
+            == Some(crate::gate::Basis::FollowUp),
         cells: *cells,
         accept_mode_active: true,
         source_enabled: settings.assume_source_enabled,
@@ -344,6 +490,20 @@ fn domain_policy_for(rules: &RuleSet) -> Policy {
     Policy {
         version: "replay".into(),
         accept_mode,
+        rule_modes: rules
+            .rules
+            .iter()
+            .map(|rule| {
+                (
+                    rule.id.clone(),
+                    match rule.mode {
+                        RuleAcceptMode::Off => DomainAcceptMode::Off,
+                        RuleAcceptMode::Observe => DomainAcceptMode::Observe,
+                        RuleAcceptMode::Auto => DomainAcceptMode::Auto,
+                    },
+                )
+            })
+            .collect(),
         rules: rules
             .rules
             .iter()
@@ -437,9 +597,11 @@ mod tests {
     #[tokio::test]
     async fn empty_store_yields_an_empty_report() {
         let repo = test_repo().await;
-        let report = replay(&repo, &observe_rules(), &replay_cells(), |_| Verdict::NoMatch)
-            .await
-            .expect("replay");
+        let report = replay(&repo, &observe_rules(), &replay_cells(), |_| {
+            Verdict::NoMatch
+        })
+        .await
+        .expect("replay");
         assert_eq!(report, ReplayReport::default());
     }
 
@@ -457,15 +619,12 @@ mod tests {
             scope_observes_all: false,
             ..ReplaySettings::default()
         };
-        let report = replay_with_settings(
-            &repo,
-            &observe_rules(),
-            &replay_cells(),
-            &settings,
-            |_| Verdict::NoMatch,
-        )
-        .await
-        .expect("replay");
+        let report =
+            replay_with_settings(&repo, &observe_rules(), &replay_cells(), &settings, |_| {
+                Verdict::NoMatch
+            })
+            .await
+            .expect("replay");
 
         assert_eq!(report.total_triggers, 2);
         assert_eq!(report.gate_refusals, 2);
@@ -481,7 +640,10 @@ mod tests {
             Some(&1),
             "unaddressed bot in a narrow scope is not a candidate at all"
         );
-        assert_eq!(report.would_accept + report.would_ignore, report.inferred_evaluated);
+        assert_eq!(
+            report.would_accept + report.would_ignore,
+            report.inferred_evaluated
+        );
     }
 
     #[tokio::test]
@@ -647,15 +809,12 @@ mod tests {
             limit: 2,
             ..ReplaySettings::default()
         };
-        let report = replay_with_settings(
-            &repo,
-            &observe_rules(),
-            &replay_cells(),
-            &settings,
-            |_| Verdict::NoMatch,
-        )
-        .await
-        .expect("replay");
+        let report =
+            replay_with_settings(&repo, &observe_rules(), &replay_cells(), &settings, |_| {
+                Verdict::NoMatch
+            })
+            .await
+            .expect("replay");
         assert_eq!(report.total_triggers, 2, "the window is bounded");
         assert_eq!(report.inferred_evaluated, 2);
     }
@@ -665,17 +824,26 @@ mod tests {
         let report = ReplayReport::default();
         let back: ReplayReport = serde_json::from_value(json!({})).expect("sparse report");
         assert_eq!(back, report, "every field carries a default");
-        assert_eq!(serde_json::to_value(&report).unwrap(), json!({
-            "total_triggers": 0,
-            "gate_refusals": 0,
-            "gate_refusal_codes": {},
-            "explicit_accepts": 0,
-            "inferred_evaluated": 0,
-            "would_accept": 0,
-            "would_ignore": 0,
-            "agreement_with_recorded": 0,
-            "disagreements": [],
-        }));
+        assert_eq!(
+            serde_json::to_value(&report).unwrap(),
+            json!({
+                "total_triggers": 0,
+                "gate_refusals": 0,
+                "gate_refusal_codes": {},
+                "explicit_accepts": 0,
+                "inferred_evaluated": 0,
+                "would_accept": 0,
+                "would_ignore": 0,
+                "agreement_with_recorded": 0,
+                "disagreements": [],
+                "compared_with_recorded": 0,
+                "unscored": 0,
+                "human_compared": 0,
+                "human_agreements": 0,
+                "human_disagreements": 0,
+                "safety_relevant_misses": 0,
+            })
+        );
     }
 
     #[test]

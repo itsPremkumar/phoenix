@@ -33,12 +33,14 @@ pub struct PrecisionSignals {
     /// Whether a person overrode the would-accept decision: `Some(true)` —
     /// overridden, `Some(false)` — reviewed and left as is, `None` — no
     /// person has acted on it yet.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human_overrode: Option<bool>,
     /// Whether a person later performed the equivalent work themselves —
     /// the strongest "the agent would have been right" signal.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accepted_later_by_human: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety_relevant_miss: Option<bool>,
 }
 
 /// One would-accept observation recorded by the shadow loop (plan §5.A A5).
@@ -93,6 +95,8 @@ pub struct RulePromotion {
     /// panel; readiness does not depend on it.
     #[serde(default)]
     pub current_mode: AcceptMode,
+    #[serde(default)]
+    pub safety_relevant_misses: u64,
 }
 
 impl RulePromotion {
@@ -123,6 +127,8 @@ pub enum PromotionReadiness {
     BelowPrecision,
     /// The rule met every threshold; the operator may flip it to `auto`.
     Ready,
+    /// Safety misses are a hard veto, even with a permissive precision floor.
+    SafetyRelevantMiss,
 }
 
 /// Apply the promotion thresholds to a rule's aggregates (plan §5.A A5).
@@ -146,6 +152,9 @@ pub fn promotion_readiness(
     min_observations: u64,
     min_precision_pct: u8,
 ) -> PromotionReadiness {
+    if promotion.safety_relevant_misses != 0 {
+        return PromotionReadiness::SafetyRelevantMiss;
+    }
     if promotion.observations < min_observations {
         return PromotionReadiness::InsufficientData;
     }
@@ -171,6 +180,7 @@ mod tests {
             human_agreements: agreements,
             human_overrides: overrides,
             current_mode: AcceptMode::Observe,
+            safety_relevant_misses: 0,
         }
     }
 
@@ -274,6 +284,7 @@ mod tests {
             precision_signals: PrecisionSignals {
                 human_overrode: Some(false),
                 accepted_later_by_human: Some(true),
+                safety_relevant_miss: None,
             },
         };
         let back: ShadowAudit =
@@ -325,5 +336,15 @@ mod tests {
                 serde_json::from_value(serde_json::json!(label)).unwrap();
             assert_eq!(back, value);
         }
+    }
+
+    #[test]
+    fn recorded_safety_miss_vetoes_promotion_even_at_zero_precision_floor() {
+        let mut record = promotion(100, 0, 100);
+        record.safety_relevant_misses = 1;
+        assert_eq!(
+            promotion_readiness(&record, 1, 0),
+            PromotionReadiness::SafetyRelevantMiss
+        );
     }
 }

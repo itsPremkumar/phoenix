@@ -33,6 +33,10 @@ const MAX_DIMENSIONS: usize = 8192;
 /// Produces embedding vectors for text.
 #[async_trait]
 pub trait Embedder: Send + Sync {
+    /// Host-safe local computation with no model/provider request. Unknown
+    /// embedders are conservatively treated as metered external capabilities.
+    fn is_local_computation(&self) -> bool { false }
+
     /// Embed one text.
     async fn embed(&self, text: &str) -> Result<Vec<f32>>;
 

@@ -82,6 +82,7 @@ fn fnv1a(token: &str) -> u64 {
 
 #[async_trait]
 impl Embedder for HashingEmbedder {
+    fn is_local_computation(&self) -> bool { true }
     async fn embed(&self, text: &str) -> phoenix_core::Result<Vec<f32>> {
         Ok(self.embed_sync(text))
     }
@@ -97,6 +98,19 @@ impl Embedder for HashingEmbedder {
     fn model_name(&self) -> &str {
         &self.model_name
     }
+}
+
+/// Explicit keyword-only query lane. It never substitutes incompatible hashing
+/// vectors for records indexed by a different configured embedding model.
+pub(crate) struct NoModelEmbedder;
+
+#[async_trait]
+impl Embedder for NoModelEmbedder {
+    fn is_local_computation(&self) -> bool { true }
+    async fn embed(&self, _text: &str) -> phoenix_core::Result<Vec<f32>> {
+        Err(phoenix_core::PhoenixError::Unavailable("model embedding is excluded from this read-only query budget".into()))
+    }
+    fn model_name(&self) -> &str { "keyword-only" }
 }
 
 #[cfg(test)]

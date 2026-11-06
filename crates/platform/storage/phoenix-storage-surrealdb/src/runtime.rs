@@ -300,7 +300,7 @@ impl SurrealRepositories {
                 core.clone(),
                 owner_id.clone(),
             )),
-            cross_session: Arc::new(SurrealCrossSessionRepository::new(core.clone())),
+            cross_session: SurrealCrossSessionRepository::new(core.clone()).scoped_to(&owner_id),
             session_search: Arc::new(SurrealSessionSearchRepository::new(
                 engine.clone(),
                 owner_id.clone(),

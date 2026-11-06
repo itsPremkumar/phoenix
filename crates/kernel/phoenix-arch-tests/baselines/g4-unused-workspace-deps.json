@@ -178,6 +178,7 @@
     "phoenix-tui": [],
     "phoenix-tui-permissions": [],
     "phoenix-tui-render": [],
+    "phoenix-tui-session": [],
     "phoenix-tui-session-picker": [],
     "phoenix-tui-style": [],
     "phoenix-tui-usage-overlay": [],

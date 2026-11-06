@@ -57,7 +57,7 @@ pub use phoenix_plugin_sdk::{
     is_valid_plugin_id, is_valid_plugin_namespace, plan_activation, risk_level, validate_manifest,
     validate_service_name, validate_tool_spec, ApiRouteContribution, Cleanup, ContextBackend,
     Dispatch, EffectDescriptor, EffectId, EffectKind, EffectLimits, ErasedService, EventHandler,
-    EventLimits, Forward, PhoenixPlugin, PhoenixTool, PhoenixToolContext, PluginActivation,
+    EventLimits, Forward, PhoenixPlugin, PhoenixTool, PhoenixToolContext, PhoenixToolRuntimeHandle, PluginActivation,
     PluginCategory, PluginContext, PluginError, PluginEvent, PluginFactory, PluginHealth,
     PluginKernel, PluginManifest, PluginState, PluginStatus, PluginTask, SeamBinding,
     SeamDefinition, SeamStatus, ServiceKey, UnwindReport, PLUGIN_API_VERSION,

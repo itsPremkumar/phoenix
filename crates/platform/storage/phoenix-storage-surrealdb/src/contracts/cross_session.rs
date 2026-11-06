@@ -65,6 +65,17 @@ pub struct SessionMessageRow {
     pub read_at: Option<String>,
 }
 
+/// Durable proof that an inbox message entered the canonical transcript. A
+/// transport-level `read` flag alone is not this receipt.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionInputReceipt {
+    pub input_id: String,
+    pub message_id: String,
+    pub thread_id: String,
+    pub run_id: String,
+    pub taken_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PeerResolution {
     Found(Box<SessionPeerRow>),
@@ -74,6 +85,20 @@ pub enum PeerResolution {
 
 #[async_trait]
 pub trait CrossSessionRepository: Send + Sync {
+    fn supports_transcript_receipts(&self) -> bool { false }
+
+    /// Commit the transcript message and inbox-consumption receipt atomically.
+    /// Older providers must refuse rather than acknowledge an unread message.
+    async fn consume_session_message_into_history(
+        &self,
+        _input_id: &str,
+        _message: &crate::MessageRow,
+    ) -> Result<bool> {
+        Err(phoenix_core::PhoenixError::Unavailable("session provider does not support durable transcript receipts".into()))
+    }
+
+    async fn session_input_receipt(&self, _input_id: &str) -> Result<Option<SessionInputReceipt>> { Ok(None) }
+
     fn scoped_to(&self, _owner_id: &str) -> Arc<dyn CrossSessionRepository>;
     async fn register_session_peer(&self, peer: &SessionPeerRow) -> Result<()>;
     async fn list_session_peers(&self, only_bound: bool) -> Result<Vec<SessionPeerRow>>;

@@ -87,6 +87,15 @@ pub struct AgentTurnOutput {
 /// [`Send`] + [`Sync`] so one provider can serve concurrent turns.
 #[async_trait]
 pub trait AgentLoop: Send + Sync {
+    /// Whether this provider honors the trusted host-scoped turn contract.
+    fn supports_scoped_turns(&self) -> bool { false }
+
+    /// Execute with inherited workspace, bot, budget and invocation constraints.
+    /// A provider without this contract must refuse, never use an unscoped turn.
+    async fn execute_scoped_turn(&self, _request: crate::ScopedAgentTurnRequest) -> Result<AgentTurnOutput> {
+        Err(phoenix_core::PhoenixError::Unavailable("selected agent-loop provider does not support host-scoped turns".into()))
+    }
+
     /// Execute one bounded user turn and return the final assistant message.
     async fn execute_turn(&self, request: AgentTurnRequest) -> Result<AgentTurnOutput>;
 
@@ -127,6 +136,7 @@ impl AgentRunnerPlugin {
             "agent.loop".into(),
             "agent.turn.execute".into(),
             "agent.turn.stream".into(),
+            "agent.turn.scoped".into(),
             "agent.run.cancel".into(),
         ]);
         // Registration is the plugin's whole job, so the request is the whole permission.
@@ -164,6 +174,12 @@ impl phoenix_plugins::PhoenixPlugin for AgentRunnerPlugin {
 /// contract carries both instead of deriving one from the other.
 #[async_trait]
 impl AgentLoop for AgentRunner {
+    fn supports_scoped_turns(&self) -> bool { true }
+
+    async fn execute_scoped_turn(&self, request: crate::ScopedAgentTurnRequest) -> Result<AgentTurnOutput> {
+        self.execute_host_scoped_turn(request).await
+    }
+
     async fn execute_turn(&self, request: AgentTurnRequest) -> Result<AgentTurnOutput> {
         let row = if request.attachments.is_empty() {
             self.execute_turn(request.thread_id, &request.content)

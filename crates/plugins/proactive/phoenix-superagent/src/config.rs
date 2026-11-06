@@ -52,6 +52,249 @@ pub struct SuperagentConfig {
     /// Deny-by-default: a mandate can only hold rights this ceiling grants.
     #[serde(default = "default_policy_max_capabilities")]
     pub policy_max_capabilities: Capabilities,
+    /// An explicit operator-owned proposal for admitted requests. This is
+    /// separate from the maximum: a ceiling is never used as an implicit grant.
+    #[serde(default)]
+    pub default_capabilities: Capabilities,
+    /// Operator-selected local sources. Empty defaults preserve existing
+    /// startup behavior; channel transports are deliberately not configured.
+    #[serde(default)]
+    pub cron_sources: std::collections::BTreeMap<String, crate::engine::cron_source::CronSourceCfg>,
+    #[serde(default)]
+    pub fs_watch_sources: std::collections::BTreeMap<String, FsWatchRegistrationCfg>,
+    #[serde(default)]
+    pub prompt_sections: std::collections::HashMap<String, String>,
+    /// Host runtime selection; profile/model settings do not grant capabilities.
+    #[serde(default)]
+    pub execution: ExecutionConfig,
+    /// Opt-in references to existing Phoenix projects, not another project store.
+    #[serde(default)]
+    pub projects: std::collections::BTreeMap<String, ProjectConfig>,
+    #[serde(default)]
+    pub intelligence: IntelligenceConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct IntelligenceConfig {
+    #[serde(default = "intelligence_enabled")]
+    pub memory: bool,
+    #[serde(default)]
+    pub graph: bool,
+    #[serde(default = "intelligence_enabled")]
+    pub rule_beliefs: bool,
+    #[serde(default = "context_budget")]
+    pub context_budget_bytes: usize,
+}
+fn intelligence_enabled() -> bool {
+    true
+}
+fn context_budget() -> usize {
+    4096
+}
+impl Default for IntelligenceConfig {
+    fn default() -> Self {
+        Self {
+            memory: true,
+            graph: false,
+            rule_beliefs: true,
+            context_budget_bytes: context_budget(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ProjectConfig {
+    #[serde(default = "project_enabled")]
+    pub enabled: bool,
+    #[serde(default = "project_local")]
+    pub owner_id: String,
+    #[serde(default = "project_local")]
+    pub workspace: String,
+    #[serde(default = "project_root")]
+    pub root: PathBuf,
+    /// Local source instances are constructed separately for each project.
+    #[serde(default)]
+    pub cron_sources: std::collections::BTreeMap<String, crate::engine::cron_source::CronSourceCfg>,
+    #[serde(default)]
+    pub fs_watch_sources: std::collections::BTreeMap<String, FsWatchRegistrationCfg>,
+    /// Parsed as the existing Policy type by host composition, before activation.
+    #[serde(default)]
+    pub policy: Option<serde_json::Value>,
+    #[serde(default)]
+    pub execution: Option<ExecutionConfig>,
+    #[serde(default)]
+    pub intelligence: Option<IntelligenceConfig>,
+    #[serde(default)]
+    pub default_capabilities: Option<Capabilities>,
+    #[serde(default)]
+    pub policy_max_capabilities: Option<Capabilities>,
+    #[serde(default)]
+    pub prompt_sections: std::collections::HashMap<String, String>,
+}
+
+fn project_enabled() -> bool {
+    true
+}
+fn project_local() -> String {
+    "local".into()
+}
+fn project_root() -> PathBuf {
+    PathBuf::from(".")
+}
+
+impl Default for ProjectConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            owner_id: project_local(),
+            workspace: project_local(),
+            root: project_root(),
+            cron_sources: Default::default(),
+            fs_watch_sources: Default::default(),
+            policy: None,
+            execution: None,
+            intelligence: None,
+            default_capabilities: None,
+            policy_max_capabilities: None,
+            prompt_sections: Default::default(),
+        }
+    }
+}
+
+impl ProjectConfig {
+    pub fn validate(&self, project: &str) -> Result<(), String> {
+        if project.is_empty()
+            || project.len() > 128
+            || !project
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return Err("project keys must be bounded canonical Phoenix project IDs".into());
+        }
+        crate::engine::runtime::RuntimeScope {
+            owner_id: self.owner_id.clone(),
+            workspace: self.workspace.clone(),
+            project: project.into(),
+        }
+        .validate()?;
+        if self.cron_sources.len() + self.fs_watch_sources.len() > 64 {
+            return Err("a project may configure at most 64 source instances".into());
+        }
+        if let Some(execution) = &self.execution {
+            execution.validate()?;
+        }
+        if let Some(policy) = &self.policy {
+            serde_json::from_value::<crate::domain::policy::Policy>(policy.clone()).map_err(
+                |_| "project policy must use the canonical Superagent policy schema".to_string(),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ExecutionConfig {
+    #[serde(default)]
+    pub worker_bot: Option<String>,
+    #[serde(default)]
+    pub role_bots: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub role_models: std::collections::BTreeMap<String, String>,
+    #[serde(default = "default_require_os_sandbox")]
+    pub require_os_sandbox: bool,
+    #[serde(default)]
+    pub completion_checks: Vec<CompletionCheck>,
+}
+
+fn default_require_os_sandbox() -> bool {
+    true
+}
+
+impl Default for ExecutionConfig {
+    fn default() -> Self {
+        Self {
+            worker_bot: None,
+            role_bots: Default::default(),
+            role_models: Default::default(),
+            require_os_sandbox: true,
+            completion_checks: Vec::new(),
+        }
+    }
+}
+
+/// Operator-owned independent measurements. Execution still uses the canonical
+/// tool/policy/sandbox path, and absence of proof never implies completion.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CompletionCheck {
+    #[serde(default)]
+    pub criterion: String,
+    #[serde(default)]
+    pub program: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+}
+
+impl ExecutionConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.completion_checks.len() > 16 {
+            return Err("at most sixteen completion checks may be configured".into());
+        }
+        for reference in self
+            .worker_bot
+            .iter()
+            .chain(self.role_bots.values())
+            .chain(self.role_models.values())
+        {
+            if reference.trim().is_empty()
+                || reference.len() > 256
+                || reference.chars().any(char::is_control)
+            {
+                return Err("bot/model selections must contain 1..=256 non-control bytes".into());
+            }
+        }
+        for check in &self.completion_checks {
+            if check.criterion.len() > 4_000
+                || check.program.trim().is_empty()
+                || check.program.len() > 260
+                || check.args.len() > 128
+                || check.program.chars().any(char::is_control)
+                || check
+                    .args
+                    .iter()
+                    .any(|arg| arg.len() > 4096 || arg.contains('\0'))
+            {
+                return Err("completion checks require a bounded program and argv".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FsWatchRegistrationCfg {
+    /// Relative to the host-approved repository root, never an arbitrary
+    /// absolute directory. The activation path checks canonical containment.
+    #[serde(default = "default_watch_directory")]
+    pub directory: String,
+    #[serde(default)]
+    pub watch: crate::engine::fs_watch_source::FsWatchSourceCfg,
+}
+fn default_watch_directory() -> String {
+    ".".into()
+}
+impl Default for FsWatchRegistrationCfg {
+    fn default() -> Self {
+        Self {
+            directory: default_watch_directory(),
+            watch: Default::default(),
+        }
+    }
 }
 
 impl Default for SuperagentConfig {
@@ -65,11 +308,32 @@ impl Default for SuperagentConfig {
             max_workers: DEFAULT_MAX_WORKERS,
             eval_timeout_ms: DEFAULT_EVAL_TIMEOUT_MS,
             policy_max_capabilities: Capabilities::default(),
+            default_capabilities: Capabilities::default(),
+            cron_sources: Default::default(),
+            fs_watch_sources: Default::default(),
+            prompt_sections: Default::default(),
+            execution: ExecutionConfig::default(),
+            projects: Default::default(),
+            intelligence: Default::default(),
         }
     }
 }
 
 impl SuperagentConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        self.execution.validate()?;
+        if !(512..=8192).contains(&self.intelligence.context_budget_bytes) {
+            return Err("intelligence context budget must be in 512..=8192 bytes".into());
+        }
+        if self.projects.len() > 32 {
+            return Err("at most 32 project instances may be enabled".into());
+        }
+        for (id, project) in &self.projects {
+            project.validate(id)?;
+        }
+        Ok(())
+    }
+
     /// `max_workers` clamped into the plan §5.B B4 bounds `1..=16`
     /// (`crate::slots::MIN_WORKERS`..=`crate::slots::MAX_WORKERS_CEILING`):
     /// `0` becomes 1 and anything above 16 is capped at 16.
@@ -81,6 +345,36 @@ impl SuperagentConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_configuration_is_defaulted_and_cannot_enable_unbounded_checks() {
+        let execution: ExecutionConfig = serde_json::from_str("{}").unwrap();
+        assert!(execution.require_os_sandbox);
+        execution.validate().unwrap();
+        let checks = ExecutionConfig {
+            completion_checks: vec![CompletionCheck::default(); 17],
+            ..Default::default()
+        };
+        assert!(checks.validate().is_err());
+        assert!(serde_json::from_str::<ExecutionConfig>(r#"{"grant_permissions":true}"#).is_err());
+    }
+
+    #[test]
+    fn project_configuration_is_opt_in_bounded_and_defaults_legacy_settings() {
+        let config: SuperagentConfig = serde_json::from_str("{}").unwrap();
+        assert!(config.projects.is_empty());
+        let project: ProjectConfig = serde_json::from_str("{}").unwrap();
+        assert!(project.enabled);
+        assert_eq!(project.owner_id, "local");
+        project.validate("proj-example").unwrap();
+        assert!(project.validate("../another-project").is_err());
+        assert!(serde_json::from_str::<ProjectConfig>(r#"{"self_grant":true}"#).is_err());
+        let invalid = ProjectConfig {
+            policy: Some(serde_json::json!(true)),
+            ..Default::default()
+        };
+        assert!(invalid.validate("proj-example").is_err());
+    }
 
     #[test]
     fn max_workers_defaults_to_the_plan_value_and_clamps_at_use() {

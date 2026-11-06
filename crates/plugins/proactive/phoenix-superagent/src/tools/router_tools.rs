@@ -53,7 +53,6 @@ use phoenix_plugin_sdk::PhoenixTool;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
-use surrealdb::types::Value as SurrealValue;
 
 use crate::domain::model::{Assignment, AssignmentStatus, Ticket};
 use crate::domain::stage::{ReportStatus, TicketStage};
@@ -109,41 +108,21 @@ impl PhoenixTool for SuperagentRouteTool {
     async fn execute(&self, arguments: &Value) -> ToolOutput {
         let action = arguments["action"].as_str().unwrap_or("ignore");
         let trigger_id = arguments["trigger_id"].as_str().unwrap_or_default();
-        let thread_id = arguments["thread_id"].as_str().unwrap_or("general");
         let reason = arguments["reason"].as_str().unwrap_or("No reason provided");
 
         match action {
             "accept" => {
-                let slug = format!("task-{}", &trigger_id[..6.min(trigger_id.len())]);
-                let mandate = crate::domain::policy::Mandate {
-                    policy_version: "1.0.0".into(),
-                    strength: crate::domain::policy::AdmissionStrength::Explicit,
-                    authorized_scope: "explicit_route".into(),
-                    matched_rule_ids: Vec::new(),
-                    requester_id: "router".into(),
-                    source_id: "router".into(),
-                };
-
-                match self
-                    .coordinator
-                    .accept_work(
-                        trigger_id,
-                        &slug,
-                        "Task routed by orchestrator",
-                        mandate,
-                        thread_id,
-                    )
-                    .await
-                {
-                    Ok(ticket_id) => ToolOutput::ok(format!(
+                match self.coordinator.route_existing_trigger(trigger_id).await {
+                    Ok(Some(ticket_id)) => ToolOutput::ok(format!(
                         "Successfully created ticket {ticket_id} for trigger {trigger_id}"
                     )),
+                    Ok(None) => ToolOutput::ok("Trigger was observed or ignored under the current gate/policy; no work was authorized."),
                     Err(err) => ToolOutput::error(format!("Failed to accept work: {err}")),
                 }
             }
             "stop" => {
                 if let Some(ticket_id) = arguments["ticket_id"].as_str() {
-                    match self.coordinator.repo().end_ticket(ticket_id, reason).await {
+                    match self.coordinator.stop_from_trigger(ticket_id, trigger_id, reason).await {
                         Ok(_) => {
                             ToolOutput::ok(format!("Ticket {ticket_id} ended by stop command"))
                         }
@@ -238,12 +217,8 @@ pub trait EvalReadModel: Send + Sync {
 
 /// Storage-backed [`EvalReadModel`].
 ///
-/// The repository exposes no typed trigger getter today (it only writes
-/// trigger rows at intake), so this adapter runs exactly one read-only
-/// `SELECT` per lookup over the shared Surreal client, mirroring the
-/// `SuperagentRepository` row-decoding idiom. This is the only SurrealQL in
-/// the tools layer; move it into `SuperagentRepository` when the orchestrator
-/// next owns that file.
+/// Queries and driver decoding stay in `SuperagentRepository`; the tool
+/// layer only projects typed records onto bounded assessment cards.
 pub struct EngineEvalReadModel {
     repo: SuperagentRepository,
 }
@@ -267,44 +242,15 @@ fn safe_record_id(id: &str) -> Result<&str, String> {
     Ok(id)
 }
 
-/// The durable trigger row, decoded defensively: every field defaults so a
-/// partially written row still renders a card (repo serde rule).
-#[derive(Debug, Deserialize, Default)]
-#[serde(default)]
-struct TriggerRow {
-    thread_id: String,
-    external_event_id: String,
-    sender_id: String,
-    sender_name: String,
-    is_bot: bool,
-    addresses_agent: bool,
-    payload: Value,
-}
-
 #[async_trait]
 impl EvalReadModel for EngineEvalReadModel {
     async fn get_trigger_card(&self, trigger_id: &str) -> Result<Option<TriggerCard>, String> {
         let id = safe_record_id(trigger_id)?;
-        let stmt = format!("SELECT * FROM superagent_trigger:`{id}` LIMIT 1;");
-        let mut resp = self
-            .repo
-            .engine()
-            .db()
-            .query(&stmt)
-            .await
-            .map_err(|e| format!("failed to read trigger row: {e}"))?;
-        let rows: Vec<SurrealValue> = resp
-            .take(0)
-            .map_err(|e| format!("failed to read trigger row: {e}"))?;
-        let Some(row) = rows.first() else {
+        let Some(decoded) = self.repo.get_trigger(id).await? else {
             return Ok(None);
         };
-        let json =
-            serde_json::to_value(row).map_err(|e| format!("failed to decode trigger row: {e}"))?;
-        let decoded: TriggerRow =
-            serde_json::from_value(json).map_err(|e| format!("failed to decode trigger row: {e}"))?;
         Ok(Some(TriggerCard {
-            id: trigger_id.to_string(),
+            id: decoded.id,
             thread_id: decoded.thread_id,
             external_event_id: decoded.external_event_id,
             actor: decoded.sender_id,
@@ -347,7 +293,9 @@ pub fn word_count(text: &str) -> usize {
 pub fn validate_word_budget(text: &str, max_words: usize, field: &str) -> Result<(), String> {
     let words = word_count(text);
     if words > max_words {
-        Err(format!("{field} is {words} words; the limit is {max_words}"))
+        Err(format!(
+            "{field} is {words} words; the limit is {max_words}"
+        ))
     } else {
         Ok(())
     }
@@ -586,7 +534,7 @@ pub struct EvalReadToolArgs {
 
 /// The proposed implementation direction of an accept decision (A3: the
 /// verdict carries the direction the work would take).
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(default)]
 pub struct DecideDirection {
     #[serde(default, deserialize_with = "null_as_default")]
@@ -600,7 +548,7 @@ pub struct DecideDirection {
 }
 
 /// Arguments of `superagent_eval_decide`.
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(default)]
 pub struct EvalDecideToolArgs {
     #[serde(default, deserialize_with = "null_as_default")]
@@ -621,6 +569,21 @@ pub struct EvalDecideToolArgs {
     /// sandbox jails the worktree root.
     pub worktree_name: Option<String>,
     pub acknowledgement: Option<String>,
+    #[serde(default)]
+    pub policy_version: Option<String>,
+    #[serde(default)]
+    pub rule_verdicts: Vec<RuleVerdict>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct RuleVerdict {
+    #[serde(default)]
+    pub rule_id: String,
+    #[serde(default)]
+    pub matched: bool,
+    #[serde(default)]
+    pub evidence: String,
 }
 
 /// Arguments of the single-id ticket tools (`retry`, `status`).
@@ -669,6 +632,7 @@ pub struct ReplyArgs {
 pub struct SuperagentEvalTool {
     read_model: Arc<dyn EvalReadModel>,
     snapshot: Arc<PolicySnapshot>,
+    policy_repo: Option<SuperagentRepository>,
 }
 
 impl SuperagentEvalTool {
@@ -676,7 +640,13 @@ impl SuperagentEvalTool {
         Self {
             read_model,
             snapshot,
+            policy_repo: None,
         }
+    }
+
+    pub fn with_policy_repository(mut self, repo: SuperagentRepository) -> Self {
+        self.policy_repo = Some(repo);
+        self
     }
 }
 
@@ -720,9 +690,7 @@ impl PhoenixTool for SuperagentEvalTool {
 
         let card = match self.read_model.get_trigger_card(&args.trigger_id).await {
             Ok(Some(card)) => card,
-            Ok(None) => {
-                return ToolOutput::error(format!("trigger {} not found", args.trigger_id))
-            }
+            Ok(None) => return ToolOutput::error(format!("trigger {} not found", args.trigger_id)),
             Err(err) => return ToolOutput::error(err),
         };
         let tickets = match self.read_model.thread_tickets(&card.thread_id).await {
@@ -730,14 +698,23 @@ impl PhoenixTool for SuperagentEvalTool {
             Err(err) => return ToolOutput::error(err),
         };
 
+        let snapshot = match &self.policy_repo {
+            Some(repo) => match repo.get_active_policy().await {
+                Ok(policy) => Arc::new(crate::engine::eval::policy_snapshot_from_domain(
+                    &policy.unwrap_or_default(),
+                )),
+                Err(error) => return ToolOutput::error(error),
+            },
+            None => self.snapshot.clone(),
+        };
         ToolOutput::ok(format!(
             "Assessment context for trigger {}: {} enabled policy rule(s), {} open ticket(s) on thread {}.",
             args.trigger_id,
-            self.snapshot.rules.enabled().count(),
+            snapshot.rules.enabled().count(),
             tickets.len(),
             card.thread_id
         ))
-        .with_structured(build_eval_context(&card, &tickets, &self.snapshot))
+        .with_structured(build_eval_context(&card, &tickets, &snapshot))
     }
 }
 
@@ -879,34 +856,30 @@ impl PhoenixTool for SuperagentEvalReadTool {
 
         let card = match self.read_model.get_trigger_card(&args.trigger_id).await {
             Ok(Some(card)) => card,
-            Ok(None) => {
-                return ToolOutput::error(format!("trigger {} not found", args.trigger_id))
-            }
+            Ok(None) => return ToolOutput::error(format!("trigger {} not found", args.trigger_id)),
             Err(err) => return ToolOutput::error(err),
         };
 
         match args.resource.as_str() {
-            "trigger" => {
-                ToolOutput::ok(format!(
-                    "Trigger {} card with full payload (thread {}).",
-                    args.trigger_id, card.thread_id
-                ))
-                .with_structured(json!({
-                    "trigger_id": args.trigger_id,
-                    "resource": "trigger",
-                    "card": {
-                        "id": card.id,
-                        "thread": card.thread_id,
-                        "external_event_id": card.external_event_id,
-                        "actor": card.actor,
-                        "actor_name": card.actor_name,
-                        "is_bot": card.is_bot,
-                        "addressed": card.addressed,
-                        "text_preview": card.text_preview,
-                    },
-                    "payload": card.payload,
-                }))
-            }
+            "trigger" => ToolOutput::ok(format!(
+                "Trigger {} card with full payload (thread {}).",
+                args.trigger_id, card.thread_id
+            ))
+            .with_structured(json!({
+                "trigger_id": args.trigger_id,
+                "resource": "trigger",
+                "card": {
+                    "id": card.id,
+                    "thread": card.thread_id,
+                    "external_event_id": card.external_event_id,
+                    "actor": card.actor,
+                    "actor_name": card.actor_name,
+                    "is_bot": card.is_bot,
+                    "addressed": card.addressed,
+                    "text_preview": card.text_preview,
+                },
+                "payload": card.payload,
+            })),
             "tickets" => {
                 let tickets = match self.read_model.thread_tickets(&card.thread_id).await {
                     Ok(tickets) => tickets,
@@ -1046,6 +1019,32 @@ pub fn validate_eval_decision(rules: &RuleSet, args: &EvalDecideToolArgs) -> Res
     Ok(())
 }
 
+/// The advanced host path requires affirmative coverage of every enabled rule;
+/// a missing entry is not silently interpreted as a negative verdict.
+pub fn validate_full_rule_decision(snapshot: &PolicySnapshot, args: &EvalDecideToolArgs) -> Result<(), String> {
+    validate_eval_decision(&snapshot.rules, args)?;
+    if args.policy_version.as_deref() != Some(snapshot.version.as_str()) { return Err("assessment policy seal is missing or stale".into()); }
+    if !matches!(args.decision.as_str(), "accept" | "ignore" | "unavailable") { return Err("a semantic assessment cannot stop another ticket".into()); }
+    let expected: std::collections::BTreeSet<_> = snapshot.rules.enabled().map(|rule| rule.id.as_str()).collect();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut matched = std::collections::BTreeSet::new();
+    for verdict in &args.rule_verdicts {
+        if !expected.contains(verdict.rule_id.as_str()) || !seen.insert(verdict.rule_id.as_str()) { return Err("rule verdicts contain a duplicate, disabled or unknown rule".into()); }
+        if verdict.evidence.trim().is_empty() || verdict.evidence.chars().count() > 1200 { return Err("every rule verdict requires bounded explicit evidence, including non-matches".into()); }
+        if verdict.matched { matched.insert(verdict.rule_id.as_str()); }
+    }
+    if seen != expected { return Err("assessment requires exactly one verdict for every enabled rule".into()); }
+    if matched != args.matched_rules.iter().map(String::as_str).collect() { return Err("matched_rules disagrees with the full rule verdicts".into()); }
+    if args.scope.as_ref().is_some_and(|scope| scope.chars().count() > 1500)
+        || args.acknowledgement.as_ref().is_some_and(|ack| word_count(ack) > 100)
+        || args.intent_evidence.chars().count() > 4000
+        || args.direction.evidence.chars().count() > 1200
+        || args.direction.target_basis.chars().count() > 1500 {
+        return Err("assessment direction, scope, evidence or acknowledgement exceeds its budget".into());
+    }
+    Ok(())
+}
+
 /// The structured decision document echoed back to the model and consumed by
 /// the coordinator.
 fn decision_json(args: &EvalDecideToolArgs) -> Value {
@@ -1063,6 +1062,8 @@ fn decision_json(args: &EvalDecideToolArgs) -> Value {
         "scope": args.scope,
         "worktree_name": args.worktree_name,
         "acknowledgement": args.acknowledgement,
+        "policy_version": args.policy_version,
+        "rule_verdicts": args.rule_verdicts,
     })
 }
 
@@ -1081,6 +1082,8 @@ pub struct SuperagentEvalDecideTool {
     read_model: Arc<dyn EvalReadModel>,
     coordinator: Arc<SuperagentCoordinator>,
     snapshot: Arc<PolicySnapshot>,
+    full_verdicts: bool,
+    capture: Option<Arc<std::sync::Mutex<Option<EvalDecideToolArgs>>>>,
 }
 
 impl SuperagentEvalDecideTool {
@@ -1093,7 +1096,19 @@ impl SuperagentEvalDecideTool {
             read_model,
             coordinator,
             snapshot,
+            full_verdicts: false,
+            capture: None,
         }
+    }
+
+    pub fn with_full_verdicts(mut self) -> Self { self.full_verdicts = true; self }
+
+    /// A scoped router window captures a validated proposal only. The host
+    /// applies it after the run, policy recheck, and durable decision commit.
+    pub fn capture_only(mut self, capture: Arc<std::sync::Mutex<Option<EvalDecideToolArgs>>>) -> Self {
+        self.full_verdicts = true;
+        self.capture = Some(capture);
+        self
     }
 
     /// Apply an accept decision through the coordinator handle (the
@@ -1102,9 +1117,7 @@ impl SuperagentEvalDecideTool {
     async fn apply_accept(&self, args: &EvalDecideToolArgs) -> ToolOutput {
         let card = match self.read_model.get_trigger_card(&args.trigger_id).await {
             Ok(Some(card)) => card,
-            Ok(None) => {
-                return ToolOutput::error(format!("trigger {} not found", args.trigger_id))
-            }
+            Ok(None) => return ToolOutput::error(format!("trigger {} not found", args.trigger_id)),
             Err(err) => return ToolOutput::error(err),
         };
         if card.thread_id.trim().is_empty() {
@@ -1115,43 +1128,22 @@ impl SuperagentEvalDecideTool {
         }
 
         let slug = sanitize_slug(args.worktree_name.as_deref().unwrap_or_default());
-        // The durable trigger row reachable today carries no source id; the
-        // coordinator stamps the true source provenance when the new intake
-        // wires mandates through (documented gap, not a guess).
-        let mandate = crate::domain::policy::Mandate {
-            policy_version: self.snapshot.version.as_str().to_string(),
-            // An addressed human request is the explicit admission strength;
-            // everything the assessment accepted is at least inferred (A4).
-            strength: if card.addressed && !card.is_bot {
-                crate::domain::policy::AdmissionStrength::Explicit
-            } else {
-                crate::domain::policy::AdmissionStrength::Inferred
-            },
-            authorized_scope: args
-                .scope
-                .clone()
-                .unwrap_or_else(|| format!("rule:{}", args.matched_rules.join("+"))),
-            matched_rule_ids: args.matched_rules.clone(),
-            requester_id: if card.actor.is_empty() {
-                "unknown".to_string()
-            } else {
-                card.actor.clone()
-            },
-            source_id: "unknown".to_string(),
-        };
+        let scope = args
+            .scope
+            .clone()
+            .unwrap_or_else(|| format!("rule:{}", args.matched_rules.join("+")));
 
         match self
             .coordinator
-            .accept_work(
+            .apply_assessed_accept(
                 &args.trigger_id,
+                &args.matched_rules,
+                &scope,
                 &slug,
-                &format!("Accepted trigger {} via eval decision", args.trigger_id),
-                mandate,
-                &card.thread_id,
             )
             .await
         {
-            Ok(ticket_id) => {
+            Ok(Some(ticket_id)) => {
                 let mut decision = decision_json(args);
                 decision["applied"] = json!(true);
                 decision["ticket_id"] = json!(ticket_id);
@@ -1161,6 +1153,8 @@ impl SuperagentEvalDecideTool {
                 ))
                 .with_structured(decision)
             }
+            Ok(None) => ToolOutput::ok("Assessment observed or ignored under current rule modes; no ticket was created.")
+                .with_structured(json!({"trigger_id":args.trigger_id, "applied":false, "decision":"observed_or_ignored"})),
             Err(err) => ToolOutput::error(format!("Failed to apply accept: {err}")),
         }
     }
@@ -1202,6 +1196,8 @@ impl PhoenixTool for SuperagentEvalDecideTool {
                     "scope": { "type": "string" },
                     "worktree_name": { "type": "string" },
                     "acknowledgement": { "type": "string" }
+                    ,"policy_version": { "type": "string" }
+                    ,"rule_verdicts": { "type": "array", "items": {"type":"object","properties":{"rule_id":{"type":"string"},"matched":{"type":"boolean"},"evidence":{"type":"string"}},"required":["rule_id","matched","evidence"],"additionalProperties":false} }
                 },
                 "required": ["trigger_id", "decision"]
             }),
@@ -1214,6 +1210,11 @@ impl PhoenixTool for SuperagentEvalDecideTool {
             "routing".into(),
             "assessment".into(),
         ];
+        if self.full_verdicts {
+            spec.input_schema["required"] = json!(["trigger_id", "decision", "policy_version", "rule_verdicts", "direction", "intent_evidence"]);
+            spec.input_schema["properties"]["direction"]["required"] = json!(["implementation_requested","target_basis","requires_design_decision","evidence"]);
+        }
+        if self.capture.is_some() { spec.risk = RiskLevel::ReadOnly; spec.timeout_ms = 5000; }
         spec
     }
 
@@ -1222,8 +1223,20 @@ impl PhoenixTool for SuperagentEvalDecideTool {
             Ok(args) => args,
             Err(err) => return ToolOutput::error(err),
         };
-        if let Err(err) = validate_eval_decision(&self.snapshot.rules, &args) {
+        let policy = match self.coordinator.repo().get_active_policy().await {
+            Ok(policy) => policy.unwrap_or_default(),
+            Err(error) => return ToolOutput::error(error),
+        };
+        let snapshot = if self.capture.is_some() { (*self.snapshot).clone() } else { crate::engine::eval::policy_snapshot_from_domain(&policy) };
+        let valid = if self.full_verdicts { validate_full_rule_decision(&snapshot, &args) } else { validate_eval_decision(&snapshot.rules, &args) };
+        if let Err(err) = valid {
             return ToolOutput::error(err);
+        }
+        if let Some(capture) = &self.capture {
+            let mut captured = match capture.lock() { Ok(capture) => capture, Err(_) => return ToolOutput::error("assessment capture is unavailable") };
+            if captured.as_ref().is_some_and(|old| old != &args) { return ToolOutput::error("an assessment window may submit only one immutable verdict"); }
+            *captured = Some(args.clone());
+            return ToolOutput::ok("Validated assessment proposal captured; no ticket, stop, approval, or outside effect was applied.").with_structured(decision_json(&args));
         }
 
         match args.decision.as_str() {
@@ -1311,9 +1324,7 @@ impl PhoenixTool for SuperagentTicketRetryTool {
 
         let ticket = match self.repo.get_ticket(&args.ticket_id).await {
             Ok(Some(ticket)) => ticket,
-            Ok(None) => {
-                return ToolOutput::error(format!("ticket {} not found", args.ticket_id))
-            }
+            Ok(None) => return ToolOutput::error(format!("ticket {} not found", args.ticket_id)),
             Err(err) => return ToolOutput::error(err),
         };
         let assignment = self
@@ -1321,7 +1332,11 @@ impl PhoenixTool for SuperagentTicketRetryTool {
             .get_active_assignment_for_ticket(&args.ticket_id)
             .await
             .unwrap_or(None);
-        let view = ticket_view_from(&ticket, assignment.as_ref());
+        let mut view = ticket_view_from(&ticket, assignment.as_ref());
+        view.approval_pending = match self.repo.get_pending_ticket_approval(&ticket.id).await {
+            Ok(approval) => approval.is_some(),
+            Err(error) => return ToolOutput::error(error),
+        };
 
         if let Err(err) = refuse_ended(&ticket) {
             return ToolOutput::error(err);
@@ -1397,9 +1412,7 @@ impl PhoenixTool for SuperagentTicketStatusTool {
 
         let ticket = match self.repo.get_ticket(&args.ticket_id).await {
             Ok(Some(ticket)) => ticket,
-            Ok(None) => {
-                return ToolOutput::error(format!("ticket {} not found", args.ticket_id))
-            }
+            Ok(None) => return ToolOutput::error(format!("ticket {} not found", args.ticket_id)),
             Err(err) => return ToolOutput::error(err),
         };
         let assignment = self
@@ -1407,42 +1420,43 @@ impl PhoenixTool for SuperagentTicketStatusTool {
             .get_active_assignment_for_ticket(&args.ticket_id)
             .await
             .unwrap_or(None);
-        let view = ticket_view_from(&ticket, assignment.as_ref());
+        let mut view = ticket_view_from(&ticket, assignment.as_ref());
+        view.approval_pending = match self.repo.get_pending_ticket_approval(&ticket.id).await {
+            Ok(approval) => approval.is_some(),
+            Err(error) => return ToolOutput::error(error),
+        };
         let stage = ticket_stage(&view);
 
-        ToolOutput::ok(format!(
-            "Ticket {} is at stage {}.",
-            args.ticket_id,
-            stage
-        ))
-        .with_structured(json!({
-            "ticket_id": ticket.id,
-            "slug": ticket.short_slug,
-            "title": ticket.title,
-            "stage": stage.as_str(),
-            "waiting_for_person": stage.is_waiting_for_person(),
-            "holds_worker_slot": stage.holds_worker_slot(),
-            "ended": ticket.ended_at.map(|_| json!({
-                "reason": ticket.end_reason,
-            })),
-            "attention_open": view.attention_open,
-            "attention_question": ticket.active_attention.as_ref().map(|a| json!({
-                "question_id": a.question_id,
-                "prompt": a.prompt,
-                "options": a.options,
-            })),
-            "latest_report": ticket.latest_report.as_ref().map(|r| json!({
-                "state": report_state(r.status).to_string(),
-                "summary": r.summary,
-                "pull_request_url": r.pull_request_url,
-                "reported_at": r.reported_at.to_rfc3339(),
-            })),
-            "assignment": assignment.as_ref().map(|a| json!({
-                "id": a.id,
-                "status": format!("{:?}", a.status).to_lowercase(),
-            })),
-            "channels": ticket.channels.clone(),
-        }))
+        ToolOutput::ok(format!("Ticket {} is at stage {}.", args.ticket_id, stage)).with_structured(
+            json!({
+                "ticket_id": ticket.id,
+                "slug": ticket.short_slug,
+                "title": ticket.title,
+                "stage": stage.as_str(),
+                "waiting_for_person": stage.is_waiting_for_person(),
+                "holds_worker_slot": stage.holds_worker_slot(),
+                "ended": ticket.ended_at.map(|_| json!({
+                    "reason": ticket.end_reason,
+                })),
+                "attention_open": view.attention_open,
+                "attention_question": ticket.active_attention.as_ref().map(|a| json!({
+                    "question_id": a.question_id,
+                    "prompt": a.prompt,
+                    "options": a.options,
+                })),
+                "latest_report": ticket.latest_report.as_ref().map(|r| json!({
+                    "state": report_state(r.status).to_string(),
+                    "summary": r.summary,
+                    "pull_request_url": r.pull_request_url,
+                    "reported_at": r.reported_at.to_rfc3339(),
+                })),
+                "assignment": assignment.as_ref().map(|a| json!({
+                    "id": a.id,
+                    "status": format!("{:?}", a.status).to_lowercase(),
+                })),
+                "channels": ticket.channels.clone(),
+            }),
+        )
     }
 }
 
@@ -1509,9 +1523,7 @@ impl PhoenixTool for SuperagentTicketNoteTool {
 
         let ticket = match self.repo.get_ticket(&args.ticket_id).await {
             Ok(Some(ticket)) => ticket,
-            Ok(None) => {
-                return ToolOutput::error(format!("ticket {} not found", args.ticket_id))
-            }
+            Ok(None) => return ToolOutput::error(format!("ticket {} not found", args.ticket_id)),
             Err(err) => return ToolOutput::error(err),
         };
         let channel = match ticket.channels.first() {
@@ -1607,9 +1619,7 @@ impl PhoenixTool for SuperagentTriggerRequeueTool {
 
         let card = match self.read_model.get_trigger_card(&args.trigger_id).await {
             Ok(Some(card)) => card,
-            Ok(None) => {
-                return ToolOutput::error(format!("trigger {} not found", args.trigger_id))
-            }
+            Ok(None) => return ToolOutput::error(format!("trigger {} not found", args.trigger_id)),
             Err(err) => return ToolOutput::error(err),
         };
         if card.thread_id.trim().is_empty() {
@@ -1813,9 +1823,7 @@ impl PhoenixTool for SuperagentReplyTool {
                         "created": outcome.created,
                         "durable": true,
                     })),
-                    Err(err) => {
-                        ToolOutput::error(format!("Failed to record reply receipt: {err}"))
-                    }
+                    Err(err) => ToolOutput::error(format!("Failed to record reply receipt: {err}")),
                 }
             }
             None => {
@@ -1950,7 +1958,10 @@ mod tests {
 
     #[test]
     fn accept_with_everything_settled_validates() {
-        assert_eq!(validate_eval_decision(&snapshot().rules, &decide_args("accept", &["r1"])), Ok(()));
+        assert_eq!(
+            validate_eval_decision(&snapshot().rules, &decide_args("accept", &["r1"])),
+            Ok(())
+        );
     }
 
     #[test]
@@ -1974,9 +1985,13 @@ mod tests {
     #[test]
     fn matched_rules_must_be_enabled_unique_rules() {
         // Unknown rule.
-        assert!(validate_eval_decision(&snapshot().rules, &decide_args("accept", &["nope"])).is_err());
+        assert!(
+            validate_eval_decision(&snapshot().rules, &decide_args("accept", &["nope"])).is_err()
+        );
         // Disabled rule: verdicts cover enabled rules only (A3).
-        assert!(validate_eval_decision(&snapshot().rules, &decide_args("accept", &["r4"])).is_err());
+        assert!(
+            validate_eval_decision(&snapshot().rules, &decide_args("accept", &["r4"])).is_err()
+        );
         // Duplicate entry: one verdict per rule.
         assert!(
             validate_eval_decision(&snapshot().rules, &decide_args("accept", &["r1", "r1"]))
@@ -2152,7 +2167,10 @@ mod tests {
         assert_eq!(context["policy"]["version"].as_str().unwrap().len(), 32);
         let rules = context["policy"]["enabled_rules"].as_array().unwrap();
         assert_eq!(
-            rules.iter().map(|r| r["id"].as_str().unwrap()).collect::<Vec<_>>(),
+            rules
+                .iter()
+                .map(|r| r["id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
             vec!["r1", "r2", "r3"],
             "exactly the enabled rules receive verdicts (A3); r4 is disabled"
         );
@@ -2256,7 +2274,10 @@ mod tests {
             completed_at: None,
             latest_report: None,
         };
-        assert!(!can_retry(&ticket_view_from(&ticket_fixture("t1"), Some(&assignment))));
+        assert!(!can_retry(&ticket_view_from(
+            &ticket_fixture("t1"),
+            Some(&assignment)
+        )));
 
         // A queued ticket needs no retry.
         assert!(!can_retry(&ticket_view_from(&ticket_fixture("t1"), None)));
@@ -2303,7 +2324,10 @@ mod tests {
         for spec in &specs {
             assert!(!spec.description.is_empty());
             assert_eq!(spec.input_schema["type"], "object");
-            assert_eq!(spec.input_schema["properties"]["trigger_id"]["type"], "string");
+            assert_eq!(
+                spec.input_schema["properties"]["trigger_id"]["type"],
+                "string"
+            );
         }
         // The decide tool's schema pins the decision vocabulary even though
         // its constructor needs the coordinator handle.
@@ -2368,15 +2392,19 @@ mod tests {
         assert!(!out.is_error);
         let structured = out.structured.expect("structured context");
         assert_eq!(structured["trigger"]["id"], "trigger-1");
-        assert_eq!(structured["policy"]["enabled_rules"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            structured["policy"]["enabled_rules"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
         assert_eq!(structured["thread_tickets_total"], 1);
     }
 
     #[tokio::test]
     async fn eval_read_pages_tickets_and_reports_next_cursor() {
-        let tickets: Vec<Ticket> = (0..7)
-            .map(|i| ticket_fixture(&format!("t{i}")))
-            .collect();
+        let tickets: Vec<Ticket> = (0..7).map(|i| ticket_fixture(&format!("t{i}"))).collect();
         let tool = SuperagentEvalReadTool::new(Arc::new(FakeReadModel {
             card: Some(card_fixture()),
             tickets,

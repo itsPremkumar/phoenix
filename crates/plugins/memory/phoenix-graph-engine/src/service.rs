@@ -783,6 +783,17 @@ impl GraphEngine {
         Ok(bundle)
     }
 
+    /// Reuse the canonical GraphRAG traversal and owner-scoped repositories in a
+    /// bounded read lane without hidden embedding or narration provider calls.
+    pub async fn query_without_model_calls(&self, scope: &GraphScope, mut query: GraphQuery) -> Result<GraphContextBundle> {
+        let mut engine = self.clone();
+        if !engine.embedder.is_local_computation() { engine.embedder = Arc::new(crate::embed::NoModelEmbedder); }
+        engine.llm = None;
+        query.top_k = query.top_k.clamp(1, 8);
+        query.pool = query.pool.clamp(query.top_k, 32);
+        engine.query(scope, query).await
+    }
+
     /// Hybrid entity seeds: BM25 fused with the query vector, inside the
     /// database. Shared by `local`, `drift` and `ppr`.
     async fn hybrid_seeds(

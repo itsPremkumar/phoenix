@@ -3,12 +3,24 @@ use std::path::Path;
 use std::path::PathBuf;
 
 fn main() {
+    // Keep the non-Linux early return from falling back to Cargo's implicit
+    // watch of every file in the package. Rust source dependencies remain
+    // tracked by rustc; the build script itself has no non-Linux file inputs.
+    println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rustc-check-cfg=cfg(bwrap_available)");
     println!("cargo:rerun-if-env-changed=CODEX_BWRAP_SOURCE_DIR");
     println!("cargo:rerun-if-env-changed=PKG_CONFIG_ALLOW_CROSS");
     println!("cargo:rerun-if-env-changed=PKG_CONFIG_PATH");
     println!("cargo:rerun-if-env-changed=PKG_CONFIG_SYSROOT_DIR");
     println!("cargo:rerun-if-env-changed=CODEX_SKIP_BWRAP_BUILD");
+
+    // Do not watch Linux-only files on Windows/macOS. Missing watched paths
+    // make Cargo rerun this script on EVERY invocation and invalidate all
+    // downstream crates, even though no Bubblewrap build runs on those OSes.
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os != "linux" {
+        return;
+    }
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
     let vendor_dir = manifest_dir.join("../vendor/bubblewrap");
@@ -19,8 +31,7 @@ fn main() {
         );
     }
 
-    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    if target_os != "linux" || env::var_os("CODEX_SKIP_BWRAP_BUILD").is_some() {
+    if env::var_os("CODEX_SKIP_BWRAP_BUILD").is_some() {
         return;
     }
 

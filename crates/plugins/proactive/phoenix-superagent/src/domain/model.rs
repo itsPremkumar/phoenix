@@ -17,6 +17,9 @@ pub enum SourceKind {
     Feishu,
     Slack,
     Webhook,
+    Cron,
+    FsWatch,
+    GitLab,
     AgentToAgent,
 }
 

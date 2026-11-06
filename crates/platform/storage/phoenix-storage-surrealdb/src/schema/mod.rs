@@ -227,6 +227,15 @@ pub const SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS session_message_inbox ON TABLE session_message COLUMNS to_session_id, created_at;
     DEFINE INDEX IF NOT EXISTS session_message_status ON TABLE session_message COLUMNS to_session_id, status;
     "#,
+    // Additive owner scoping and model-history receipts for existing inboxes.
+    r#"
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE session_peer TYPE string DEFAULT 'local';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE session_message TYPE string DEFAULT 'local';
+    DEFINE FIELD IF NOT EXISTS transcript_message_id ON TABLE session_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS transcript_run_id ON TABLE session_message TYPE option<string>;
+    DEFINE INDEX OVERWRITE session_peer_name ON TABLE session_peer COLUMNS owner_id, name UNIQUE;
+    DEFINE INDEX IF NOT EXISTS session_message_owner_inbox ON TABLE session_message COLUMNS owner_id, to_session_id, status;
+    "#,
     // ------------------------------------------------------------- projects
     r#"
     DEFINE TABLE IF NOT EXISTS phoenix_project SCHEMAFULL CHANGEFEED 30d;

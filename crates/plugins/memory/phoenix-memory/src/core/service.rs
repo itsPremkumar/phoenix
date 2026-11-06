@@ -573,6 +573,16 @@ impl MemoryService {
         scoped
     }
 
+    /// Keep repository, retention, redaction and access policy while refusing
+    /// unaccounted provider calls in a bounded host execution context.
+    pub fn for_local_retrieval(&self) -> Self {
+        let mut scoped = self.clone();
+        if scoped.embedder.as_ref().is_some_and(|embedder| !embedder.is_local_computation()) {
+            scoped.embedder = None;
+        }
+        scoped
+    }
+
     /// Turn the forgetting curve on or off.
     ///
     /// With the curve off, every record keeps its full strength and a memory store

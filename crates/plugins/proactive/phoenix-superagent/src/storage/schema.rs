@@ -163,8 +163,9 @@ DEFINE INDEX IF NOT EXISTS idx_outbox_conversation ON TABLE superagent_outbox CO
 -- assessments, never authority). Rows are keyed by a deterministic
 -- content-hash id (`ids::key(["retrospective", ticket_id])`), so re-recording
 -- a ticket's close is an idempotent UPSERT onto the same row. The other
--- tables in this file carry no CHANGEFEED, so neither does this one (plan
--- §6's "CHANGEFEED → memory indexing" is deferred with the memory indexer).
+-- historical definitions below are followed by the Wave-3 CHANGEFEED ALTER,
+-- which enables the journal on fresh and already-populated tables. A derived
+-- memory/vector indexer is a separate provider integration, not declared here.
 -- `at` is an RFC 3339 string column: the writer is a serde struct (see the
 -- type conventions at the top of this file).
 DEFINE TABLE IF NOT EXISTS superagent_retrospective SCHEMAFULL;
@@ -217,4 +218,153 @@ DEFINE FIELD IF NOT EXISTS requested_at ON TABLE superagent_ticket_approval TYPE
 DEFINE FIELD IF NOT EXISTS resolved ON TABLE superagent_ticket_approval TYPE bool DEFAULT false;
 DEFINE FIELD IF NOT EXISTS approval ON TABLE superagent_ticket_approval TYPE option<object> FLEXIBLE;
 DEFINE INDEX IF NOT EXISTS idx_ticket_approval_ticket ON TABLE superagent_ticket_approval COLUMNS ticket_id, resolved;
+
+-- Wave 3 additive migrations: enable journals on already-populated tables,
+-- without overwriting their field/index definitions.
+ALTER TABLE superagent_shadow_audit CHANGEFEED 30d;
+ALTER TABLE superagent_retrospective CHANGEFEED 30d;
+ALTER TABLE superagent_ticket_approval CHANGEFEED 30d;
+DEFINE FIELD IF NOT EXISTS rule_modes ON TABLE superagent_policy TYPE object FLEXIBLE DEFAULT {};
+DEFINE FIELD IF NOT EXISTS outcome_is_known ON TABLE superagent_retrospective TYPE bool DEFAULT false;
+DEFINE FIELD IF NOT EXISTS end_outcome ON TABLE superagent_ticket TYPE option<string>;
+
+-- Immutable accept-time authority. Kept separately so the existing public
+-- Ticket/Mandate struct literals and host adapters remain source-compatible.
+DEFINE TABLE IF NOT EXISTS superagent_ticket_authority SCHEMAFULL CHANGEFEED 30d;
+DEFINE FIELD IF NOT EXISTS ticket_id ON TABLE superagent_ticket_authority TYPE string;
+DEFINE FIELD IF NOT EXISTS mandate ON TABLE superagent_ticket_authority TYPE object FLEXIBLE;
+DEFINE FIELD IF NOT EXISTS rule_instructions ON TABLE superagent_ticket_authority TYPE array<string> DEFAULT [];
+DEFINE FIELD IF NOT EXISTS at ON TABLE superagent_ticket_authority TYPE option<string>;
+DEFINE INDEX IF NOT EXISTS idx_ticket_authority_ticket ON TABLE superagent_ticket_authority COLUMNS ticket_id UNIQUE;
+
+-- Durable worker input, distinct from authority. Bot/CI input stays context;
+-- only consumed inputs are removed from the pending view (never deleted).
+DEFINE TABLE IF NOT EXISTS superagent_worker_input SCHEMAFULL CHANGEFEED 30d;
+DEFINE FIELD IF NOT EXISTS ticket_id ON TABLE superagent_worker_input TYPE string;
+DEFINE FIELD IF NOT EXISTS event ON TABLE superagent_worker_input TYPE string;
+DEFINE FIELD IF NOT EXISTS text ON TABLE superagent_worker_input TYPE string;
+DEFINE FIELD IF NOT EXISTS is_human ON TABLE superagent_worker_input TYPE bool DEFAULT false;
+DEFINE FIELD IF NOT EXISTS trigger_id ON TABLE superagent_worker_input TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS at ON TABLE superagent_worker_input TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS consumed_at ON TABLE superagent_worker_input TYPE option<string>;
+DEFINE INDEX IF NOT EXISTS idx_worker_input_pending ON TABLE superagent_worker_input COLUMNS ticket_id, consumed_at, at;
+
+-- Recorded dispositions for E3. The gate snapshot is historical evidence,
+-- not a claim that source settings at replay time were the original settings.
+DEFINE TABLE IF NOT EXISTS superagent_decision SCHEMAFULL CHANGEFEED 30d;
+DEFINE FIELD IF NOT EXISTS trigger_id ON TABLE superagent_decision TYPE string;
+DEFINE FIELD IF NOT EXISTS source_id ON TABLE superagent_decision TYPE string;
+DEFINE FIELD IF NOT EXISTS policy_version ON TABLE superagent_decision TYPE string;
+DEFINE FIELD IF NOT EXISTS outcome ON TABLE superagent_decision TYPE string;
+DEFINE FIELD IF NOT EXISTS rule_ids ON TABLE superagent_decision TYPE array<string> DEFAULT [];
+DEFINE FIELD IF NOT EXISTS admission ON TABLE superagent_decision TYPE object FLEXIBLE;
+DEFINE FIELD IF NOT EXISTS at ON TABLE superagent_decision TYPE option<string>;
+DEFINE INDEX IF NOT EXISTS idx_decision_trigger_time ON TABLE superagent_decision COLUMNS trigger_id, at;
+
+-- Host-written correlation to canonical sessions/runs. It is not execution
+-- proof or a second usage ledger, and it cannot replace a sealed authority.
+DEFINE TABLE IF NOT EXISTS superagent_runtime_binding SCHEMAFULL CHANGEFEED 30d;
+DEFINE FIELD IF NOT EXISTS ticket_id ON TABLE superagent_runtime_binding TYPE string;
+DEFINE FIELD IF NOT EXISTS assignment_id ON TABLE superagent_runtime_binding TYPE string;
+DEFINE FIELD IF NOT EXISTS thread_id ON TABLE superagent_runtime_binding TYPE string;
+DEFINE FIELD IF NOT EXISTS run_id ON TABLE superagent_runtime_binding TYPE string;
+DEFINE FIELD IF NOT EXISTS scope ON TABLE superagent_runtime_binding TYPE object FLEXIBLE;
+DEFINE FIELD IF NOT EXISTS policy_version ON TABLE superagent_runtime_binding TYPE string;
+DEFINE FIELD IF NOT EXISTS bot_id ON TABLE superagent_runtime_binding TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS model ON TABLE superagent_runtime_binding TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS at ON TABLE superagent_runtime_binding TYPE string;
+DEFINE INDEX IF NOT EXISTS idx_runtime_assignment ON TABLE superagent_runtime_binding COLUMNS assignment_id UNIQUE;
+DEFINE INDEX IF NOT EXISTS idx_runtime_run ON TABLE superagent_runtime_binding COLUMNS run_id UNIQUE;
+DEFINE INDEX IF NOT EXISTS idx_runtime_ticket ON TABLE superagent_runtime_binding COLUMNS ticket_id, at;
+
+-- Additive tenant/project metadata. Legacy rows lacking a scope remain visible
+-- only to the installation-local compatibility scope. Public domain IDs stay
+-- logical IDs; physical record keys are scope-qualified by the repository.
+DEFINE FIELD IF NOT EXISTS scope_id ON superagent_source TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS logical_id ON superagent_source TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS owner_id ON superagent_source TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS workspace ON superagent_source TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS project ON superagent_source TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS scope_id ON superagent_thread TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS logical_id ON superagent_thread TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS owner_id ON superagent_thread TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS workspace ON superagent_thread TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS project ON superagent_thread TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS scope_id ON superagent_trigger TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS logical_id ON superagent_trigger TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS owner_id ON superagent_trigger TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS workspace ON superagent_trigger TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS project ON superagent_trigger TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS scope_id ON superagent_policy TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS logical_id ON superagent_policy TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS owner_id ON superagent_policy TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS workspace ON superagent_policy TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS project ON superagent_policy TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS scope_id ON superagent_ticket TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS logical_id ON superagent_ticket TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS owner_id ON superagent_ticket TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS workspace ON superagent_ticket TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS project ON superagent_ticket TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS scope_id ON superagent_assignment TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS logical_id ON superagent_assignment TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS owner_id ON superagent_assignment TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS workspace ON superagent_assignment TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS project ON superagent_assignment TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS scope_id ON superagent_subscription TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS logical_id ON superagent_subscription TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS owner_id ON superagent_subscription TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS workspace ON superagent_subscription TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS project ON superagent_subscription TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS scope_id ON superagent_effect TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS logical_id ON superagent_effect TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS owner_id ON superagent_effect TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS workspace ON superagent_effect TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS project ON superagent_effect TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS scope_id ON superagent_outbox TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS logical_id ON superagent_outbox TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS owner_id ON superagent_outbox TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS workspace ON superagent_outbox TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS project ON superagent_outbox TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS scope_id ON superagent_retrospective TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS logical_id ON superagent_retrospective TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS owner_id ON superagent_retrospective TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS scope_id ON superagent_shadow_audit TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS logical_id ON superagent_shadow_audit TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS owner_id ON superagent_shadow_audit TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS workspace ON superagent_shadow_audit TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS project ON superagent_shadow_audit TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS scope_id ON superagent_ticket_approval TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS logical_id ON superagent_ticket_approval TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS owner_id ON superagent_ticket_approval TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS workspace ON superagent_ticket_approval TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS project ON superagent_ticket_approval TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS scope_id ON superagent_ticket_authority TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS logical_id ON superagent_ticket_authority TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS owner_id ON superagent_ticket_authority TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS workspace ON superagent_ticket_authority TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS project ON superagent_ticket_authority TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS scope_id ON superagent_worker_input TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS logical_id ON superagent_worker_input TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS owner_id ON superagent_worker_input TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS workspace ON superagent_worker_input TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS project ON superagent_worker_input TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS scope_id ON superagent_decision TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS logical_id ON superagent_decision TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS owner_id ON superagent_decision TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS workspace ON superagent_decision TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS project ON superagent_decision TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS scope_id ON superagent_runtime_binding TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS logical_id ON superagent_runtime_binding TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS owner_id ON superagent_runtime_binding TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS workspace ON superagent_runtime_binding TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS project ON superagent_runtime_binding TYPE string DEFAULT 'local';
+DEFINE INDEX OVERWRITE idx_thread_source_ext ON superagent_thread COLUMNS scope_id, source_id, external_id UNIQUE;
+DEFINE INDEX OVERWRITE idx_trigger_event ON superagent_trigger COLUMNS scope_id, thread_id, external_event_id UNIQUE;
+DEFINE INDEX OVERWRITE idx_ticket_slug ON superagent_ticket COLUMNS scope_id, short_slug UNIQUE;
+DEFINE INDEX OVERWRITE idx_sub_ticket_thread ON superagent_subscription COLUMNS scope_id, ticket_id, thread_id UNIQUE;
+DEFINE INDEX OVERWRITE idx_retrospective_ticket ON superagent_retrospective COLUMNS scope_id, ticket_id UNIQUE;
+DEFINE INDEX OVERWRITE idx_ticket_authority_ticket ON superagent_ticket_authority COLUMNS scope_id, ticket_id UNIQUE;
+DEFINE INDEX OVERWRITE idx_runtime_assignment ON superagent_runtime_binding COLUMNS scope_id, assignment_id UNIQUE;
+DEFINE INDEX OVERWRITE idx_runtime_run ON superagent_runtime_binding COLUMNS scope_id, run_id UNIQUE;
+DEFINE FIELD IF NOT EXISTS indexed_at ON superagent_retrospective TYPE option<string>;
 "#;

@@ -31,6 +31,7 @@
 use chrono::Utc;
 use sha2::{Digest, Sha256};
 use tracing::info;
+use std::sync::{Arc, OnceLock};
 
 use crate::domain::model::{Thread, Trigger};
 use crate::gate::{self, ActorRef, Addressing, Admission, AdmissionCells, GateCode, GateInput};
@@ -107,6 +108,14 @@ impl Default for GateSettings {
 pub struct TriggerIntake {
     repo: SuperagentRepository,
     gate_settings: GateSettings,
+    reuse: OnceLock<Arc<dyn AdmissionReuse>>,
+}
+
+/// Optional exact reuse of a pure gate decision. Implementations receive every
+/// input and the current policy seal; model verdicts and mutations are excluded.
+pub trait AdmissionReuse: Send + Sync {
+    fn admission(&self, scope: &crate::engine::runtime::RuntimeScope, source: &str, thread: &str,
+        policy_version: &str, input: &GateInput<'_>) -> Result<Admission, String>;
 }
 
 impl TriggerIntake {
@@ -114,7 +123,12 @@ impl TriggerIntake {
         Self {
             repo,
             gate_settings: GateSettings::default(),
+            reuse: OnceLock::new(),
         }
+    }
+
+    pub fn attach_reuse(&self, provider: Arc<dyn AdmissionReuse>) -> Result<(), String> {
+        self.reuse.set(provider).map_err(|_| "admission reuse provider is already attached".into())
     }
 
     /// Override the source-side gate inputs (allowed list / cells / visibility
@@ -178,6 +192,14 @@ impl TriggerIntake {
             );
             return Ok(IntakeOutcome::DuplicateDropped);
         }
+
+        let policy = self.repo.get_active_policy().await?.unwrap_or_default();
+        let source = self.repo.get_source(source_id).await?;
+        let is_bot = is_bot
+            || policy.is_whitelisted_bot(source_id, sender_id)
+            || source
+                .as_ref()
+                .is_some_and(|s| s.bot_identities.iter().any(|bot| bot == sender_id));
 
         // 4. Compute cryptographic payload digest
         let mut hasher = Sha256::new();
@@ -251,10 +273,21 @@ impl TriggerIntake {
 
         // 6. Check Thread Subscriptions for direct Context Fan-Out (B2:
         //    subscriptions are context, not authority — no new eval).
-        let subscribed_tickets = self
+        let subscribed = self
             .repo
             .get_subscribed_tickets_for_thread(&thread.id)
             .await?;
+        let mut subscribed_tickets = Vec::new();
+        for ticket_id in subscribed {
+            if self
+                .repo
+                .get_ticket(&ticket_id)
+                .await?
+                .is_some_and(|t| t.is_open())
+            {
+                subscribed_tickets.push(ticket_id);
+            }
+        }
 
         if !subscribed_tickets.is_empty() {
             info!(
@@ -291,7 +324,8 @@ impl TriggerIntake {
     ) -> Result<Admission, String> {
         let policy = self.repo.get_active_policy().await?.unwrap_or_default();
 
-        let source_enabled = match self.repo.get_source(source_id).await? {
+        let source = self.repo.get_source(source_id).await?;
+        let source_enabled = match source.as_ref() {
             Some(source) => source.enabled,
             // Hosts that never created a source row keep admitting: the
             // off-switch is opt-in through the stored row.
@@ -300,6 +334,9 @@ impl TriggerIntake {
 
         let listed = if is_bot {
             policy.is_whitelisted_bot(source_id, sender_id)
+                || source
+                    .as_ref()
+                    .is_some_and(|s| s.bot_identities.iter().any(|bot| bot == sender_id))
         } else {
             policy.is_allowed_member(source_id, sender_id)
         };
@@ -316,6 +353,32 @@ impl TriggerIntake {
 
         let thread_has_live_tickets = self.thread_has_live_tickets(thread_id).await?;
 
+        // The pure legacy gate models visibility; the source boundary also
+        // requires an explicitly configured bot identity. A bot cannot turn
+        // itself into an admitted actor by saying it is human in its body.
+        if is_bot && !listed && source_enabled {
+            return Ok(Admission::NotAdmitted {
+                code: GateCode::NotHuman,
+            });
+        }
+
+        let scope_observes_all = source
+            .as_ref()
+            .and_then(|s| s.config.get("scope_observes_all"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(self.gate_settings.scope_observes_all);
+        let cells = source
+            .as_ref()
+            .and_then(|s| s.config.get("admission_cells"))
+            .and_then(|c| serde_json::from_value(c.clone()).ok())
+            .unwrap_or_else(|| {
+                if self.gate_settings.cells != GateSettings::default().cells {
+                    self.gate_settings.cells
+                } else {
+                    crate::engine::eval::cells_from_matrix(&policy, source_id)
+                }
+            });
+
         let input = GateInput {
             actor: ActorRef {
                 id: sender_id,
@@ -324,14 +387,36 @@ impl TriggerIntake {
             actor_is_bot: is_bot,
             addressed,
             listed,
-            scope_observes_all: self.gate_settings.scope_observes_all,
+            scope_observes_all,
             thread_has_live_tickets,
-            cells: self.gate_settings.cells,
+            cells,
             accept_mode_active: policy.accept_mode == crate::domain::policy::AcceptMode::Auto,
             source_enabled,
         };
 
-        Ok(gate::admit(&input))
+        match self.reuse.get() {
+            Some(reuse) => reuse.admission(self.repo.scope(), source_id, thread_id,
+                crate::engine::eval::policy_snapshot_from_domain(&policy).version.as_str(), &input),
+            None => Ok(gate::admit(&input)),
+        }
+    }
+
+    /// Revalidate a stored trigger at the router's authority boundary. Tool
+    /// calls cannot invent explicit strength or skip a disabled source.
+    pub async fn admission_for_trigger(
+        &self,
+        trigger: &Trigger,
+        source_id: &str,
+    ) -> Result<Admission, String> {
+        self.admit(
+            source_id,
+            &trigger.sender_id,
+            &trigger.sender_name,
+            trigger.is_bot,
+            trigger.addresses_agent,
+            &trigger.thread_id,
+        )
+        .await
     }
 
     /// Whether the thread already has live (open) tickets — the follow-up
@@ -357,32 +442,7 @@ impl TriggerIntake {
     /// legacy `(thread, external_event_id)` lookup cannot see a duplicate
     /// arriving on a different thread.
     async fn trigger_id_exists(&self, trigger_id: &str) -> Result<bool, String> {
-        let stmt = format!("SELECT count() FROM superagent_trigger:`{trigger_id}` GROUP ALL;");
-        let mut resp = self
-            .repo
-            .engine()
-            .db()
-            .query(&stmt)
-            .await
-            .map_err(|e| e.to_string())?;
-        let rows: Vec<surrealdb::types::Value> = resp.take(0).unwrap_or_default();
-        #[derive(serde::Deserialize)]
-        struct CountRow {
-            count: usize,
-        }
-        for row in rows {
-            // The SDK's total `Value -> JSON` conversion — the tagged
-            // `serde_json::to_value(&row)` shape does not deserialize into
-            // `CountRow` (and never did), which silently disabled this
-            // dedupe path.
-            let json = row.into_json_value();
-            if let Ok(parsed) = serde_json::from_value::<CountRow>(json) {
-                if parsed.count > 0 {
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(false)
+        Ok(self.repo.get_trigger(trigger_id).await?.is_some())
     }
 }
 
@@ -524,7 +584,11 @@ mod tests {
         // A bot addressing the agent → Inferred with the Bot basis (never
         // explicit), while an unaddressed bot in an observing scope is still
         // an inferred candidate.
-        let intake4 = self::intake().await;
+        let mut bot_policy = Policy::default();
+        bot_policy
+            .bot_whitelist
+            .insert("github".into(), ["ci-bot".to_string()].into());
+        let intake4 = intake_with_policy(bot_policy).await;
         let (s, t, e, sender, name, bot, addr, payload, title) =
             ingest_args("github", "issue:4", "evt:4", "ci-bot", true, true);
         match intake4
@@ -580,7 +644,14 @@ mod tests {
 
         let first = intake
             .ingest(
-                &s, &t, &e, &sender, &name, bot, addr.clone(), payload.clone(),
+                &s,
+                &t,
+                &e,
+                &sender,
+                &name,
+                bot,
+                addr.clone(),
+                payload.clone(),
                 title.clone(),
             )
             .await
@@ -590,7 +661,14 @@ mod tests {
         // Same thread+event: legacy dedupe.
         let second = intake
             .ingest(
-                &s, &t, &e, &sender, &name, bot, addr.clone(), payload.clone(),
+                &s,
+                &t,
+                &e,
+                &sender,
+                &name,
+                bot,
+                addr.clone(),
+                payload.clone(),
                 title.clone(),
             )
             .await
@@ -600,7 +678,17 @@ mod tests {
         // Same native event on a different thread: the deterministic id
         // dedupes (one trigger per native message, C3).
         let third = intake
-            .ingest(&s, "issue:other", &e, &sender, &name, bot, addr, payload, title)
+            .ingest(
+                &s,
+                "issue:other",
+                &e,
+                &sender,
+                &name,
+                bot,
+                addr,
+                payload,
+                title,
+            )
             .await
             .expect("third ingest");
         assert!(matches!(third, IntakeOutcome::DuplicateDropped));

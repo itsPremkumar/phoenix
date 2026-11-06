@@ -127,7 +127,7 @@
     "phoenix-cli": [
       "src/cognitive/memory.rs",
       "src/cognitive/recipe_run.rs",
-      "src/commands/tui.rs",
+      "src/commands/tui_adapter.rs",
       "src/config/auth.rs",
       "src/governance/audit.rs",
       "src/governance/automation_runtime.rs",
@@ -400,14 +400,17 @@
       "src/surreal_store.rs"
     ],
     "phoenix-superagent": [
+      "src/api/routes.rs",
       "src/durable_store.rs",
       "src/effects.rs",
       "src/engine/coordinator.rs",
+      "src/engine/gitlab_source.rs",
       "src/engine/intake.rs",
       "src/receipts.rs",
+      "src/replay.rs",
+      "src/retrospective.rs",
       "src/storage/repository.rs",
       "src/storage/schema.rs",
-      "src/tools/router_tools.rs",
       "tests/superagent_tests.rs"
     ],
     "phoenix-supervisor": [

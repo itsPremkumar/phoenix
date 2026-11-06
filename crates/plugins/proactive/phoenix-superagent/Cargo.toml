@@ -11,6 +11,7 @@ async-trait.workspace = true
 axum.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
+hmac.workspace = true
 phoenix-core.workspace = true
 phoenix-orchestrator.workspace = true
 phoenix-plugin-sdk.workspace = true

@@ -4,23 +4,162 @@
 
 use axum::http::StatusCode;
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Path, Query, Request, State},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
 use crate::api::routes::{
-    ApprovalRequest, PanelApiError, PromotionQuery, ShadowAuditsQuery, SuperagentPanelApi,
-    TicketsQuery, UpdatePolicyRequest,
+    ApprovalRequest, PanelApiError, PromotionQuery, ShadowAuditsQuery, ShadowReviewRequest,
+    SuperagentPanelApi, TicketsQuery, UpdatePolicyRequest,
 };
 
 #[derive(Clone)]
 pub struct SuperagentRouterState {
     pub api: Arc<SuperagentPanelApi>,
+}
+
+/// The host derives this identity from its resolved credentials. It is never
+/// deserialized from an API body, source event, or model output.
+#[derive(Debug, Clone)]
+pub struct TrustedPanelActor {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum PanelAccessError {
+    Unauthenticated,
+    Forbidden,
+}
+
+/// Host-owned authentication/authorization policy. Plugins do not read tokens,
+/// grant roles, or infer an owner from URL/body fields.
+pub trait PanelAuthorizer: Send + Sync {
+    fn authorize(
+        &self,
+        request: &Request,
+        scope: &crate::engine::runtime::RuntimeScope,
+    ) -> Result<TrustedPanelActor, PanelAccessError>;
+}
+
+#[derive(Clone)]
+struct PanelGuard {
+    scope: crate::engine::runtime::RuntimeScope,
+    authorizer: Arc<dyn PanelAuthorizer>,
+}
+
+async fn authorize_panel(
+    State(guard): State<PanelGuard>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    match guard.authorizer.authorize(&request, &guard.scope) {
+        Ok(actor) => {
+            request.extensions_mut().insert(actor);
+            next.run(request).await
+        }
+        Err(error) => access_error(error),
+    }
+}
+
+fn access_error(error: PanelAccessError) -> Response {
+    let (status, message) = match error {
+        PanelAccessError::Unauthenticated => (
+            StatusCode::UNAUTHORIZED,
+            "authenticated panel identity is required",
+        ),
+        PanelAccessError::Forbidden => (
+            StatusCode::FORBIDDEN,
+            "this identity cannot access the selected Superagent scope or action",
+        ),
+    };
+    (status, Json(json!({"error":message}))).into_response()
+}
+
+#[derive(Clone)]
+struct ProjectIndex {
+    projects: Vec<(String, Arc<SuperagentPanelApi>)>,
+    authorizer: Arc<dyn PanelAuthorizer>,
+}
+
+async fn list_projects(State(index): State<ProjectIndex>, request: Request) -> Response {
+    // An authenticated caller with no matching projects sees an empty list,
+    // not other owners' identifiers. Missing host identity fails closed.
+    let mut authenticated = !matches!(
+        index.authorizer.authorize(&request, &crate::engine::runtime::RuntimeScope::default()),
+        Err(PanelAccessError::Unauthenticated)
+    );
+    let mut projects = Vec::new();
+    for (id, api) in &index.projects {
+        match index.authorizer.authorize(&request, api.scope()) {
+            Ok(_) => {
+                authenticated = true;
+                projects.push(
+                    json!({"id":id, "scope":api.scope(), "runtime_ready":api.runtime_ready()}),
+                );
+            }
+            Err(PanelAccessError::Forbidden) => authenticated = true,
+            Err(PanelAccessError::Unauthenticated) => {}
+        }
+    }
+    if !authenticated {
+        return access_error(PanelAccessError::Unauthenticated);
+    }
+    Json(json!({"projects":projects})).into_response()
+}
+
+/// One route contribution owns the installation-local compatibility panel and
+/// every configured project. All project routes require the host policy.
+pub fn create_router_with_projects(
+    api: Arc<SuperagentPanelApi>,
+    projects: Vec<(String, Arc<SuperagentPanelApi>)>,
+    authorizer: Arc<dyn PanelAuthorizer>,
+) -> Result<Router, String> {
+    let mut router = create_router(api.clone()).layer(middleware::from_fn_with_state(
+        PanelGuard {
+            scope: api.scope().clone(),
+            authorizer: authorizer.clone(),
+        },
+        authorize_panel,
+    ));
+    let mut ids = std::collections::HashSet::new();
+    for (id, panel) in &projects {
+        if id != &panel.scope().project
+            || id.is_empty()
+            || id.len() > 128
+            || !id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            || !ids.insert(id)
+        {
+            return Err(
+                "project panels require unique canonical, explicitly scoped identifiers".into(),
+            );
+        }
+        router = router.nest(
+            &format!("/projects/{id}"),
+            create_router(panel.clone()).layer(middleware::from_fn_with_state(
+                PanelGuard {
+                    scope: panel.scope().clone(),
+                    authorizer: authorizer.clone(),
+                },
+                authorize_panel,
+            )),
+        );
+    }
+    Ok(router.merge(
+        Router::new()
+            .route("/projects", get(list_projects))
+            .with_state(ProjectIndex {
+                projects,
+                authorizer,
+            }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -45,6 +184,7 @@ pub fn create_router(api: Arc<SuperagentPanelApi>) -> Router {
         .route("/tickets/{id}/retry", post(retry_ticket))
         .route("/tickets/{id}/abort", post(abort_ticket))
         .route("/shadow-audits", get(list_shadow_audits))
+        .route("/shadow-audits/{id}/review", post(review_shadow_audit))
         .route("/promotion", get(get_promotion))
         .with_state(state)
 }
@@ -152,10 +292,15 @@ async fn list_tickets(
 /// decision (A7). Unknown ticket → 404; not `person/approval` → 409.
 async fn post_approval(
     State(state): State<SuperagentRouterState>,
+    actor: Option<Extension<TrustedPanelActor>>,
     Path(id): Path<String>,
     Json(req): Json<ApprovalRequest>,
 ) -> Response {
-    panel_result(state.api.post_approval(&id, req).await).await
+    panel_result(match actor {
+        Some(Extension(actor)) => state.api.post_approval_as(&id, req, &actor.id).await,
+        None => state.api.post_approval(&id, req).await,
+    })
+    .await
 }
 
 /// `GET /shadow-audits` — the paged would-have-done feed (A5).
@@ -173,6 +318,14 @@ async fn get_promotion(
     Query(query): Query<PromotionQuery>,
 ) -> Response {
     panel_result(state.api.get_promotion(query).await).await
+}
+
+async fn review_shadow_audit(
+    State(state): State<SuperagentRouterState>,
+    Path(id): Path<String>,
+    Json(request): Json<ShadowReviewRequest>,
+) -> Response {
+    panel_result(state.api.review_shadow_audit(&id, request).await).await
 }
 
 async fn retry_ticket(

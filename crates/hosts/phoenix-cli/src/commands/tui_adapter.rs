@@ -45,7 +45,7 @@ impl TuiRuntimeAdapter {
                 .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
         Ok(Self::compose(
             store,
-            config,
+            config.clone(),
             models,
             (tools, plugin_host, statuses),
         ))

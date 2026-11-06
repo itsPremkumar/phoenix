@@ -46,8 +46,8 @@ use crate::domain::model::{Thread, Ticket};
 use crate::domain::stage::ReportStatus;
 use crate::ids;
 use crate::stage::Outcome;
-use crate::storage::SuperagentRepository;
 use crate::storage::repository::SuperagentResult;
+use crate::storage::SuperagentRepository;
 
 /// The workspace column's default until multi-workspace scoping lands
 /// (plan §6: owner-scoped `workspace`+`project` keys; the superagent currently
@@ -105,6 +105,10 @@ pub struct RetrospectiveRecord {
     /// The terminal outcome (plan §5.B B1), derived from the end reason.
     #[serde(default)]
     pub outcome: Outcome,
+    /// Free-text legacy end reasons cannot certify a terminal outcome. Keep
+    /// the legacy enum readable, but explicitly mark such derivations unknown.
+    #[serde(default)]
+    pub outcome_is_known: bool,
     /// Wall-clock duration of the ticket (`ended_at - created_at`), in
     /// milliseconds, floored at zero against clock skew.
     #[serde(default)]
@@ -119,6 +123,9 @@ pub struct RetrospectiveRecord {
     /// `storage::schema` conventions).
     #[serde(default)]
     pub at: String,
+    /// Projection receipt, not another source of truth for memory contents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexed_at: Option<String>,
 }
 
 fn default_workspace() -> String {
@@ -154,9 +161,11 @@ impl Default for RetrospectiveRecord {
             blocked_summary: String::new(),
             human_changes_summary: String::new(),
             outcome: Outcome::default(),
+            outcome_is_known: false,
             duration_ms: 0,
             actors: default_actors(),
             at: String::new(),
+            indexed_at: None,
         }
     }
 }
@@ -198,12 +207,17 @@ pub fn build_from_ticket(ticket: &Ticket, thread: Option<&Thread>) -> Option<Ret
         blocked_summary,
         human_changes_summary: human_changes_summary(ticket),
         outcome: outcome_from_reason(ticket.end_reason.as_deref()),
+        outcome_is_known: matches!(
+            ticket.end_reason.as_deref().map(str::trim),
+            Some("completed" | "merged" | "closed" | "dropped" | "stopped" | "cancelled")
+        ),
         duration_ms,
         actors: json!({
             "requester_id": ticket.mandate.requester_id,
             "source_id": ticket.mandate.source_id,
         }),
         at: ended_at.to_rfc3339(),
+        indexed_at: None,
     })
 }
 
@@ -328,7 +342,9 @@ pub fn recall_context(records: &[RetrospectiveRecord], max_chars: usize) -> Stri
         return String::new();
     }
     kept.reverse(); // oldest first: a short chronological narrative
-    let mut out = String::with_capacity(max_chars.min(header_len + kept.iter().map(|e| e.chars().count() + 1).sum::<usize>()));
+    let mut out = String::with_capacity(
+        max_chars.min(header_len + kept.iter().map(|e| e.chars().count() + 1).sum::<usize>()),
+    );
     out.push_str(RECALL_HEADER);
     for entry in kept {
         out.push('\n');
@@ -351,7 +367,12 @@ fn render_entry(record: &RetrospectiveRecord) -> String {
             flat
         }
     };
-    let mut line = format!("- [{}] {}", record.outcome, field(&record.requested_summary));
+    let outcome = if record.outcome_is_known {
+        record.outcome.as_str()
+    } else {
+        "unknown"
+    };
+    let mut line = format!("- [{outcome}] {}", field(&record.requested_summary));
     if !record.done_summary.is_empty() {
         line.push_str(&format!(" | done: {}", field(&record.done_summary)));
     }
@@ -359,7 +380,10 @@ fn render_entry(record: &RetrospectiveRecord) -> String {
         line.push_str(&format!(" | blocked: {}", field(&record.blocked_summary)));
     }
     if !record.human_changes_summary.is_empty() {
-        line.push_str(&format!(" | human: {}", field(&record.human_changes_summary)));
+        line.push_str(&format!(
+            " | human: {}",
+            field(&record.human_changes_summary)
+        ));
     }
     line.push_str(&format!(" (ticket {})", record.ticket_id));
     line
@@ -399,9 +423,27 @@ impl RetrospectiveStore {
         ticket: &Ticket,
         thread: Option<&Thread>,
     ) -> SuperagentResult<Option<RetrospectiveRecord>> {
-        let Some(record) = build_from_ticket(ticket, thread) else {
+        let Some(mut record) = build_from_ticket(ticket, thread) else {
             return Ok(None);
         };
+        // Enrich the pure builder from the actual original request. Do not
+        // substitute a generic ticket title for a durable user prompt.
+        if let Some(trigger) = self.repo.get_trigger(&ticket.origin_trigger_id).await? {
+            if let Some(text) =
+                crate::prompts::assembler::request_text_from_payload(&trigger.payload)
+            {
+                record.requested_summary = text.to_string();
+            }
+        }
+        if let Some(outcome) = self.repo.get_ticket_outcome(&ticket.id).await? {
+            record.outcome = outcome;
+            record.outcome_is_known = true;
+            if outcome == Outcome::Stopped {
+                record.human_changes_summary = ticket.end_reason.clone().unwrap_or_default();
+            }
+        }
+        record.workspace = self.repo.scope().workspace.clone();
+        record.project = self.repo.scope().project.clone();
         self.repo.save_retrospective(&record).await?;
         Ok(Some(record))
     }
@@ -422,7 +464,10 @@ impl RetrospectiveStore {
     }
 
     /// Fetch the retrospective recorded for one ticket, if any.
-    pub async fn for_ticket(&self, ticket_id: &str) -> SuperagentResult<Option<RetrospectiveRecord>> {
+    pub async fn for_ticket(
+        &self,
+        ticket_id: &str,
+    ) -> SuperagentResult<Option<RetrospectiveRecord>> {
         self.repo.retrospective_for_ticket(ticket_id).await
     }
 }
@@ -431,7 +476,7 @@ impl RetrospectiveStore {
 mod tests {
     use super::*;
     use crate::domain::model::AssignmentReport;
-    use crate::domain::policy::{Mandate, AdmissionStrength};
+    use crate::domain::policy::{AdmissionStrength, Mandate};
     use crate::domain::stage::TicketStage;
     use chrono::{DateTime, TimeZone, Utc};
     use phoenix_storage_surrealdb::SurrealEngine;
@@ -530,17 +575,31 @@ mod tests {
         assert_eq!(record.ticket_id, "t1");
         assert_eq!(record.thread_id.as_deref(), Some("th1"));
         assert_eq!(record.trigger_id.as_deref(), Some("trg-1"));
-        assert_eq!(record.requested_summary, "CI flake on main", "thread title wins");
+        assert_eq!(
+            record.requested_summary, "CI flake on main",
+            "thread title wins"
+        );
         assert_eq!(record.done_summary, "patched the retry loop");
         assert_eq!(record.blocked_summary, "");
-        assert_eq!(record.outcome, Outcome::Merged, "end reason names the outcome");
-        assert_eq!(record.human_changes_summary, "", "a merge is not a human change");
+        assert_eq!(
+            record.outcome,
+            Outcome::Merged,
+            "end reason names the outcome"
+        );
+        assert_eq!(
+            record.human_changes_summary, "",
+            "a merge is not a human change"
+        );
         assert_eq!(record.duration_ms, 86_400_000, "one day");
         assert_eq!(record.workspace, "local");
         assert_eq!(record.project, "local");
         assert_eq!(record.actors["requester_id"], "alice");
         assert_eq!(record.actors["source_id"], "github");
-        assert_eq!(record.at, t.ended_at.unwrap().to_rfc3339(), "RFC 3339 string");
+        assert_eq!(
+            record.at,
+            t.ended_at.unwrap().to_rfc3339(),
+            "RFC 3339 string"
+        );
         // Determinism holds for the *same inputs*: building twice with the
         // thread context produces the same record.
         assert_eq!(
@@ -559,7 +618,10 @@ mod tests {
 
     #[test]
     fn blocked_and_failed_reports_become_the_blocked_summary() {
-        for (status, name) in [(ReportStatus::Blocked, "blocked"), (ReportStatus::Failed, "failed")] {
+        for (status, name) in [
+            (ReportStatus::Blocked, "blocked"),
+            (ReportStatus::Failed, "failed"),
+        ] {
             let mut t = ticket("t2", "migrate storage");
             t.ended_at = Some(at(2026, 1, 2));
             t.end_reason = Some("dropped".into());
@@ -579,8 +641,14 @@ mod tests {
         t.latest_report = Some(report(ReportStatus::Working, "halfway through"));
         let record = build_from_ticket(&t, None).expect("ended with title");
         assert_eq!(record.outcome, Outcome::Stopped);
-        assert_eq!(record.human_changes_summary, "stopped", "the person's decision");
-        assert_eq!(record.done_summary, "", "a working report is neither done nor blocked");
+        assert_eq!(
+            record.human_changes_summary, "stopped",
+            "the person's decision"
+        );
+        assert_eq!(
+            record.done_summary, "",
+            "a working report is neither done nor blocked"
+        );
     }
 
     #[test]
@@ -626,7 +694,11 @@ mod tests {
         assert_eq!(sparse.project, "local");
         assert_eq!(sparse.outcome, Outcome::Completed);
         assert_eq!(sparse.duration_ms, 0);
-        assert_eq!(sparse.actors, json!({}), "a non-nullable object column defaults to {{}}");
+        assert_eq!(
+            sparse.actors,
+            json!({}),
+            "a non-nullable object column defaults to {{}}"
+        );
         assert_eq!(sparse.at, "");
         assert_eq!(sparse.requested_summary, "");
     }
@@ -642,6 +714,7 @@ mod tests {
             requested_summary: format!("asked-{id}"),
             done_summary: format!("done-{id}"),
             outcome: Outcome::Completed,
+            outcome_is_known: true,
             at: at.to_string(),
             ..RetrospectiveRecord::default()
         }
@@ -650,7 +723,10 @@ mod tests {
     #[test]
     fn empty_recall_yields_an_empty_block() {
         assert_eq!(recall_context(&[], 4_000), "");
-        assert_eq!(recall_context(&[sample_record("t1", "2026-01-01T00:00:00+00:00")], 0), "");
+        assert_eq!(
+            recall_context(&[sample_record("t1", "2026-01-01T00:00:00+00:00")], 0),
+            ""
+        );
     }
 
     #[test]
@@ -658,7 +734,10 @@ mod tests {
         let block = recall_context(&[sample_record("t1", "2026-01-01T00:00:00+00:00")], 4_000);
         assert!(block.starts_with(RECALL_HEADER), "{block}");
         assert!(block.contains("context, not authority"), "{block}");
-        assert!(block.contains("[completed] asked-t1 | done: done-t1 (ticket t1)"), "{block}");
+        assert!(
+            block.contains("[completed] asked-t1 | done: done-t1 (ticket t1)"),
+            "{block}"
+        );
     }
 
     #[test]
@@ -775,10 +854,18 @@ mod tests {
             .expect("content again");
         assert_eq!(first, second, "deterministic build; idempotent save");
 
-        let fetched = store.for_ticket("t9").await.expect("fetch").expect("exists");
+        let fetched = store
+            .for_ticket("t9")
+            .await
+            .expect("fetch")
+            .expect("exists");
         assert_eq!(fetched, first);
         assert!(
-            store.for_ticket("never-ended").await.expect("fetch").is_none(),
+            store
+                .for_ticket("never-ended")
+                .await
+                .expect("fetch")
+                .is_none(),
             "no retrospective for a ticket that never closed"
         );
 
@@ -808,7 +895,11 @@ mod tests {
             .expect("record")
             .expect("content");
 
-        let fetched = store.for_ticket("t11").await.expect("fetch").expect("exists");
+        let fetched = store
+            .for_ticket("t11")
+            .await
+            .expect("fetch")
+            .expect("exists");
         assert_eq!(fetched, record, "full SCHEMAFULL roundtrip");
         assert_eq!(fetched.outcome, Outcome::Stopped);
         assert_eq!(fetched.blocked_summary, "needs sign-off");

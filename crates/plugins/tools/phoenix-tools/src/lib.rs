@@ -23,6 +23,8 @@ pub use phoenix_documents::documents;
 pub use phoenix_groupchat as group_chat;
 pub use phoenix_research::deep_research;
 pub mod handlers;
+pub mod execution_scope;
+pub mod invocation_guard;
 pub use phoenix_kanban as kanban;
 pub mod lifecycle;
 pub mod process;
@@ -40,6 +42,9 @@ pub use phoenix_multimodal::ocr;
 pub mod plugin;
 pub mod router;
 pub use code_mode::CODE_MODE_TOOL;
+pub use invocation_guard::ToolInvocationGuard;
+pub use execution_scope::ToolExecutionScope;
+pub use phoenix_sandbox::{SandboxPolicy, SandboxScope};
 pub use lifecycle::{
     ApprovalState, InvocationContext, Origin, SessionMode, ToolCallResult, ToolInvocation,
     ToolOutcome,
@@ -878,6 +883,10 @@ pub(crate) fn execute_request_permissions(arguments: &Value) -> ToolOutput {
 #[derive(Clone)]
 pub struct ToolRegistry {
     jail: Option<PathJail>,
+    /// Additional host constraints, inherited by every restricted registry clone.
+    invocation_guards: Vec<Arc<dyn ToolInvocationGuard>>,
+    host_scope_id: Option<String>,
+    foreground_exec_budget_ms: Option<u64>,
     policy: PermissionPolicy,
     rules: phoenix_execpolicy::Policy,
     shell_allowlist: Vec<String>,
@@ -1015,6 +1024,31 @@ pub struct ToolRegistry {
 }
 
 impl ToolRegistry {
+    /// Add a host-owned refusal/audit boundary without changing existing policy.
+    pub fn with_invocation_guard(mut self, guard: Arc<dyn ToolInvocationGuard>) -> Self {
+        self.invocation_guards.push(guard);
+        self
+    }
+
+    pub fn with_host_scope(mut self, scope: &str) -> Result<Self, String> {
+        if scope.is_empty() || scope.len() > 128 || scope.chars().any(char::is_control)
+            || self.host_scope_id.as_deref().is_some_and(|existing| existing != scope) {
+            return Err("invalid or conflicting host tool scope".into());
+        }
+        self.host_scope_id = Some(scope.into());
+        Ok(self)
+    }
+
+    /// Hide every provider without dropping inherited constraints on agent-owned
+    /// operations. Model-only children must not regain unguarded internal tools.
+    pub fn without_catalog(&self) -> Self {
+        let mut registry = self.clone();
+        registry.specs.clear();
+        registry.plugins.clear();
+        registry.allowed_tools = Some(Default::default());
+        registry
+    }
+
     /// Builds file tools for configured, existing workspace roots. Shell execution stays off.
     pub fn new(
         roots: &[PathBuf],
@@ -1238,6 +1272,13 @@ impl ToolRegistry {
         }
         let jail = PathJail::new(roots.iter().cloned()).map_err(|error| error.to_string())?;
         let mut isolated = self.clone();
+        if let Some(sandbox) = isolated.sandbox.as_ref() {
+            let mut sandbox = (**sandbox).clone();
+            if sandbox.policy.scope == phoenix_sandbox::SandboxScope::WorkspaceWrite {
+                sandbox.policy.writable_roots = jail.roots().to_vec();
+            }
+            isolated.sandbox = Some(Arc::new(sandbox));
+        }
         isolated.jail = Some(jail);
         isolated.checkpoint_root = roots.first().cloned();
         isolated.research_output_root = roots
@@ -1253,6 +1294,9 @@ impl ToolRegistry {
     pub fn plugin_host(config: &ToolPolicyConfig) -> Result<Self, String> {
         Ok(Self {
             jail: None,
+            invocation_guards: Vec::new(),
+            host_scope_id: None,
+            foreground_exec_budget_ms: None,
             policy: build_policy(config),
             rules: config.rules.clone(),
             shell_allowlist: config.shell_allowlist.clone(),
@@ -1738,6 +1782,9 @@ impl ToolRegistry {
         }
         Ok(Self {
             jail,
+            invocation_guards: Vec::new(),
+            host_scope_id: None,
+            foreground_exec_budget_ms: None,
             policy,
             rules: config.rules.clone(),
             shell_allowlist: config.shell_allowlist.clone(),
@@ -2687,6 +2734,15 @@ impl ToolRegistry {
                 result: ToolCallResult::Denied { reason },
             });
         };
+        if let Err(reason) = self.check_host_constraints(invocation, &spec) {
+            return Err(ToolOutcome {
+                call_id,
+                tool,
+                decision: ToolDecision::Deny { reason: reason.clone() },
+                approval,
+                result: ToolCallResult::Denied { reason },
+            });
+        }
         let decision = self.decision_for(
             &spec,
             &invocation.arguments,
@@ -2766,7 +2822,17 @@ impl ToolRegistry {
     /// reaches the tool body.
     pub async fn invoke(&self, invocation: ToolInvocation) -> ToolOutcome {
         let started = Instant::now();
-        let (spec, decision) = match self.authorize_invocation(&invocation) {
+        let authorization = self.authorize_invocation(&invocation);
+        if let Err(reason) = self.record_host_attempt(&invocation, authorization.is_ok()).await {
+            return ToolOutcome {
+                call_id: invocation.call_id,
+                tool: invocation.tool,
+                decision: ToolDecision::Deny { reason: reason.clone() },
+                approval: invocation.approval,
+                result: ToolCallResult::Denied { reason },
+            };
+        }
+        let (spec, decision) = match authorization {
             Ok(authorized) => authorized,
             Err(outcome) => return outcome,
         };
@@ -2784,6 +2850,10 @@ impl ToolRegistry {
             environment_overrides,
             process_start_only,
         } = invocation;
+        let process_start_only = process_start_only || (tool == "exec_command" && self.foreground_exec_budget_ms.is_some());
+        let timeout_ms = if matches!(tool.as_str(), "shell_exec" | "exec_command" | "write_stdin" | "process_manage") {
+            self.foreground_exec_budget_ms.map_or(spec.timeout_ms, |limit| spec.timeout_ms.min(limit))
+        } else { spec.timeout_ms };
         let context = InvocationContext {
             thread_id,
             run_id,
@@ -2800,6 +2870,9 @@ impl ToolRegistry {
                         thread_id: context.thread_id,
                         run_id: context.run_id,
                         call_id: context.call_id.clone(),
+                        scope_id: self.host_scope_id.clone(),
+                        workspace_roots: self.jail.as_ref().map(|jail| jail.roots().to_vec()).unwrap_or_default(),
+                        runtime: Some(phoenix_plugins::PhoenixToolRuntimeHandle::new(Arc::new(self.clone()))),
                     };
                     plugin
                         .execute_with_context(&arguments, &plugin_context)
@@ -2829,7 +2902,7 @@ impl ToolRegistry {
                     // Prefer a finished body over an abort, matching Codex's terminal-outcome check.
                     biased;
                     output = tokio::time::timeout(
-                        std::time::Duration::from_millis(spec.timeout_ms),
+                        std::time::Duration::from_millis(timeout_ms),
                         &mut body,
                     ) => Some(output),
                     _ = cancellation.cancelled() => None,
@@ -2853,7 +2926,7 @@ impl ToolRegistry {
                 }
             }
             Some(Err(_)) => ToolCallResult::Output {
-                output: ToolOutput::error(format!("tool timed out after {} ms", spec.timeout_ms))
+                output: ToolOutput::error(format!("tool timed out after {} ms", timeout_ms))
                     .with_duration(elapsed_ms)
                     .truncate_to(spec.max_output_bytes),
                 patch_delta: None,
@@ -7318,7 +7391,28 @@ impl PhoenixTool for DelegatedFilesystemTool {
         invocation.owner_id = context.owner_id.clone();
         invocation.thread_id = context.thread_id;
         invocation.run_id = context.run_id;
-        self.registry.invoke(invocation).await.into_parts().0
+        let mut registry = if context.workspace_roots.is_empty() {
+            (*self.registry).clone()
+        } else {
+            match self.registry.with_workspace_roots(context.workspace_roots.clone()) {
+                Ok(registry) => registry,
+                Err(_) => return ToolOutput::error("host workspace binding is invalid"),
+            }
+        };
+        if let Some(runtime) = context.runtime.as_ref().and_then(|runtime| runtime.downcast::<ToolRegistry>()) {
+            // Preserve provider deny/approval policy, while binding its body
+            // to this host invocation's process group and containment.
+            registry.unified_exec = runtime.unified_exec.clone();
+            registry.shell_write_intents = runtime.shell_write_intents.clone();
+            registry.foreground_exec_budget_ms = runtime.foreground_exec_budget_ms;
+            if let Some(sandbox) = runtime.sandbox.as_ref() {
+                registry = match registry.with_contained_process_policy(sandbox.policy.clone()) {
+                    Ok(registry) => registry,
+                    Err(_) => return ToolOutput::error("host process containment binding is invalid"),
+                };
+            }
+        }
+        registry.invoke(invocation).await.into_parts().0
     }
 }
 

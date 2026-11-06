@@ -15,10 +15,8 @@
 //! * records are plain serde structs and rows are decoded from the response
 //!   values into those structs, with [`Result`]`<_, `[`String`]`>` as the
 //!   error type (the crate has no dedicated error enum);
-//! * no owner scoping: the crate's `superagent_*` tables and
-//!   `SuperagentRepository` are unscoped, so these tables are too (plan §6
-//!   wants workspace/project columns — that is a cross-cutting schema change
-//!   the orchestrator owns, not something this module adds piecemeal).
+//! * explicit owner/workspace/project scope, shared with the coordinator's
+//!   repository; installation-local legacy records keep their original IDs.
 //!
 //! One deliberate refinement over the crate's oldest queries: every value —
 //! including record ids — is bound with [`Param`]s
@@ -116,6 +114,18 @@ pub fn schema_statements() -> Vec<&'static str> {
         "DEFINE INDEX IF NOT EXISTS idx_outbox_receipt_id ON TABLE superagent_outbox COLUMNS receipt_id UNIQUE;",
         "DEFINE INDEX IF NOT EXISTS idx_outbox_conversation_order ON TABLE superagent_outbox COLUMNS ticket_id, destination, seq;",
         "DEFINE INDEX IF NOT EXISTS idx_outbox_status ON TABLE superagent_outbox COLUMNS status;",
+        "DEFINE FIELD IF NOT EXISTS scope_id ON superagent_effect TYPE string DEFAULT 'local';",
+        "DEFINE FIELD IF NOT EXISTS logical_id ON superagent_effect TYPE option<string>;",
+        "DEFINE FIELD IF NOT EXISTS owner_id ON superagent_effect TYPE string DEFAULT 'local';",
+        "DEFINE FIELD IF NOT EXISTS workspace ON superagent_effect TYPE string DEFAULT 'local';",
+        "DEFINE FIELD IF NOT EXISTS project ON superagent_effect TYPE string DEFAULT 'local';",
+        "DEFINE FIELD IF NOT EXISTS scope_id ON superagent_outbox TYPE string DEFAULT 'local';",
+        "DEFINE FIELD IF NOT EXISTS logical_id ON superagent_outbox TYPE option<string>;",
+        "DEFINE FIELD IF NOT EXISTS owner_id ON superagent_outbox TYPE string DEFAULT 'local';",
+        "DEFINE FIELD IF NOT EXISTS workspace ON superagent_outbox TYPE string DEFAULT 'local';",
+        "DEFINE FIELD IF NOT EXISTS project ON superagent_outbox TYPE string DEFAULT 'local';",
+        "DEFINE INDEX OVERWRITE idx_effect_kind_key ON superagent_effect COLUMNS scope_id, kind, key UNIQUE;",
+        "DEFINE INDEX OVERWRITE idx_outbox_receipt_id ON superagent_outbox COLUMNS scope_id, receipt_id UNIQUE;",
     ]
 }
 
@@ -140,8 +150,16 @@ pub struct EffectHealthSample {
 /// `Value -> JSON` conversion (record ids and datetimes become strings,
 /// integers stay numbers), mirroring the crate's `parse_rows` shape.
 fn parse_one<T: DeserializeOwned>(row: SurrealDbValue) -> DurableResult<T> {
-    let json = row.into_json_value();
-    serde_json::from_value::<T>(json).map_err(|error| format!("failed to decode superagent row: {error}"))
+    let mut json = row.into_json_value();
+    if let Some(id) = json
+        .get("logical_id")
+        .and_then(JsonValue::as_str)
+        .map(str::to_string)
+    {
+        json["id"] = JsonValue::String(id);
+    }
+    serde_json::from_value::<T>(json)
+        .map_err(|error| format!("failed to decode superagent row: {error}"))
 }
 
 /// Decode a full statement result. See [`parse_one`].
@@ -182,12 +200,64 @@ fn content_value<T: serde::Serialize>(record: &T) -> DurableResult<JsonValue> {
 #[derive(Clone)]
 pub struct DurableStore {
     engine: Arc<SurrealEngine>,
+    scope: crate::engine::runtime::RuntimeScope,
 }
 
 impl DurableStore {
     /// Build a store on the crate's shared Surreal client.
     pub fn new(engine: Arc<SurrealEngine>) -> Self {
-        Self { engine }
+        Self {
+            engine,
+            scope: Default::default(),
+        }
+    }
+
+    pub fn scope(&self) -> &crate::engine::runtime::RuntimeScope {
+        &self.scope
+    }
+
+    pub fn for_scope(&self, scope: crate::engine::runtime::RuntimeScope) -> DurableResult<Self> {
+        scope.validate()?;
+        Ok(Self {
+            engine: self.engine.clone(),
+            scope,
+        })
+    }
+
+    fn scope_id(&self) -> String {
+        if self.scope.is_legacy_local() {
+            "local".into()
+        } else {
+            self.scope.key("superagent-scope", "")
+        }
+    }
+
+    fn id(&self, table: &str, key: &str) -> RecordId {
+        RecordId::new(
+            table,
+            if self.scope.is_legacy_local() {
+                key.to_string()
+            } else {
+                self.scope.key(table, key)
+            },
+        )
+    }
+
+    fn content<T: serde::Serialize>(&self, key: &str, record: &T) -> DurableResult<JsonValue> {
+        let mut value = content_value(record)?;
+        let object = value
+            .as_object_mut()
+            .ok_or_else(|| "durable records must be objects".to_string())?;
+        for (name, value) in [
+            ("logical_id", key.to_string()),
+            ("scope_id", self.scope_id()),
+            ("owner_id", self.scope.owner_id.clone()),
+            ("workspace", self.scope.workspace.clone()),
+            ("project", self.scope.project.clone()),
+        ] {
+            object.insert(name.into(), JsonValue::String(value));
+        }
+        Ok(value)
     }
 
     /// The underlying engine (for schema wiring and composition).
@@ -210,7 +280,12 @@ impl DurableStore {
     }
 
     /// Run a statement and decode its rows.
-    async fn rows<T: DeserializeOwned>(&self, statement: &str, params: Vec<Param>) -> DurableResult<Vec<T>> {
+    async fn rows<T: DeserializeOwned>(
+        &self,
+        statement: &str,
+        mut params: Vec<Param>,
+    ) -> DurableResult<Vec<T>> {
+        params.push(("scope", value(self.scope_id())));
         let rows: Vec<SurrealDbValue> = self
             .engine
             .query_with(statement, params)
@@ -227,8 +302,8 @@ impl DurableStore {
     pub async fn get_effect(&self, key: &str) -> DurableResult<Option<EffectRow>> {
         let rows = self
             .rows::<EffectRow>(
-                "SELECT * FROM $id LIMIT 1;",
-                vec![("id", value(RecordId::new(EFFECT_TABLE, key)))],
+                "SELECT * FROM $id WHERE (scope_id ?? 'local') = $scope LIMIT 1;",
+                vec![("id", value(self.id(EFFECT_TABLE, key)))],
             )
             .await?;
         Ok(rows.into_iter().next())
@@ -238,12 +313,12 @@ impl DurableStore {
     /// concurrent insert of the same logical work fails here and the caller
     /// coalesces onto the winner instead.
     pub async fn insert_effect(&self, row: &EffectRow) -> DurableResult<()> {
-        let content = content_value(row)?;
+        let content = self.content(&row.key, row)?;
         self.engine
             .execute_with(
                 "CREATE $id CONTENT $record;",
                 vec![
-                    ("id", value(RecordId::new(EFFECT_TABLE, row.key.as_str()))),
+                    ("id", value(self.id(EFFECT_TABLE, &row.key))),
                     ("record", value(content)),
                 ],
             )
@@ -256,12 +331,17 @@ impl DurableStore {
     /// `WHERE state = 'pending'` guard is the at-most-once protection — a row
     /// that left the queue (claimed or completed) between the caller's read
     /// and this write is not mutated. Returns whether the coalesce landed.
-    pub async fn coalesce_effect(&self, key: &str, payload: &JsonValue, now: i64) -> DurableResult<bool> {
+    pub async fn coalesce_effect(
+        &self,
+        key: &str,
+        payload: &JsonValue,
+        now: i64,
+    ) -> DurableResult<bool> {
         let rows = self
             .rows::<EffectRow>(
-                "UPDATE $id SET payload = $payload, due = $due WHERE state = 'pending' RETURN AFTER;",
+                "UPDATE $id SET payload = $payload, due = $due WHERE (scope_id ?? 'local') = $scope AND state = 'pending' RETURN AFTER;",
                 vec![
-                    ("id", value(RecordId::new(EFFECT_TABLE, key))),
+                    ("id", value(self.id(EFFECT_TABLE, key))),
                     ("payload", value(payload.clone())),
                     ("due", value(now)),
                 ],
@@ -286,7 +366,7 @@ impl DurableStore {
         match now {
             Some(now) => {
                 self.rows::<EffectRow>(
-                    "SELECT * FROM superagent_effect WHERE kind = $kind AND state = 'pending' AND due <= $now \
+                    "SELECT * FROM superagent_effect WHERE (scope_id ?? 'local') = $scope AND kind = $kind AND state = 'pending' AND due <= $now \
                      ORDER BY seq ASC, key ASC LIMIT $limit;",
                     vec![
                         ("kind", value(kind.to_string())),
@@ -298,7 +378,7 @@ impl DurableStore {
             }
             None => {
                 self.rows::<EffectRow>(
-                    "SELECT * FROM superagent_effect WHERE kind = $kind AND state = 'pending' \
+                    "SELECT * FROM superagent_effect WHERE (scope_id ?? 'local') = $scope AND kind = $kind AND state = 'pending' \
                      ORDER BY seq ASC, key ASC LIMIT $limit;",
                     vec![("kind", value(kind.to_string())), ("limit", value(limit))],
                 )
@@ -319,7 +399,7 @@ impl DurableStore {
     pub async fn select_oldest_open_effect(&self, kind: &str) -> DurableResult<Option<EffectRow>> {
         let rows = self
             .rows::<EffectRow>(
-                "SELECT * FROM superagent_effect WHERE kind = $kind AND state != 'done' \
+                "SELECT * FROM superagent_effect WHERE (scope_id ?? 'local') = $scope AND kind = $kind AND state != 'done' \
                  ORDER BY seq ASC, key ASC LIMIT 1;",
                 vec![("kind", value(kind.to_string()))],
             )
@@ -344,9 +424,9 @@ impl DurableStore {
         let rows = self
             .rows::<EffectRow>(
                 "UPDATE $id SET state = 'running', generation = $next_generation \
-                 WHERE state = 'pending' AND generation = $generation AND due <= $now RETURN AFTER;",
+                 WHERE (scope_id ?? 'local') = $scope AND state = 'pending' AND generation = $generation AND due <= $now RETURN AFTER;",
                 vec![
-                    ("id", value(RecordId::new(EFFECT_TABLE, key))),
+                    ("id", value(self.id(EFFECT_TABLE, key))),
                     ("next_generation", value(expected_generation + 1)),
                     ("generation", value(expected_generation)),
                     ("now", value(now)),
@@ -364,9 +444,9 @@ impl DurableStore {
         let rows = self
             .rows::<EffectRow>(
                 "UPDATE $id SET state = 'done', consecutive_failures = 0, error = NONE \
-                 WHERE state = 'running' AND generation = $generation RETURN AFTER;",
+                 WHERE (scope_id ?? 'local') = $scope AND state = 'running' AND generation = $generation RETURN AFTER;",
                 vec![
-                    ("id", value(RecordId::new(EFFECT_TABLE, key))),
+                    ("id", value(self.id(EFFECT_TABLE, key))),
                     ("generation", value(generation)),
                 ],
             )
@@ -389,9 +469,9 @@ impl DurableStore {
         let rows = self
             .rows::<EffectRow>(
                 "UPDATE $id SET state = 'pending', attempts = $attempts, consecutive_failures = $failures, \
-                 error = $error, due = $due WHERE state = 'running' AND generation = $generation RETURN AFTER;",
+                 error = $error, due = $due WHERE (scope_id ?? 'local') = $scope AND state = 'running' AND generation = $generation RETURN AFTER;",
                 vec![
-                    ("id", value(RecordId::new(EFFECT_TABLE, key))),
+                    ("id", value(self.id(EFFECT_TABLE, key))),
                     ("attempts", value(i64::from(attempts))),
                     ("failures", value(i64::from(consecutive_failures))),
                     ("error", value(error.to_string())),
@@ -409,9 +489,9 @@ impl DurableStore {
         let rows = self
             .rows::<EffectRow>(
                 "UPDATE $id SET state = 'pending', due = $due \
-                 WHERE state = 'running' AND generation = $generation RETURN AFTER;",
+                 WHERE (scope_id ?? 'local') = $scope AND state = 'running' AND generation = $generation RETURN AFTER;",
                 vec![
-                    ("id", value(RecordId::new(EFFECT_TABLE, key))),
+                    ("id", value(self.id(EFFECT_TABLE, key))),
                     ("due", value(due)),
                     ("generation", value(generation)),
                 ],
@@ -424,7 +504,7 @@ impl DurableStore {
     /// terminal rows are excluded and open rows are the queue depth.
     pub async fn select_effect_health_samples(&self) -> DurableResult<Vec<EffectHealthSample>> {
         self.rows::<EffectHealthSample>(
-            "SELECT kind, state, consecutive_failures, due FROM superagent_effect WHERE state != 'done';",
+            "SELECT kind, state, consecutive_failures, due FROM superagent_effect WHERE (scope_id ?? 'local') = $scope AND state != 'done';",
             Vec::new(),
         )
         .await
@@ -438,8 +518,8 @@ impl DurableStore {
     pub async fn select_receipt(&self, id: &str) -> DurableResult<Option<OutboxReceipt>> {
         let rows = self
             .rows::<OutboxReceipt>(
-                "SELECT * FROM $id LIMIT 1;",
-                vec![("id", value(RecordId::new(OUTBOX_TABLE, id)))],
+                "SELECT * FROM $id WHERE (scope_id ?? 'local') = $scope LIMIT 1;",
+                vec![("id", value(self.id(OUTBOX_TABLE, id)))],
             )
             .await?;
         Ok(rows.into_iter().next())
@@ -460,20 +540,22 @@ impl DurableStore {
         &self,
         row: &OutboxReceipt,
     ) -> DurableResult<(OutboxReceipt, bool)> {
-        let content = content_value(row)?;
+        let content = self.content(&row.id, row)?;
         // The receipt id is also carried as a regular column so the "receipt
         // id unique" index exists explicitly for non-transactional writers.
         let mut content = content;
         if let Some(object) = content.as_object_mut() {
             object.insert("receipt_id".to_string(), JsonValue::String(row.id.clone()));
         }
-        let id = RecordId::new(OUTBOX_TABLE, row.id.as_str());
+        let id = self.id(OUTBOX_TABLE, &row.id);
+        let scope_id = self.scope_id();
         let draft = row.clone();
 
         for attempt in 0..4u32 {
             let content = content.clone();
             let id = id.clone();
             let draft = draft.clone();
+            let scope_id = scope_id.clone();
             let outcome: SurrealResult<(OutboxReceipt, bool)> = self
                 .engine
                 .transaction(move |tx| {
@@ -489,12 +571,23 @@ impl DurableStore {
                             .map_err(|error| {
                                 SurrealError::Query(format!("receipt read failed: {error}"))
                             })?;
-                        let rows: Vec<SurrealDbValue> = response
-                            .take(0)
-                            .map_err(|error| {
-                                SurrealError::Query(format!("receipt read failed: {error}"))
-                            })?;
+                        let rows: Vec<SurrealDbValue> = response.take(0).map_err(|error| {
+                            SurrealError::Query(format!("receipt read failed: {error}"))
+                        })?;
                         if let Some(existing) = rows.into_iter().next() {
+                            if existing
+                                .clone()
+                                .into_json_value()
+                                .get("scope_id")
+                                .and_then(JsonValue::as_str)
+                                .unwrap_or("local")
+                                != scope_id
+                            {
+                                return Err(SurrealError::Record(
+                                    "receipt identity belongs to another owner/project scope"
+                                        .into(),
+                                ));
+                            }
                             let existing: OutboxReceipt =
                                 parse_one(existing).map_err(SurrealError::Query)?;
                             return Ok((existing, false));
@@ -511,20 +604,16 @@ impl DurableStore {
                             .map_err(|error| {
                                 SurrealError::Query(format!("receipt create failed: {error}"))
                             })?;
-                        let rows: Vec<SurrealDbValue> = response
-                            .take(0)
-                            .map_err(|error| {
-                                SurrealError::Query(format!("receipt create failed: {error}"))
-                            })?;
+                        let rows: Vec<SurrealDbValue> = response.take(0).map_err(|error| {
+                            SurrealError::Query(format!("receipt create failed: {error}"))
+                        })?;
                         // CREATE returns the stored record; decode it so the
                         // caller sees exactly what the database holds. A
                         // create that somehow reports no record still stored
                         // the draft (the transaction commits below), so the
                         // caller's draft is the honest answer.
                         let created = match rows.into_iter().next() {
-                            Some(created) => {
-                                parse_one(created).map_err(SurrealError::Query)?
-                            }
+                            Some(created) => parse_one(created).map_err(SurrealError::Query)?,
                             None => draft,
                         };
                         Ok((created, true))
@@ -551,7 +640,7 @@ impl DurableStore {
         limit: usize,
     ) -> DurableResult<Vec<OutboxReceipt>> {
         self.rows::<OutboxReceipt>(
-            "SELECT * FROM superagent_outbox WHERE ticket_id = $ticket AND destination = $destination \
+            "SELECT * FROM superagent_outbox WHERE (scope_id ?? 'local') = $scope AND ticket_id = $ticket AND destination = $destination \
              AND status = 'pending' ORDER BY seq ASC, receipt_id ASC LIMIT $limit;",
             vec![
                 ("ticket", value(ticket_id.to_string())),
@@ -572,7 +661,7 @@ impl DurableStore {
         stuck_at: u32,
     ) -> DurableResult<Vec<OutboxReceipt>> {
         self.rows::<OutboxReceipt>(
-            "SELECT * FROM superagent_outbox WHERE ticket_id = $ticket AND destination = $destination \
+            "SELECT * FROM superagent_outbox WHERE (scope_id ?? 'local') = $scope AND ticket_id = $ticket AND destination = $destination \
              AND status = 'pending' AND attempts >= $stuck ORDER BY seq ASC, receipt_id ASC LIMIT 500;",
             vec![
                 ("ticket", value(ticket_id.to_string())),
@@ -588,9 +677,9 @@ impl DurableStore {
     pub async fn mark_receipt_sent(&self, id: &str) -> DurableResult<bool> {
         let rows = self
             .rows::<OutboxReceipt>(
-                "UPDATE $id SET status = $status WHERE status = 'pending' RETURN AFTER;",
+                "UPDATE $id SET status = $status WHERE (scope_id ?? 'local') = $scope AND status = 'pending' RETURN AFTER;",
                 vec![
-                    ("id", value(RecordId::new(OUTBOX_TABLE, id))),
+                    ("id", value(self.id(OUTBOX_TABLE, id))),
                     ("status", value(ReceiptStatus::Sent.as_str())),
                 ],
             )
@@ -603,9 +692,9 @@ impl DurableStore {
     pub async fn drop_receipt(&self, id: &str, reason: &str) -> DurableResult<bool> {
         let rows = self
             .rows::<OutboxReceipt>(
-                "UPDATE $id SET status = $status, drop_reason = $reason WHERE status = 'pending' RETURN AFTER;",
+                "UPDATE $id SET status = $status, drop_reason = $reason WHERE (scope_id ?? 'local') = $scope AND status = 'pending' RETURN AFTER;",
                 vec![
-                    ("id", value(RecordId::new(OUTBOX_TABLE, id))),
+                    ("id", value(self.id(OUTBOX_TABLE, id))),
                     ("status", value(ReceiptStatus::Dropped.as_str())),
                     ("reason", value(reason.to_string())),
                 ],
@@ -619,9 +708,9 @@ impl DurableStore {
     pub async fn withdraw_receipt(&self, id: &str) -> DurableResult<bool> {
         let rows = self
             .rows::<OutboxReceipt>(
-                "UPDATE $id SET status = $status WHERE status = 'pending' RETURN AFTER;",
+                "UPDATE $id SET status = $status WHERE (scope_id ?? 'local') = $scope AND status = 'pending' RETURN AFTER;",
                 vec![
-                    ("id", value(RecordId::new(OUTBOX_TABLE, id))),
+                    ("id", value(self.id(OUTBOX_TABLE, id))),
                     ("status", value(ReceiptStatus::Withdrawn.as_str())),
                 ],
             )
@@ -634,8 +723,8 @@ impl DurableStore {
     pub async fn record_receipt_failure(&self, id: &str) -> DurableResult<Option<u32>> {
         let rows = self
             .rows::<OutboxReceipt>(
-                "UPDATE $id SET attempts = attempts + 1 WHERE status = 'pending' RETURN AFTER;",
-                vec![("id", value(RecordId::new(OUTBOX_TABLE, id)))],
+                "UPDATE $id SET attempts = attempts + 1 WHERE (scope_id ?? 'local') = $scope AND status = 'pending' RETURN AFTER;",
+                vec![("id", value(self.id(OUTBOX_TABLE, id)))],
             )
             .await?;
         Ok(rows.into_iter().next().map(|row| row.attempts))

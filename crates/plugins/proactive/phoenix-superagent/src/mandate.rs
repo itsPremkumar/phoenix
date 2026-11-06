@@ -57,7 +57,7 @@ pub struct HostSpec {
     #[serde(default)]
     pub host: String,
     /// Port constraint; `None` allows any port.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
 }
 
@@ -106,8 +106,41 @@ pub struct Capabilities {
     /// Maximum tool/model spend per ticket, in the platform's spend unit;
     /// `None` means no cap was set. Budget enforcement itself is
     /// host-enforced (plan §3); this is the requested ceiling.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend_cap: Option<u64>,
+    /// Delegation is explicit, bounded authority, not an automatic escape from
+    /// an exhausted ticket budget. Descendants inherit every other constraint.
+    #[serde(default)]
+    pub delegation: DelegationGrant,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct DelegationGrant {
+    #[serde(default)]
+    pub max_children: u16,
+    #[serde(default)]
+    pub max_depth: u8,
+    #[serde(default)]
+    pub bots: Vec<String>,
+    #[serde(default)]
+    pub swarm: bool,
+    #[serde(default)]
+    pub council: bool,
+}
+
+impl DelegationGrant {
+    pub fn enabled(&self) -> bool { self.max_children > 0 && self.max_depth > 0 && !self.bots.is_empty() }
+
+    pub fn clamp(proposed: Self, maximum: &Self) -> Self {
+        Self {
+            max_children: proposed.max_children.min(maximum.max_children).min(16),
+            max_depth: proposed.max_depth.min(maximum.max_depth).min(5),
+            bots: proposed.bots.into_iter().filter(|bot| maximum.bots.contains(bot)).collect(),
+            swarm: proposed.swarm && maximum.swarm,
+            council: proposed.council && maximum.council,
+        }
+    }
 }
 
 impl Capabilities {
@@ -179,36 +212,66 @@ impl Capabilities {
             merge_requires_approval: proposed.merge_requires_approval
                 || max.merge_requires_approval,
             secret_refs,
-            max_turns: proposed.max_turns.min(max.max_turns),
-            max_wall_ms: proposed.max_wall_ms.min(max.max_wall_ms),
+            // A zero budget is the legacy "unset/unlimited" sentinel, not
+            // a zero-sized grant. Taking min(0, finite) would REMOVE a cap.
+            max_turns: finite_min_u64(proposed.max_turns.into(), max.max_turns.into()) as u32,
+            max_wall_ms: finite_min_u64(proposed.max_wall_ms, max.max_wall_ms),
             spend_cap,
+            delegation: DelegationGrant::clamp(proposed.delegation, &max.delegation),
         }
     }
 }
 
-/// Simplified glob containment used by [`Capabilities::clamp`].
-///
-/// `max_glob` covers `proposed_glob` when the two are equal, or when
-/// `max_glob` ends in a trailing wildcard (`*` or `**`) and `proposed_glob`
-/// extends `max_glob`'s literal prefix. This is string-level containment, not
-/// full glob algebra: `src/**` covers `src/lib/**` (real glob semantics agree)
-/// but also `src/lib/x/y.rs` — and `src/*` is treated as covering `src/a/b`
-/// even though a strict single-star glob would not. Documented simplification
-/// per the plan's clamp sketch; operators who need exact glob algebra should
-/// configure identical globs on both sides.
+fn finite_min_u64(a: u64, b: u64) -> u64 {
+    match (a, b) {
+        (0, b) => b,
+        (a, 0) => a,
+        (a, b) => a.min(b),
+    }
+}
+
+/// Conservative, segment-aware containment. A single `*` never grants
+/// descendant directories, and an invalid relative glob never survives the
+/// clamp. Ambiguous wildcard intersections are dropped rather than widened.
 fn glob_covers(max_glob: &str, proposed_glob: &str) -> bool {
+    let valid = |glob: &str| {
+        !glob.is_empty()
+            && !glob.starts_with('/')
+            && !glob.contains(['\\', ':'])
+            && !glob.chars().any(char::is_control)
+            && !glob
+                .split('/')
+                .any(|p| p == ".." || p == "." || p.is_empty())
+    };
+    if !valid(max_glob) || !valid(proposed_glob) {
+        return false;
+    }
     if max_glob == proposed_glob {
         return true;
     }
-    let prefix = if let Some(p) = max_glob.strip_suffix("**") {
-        p
-    } else if let Some(p) = max_glob.strip_suffix('*') {
-        p
-    } else {
-        // A literal policy glob only authorizes itself.
-        return false;
-    };
-    proposed_glob.starts_with(prefix)
+    let proposed: Vec<_> = proposed_glob.split('/').collect();
+    if !proposed_glob.contains('*') {
+        return crate::enforce::glob_matches(max_glob, &proposed);
+    }
+    let maximum: Vec<_> = max_glob.split('/').collect();
+    for (index, segment) in maximum.iter().enumerate() {
+        if *segment == "**" {
+            return index == maximum.len() - 1;
+        }
+        let Some(candidate) = proposed.get(index) else {
+            return false;
+        };
+        if *candidate == "**" {
+            return false;
+        }
+        if segment == candidate || *segment == "*" {
+            continue;
+        }
+        if candidate.contains('*') || !crate::enforce::glob_matches(segment, &[*candidate]) {
+            return false;
+        }
+    }
+    maximum.len() == proposed.len()
 }
 
 /// Keep a proposed path only when a policy path covers it, narrowing `write`.
@@ -233,7 +296,10 @@ fn clamp_path(proposed: PathSpec, max: &[PathSpec]) -> Option<PathSpec> {
 /// Whether a proposed host is covered by the policy egress allowlist.
 fn host_covered(proposed: &HostSpec, max: &[HostSpec]) -> bool {
     max.iter().any(|policy| {
-        policy.host == proposed.host
+        policy
+            .host
+            .trim()
+            .eq_ignore_ascii_case(proposed.host.trim())
             && match (proposed.port, policy.port) {
                 // The policy allows any port: any proposal for this host fits.
                 (_, None) => true,
@@ -318,6 +384,7 @@ mod tests {
             max_turns: 40,
             max_wall_ms: 1_800_000,
             spend_cap: Some(500),
+            delegation: Default::default(),
         }
     }
 
@@ -344,6 +411,7 @@ mod tests {
             max_turns: 100,
             max_wall_ms: 3_600_000,
             spend_cap: Some(900),
+            delegation: Default::default(),
         };
         let clamped = Capabilities::clamp(proposed, &policy_max());
         assert_eq!(
@@ -381,6 +449,7 @@ mod tests {
             max_turns: 10,
             max_wall_ms: 60_000,
             spend_cap: None,
+            delegation: Default::default(),
         };
         let clamped = Capabilities::clamp(proposed.clone(), &policy_max());
         // Every granted right is still granted, nothing new appears.
@@ -624,5 +693,58 @@ mod tests {
         // The mandate module re-exports the gate's single canonical Basis.
         let basis: Basis = crate::gate::Basis::FollowUp;
         assert_eq!(basis, Basis::FollowUp);
+    }
+
+    #[test]
+    fn single_star_ceiling_cannot_be_widened_to_descendants() {
+        let max = Capabilities {
+            fs: vec![path("src/*", true)],
+            ..Capabilities::default()
+        };
+        let clamped = Capabilities::clamp(
+            Capabilities {
+                fs: vec![
+                    path("src/nested/file.rs", true),
+                    path("src/**", true),
+                    path("src/lib.rs", true),
+                ],
+                ..Capabilities::default()
+            },
+            &max,
+        );
+        assert_eq!(clamped.fs, vec![path("src/lib.rs", true)]);
+    }
+
+    #[test]
+    fn unset_budget_proposal_does_not_remove_a_finite_policy_ceiling() {
+        let max = Capabilities {
+            max_turns: 10,
+            max_wall_ms: 5000,
+            ..Capabilities::default()
+        };
+        let clamped = Capabilities::clamp(Capabilities::default(), &max);
+        assert_eq!(clamped.max_turns, 10);
+        assert_eq!(clamped.max_wall_ms, 5000);
+        assert_eq!(
+            Capabilities::clamp(max.clone(), &Capabilities::default()).max_turns,
+            10
+        );
+    }
+
+    #[test]
+    fn even_an_all_paths_ceiling_does_not_accept_escape_patterns() {
+        let max = Capabilities {
+            fs: vec![path("**", true)],
+            ..Capabilities::default()
+        };
+        let proposal = Capabilities {
+            fs: vec![
+                path("../secret", true),
+                path("src/../secret", true),
+                path("C:/secret", true),
+            ],
+            ..Capabilities::default()
+        };
+        assert!(Capabilities::clamp(proposal, &max).fs.is_empty());
     }
 }

@@ -142,6 +142,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         usage_repository.clone(),
         run_repository.clone(),
     )));
+    host_plugins.push(Arc::new(phoenix_decisions::DecisionsPlugin::new()));
     let watched_path = std::path::Path::new(&config.database.url)
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -310,37 +311,13 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let company_plugin = Arc::new(
         phoenix_company::CompanyPlugin::new().with_service(company_service.clone()),
     );
-    let superagent_coordinator = {
+    let superagent_cfg = super::superagent_runtime::configured_superagent(&config).map_err(std::io::Error::other)?;
+    let superagent_composition = {
         let EngineRepos::Surreal(repositories) = &repos;
-        let superagent_repo =
-            phoenix_superagent::SuperagentRepository::new(Arc::new(repositories.engine.clone()));
-        let superagent_cfg = phoenix_superagent::SuperagentConfig::default();
-        let repo_root = config
-            .security
-            .workspace_roots
-            .first()
-            .cloned()
-            .unwrap_or_else(|| std::path::PathBuf::from("."));
-        let eval_engine = Arc::new(phoenix_superagent::engine::eval::EvalEngine::new(Arc::new(
-            phoenix_superagent::engine::eval::LlmAssessor::new(proactive_model_call),
-        )));
-        let assignment_exec = Arc::new(ServerSuperagentAssignmentExecutor {
-            models: models.clone(),
-        });
-        Arc::new(
-            phoenix_superagent::SuperagentCoordinator::new(
-                superagent_repo,
-                &superagent_cfg.worktree_base_dir,
-                repo_root,
-                eval_engine,
-            )
-            .with_executor(assignment_exec),
-        )
+        super::superagent_runtime::compose_superagent(&config, superagent_cfg.clone(), repositories, &models, &projects_service)
+            .await.map_err(std::io::Error::other)?
     };
-    let superagent_plugin = Arc::new(phoenix_superagent::SuperagentPlugin::new(
-        phoenix_superagent::SuperagentConfig::default(),
-        superagent_coordinator.clone(),
-    ));
+    let superagent_plugin = superagent_composition.plugin.clone();
 
     host_plugins.push(Arc::new(phoenix_continuity::ContinuityPlugin::new()));
     host_plugins.push(Arc::new(phoenix_concurrency::ConcurrencyPlugin::new()));
@@ -1038,7 +1015,41 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     .with_run_repository(run_repository.clone())
     .with_routing_repository(repos.routing())
     .with_task_repository(task_repository.clone())
-    .with_tool_ledger_repository(tool_ledger_repository.clone());
+    .with_tool_ledger_repository(tool_ledger_repository.clone())
+    .with_audit_repository(audit_repository.clone());
+
+    // Select the canonical loop through its reversible plugin service. The
+    // assignment adapter never falls back to an auxiliary completion summary.
+    setup::mount_additional_plugin(
+        &mut plugin_host, &mut plugin_statuses, &config,
+        Arc::new(phoenix_agent::AgentRunnerPlugin::new(Arc::new(autonomous_agent.clone()))),
+        &["services.register"],
+    ).await?;
+    if superagent_cfg.enabled {
+        let service = plugin_host.service::<phoenix_agent::AgentLoopService>(phoenix_agent::AGENT_LOOP_SERVICE)?;
+        for executor in &superagent_composition.executors {
+            executor.attach(service.clone(), tools.clone()).map_err(std::io::Error::other)?;
+        }
+        let context_memory = tools.memory_service();
+        let context_graph = if config.graph.enabled {
+            Some(plugin_host.service::<phoenix_graph_engine::GraphEngine>(phoenix_graph_engine::GraphPlugin::SERVICE)?)
+        } else { None };
+        for (coordinator, executor) in superagent_composition.coordinators.iter().zip(&superagent_composition.executors) {
+            coordinator.attach_context_provider(executor.context_provider(context_memory.clone(), context_graph.clone())).map_err(std::io::Error::other)?;
+        }
+        if config.plugins.get(phoenix_decisions::DecisionsPlugin::ID).is_none_or(|activation| activation.enabled) {
+            let cache = plugin_host.service::<phoenix_decisions::DecisionCacheService>(phoenix_decisions::DecisionsPlugin::SERVICE)?;
+            let reuse = Arc::new(super::superagent_runtime::AdmissionReuseAdapter(cache));
+            for coordinator in &superagent_composition.coordinators {
+                coordinator.attach_admission_reuse(reuse.clone()).map_err(std::io::Error::other)?;
+            }
+        }
+    }
+    let checker = plugin_host.health_checker().with_seam_inventory(plugin_host.kernel().seams.inventory());
+    extras.plugin_health_checker = Some(match tools.external_plugin_health_checker() {
+        Some(external) => checker.merge(external),
+        None => checker,
+    });
 
     // Spawn supervised autonomous TicketWorker loop for proactive Kanban execution
     let proactive_ticket_worker = spawn_proactive_ticket_worker(
@@ -1314,56 +1325,6 @@ fn spawn_automation_scheduler(
             })
         },
     ))
-}
-
-struct ServerSuperagentAssignmentExecutor {
-    models: phoenix_models::ModelRouter,
-}
-
-#[async_trait::async_trait]
-impl phoenix_superagent::engine::AssignmentExecutor for ServerSuperagentAssignmentExecutor {
-    async fn execute_assignment(
-        &self,
-        ticket: &phoenix_superagent::domain::model::Ticket,
-        assignment: &phoenix_superagent::domain::model::Assignment,
-    ) -> phoenix_superagent::domain::model::AssignmentReport {
-        let model_id = self.models.default_model().unwrap_or_default().to_string();
-        let mut summary = format!(
-            "Autonomously completed Superagent ticket '{}' ({}) in worktree {}",
-            ticket.title, ticket.short_slug, ticket.work_directory
-        );
-        if !model_id.is_empty() {
-            let prompt = format!(
-                "You are Phoenix Superagent Worker ({}) executing ticket '{}' ({}).\nWorktree: {}\nAuthorized Scope: {}\n\nProvide a concise engineering completion summary.",
-                assignment.worker_role,
-                ticket.title,
-                ticket.short_slug,
-                ticket.work_directory,
-                ticket.mandate.authorized_scope
-            );
-            let req = phoenix_models::ChatRequest::new(
-                model_id.clone(),
-                vec![phoenix_core::Message::user(prompt)],
-            )
-            .with_max_tokens(1024);
-            if let Ok(resp) = self
-                .models
-                .complete_auxiliary(&req, Some(model_id.as_str()))
-                .await
-            {
-                if !resp.content.trim().is_empty() {
-                    summary = resp.content;
-                }
-            }
-        }
-        phoenix_superagent::domain::model::AssignmentReport {
-            status: phoenix_superagent::domain::stage::ReportStatus::Ready,
-            summary,
-            pull_request_url: None,
-            details: Some(format!("Session: {}", assignment.worker_session_id)),
-            reported_at: chrono::Utc::now(),
-        }
-    }
 }
 
 fn deterministic_worker_thread_id(seed: &str) -> phoenix_core::ThreadId {

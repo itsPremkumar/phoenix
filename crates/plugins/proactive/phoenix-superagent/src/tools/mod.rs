@@ -10,16 +10,11 @@
 //! in [`router_tools`] and [`worker_tools`].
 
 pub mod router_tools;
+pub mod scoped;
 pub mod worker_tools;
 
-/// Capability-token enforcement at the superagent's tool surface (A6).
-///
-/// Declared here with `#[path]` so the pure guard compiles and its tests
-/// run without editing `lib.rs` (whose module list is orchestrator-owned).
-/// When `lib.rs` gains `pub mod enforce;`, delete this shim block and move
-/// imports from `crate::tools::enforce` to `crate::enforce`.
-#[path = "../enforce.rs"]
-pub mod enforce;
+/// Compatibility re-export; `crate::enforce` is the canonical implementation.
+pub use crate::enforce;
 
 pub use enforce::{CapabilityGuard, CapabilityViolation};
 pub use router_tools::{

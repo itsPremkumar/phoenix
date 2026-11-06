@@ -156,6 +156,9 @@ impl AdmissionMatrix {
 pub struct Policy {
     pub version: String,
     pub accept_mode: AcceptMode,
+    /// Per-rule override; omitted legacy policies retain their global mode.
+    #[serde(default)]
+    pub rule_modes: BTreeMap<String, AcceptMode>,
     pub rules: Vec<PolicyRule>,
     pub allowed_members: BTreeMap<String, BTreeSet<String>>, // source_id -> allowed usernames
     pub bot_whitelist: BTreeMap<String, BTreeSet<String>>,   // source_id -> bot names
@@ -167,6 +170,7 @@ impl Default for Policy {
         Self {
             version: "1.0.0".into(),
             accept_mode: AcceptMode::Observe,
+            rule_modes: BTreeMap::new(),
             rules: vec![
                 PolicyRule {
                     id: "ci-fix".into(),
@@ -191,6 +195,13 @@ impl Default for Policy {
 }
 
 impl Policy {
+    pub fn mode_for_rule(&self, rule_id: &str) -> AcceptMode {
+        self.rule_modes
+            .get(rule_id)
+            .copied()
+            .unwrap_or(self.accept_mode)
+    }
+
     /// Determines whether an actor is an allowed member on the given source.
     pub fn is_allowed_member(&self, source_id: &str, actor: &str) -> bool {
         self.allowed_members
@@ -228,6 +239,19 @@ impl Policy {
         };
 
         let choice = self.admission_matrix.evaluate(membership, addressing);
+        if is_bot {
+            return if membership == SenderMembership::KnownBot
+                && choice != MatrixCellChoice::Ignore
+                && self
+                    .rules
+                    .iter()
+                    .any(|r| r.enabled && self.mode_for_rule(&r.id) != AcceptMode::Off)
+            {
+                AdmissionStrength::Inferred
+            } else {
+                AdmissionStrength::NotAdmitted
+            };
+        }
         match choice {
             MatrixCellChoice::Explicit => AdmissionStrength::Explicit,
             MatrixCellChoice::Inferred => {

@@ -23,6 +23,9 @@ use crate::registry::ModelRegistry;
 use crate::retry::RetryPolicy;
 use crate::types::{ChatRequest, ChatResponse, ChatStream, UpstreamModel};
 
+#[path = "scoped_budget.rs"]
+mod scoped_budget;
+
 struct ProviderEntry {
     adapter: Arc<dyn ChatProvider>,
     retry: RetryPolicy,
@@ -76,6 +79,7 @@ pub struct ModelRouter {
     /// the behaviour Phoenix has always had.
     tier_selection: Option<crate::smart_routing::TierSelection>,
     strict_capabilities: bool,
+    scoped_budget: Option<scoped_budget::ScopedModelBudget>,
     /// The chain an auxiliary request walks.
     auxiliary: AuxiliaryRouter,
     /// Capture is retained so request-scoped provider configuration can use the same
@@ -112,6 +116,11 @@ impl ModelRouter {
         request: &crate::types::ChatRequest,
         primary_model: Option<&str>,
     ) -> PResult<crate::types::ChatResponse> {
+        if let Some(scope) = &self.scoped_budget {
+            let mut request = request.clone();
+            if let Some(primary) = primary_model { request.model = primary.into(); }
+            return self.complete_with(&request, Some(scope.run_id.clone())).await;
+        }
         let mut failed: Vec<String> = Vec::new();
         for route in self.auxiliary.chain_without(primary_model, &failed) {
             // The model this hop asks. A named provider route names its own model; the
@@ -241,6 +250,7 @@ impl ModelRouter {
             default_model: config.default_model.clone(),
             tier_selection: None,
             strict_capabilities: config.agent.strict_capabilities,
+            scoped_budget: None,
             auxiliary: AuxiliaryRouter::new(AuxiliaryConfig {
                 routes: config
                     .auxiliary
@@ -341,6 +351,7 @@ impl ModelRouter {
             default_model: config.default_model.clone(),
             tier_selection: self.tier_selection.clone(),
             strict_capabilities: config.agent.strict_capabilities,
+            scoped_budget: self.scoped_budget.clone(),
             auxiliary: self.auxiliary.clone(),
             capture: self.capture.clone(),
         })
@@ -382,6 +393,7 @@ impl ModelRouter {
             default_model: None,
             tier_selection: None,
             strict_capabilities: false,
+            scoped_budget: None,
             auxiliary: AuxiliaryRouter::new(AuxiliaryConfig::default()),
             capture: None,
         }
@@ -518,6 +530,7 @@ impl ModelRouter {
                 Ok((response, trace))
             }
             Err(first_error) => {
+                if self.scoped_budget.is_some() && matches!(first_error, PhoenixError::BudgetExhausted(_) | PhoenixError::PermissionDenied(_)) { return Err(first_error); }
                 let Some(desc) = self.registry.get(&model_id) else {
                     return Err(first_error);
                 };
@@ -619,17 +632,18 @@ impl ModelRouter {
             }
         }
         // Translate request to upstream model name.
-        let mut upstream = req.clone();
-        upstream.model = desc.upstream_model.clone();
-
         let mut attempts_made = 0u32;
         loop {
+            let (mut upstream, reservations) = self.reserve_scoped_request(&desc, req)?;
+            upstream.model = desc.upstream_model.clone();
             attempts_made = attempts_made.saturating_add(1);
             match entry.adapter.complete(&upstream).await {
                 Ok(mut response) => {
                     response.model = desc.display_name.clone();
                     if let Some(est) = self.registry.estimate_cost(model_id, &response.usage) {
                         response.usage.estimated_cost_usd = Some(est);
+                    } else if scoped_budget::cost_is_free(&desc) {
+                        response.usage.estimated_cost_usd = Some(0.0);
                     }
                     self.record_usage(
                         &desc.provider,
@@ -640,6 +654,11 @@ impl ModelRouter {
                         None,
                     )
                     .await;
+                    if self.scoped_budget.is_some() && !scoped_budget::cost_is_free(&desc)
+                        && response.usage.input_tokens == 0 && response.usage.output_tokens == 0 {
+                        return Err(PhoenixError::BudgetExhausted("priced provider omitted measured token usage; further capped execution is refused".into()));
+                    }
+                    for reservation in reservations { reservation.settle(&response.usage)?; }
                     if let Some(b) = breaker {
                         b.record_success();
                     }
@@ -658,6 +677,7 @@ impl ModelRouter {
                     return Ok(response);
                 }
                 Err(error) => {
+                    scoped_budget::release_failed_attempt(reservations, &error);
                     let retryable = error.is_retryable();
                     let can_retry =
                         allow_retry && retryable && entry.retry.allows_attempt(attempts_made);
@@ -762,6 +782,7 @@ impl ModelRouter {
                 Ok((stream, trace))
             }
             Err(first_error) => {
+                if self.scoped_budget.is_some() && matches!(first_error, PhoenixError::BudgetExhausted(_) | PhoenixError::PermissionDenied(_)) { return Err(first_error); }
                 let Some(desc) = self.registry.get(&model_id) else {
                     return Err(first_error);
                 };
@@ -826,11 +847,10 @@ impl ModelRouter {
                 )));
             }
         }
-        let mut upstream = request;
-        upstream.model = desc.upstream_model.clone();
-
         let mut attempts_made = 0u32;
-        let base = loop {
+        let (base, reservations) = loop {
+            let (mut upstream, reservations) = self.reserve_scoped_request(&desc, &request)?;
+            upstream.model = desc.upstream_model.clone();
             attempts_made = attempts_made.saturating_add(1);
             match entry.adapter.stream(upstream.clone()).await {
                 Ok(stream) => {
@@ -846,9 +866,10 @@ impl ModelRouter {
                         retry_after_ms: None,
                         fallback,
                     });
-                    break stream;
+                    break (stream, reservations);
                 }
                 Err(error) => {
+                    scoped_budget::release_failed_attempt(reservations, &error);
                     let retryable = error.is_retryable();
                     let can_retry = retryable && entry.retry.allows_attempt(attempts_made);
                     let delay = can_retry
@@ -896,13 +917,18 @@ impl ModelRouter {
         let rid = run_id;
         let registry = self.registry.clone();
         let requested_model = model_id.to_string();
+        let free = scoped_budget::cost_is_free(&desc);
         let s = stream! {
             let mut b = base;
             let mut last_usage: Option<Usage> = None;
-            while let Some(item) = b.next().await {
-                if let Ok(ref c) = item {
-                    if c.usage.is_some() {
-                        last_usage = c.usage;
+            while let Some(mut item) = b.next().await {
+                if let Ok(ref mut c) = item {
+                    if let Some(mut usage) = c.usage {
+                        if usage.estimated_cost_usd.is_none() {
+                            usage.estimated_cost_usd = registry.estimate_cost(&requested_model, &usage).or(free.then_some(0.0));
+                        }
+                        c.usage = Some(usage);
+                        last_usage = Some(usage);
                     }
                 }
                 yield item;
@@ -914,6 +940,9 @@ impl ModelRouter {
                     if let Some(est) = registry.estimate_cost(&requested_model, &u) {
                         u.estimated_cost_usd = Some(est);
                     }
+                }
+                for reservation in reservations {
+                    if let Err(error) = reservation.settle(&u) { yield Err(error); return; }
                 }
                 if let Some(sink) = sink.as_ref() {
                     sink.record(UsageRecord {
@@ -997,6 +1026,7 @@ impl ModelRouter {
 
     /// Embedding vectors for the given texts using the named model id.
     pub async fn embeddings(&self, model_id: &str, texts: &[String]) -> PResult<Vec<Vec<f32>>> {
+        if self.scoped_budget.is_some() { return Err(PhoenixError::PermissionDenied("embeddings require their own accounted host capability, not a scoped chat budget".into())); }
         let desc = self
             .registry
             .get(model_id)

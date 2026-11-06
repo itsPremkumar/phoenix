@@ -38,7 +38,7 @@
 pub mod decisions;
 pub mod plugin;
 
-pub use plugin::DecisionsPlugin;
+pub use plugin::{DecisionCacheService, DecisionCacheSettings, DecisionsPlugin};
 
 use chrono::{DateTime, Utc};
 use phoenix_core::{Result, ToolOutput};

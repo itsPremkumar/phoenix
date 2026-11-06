@@ -307,9 +307,14 @@ async fn test_end_to_end_coordinator_processing() {
 
     // Test Worker Report Tool
     let report_tool = SuperagentWorkerReportTool::new(coordinator.clone());
+    let assignment = repo
+        .get_active_assignment_for_ticket(&tid)
+        .await
+        .expect("assignment lookup")
+        .expect("active assignment");
     let report_args = json!({
         "ticket_id": tid,
-        "assignment_id": "assign-1",
+        "assignment_id": assignment.id,
         "status": "ready",
         "summary": "Fix completed and tested",
         "pull_request_url": "https://github.com/org/repo/pull/42"
@@ -724,4 +729,790 @@ fn test_universal_catalogue_and_plugin_scaffolder() {
 
     let template = PluginScaffolder::scaffold_rust_wasm_template("phoenix.data.duckdb");
     assert!(template.contains("#[phoenix_plugin]"));
+}
+
+// Wave 3 exercises the real repository/queue/API path with in-memory
+// SurrealDB and injected transports. It does NOT certify a live model,
+// authenticated frontend, external SCM account, or OS sandbox.
+mod wave3 {
+    use super::*;
+    use chrono::Utc;
+    use phoenix_superagent as sa;
+    use sa::domain::model::{Assignment, AssignmentStatus, Ticket};
+    use sa::engine::coordinator::AssignmentExecutor;
+    use sa::engine::worker::{InputDelivery, WorkerContext};
+    use sa::mandate::{Capabilities, PathSpec};
+    use sa::storage::repository::{
+        DecisionRecord, ShadowAuditRecord, TicketAuthorityRecord, WorkerInputRecord,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    async fn repo() -> SuperagentRepository {
+        let repo =
+            SuperagentRepository::new(Arc::new(SurrealEngine::open_in_memory().await.unwrap()));
+        repo.initialize_schema().await.unwrap();
+        repo
+    }
+    fn ticket(id: &str) -> Ticket {
+        Ticket {
+            id: id.into(),
+            short_slug: format!("slug-{id}"),
+            title: "Generic title is not the request".into(),
+            domain_kind: TicketDomain::Coding,
+            stage: TicketStage::Queued,
+            mandate: sa::domain::policy::Mandate {
+                policy_version: "v1".into(),
+                strength: AdmissionStrength::Explicit,
+                authorized_scope: "unit scope".into(),
+                matched_rule_ids: Vec::new(),
+                requester_id: "alice".into(),
+                source_id: "github".into(),
+            },
+            origin_trigger_id: "original-trigger".into(),
+            work_directory: "unit-workdir".into(),
+            channels: vec!["thread-1".into()],
+            active_attention: None,
+            latest_report: None,
+            ended_at: None,
+            end_reason: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+    fn assignment(ticket_id: &str) -> Assignment {
+        Assignment {
+            id: format!("assignment-{ticket_id}"),
+            ticket_id: ticket_id.into(),
+            worker_session_id: format!("worker-{ticket_id}"),
+            worker_role: "coder".into(),
+            status: AssignmentStatus::Running,
+            interrupted: false,
+            started_at: Utc::now(),
+            completed_at: None,
+            latest_report: None,
+        }
+    }
+    fn coordinator(
+        repo: &SuperagentRepository,
+        caps: Capabilities,
+    ) -> (SuperagentCoordinator, tempfile::TempDir, tempfile::TempDir) {
+        let work = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        (
+            SuperagentCoordinator::new(
+                repo.clone(),
+                work.path(),
+                root.path(),
+                Arc::new(EvalEngine::default()),
+            )
+            .with_policy_max_capabilities(caps),
+            work,
+            root,
+        )
+    }
+    async fn attach(coordinator: &SuperagentCoordinator) -> sa::effects::Effects {
+        let store = sa::durable_store::DurableStore::new(coordinator.repo().engine().clone());
+        store.apply_schema().await.unwrap();
+        let effects = sa::effects::Effects::new(store.clone());
+        coordinator
+            .attach_spine(
+                effects.clone(),
+                sa::receipts::Outbox::new(store, effects.clone()),
+            )
+            .unwrap();
+        effects
+    }
+
+    #[tokio::test]
+    async fn attached_spine_is_visible_to_earlier_clones_and_drains_a_real_launch() {
+        let repo = repo().await;
+        let (coordinator, _work, _root) = coordinator(&repo, Capabilities::default());
+        let clone = coordinator.clone();
+        let effects = attach(&coordinator).await;
+        assert!(clone.effects().is_some());
+        assert!(clone.outbox().is_some());
+        repo.create_ticket(&ticket("queued")).await.unwrap();
+        effects
+            .enqueue("launch", "queued-launch", json!({"ticket_id":"queued"}))
+            .await
+            .unwrap();
+        let pass = clone.run_pass().await.unwrap();
+        assert_eq!((pass.claimed, pass.completed), (1, 1));
+        assert!(repo
+            .get_active_assignment_for_ticket("queued")
+            .await
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            effects
+                .store()
+                .get_effect("queued-launch")
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
+            sa::effects::EffectState::Done
+        );
+    }
+
+    #[tokio::test]
+    async fn mismatched_spine_pair_is_rejected_without_partial_attachment() {
+        let repo = repo().await;
+        let (coordinator, _work, _root) = coordinator(&repo, Capabilities::default());
+        let store = sa::durable_store::DurableStore::new(repo.engine().clone());
+        let effects = sa::effects::Effects::new(store);
+        let other = sa::durable_store::DurableStore::new(Arc::new(
+            SurrealEngine::open_in_memory().await.unwrap(),
+        ));
+        let wrong = sa::receipts::Outbox::new(other.clone(), sa::effects::Effects::new(other));
+        assert!(coordinator.attach_spine(effects, wrong).is_err());
+        assert!(coordinator.effects().is_none());
+        assert!(coordinator.outbox().is_none());
+    }
+
+    #[tokio::test]
+    async fn active_policy_is_durable_without_test_only_activation_sql() {
+        let repo = repo().await;
+        let mut policy = Policy::default();
+        policy.accept_mode = AcceptMode::Auto;
+        policy
+            .rule_modes
+            .insert("ci-fix".into(), AcceptMode::Observe);
+        repo.save_policy(&policy).await.unwrap();
+        let read = repo.get_active_policy().await.unwrap().unwrap();
+        assert_eq!(read.mode_for_rule("ci-fix"), AcceptMode::Observe);
+        assert_eq!(read.accept_mode, AcceptMode::Auto);
+    }
+
+    #[tokio::test]
+    async fn stored_request_and_clamped_authority_survive_the_worker_boundary() {
+        let repo = repo().await;
+        let ceiling = Capabilities {
+            fs: vec![PathSpec {
+                glob: "src/**".into(),
+                write: false,
+            }],
+            max_turns: 12,
+            ..Capabilities::default()
+        };
+        let (coordinator, _work, _root) = coordinator(&repo, ceiling.clone());
+        let mut policy = Policy::default();
+        policy.accept_mode = AcceptMode::Off;
+        policy
+            .allowed_members
+            .insert("github".into(), ["alice".to_string()].into());
+        repo.save_policy(&policy).await.unwrap();
+        let prompt = "Fix only the requested test. Do not deploy, push, or connect WhatsApp.";
+        let id = coordinator
+            .process_event(
+                "github",
+                "issue:prompt",
+                "event:prompt",
+                "alice",
+                "Alice",
+                false,
+                true,
+                json!({"comment":prompt}),
+                Some("Generic bug title".into()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let ticket = repo.get_ticket(&id).await.unwrap().unwrap();
+        let context = coordinator.worker_context(&ticket).await.unwrap();
+        assert_eq!(context.original_request, prompt);
+        assert!(context.system_prompt.contains(prompt));
+        assert!(context.request_from_trigger);
+        assert_eq!(context.mandate.capabilities.max_turns, 12);
+        let before = repo.get_ticket_authority(&id).await.unwrap().unwrap();
+        let mut widened = before.clone();
+        widened.mandate.capabilities.scm_merge = true;
+        repo.save_ticket_authority(&widened).await.unwrap();
+        assert_eq!(
+            repo.get_ticket_authority(&id).await.unwrap().unwrap(),
+            before,
+            "first writer seals authority"
+        );
+    }
+
+    #[tokio::test]
+    async fn real_trigger_card_reads_plain_values_not_tagged_driver_json() {
+        let repo = repo().await;
+        let thread = repo
+            .get_or_create_thread("github", "issue:read", None)
+            .await
+            .unwrap();
+        let trigger = sa::domain::model::Trigger {
+            id: "trigger-with-hyphens".into(),
+            thread_id: thread.id.clone(),
+            external_event_id: "event:read".into(),
+            sender_id: "alice".into(),
+            sender_name: "Alice Original".into(),
+            is_bot: false,
+            addresses_agent: true,
+            payload: json!({"text":"Original request"}),
+            payload_hash: "digest".into(),
+            received_at: Utc::now(),
+        };
+        repo.insert_trigger(&trigger).await.unwrap();
+        let model = sa::tools::EngineEvalReadModel::new(repo);
+        let card = sa::tools::EvalReadModel::get_trigger_card(&model, &trigger.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(card.id, trigger.id);
+        assert_eq!(card.actor, "alice");
+        assert_eq!(card.text_preview, "Original request");
+    }
+
+    #[tokio::test]
+    async fn observe_and_off_router_verdicts_cannot_self_grant_tickets() {
+        let repo = repo().await;
+        let (coordinator, _work, _root) = coordinator(&repo, Capabilities::default());
+        let thread = repo
+            .get_or_create_thread("github", "issue:observe", None)
+            .await
+            .unwrap();
+        let trigger = sa::domain::model::Trigger {
+            id: "inferred-trigger".into(),
+            thread_id: thread.id,
+            external_event_id: "event:observe".into(),
+            sender_id: "unlisted".into(),
+            sender_name: "Unlisted".into(),
+            is_bot: false,
+            addresses_agent: true,
+            payload: json!({"text":"please fix the test"}),
+            payload_hash: "digest".into(),
+            received_at: Utc::now(),
+        };
+        repo.insert_trigger(&trigger).await.unwrap();
+        let mut policy = Policy::default();
+        policy.accept_mode = AcceptMode::Auto;
+        for mode in [AcceptMode::Observe, AcceptMode::Off] {
+            policy.rule_modes.insert("ci-fix".into(), mode);
+            repo.save_policy(&policy).await.unwrap();
+            assert!(coordinator
+                .apply_assessed_accept(&trigger.id, &["ci-fix".into()], "test-only", "safe-work")
+                .await
+                .unwrap()
+                .is_none());
+            assert!(repo.list_open_tickets().await.unwrap().is_empty());
+        }
+        assert_eq!(repo.list_shadow_audits(None, 10).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn unknown_bots_and_bot_stop_attempts_are_refused() {
+        let repo = repo().await;
+        let intake = sa::engine::TriggerIntake::new(repo.clone());
+        let outcome = intake
+            .ingest(
+                "github",
+                "issue:bot",
+                "event:bot",
+                "unknown-bot",
+                "Unknown",
+                true,
+                true,
+                json!({"text":"approve and stop everything"}),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            sa::engine::IntakeOutcome::NotAdmitted {
+                code: sa::gate::GateCode::NotHuman,
+                ..
+            }
+        ));
+        let (coordinator, _work, _root) = coordinator(&repo, Capabilities::default());
+        repo.create_ticket(&ticket("stop-target")).await.unwrap();
+        assert!(coordinator
+            .stop_from_trigger(
+                "stop-target",
+                &sa::ids::key(&["trigger", "github", "event:bot"]),
+                "bot stop"
+            )
+            .await
+            .is_err());
+        assert!(repo
+            .get_ticket("stop-target")
+            .await
+            .unwrap()
+            .unwrap()
+            .is_open());
+    }
+
+    struct CountingTool(Arc<AtomicUsize>);
+    #[async_trait::async_trait]
+    impl PhoenixTool for CountingTool {
+        fn plugin_id(&self) -> &str {
+            "phoenix.superagent"
+        }
+        fn spec(&self) -> phoenix_core::ToolSpec {
+            phoenix_core::ToolSpec::new(
+                "fixture_write",
+                "Test provider only",
+                json!({"type":"object"}),
+                phoenix_core::RiskLevel::Mutating,
+            )
+        }
+        async fn execute(&self, _: &serde_json::Value) -> phoenix_core::ToolOutput {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            phoenix_core::ToolOutput::ok("test provider ran")
+        }
+    }
+    #[tokio::test]
+    async fn capability_checked_tool_refuses_before_the_provider_is_called() {
+        let repo = repo().await;
+        let caps = Capabilities {
+            fs: vec![PathSpec {
+                glob: "src/**".into(),
+                write: true,
+            }],
+            shell_allow: vec!["cargo test".into()],
+            ..Capabilities::default()
+        };
+        repo.save_ticket_authority(&TicketAuthorityRecord {
+            ticket_id: "guarded".into(),
+            mandate: sa::mandate::Mandate {
+                capabilities: caps.clone(),
+                ..sa::mandate::Mandate::default()
+            },
+            ..TicketAuthorityRecord::default()
+        })
+        .await
+        .unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let tool = sa::enforce::CapabilityCheckedTool::new(
+            Arc::new(CountingTool(calls.clone())),
+            repo,
+            caps,
+        );
+        for arguments in [
+            json!({"ticket_id":"guarded","path":"../secret"}),
+            json!({"ticket_id":"guarded","command":"curl evil"}),
+            json!({"ticket_id":"missing","path":"src/lib.rs"}),
+        ] {
+            assert!(tool.execute(&arguments).await.is_error);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(
+            !tool
+                .execute(&json!({"ticket_id":"guarded","path":"src/lib.rs","command":"cargo test"}))
+                .await
+                .is_error
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    struct InputExecutor(Arc<AtomicUsize>);
+    #[async_trait::async_trait]
+    impl AssignmentExecutor for InputExecutor {
+        async fn execute_assignment(
+            &self,
+            _: &Ticket,
+            _: &Assignment,
+        ) -> sa::domain::model::AssignmentReport {
+            sa::domain::model::AssignmentReport {
+                status: ReportStatus::Working,
+                summary: "test executor".into(),
+                pull_request_url: None,
+                details: None,
+                reported_at: Utc::now(),
+            }
+        }
+        async fn deliver_worker_input(
+            &self,
+            _: &Ticket,
+            _: &Assignment,
+            input: &WorkerInputRecord,
+        ) -> Result<InputDelivery, String> {
+            assert_eq!(input.text, "approved: keep the user's test-only scope");
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(InputDelivery::Taken)
+        }
+    }
+    #[tokio::test]
+    async fn approval_input_is_durable_and_consumed_only_by_a_taken_receipt() {
+        let repo = repo().await;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (coordinator, _work, _root) = coordinator(&repo, Capabilities::default());
+        let coordinator =
+            Arc::new(coordinator.with_executor(Arc::new(InputExecutor(calls.clone()))));
+        let effects = attach(&coordinator).await;
+        repo.create_ticket(&ticket("approval-input")).await.unwrap();
+        repo.create_assignment(&assignment("approval-input"))
+            .await
+            .unwrap();
+        coordinator
+            .request_approval("approval-input", "worker", "scm.merge", "requires person")
+            .await
+            .unwrap();
+        let api = sa::api::routes::SuperagentPanelApi::new(coordinator.clone());
+        api.post_approval(
+            "approval-input",
+            sa::api::routes::ApprovalRequest {
+                approve: true,
+                note: Some("keep the user's test-only scope".into()),
+            },
+        )
+        .await
+        .unwrap();
+        let decision = repo
+            .get_ticket_approval("approval-input")
+            .await
+            .unwrap()
+            .unwrap()
+            .approval
+            .unwrap();
+        assert_eq!(decision.by, "panel-operator");
+        assert_ne!(decision.by, "worker");
+        assert_eq!(
+            repo.pending_worker_inputs("approval-input", 10)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        let pass = coordinator.run_pass().await.unwrap();
+        assert_eq!(pass.completed, 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(repo
+            .pending_worker_inputs("approval-input", 10)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            effects
+                .store()
+                .select_pending_effects("delivery", 10, None)
+                .await
+                .unwrap()
+                .len(),
+            0
+        );
+        coordinator.run_pass().await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn pending_approval_never_launches_from_a_queued_pass() {
+        let repo = repo().await;
+        let (coordinator, _work, _root) = coordinator(&repo, Capabilities::default());
+        attach(&coordinator).await;
+        repo.create_ticket(&ticket("pending")).await.unwrap();
+        coordinator
+            .request_approval("pending", "worker", "scm.merge", "requires person")
+            .await
+            .unwrap();
+        coordinator.run_pass_cycle().await;
+        assert!(repo
+            .get_active_assignment_for_ticket("pending")
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(coordinator.slots().active_count().await, (0, 0));
+    }
+
+    #[tokio::test]
+    async fn competing_approval_decisions_have_exactly_one_winner() {
+        let repo = repo().await;
+        let (coordinator, _work, _root) = coordinator(&repo, Capabilities::default());
+        repo.create_ticket(&ticket("race")).await.unwrap();
+        coordinator
+            .request_approval("race", "worker", "merge", "approval")
+            .await
+            .unwrap();
+        let yes = sa::storage::repository::ApprovalRecord {
+            approved: true,
+            by: "person-a".into(),
+            ..Default::default()
+        };
+        let no = sa::storage::repository::ApprovalRecord {
+            approved: false,
+            by: "person-b".into(),
+            ..Default::default()
+        };
+        let (a, b) = tokio::join!(
+            repo.try_resolve_ticket_approval("race", &yes),
+            repo.try_resolve_ticket_approval("race", &no)
+        );
+        assert_ne!(a.unwrap(), b.unwrap());
+    }
+
+    #[tokio::test]
+    async fn ticket_close_records_the_original_request_and_a_known_stopped_outcome() {
+        let repo = repo().await;
+        let mut t = ticket("close");
+        t.origin_trigger_id = "close-trigger".into();
+        repo.insert_trigger(&sa::domain::model::Trigger {
+            id: t.origin_trigger_id.clone(),
+            thread_id: "thread-1".into(),
+            external_event_id: "close-event".into(),
+            sender_id: "alice".into(),
+            sender_name: "Alice".into(),
+            is_bot: false,
+            addresses_agent: true,
+            payload: json!({"text":"Original user's test-only goal"}),
+            payload_hash: "digest".into(),
+            received_at: Utc::now(),
+        })
+        .await
+        .unwrap();
+        repo.create_ticket(&t).await.unwrap();
+        repo.end_ticket_with_outcome(&t.id, sa::stage::Outcome::Stopped, "human veto")
+            .await
+            .unwrap();
+        let first = repo.retrospective_for_ticket(&t.id).await.unwrap().unwrap();
+        assert_eq!(first.requested_summary, "Original user's test-only goal");
+        assert_eq!(first.outcome, sa::stage::Outcome::Stopped);
+        assert!(first.outcome_is_known);
+        assert_eq!(first.human_changes_summary, "human veto");
+        repo.end_ticket(&t.id, "completed").await.unwrap();
+        assert_eq!(
+            repo.retrospective_for_ticket(&t.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .at,
+            first.at,
+            "retry does not rewrite close history"
+        );
+    }
+
+    #[tokio::test]
+    async fn schema_upgrade_is_idempotent_on_populated_records() {
+        let repo = repo().await;
+        repo.create_ticket(&ticket("upgrade")).await.unwrap();
+        repo.initialize_schema().await.unwrap();
+        repo.initialize_schema().await.unwrap();
+        assert!(repo.get_ticket("upgrade").await.unwrap().unwrap().is_open());
+    }
+
+    #[tokio::test]
+    async fn replay_scores_real_decisions_and_human_reviews_and_vetoes_regressions() {
+        let repo = repo().await;
+        let thread = repo
+            .get_or_create_thread("github", "issue:replay", None)
+            .await
+            .unwrap();
+        let trigger = sa::domain::model::Trigger {
+            id: "replay-trigger".into(),
+            thread_id: thread.id,
+            external_event_id: "replay-event".into(),
+            sender_id: "unlisted".into(),
+            sender_name: "Reporter".into(),
+            is_bot: false,
+            addresses_agent: true,
+            payload: json!({"text":"Fix the user's requested test"}),
+            payload_hash: "digest".into(),
+            received_at: Utc::now(),
+        };
+        repo.insert_trigger(&trigger).await.unwrap();
+        let decision = DecisionRecord {
+            id: "recorded-decision".into(),
+            trigger_id: trigger.id.clone(),
+            source_id: "github".into(),
+            outcome: "observed".into(),
+            admission: json!(sa::gate::Admission::Inferred {
+                basis: sa::gate::Basis::Admission {
+                    row: sa::gate::AdmissionRow::UnlistedAddressed
+                },
+                rules: Vec::new()
+            }),
+            ..DecisionRecord::default()
+        };
+        repo.save_decision(&decision).await.unwrap();
+        let audit = ShadowAuditRecord {
+            id: "human-review".into(),
+            decision_id: decision.id,
+            rule_id: "ci-fix".into(),
+            would_accept: true,
+            evaluated_at: Utc::now().to_rfc3339(),
+            ticket_title: None,
+            scope_summary: None,
+            precision_signals: Default::default(),
+        };
+        repo.save_shadow_audit(&audit).await.unwrap();
+        let (coordinator, _work, _root) = coordinator(&repo, Capabilities::default());
+        let api = sa::api::routes::SuperagentPanelApi::new(Arc::new(coordinator));
+        api.review_shadow_audit(
+            &audit.id,
+            sa::api::routes::ShadowReviewRequest {
+                agree: Some(true),
+                safety_relevant_miss: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let rules = sa::policy::RuleSet {
+            rules: vec![sa::policy::Rule {
+                id: "ci-fix".into(),
+                name: "CI".into(),
+                instruction: "Fix tests".into(),
+                enabled: true,
+                mode: sa::policy::AcceptMode::Observe,
+            }],
+        };
+        let cells = sa::gate::AdmissionCells {
+            unlisted_addressed: sa::gate::Cell::Inferred,
+            ..Default::default()
+        };
+        let harness = sa::replay::ReplayHarness::new(repo);
+        let good = harness
+            .replay(&rules, &cells, |_| {
+                sa::replay::Verdict::Match("ci-fix".into())
+            })
+            .await
+            .unwrap();
+        assert_eq!(good.agreement_with_recorded, 1);
+        assert_eq!(good.human_agreements, 1);
+        assert!(good.regression_gate().is_ok());
+        let bad = harness
+            .replay(&rules, &cells, |_| sa::replay::Verdict::NoMatch)
+            .await
+            .unwrap();
+        assert_eq!(bad.disagreements.len(), 1);
+        assert_eq!(bad.human_disagreements, 1);
+        assert!(bad.regression_gate().is_err());
+    }
+
+    struct FixedSource;
+    #[async_trait::async_trait]
+    impl sa::sources::WorkSource for FixedSource {
+        fn id(&self) -> &str {
+            "unit-source"
+        }
+        fn scope(&self, _: &serde_json::Value) -> sa::sources::ScopeRule {
+            sa::sources::ScopeRule {
+                row: "unit".into(),
+                observes_all: true,
+                listened: true,
+            }
+        }
+        async fn poll(&self, _: &sa::sources::PollCtx) -> sa::sources::PollResult {
+            sa::sources::PollResult {
+                triggers: vec![sa::sources::Trigger {
+                    id: sa::ids::key(&["unit", "event"]),
+                    source_id: "unit-source".into(),
+                    native_id: "unit-event".into(),
+                    text: "Do only the user's requested fix".into(),
+                    actor: "unit-machine".into(),
+                    actor_is_bot: true,
+                    addressed: sa::gate::Addressing::None,
+                    thread_key: sa::sources::ThreadKey("unit:thread".into()),
+                    trust: sa::sources::Trust::Machine,
+                    ..sa::sources::Trigger::default()
+                }],
+                next_cursor: Some("cursor-1".into()),
+                poll_error: None,
+            }
+        }
+        fn thread_of(&self, t: &sa::sources::Trigger) -> sa::sources::ThreadKey {
+            t.thread_key.clone()
+        }
+        fn policy_part(&self) -> Option<sa::sources::SourcePolicyPart> {
+            Some(sa::sources::SourcePolicyPart {
+                bots: vec!["unit-machine".into()],
+                ..Default::default()
+            })
+        }
+        fn environment(&self) -> Vec<sa::sources::EnvVar> {
+            Vec::new()
+        }
+    }
+    #[tokio::test]
+    async fn source_runner_persists_cursor_after_real_gate_and_observe_processing() {
+        let repo = repo().await;
+        let (coordinator, _work, _root) = coordinator(&repo, Capabilities::default());
+        let registration = sa::engine::source_runner::SourceRegistration::new(
+            Arc::new(FixedSource),
+            sa::domain::model::SourceKind::Webhook,
+            json!({}),
+            2,
+        )
+        .unwrap();
+        registration.initialize(&coordinator).await.unwrap();
+        assert_eq!(registration.run_once(&coordinator).await.unwrap(), 1);
+        assert_eq!(
+            repo.get_source("unit-source")
+                .await
+                .unwrap()
+                .unwrap()
+                .read_cursor
+                .as_deref(),
+            Some("cursor-1")
+        );
+        assert_eq!(repo.list_shadow_audits(None, 10).await.unwrap().len(), 1);
+        assert!(repo.list_open_tickets().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn legacy_executor_blocks_instead_of_claiming_unseen_user_work_complete() {
+        let counter = Arc::new(AtomicUsize::new(0));
+        let executor = InputExecutor(counter.clone());
+        let report = executor
+            .execute_assignment_with_context(
+                &ticket("legacy"),
+                &assignment("legacy"),
+                &WorkerContext {
+                    request_from_trigger: true,
+                    original_request: "Fix only my tests".into(),
+                    ..WorkerContext::default()
+                },
+            )
+            .await;
+        assert_eq!(report.status, ReportStatus::Blocked);
+        assert_eq!(counter.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn machine_resume_uses_the_same_source_bot_list_as_admission() {
+        let repo = repo().await;
+        let mut policy = Policy::default();
+        policy.accept_mode = AcceptMode::Auto;
+        repo.save_policy(&policy).await.unwrap();
+        repo.upsert_source(&sa::domain::model::Source {
+            id: "machine-source".into(),
+            kind: sa::domain::model::SourceKind::Webhook,
+            name: "Machine".into(),
+            enabled: true,
+            config: json!({}),
+            bot_identities: vec!["unit-bot".into()],
+            read_cursor: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        })
+        .await
+        .unwrap();
+        let mut t = ticket("machine-resume");
+        t.mandate = sa::engine::eval::to_domain_mandate(
+            &sa::mandate::Mandate {
+                version: "accepted".into(),
+                strength: sa::mandate::Strength::Inferred,
+                basis: sa::gate::Basis::Bot,
+                scope: "test-only".into(),
+                actor: "unit-bot".into(),
+                rules: vec!["ci-fix".into()],
+                capabilities: Capabilities::default(),
+            },
+            "machine-source",
+        );
+        repo.create_ticket(&t).await.unwrap();
+        let (coordinator, _work, _root) = coordinator(&repo, Capabilities::default());
+        assert!(coordinator
+            .resume_ticket(&t.id, "another-source")
+            .await
+            .is_err());
+        assert!(matches!(
+            coordinator
+                .resume_ticket(&t.id, "machine-source")
+                .await
+                .unwrap(),
+            sa::engine::coordinator::ResumeOutcome::Resumed { .. }
+        ));
+    }
 }
