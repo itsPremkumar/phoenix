@@ -907,6 +907,16 @@ export default function ChatView({
     setCompanyOpenRequest({ companyId, nonce: companyOpenNonceRef.current });
     setView("company");
   };
+  const openEmployeeBot = (handle: string) => {
+    const bot = bots.find((candidate) => candidate.name.toLowerCase() === handle.toLowerCase());
+    if (!bot) {
+      flash(`Bot profile ${handle} is not present in the roster. Refresh the company workforce to check the latest state.`);
+      return;
+    }
+    setBotsTab("profiles");
+    setInspectedBot(bot);
+    setView("bots");
+  };
   /**
    * A `?project=` query opens that project's full read.
    *
@@ -3811,6 +3821,7 @@ export default function ChatView({
                   onOpenProjectDetails={openProjectDetails}
                   onOpenProjectBoard={openProjectBoard}
                   onOpenRoom={openRoomDetail}
+                  onOpenEmployeeBot={openEmployeeBot}
                   openCompanyRequest={companyOpenRequest}
                   onOpenCompanyRequestHandled={() => setCompanyOpenRequest(null)}
                 />

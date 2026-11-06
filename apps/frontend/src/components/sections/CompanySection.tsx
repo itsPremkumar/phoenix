@@ -30,6 +30,7 @@ import {
   LayoutGrid,
   Loader2,
   Megaphone,
+  Bot,
   MessageSquareText,
   Play,
   Plus,
@@ -81,6 +82,8 @@ export function CompanySection(props: {
   onOpenProjectBoard?: (projectId: string) => void;
   /** Open a company's server-named group room in the Messages view. */
   onOpenRoom?: (roomName: string) => void;
+  /** Open a real company employee bot in the shared Bots workspace. */
+  onOpenEmployeeBot?: (handle: string) => void;
   /**
    * One-shot request from another surface (a project card's company badge, the
    * project hub's company panel) to select ONE company here.
@@ -225,6 +228,7 @@ export function CompanySection(props: {
                 onOpenProjectDetails={props.onOpenProjectDetails}
                 onOpenProjectBoard={props.onOpenProjectBoard}
                 onOpenRoom={props.onOpenRoom}
+                onOpenEmployeeBot={props.onOpenEmployeeBot}
               />
             )}
           </>
@@ -243,6 +247,7 @@ function CompanyDetail({
   onOpenProjectDetails,
   onOpenProjectBoard,
   onOpenRoom,
+  onOpenEmployeeBot,
 }: {
   companyId: string;
   panel: Panel;
@@ -252,6 +257,7 @@ function CompanyDetail({
   /** Open a linked project's board in the Kanban view, filtered to it. */
   onOpenProjectBoard?: (projectId: string) => void;
   onOpenRoom?: (roomName: string) => void;
+  onOpenEmployeeBot?: (handle: string) => void;
 }) {
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -325,7 +331,13 @@ function CompanyDetail({
       </div>
 
       {panel === "overview" && <OverviewPanel data={data} onReload={reload} busy={busy} setBusy={setBusy} />}
-      {panel === "workforce" && <WorkforcePanel data={data} onReload={reload} />}
+      {panel === "workforce" && (
+        <WorkforcePanel
+          data={data}
+          onReload={reload}
+          onOpenEmployeeBot={onOpenEmployeeBot}
+        />
+      )}
       {panel === "work" && <WorkPanel data={data} onReload={reload} />}
       {panel === "projects" && (
         <ProjectsPanel
@@ -484,7 +496,15 @@ function m_active(data: Overview): number {
   return data.metrics.active_headcount ?? 0;
 }
 
-function WorkforcePanel({ data, onReload }: { data: Overview; onReload: () => Promise<void> }) {
+function WorkforcePanel({
+  data,
+  onReload,
+  onOpenEmployeeBot,
+}: {
+  data: Overview;
+  onReload: () => Promise<void>;
+  onOpenEmployeeBot?: (handle: string) => void;
+}) {
   const [handle, setHandle] = useState("");
   const [role, setRole] = useState("");
   const [unit, setUnit] = useState("");
@@ -604,6 +624,24 @@ function WorkforcePanel({ data, onReload }: { data: Overview; onReload: () => Pr
                   Terminate
                 </Btn>
               </div>
+              {onOpenEmployeeBot && (
+                <Btn
+                  variant="ghost"
+                  onClick={() => onOpenEmployeeBot(e.agent_handle)}
+                  disabled={roster.missing_profiles.some(
+                    (handle) => handle.toLowerCase() === e.agent_handle.toLowerCase(),
+                  )}
+                  title={
+                    roster.missing_profiles.some(
+                      (handle) => handle.toLowerCase() === e.agent_handle.toLowerCase(),
+                    )
+                      ? "This employee has no bot profile in the registry yet."
+                      : `Open ${e.agent_handle} in Bots`
+                  }
+                >
+                  <Bot className="size-3.5" /> Bot profile
+                </Btn>
+              )}
             </div>
           ))
         )}
