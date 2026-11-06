@@ -140,6 +140,11 @@ depends_on = [
     "phoenix-trust",
 ]
 
+[crates.phoenix-tui-session]
+depends_on = [
+    "phoenix-core",
+]
+
 [crates.phoenix-code-mode]
 depends_on = [
     "phoenix-core",

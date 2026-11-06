@@ -9986,6 +9986,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-tui-session"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "phoenix-tui-session-picker"
 version = "0.1.0"
 dependencies = [

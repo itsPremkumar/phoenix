@@ -70,6 +70,7 @@ members = [
     "crates/plugins/delegation/phoenix-subagents",
     "crates/plugins/agents/phoenix-agent-runtime",
     "crates/contracts/phoenix-agent-types",
+    "crates/contracts/phoenix-tui-session",
     "crates/compat/desktop/phoenix-ansi-escape",
     "crates/compat/runtime/phoenix-async-utils",
     "crates/compat/security/phoenix-bwrap",
@@ -247,6 +248,7 @@ phoenix-durable-plugin = { path = "crates/experimental/durable/phoenix-durable-p
 phoenix-durable-api = { path = "crates/experimental/durable/phoenix-durable-api" }
 phoenix-agent-runtime = { path = "crates/plugins/agents/phoenix-agent-runtime" }
 phoenix-agent-types = { path = "crates/contracts/phoenix-agent-types" }
+phoenix-tui-session = { path = "crates/contracts/phoenix-tui-session" }
 phoenix-ansi-escape = { path = "crates/compat/desktop/phoenix-ansi-escape" }
 phoenix-async-utils = { path = "crates/compat/runtime/phoenix-async-utils" }
 phoenix-bwrap = { path = "crates/compat/security/phoenix-bwrap" }
