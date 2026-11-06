@@ -34,6 +34,9 @@ process_sandbox = "disabled"
 default_timeout_ms = 60000
 default_max_output_bytes = 262144
 shell_allowlist = []
+# Enable Phoenix's keyless live web search and page reading for requested research.
+# Search queries and page URLs are sent to the configured public web sources.
+web = true
 
 # Configure your own provider and verify its advertised features before release.
 [[providers]]
