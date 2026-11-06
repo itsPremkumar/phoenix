@@ -16,6 +16,35 @@
 //! paths only orchestrate reads through the [`EvalReadModel`] port and
 //! writes through the [`SuperagentCoordinator`] handle (the same
 //! dependency pattern the existing tools use).
+//!
+//! # Capability enforcement at this surface (plan §5.A A6)
+//!
+//! The router surface's arguments are identifiers, selectors, and free
+//! text — no argument is a filesystem path, a shell command, or an egress
+//! host, so none of `check_path`/`check_shell`/`check_net` has an argument
+//! to bite on here. The per-tool map:
+//!
+//! * Identifier arguments (`trigger_id`, `ticket_id`, `thread_id`,
+//!   `resource`) are communication and coordination handles — no A6
+//!   dimension (fs / net / shell / scm / secrets / budget) covers them.
+//! * `superagent_eval_decide`'s `worktree_name` (see
+//!   [`EvalDecideToolArgs`]) names the ticket workdir that fs globs are
+//!   *relative to* — a category above the fs scope, so no
+//!   [`CapabilityGuard::check_path`] applies; its traversal safety is
+//!   `sanitize_slug`'s job and the sandbox jails the worktree root.
+//! * [`SuperagentReplyTool`] carries **no capability check —
+//!   communication** (module `worker_tools` documents the same exemption
+//!   for the worker attention tool).
+//! * Router tools create and steer authority (accept/stop/retry) rather
+//!   than exercise it; the accept-time clamp of a proposed capability set
+//!   to the policy maximum is the gate's job (`Capabilities::clamp`), and
+//!   budget accounting is host-enforced (plan §3) — the coordinator-side
+//!   wiring calls `CapabilityGuard::check_budget` (see
+//!   `crate::tools::enforce`); no tool argument carries a turn counter.
+//!
+//! The worker surface (module `worker_tools`) carries the wired
+//! [`CapabilityGuard`]s and the payload checkpoint; refusals there map
+//! into the Phoenix error taxonomy so tool results classify cleanly.
 
 use async_trait::async_trait;
 use chrono::Utc;
@@ -585,6 +614,11 @@ pub struct EvalDecideToolArgs {
     #[serde(default, deserialize_with = "null_as_default")]
     pub intent_evidence: String,
     pub scope: Option<String>,
+    /// The proposed worktree (ticket workdir) name. Capability note (A6):
+    /// this names the directory the mandate's fs globs are relative to —
+    /// no `check_path` applies (category mismatch, see the module
+    /// enforcement map); traversal safety is `sanitize_slug`'s job and the
+    /// sandbox jails the worktree root.
     pub worktree_name: Option<String>,
     pub acknowledgement: Option<String>,
 }
@@ -1652,6 +1686,11 @@ pub struct SuperagentReplyTool {
     repo: SuperagentRepository,
     outbox: Option<Arc<Outbox>>,
 }
+
+// Capability note (plan §5.A A6): the reply tool carries NO capability
+// check — communication. Replying on a ticket's channel exercises no
+// fs/net/shell/scm/secrets dimension and no budget counter exists in the
+// arguments; see the module enforcement map.
 
 impl SuperagentReplyTool {
     pub fn new(repo: SuperagentRepository, outbox: Option<Arc<Outbox>>) -> Self {

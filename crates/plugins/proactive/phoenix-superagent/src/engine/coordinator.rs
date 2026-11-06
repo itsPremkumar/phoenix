@@ -29,9 +29,29 @@
 //! [`SuperagentCoordinator::resume_ticket`] is the §5.A A4 resume path: a
 //! human message resumes work on a live thread only after
 //! [`crate::policy::revalidate`] holds against the current policy.
+//!
+//! **Spine activation (A7).** The spine handles are set-once
+//! interior-mutable fields: `with_effects` / `with_outbox` wire them at
+//! construction (host composition), and [`SuperagentCoordinator::attach_spine`]
+//! wires them after activation when the plugin builds them itself over the
+//! shared engine. Attaching the same spine twice is idempotent; attaching a
+//! different spine (a different underlying store) is refused. Once attached,
+//! the periodic [`SuperagentCoordinator::run_pass_cycle`] drains the real
+//! durable queue — no host composition change is required.
+//!
+//! **A5 shadow persistence.** The observe path persists every would-accept
+//! audit as a `superagent_shadow_audit` row
+//! ([`SuperagentRepository::save_shadow_audit`]); a persistence failure logs
+//! and never fails the decision.
+//!
+//! **A7 approval delivery.** [`SuperagentCoordinator::request_approval`]
+//! stores the durable pending approval, and
+//! [`SuperagentCoordinator::deliver_input`] records the granted input as a
+//! `delivery` effect (stored first, §5.C C1) and resumes the work when no
+//! assignment is active.
 
 use chrono::Utc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tracing::{info, warn};
 
 use crate::domain::{
@@ -39,6 +59,7 @@ use crate::domain::{
     model::{Assignment, AssignmentReport, AssignmentStatus, Attention, Ticket, TicketDomain},
     stage::{compute_ticket_stage, ReportStatus, TicketStage},
 };
+use crate::durable_store::DurableStore;
 use crate::effects::{EffectError, EffectRow, Effects, DEFAULT_BACKOFF};
 use crate::engine::{
     dispatch::SlotManager,
@@ -52,6 +73,7 @@ use crate::mandate::Capabilities;
 use crate::policy::{revalidate, Revalidation, RevocationReason};
 use crate::receipts::{Outbox, OutboxReceipt, ReceiptStatus};
 use crate::slots::{MAX_WORKERS_CEILING, MIN_WORKERS};
+use crate::storage::repository::TicketApproval;
 use crate::storage::SuperagentRepository;
 
 /// The effect kinds the coordinator enqueues and drains (plan §5.C C1).
@@ -66,6 +88,12 @@ const EFFECTS_PER_KIND_PER_PASS: usize = 16;
 /// Deferral window for effects with no in-engine handler (`Later` does not
 /// count a failure — the row stays pending for a host-configured worker).
 const HOST_HANDLER_RETRY_MS: i64 = 60_000;
+
+/// Whether two spine handles wrap the same underlying store (the shared
+/// engine is the spine identity — `attach_spine` idempotence check).
+fn same_spine_store(a: &DurableStore, b: &DurableStore) -> bool {
+    Arc::ptr_eq(a.engine(), b.engine())
+}
 
 #[async_trait::async_trait]
 pub trait AssignmentExecutor: Send + Sync {
@@ -131,12 +159,15 @@ pub struct SuperagentCoordinator {
     worktree: Arc<WorktreeManager>,
     watchdog: Arc<WatchdogSupervisor>,
     executor: Option<Arc<dyn AssignmentExecutor>>,
-    /// Durable effect queue (plan §5.C C1). `None` → no durable record is
-    /// written and post-decision work runs directly, as before.
-    effects: Option<Effects>,
-    /// Durable outbox with receipts (plan §5.C C2). `None` → outbound
-    /// messages are not receipted; `send_outbound` reports the gap.
-    outbox: Option<Outbox>,
+    /// Durable effect queue (plan §5.C C1). Unset → no durable record is
+    /// written and post-decision work runs directly, as before. Set-once
+    /// interior-mutable: `with_effects` (construction) or `attach_spine`
+    /// (activation) wires it without any host composition change.
+    effects: OnceLock<Effects>,
+    /// Durable outbox with receipts (plan §5.C C2). Unset → outbound
+    /// messages are not receipted; `send_outbound` reports the gap. Same
+    /// set-once semantics as the effect queue.
+    outbox: OnceLock<Outbox>,
     /// Policy-maximum capabilities every accepted mandate is clamped against
     /// (§5.A A6, config `policy_max_capabilities`).
     policy_max_capabilities: Capabilities,
@@ -170,8 +201,8 @@ impl SuperagentCoordinator {
             worktree,
             watchdog,
             executor: None,
-            effects: None,
-            outbox: None,
+            effects: OnceLock::new(),
+            outbox: OnceLock::new(),
             policy_max_capabilities: Capabilities::default(),
             max_workers: crate::config::DEFAULT_MAX_WORKERS,
             eval_timeout_ms: crate::config::DEFAULT_EVAL_TIMEOUT_MS,
@@ -184,16 +215,50 @@ impl SuperagentCoordinator {
     }
 
     /// Wire the durable effect queue (plan §5.C C1). Additive builder; without
-    /// it the coordinator stays a direct executor.
-    pub fn with_effects(mut self, effects: Effects) -> Self {
-        self.effects = Some(effects);
+    /// it the coordinator stays a direct executor. Set-once: if the spine was
+    /// already attached the existing queue is kept.
+    pub fn with_effects(self, effects: Effects) -> Self {
+        let _ = self.effects.set(effects);
         self
     }
 
     /// Wire the durable outbox with receipts (plan §5.C C2). Additive builder.
-    pub fn with_outbox(mut self, outbox: Outbox) -> Self {
-        self.outbox = Some(outbox);
+    /// Set-once: if the spine was already attached the existing outbox is
+    /// kept.
+    pub fn with_outbox(self, outbox: Outbox) -> Self {
+        let _ = self.outbox.set(outbox);
         self
+    }
+
+    /// Attach the durable spine (effect queue + outbox, §5.C C1+C2) after
+    /// activation built it over the shared engine (A7 spine activation). This
+    /// is the activation path for hosts that never call `with_effects` /
+    /// `with_outbox`: once attached, the periodic `run_pass_cycle` drains the
+    /// real durable queue.
+    ///
+    /// Idempotent when the handles wrap the same underlying store; an error
+    /// when a different spine (different store) was already attached.
+    pub fn attach_spine(&self, effects: Effects, outbox: Outbox) -> Result<(), String> {
+        if let Some(existing) = self.effects.get() {
+            if !same_spine_store(existing.store(), effects.store()) {
+                return Err(
+                    "a different durable effect queue is already attached to the coordinator"
+                        .to_string(),
+                );
+            }
+        } else {
+            let _ = self.effects.set(effects);
+        }
+        if let Some(existing) = self.outbox.get() {
+            if !same_spine_store(existing.store(), outbox.store()) {
+                return Err(
+                    "a different durable outbox is already attached to the coordinator".to_string(),
+                );
+            }
+        } else {
+            let _ = self.outbox.set(outbox);
+        }
+        Ok(())
     }
 
     /// Set the policy-maximum capability ceiling accepted mandates are
@@ -249,12 +314,12 @@ impl SuperagentCoordinator {
 
     /// The durable effect queue, when wired.
     pub fn effects(&self) -> Option<&Effects> {
-        self.effects.as_ref()
+        self.effects.get()
     }
 
     /// The durable outbox, when wired.
     pub fn outbox(&self) -> Option<&Outbox> {
-        self.outbox.as_ref()
+        self.outbox.get()
     }
 
     /// Primary event entry point for all sources (GitHub, Feishu, Webhooks, A2A).
@@ -343,8 +408,39 @@ impl SuperagentCoordinator {
                     }
                     Ok(EvalOutcome::Observed(audit)) => {
                         // §5.A A5: nothing accepted; the would-accept audit is
-                        // the record. (Durable observe-decision persistence is
-                        // a host-side feed; the engine stays pure.)
+                        // the record. Persist it for the panel's
+                        // would-have-done feed and the per-rule promotion
+                        // card; a persistence failure logs and never fails
+                        // the decision.
+                        let evaluated_at = chrono::DateTime::from_timestamp_millis(
+                            audit.evaluated_at,
+                        )
+                        .unwrap_or_else(Utc::now)
+                        .to_rfc3339();
+                        let record = crate::storage::repository::ShadowAuditRecord {
+                            id: ids::key(&["shadow-audit", &audit.decision_id, &audit.rule_id]),
+                            decision_id: audit.decision_id.clone(),
+                            rule_id: audit.rule_id.clone(),
+                            would_accept: audit.would_accept,
+                            evaluated_at,
+                            // No ticket exists in observe mode; the thread
+                            // title (or the would-be title) is the display
+                            // summary, and the scope is the matched rule.
+                            ticket_title: thread
+                                .title
+                                .clone()
+                                .or_else(|| Some(format!("Task from {}", trigger.sender_name))),
+                            scope_summary: Some(format!("rule:{}", audit.rule_id)),
+                            precision_signals: crate::shadow::PrecisionSignals::default(),
+                        };
+                        if let Err(err) = self.repo.save_shadow_audit(&record).await {
+                            warn!(
+                                trigger_id = %trigger.id,
+                                decision_id = %audit.decision_id,
+                                %err,
+                                "failed to persist the observe-mode shadow audit"
+                            );
+                        }
                         info!(
                             trigger_id = %trigger.id,
                             decision_id = %audit.decision_id,
@@ -459,7 +555,7 @@ impl SuperagentCoordinator {
         // 4. Stored-first launch record (§5.C C1). The row's key is the
         //    deterministic effect key of the ticket id, so re-accepting the
         //    same ticket coalesces instead of duplicating.
-        if let Some(effects) = &self.effects {
+        if let Some(effects) = self.effects.get() {
             let payload = serde_json::json!({
                 "ticket_id": ticket_id,
                 "origin_trigger_id": origin_trigger_id,
@@ -602,7 +698,7 @@ impl SuperagentCoordinator {
             .flatten()
             .and_then(|ticket| ticket.channels.first().cloned())
             .unwrap_or_else(|| format!("ticket:{ticket_id}"));
-        if let Some(outbox) = &self.outbox {
+        if let Some(outbox) = self.outbox.get() {
             let receipt = OutboxReceipt {
                 id: ids::receipt_key(&destination, "notice", &attention.question_id),
                 ticket_id: ticket_id.to_string(),
@@ -616,7 +712,7 @@ impl SuperagentCoordinator {
             if let Err(err) = outbox.send(&receipt).await {
                 warn!(ticket_id = %ticket_id, %err, "failed to store the durable attention receipt");
             }
-        } else if let Some(effects) = &self.effects {
+        } else if let Some(effects) = self.effects.get() {
             let payload = serde_json::json!({
                 "ticket_id": ticket_id,
                 "destination": destination,
@@ -656,7 +752,7 @@ impl SuperagentCoordinator {
     ) -> Result<String, String> {
         let outbox = self
             .outbox
-            .as_ref()
+            .get()
             .ok_or_else(|| "no durable outbox configured on the coordinator".to_string())?;
         let receipt = OutboxReceipt {
             id: ids::receipt_key(domain, kind, native_id),
@@ -754,12 +850,116 @@ impl SuperagentCoordinator {
         }
     }
 
+    /// Open a durable approval request on a ticket (§5.A A7): rights too
+    /// dangerous for `auto` (merge, deploy, spend) wait for a person's
+    /// durable decision instead of a chat question. The pending
+    /// [`TicketApproval`] row (record id derived from the ticket id, so
+    /// re-requesting coalesces) is what puts the ticket in the panel's
+    /// `person/approval` stage — the stage is derived from this record, never
+    /// stored on the ticket.
+    pub async fn request_approval(
+        &self,
+        ticket_id: &str,
+        requested_by: &str,
+        capability: &str,
+        reason: &str,
+    ) -> Result<(), String> {
+        let ticket = self
+            .repo
+            .get_ticket(ticket_id)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("ticket {ticket_id} not found"))?;
+        if !ticket.is_open() {
+            return Err(format!("ticket {ticket_id} has ended; nothing to approve"));
+        }
+        let approval = TicketApproval {
+            id: ids::key(&["ticket-approval", ticket_id]),
+            ticket_id: ticket_id.to_string(),
+            capability: capability.to_string(),
+            requested_by: requested_by.to_string(),
+            reason: reason.to_string(),
+            requested_at: Utc::now().to_rfc3339(),
+            resolved: false,
+            approval: None,
+        };
+        self.repo.save_ticket_approval(&approval).await?;
+        info!(
+            ticket_id = %ticket_id,
+            capability = %capability,
+            "ticket awaits a person's approval decision (person/approval)"
+        );
+        Ok(())
+    }
+
+    /// Deliver a durable input to a ticket's worker (§5.C C1 `delivery`
+    /// effect: stored first, claimed by the host delivery worker) and resume
+    /// the work when no assignment is active (the human-priority lane, B4 —
+    /// a person's decision never queues behind new work). This is the A7
+    /// approve path: the granted input (e.g. `approved: <note>`) and the
+    /// `capability.granted` fact ride the effect payload.
+    pub async fn deliver_input(
+        &self,
+        ticket_id: &str,
+        input: &str,
+        event: &str,
+    ) -> Result<(), String> {
+        // The ticket must exist; delivery to an ended ticket is moot.
+        let ticket = self
+            .repo
+            .get_ticket(ticket_id)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("ticket {ticket_id} not found"))?;
+        if !ticket.is_open() {
+            return Err(format!("ticket {ticket_id} has ended; input not delivered"));
+        }
+
+        if let Some(effects) = self.effects.get() {
+            let payload = serde_json::json!({
+                "ticket_id": ticket_id,
+                "event": event,
+                "input": input,
+            });
+            // Deterministic key: re-granting the same capability for the same
+            // ticket coalesces onto one delivery row (done rows never
+            // resurrect, so a re-grant after a delivered grant is a no-op).
+            let key = ids::effect_key("delivery", &format!("{ticket_id}:{event}"));
+            if let Err(err) = effects.enqueue("delivery", &key, payload).await {
+                warn!(ticket_id = %ticket_id, %err, "failed to store the durable delivery effect");
+                return Err(err.to_string());
+            }
+        }
+        info!(ticket_id = %ticket_id, event = %event, "durable input stored for the worker");
+
+        // Resume when nothing is running (mirrors the launch recovery
+        // handler): an active assignment will observe the delivered input
+        // through its session; a ticket between assignments gets a fresh one.
+        if self
+            .repo
+            .get_active_assignment_for_ticket(ticket_id)
+            .await
+            .map_err(|e| e.to_string())?
+            .is_none()
+        {
+            if self.slots.try_acquire_slot(ticket_id, true).await {
+                self.launch_assignment(ticket_id).await?;
+            } else {
+                let _ = self
+                    .repo
+                    .update_ticket_stage(ticket_id, TicketStage::Queued)
+                    .await;
+            }
+        }
+        Ok(())
+    }
+
     /// Drain due durable effects (plan §5.C C1): claim per kind (ordered kinds
     /// are single-flighted by the queue itself), execute the handler, settle
     /// or defer. A no-op when no effect queue is wired. Returns the summary of
     /// what this pass drained.
     pub async fn run_pass(&self) -> Result<RunPassSummary, String> {
-        let effects = match &self.effects {
+        let effects = match self.effects.get() {
             Some(effects) => effects,
             None => return Ok(RunPassSummary::default()),
         };
@@ -855,7 +1055,7 @@ impl SuperagentCoordinator {
     /// `mark_sent`, and failure accounting stay with the host's delivery
     /// worker (documented in the module docs).
     async fn execute_reply_effect(&self, effects: &Effects, row: &EffectRow) -> EffectExecution {
-        let Some(outbox) = &self.outbox else {
+        let Some(outbox) = self.outbox.get() else {
             warn!(key = %row.key, "reply effect claimed but no outbox is wired; deferring");
             return self.defer_effect(effects, row).await;
         };
@@ -977,7 +1177,7 @@ impl SuperagentCoordinator {
         }
 
         // 3. Drain due durable effects (no-op without a wired effect queue).
-        if self.effects.is_some() {
+        if self.effects.get().is_some() {
             if let Err(err) = self.run_pass().await {
                 warn!(%err, "durable effect pass failed");
             }
@@ -1638,5 +1838,151 @@ mod tests {
             .expect("pass completes")
             .expect("pass ok");
         assert_eq!(summary, RunPassSummary::default());
+    }
+
+    /// Spine activation (A7): `attach_spine` wires the set-once handles after
+    /// construction with no builder and no host change. Once attached, the
+    /// pass cycle drains the real durable queue: an accept enqueues the
+    /// `launch` effect through the attached queue and `run_pass_cycle`
+    /// claims and completes it. Same-engine re-attach is idempotent; a
+    /// different spine is refused.
+    #[tokio::test]
+    async fn attach_spine_wires_the_pass_cycle_to_the_real_queue() {
+        let repo = test_repo().await;
+        let (work, root) = tempdirs();
+        let engine = repo.engine().clone();
+        let store = crate::durable_store::DurableStore::new(engine);
+        let effects = Effects::new(store.clone());
+        let outbox = Outbox::new(store, effects.clone());
+        let coordinator = SuperagentCoordinator::new(
+            repo.clone(),
+            work.path(),
+            root.path(),
+            Arc::new(EvalEngine::default()),
+        );
+        assert!(coordinator.effects().is_none(), "no spine before attach");
+        assert!(coordinator.outbox().is_none(), "no outbox before attach");
+
+        coordinator
+            .attach_spine(effects.clone(), outbox.clone())
+            .expect("attach spine");
+        assert!(coordinator.effects().is_some(), "spine attached");
+        assert!(coordinator.outbox().is_some(), "outbox attached");
+
+        // Idempotent: re-attaching the same spine (same engine) is a no-op.
+        coordinator
+            .attach_spine(effects.clone(), outbox.clone())
+            .expect("same-spine re-attach is idempotent");
+        // A different spine (different engine) is refused.
+        let other_engine = Arc::new(
+            SurrealEngine::open_in_memory()
+                .await
+                .expect("second engine open"),
+        );
+        let other_effects = Effects::new(crate::durable_store::DurableStore::new(other_engine));
+        assert!(
+            coordinator
+                .attach_spine(other_effects, outbox.clone())
+                .is_err(),
+            "attaching a different spine must fail"
+        );
+
+        // Accept work through the attached queue: the launch effect row is
+        // stored (deterministic key), then the pass cycle drains it.
+        let thread = repo
+            .get_or_create_thread("github", "issue:700", None)
+            .await
+            .expect("thread");
+        let ticket_id = coordinator
+            .accept_work(
+                "trigger-7",
+                "dave-0007",
+                "Attached work",
+                explicit_mandate("dave"),
+                &thread.id,
+            )
+            .await
+            .expect("accept work");
+        let key = ids::effect_key("launch", &ticket_id);
+        let row = effects
+            .store()
+            .get_effect(&key)
+            .await
+            .expect("read effect")
+            .expect("launch effect stored through the attached queue");
+        assert_eq!(row.state, EffectState::Pending);
+
+        coordinator.run_pass_cycle().await;
+        let row = effects
+            .store()
+            .get_effect(&key)
+            .await
+            .expect("read effect")
+            .expect("row exists");
+        assert_eq!(row.state, EffectState::Done, "the pass cycle drained the attached queue");
+        assert!(
+            repo.get_active_assignment_for_ticket(&ticket_id)
+                .await
+                .expect("lookup")
+                .is_some(),
+            "the launch effect did the work"
+        );
+    }
+
+    /// A5 shadow persistence: the observe path stores the would-accept audit
+    /// as a queryable `superagent_shadow_audit` row with a deterministic id;
+    /// observe mode still accepts nothing.
+    #[tokio::test]
+    async fn observe_mode_persists_shadow_audits() {
+        let repo = test_repo().await;
+        let (work, root) = tempdirs();
+        let coordinator = SuperagentCoordinator::new(
+            repo.clone(),
+            work.path(),
+            root.path(),
+            Arc::new(EvalEngine::default()),
+        );
+        save_active_policy(
+            &repo,
+            &policy_for(crate::domain::policy::AcceptMode::Observe, &[]),
+        )
+        .await;
+
+        let ticket = coordinator
+            .process_event(
+                "github",
+                "issue:800",
+                "evt:shadow",
+                "bob",
+                "Bob Unlisted",
+                false,
+                true,
+                json!({ "comment": "please fix the flaky test" }),
+                Some("Flaky 800".into()),
+            )
+            .await
+            .expect("process event");
+        assert!(ticket.is_none(), "observe mode never accepts");
+
+        let audits = repo
+            .list_shadow_audits(None, 10)
+            .await
+            .expect("list audits");
+        assert_eq!(audits.len(), 1, "the would-accept audit was persisted");
+        let audit = &audits[0];
+        assert!(audit.would_accept);
+        assert!(!audit.decision_id.is_empty());
+        assert!(!audit.rule_id.is_empty());
+        assert!(!audit.evaluated_at.is_empty());
+        assert_eq!(
+            audit.id,
+            ids::key(&["shadow-audit", &audit.decision_id, &audit.rule_id]),
+            "deterministic record id from (decision_id, rule_id)"
+        );
+        assert_eq!(audit.ticket_title.as_deref(), Some("Flaky 800"));
+        assert_eq!(
+            audit.scope_summary.as_deref(),
+            Some(format!("rule:{}", audit.rule_id).as_str())
+        );
     }
 }

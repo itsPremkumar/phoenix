@@ -42,6 +42,7 @@ use axum::{
     Json, Router,
 };
 use futures_util::StreamExt;
+use phoenix_agent::runs_surface::message_json;
 use phoenix_agent::AgentRunner;
 use phoenix_config::Config;
 use phoenix_core::{ApprovalId, GoalId, PhoenixError, RunId, TaskId, ThreadId};
@@ -562,11 +563,8 @@ impl FromRequestParts<AppState> for ScopedAppState {
 pub(crate) fn memory_owner_for_principal(principal: &Principal) -> String {
     // The static service token and local unauthenticated mode operate on the
     // single local workspace. Human sessions and PATs get a stable user owner ID.
-    if principal.can_own_resources() {
-        principal.id.to_string()
-    } else {
-        "local-user".to_string()
-    }
+    // The canonical mapping is owned by the agent family's run surface plugin.
+    phoenix_agent::runs_surface::owner_scope_for_principal(principal)
 }
 
 /// The resolved identity of the caller.
@@ -3177,20 +3175,9 @@ async fn list_run_tool_invocations(
         None => state.store.list_tool_invocations(run_id).await,
     };
     match invocations {
-        Ok(invocations) => Json(json!({
-            "run_id": run_id.to_string(),
-            "data": invocations.into_iter().map(|invocation| json!({
-                "id": invocation.id,
-                "call_id": invocation.call_id,
-                "tool": invocation.tool,
-                "args_digest": invocation.args_digest,
-                "retry_safe": invocation.retry_safe,
-                "status": invocation.status.as_str(),
-                "started_at": invocation.started_at,
-                "finished_at": invocation.finished_at,
-            })).collect::<Vec<_>>(),
-        }))
-        .into_response(),
+        Ok(invocations) => {
+            phoenix_agent::runs_surface::run_tool_invocations_response(run_id, invocations)
+        }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
@@ -3403,13 +3390,7 @@ async fn list_active_runs(State(state): State<AppState>, principal: Principal) -
         })
     };
     match rows {
-        Ok(rows) => Json(json!({"data":rows.into_iter()
-            .map(|run| json!({
-                "id":run.id,"thread_id":run.thread_id,"state":run.state,
-                "created_at":run.created_at,"started_at":run.started_at,
-                "cancel_requested":run.cancel_requested,
-            })).collect::<Vec<_>>()}))
-        .into_response(),
+        Ok(rows) => phoenix_agent::runs_surface::active_runs_response(rows),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
@@ -3760,18 +3741,7 @@ async fn get_run(
                 .scoped_to(&memory_owner_for_principal(&principal))
         });
     match repository.get_run(id).await {
-        Ok(Some(run)) => Json(json!({
-            "id":run.id,"thread_id":run.thread_id,"state":run.state,"model":run.model,
-            "created_at":run.created_at,"started_at":run.started_at,"ended_at":run.ended_at,
-            "steps":run.steps,"tokens_in":run.tokens_in,"tokens_out":run.tokens_out,
-            "cost_micros":run.cost_micros,"error":run.error,
-            // The class says what kind of failure it was; the rule says how the class was
-            // reached, so a reader can check it instead of trusting it.
-            "failure_class":run.failure_class,
-            "failure_rule":run.failure_class.as_deref().and_then(phoenix_core::NodeFailureClass::parse).map(|class| class.rule()),
-        }))
-        .into_response(),
-        Ok(None) => api_error(StatusCode::NOT_FOUND, "run not found"),
+        Ok(found) => phoenix_agent::runs_surface::run_detail_response(found),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
@@ -3818,8 +3788,7 @@ async fn list_run_messages(
                 repository.scoped_to(&owner_id)
             });
     match conversations.list_run_messages(&id.to_string(), 5000).await {
-        Ok(rows) => Json(json!({"data":rows.into_iter().map(message_json).collect::<Vec<_>>()}))
-            .into_response(),
+        Ok(rows) => phoenix_agent::runs_surface::run_messages_response(rows),
         Err(error) => phoenix_error(error),
     }
 }
@@ -3836,22 +3805,7 @@ async fn list_child_runs(
     if let Some(repository) = state.run_repository.as_ref() {
         let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
         return match repository.list_child_run_activity(id, 128).await {
-            Ok(children) => Json(json!({"data":children.into_iter().map(|activity| {
-                let run = activity.run;
-                let progress = activity.latest_progress_payload
-                    .as_deref()
-                    .and_then(|payload| serde_json::from_str::<serde_json::Value>(payload).ok())
-                    .and_then(|payload| payload.get("note").and_then(serde_json::Value::as_str).map(str::to_owned));
-                json!({
-                    "id":run.id,"parent_run_id":run.parent_run_id,"thread_id":run.thread_id,
-                    "agent_id":run.agent_id,"state":run.state,"model":run.model,
-                    "input":run.input,"output":run.output,"error":run.error,
-                    "created_at":run.created_at,"started_at":run.started_at,"ended_at":run.ended_at,
-                    "steps":run.steps,"tokens_in":run.tokens_in,"tokens_out":run.tokens_out,
-                    "cost_micros":run.cost_micros,
-                    "latest_progress":progress,"latest_progress_at":activity.latest_progress_at,
-                })
-            }).collect::<Vec<_>>()})).into_response(),
+            Ok(children) => phoenix_agent::runs_surface::child_runs_response(children),
             Err(error) => phoenix_error(error),
         };
     }
@@ -3861,22 +3815,7 @@ async fn list_child_runs(
         Ok(Some(_)) => {}
     }
     match state.store.list_child_run_activity(id, 128).await {
-        Ok(children) => Json(json!({"data":children.into_iter().map(|activity| {
-            let run = activity.run;
-            let progress = activity.latest_progress_payload
-                .as_deref()
-                .and_then(|payload| serde_json::from_str::<serde_json::Value>(payload).ok())
-                .and_then(|payload| payload.get("note").and_then(serde_json::Value::as_str).map(str::to_owned));
-            json!({
-            "id":run.id,"parent_run_id":run.parent_run_id,"thread_id":run.thread_id,
-            "agent_id":run.agent_id,"state":run.state,"model":run.model,
-            "input":run.input,"output":run.output,"error":run.error,
-            "created_at":run.created_at,"started_at":run.started_at,"ended_at":run.ended_at,
-            "steps":run.steps,"tokens_in":run.tokens_in,"tokens_out":run.tokens_out,
-            "cost_micros":run.cost_micros,
-            "latest_progress":progress,"latest_progress_at":activity.latest_progress_at,
-        })}).collect::<Vec<_>>()}))
-        .into_response(),
+        Ok(children) => phoenix_agent::runs_surface::child_runs_response(children),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
@@ -3900,11 +3839,7 @@ async fn list_run_events(
             }
         }
         return match repository.list_events_after(id, 0, 200).await {
-            Ok(rows) => Json(json!({"data":rows.into_iter().map(|event| {
-                let payload = serde_json::from_str::<Value>(&event.payload).unwrap_or(Value::Null);
-                json!({"id":event.id,"run_id":event.run_id,"seq":event.seq,"kind":event.kind,
-                    "severity":event.severity,"message":event.message,"payload":payload,"created_at":event.created_at})
-            }).collect::<Vec<_>>()})).into_response(),
+            Ok(rows) => phoenix_agent::runs_surface::run_events_response(rows),
             Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
         };
     }
@@ -3914,11 +3849,7 @@ async fn list_run_events(
         Ok(Some(_)) => {}
     }
     match state.store.list_events(id, 200).await {
-        Ok(rows) => Json(json!({"data":rows.into_iter().map(|event| {
-            let payload = serde_json::from_str::<Value>(&event.payload).unwrap_or(Value::Null);
-            json!({"id":event.id,"run_id":event.run_id,"seq":event.seq,"kind":event.kind,
-                "severity":event.severity,"message":event.message,"payload":payload,"created_at":event.created_at})
-        }).collect::<Vec<_>>()})).into_response(),
+        Ok(rows) => phoenix_agent::runs_surface::run_events_response(rows),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
@@ -3955,75 +3886,15 @@ async fn stream_run_events(
     let query_cursor = headers
         .get("x-phoenix-event-cursor")
         .and_then(|value| value.to_str().ok());
-    let cursor = match header_cursor.or(query_cursor) {
-        Some(value) => match value.parse::<i64>() {
-            Ok(cursor) if cursor >= 0 => cursor,
-            _ => {
-                return api_error(
-                    StatusCode::BAD_REQUEST,
-                    "event cursor must be a non-negative integer",
-                );
-            }
-        },
-        None => 0,
-    };
-    match repository.latest_event_seq(id).await {
-        Ok(latest) if cursor <= latest => {}
-        Ok(_) => {
-            return api_error(
-                StatusCode::BAD_REQUEST,
-                "event cursor is ahead of the run event history",
-            );
-        }
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
-    }
-    let repository = repository.clone();
-    let stream = async_stream::stream! {
-        let mut last_sent = cursor;
-        loop {
-            match repository.list_events_after(id, last_sent, 128).await {
-                Ok(rows) if !rows.is_empty() => {
-                    for row in rows {
-                        last_sent = row.seq;
-                        let payload = serde_json::from_str::<Value>(&row.payload).unwrap_or(Value::Null);
-                        let data = json!({"id":row.id,"run_id":row.run_id,"seq":row.seq,"kind":row.kind,
-                            "severity":row.severity,"message":row.message,"payload":payload,"created_at":row.created_at});
-                        match Event::default().id(row.seq.to_string()).json_data(data) {
-                            Ok(event) => yield Ok::<Event, std::convert::Infallible>(event),
-                            Err(_) => yield Ok(Event::default().event("error").data("{\"message\":\"event serialization failed\"}")),
-                        }
-                    }
-                    if last_sent >= match repository.latest_event_seq(id).await { Ok(seq) => seq, Err(_) => last_sent } {
-                        if let Ok(Some(run)) = repository.get_run(id).await {
-                            if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") { break; }
-                        }
-                    }
-                }
-                Ok(_) => {
-                    if let Ok(Some(run)) = repository.get_run(id).await {
-                        if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") { break; }
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                }
-                Err(_) => {
-                    yield Ok(Event::default().event("error").data("{\"message\":\"event replay temporarily unavailable; reconnect with Last-Event-ID\"}"));
-                    break;
-                }
-            }
-        }
-    };
-    let mut response = Sse::new(stream)
-        .keep_alive(KeepAlive::default())
-        .into_response();
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        axum::http::HeaderValue::from_static("no-cache"),
-    );
-    response.headers_mut().insert(
-        "x-accel-buffering",
-        axum::http::HeaderValue::from_static("no"),
-    );
-    response
+    // The stream itself (cursor validation, replay loop, terminal-state stop)
+    // is plugin-owned response construction shared with the plugin surface.
+    phoenix_agent::runs_surface::run_events_stream_response(
+        repository,
+        id,
+        header_cursor,
+        query_cursor,
+    )
+    .await
 }
 
 /// Join the durable run event stream after verifying the run belongs to the
@@ -6997,19 +6868,8 @@ fn thread_json(row: phoenix_storage_surrealdb::ThreadRow) -> Value {
     json!({"id":row.id,"title":row.title,"workspace":row.workspace,"created_at":row.created_at,"updated_at":row.updated_at})
 }
 
-fn message_json(row: MessageRow) -> Value {
-    let parts: Value = serde_json::from_str(&row.parts).unwrap_or(Value::Null);
-    // The tool calls a message carries are part of the message. They are
-    // journaled next to the content, and a reader of the transcript needs
-    // them to show which call produced a result; publishing them here makes
-    // the stored turn readable without a second query.
-    let tool_calls: Value = row
-        .tool_calls
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-        .unwrap_or_else(|| Value::Array(Vec::new()));
-    json!({"id":row.id,"thread_id":row.thread_id,"role":row.role,"parts":parts,"tool_calls":tool_calls,"tool_call_id":row.tool_call_id,"name":row.name,"created_at":row.created_at,"run_id":row.run_id})
-}
+// The message transcript contract is owned by the agent family's run surface
+// plugin; the host adapters import `message_json` from `phoenix_agent::runs_surface`.
 
 /// Restore tool outcomes from the execution ledger, never from result prose or
 /// the enclosing run's terminal state. Both repositories are owner-scoped and

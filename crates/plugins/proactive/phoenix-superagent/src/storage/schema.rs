@@ -157,4 +157,64 @@ DEFINE FIELD IF NOT EXISTS sent_at ON TABLE superagent_outbox TYPE option<dateti
 DEFINE FIELD IF NOT EXISTS withdrawn_at ON TABLE superagent_outbox TYPE option<datetime>;
 DEFINE FIELD IF NOT EXISTS created_at ON TABLE superagent_outbox TYPE option<datetime>;
 DEFINE INDEX IF NOT EXISTS idx_outbox_conversation ON TABLE superagent_outbox COLUMNS conversation_key, status;
+
+-- 11. Retrospectives (E2: on ticket close, what was asked, done, blocked, and
+-- what the human changed — recalled as read-only context for future
+-- assessments, never authority). Rows are keyed by a deterministic
+-- content-hash id (`ids::key(["retrospective", ticket_id])`), so re-recording
+-- a ticket's close is an idempotent UPSERT onto the same row. The other
+-- tables in this file carry no CHANGEFEED, so neither does this one (plan
+-- §6's "CHANGEFEED → memory indexing" is deferred with the memory indexer).
+-- `at` is an RFC 3339 string column: the writer is a serde struct (see the
+-- type conventions at the top of this file).
+DEFINE TABLE IF NOT EXISTS superagent_retrospective SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS ticket_id ON TABLE superagent_retrospective TYPE string;
+DEFINE FIELD IF NOT EXISTS thread_id ON TABLE superagent_retrospective TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS trigger_id ON TABLE superagent_retrospective TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS workspace ON TABLE superagent_retrospective TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS project ON TABLE superagent_retrospective TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS requested_summary ON TABLE superagent_retrospective TYPE string;
+DEFINE FIELD IF NOT EXISTS done_summary ON TABLE superagent_retrospective TYPE string;
+DEFINE FIELD IF NOT EXISTS blocked_summary ON TABLE superagent_retrospective TYPE string;
+DEFINE FIELD IF NOT EXISTS human_changes_summary ON TABLE superagent_retrospective TYPE string;
+DEFINE FIELD IF NOT EXISTS outcome ON TABLE superagent_retrospective TYPE string;
+DEFINE FIELD IF NOT EXISTS duration_ms ON TABLE superagent_retrospective TYPE int;
+DEFINE FIELD IF NOT EXISTS actors ON TABLE superagent_retrospective TYPE object FLEXIBLE;
+DEFINE FIELD IF NOT EXISTS at ON TABLE superagent_retrospective TYPE option<string>;
+DEFINE INDEX IF NOT EXISTS idx_retrospective_ticket ON TABLE superagent_retrospective COLUMNS ticket_id UNIQUE;
+DEFINE INDEX IF NOT EXISTS idx_retrospective_at ON TABLE superagent_retrospective COLUMNS at;
+
+-- 12. Shadow Audits (A5 would-accept feed). One row per (decision, rule)
+-- observation of the observe-mode loop; the record id is a deterministic
+-- content hash of (decision_id, rule_id) (`ids::key`), so re-persisting the
+-- same observation is an idempotent UPSERT. Rows feed the panel's
+-- would-have-done feed and the per-rule promotion card (GET /shadow-audits,
+-- GET /promotion). `evaluated_at` is an RFC 3339 string column: the writer is
+-- a serde struct (see the type conventions at the top of this file).
+DEFINE TABLE IF NOT EXISTS superagent_shadow_audit SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS decision_id ON TABLE superagent_shadow_audit TYPE string;
+DEFINE FIELD IF NOT EXISTS rule_id ON TABLE superagent_shadow_audit TYPE string;
+DEFINE FIELD IF NOT EXISTS would_accept ON TABLE superagent_shadow_audit TYPE bool DEFAULT false;
+DEFINE FIELD IF NOT EXISTS evaluated_at ON TABLE superagent_shadow_audit TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS ticket_title ON TABLE superagent_shadow_audit TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS scope_summary ON TABLE superagent_shadow_audit TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS precision_signals ON TABLE superagent_shadow_audit TYPE object FLEXIBLE;
+DEFINE INDEX IF NOT EXISTS idx_shadow_audit_rule_time ON TABLE superagent_shadow_audit COLUMNS rule_id, evaluated_at;
+
+-- 13. Ticket Approvals (A7 person/approval stage). One row per ticket's
+-- approval lifecycle: a pending request (`resolved = false`) puts the ticket
+-- in the panel's person/approval stage; the person's durable decision lands
+-- in `approval` and flips `resolved`. The record id is a deterministic
+-- content hash of the ticket id (`ids::key`), so re-requesting coalesces.
+-- `approval` is a free-form object (the `ApprovalRecord` serde struct), hence
+-- FLEXIBLE.
+DEFINE TABLE IF NOT EXISTS superagent_ticket_approval SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS ticket_id ON TABLE superagent_ticket_approval TYPE string;
+DEFINE FIELD IF NOT EXISTS capability ON TABLE superagent_ticket_approval TYPE string;
+DEFINE FIELD IF NOT EXISTS requested_by ON TABLE superagent_ticket_approval TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS reason ON TABLE superagent_ticket_approval TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS requested_at ON TABLE superagent_ticket_approval TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS resolved ON TABLE superagent_ticket_approval TYPE bool DEFAULT false;
+DEFINE FIELD IF NOT EXISTS approval ON TABLE superagent_ticket_approval TYPE option<object> FLEXIBLE;
+DEFINE INDEX IF NOT EXISTS idx_ticket_approval_ticket ON TABLE superagent_ticket_approval COLUMNS ticket_id, resolved;
 "#;

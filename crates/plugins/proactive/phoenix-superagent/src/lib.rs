@@ -24,7 +24,9 @@ pub mod outbox;
 pub mod plugins;
 pub mod policy;
 pub mod prompts;
+pub mod replay;
 pub mod receipts;
+pub mod retrospective;
 pub mod router;
 pub mod shadow;
 pub mod slots;
@@ -109,10 +111,13 @@ impl PhoenixPlugin for SuperagentPlugin {
             self.coordinator.clone(),
         )));
 
-        // 2b. Durable spine schema (effect queue + outbox receipts). The
-        // coordinator's spine handles stay at their safe defaults until the
-        // host composition wires them; the tables exist and the tools use
-        // them directly (see receipts::Outbox below).
+        // 2b. Durable spine schema (effect queue + outbox receipts), built
+        // over the shared engine and attached to the coordinator (set-once,
+        // see `SuperagentCoordinator::attach_spine`). From here on the 2s
+        // pass cycle drains the real durable queue — no host composition
+        // change is required. A host that wired its own spine through
+        // `with_effects` / `with_outbox` re-attaching the same engine is a
+        // no-op; a genuinely different spine fails activation.
         let spine_store = durable_store::DurableStore::new(
             self.coordinator.repo().engine().clone(),
         );
@@ -127,6 +132,9 @@ impl PhoenixPlugin for SuperagentPlugin {
             spine_store,
             spine_effects.clone(),
         ));
+        self.coordinator
+            .attach_spine(spine_effects, (*spine_outbox).clone())
+            .map_err(|e| format!("Superagent durable spine attach failed: {e}"))?;
 
         // 2c. Assessment context + policy snapshot for the eval tool family.
         // The snapshot is the safe default (no enabled rules) until the

@@ -55,6 +55,7 @@ pub mod personality;
 pub mod presets;
 pub mod recipes;
 pub mod roles;
+pub mod runs_surface;
 pub mod scorecard;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
