@@ -3,6 +3,7 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use phoenix_core::{Budget, BudgetTracker, PhoenixError, Result, RunId, RunState};
+use phoenix_memory::MemoryServiceBinding;
 use phoenix_tools::ToolInvocationGuard;
 use tokio_util::sync::CancellationToken;
 

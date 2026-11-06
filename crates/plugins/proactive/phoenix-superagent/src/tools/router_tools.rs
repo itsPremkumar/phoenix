@@ -1951,6 +1951,8 @@ mod tests {
             scope: Some("repo scope".into()),
             worktree_name: Some("fix-ci-flake".into()),
             acknowledgement: None,
+            policy_version: None,
+            rule_verdicts: Vec::new(),
         }
     }
 
