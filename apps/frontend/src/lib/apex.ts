@@ -137,7 +137,7 @@ const APEX_RUNG_LABELS: Record<ApexProfile, string> = {
  * `ApexProfile` without a hint here is a type error, not an empty menu row.
  */
 const APEX_RUNG_HINTS: Record<ApexProfile, string> = {
-  off: "APEX is not in force; Alpha executes requests normally.",
+  off: "APEX is not in force; Phoenix executes requests normally.",
   assist:
     "Unlimited profile defaults; UI missions start at 100k tokens, 200 tool calls, 60 minutes. Restricted capabilities.",
   autonomous:

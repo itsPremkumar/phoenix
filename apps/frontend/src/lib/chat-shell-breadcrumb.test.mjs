@@ -33,7 +33,7 @@ import test from "node:test";
  *
  * The markup above is quoted exactly as it was measured on that day. The name
  * span now renders `{DEFAULT_AGENT_NAME}` - the default agent's identity, whose
- * value is "Alpha" - instead of the literal `Lead Agent`, which was an internal
+ * value is "Phoenix" - instead of the literal `Lead Agent`, which was an internal
  * architecture term leaking into the product as if it were a name. The layout
  * invariant is untouched, so the live pin below matches the identifier rather
  * than whichever word it currently resolves to.

@@ -357,7 +357,7 @@ export function SettingsSection({
 
   const handleUpdateApply = async () => {
     const target = updateDetails?.availableVersion ?? updateDetails?.latestTag ?? "the verified update";
-    if (typeof globalThis.confirm === "function" && !globalThis.confirm(`Apply ${target}? Alpha will restart and verify the checkout.`)) {
+    if (typeof globalThis.confirm === "function" && !globalThis.confirm(`Apply ${target}? Phoenix will restart and verify the checkout.`)) {
       return;
     }
     setUpdateBusy(true);
@@ -367,7 +367,7 @@ export function SettingsSection({
       // enforces canApply, clean-worktree, fast-forward, and health checks.
       const result = await requestEvolutionUpdate(true);
       setUpdateDetails((current) => (current ? { ...current, state: "APPLY_REQUESTED", canApply: false } : current));
-      setNotice(`Update transaction ${String(result.transaction_id ?? "")} queued; Alpha will restart and verify it.`);
+      setNotice(`Update transaction ${String(result.transaction_id ?? "")} queued; Phoenix will restart and verify it.`);
     } catch (err) {
       setError(errMsg(err));
     } finally {
@@ -466,7 +466,7 @@ export function SettingsSection({
                 hint={
                   operatorDraft
                     ? `Greeted as "${operatorDraft}".`
-                    : "No name set — Alpha will not show one."
+                    : "No name set — Phoenix will not show one."
                 }
                 className="flex-1 min-w-56"
               >
@@ -1408,7 +1408,7 @@ export function SettingsSection({
                   <span className="text-xs font-semibold block">AI Follow-up Suggestions</span>
                   <span className="text-[11px] text-muted-foreground block">
                     Server-controlled by <code className="font-mono">suggestions.enabled</code> in{" "}
-                    <code className="font-mono">config.yaml</code>. Alpha reads the Gateway's real
+                    <code className="font-mono">config.yaml</code>. Phoenix reads the Gateway's real
                     value and does not override it.
                   </span>
                 </div>

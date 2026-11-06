@@ -146,7 +146,7 @@ test("a message exports role, body, thinking, plan, tools and artifacts", () => 
     artifacts: [{ id: "a", name: "f.ts", type: "code", content: "x" }],
     createdAt: "2026-10-08T10:00:00Z",
   });
-  assert.ok(md.startsWith("## Alpha (2026-10-08T10:00:00Z)"), md);
+  assert.ok(md.startsWith("## Phoenix (2026-10-08T10:00:00Z)"), md);
   assert.ok(md.includes("Done."), md);
   assert.ok(md.includes("> check first"), md);
   assert.ok(md.includes("- [x] Fix it"), md);
@@ -178,13 +178,13 @@ test("messages join oldest-first behind rules", () => {
     { id: "a", role: "user", content: "Q", createdAt: null },
     { id: "b", role: "assistant", content: "A", createdAt: null },
   ]);
-  assert.ok(md.indexOf("## You") < md.indexOf("## Alpha"), md);
+  assert.ok(md.indexOf("## You") < md.indexOf("## Phoenix"), md);
   assert.ok(md.includes("---"), md);
 });
 
 test("exportFilename is timestamped and filesystem-safe", () => {
   const name = exportFilename(new Date("2026-10-08T10:00:00.000Z"));
-  assert.ok(name.startsWith("alpha-conversation-2026-10-08T10-00-00"), name);
+  assert.ok(name.startsWith("phoenix-conversation-2026-10-08T10-00-00"), name);
   assert.ok(name.endsWith(".md"), name);
   assert.ok(!name.includes(":"), name);
 });

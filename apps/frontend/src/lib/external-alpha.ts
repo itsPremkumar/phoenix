@@ -569,8 +569,8 @@ function parseSseFrame(frame: string): PeerStreamEvent | null {
 
 /** Pick a human label for a transcript role without inventing a speaker. */
 export function transcriptRoleLabel(role: TranscriptRole): string {
-  if (role === "peer_message") return "From peer Alpha";
-  if (role === "local_reply") return "This Alpha replied";
+  if (role === "peer_message") return "From peer Phoenix";
+  if (role === "local_reply") return "This Phoenix replied";
   return "Local Agent activity";
 }
 

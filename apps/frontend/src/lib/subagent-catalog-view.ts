@@ -62,7 +62,7 @@ export type SourceTone = "gray" | "blue" | "green" | "amber" | undefined;
  *
  * A source this build does not name renders verbatim with a neutral tone. It is
  * never snapped to `builtin`, because "a source string from a newer Gateway
- * that happens to sort first" is not the same claim as "shipped with Alpha".
+ * that happens to sort first" is not the same claim as "shipped with Phoenix".
  */
 export const SOURCE_META: Record<
   string,
@@ -72,7 +72,7 @@ export const SOURCE_META: Record<
     label: "built in",
     tone: "gray",
     blurb:
-      "Ships with Alpha. Edited through config.yaml or the registry API, not from here.",
+      "Ships with Phoenix. Edited through config.yaml or the registry API, not from here.",
   },
   config: {
     label: "config.yaml",

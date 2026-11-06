@@ -125,7 +125,7 @@ export function landingGreeting(identity: OperatorIdentity, returning: boolean):
   if (returning && identity.name) return `Welcome back, ${identity.name}!`;
   if (returning) return "Welcome back!";
   if (identity.name) return `Welcome, ${identity.name}!`;
-  return `Welcome to ${"Alpha"}!`;
+  return "Welcome to Phoenix!";
 }
 
 /** Read the configured name. Returns `null` when absent or unreadable. */

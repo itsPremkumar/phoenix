@@ -274,7 +274,7 @@ export function RunStatusPanel(props: {
         <Measured
           label="model the run was configured with"
           value={record.model}
-          title="the Alpha model name this run resolved to — not the provider that answered"
+          title="the Phoenix model name this run resolved to — not the provider that answered"
         />
         <Measured
           label="model that actually served this run"
@@ -300,7 +300,7 @@ export function RunStatusPanel(props: {
       {serving.differsFromRecord && serving.models !== null ? (
         <p className="text-[11px] text-muted-foreground">
           Those are two different names for two different things.{" "}
-          <span className="font-mono">{record.model}</span> is the configured Alpha model this run asked for; the
+          <span className="font-mono">{record.model}</span> is the configured Phoenix model this run asked for; the
           model that produced its answers reported itself as{" "}
           {serving.models.map((entry) => entry.model).join(", ")}.
         </p>

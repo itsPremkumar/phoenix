@@ -511,8 +511,8 @@ export function VitalsStrip({
         <Metric
           icon={<Cpu className="size-3" />}
           value={`v${vitals.version}`}
-          label="Alpha"
-          title={`Alpha version ${vitals.version}, reported by GET /api/ops/version. This is the installed build, not the newest published release — the update control beside this strip owns that question.`}
+          label="Phoenix"
+          title={`Phoenix version ${vitals.version}, reported by GET /api/ops/version. This is the installed build, not the newest published release — the update control beside this strip owns that question.`}
         />
 
         {/* The internet link, from the durable-runtime connectivity monitor.

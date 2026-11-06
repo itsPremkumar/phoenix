@@ -200,7 +200,7 @@ export function CompanySection(props: {
       {!listError && companies.length === 0 ? (
         <EmptyState
           title="No companies yet"
-          hint="Create one and Alpha will propose an org chart, hire real agents, and open a board you can run on."
+          hint="Create a company to propose its org chart, then assign Phoenix bot profiles and open a board you can run."
         />
       ) : (
         companies.length > 0 && (

@@ -174,7 +174,7 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
             <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-border bg-card elev-3 p-2 text-xs z-50 animate-in fade-in zoom-in-95 dur-fast">
               {/* Both lines used to be invented: the name was `"MK"`, and the
                   role read "Operator • Lead Administrator" as a flat string
-                  regardless of whether anything had authorised anything. Alpha
+                  regardless of whether anything had authorised anything. Phoenix
                   has no role model, so the line now says only what is true — a
                   local operator — and an absent name falls back to the generic
                   label with a pointer at the one place it can be set. */}

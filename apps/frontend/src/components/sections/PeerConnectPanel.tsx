@@ -65,7 +65,7 @@ export function PeerConnectPanel({ status, onConnected }: PeerConnectPanelProps)
     <div className="space-y-4">
       <div className="flex items-center gap-1 rounded-xl bg-muted/60 p-1 w-fit">
         <TabButton active={tab === "share"} onClick={() => setTab("share")}>
-          Share this Alpha
+          Share this Phoenix
         </TabButton>
         <TabButton active={tab === "join"} onClick={() => setTab("join")}>
           Add a friend
@@ -75,7 +75,7 @@ export function PeerConnectPanel({ status, onConnected }: PeerConnectPanelProps)
       {!enabled && (
         <Notice
           tone="warn"
-          message="The Alpha peer network is off, so nothing here can connect. Set ALPHA_PEER_NETWORK_ENABLED=1 and restart the Gateway."
+          message="The Phoenix peer network is off, so nothing here can connect. Set ALPHA_PEER_NETWORK_ENABLED=1 and restart the Gateway."
         />
       )}
 
@@ -249,7 +249,7 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
             {invite.includes_pairing_code && (
               <Notice
                 tone="warn"
-                message="Anyone holding this string can connect to this Alpha as a peer. Share it privately, and ask for a fresh one afterwards — it works only once."
+                message="Anyone holding this string can connect to this Phoenix as a peer. Share it privately, and ask for a fresh one afterwards — it works only once."
               />
             )}
             {invite.note && <Notice tone="neutral" message={invite.note} />}
@@ -289,7 +289,7 @@ function QrView({ matrix }: { matrix: QrMatrix }) {
     <div className="flex justify-center">
       <svg
         role="img"
-        aria-label="QR code containing this Alpha's connection string"
+        aria-label="QR code containing this Phoenix installation's connection string"
         viewBox={`0 0 ${size} ${size}`}
         className="h-56 w-56 rounded-lg bg-white p-0"
         shapeRendering="crispEdges"
@@ -562,7 +562,7 @@ function JoinInvite({ enabled, onConnected }: { enabled: boolean; onConnected: (
       <div className="rounded-xl border border-border/70 bg-card/50 px-3 py-2.5 text-[11px] text-muted-foreground flex items-start gap-2">
         <ShieldAlert className="size-3.5 shrink-0 mt-0.5" />
         <span>
-          Connecting registers a peer that can send messages into this Alpha. It does not let that peer run anything here
+          Connecting registers a peer that can send messages into this Phoenix installation. It does not let that peer run anything here
           or spend this installation&apos;s budget — those stay off until you grant them.
         </span>
       </div>

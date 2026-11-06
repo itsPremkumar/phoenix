@@ -785,7 +785,7 @@ function VitalsBody({
               // here would name a source that is not involved.
               value={host.psutil_available ? "available (host OS counters)" : "not available on this host"}
             />
-            <DetailRow label="Alpha version" value={`v${data.version}`} />
+            <DetailRow label="Phoenix version" value={`v${data.version}`} />
           </div>
         )}
       </Block>

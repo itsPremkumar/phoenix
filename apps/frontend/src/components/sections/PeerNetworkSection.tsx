@@ -90,7 +90,7 @@ export function PeerNetworkSection() {
   const [search, setSearch] = useState("");
   const [pairForm, setPairForm] = useState({ endpoint: "", pairing_code: "", expected_agent_id: "" });
   const [conversationForm, setConversationForm] = useState({
-    title: "Alpha peer room",
+    title: "Phoenix peer room",
     mode: "many_to_many" as PeerConversationMode,
     participants: [] as string[],
   });
@@ -310,7 +310,7 @@ export function PeerNetworkSection() {
 
   if (loading && !status) {
     return (
-      <Section title="Alpha Network" hint="Discovering independently installed Alpha peers over free local-first transports.">
+      <Section title="Phoenix Network" hint="Discovering independently installed Phoenix peers over free local-first transports.">
         <SkeletonList rows={5} />
       </Section>
     );
@@ -318,8 +318,8 @@ export function PeerNetworkSection() {
 
   return (
     <Section
-      title="Alpha Network"
-      hint="A separate peer-to-peer session for connecting, discovering, and messaging other Alpha installations. Discovery does not grant access; connecting is explicit."
+      title="Phoenix Network"
+      hint="A separate peer-to-peer session for connecting, discovering, and messaging other Phoenix installations. Discovery does not grant access; connecting is explicit."
       actions={
         <>
           <Btn variant="ghost" onClick={() => void refresh()} disabled={refreshing}>
@@ -337,14 +337,14 @@ export function PeerNetworkSection() {
       }
     >
       {notice && <Notice message={notice} />}
-      {error && <ErrorBox message={`Alpha Network: ${error}`} onRetry={() => void refresh()} />}
+      {error && <ErrorBox message={`Phoenix Network: ${error}`} onRetry={() => void refresh()} />}
 
       {status && (
         <div className="grid gap-2 md:grid-cols-4">
           <div className="rounded-xl border border-border/60 bg-card p-3 text-[11px] md:col-span-2">
             <div className="flex flex-wrap items-center gap-2">
               <Network className="size-4 text-primary" />
-              <span className="font-semibold">{String(status.identity.name || "Alpha")}</span>
+              <span className="font-semibold">{String(status.identity.name || "Phoenix")}</span>
               <Badge tone={status.enabled ? "green" : "gray"}>{status.enabled ? "network enabled" : "network disabled"}</Badge>
               <span className="font-mono text-muted-foreground">{String(status.identity.agent_id || "unknown id")}</span>
             </div>
@@ -417,7 +417,7 @@ export function PeerNetworkSection() {
 
           <div className="rounded-2xl border border-border/60 bg-card/40 p-3 space-y-3">
             <div className="flex items-center gap-2"><Link2 className="size-4 text-primary" /><h3 className="text-sm font-semibold">Pair a known endpoint</h3></div>
-            <p className="text-[11px] text-muted-foreground">Use a direct Gateway URL, share the remote Alpha pairing code out of band, then pair. The code is never placed in discovery or the Agent Card.</p>
+            <p className="text-[11px] text-muted-foreground">Use a direct Gateway URL, share the remote Phoenix pairing code out of band, then pair. The code is never placed in discovery or the Agent Card.</p>
             <Field label="Gateway endpoint" hint="For example http://192.168.1.20:8001">
               <input className={inputCls} value={pairForm.endpoint} onChange={(event) => setPairForm({ ...pairForm, endpoint: event.target.value })} placeholder="http://host:8001" />
             </Field>
@@ -452,7 +452,7 @@ export function PeerNetworkSection() {
                   })}
                 </div>
               )}
-              <p className="mt-2 text-[10px] text-muted-foreground">This Alpha installation is included automatically as the local participant.</p>
+              <p className="mt-2 text-[10px] text-muted-foreground">This Phoenix installation is included automatically as the local participant.</p>
             </div>
             <Btn disabled={busy || conversationForm.participants.length === 0} onClick={() => void runCreateConversation()}><Plus className="size-3.5" /> Create conversation</Btn>
           </div>

@@ -61,7 +61,7 @@ export function exportMessage(message: ChatMessage): string {
     message.role === "user"
       ? "You"
       : message.role === "assistant"
-        ? "Alpha"
+        ? "Phoenix"
         : "System";
   const when = message.createdAt ? ` (${message.createdAt})` : "";
   const lines: string[] = [`## ${who}${when}`, ""];
@@ -127,5 +127,5 @@ export function exportTranscript(
 /** Download filename for an export: timestamped, filesystem-safe. */
 export function exportFilename(now: Date = new Date()): string {
   const stamp = now.toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  return `alpha-conversation-${stamp}.md`;
+  return `phoenix-conversation-${stamp}.md`;
 }

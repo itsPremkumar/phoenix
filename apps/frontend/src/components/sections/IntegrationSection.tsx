@@ -374,7 +374,7 @@ export function IntegrationSection() {
   return (
     <Section
       title="Integration"
-      hint="Every capability Alpha ships and whether it is actually wired: manifest coverage, autonomy loops, the event bus, and opt-in subsystems."
+      hint="Every capability Phoenix ships and whether it is actually wired: manifest coverage, autonomy loops, the event bus, and opt-in subsystems."
       actions={
         <Btn onClick={() => { load(); flash("Refreshed."); }}>
           <RefreshCw className="size-3.5" /> Refresh

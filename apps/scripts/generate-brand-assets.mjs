@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
 /**
- * Generate every Alpha brand mark from the one real logo.
+ * Generate every Phoenix brand mark from the one real logo.
  *
- * Source of truth: `frontend/src/assets/images/alpha.png` (the lion poster).
+ * Source of truth: `frontend/src/assets/images/phoenix.png` (the lion poster).
  * Nothing here draws a mark — every output is a crop/rescale of that file, so
  * the desktop app, the NSIS installer, the Windows shortcuts, the browser tab,
  * the Apple touch icon and the PWA icons cannot drift apart.
@@ -13,8 +13,7 @@
  *   - the mane circle is the mark (32px and up, plus every large surface), and
  *   - the face is the favicon (16px and 24px).
  *
- * The poster is the lion *plus* the "ALPHA" wordmark *plus* the
- * "AUTONOMOUS - INTELLIGENT - EVOLVING" tagline, so neither crop may include
+ * The poster is the lion plus the "PHOENIX" wordmark, so neither crop may include
  * the type. At 16px the whole mane averages out to a dark blob with no
  * readable feature; zoomed onto the face, the same pixels resolve into two
  * glowing eyes over a silver snout, which is the one part of the illustration
@@ -38,7 +37,7 @@ const repoRoot = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const sharp = createRequire(path.join(repoRoot, "electron", "package.json"))("sharp");
 
 /** The one real logo. Everything below is derived from this file. */
-const SOURCE_LOGO = path.join(repoRoot, "frontend", "src", "assets", "images", "alpha.png");
+const SOURCE_LOGO = path.join(repoRoot, "frontend", "src", "assets", "images", "phoenix.png");
 
 /**
  * Crops as fractions of the source poster.

@@ -2,11 +2,11 @@
 
 import React from "react";
 
-import alphaLogo from "@/assets/images/alpha.png";
+import phoenixLogo from "@/assets/images/phoenix.png";
 import { branding } from "@/lib/branding";
 
 /**
- * The product mark: the alpha logo rendered together with the "alpha" wordmark
+ * The product mark: the lion logo rendered together with the Phoenix wordmark
  * as a single branding element.
  *
  * Used in the app's most prominent surfaces — the sidebar header and the chat
@@ -31,7 +31,7 @@ export function BrandLogo({
   return (
     <span className={`inline-flex items-center gap-2 ${className}`}>
       <img
-        src={alphaLogo}
+        src={phoenixLogo}
         alt={branding.logoAlt}
         width={logoSize}
         height={logoSize}
@@ -53,7 +53,7 @@ export function BrandMark({
 }) {
   return (
     <img
-      src={alphaLogo}
+      src={phoenixLogo}
       alt={branding.logoAlt}
       width={size}
       height={size}

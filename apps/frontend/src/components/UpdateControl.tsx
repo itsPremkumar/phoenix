@@ -82,7 +82,7 @@ export function UpdateControl() {
       if (result.state === "UPDATE_AVAILABLE") {
         flash(`Update ${result.availableVersion || result.latestTag || ""} is available.`);
       } else if (result.state === "UP_TO_DATE") {
-        flash(`Alpha ${result.installedVersion || ""} is up to date.`);
+        flash(`Phoenix ${result.installedVersion || ""} is up to date.`);
       } else if (result.error) {
         setError(result.error);
       }
@@ -96,7 +96,7 @@ export function UpdateControl() {
   const apply = async () => {
     if (busy || !canApplyUpdate(state)) return;
     const target = state?.availableVersion || state?.latestTag || "the verified update";
-    if (!window.confirm(`Apply ${target}? Alpha will restart and verify the checkout.`)) return;
+    if (!window.confirm(`Apply ${target}? Phoenix will restart and verify the checkout.`)) return;
     setBusy(true);
     setError(null);
     try {
@@ -104,7 +104,7 @@ export function UpdateControl() {
       // canApply, a clean worktree, ancestry, and post-restart health checks.
       const result = await requestEvolutionUpdate(true);
       const id = typeof result.transaction_id === "string" ? result.transaction_id : "";
-      flash(id ? `Update transaction ${id} queued. Alpha will restart and verify it.` : "The update was queued.");
+      flash(id ? `Update transaction ${id} queued. Phoenix will restart and verify it.` : "The update was queued.");
       await loadPersisted();
     } catch (err) {
       setError(`The update was not applied. ${errMsg(err)}`);

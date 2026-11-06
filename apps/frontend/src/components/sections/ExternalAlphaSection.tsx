@@ -141,7 +141,7 @@ function TranscriptRow({ entry }: { entry: TranscriptEntry }) {
       data-side={entry.side}
     >
       <div className="flex items-center gap-2 flex-wrap mb-1">
-        <Badge tone={isPeer ? "blue" : "green"} title={isPeer ? "Authored at the remote Alpha installation" : "Produced by this installation's Agent"}>
+        <Badge tone={isPeer ? "blue" : "green"} title={isPeer ? "Authored at the remote Phoenix installation" : "Produced by this installation's Agent"}>
           {transcriptRoleLabel(entry.role)}
         </Badge>
         <Badge tone="gray">{entry.kind}</Badge>
@@ -520,7 +520,7 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
 
   if (loading) {
     return (
-      <Section title="External Alpha" hint="Reading cross-installation conversations between this Alpha and other Alpha installations.">
+      <Section title="External Phoenix" hint="Reading cross-installation conversations between this Phoenix and other Phoenix installations.">
         <SkeletonList rows={5} />
       </Section>
     );
@@ -528,8 +528,8 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
 
   return (
     <Section
-      title="External Alpha"
-      hint="Every conversation this Alpha exchanged with another Alpha installation, with the local reply to each remote message."
+      title="External Phoenix"
+      hint="Every conversation this Phoenix exchanged with another Phoenix installation, with the local reply to each remote message."
       actions={
         <>
           <Btn variant="ghost" onClick={() => void refresh()} disabled={refreshing} title="Re-read from the Gateway">
@@ -542,11 +542,11 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
       }
     >
       {notice && <Notice message={notice} />}
-      {error && <ErrorBox message={`External Alpha: ${error}`} onRetry={() => void refresh()} />}
+      {error && <ErrorBox message={`External Phoenix: ${error}`} onRetry={() => void refresh()} />}
 
       {/* "Off" is not "empty". The plane defaults disabled. */}
       {enabled === false && (
-        <Notice message="The Alpha peer network is disabled on this installation (ALPHA_PEER_NETWORK_ENABLED is not set). An empty transcript below means the plane is off, not that no peers exist." />
+        <Notice message="The Phoenix peer network is disabled on this installation (ALPHA_PEER_NETWORK_ENABLED is not set). An empty transcript below means the plane is off, not that no peers exist." />
       )}
 
       {!chatOnly && (
@@ -643,7 +643,7 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
             >
               <option value="">Both directions</option>
               <option value="inbound">From peers</option>
-              <option value="outbound">Sent by this Alpha</option>
+              <option value="outbound">Sent by this Phoenix</option>
             </select>
             <Btn onClick={() => void runSearch()} disabled={searching}>
               Search
@@ -697,7 +697,7 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
             {filtered.length === 0 ? (
               <EmptyState
                 title={index.length === 0 ? "No cross-installation conversations" : "No conversations match that search"}
-                hint="This is not proof that no peer is reachable. Pair an installation in the Alpha Network tab, then send a message."
+                hint="This is not proof that no peer is reachable. Pair an installation in the Phoenix Network tab, then send a message."
               />
             ) : (
               filtered.map((entry) => (
