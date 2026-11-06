@@ -30,6 +30,7 @@ import {
   LayoutGrid,
   Loader2,
   Megaphone,
+  MessageSquareText,
   Play,
   Plus,
   RefreshCw,
@@ -79,6 +80,8 @@ export function CompanySection(props: {
   onOpenProjectDetails?: (projectId: string) => void;
   /** Open a linked project's board in the Kanban view, filtered to it. */
   onOpenProjectBoard?: (projectId: string) => void;
+  /** Open a company's server-named group room in the Messages view. */
+  onOpenRoom?: (roomName: string) => void;
   /**
    * One-shot request from another surface (a project card's company badge, the
    * project hub's company panel) to select ONE company here.
@@ -246,6 +249,7 @@ export function CompanySection(props: {
                 setPanel={setPanel}
                 onOpenProjectDetails={props.onOpenProjectDetails}
                 onOpenProjectBoard={props.onOpenProjectBoard}
+                onOpenRoom={props.onOpenRoom}
               />
             )}
           </>
@@ -263,6 +267,7 @@ function CompanyDetail({
   setPanel,
   onOpenProjectDetails,
   onOpenProjectBoard,
+  onOpenRoom,
 }: {
   companyId: string;
   panel: Panel;
@@ -271,6 +276,7 @@ function CompanyDetail({
   onOpenProjectDetails?: (projectId: string) => void;
   /** Open a linked project's board in the Kanban view, filtered to it. */
   onOpenProjectBoard?: (projectId: string) => void;
+  onOpenRoom?: (roomName: string) => void;
 }) {
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -351,9 +357,10 @@ function CompanyDetail({
           data={data}
           onOpenProjectDetails={onOpenProjectDetails}
           onOpenProjectBoard={onOpenProjectBoard}
+          onOpenRoom={onOpenRoom}
         />
       )}
-      {panel === "groups" && <GroupsPanel data={data} onReload={reload} />}
+      {panel === "groups" && <GroupsPanel data={data} onReload={reload} onOpenRoom={onOpenRoom} />}
       {panel === "budget" && <BudgetPanel data={data} />}
       {panel === "loop" && <LoopPanel data={data} onReload={reload} />}
       {panel === "approvals" && <ApprovalsPanel data={data} onReload={reload} />}
@@ -737,12 +744,14 @@ function ProjectsPanel({
   data,
   onOpenProjectDetails,
   onOpenProjectBoard,
+  onOpenRoom,
 }: {
   data: Overview;
   /** Open a linked project's full read. Optional: the panel works without it. */
   onOpenProjectDetails?: (projectId: string) => void;
   /** Open a linked project's board. Optional: the panel works without it. */
   onOpenProjectBoard?: (projectId: string) => void;
+  onOpenRoom?: (roomName: string) => void;
 }) {
   const [pid, setPid] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -823,7 +832,15 @@ function ProjectsPanel({
   );
 }
 
-function GroupsPanel({ data, onReload }: { data: Overview; onReload: () => Promise<void> }) {
+function GroupsPanel({
+  data,
+  onReload,
+  onOpenRoom,
+}: {
+  data: Overview;
+  onReload: () => Promise<void>;
+  onOpenRoom?: (roomName: string) => void;
+}) {
   const [name, setName] = useState("");
   const [topic, setTopic] = useState("");
   const [msg, setMsg] = useState("");
@@ -869,6 +886,17 @@ function GroupsPanel({ data, onReload }: { data: Overview; onReload: () => Promi
                 <Badge tone="blue">{g.room_id}</Badge>
                 {g.member_agent_handles.length > 0 && (
                   <span className="text-[11px] text-muted-foreground">{g.member_agent_handles.length} member(s)</span>
+                )}
+                {onOpenRoom && (
+                  <Btn
+                    variant="ghost"
+                    className="ml-auto"
+                    onClick={() => onOpenRoom(g.name)}
+                    disabled={!g.name}
+                    title={`Open ${g.name || g.room_id} in Messages`}
+                  >
+                    <MessageSquareText className="size-3.5" /> Open in Messages
+                  </Btn>
                 )}
               </div>
               <div className="flex gap-1.5 mt-2">
