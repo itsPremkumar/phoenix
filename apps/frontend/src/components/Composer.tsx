@@ -526,7 +526,7 @@ export function Composer({
   const delegationTitle = subagentCatalogError
     ? `Subagent catalog unavailable: ${subagentCatalogError}`
     : (selectedDetail(delegationGroups, delegationMode) ||
-      "Choose whether and how Alpha delegates this message");
+      "Choose whether and how Phoenix delegates this message");
   /**
    * The scroll container holding the palette rows.
    *

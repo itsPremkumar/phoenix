@@ -341,7 +341,7 @@ function openHistoryDatabase(): Promise<IDBDatabase> {
       }
     };
     request.onerror = () => reject(request.error ?? new Error("Could not open local chat history storage."));
-    request.onblocked = () => reject(new Error("Local chat history storage is blocked by another open Alpha tab."));
+    request.onblocked = () => reject(new Error("Local chat history storage is blocked by another open Phoenix tab."));
     request.onsuccess = () => {
       const database = request.result;
       // Another tab is upgrading the schema. Close this handle and drop the

@@ -104,7 +104,7 @@ export function parseInvite(value: string): ParsedInvite {
     if (text.toLowerCase().startsWith(INVITE_PREFIX)) {
       throw new InviteParseError("the connection string is missing its '?' query part");
     }
-    throw new InviteParseError(`must start with '${INVITE_PREFIX}?' — this does not look like an Alpha connection string`);
+    throw new InviteParseError(`must start with '${INVITE_PREFIX}?' — this does not look like a Phoenix connection string`);
   }
 
   const query = text.slice(text.indexOf("?") + 1);
@@ -126,13 +126,13 @@ export function parseInvite(value: string): ParsedInvite {
   const unknown = [...seen.keys()].filter((key) => !KNOWN_FIELDS.includes(key));
   if (unknown.length > 0) {
     throw new InviteParseError(
-      `unrecognised field${unknown.length > 1 ? "s" : ""} ${unknown.join(", ")} — this Alpha understands ${KNOWN_FIELDS.join(", ")}`,
+      `unrecognised field${unknown.length > 1 ? "s" : ""} ${unknown.join(", ")} — Phoenix understands ${KNOWN_FIELDS.join(", ")}`,
     );
   }
 
   const version = seen.get("v") ?? "";
   if (version !== INVITE_VERSION) {
-    fail("v", `unsupported connection-string version ${version || "(missing)"}; this Alpha speaks version ${INVITE_VERSION}`);
+    fail("v", `unsupported connection-string version ${version || "(missing)"}; Phoenix speaks version ${INVITE_VERSION}`);
   }
 
   const agentId = seen.get("a") ?? "";

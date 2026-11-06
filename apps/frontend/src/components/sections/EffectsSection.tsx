@@ -23,7 +23,7 @@ import { RefreshCw, ScrollText } from "lucide-react";
 /**
  * The effect journal and reconciliation console — the `effects` workspace view.
  *
- * It answers one question: **which external effects is Alpha unsure about, and
+ * It answers one question: **which external effects is Phoenix unsure about, and
  * what did an operator decide about them?** Everything it renders is the
  * server's claim; the panel adds no verdict of its own.
  *
@@ -415,7 +415,7 @@ export function EffectsSection() {
   return (
     <Section
       title="Effect journal"
-      hint="Every external effect Alpha recorded, and the verdict an operator gave the ones it could not account for. Digests only — arguments and results never cross this API. Recording a verdict never cancels, resumes or replays a run."
+      hint="Every external effect Phoenix recorded, and the verdict an operator gave the ones it could not account for. Digests only — arguments and results never cross this API. Recording a verdict never cancels, resumes or replays a run."
       actions={
         <Btn onClick={() => void load()} disabled={loading} title="Re-read the summary and the list">
           <RefreshCw className="size-3.5" />

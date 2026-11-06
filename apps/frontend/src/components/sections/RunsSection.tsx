@@ -93,7 +93,7 @@ export function RunListCard(props: {
         {r.assistant_id || "agent"} • configured model{" "}
         <span
           className="font-mono"
-          title="the Alpha model name this run resolved to, not the provider that answered"
+          title="the Phoenix model name this run resolved to, not the provider that answered"
         >
           {r.model}
         </span>

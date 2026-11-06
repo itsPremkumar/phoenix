@@ -538,7 +538,7 @@ export async function fetchThreadHistory(threadId: string): Promise<ChatMessage[
 export const BUILTIN_FREE_MODELS: AIModel[] = [
   {
     id: "alpha-free",
-    name: "✨ Alpha Free Auto-Router (No API Key)",
+    name: "✨ Phoenix Free Auto-Router (No API Key)",
     provider: "Free Router",
     description: "Automatic failover across all verified free keyless providers (OVHcloud, Pollinations, LLM7, Vireonix, Cehpoint)",
     is_free: true,

@@ -3420,7 +3420,7 @@ export default function ChatView({
 
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-background">
-      {/* ── Global Top Bar (Alpha AI Agent Workspace, Ctrl+K Search, Notifications, Settings, User) ── */}
+      {/* ── Global Top Bar (Phoenix AI Agent Workspace, Ctrl+K Search, Notifications, Settings, User) ── */}
       <WorkspaceTopBar
         onOpenSearch={() => setOmnisearchOpen(true)}
         onOpenSettings={() => setView("settings")}

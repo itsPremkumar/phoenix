@@ -208,7 +208,7 @@ export function ConversationGoalPanel({
               <div className="space-y-5 p-5">
                 {editing ? (
                   <div className="space-y-3">
-                    <label htmlFor="conversation-goal-draft" className="block text-xs font-medium">What should Alpha accomplish?</label>
+                    <label htmlFor="conversation-goal-draft" className="block text-xs font-medium">What should Phoenix accomplish?</label>
                     <textarea
                       id="conversation-goal-draft"
                       value={draft}
@@ -268,7 +268,7 @@ export function ConversationGoalPanel({
 
                     <div className="flex items-start gap-2 rounded-xl border border-border/60 bg-muted/30 p-3 text-xs text-muted-foreground">
                       <PauseCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                      <p>This goal is stored for this conversation. Automatic continuation is bounded by the reported turn budget and runtime availability; it does not mean Alpha is continuously working or guaranteed to run for years.</p>
+                      <p>This goal is stored for this conversation. Automatic continuation is bounded by the reported turn budget and runtime availability; it does not mean Phoenix is continuously working or guaranteed to run for years.</p>
                     </div>
 
                     <div className="flex justify-between gap-2 border-t border-border/50 pt-4">

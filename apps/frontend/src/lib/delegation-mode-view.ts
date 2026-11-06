@@ -173,7 +173,7 @@ function presetGroups(): DelegationGroup[] {
 function modeGroups(): DelegationGroup[] {
   const rows = [
     { value: "off", label: "Off", hint: "answer without delegating" },
-    { value: "auto", label: "Auto", hint: "Alpha decides whether to delegate" },
+    { value: "auto", label: "Auto", hint: "Phoenix decides whether to delegate" },
   ];
   return [
     {

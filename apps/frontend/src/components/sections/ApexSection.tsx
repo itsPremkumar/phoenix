@@ -455,7 +455,7 @@ function ApexToggle({
         ) : (
           <>
             Turn APEX on to let it decide the approach to a high-level
-            objective. With APEX off, Alpha executes requests normally.
+            objective. With APEX off, Phoenix executes requests normally.
           </>
         )}
       </p>
@@ -853,7 +853,7 @@ function SessionControlCard({
                   <p className="text-sm font-medium">Evaluate acceptance criteria</p>
                   <p className="text-xs text-neutral-500">
                     A successful run is not proof by itself. Record what you
-                    checked for each criterion; Alpha will apply the acceptance
+                    checked for each criterion; Phoenix will apply the acceptance
                     gate after submission.
                   </p>
                 </div>
@@ -1720,7 +1720,7 @@ export function ApexSection() {
               rows={3}
               value={objective}
               onChange={(event) => setObjective(event.target.value)}
-              placeholder="Describe the outcome Alpha should achieve"
+              placeholder="Describe the outcome Phoenix should achieve"
             />
           </label>
           <label className="block space-y-1 text-sm">

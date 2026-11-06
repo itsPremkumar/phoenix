@@ -191,7 +191,7 @@ function LionIllustration({
       viewBox="0 0 220 210"
       style={{ color: skin.mane[1] }}
       role="img"
-      aria-label={`${skin.label} Alpha lion companion, ${action === "idle" ? stateLabel(state).toLowerCase() : lionPetActionLabel(action).toLowerCase()}`}
+      aria-label={`${skin.label} Phoenix lion companion, ${action === "idle" ? stateLabel(state).toLowerCase() : lionPetActionLabel(action).toLowerCase()}`}
     >
       <defs>
         <linearGradient id={maneGradient} x1="0" y1="0" x2="1" y2="1">
@@ -779,7 +779,7 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     finishMotion();
     const bridge = desktopBridge();
     if (!bridge?.setLionPetVisible) {
-      setBubble("The desktop lion is available in the Alpha Windows app.");
+      setBubble("The desktop lion is available in the Phoenix Windows app.");
       return;
     }
     const nextOverlay = !settings.desktopOverlay;
@@ -810,7 +810,7 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
         type="button"
         className="lion-pet-show-button fixed bottom-5 right-5 z-[90] flex items-center gap-2 rounded-full border border-amber-400/40 bg-slate-950/90 px-3 py-2 text-xs font-semibold text-amber-200 elev-3 backdrop-blur-xl transition hover:border-amber-300/70 hover:text-amber-100"
         onClick={toggleDesktopOverlay}
-        aria-label="Return Alpha lion companion to the application window"
+        aria-label="Return Phoenix lion companion to the application window"
       >
         <span className="text-base">🦁</span>
         <span>Milo is on your desktop</span>
@@ -829,7 +829,7 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
         type="button"
         className="lion-pet-show-button fixed bottom-5 right-5 z-[90] flex items-center gap-2 rounded-full border border-amber-400/40 bg-slate-950/90 px-3 py-2 text-xs font-semibold text-amber-200 elev-3 backdrop-blur-xl transition hover:border-amber-300/70 hover:text-amber-100"
         onClick={toggleVisible}
-        aria-label="Show Alpha lion companion"
+        aria-label="Show Phoenix lion companion"
       >
         <span className="text-base">🦁</span>
         <span>Show lion</span>
@@ -878,7 +878,7 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
-        aria-label={`${skin.label} Alpha lion companion: ${displayLabel}. Click to pet, double-click to roar, drag to move, right-click for controls.`}
+        aria-label={`${skin.label} Phoenix lion companion: ${displayLabel}. Click to pet, double-click to roar, drag to move, right-click for controls.`}
       >
         <LionIllustration state={state} action={action} skinId={settings.skin} />
         <span className="lion-pet-nameplate">
@@ -906,7 +906,7 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
           toggleVisible();
         }}
         title="Hide the lion for now"
-        aria-label="Hide the Alpha lion companion"
+        aria-label="Hide the Phoenix lion companion"
       >
         <X className="size-3" aria-hidden="true" />
       </button>

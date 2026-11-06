@@ -90,7 +90,7 @@ export function AgentsSection(props: { enabled: boolean | null }) {
           title={notReported ? "Agent management status was not reported" : AGENTS_API_DISABLED_VIEW.title}
           hint={
             notReported
-              ? "The Gateway did not answer which capabilities are enabled, so Alpha cannot tell whether this is on or off. Check the Gateway connection, then reload."
+              ? "The Gateway did not answer which capabilities are enabled, so Phoenix cannot tell whether this is on or off. Check the Gateway connection, then reload."
               : AGENTS_API_DISABLED_VIEW.hint
           }
         />

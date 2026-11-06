@@ -7,7 +7,7 @@ import { branding } from "./branding";
  * somebody used to be labelled `Lead Agent` — an internal architecture term
  * (the orchestrating agent of `alpha.agents.lead_agent`) leaking into the
  * product as if it were a name. It is now the product's own name and face: the
- * default agent is named **Alpha** and carries the lion mark, because on a
+ * default agent is named **Phoenix** and carries the lion mark, because on a
  * fresh install, for every user of this project, that is exactly who they are
  * talking to.
  *
@@ -20,14 +20,14 @@ import { branding } from "./branding";
  *   forgets the other shows up as a failing test rather than as a half-renamed
  *   UI.
  * - **A path out of `branding.icons`, not an import of
- *   `assets/images/alpha.png`.** That poster carries the "ALPHA" wordmark and
- *   the AUTONOMOUS · INTELLIGENT · EVOLVING tagline, which are illegible at a
+ *   `assets/images/phoenix.png`.** That poster carries the "PHOENIX" wordmark,
+ *   which is illegible at a
  *   24px avatar; the generated marks are crops of that same poster with the
  *   type removed, so this is the same lion. It also keeps this module free of
  *   asset imports, which the client test transpiler does not resolve — every
  *   value here must be readable by `node --test`.
  */
-export const DEFAULT_AGENT_NAME = "Alpha";
+export const DEFAULT_AGENT_NAME = "Phoenix";
 
 /**
  * The default agent's avatar: the lion mark, type-free, generated from the one

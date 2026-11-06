@@ -189,7 +189,7 @@ function ChainRowView(props: { order: number | null; name: string; version: stri
             {props.priority === null ? "priority not reported" : `priority ${props.priority}`}
           </Badge>
           {props.firstParty === true && (
-            <Badge tone="blue" title="Registered through Alpha's own trusted path">
+            <Badge tone="blue" title="Registered through Phoenix's own trusted path">
               first-party
             </Badge>
           )}

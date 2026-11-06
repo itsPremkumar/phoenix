@@ -207,7 +207,7 @@ export function BotGlyph(props: { initials: string; avatar: string; presence: Pr
 
 /**
  * The default agent's avatar — so "no specialist selected" is a named state
- * with a face, not an absence: Alpha, the lion.
+ * with a face, not an absence: Phoenix, the lion.
  */
 export function LeadGlyph(props: { className?: string }) {
   return (

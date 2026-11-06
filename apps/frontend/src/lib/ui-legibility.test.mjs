@@ -360,7 +360,7 @@ test("every named measurement spells out what it is", () => {
   const text = visibleText(render(HEALTHY));
   // The nouns that were `display: none` in the live DOM.
   for (const noun of [
-    "Alpha",
+    "Phoenix",
     "RAM",
     "CPU",
     "runs",
