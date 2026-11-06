@@ -268,7 +268,8 @@ pub fn parse_binding(
     let mut modifiers = KeyModifiers::empty();
     let mut named: Option<String> = None;
     for part in binding.split('+') {
-        match part.trim().to_ascii_lowercase().as_str() {
+        let normalized = part.trim().to_ascii_lowercase();
+        match normalized.as_str() {
             "ctrl" | "control" => modifiers |= KeyModifiers::CONTROL,
             "alt" => modifiers |= KeyModifiers::ALT,
             "shift" => modifiers |= KeyModifiers::SHIFT,
