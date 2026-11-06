@@ -156,6 +156,21 @@ members = [
     "crates/plugins/work/phoenix-groupchat",
     "crates/compat/storage/phoenix-artifact",
     "crates/plugins/agents/phoenix-agent-eye",
+    "crates/plugins/memory/phoenix-session-format",
+    "crates/plugins/memory/phoenix-session-projection",
+    "crates/plugins/memory/phoenix-session-query",
+    "crates/plugins/tools/phoenix-spill",
+    "crates/plugins/tools/phoenix-todo",
+    "crates/plugins/tools/phoenix-lsp",
+    "crates/plugins/governance/phoenix-guard",
+    "crates/plugins/governance/phoenix-questions",
+    "crates/plugins/governance/phoenix-settings",
+    "crates/plugins/governance/phoenix-credentials",
+    "crates/plugins/governance/phoenix-session-policy",
+    "crates/plugins/work/phoenix-deliverables",
+    "crates/plugins/memory/phoenix-session-insight",
+    "crates/plugins/scheduling/phoenix-jobs",
+    "crates/plugins/delegation/phoenix-subagent-control",
 ]
 
 [workspace.package]
@@ -207,6 +222,7 @@ phoenix-evals = { path = "crates/plugins/governance/phoenix-evals" }
 phoenix-gateway = { path = "crates/plugins/protocols/phoenix-gateway" }
 phoenix-plugins = { path = "crates/kernel/phoenix-plugins" }
 phoenix-plugin-sdk = { path = "crates/kernel/phoenix-plugin-sdk" }
+phoenix-session-format = { path = "crates/plugins/memory/phoenix-session-format" }
 phoenix-superagent = { path = "crates/plugins/proactive/phoenix-superagent" }
 phoenix-mcp = { path = "crates/plugins/tools/phoenix-mcp" }
 phoenix-hooks = { path = "crates/plugins/governance/phoenix-hooks" }

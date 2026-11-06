@@ -1,0 +1,20 @@
+[package]
+name = "phoenix-session-projection"
+description = "Session projections: pure fold units with consistent snapshots and a change feed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+phoenix-plugin-sdk.workspace = true
+phoenix-session-format.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
