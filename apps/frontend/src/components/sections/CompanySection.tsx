@@ -135,7 +135,7 @@ export function CompanySection(props: {
    */
   useEffect(() => {
     const request = props.openCompanyRequest;
-    if (!request) return;
+    if (!request || directory === "workspaces") return;
     if (companies.some((c) => c.company_id === request.companyId)) {
       setSelectedId(request.companyId);
       setPanel("overview");
@@ -147,7 +147,7 @@ export function CompanySection(props: {
     }
     props.onOpenCompanyRequestHandled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.openCompanyRequest, companies]);
+  }, [props.openCompanyRequest, companies, directory]);
 
   if (directory === "workspaces") {
     return (
@@ -160,7 +160,10 @@ export function CompanySection(props: {
           </Btn>
         }
       >
-        <CompanyWorkspacePanel />
+        <CompanyWorkspacePanel
+          openCompanyRequest={props.openCompanyRequest}
+          onOpenCompanyRequestHandled={props.onOpenCompanyRequestHandled}
+        />
       </Section>
     );
   }
