@@ -900,22 +900,18 @@ export default function ChatView({
   const [companyOpenRequest, setCompanyOpenRequest] = useState<{
     companyId: string;
     nonce: number;
+    panel?: "overview" | "workforce" | "work" | "projects" | "groups" | "budget" | "loop" | "approvals";
   } | null>(null);
   const companyOpenNonceRef = useRef(0);
-  const openCompany = (companyId: string) => {
+  const openCompany = (companyId: string, panel?: "overview" | "workforce" | "work" | "projects" | "groups" | "budget" | "loop" | "approvals") => {
     companyOpenNonceRef.current += 1;
-    setCompanyOpenRequest({ companyId, nonce: companyOpenNonceRef.current });
+    setCompanyOpenRequest({ companyId, nonce: companyOpenNonceRef.current, panel });
     setView("company");
   };
   const openEmployeeBot = (handle: string) => {
-    const bot = bots.find((candidate) => candidate.name.toLowerCase() === handle.toLowerCase());
-    if (!bot) {
-      flash(`Bot profile ${handle} is not present in the roster. Refresh the company workforce to check the latest state.`);
-      return;
-    }
-    setBotsTab("profiles");
-    setInspectedBot(bot);
-    setView("bots");
+    // Employee profile actions use the canonical Bots detail route so the URL
+    // can be bookmarked/shared and opens the same profile as the Bots list.
+    window.location.assign(`/bots/${encodeURIComponent(handle)}`);
   };
   /**
    * A `?project=` query opens that project's full read.
@@ -934,8 +930,15 @@ export default function ChatView({
    * so reloading or copying the link lands on the same project again.
    */
   useEffect(() => {
-    const projectId = new URLSearchParams(window.location.search).get("project");
+    const params = new URLSearchParams(window.location.search);
+    const projectId = params.get("project");
+    const companyId = params.get("company");
     if (projectId) openProjectDetails(projectId);
+    else if (companyId) {
+      const requestedPanel = params.get("panel");
+      const panel = requestedPanel === "workforce" ? "workforce" : undefined;
+      openCompany(companyId, panel);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const voiceViewRef = useRef(view);
@@ -3822,6 +3825,10 @@ export default function ChatView({
                   onOpenProjectBoard={openProjectBoard}
                   onOpenRoom={openRoomDetail}
                   onOpenEmployeeBot={openEmployeeBot}
+                  bots={bots}
+                  botsLoading={botsLoading}
+                  botsError={botsError}
+                  onOpenBots={() => setView("bots")}
                   openCompanyRequest={companyOpenRequest}
                   onOpenCompanyRequestHandled={() => setCompanyOpenRequest(null)}
                 />

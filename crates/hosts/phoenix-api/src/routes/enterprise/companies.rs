@@ -32,7 +32,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 
-use phoenix_core::{GoalId, SpecialistRole, TaskId, TaskState};
+use phoenix_core::{GoalId, TaskId, TaskState};
 use phoenix_storage_surrealdb::company_os::{
     basis, new_id, now_ts, state as company_state, tier, ApprovalRequest, CompanyDoc,
     CompanyMetrics, Employment, ProjectLink, TickRecord, WorkItemLink,
@@ -42,7 +42,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::company_blueprints::{
-    blueprint_for, display_from_handle, slugify_department, Blueprint, Planned, ARCHETYPE_CATALOGUE,
+    blueprint_for, display_from_handle, Blueprint, Planned, ARCHETYPE_CATALOGUE,
 };
 use crate::{api_error, memory_owner_for_principal, AppState, Principal};
 
@@ -435,10 +435,9 @@ pub(crate) async fn list_company_docs(
     Ok(docs)
 }
 
-/// Create a Company OS document in the primary SurrealDB repository. Bot
-/// profiles remain in Phoenix's shared bot repository; newly-created profiles
-/// are archived on batch failure as a compensating action, and the company is
-/// retained in a degraded state for operator repair.
+/// Create a Company OS document in the primary SurrealDB repository. Company
+/// blueprints propose workforce roles; bot profiles are created through Bots
+/// and assigned afterward.
 pub(crate) async fn create_company_doc(
     state: &AppState,
     owner: &str,
@@ -492,56 +491,11 @@ pub(crate) async fn create_company_doc(
     doc.cost.budget_daily_usd = doc.charter.budget_daily_usd;
     doc.loop_policy.daily_cost_ceiling_usd = doc.charter.budget_daily_usd;
 
-    let hire_report = if request.hire {
-        let mut created = Vec::new();
-        let mut reused = Vec::new();
-        let mut failed = Vec::new();
-        for planned in &blueprint.employees {
-            let outcome = hire_into(state, &mut doc, planned).await;
-            if outcome["ok"] == json!(true) {
-                if outcome["already_existed"] == json!(true) {
-                    reused.push(outcome["handle"].clone());
-                } else {
-                    created.push(outcome["handle"].clone());
-                }
-            } else {
-                failed.push(outcome);
-            }
-        }
-        if !failed.is_empty() {
-            // Company-wide creation is not a cross-repository transaction.
-            // Compensate newly-created profiles and keep an explicit degraded
-            // document so neither partial success nor rollback is hidden.
-            for handle in &created {
-                if let Some(handle) = handle.as_str() {
-                    let _ = state
-                        .bots()
-                        .scoped_to(owner)
-                        .archive_bot(
-                            handle,
-                            "Company creation hire batch compensation",
-                            "company_os",
-                        )
-                        .await;
-                }
-            }
-            doc.employments.clear();
-            doc.state = company_state::DEGRADED.to_string();
-        } else {
-            doc.state = company_state::ACTIVE.to_string();
-        }
-        json!({
-            "ok": failed.is_empty(),
-            "created": created,
-            "reused": reused,
-            "failed": failed,
-            "rolled_back": if failed.is_empty() { Vec::<String>::new() } else { created.iter().filter_map(Value::as_str).map(str::to_string).collect() },
-            "rolled_back_entirely": !failed.is_empty(),
-            "profiles_created_count": if failed.is_empty() { created.len() } else { 0 },
-        })
-    } else {
-        json!({ "skipped": true, "reason": "Workforce hiring was not requested." })
-    };
+    let hire_report = json!({
+        "skipped": true,
+        "reason": "Company creation only proposes workforce roles. Create bot profiles through Bots, then assign them from company Workforce.",
+        "proposed_roles": blueprint.employees.len(),
+    });
     doc.touch();
     let repository = state.company_os().ok_or_else(|| {
         fail(
@@ -728,23 +682,6 @@ async fn append_tick(state: &AppState, owner: &str, tick: &TickRecord) -> Result
 // Bot profiles
 // --------------------------------------------------------------------------- //
 
-/// A Phoenix specialist role for a planned hire. The registry only accepts its
-/// own role vocabulary, so a blueprint's job title is mapped through the real
-/// bot template when one exists and falls back to `general` — never to an
-/// invented role.
-fn specialist_role(role_title: &str, bot_template: Option<&str>) -> &'static str {
-    let title = role_title.trim().to_lowercase();
-    if let Some(role) = SpecialistRole::parse(&title) {
-        return role.as_str();
-    }
-    if let Some(template) = bot_template {
-        if let Some(role) = SpecialistRole::parse(template.trim()) {
-            return role.as_str();
-        }
-    }
-    "general"
-}
-
 fn parse_json_list(raw: &str) -> Vec<String> {
     serde_json::from_str(raw).unwrap_or_default()
 }
@@ -792,17 +729,12 @@ fn hire_outcome(
     })
 }
 
-/// Ensure a bot profile exists for this hire, creating it when it does not.
-///
-/// Domain tags are never passed as capabilities: the registry treats every
-/// unrecognised capability as a violation, so a hire carrying free-form tags
-/// would be refused. The requested authority grant is recorded in the profile's
-/// metadata instead, where it is visible without widening the bot's ceiling.
-async fn ensure_bot_profile(
+/// Verify the canonical owner-scoped bot profile exists before assignment.
+async fn existing_bot_profile(
     state: &AppState,
     doc: &CompanyDoc,
     planned: &Planned,
-) -> Result<bool, Value> {
+) -> Result<(), Value> {
     let handle = planned.handle.trim().to_lowercase();
     if handle.is_empty() {
         return Err(hire_outcome(
@@ -813,69 +745,25 @@ async fn ensure_bot_profile(
             false,
         ));
     }
-    match state
-        .bots()
-        .scoped_to(&doc.owner_id)
-        .get_bot_by_name(&handle)
-        .await
-    {
-        Ok(Some(_)) => return Ok(true),
-        Ok(None) => {}
-        Err(error) => {
-            return Err(hire_outcome(
-                &handle,
-                false,
-                false,
-                &error.to_string(),
-                false,
-            ));
-        }
-    }
-    let display_name = if planned.display_name.is_empty() {
-        display_from_handle(&handle)
-    } else {
-        planned.display_name.clone()
-    };
-    let department = slugify_department(&planned.unit_name);
-    let metadata = json!({
-        "company_os": {
-            "company_id": doc.company_id,
-            "role_title": planned.role_title,
-            "unit": planned.unit_name,
-            "authority_grant": planned.authority_grant,
-        }
-    });
-    match state
-        .bots()
-        .scoped_to(&doc.owner_id)
-        .create_bot(
-            &handle,
-            Some(&display_name),
-            specialist_role(&planned.role_title, planned.bot_template.as_deref()),
-            None,
-            None,
-            Some(&department),
-            &[],
-            &[],
-            &[],
-            None,
-            planned.max_concurrent_assignments.clamp(1, 8),
-            Some(&metadata),
-            "company_os",
-        )
-        .await
-    {
-        Ok(_) => Ok(false),
-        Err(error) => Err(hire_outcome(
+    match state.bots().scoped_to(&doc.owner_id).get_bot_by_name(&handle).await {
+        Ok(Some(bot)) if bot.state != "archived" => Ok(()),
+        Ok(Some(_)) => Err(hire_outcome(
             &handle,
             false,
             false,
-            &error.to_string(),
+            "Archived bot profiles cannot be assigned. Restore the profile through Bots first.",
             false,
         )),
+        Ok(None) => Err(hire_outcome(
+            &handle,
+            false,
+            false,
+            "No existing bot profile has this handle. Create it through Bots, then assign it to the company.",
+            false,
+        )),
+        Err(error) => Err(hire_outcome(&handle, false, false, &error.to_string(), false)),
     }
 }
-
 /// A backup holder for a new hire: a peer in the same unit, else none.
 fn first_backup(doc: &CompanyDoc, unit_id: Option<&str>, handle: &str) -> Option<String> {
     doc.employments
@@ -888,11 +776,8 @@ fn first_backup(doc: &CompanyDoc, unit_id: Option<&str>, handle: &str) -> Option
         .map(|peer| peer.agent_handle.clone())
 }
 
-/// Resolve (creating when absent) the unit and role a hire names, then hire:
-/// create or reuse the bot profile, append the employment, and make this hire
-/// the unit's lead when the unit has none. Returns the outcome Alpha returns;
-/// the caller decides the HTTP status and always saves the document, because a
-/// refused hire still committed its unit and role.
+/// Resolve the unit and role an assignment names, link the existing bot profile,
+/// append the employment, and make it the unit lead when the unit has none.
 async fn hire_into(state: &AppState, doc: &mut CompanyDoc, planned: &Planned) -> Value {
     // Unit by name (case-insensitive), created when absent.
     let unit_id = {
@@ -952,10 +837,19 @@ async fn hire_into(state: &AppState, doc: &mut CompanyDoc, planned: &Planned) ->
     };
 
     let handle = planned.handle.trim().to_lowercase();
-    match ensure_bot_profile(state, doc, planned).await {
+    match existing_bot_profile(state, doc, planned).await {
         Err(outcome) => return outcome,
-        Ok(already_existed) => {
-            if doc.employment(&handle).is_none() {
+        Ok(()) => {
+            if doc.employment(&handle).is_some() {
+                return hire_outcome(
+                    &handle,
+                    false,
+                    true,
+                    "This bot already has an employment record in this company.",
+                    false,
+                );
+            }
+            {
                 let backup = first_backup(doc, Some(&unit_id), &handle);
                 doc.employments.push(Employment {
                     employment_id: new_id("emp"),
@@ -979,12 +873,13 @@ async fn hire_into(state: &AppState, doc: &mut CompanyDoc, planned: &Planned) ->
                     unit.lead_agent_handle = Some(handle.clone());
                 }
             }
-            let reason = if already_existed {
-                "Reused an existing bot profile."
-            } else {
-                ""
-            };
-            return hire_outcome(&handle, true, already_existed, reason, false);
+            return hire_outcome(
+                &handle,
+                true,
+                true,
+                "Assigned the existing bot profile.",
+                false,
+            );
         }
     }
 }
@@ -2080,7 +1975,7 @@ fn default_tier() -> String {
 }
 
 fn default_hire() -> bool {
-    true
+    false
 }
 
 fn default_currency() -> String {
@@ -3908,137 +3803,15 @@ pub(crate) async fn hire_alpha(
 }
 
 async fn clone_employee(
-    State(state): State<AppState>,
-    Path(slug): Path<String>,
-    principal: Principal,
-    Json(body): Json<CloneRequest>,
+    State(_state): State<AppState>,
+    Path(_slug): Path<String>,
+    _principal: Principal,
+    Json(_body): Json<CloneRequest>,
 ) -> Response {
-    let owner = owner_of(&principal);
-    let mut doc = match load_company(&state, &owner, &slug).await {
-        Ok(doc) => doc,
-        Err(error) => return respond(error),
-    };
-    let source = body.source.trim().to_lowercase();
-    let target = body.handle.trim().to_lowercase();
-    let refused = |reason: String| (StatusCode::CONFLICT, reason);
-
-    if target.is_empty() {
-        let (status, reason) = refused("A clone needs a non-empty handle.".to_string());
-        return respond(fail(status, reason));
-    }
-    let source_bot = match state
-        .bots()
-        .scoped_to(&doc.owner_id)
-        .get_bot_by_name(&source)
-        .await
-    {
-        Ok(Some(bot)) => bot,
-        Ok(None) => {
-            return respond(fail(
-                StatusCode::CONFLICT,
-                format!("Source agent '{source}' does not exist."),
-            ));
-        }
-        Err(error) => {
-            return respond(fail(
-                StatusCode::SERVICE_UNAVAILABLE,
-                format!("The bot registry could not be read: {error}"),
-            ));
-        }
-    };
-    let source_employment = doc.employment(&source).cloned();
-    let display_name = body
-        .display_name
-        .clone()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| display_from_handle(&target));
-    let role = body.role.clone().unwrap_or_else(|| source_bot.role.clone());
-    let department = match body.department.as_deref() {
-        Some(department) => slugify_department(department),
-        None => source_bot.department.clone(),
-    };
-    let reports_to = body.reports_to.clone().or_else(|| {
-        source_employment
-            .as_ref()
-            .and_then(|emp| emp.reports_to_handle.clone())
-    });
-    let metadata = source_bot
-        .metadata
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
-
-    // Cloning copies configuration and skills but never memory: the new hire
-    // starts with a clean history, the honest analogue of onboarding a
-    // specialist from a senior colleague's playbook.
-    let bot = match state
-        .bots()
-        .scoped_to(&doc.owner_id)
-        .create_bot(
-            &target,
-            Some(&display_name),
-            specialist_role(&role, None),
-            source_bot.soul.as_deref(),
-            body.model
-                .clone()
-                .as_deref()
-                .or(source_bot.model.as_deref()),
-            Some(&department),
-            &parse_json_list(&source_bot.capabilities),
-            &parse_json_list(&source_bot.toolsets),
-            &parse_json_list(&source_bot.skills),
-            None,
-            source_bot.max_concurrency.clamp(1, 8) as u32,
-            metadata.as_ref(),
-            "company_os",
-        )
-        .await
-    {
-        Ok(bot) => bot,
-        Err(error) => {
-            return respond(fail(StatusCode::CONFLICT, error.to_string()));
-        }
-    };
-    if doc.employment(&target).is_none() {
-        doc.employments.push(Employment {
-            employment_id: new_id("emp"),
-            agent_handle: bot.name.clone(),
-            employment_type: "employee".to_string(),
-            status: "active".to_string(),
-            role_id: source_employment
-                .as_ref()
-                .and_then(|emp| emp.role_id.clone()),
-            unit_id: source_employment
-                .as_ref()
-                .and_then(|emp| emp.unit_id.clone()),
-            reports_to_handle: reports_to,
-            hired_at: now_ts(),
-            // Alpha searches for a peer with the same unit id; a clone's unit is
-            // only carried over through the source employment, and with no unit
-            // match yet the backup is genuinely absent rather than invented.
-            backup_agent_handle: first_backup(&doc, None, &bot.name),
-            review_cadence_days: 30,
-            last_review_at: None,
-            performance_score: None,
-            performance_basis: basis::UNMEASURED.to_string(),
-            notes: String::new(),
-        });
-    }
-    doc.touch();
-    if let Err(error) = save_doc(&state, &doc).await {
-        return respond(error);
-    }
-    let outcome = hire_outcome(
-        &bot.name,
-        true,
-        false,
-        &format!("Cloned from '{source}'."),
-        false,
-    );
-    (
-        StatusCode::CREATED,
-        Json(json!({ "company": company_json(&doc), "outcome": outcome })),
-    )
-        .into_response()
+    respond(fail(
+        StatusCode::CONFLICT,
+        "Company workflows cannot clone bot profiles. Create and configure a bot through Bots, then assign it from the company's Workforce panel.",
+    ))
 }
 
 async fn terminate_employee(
@@ -4053,37 +3826,8 @@ async fn terminate_employee(
         Err(error) => return respond(error),
     };
     let handle = body.handle.trim().to_lowercase();
-    let refused = |reason: String| -> Response { respond(fail(StatusCode::NOT_FOUND, reason)) };
-    let bot = match state
-        .bots()
-        .scoped_to(&doc.owner_id)
-        .get_bot_by_name(&handle)
-        .await
-    {
-        Ok(Some(bot)) => bot,
-        Ok(None) => return refused(format!("No bot profile named '{handle}'.")),
-        Err(error) => {
-            return respond(fail(
-                StatusCode::SERVICE_UNAVAILABLE,
-                format!("The bot registry could not be read: {error}"),
-            ));
-        }
-    };
-    // Retirement is a soft delete that archives in place, so the profile stays
-    // readable as history — the right behaviour for a company record.
-    if let Err(error) = state
-        .bots()
-        .scoped_to(&doc.owner_id)
-        .archive_bot(
-            &bot.id,
-            &format!("Terminated from company '{}'.", doc.name),
-            "company_os",
-        )
-        .await
-    {
-        return refused(error.to_string());
-    }
-
+    // Termination changes only this company's employment relationship. The
+    // canonical bot profile, memory and lifecycle remain owned by Bots.
     let backup = doc
         .employment(&handle)
         .and_then(|emp| emp.backup_agent_handle.clone());

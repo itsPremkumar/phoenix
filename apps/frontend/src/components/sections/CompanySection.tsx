@@ -45,6 +45,7 @@ import { serverReason } from "@/lib/server-reasons";
 import * as api from "@/lib/company";
 import type { CompanySummary, Overview, TickRecord } from "@/lib/company";
 import { CompanyWorkspacePanel } from "@/components/workspace/CompanyWorkspacePanel";
+import type { BotProfile } from "@/types/bots";
 
 type Panel =
   | "overview"
@@ -85,6 +86,11 @@ export function CompanySection(props: {
   onOpenRoom?: (roomName: string) => void;
   /** Open a real company employee bot in the shared Bots workspace. */
   onOpenEmployeeBot?: (handle: string) => void;
+  /** Canonical Bots profiles available for company assignment. */
+  bots?: BotProfile[];
+  botsLoading?: boolean;
+  botsError?: string | null;
+  onOpenBots?: () => void;
   /**
    * One-shot request from another surface (a project card's company badge, the
    * project hub's company panel) to select ONE company here.
@@ -93,7 +99,7 @@ export function CompanySection(props: {
    * so a bare view switch would land on someone else's portfolio and the
    * operator would have to find the right row by hand.
    */
-  openCompanyRequest?: { companyId: string; nonce: number } | null;
+  openCompanyRequest?: { companyId: string; nonce: number; panel?: Panel } | null;
   /** Acknowledge the request above, so it cannot re-fire on the next mount. */
   onOpenCompanyRequestHandled?: () => void;
 }) {
@@ -144,7 +150,7 @@ export function CompanySection(props: {
     if (!request || directory === "workspaces") return;
     if (companies.some((c) => c.company_id === request.companyId)) {
       setSelectedId(request.companyId);
-      setPanel("overview");
+      setPanel(request.panel ?? "overview");
       setRequestError(null);
     } else {
       setRequestError(
@@ -254,6 +260,10 @@ export function CompanySection(props: {
                 onOpenProjectBoard={props.onOpenProjectBoard}
                 onOpenRoom={props.onOpenRoom}
                 onOpenEmployeeBot={props.onOpenEmployeeBot}
+                bots={props.bots}
+                botsLoading={props.botsLoading}
+                botsError={props.botsError}
+                onOpenBots={props.onOpenBots}
               />
             )}
           </>
@@ -273,6 +283,10 @@ function CompanyDetail({
   onOpenProjectBoard,
   onOpenRoom,
   onOpenEmployeeBot,
+  bots,
+  botsLoading,
+  botsError,
+  onOpenBots,
 }: {
   companyId: string;
   panel: Panel;
@@ -283,6 +297,10 @@ function CompanyDetail({
   onOpenProjectBoard?: (projectId: string) => void;
   onOpenRoom?: (roomName: string) => void;
   onOpenEmployeeBot?: (handle: string) => void;
+  bots?: BotProfile[];
+  botsLoading?: boolean;
+  botsError?: string | null;
+  onOpenBots?: () => void;
 }) {
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -361,6 +379,10 @@ function CompanyDetail({
           data={data}
           onReload={reload}
           onOpenEmployeeBot={onOpenEmployeeBot}
+          bots={bots}
+          botsLoading={botsLoading}
+          botsError={botsError}
+          onOpenBots={onOpenBots}
         />
       )}
       {panel === "work" && <WorkPanel data={data} onReload={reload} />}
@@ -525,10 +547,18 @@ function WorkforcePanel({
   data,
   onReload,
   onOpenEmployeeBot,
+  bots = [],
+  botsLoading = false,
+  botsError = null,
+  onOpenBots,
 }: {
   data: Overview;
   onReload: () => Promise<void>;
   onOpenEmployeeBot?: (handle: string) => void;
+  bots?: BotProfile[];
+  botsLoading?: boolean;
+  botsError?: string | null;
+  onOpenBots?: () => void;
 }) {
   const [handle, setHandle] = useState("");
   const [role, setRole] = useState("");
@@ -536,6 +566,11 @@ function WorkforcePanel({
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const roster = data.workforce;
+  const availableBots = bots.filter(
+    (bot) => !data.company.employments.some(
+      (employment) => employment.status === "active" && employment.agent_handle.toLowerCase() === bot.name.toLowerCase(),
+    ),
+  );
 
   const hire = async () => {
     setBusy(true);
@@ -575,11 +610,16 @@ function WorkforcePanel({
 
       <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-2">
         <div className="text-[11px] uppercase tracking-wide text-muted-foreground flex items-center gap-1.5">
-          <Users className="size-3" /> Hire
+          <Users className="size-3" /> Assign an existing bot
         </div>
         <div className="grid gap-2 sm:grid-cols-3">
-          <Field label="Handle">
-            <input value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="e.g. data-lead" className={inputCls} />
+          <Field label="Bot profile">
+            <select value={handle} onChange={(e) => setHandle(e.target.value)} className={inputCls} disabled={botsLoading || !!botsError || availableBots.length === 0}>
+              <option value="">{botsLoading ? "Loading bot profiles…" : botsError ? "Bot profiles unavailable" : "Select a bot"}</option>
+              {availableBots.map((bot) => (
+                <option key={bot.name} value={bot.name}>{bot.display_name || bot.name} (@{bot.name})</option>
+              ))}
+            </select>
           </Field>
           <Field label="Role">
             <input value={role} onChange={(e) => setRole(e.target.value)} placeholder="Senior Data Engineer" className={inputCls} />
@@ -588,14 +628,21 @@ function WorkforcePanel({
             <input value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="Engineering" className={inputCls} />
           </Field>
         </div>
-        <Btn onClick={hire} disabled={busy || !handle || !role || !unit}>
-          {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />} Hire
+        <Btn onClick={hire} disabled={busy || !handle || !role || !unit || !!botsError}>
+          {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />} Assign bot
         </Btn>
+        {botsError ? <Notice message={`Bot profiles could not be loaded: ${botsError}`} tone="warn" /> : null}
+        {!botsLoading && !botsError && availableBots.length === 0 && (
+          <div className="text-[11px] text-muted-foreground">
+            No unassigned bot profiles are available. Create one in Bots first.
+            {onOpenBots && <button type="button" onClick={onOpenBots} className="ml-1 text-primary hover:underline">Open Bots</button>}
+          </div>
+        )}
       </div>
 
       <div className="space-y-1.5">
         {data.company.employments.length === 0 ? (
-          <EmptyState title="No employees yet" hint="Hire above, or create the company with hiring enabled." />
+          <EmptyState title="No employees yet" hint="Create a bot profile through Bots, then assign it above." />
         ) : (
           data.company.employments.map((e) => (
             <div key={e.employment_id} className="rounded-xl border border-border/60 bg-card/40 p-3 flex items-center gap-3">
@@ -621,15 +668,6 @@ function WorkforcePanel({
                 )}
               </div>
               <div className="flex gap-1.5">
-                <Btn
-                  variant="ghost"
-                  onClick={async () => {
-                    await api.cloneEmployee(data.company.company_id, { source: e.agent_handle, handle: `${e.agent_handle}-2` });
-                    await onReload();
-                  }}
-                >
-                  Clone
-                </Btn>
                 <Btn
                   variant="ghost"
                   onClick={async () => {
@@ -1184,7 +1222,6 @@ function NewCompanyForm({ onCreated }: { onCreated: () => Promise<void> }) {
   const [archetypes, setArchetypes] = useState<api.CompanyArchetype[]>([]);
   const [archetype, setArchetype] = useState<string | null>(null);
   const [budget, setBudget] = useState("");
-  const [hire, setHire] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [preview, setPreview] = useState<Record<string, unknown> | null>(null);
@@ -1221,7 +1258,7 @@ function NewCompanyForm({ onCreated }: { onCreated: () => Promise<void> }) {
         name: name || "Autonomous Company",
         archetype,
         budget_daily_usd: budget.trim() === "" ? null : Number(budget),
-        hire,
+        hire: false,
       });
       await onCreated();
     } catch (e) {
@@ -1263,10 +1300,9 @@ function NewCompanyForm({ onCreated }: { onCreated: () => Promise<void> }) {
           <input value={budget} onChange={(e) => setBudget(e.target.value)} inputMode="decimal" placeholder="5.00" className={inputCls} />
         </Field>
       </div>
-      <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
-        <input type="checkbox" checked={hire} onChange={(e) => setHire(e.target.checked)} />
-        Hire the proposed workforce immediately (each hire is transactional — a failure rolls the whole batch back)
-      </label>
+      <p className="text-[11px] text-muted-foreground">
+        The org chart proposes roles only. Create and configure bots through Bots, then assign them from the company Workforce panel.
+      </p>
       <div className="flex gap-2">
         <Btn variant="ghost" onClick={doPreview} disabled={prompt.length < 5}>
           Preview org chart

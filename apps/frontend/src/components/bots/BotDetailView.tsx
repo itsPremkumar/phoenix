@@ -621,7 +621,15 @@ export function BotDetailView({ name }: { name: string }) {
                       return (
                         <li key={row.company_id} className="rounded-lg border border-border/60 p-2 text-xs">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-medium">{row.name || row.company_id}</span>
+                            <Link
+                              href={workspaceViewUrl("company", "/", {
+                                company: row.company_id,
+                                panel: "workforce",
+                              })}
+                              className="font-medium text-primary hover:underline"
+                            >
+                              {row.name || row.company_id}
+                            </Link>
                             <VerbatimBadge value={row.archetype || null} empty="archetype not reported" />
                             {/* A terminated employment keeps its own status: "no
                                 longer works here" is not "never worked here". */}
