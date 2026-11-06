@@ -7,4 +7,8 @@ pub mod serve;
 pub mod service;
 pub mod setup;
 pub mod tray;
-pub mod tui;
+
+/// Compatibility path for the CLI TUI command, whose implementation lives under `commands`.
+pub mod tui {
+    pub use crate::commands::tui::*;
+}

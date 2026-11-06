@@ -53,6 +53,32 @@ implemented. Verify the current code and tests before reporting status.
   readiness. A route or plugin registry entry alone does not prove end-to-end
   wiring.
 
+## CLI and terminal UI boundary
+
+- `phoenix-cli` owns process startup, command parsing, configuration loading,
+  runtime composition, and server lifecycle. Keep `phoenix tui` as a CLI entry
+  point, but put its adapter under the CLI command surface, not `server/`.
+- `phoenix-agent-terminal-ui` owns interactive agent screens and input;
+  `phoenix-tui` owns reusable terminal presentation primitives. Keep the UI
+  independent of CLI/server internals and connect it through a narrow runtime
+  or session interface.
+- Preserve existing CLI/TUI behavior, config keys, approvals, sessions, exit
+  behavior, and compatibility APIs during staged consolidation. Inventory
+  callers and feature behavior before moving code; do not remove compatibility
+  crates as part of the initial migration.
+- `phoenix-unified-exec` is a tool/process/PTY execution backend, not UI code.
+  Keep execution and its security controls behind the existing tool/runtime
+  path; a terminal UI may consume tool events but must not absorb execution.
+- Treat terminal restoration on errors, panic, suspend, and normal exit as a
+  migration gate. Verify approval decisions continue through the same policy
+  and audit path as other agent execution.
+- Align Ratatui/Crossterm versions deliberately at crate boundaries. Do not
+  downgrade the desktop TUI dependencies to preserve a duplicate CLI UI.
+- Compare theme APIs before consolidating them. Reuse `phoenix-tui` palette
+  roles and `UiTheme` where they fit; retain product-specific theme behavior
+  through an explicit mapping or extension rather than assuming a shared
+  `Theme` type already exists.
+
 ## Change rules
 
 - Preserve existing files, public APIs, and behavior unless the user explicitly

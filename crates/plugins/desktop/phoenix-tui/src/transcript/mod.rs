@@ -1,21 +1,17 @@
-//! `phoenix tui` — the terminal interface over the Phoenix agent runtime.
+//! The interactive transcript surface: rows, composer, status bar, themes,
+//! keymap, and the pending-approval prompt state.
 //!
-//! A ratatui front-end with a scrollable transcript, a streaming assistant pane, a
-//! composer, slash commands, an approval prompt and a status bar. A turn runs
-//! through the same `AgentRunner` the exec pipeline uses, so the tool policy,
-//! approvals and interruption behave identically.
+//! This is the presentation state a terminal driver renders and mutates; it
+//! knows nothing about the host runtime. A driver (today `phoenix tui`'s event
+//! loop in the CLI) owns an [`App`], feeds it submitted lines and streamed
+//! events, and draws it with [`draw`] on every frame. The [`App`] fields are
+//! the driver's state: the module keeps the slash-command vocabulary and
+//! rendering, the driver keeps input, sessions, and approvals.
 
-use anyhow::Result;
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use phoenix_agent::AgentRunner;
-use phoenix_config::Config;
-use phoenix_core::ThreadId;
 use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
-use ratatui::DefaultTerminal;
-use std::sync::Arc;
 
 /// A row in the transcript.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +31,7 @@ pub enum Row {
 }
 
 impl Row {
-    fn render(&self, theme: Theme) -> Line<'static> {
+    pub fn render(&self, theme: Theme) -> Line<'static> {
         match self {
             Row::Notice(text) => Line::from(Span::styled(
                 text.clone(),
@@ -141,38 +137,41 @@ impl Theme {
 }
 
 /// The TUI state.
+///
+/// The fields are the driver's state: the terminal driver reads and mutates
+/// them between frames, while [`App::submit`] owns the slash-command
+/// vocabulary that must never reach the model.
 pub struct App {
-    rows: Vec<Row>,
-    composer: String,
-    status: String,
-    model: String,
-    thread_id: ThreadId,
-    pending_approval: Option<PendingApproval>,
-    should_quit: bool,
+    pub rows: Vec<Row>,
+    pub composer: String,
+    pub status: String,
+    pub model: String,
+    pub pending_approval: Option<PendingApproval>,
+    pub should_quit: bool,
     /// A model the operator asked for with `/model`; the turn loop applies it to the runner
     /// before the next turn. The TUI cannot specialise the runner itself.
-    requested_model: Option<String>,
+    pub requested_model: Option<String>,
     /// Whether `/insights` asked for a usage report, optionally scoped to one run id. The
     /// event loop owns the store, so it renders the report instead of the App.
-    insights_request: Option<Option<String>>,
+    pub insights_request: Option<Option<String>>,
     /// The model ids and aliases `/model` accepts. An empty list accepts any name, which is
     /// only the case in tests and in a configuration with no `[[models]]`.
-    known_models: Vec<String>,
+    pub known_models: Vec<String>,
     /// The text of the assistant row that is currently streaming.
-    streaming: Option<String>,
+    pub streaming: Option<String>,
     /// How far the transcript is scrolled back from the tail (`0` is the tail).
-    scroll: usize,
+    pub scroll: usize,
     /// The last turn's diff, shown in the diff pane.
-    diff: Option<String>,
+    pub diff: Option<String>,
     /// Every turn's diff, oldest first. The pane shows all of them with a turn header, so a
     /// review after several turns does not lose the earlier changes.
-    diff_history: Vec<String>,
+    pub diff_history: Vec<String>,
     /// Whether the diff pane is visible.
-    show_diff: bool,
+    pub show_diff: bool,
     /// The colours in use.
-    theme: Theme,
+    pub theme: Theme,
     /// The keymap: the action bound to a key.
-    keymap: Keymap,
+    pub keymap: Keymap,
 }
 
 /// The keymap of the interface.
@@ -222,10 +221,102 @@ impl Keymap {
             }
         }
     }
+
+    /// The key an action fires on. A configured binding that does not parse
+    /// falls back to the action's default, so a typo can never strand an
+    /// action.
+    pub fn binding(
+        &self,
+        action: KeyAction,
+    ) -> (crossterm::event::KeyCode, crossterm::event::KeyModifiers) {
+        let (default, configured) = match action {
+            KeyAction::Newline => ("alt+enter", &self.newline),
+            KeyAction::Send => ("enter", &self.send),
+            KeyAction::PageUp => ("pageup", &self.page_up),
+            KeyAction::PageDown => ("pagedown", &self.page_down),
+            KeyAction::ToggleDiff => ("ctrl+d", &self.toggle_diff),
+            KeyAction::Quit => ("ctrl+c", &self.quit),
+        };
+        parse_binding(configured)
+            .unwrap_or_else(|| parse_binding(default).expect("the default bindings parse"))
+    }
+}
+
+/// The actions an operator can rebind through `[tui] keymap`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyAction {
+    /// Insert a line break in the composer.
+    Newline,
+    /// Send the composer.
+    Send,
+    /// Scroll the transcript one page back.
+    PageUp,
+    /// Scroll the transcript one page forward.
+    PageDown,
+    /// Toggle the diff pane.
+    ToggleDiff,
+    /// Quit (or interrupt the active turn).
+    Quit,
+}
+
+/// Parse a key binding like `ctrl+d`, `alt+enter`, `shift+tab`, `pageup`, or a
+/// single character.
+pub fn parse_binding(
+    binding: &str,
+) -> Option<(crossterm::event::KeyCode, crossterm::event::KeyModifiers)> {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    let mut modifiers = KeyModifiers::empty();
+    let mut named: Option<&str> = None;
+    for part in binding.split('+') {
+        match part.trim().to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => modifiers |= KeyModifiers::CONTROL,
+            "alt" => modifiers |= KeyModifiers::ALT,
+            "shift" => modifiers |= KeyModifiers::SHIFT,
+            "super" | "cmd" | "meta" => modifiers |= KeyModifiers::SUPER,
+            name if named.is_none() => named = Some(name),
+            _ => return None,
+        }
+    }
+    let name = named?;
+    let code = match name {
+        "enter" | "return" => KeyCode::Enter,
+        "esc" | "escape" => KeyCode::Esc,
+        "tab" => KeyCode::Tab,
+        "backtab" => KeyCode::BackTab,
+        "backspace" => KeyCode::Backspace,
+        "delete" | "del" => KeyCode::Delete,
+        "insert" => KeyCode::Insert,
+        "pageup" | "page-up" | "pgup" => KeyCode::PageUp,
+        "pagedown" | "page-down" | "pgdn" => KeyCode::PageDown,
+        "home" => KeyCode::Home,
+        "end" => KeyCode::End,
+        "up" => KeyCode::Up,
+        "down" => KeyCode::Down,
+        "left" => KeyCode::Left,
+        "right" => KeyCode::Right,
+        "space" => KeyCode::Char(' '),
+        "f1" => KeyCode::F(1),
+        "f2" => KeyCode::F(2),
+        "f3" => KeyCode::F(3),
+        "f4" => KeyCode::F(4),
+        "f5" => KeyCode::F(5),
+        "f6" => KeyCode::F(6),
+        "f7" => KeyCode::F(7),
+        "f8" => KeyCode::F(8),
+        "f9" => KeyCode::F(9),
+        "f10" => KeyCode::F(10),
+        "f11" => KeyCode::F(11),
+        "f12" => KeyCode::F(12),
+        single if single.chars().count() == 1 => {
+            KeyCode::Char(single.chars().next().expect("one character"))
+        }
+        _ => return None,
+    };
+    Some((code, modifiers))
 }
 
 impl App {
-    fn new(model: String) -> Self {
+    pub fn new(model: String) -> Self {
         Self {
             rows: vec![Row::Notice(
                 "Phoenix TUI. Enter sends a turn; /help lists commands.".into(),
@@ -233,7 +324,6 @@ impl App {
             composer: String::new(),
             status: "ready".into(),
             model,
-            thread_id: ThreadId::new(),
             pending_approval: None,
             should_quit: false,
             requested_model: None,
@@ -277,7 +367,7 @@ impl App {
     }
 
     /// Append a turn's diff. The combined view is what the pane and `/diff` report.
-    fn record_diff(&mut self, diff: String) {
+    pub fn record_diff(&mut self, diff: String) {
         if diff.trim().is_empty() {
             return;
         }
@@ -392,391 +482,50 @@ impl App {
     }
 }
 
-/// Run the terminal interface.
-pub fn run() -> Result<()> {
-    let config = Config::load().unwrap_or_default();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
-    runtime.block_on(run_async(config))
+/// Restore the terminal when the guard's scope unwinds, including through a
+/// panic.
+///
+/// `ratatui::init` installs its own panic hook; this guard is the second line
+/// of defense for every other exit path a driver can take (a returned error, a
+/// panic in a drop path, an early bail). The default restore is
+/// [`ratatui::restore`]; tests inject a counting closure.
+pub struct TerminalRestoreGuard {
+    restore: Option<Box<dyn FnOnce() + Send>>,
 }
 
-async fn run_async(config: Config) -> Result<()> {
-    let (store, _ephemeral) = crate::exec::open_store(&config, false).await?;
-    let usage_sink = Arc::new(crate::usage::StoreUsageSink::new(store.clone()));
-    let models = phoenix_models::build_router(&config, Some(usage_sink), None)
-        .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?;
-    let (tools, _plugin_host, _statuses) =
-        crate::setup::build_tooling(&config, store.clone(), false)
-            .await
-            .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
-    let reviewer = crate::setup::guardian_approval_reviewer(&config, &models);
-    let mut agent = AgentRunner::new(store.clone(), config.clone(), models, tools);
-    if let Some(reviewer) = reviewer {
-        agent = agent.with_approval_reviewer(reviewer);
+impl TerminalRestoreGuard {
+    /// Guard the current scope with the standard ratatui restore.
+    pub fn new() -> Self {
+        Self {
+            restore: Some(Box::new(ratatui::restore)),
+        }
     }
-    let model = config
-        .default_model
-        .clone()
-        .unwrap_or_else(|| "<none>".into());
-    let mut app = App::new(model);
-    let mut known_models = Vec::new();
-    for model in &config.models {
-        known_models.push(model.id.clone());
-        known_models.extend(model.aliases.iter().cloned());
+
+    /// Guard the scope with a caller-supplied restore (test seam).
+    #[cfg(test)]
+    fn with_restore(restore: Box<dyn FnOnce() + Send>) -> Self {
+        Self {
+            restore: Some(restore),
+        }
     }
-    app.set_known_models(known_models);
-    app.configure(
-        Some(&config.orchestrator.tui.theme),
-        &config
-            .orchestrator
-            .tui
-            .keymap
-            .iter()
-            .map(|(action, binding)| (action.clone(), binding.clone()))
-            .collect::<Vec<_>>(),
-    );
-    let mut terminal = ratatui::init();
-    let result = event_loop(&mut terminal, &mut app, &mut agent, &store).await;
-    ratatui::restore();
-    result
 }
 
-async fn event_loop(
-    terminal: &mut DefaultTerminal,
-    app: &mut App,
-    agent: &mut AgentRunner,
-    store: &phoenix_storage_surrealdb::Store,
-) -> Result<()> {
-    // The agent turn runs in the background; the UI polls its events.
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<phoenix_agent::AgentStreamEvent>();
-    let mut running = false;
-    let mut cancel: Option<tokio_util::sync::CancellationToken> = None;
-
-    loop {
-        terminal.draw(|frame| draw(frame, app))?;
-        if event::poll(std::time::Duration::from_millis(50))? {
-            if let Event::Key(key) = event::read()? {
-                if key.kind == KeyEventKind::Press {
-                    // A pending approval is answered with y/n before anything else.
-                    if let Some(approval) = app.pending_approval.clone() {
-                        match key.code {
-                            KeyCode::Char('y') | KeyCode::Char('Y') => {
-                                decide_approval(store, &approval, true).await;
-                                app.pending_approval = None;
-                                app.rows
-                                    .push(Row::Notice(format!("approved `{}`", approval.tool)));
-                            }
-                            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
-                                decide_approval(store, &approval, false).await;
-                                app.pending_approval = None;
-                                app.rows
-                                    .push(Row::Notice(format!("denied `{}`", approval.tool)));
-                            }
-                            _ => {}
-                        }
-                        continue;
-                    }
-                    match (key.code, key.modifiers) {
-                        (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
-                            if let Some(token) = &cancel {
-                                token.cancel();
-                                app.status = "interrupting…".into();
-                            } else {
-                                app.should_quit = true;
-                            }
-                        }
-                        (KeyCode::Char('d'), KeyModifiers::CONTROL) => {
-                            app.show_diff = !app.show_diff;
-                        }
-                        (KeyCode::PageUp, _) => {
-                            app.scroll = app.scroll.saturating_add(10);
-                        }
-                        (KeyCode::PageDown, _) => {
-                            app.scroll = app.scroll.saturating_sub(10);
-                        }
-                        (KeyCode::Home, _) => {
-                            app.scroll = usize::MAX / 2;
-                        }
-                        (KeyCode::End, _) => {
-                            app.scroll = 0;
-                        }
-                        (KeyCode::Enter, KeyModifiers::ALT) => {
-                            // A line break inside the composer; the turn is sent with the
-                            // configured send key.
-                            app.composer.push('\n');
-                        }
-                        (KeyCode::Enter, _) if !running => {
-                            let line = app.composer.clone();
-                            app.composer.clear();
-                            let prompt = app.submit(&line);
-                            // `/insights` is rendered here because the App does not own the
-                            // store; a report never reaches the model.
-                            if let Some(run) = app.take_insights_request() {
-                                match store.list_usage_records(run, 200).await {
-                                    Ok(records) => {
-                                        let report = crate::insights::build(&records);
-                                        for line in crate::insights::render(&report).lines() {
-                                            app.rows.push(Row::Notice(line.to_string()));
-                                        }
-                                    }
-                                    Err(error) => app.rows.push(Row::Error(format!(
-                                        "insights: {}",
-                                        error.public_message()
-                                    ))),
-                                }
-                            }
-                            // `/model <name>` records a request; the runner is specialised here,
-                            // before the next turn, because the App cannot own the runner.
-                            if let Some(model) = app.take_requested_model() {
-                                *agent = agent.specialize(None, Some(model.clone()), None);
-                                app.status = format!("model: {model}");
-                            }
-                            if let Some(prompt) = prompt {
-                                let thread_id = app.thread_id;
-                                let turn_agent = agent.clone();
-                                let tx = tx.clone();
-                                let token = tokio_util::sync::CancellationToken::new();
-                                cancel = Some(token.clone());
-                                running = true;
-                                app.status = "running…".into();
-                                tokio::spawn(async move {
-                                    let mut stream = turn_agent
-                                        .execute_turn_stream_cancellable(thread_id, prompt, token);
-                                    while let Some(event) = stream.recv().await {
-                                        if tx.send(event).is_err() {
-                                            break;
-                                        }
-                                    }
-                                });
-                            }
-                        }
-                        (KeyCode::Enter, _) => {}
-                        (KeyCode::Backspace, _) => {
-                            app.composer.pop();
-                        }
-                        (KeyCode::Char(ch), _) => app.composer.push(ch),
-                        _ => {}
-                    }
-                }
-            }
-        }
-        // Drain the agent events.
-        while let Ok(event) = rx.try_recv() {
-            match event {
-                phoenix_agent::AgentStreamEvent::TextDelta { text, .. } => {
-                    let entry = app.streaming.get_or_insert_with(String::new);
-                    entry.push_str(&text);
-                }
-                phoenix_agent::AgentStreamEvent::ToolCallStarted { tool, .. } => {
-                    if let Some(text) = app.streaming.take() {
-                        app.rows.push(Row::Assistant(text));
-                    }
-                    app.rows.push(Row::Tool {
-                        name: tool,
-                        detail: "running…".into(),
-                    });
-                }
-                phoenix_agent::AgentStreamEvent::ToolCallCompleted { tool, output, .. } => {
-                    let detail = output.lines().next().unwrap_or("").to_string();
-                    if let Some(row) = app
-                        .rows
-                        .iter_mut()
-                        .rev()
-                        .find(|row| matches!(row, Row::Tool { name, .. } if *name == tool))
-                    {
-                        if let Row::Tool { detail: d, .. } = row {
-                            *d = detail;
-                        }
-                    }
-                    // The plan is shown in full: it is the one tool whose whole output
-                    // matters to the operator.
-                    if tool == "update_plan" && !output.is_empty() {
-                        app.rows.push(Row::Plan(output.clone()));
-                    }
-                }
-                phoenix_agent::AgentStreamEvent::Error { message, .. } => {
-                    if let Some(text) = app.streaming.take() {
-                        app.rows.push(Row::Assistant(text));
-                    }
-                    app.rows.push(Row::Error(message));
-                }
-                phoenix_agent::AgentStreamEvent::TurnDiff { unified_diff, .. } => {
-                    app.record_diff(unified_diff);
-                    app.rows.push(Row::Notice("workspace diff recorded".into()));
-                }
-                _ => {}
-            }
-        }
-        if !running {
-            if let Some(text) = app.streaming.take() {
-                if !text.is_empty() {
-                    app.rows.push(Row::Assistant(text));
-                }
-            }
-        }
-        // Detect the end of a turn by watching the persisted run state.
-        if running {
-            let runs = store
-                .list_runs_for_thread(app.thread_id, 1)
-                .await
-                .unwrap_or_default();
-            if let Some(run) = runs.first() {
-                if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") {
-                    running = false;
-                    cancel = None;
-                    app.status = if run.state == "completed" {
-                        "ready".into()
-                    } else {
-                        format!("turn {}", run.state)
-                    };
-                }
-            }
-            // A parked approval is answered from the keyboard.
-            if app.pending_approval.is_none() {
-                let pending = store.list_pending_approvals(10).await.unwrap_or_default();
-                if let Some(row) = pending.first() {
-                    let id = row.id.clone();
-                    let tool = row.tool.clone();
-                    let detail = row
-                        .args_json
-                        .as_deref()
-                        .unwrap_or("")
-                        .chars()
-                        .take(120)
-                        .collect::<String>();
-                    app.pending_approval = Some(PendingApproval {
-                        id,
-                        tool: tool.clone(),
-                        detail,
-                    });
-                    app.status = format!("approval required: {tool} (y/n)");
-                }
-            }
-        }
-        // Drain the agent events.
-        while let Ok(event) = rx.try_recv() {
-            match event {
-                phoenix_agent::AgentStreamEvent::TextDelta { text, .. } => {
-                    let entry = app.streaming.get_or_insert_with(String::new);
-                    entry.push_str(&text);
-                }
-                phoenix_agent::AgentStreamEvent::ToolCallStarted { tool, .. } => {
-                    if let Some(text) = app.streaming.take() {
-                        app.rows.push(Row::Assistant(text));
-                    }
-                    app.rows.push(Row::Tool {
-                        name: tool,
-                        detail: "running…".into(),
-                    });
-                }
-                phoenix_agent::AgentStreamEvent::ToolCallCompleted { tool, output, .. } => {
-                    let detail = output.lines().next().unwrap_or("").to_string();
-                    if let Some(row) = app
-                        .rows
-                        .iter_mut()
-                        .rev()
-                        .find(|row| matches!(row, Row::Tool { name, .. } if *name == tool))
-                    {
-                        if let Row::Tool { detail: d, .. } = row {
-                            *d = detail;
-                        }
-                    }
-                }
-                phoenix_agent::AgentStreamEvent::Error { message, .. } => {
-                    if let Some(text) = app.streaming.take() {
-                        app.rows.push(Row::Assistant(text));
-                    }
-                    app.rows.push(Row::Error(message));
-                }
-                phoenix_agent::AgentStreamEvent::TurnDiff { .. } => {
-                    app.rows.push(Row::Notice("workspace diff recorded".into()));
-                }
-                _ => {}
-            }
-        }
-        if !running {
-            if let Some(text) = app.streaming.take() {
-                if !text.is_empty() {
-                    app.rows.push(Row::Assistant(text));
-                }
-            }
-        }
-        // Detect the end of a turn by watching the persisted run state.
-        if running {
-            let runs = store
-                .list_runs_for_thread(app.thread_id, 1)
-                .await
-                .unwrap_or_default();
-            if let Some(run) = runs.first() {
-                if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") {
-                    running = false;
-                    cancel = None;
-                    app.status = if run.state == "completed" {
-                        "ready".into()
-                    } else {
-                        format!("turn {}", run.state)
-                    };
-                }
-            }
-        }
-        // A parked call keeps its approval request visible until an operator decides.
-        if app.pending_approval.is_none() {
-            if let Ok(pending) = store.list_pending_approvals(10).await {
-                if let Some(approval) = pending.iter().find(|approval| {
-                    approval.thread_id.as_deref() == Some(app.thread_id.to_string().as_str())
-                }) {
-                    let tool = approval.tool.clone();
-                    let detail = approval
-                        .args_json
-                        .as_deref()
-                        .unwrap_or("")
-                        .chars()
-                        .take(120)
-                        .collect::<String>();
-                    app.pending_approval = Some(PendingApproval {
-                        id: approval.id.clone(),
-                        tool: tool.clone(),
-                        detail,
-                    });
-                    app.status = format!("approval required: {tool} (y/n)");
-                }
-            }
-        } else if let Ok(pending) = store.list_pending_approvals(10).await {
-            if !pending.iter().any(|approval| {
-                Some(approval.id.as_str())
-                    == app
-                        .pending_approval
-                        .as_ref()
-                        .map(|pending| pending.id.as_str())
-            }) {
-                app.pending_approval = None;
-            }
-        }
-        if app.should_quit {
-            break;
-        }
+impl Default for TerminalRestoreGuard {
+    fn default() -> Self {
+        Self::new()
     }
-    Ok(())
 }
 
-/// Record an operator decision for a pending approval.
-async fn decide_approval(
-    store: &phoenix_storage_surrealdb::Store,
-    approval: &PendingApproval,
-    allow: bool,
-) {
-    let id: phoenix_core::ApprovalId = match approval.id.parse() {
-        Ok(id) => id,
-        Err(_) => return,
-    };
-    let _ = store
-        .decide_tool_approval(id, allow, "tui", None, None)
-        .await;
+impl Drop for TerminalRestoreGuard {
+    fn drop(&mut self) {
+        if let Some(restore) = self.restore.take() {
+            restore();
+        }
+    }
 }
 
 /// Render the terminal interface.
-fn draw(frame: &mut ratatui::Frame, app: &App) {
+pub fn draw(frame: &mut ratatui::Frame, app: &App) {
     let show_diff = app.show_diff && app.diff.is_some();
     let mut constraints: Vec<Constraint> = vec![Constraint::Min(3), Constraint::Length(3)];
     if show_diff {
@@ -856,8 +605,8 @@ fn draw(frame: &mut ratatui::Frame, app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::backend::TestBackend;
     use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
 
     #[test]
     fn slash_commands_do_not_reach_the_model() {
@@ -886,10 +635,11 @@ mod tests {
     fn the_insights_command_requests_a_report_without_a_turn() {
         let mut app = App::new("m".into());
         assert!(app.submit("/help").is_none());
-        assert!(app
-            .rows
-            .iter()
-            .any(|row| matches!(row, Row::Notice(text) if text.contains("/insights"))));
+        assert!(
+            app.rows
+                .iter()
+                .any(|row| matches!(row, Row::Notice(text) if text.contains("/insights")))
+        );
         assert_eq!(app.submit("/insights"), None);
         assert_eq!(app.take_insights_request(), Some(None));
         assert_eq!(app.take_insights_request(), None);
@@ -974,5 +724,118 @@ mod tests {
         assert!(rendered.contains("Phoenix"));
         assert!(rendered.contains("hello"));
         assert!(rendered.contains("hi"));
+    }
+
+    #[test]
+    fn the_restore_guard_runs_on_panic_unwinding() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let restores = Arc::new(AtomicUsize::new(0));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let restores = Arc::clone(&restores);
+            let _guard = TerminalRestoreGuard::with_restore(Box::new(move || {
+                restores.fetch_add(1, Ordering::SeqCst);
+            }));
+            panic!("the interactive loop unwound");
+        }));
+        assert!(result.is_err());
+        assert_eq!(
+            restores.load(Ordering::SeqCst),
+            1,
+            "the guard restores exactly once during the unwind"
+        );
+    }
+
+    #[test]
+    fn the_restore_guard_runs_on_a_normal_drop() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let restores = Arc::new(AtomicUsize::new(0));
+        {
+            let restores = Arc::clone(&restores);
+            let _guard = TerminalRestoreGuard::with_restore(Box::new(move || {
+                restores.fetch_add(1, Ordering::SeqCst);
+            }));
+        }
+        assert_eq!(restores.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn bindings_parse_modifiers_named_keys_and_characters() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        assert_eq!(
+            parse_binding("ctrl+d"),
+            Some((KeyCode::Char('d'), KeyModifiers::CONTROL))
+        );
+        assert_eq!(
+            parse_binding("alt+enter"),
+            Some((KeyCode::Enter, KeyModifiers::ALT))
+        );
+        assert_eq!(
+            parse_binding("ctrl+shift+tab"),
+            Some((KeyCode::Tab, KeyModifiers::CONTROL | KeyModifiers::SHIFT))
+        );
+        assert_eq!(
+            parse_binding("pageup"),
+            Some((KeyCode::PageUp, KeyModifiers::empty()))
+        );
+        assert_eq!(
+            parse_binding("enter"),
+            Some((KeyCode::Enter, KeyModifiers::empty()))
+        );
+        assert_eq!(
+            parse_binding("j"),
+            Some((KeyCode::Char('j'), KeyModifiers::empty()))
+        );
+        assert_eq!(parse_binding(""), None);
+        assert_eq!(parse_binding("ctrl+alt+enter+j"), None);
+        assert_eq!(parse_binding("notakey"), None);
+    }
+
+    #[test]
+    fn the_default_bindings_match_the_documented_keys() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let keymap = Keymap::default();
+        assert_eq!(
+            keymap.binding(KeyAction::Quit),
+            (KeyCode::Char('c'), KeyModifiers::CONTROL)
+        );
+        assert_eq!(
+            keymap.binding(KeyAction::ToggleDiff),
+            (KeyCode::Char('d'), KeyModifiers::CONTROL)
+        );
+        assert_eq!(
+            keymap.binding(KeyAction::PageUp),
+            (KeyCode::PageUp, KeyModifiers::empty())
+        );
+        assert_eq!(
+            keymap.binding(KeyAction::PageDown),
+            (KeyCode::PageDown, KeyModifiers::empty())
+        );
+        assert_eq!(
+            keymap.binding(KeyAction::Newline),
+            (KeyCode::Enter, KeyModifiers::ALT)
+        );
+        assert_eq!(
+            keymap.binding(KeyAction::Send),
+            (KeyCode::Enter, KeyModifiers::empty())
+        );
+    }
+
+    #[test]
+    fn a_configured_binding_replaces_the_default_and_a_typo_falls_back() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut keymap = Keymap::default();
+        keymap.apply(&[("quit".to_string(), "ctrl+q".to_string())]);
+        assert_eq!(
+            keymap.binding(KeyAction::Quit),
+            (KeyCode::Char('q'), KeyModifiers::CONTROL)
+        );
+        // An unparseable override falls back to the default, never to nothing.
+        keymap.apply(&[("quit".to_string(), "not a key".to_string())]);
+        assert_eq!(
+            keymap.binding(KeyAction::Quit),
+            (KeyCode::Char('c'), KeyModifiers::CONTROL)
+        );
     }
 }

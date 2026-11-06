@@ -1,6 +1,7 @@
 //! Phoenix CLI library exports.
 
 pub mod cli;
+pub mod commands;
 pub mod cognitive;
 pub mod config;
 pub mod governance;

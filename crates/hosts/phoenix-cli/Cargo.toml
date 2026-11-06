@@ -69,8 +69,11 @@ phoenix-scheduler.workspace = true
 phoenix-a2a.workspace = true
 phoenix-mcp.workspace = true
 phoenix-hooks.workspace = true
-ratatui = "0.29"
-crossterm = "0.28"
+ratatui = "0.30"
+crossterm = "0.29"
+phoenix-tui.workspace = true
+phoenix-tui-session.workspace = true
+
 phoenix-security.workspace = true
 phoenix-graph-engine.workspace = true
 phoenix-superagent.workspace = true
@@ -111,3 +114,7 @@ uuid.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 surrealdb.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# The terminal interface's suspend/resume cycle raises SIGTSTP to the process.
+libc = "0.2"
