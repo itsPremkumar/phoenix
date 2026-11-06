@@ -12,6 +12,7 @@ phoenix-bot.workspace = true
 phoenix-channels.workspace = true
 phoenix-cognition.workspace = true
 phoenix-company.workspace = true
+phoenix-company-workspace.workspace = true
 phoenix-config.workspace = true
 phoenix-continuity.workspace = true
 phoenix-concurrency.workspace = true

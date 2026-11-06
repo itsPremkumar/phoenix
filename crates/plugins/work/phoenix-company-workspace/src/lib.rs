@@ -1,0 +1,2940 @@
+//! Multi-company workspace.
+//!
+//! One scoped model for the five surfaces the operator sees: companies, bots,
+//! projects, boards and rooms. A company owns its bots, its projects, its board
+//! and its rooms; every read and every mutation is checked against that
+//! ownership, so two companies on one host cannot see each other's work.
+//!
+//! The company aggregate itself stays in phoenix-company: this crate provisions
+//! it from a blueprint, stores it through the existing repository seam, and adds
+//! the workspace surfaces around it. Cards and chat messages are the canonical
+//! phoenix-kanban and phoenix-messages types, not lookalikes.
+
+pub mod analytics;
+pub mod api;
+pub mod automation;
+pub mod blueprint;
+pub mod bundle;
+pub mod persistence;
+pub mod policy;
+pub mod seed;
+
+pub use analytics::CompanyAnalytics;
+pub use automation::{Action, AutomationRule, AutomationRuleSet, Trigger};
+pub use bundle::CompanyBundle;
+pub use persistence::{
+    KvSnapshotStore, MemorySnapshotStore, SnapshotStore, WorkspaceSnapshot,
+};
+pub use policy::{Capability, CompanyPolicy, Member, Role};
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use phoenix_company::{
+    ApexDirective, CompanyPluginRepository, CompanyRole, CompanySpec, Department, Employment,
+    ReleaseTracker,
+};
+use phoenix_kanban::{BoardMetrics, CardPriority, CardStatus, KanbanBoard, KanbanCard};
+use phoenix_messages::{ChatMessage, GroupRoom, RoomMode};
+use phoenix_plugin_sdk::{
+    PhoenixPlugin, PhoenixTool, PhoenixToolContext, PluginCategory, PluginContext, PluginManifest,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use thiserror::Error;
+
+use crate::automation::{Event, EventContext};
+
+/// The service name.
+pub const WORKSPACE_SERVICE: &str = "company.workspace";
+/// The tool name.
+pub const WORKSPACE_TOOL: &str = "workspace_ops";
+/// The sender id used for operator-authored messages.
+pub const HUMAN: &str = "human";
+/// Cards one bot may hold before the roster marks it overloaded.
+pub const BOT_CAPACITY: usize = 3;
+/// The sender id used by automation and other system records.
+pub const SYSTEM: &str = "system";
+
+/// Why a workspace operation was refused.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum WorkspaceError {
+    /// No company answers to that id or slug.
+    #[error("company {0} is unknown")]
+    UnknownCompany(String),
+    /// The slug is already taken.
+    #[error("company {0} already exists")]
+    DuplicateCompany(String),
+    /// The resource belongs to another company.
+    #[error("{resource} {id} does not belong to company {company}")]
+    ForeignResource {
+        /// Resource family.
+        resource: &'static str,
+        /// Offending id.
+        id: String,
+        /// Company that owns it.
+        company: String,
+    },
+    /// No bot answers to that id in this company.
+    #[error("bot {0} is unknown in this company")]
+    UnknownBot(String),
+    /// No project answers to that id in this company.
+    #[error("project {0} is unknown in this company")]
+    UnknownProject(String),
+    /// No room answers to that name in this company.
+    #[error("room {0} is unknown in this company")]
+    UnknownRoom(String),
+    /// No card answers to that id in this company.
+    #[error("card {0} is unknown in this company")]
+    UnknownCard(String),
+    /// A member may not perform the operation.
+    #[error("member {member} may not {capability} in company {company}")]
+    Denied {
+        /// Member id.
+        member: String,
+        /// Capability label.
+        capability: &'static str,
+        /// Company.
+        company: String,
+    },
+    /// No member answers to that id.
+    #[error("member {0} is unknown in this company")]
+    UnknownMember(String),
+    /// The column is full.
+    #[error("column {column} is at its WIP limit of {limit}")]
+    WipLimit {
+        /// Column id.
+        column: String,
+        /// Configured limit.
+        limit: usize,
+    },
+    /// The card has unfinished blockers.
+    #[error("card {card} is blocked by {blockers:?}")]
+    Blocked {
+        /// Card id.
+        card: String,
+        /// Unfinished blockers.
+        blockers: Vec<String>,
+    },
+    /// No automation rule answers to that id.
+    #[error("automation rule {0} is unknown")]
+    UnknownRule(String),
+    /// The request was malformed.
+    #[error("invalid request: {0}")]
+    Invalid(String),
+    /// The durable store failed.
+    #[error("storage error: {0}")]
+    Storage(String),
+}
+
+pub(crate) fn storage(error: phoenix_core::PhoenixError) -> WorkspaceError {
+    WorkspaceError::Storage(error.to_string())
+}
+
+/// What a bot is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BotStatus {
+    /// Free to take work.
+    Available,
+    /// Holding active cards.
+    Working,
+    /// Waiting on a review.
+    InReview,
+    /// Not accepting work.
+    Offline,
+}
+
+impl BotStatus {
+    /// Parse a label.
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "available" => Self::Available,
+            "working" => Self::Working,
+            "in_review" => Self::InReview,
+            "offline" => Self::Offline,
+            _ => return None,
+        })
+    }
+
+    /// A stable label.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Available => "available",
+            Self::Working => "working",
+            Self::InReview => "in_review",
+            Self::Offline => "offline",
+        }
+    }
+}
+
+/// One employee agent in a company.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Bot {
+    /// Employment id.
+    pub id: String,
+    /// Owning company.
+    pub company_id: String,
+    /// Display name.
+    pub name: String,
+    /// Role title.
+    pub title: String,
+    /// Department id.
+    pub department_id: String,
+    /// Department name.
+    pub department_name: String,
+    /// Role id.
+    pub role_id: String,
+    /// Capabilities the role brings.
+    pub capabilities: Vec<String>,
+    /// Runtime state.
+    pub status: BotStatus,
+    /// Cards currently assigned.
+    pub active_cards: usize,
+    /// Derived utilisation, 0..=100.
+    pub workload_percent: u8,
+}
+
+/// Where a project stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectStatus {
+    /// Scoped, not started.
+    Planned,
+    /// In flight.
+    Active,
+    /// In flight and blocked or late.
+    AtRisk,
+    /// Delivered.
+    Shipped,
+    /// Closed.
+    Archived,
+}
+
+impl ProjectStatus {
+    /// Parse a label.
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "planned" => Self::Planned,
+            "active" => Self::Active,
+            "at_risk" => Self::AtRisk,
+            "shipped" => Self::Shipped,
+            "archived" => Self::Archived,
+            _ => return None,
+        })
+    }
+
+    /// A stable label.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Planned => "planned",
+            Self::Active => "active",
+            Self::AtRisk => "at_risk",
+            Self::Shipped => "shipped",
+            Self::Archived => "archived",
+        }
+    }
+}
+
+/// One milestone inside a project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Milestone {
+    /// Stable id.
+    pub id: String,
+    /// What it is.
+    pub title: String,
+    /// Done or not.
+    pub done: bool,
+}
+
+/// One unit of work a company runs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Project {
+    /// Stable id.
+    pub id: String,
+    /// Owning company.
+    pub company_id: String,
+    /// Name.
+    pub name: String,
+    /// One-line summary.
+    pub summary: String,
+    /// Lifecycle state.
+    pub status: ProjectStatus,
+    /// Accountable bot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_bot: Option<String>,
+    /// Milestones.
+    pub milestones: Vec<Milestone>,
+    /// Creation time.
+    pub created_at: DateTime<Utc>,
+}
+
+/// A chat room owned by a company.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompanyRoom {
+    /// Owning company.
+    pub company_id: String,
+    /// The canonical room record.
+    pub room: GroupRoom,
+    /// Messages, oldest first.
+    pub messages: Vec<ChatMessage>,
+}
+
+/// One planned turn in a group session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupTurn {
+    /// Zero-based position.
+    pub index: usize,
+    /// Bot id or human.
+    pub speaker: String,
+    /// What this speaker is asked to answer.
+    pub prompt: String,
+    /// What they said, once recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response: Option<String>,
+}
+
+/// A round-table conversation over a room.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupSession {
+    /// Stable id.
+    pub id: String,
+    /// Owning company.
+    pub company_id: String,
+    /// Room name.
+    pub room: String,
+    /// What is being decided.
+    pub agenda: String,
+    /// Ordered turns.
+    pub turns: Vec<GroupTurn>,
+    /// open or concluded.
+    pub status: String,
+    /// Final decision, once concluded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
+}
+
+/// A request to create a company.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProvisionRequest {
+    /// Display name.
+    pub name: String,
+    /// Blueprint key. Defaults to software_agency.
+    #[serde(default)]
+    pub blueprint: String,
+    /// Optional description overriding the blueprint tagline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tagline: Option<String>,
+    /// Optional autonomy tier recorded on the charter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autonomy_tier: Option<String>,
+}
+
+/// A request to create a project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewProject {
+    /// Name.
+    pub name: String,
+    /// One-line summary.
+    #[serde(default)]
+    pub summary: String,
+    /// Accountable bot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_bot: Option<String>,
+}
+
+/// A request to create a card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewCard {
+    /// Title.
+    pub title: String,
+    /// Optional detail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Owning project, when the card belongs to one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    /// Assignee bot id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+    /// Status label.
+    #[serde(default)]
+    pub status: String,
+    /// Priority label.
+    #[serde(default)]
+    pub priority: String,
+}
+
+/// Per-company counts for the company list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompanySummary {
+    /// Company id.
+    pub id: String,
+    /// Name.
+    pub name: String,
+    /// Slug.
+    pub slug: String,
+    /// Archetype key.
+    pub archetype: String,
+    /// Lifecycle state.
+    pub status: String,
+    /// Headcount.
+    pub bots: usize,
+    /// Projects.
+    pub projects: usize,
+    /// Cards on the board.
+    pub cards: usize,
+    /// Cards that are not done.
+    pub open_cards: usize,
+    /// Rooms.
+    pub rooms: usize,
+}
+
+/// Everything one company surface needs at once.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceView {
+    /// The company aggregate.
+    pub company: CompanySpec,
+    /// Roster.
+    pub bots: Vec<Bot>,
+    /// Projects.
+    pub projects: Vec<Project>,
+    /// The board, optionally filtered to one project.
+    pub board: KanbanBoard,
+    /// Board metrics for the same cut.
+    pub metrics: BoardMetrics,
+    /// Rooms without their messages.
+    pub rooms: Vec<RoomSummary>,
+}
+
+/// A room without its transcript, for list views.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomSummary {
+    /// Room name.
+    pub name: String,
+    /// Purpose.
+    pub purpose: String,
+    /// Mode.
+    pub mode: String,
+    /// Member count.
+    pub members: usize,
+    /// Message count.
+    pub messages: usize,
+}
+
+#[derive(Default)]
+struct WorkspaceState {
+    companies: BTreeMap<String, CompanySpec>,
+    boards: BTreeMap<String, KanbanBoard>,
+    bots: BTreeMap<String, Vec<Bot>>,
+    projects: BTreeMap<String, Vec<Project>>,
+    rooms: BTreeMap<String, Vec<CompanyRoom>>,
+    sessions: BTreeMap<String, GroupSession>,
+    wip: BTreeMap<String, BTreeMap<String, usize>>,
+    policies: BTreeMap<String, CompanyPolicy>,
+    members: BTreeMap<String, Vec<Member>>,
+    automation: BTreeMap<String, AutomationRuleSet>,
+    audit: BTreeMap<String, Vec<AuditEntry>>,
+    automation_runs: usize,
+    sequence: u64,
+}
+
+/// The workspace service.
+pub struct CompanyWorkspace {
+    repository: Arc<dyn CompanyPluginRepository>,
+    state: Mutex<WorkspaceState>,
+    snapshots: Mutex<Option<Arc<dyn SnapshotStore>>>,
+}
+
+impl std::fmt::Debug for CompanyWorkspace {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("CompanyWorkspace")
+    }
+}
+
+impl CompanyWorkspace {
+    /// Build a workspace over a company repository.
+    pub fn new(repository: Arc<dyn CompanyPluginRepository>) -> Self {
+        Self {
+            repository,
+            state: Mutex::new(WorkspaceState::default()),
+            snapshots: Mutex::new(None),
+        }
+    }
+
+    /// The repository seam.
+    pub fn repository(&self) -> Arc<dyn CompanyPluginRepository> {
+        self.repository.clone()
+    }
+
+    /// Resolve a company by id or slug.
+    pub async fn resolve(&self, id_or_slug: &str) -> Result<CompanySpec, WorkspaceError> {
+        if let Some(company) = self
+            .repository
+            .get_company(id_or_slug)
+            .await
+            .map_err(storage)?
+        {
+            return Ok(company);
+        }
+        let companies = self.repository.list_companies().await.map_err(storage)?;
+        companies
+            .into_iter()
+            .find(|company| company.slug == id_or_slug)
+            .ok_or_else(|| WorkspaceError::UnknownCompany(id_or_slug.to_string()))
+    }
+
+    /// Every company with its counts.
+    pub async fn list_companies(&self) -> Result<Vec<CompanySummary>, WorkspaceError> {
+        let companies = self.repository.list_companies().await.map_err(storage)?;
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        Ok(companies
+            .into_iter()
+            .map(|company| {
+                let id = company.company_id.clone();
+                let board = state.boards.get(&id);
+                let cards = board.map(|board| board.cards.len()).unwrap_or(0);
+                let open = board
+                    .map(|board| {
+                        board
+                            .cards
+                            .iter()
+                            .filter(|card| card.status != CardStatus::Done)
+                            .count()
+                    })
+                    .unwrap_or(0);
+                CompanySummary {
+                    id: id.clone(),
+                    name: company.name,
+                    slug: company.slug,
+                    archetype: company.archetype,
+                    status: company.state,
+                    bots: state.bots.get(&id).map(Vec::len).unwrap_or(0),
+                    projects: state.projects.get(&id).map(Vec::len).unwrap_or(0),
+                    cards,
+                    open_cards: open,
+                    rooms: state.rooms.get(&id).map(Vec::len).unwrap_or(0),
+                }
+            })
+            .collect())
+    }
+
+    /// Provision one company from a blueprint.
+    pub async fn provision(&self, request: ProvisionRequest) -> Result<CompanySpec, WorkspaceError> {
+        let name = request.name.trim().to_string();
+        if name.is_empty() || name.chars().count() > 80 {
+            return Err(WorkspaceError::Invalid(
+                "company name must be 1..=80 characters".into(),
+            ));
+        }
+        let key = if request.blueprint.trim().is_empty() {
+            "software_agency"
+        } else {
+            request.blueprint.trim()
+        };
+        let plan = blueprint::blueprint(key).ok_or_else(|| {
+            WorkspaceError::Invalid(format!(
+                "unknown blueprint {key}; available: {}",
+                blueprint::blueprints()
+                    .iter()
+                    .map(|plan| plan.key.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+        })?;
+        let slug = slugify(&name);
+        let company_id = format!("co-{slug}");
+        if self
+            .repository
+            .get_company(&slug)
+            .await
+            .map_err(storage)?
+            .is_some()
+            || self
+                .repository
+                .get_company(&company_id)
+                .await
+                .map_err(storage)?
+                .is_some()
+        {
+            return Err(WorkspaceError::DuplicateCompany(slug));
+        }
+
+        let mut company = CompanySpec::new(&company_id, &name, &plan.key);
+        company.slug = slug.clone();
+        company.description = request
+            .tagline
+            .unwrap_or_else(|| plan.tagline.clone());
+        if let Some(tier) = request.autonomy_tier {
+            company.charter.autonomy_tier = tier;
+        }
+
+        let mut employments: Vec<Employment> = Vec::new();
+        let mut bots: Vec<Bot> = Vec::new();
+        let mut index = 0usize;
+        for (department_index, department) in plan.departments.iter().enumerate() {
+            let department_id = format!("dept-{slug}-{}", department_index + 1);
+            let mut lead: Option<String> = None;
+            for role in &department.roles {
+                let role_id = format!("role-{slug}-{}-{}", department_index + 1, index + 1);
+                index += 1;
+                company.roles.push(CompanyRole {
+                    role_id: role_id.clone(),
+                    title: role.title.clone(),
+                    department: department_id.clone(),
+                    responsibilities: role.responsibilities.clone(),
+                    required_capabilities: role.capabilities.clone(),
+                });
+                let employment_id = format!("emp-{slug}-{index}");
+                if lead.is_none() {
+                    lead = Some(employment_id.clone());
+                }
+                let name_for_bot = bot_name(&plan.key, index - 1);
+                employments.push(Employment {
+                    employment_id: employment_id.clone(),
+                    bot_name: name_for_bot.clone(),
+                    role_id: role_id.clone(),
+                    department_id: department_id.clone(),
+                    employment_type: "agent".into(),
+                    status: "active".into(),
+                    performance_score: Some(94.0),
+                    hired_at: Utc::now(),
+                });
+                bots.push(Bot {
+                    id: employment_id.clone(),
+                    company_id: company_id.clone(),
+                    name: name_for_bot,
+                    title: role.title.clone(),
+                    department_id: department_id.clone(),
+                    department_name: department.name.clone(),
+                    role_id,
+                    capabilities: role.capabilities.clone(),
+                    status: BotStatus::Available,
+                    active_cards: 0,
+                    workload_percent: 0,
+                });
+            }
+            company.departments.push(Department {
+                id: department_id,
+                name: department.name.clone(),
+                description: department.purpose.clone(),
+                lead_agent: lead,
+            });
+        }
+        company.employments = employments.clone();
+        company.updated_at = Utc::now();
+
+        self.repository
+            .save_company(&company)
+            .await
+            .map_err(storage)?;
+        for employment in &employments {
+            self.repository
+                .hire_employee(employment)
+                .await
+                .map_err(storage)?;
+        }
+
+        let mut board = KanbanBoard::new(format!("board-{slug}"), plan.board_name.clone());
+        let mut rooms: Vec<CompanyRoom> = Vec::new();
+        let members: Vec<String> = bots.iter().map(|bot| bot.id.clone()).collect();
+        for (room_index, plan_room) in plan.rooms.iter().enumerate() {
+            let mut room = GroupRoom::new(plan_room.name.clone(), members.clone());
+            room.mode = parse_mode(&plan_room.mode);
+            room.description = Some(plan_room.purpose.clone());
+            room.category = Some("company".into());
+            let mut messages = Vec::new();
+            messages.push(
+                ChatMessage::new(
+                    format!("msg-{slug}-r{}-1", room_index + 1),
+                    "system",
+                    format!("{} opened. Purpose: {}", plan_room.name, plan_room.purpose),
+                    "system",
+                )
+                .in_room(plan_room.name.clone()),
+            );
+            rooms.push(CompanyRoom {
+                company_id: company_id.clone(),
+                room,
+                messages,
+            });
+        }
+
+        let mut projects: Vec<Project> = Vec::new();
+        for (project_index, project_name) in plan.seed_projects.iter().enumerate() {
+            let project = Project {
+                id: format!("prj-{slug}-{}", project_index + 1),
+                company_id: company_id.clone(),
+                name: project_name.clone(),
+                summary: format!("{} workstream for {}.", project_name, name),
+                status: if project_index == 0 {
+                    ProjectStatus::Active
+                } else {
+                    ProjectStatus::Planned
+                },
+                lead_bot: bots.get(project_index).map(|bot| bot.id.clone()),
+                milestones: vec![Milestone {
+                    id: format!("ms-{slug}-{}-1", project_index + 1),
+                    title: "First review".into(),
+                    done: false,
+                }],
+                created_at: Utc::now(),
+            };
+            projects.push(project);
+        }
+
+        for (project_index, project) in projects.iter().enumerate() {
+            let mut room = GroupRoom::new(
+                format!("project-{}", slug_for(&project.name)),
+                members.clone(),
+            );
+            room.mode = RoomMode::RoundRobin;
+            room.description = Some(format!("Delivery room for {}", project.name));
+            room.category = Some("project".into());
+            rooms.push(CompanyRoom {
+                company_id: company_id.clone(),
+                room,
+                messages: vec![ChatMessage::new(
+                    format!("msg-{slug}-p{}-1", project_index + 1),
+                    "system",
+                    format!("Project room for {} opened.", project.name),
+                    "system",
+                )],
+            });
+        }
+
+        {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            for (project_index, project) in projects.iter().enumerate() {
+                for offset in 0..3 {
+                    let status = match (project_index + offset) % 3 {
+                        0 => CardStatus::Backlog,
+                        1 => CardStatus::InProgress,
+                        _ => CardStatus::Review,
+                    };
+                    let assignee = bots
+                        .get((project_index + offset) % bots.len().max(1))
+                        .map(|bot| bot.id.clone());
+                    let mut card = KanbanCard::new(
+                        format!("card-{slug}-{}-{}", project_index + 1, offset + 1),
+                        format!("{} - step {}", project.name, offset + 1),
+                        status.clone(),
+                    );
+                    card.company_id = Some(company_id.clone());
+                    card.project_id = Some(project.id.clone());
+                    card.project_name = Some(project.name.clone());
+                    card.assignee = assignee;
+                    card.description = Some(format!(
+                        "Seeded {} card for {}.",
+                        status.as_str(),
+                        project.name
+                    ));
+                    board.cards.push(card);
+                }
+            }
+            state.boards.insert(company_id.clone(), board);
+            state.bots.insert(company_id.clone(), bots);
+            state.projects.insert(company_id.clone(), projects);
+            state.rooms.insert(company_id.clone(), rooms);
+        }
+        {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            state.companies.insert(company_id.clone(), company.clone());
+            state
+                .wip
+                .entry(company_id.clone())
+                .or_default()
+                .extend([("review".to_string(), 4usize), ("in_progress".to_string(), 6)]);
+            state
+                .policies
+                .insert(company_id.clone(), CompanyPolicy::default());
+            state.members.insert(
+                company_id.clone(),
+                vec![Member {
+                    id: "owner".to_string(),
+                    name: "Operator".to_string(),
+                    role: Role::Owner,
+                }],
+            );
+            state
+                .automation
+                .insert(company_id.clone(), AutomationRuleSet::shipped());
+            state.audit.entry(company_id.clone()).or_default().push(AuditEntry {
+                at: Utc::now(),
+                actor: SYSTEM.to_string(),
+                action: "company.provisioned".to_string(),
+                subject: company_id.clone(),
+                detail: Some(plan.key.clone()),
+            });
+        }
+        self.recalculate_workload(&company_id);
+        self.save_now(&company_id).await?;
+        self.register_in_index(&company_id).await?;
+        Ok(company)
+    }
+
+    /// Everything one company surface needs.
+    pub async fn workspace(
+        &self,
+        id_or_slug: &str,
+        project: Option<&str>,
+    ) -> Result<WorkspaceView, WorkspaceError> {
+        let company = self.resolve(id_or_slug).await?;
+        let company_id = company.company_id.clone();
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let board = state
+            .boards
+            .get(&company_id)
+            .cloned()
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.clone()))?;
+        let board = match project {
+            Some(project_id) => {
+                let mut filtered = board.clone();
+                filtered
+                    .cards
+                    .retain(|card| card.project_id.as_deref() == Some(project_id));
+                filtered
+            }
+            None => board,
+        };
+        let metrics = board.metrics();
+        let rooms = state
+            .rooms
+            .get(&company_id)
+            .map(|rooms| {
+                rooms
+                    .iter()
+                    .map(|entry| RoomSummary {
+                        name: entry.room.name.clone(),
+                        purpose: entry.room.description.clone().unwrap_or_default(),
+                        mode: format!("{:?}", entry.room.mode).to_lowercase(),
+                        members: entry.room.members.len(),
+                        messages: entry.messages.len(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(WorkspaceView {
+            company: company.clone(),
+            bots: state.bots.get(&company_id).cloned().unwrap_or_default(),
+            projects: state
+                .projects
+                .get(&company_id)
+                .cloned()
+                .unwrap_or_default(),
+            board,
+            metrics,
+            rooms,
+        })
+    }
+
+    /// The roster of one company.
+    pub fn bots(&self, company_id: &str) -> Result<Vec<Bot>, WorkspaceError> {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state
+            .bots
+            .get(company_id)
+            .cloned()
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
+    }
+
+    /// Change a bot's runtime state.
+    pub fn set_bot_status(
+        &self,
+        company_id: &str,
+        bot_id: &str,
+        status: BotStatus,
+    ) -> Result<Bot, WorkspaceError> {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let bots = state
+            .bots
+            .get_mut(company_id)
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+        let bot = bots
+            .iter_mut()
+            .find(|bot| bot.id == bot_id)
+            .ok_or_else(|| WorkspaceError::UnknownBot(bot_id.to_string()))?;
+        bot.status = status;
+        Ok(bot.clone())
+    }
+
+    /// The projects of one company.
+    pub fn projects(&self, company_id: &str) -> Result<Vec<Project>, WorkspaceError> {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state
+            .projects
+            .get(company_id)
+            .cloned()
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
+    }
+
+    /// Add a project and its room.
+    pub fn create_project(
+        &self,
+        company_id: &str,
+        request: NewProject,
+    ) -> Result<Project, WorkspaceError> {
+        let name = request.name.trim().to_string();
+        if name.is_empty() {
+            return Err(WorkspaceError::Invalid("project name is empty".into()));
+        }
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let bots = state
+            .bots
+            .get(company_id)
+            .cloned()
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+        if let Some(lead) = &request.lead_bot {
+            if !bots.iter().any(|bot| &bot.id == lead) {
+                return Err(WorkspaceError::UnknownBot(lead.clone()));
+            }
+        }
+        let sequence = {
+            state.sequence += 1;
+            state.sequence
+        };
+        let project = Project {
+            id: format!("prj-{sequence}"),
+            company_id: company_id.to_string(),
+            name: name.clone(),
+            summary: request.summary.clone(),
+            status: ProjectStatus::Planned,
+            lead_bot: request.lead_bot,
+            milestones: vec![Milestone {
+                id: format!("ms-{sequence}-1"),
+                title: "Kickoff".into(),
+                done: false,
+            }],
+            created_at: Utc::now(),
+        };
+        state
+            .projects
+            .entry(company_id.to_string())
+            .or_default()
+            .push(project.clone());
+        let mut room = GroupRoom::new(
+            format!("project-{}", slug_for(&name)),
+            bots.iter().map(|bot| bot.id.clone()).collect(),
+        );
+        room.mode = RoomMode::RoundRobin;
+        room.description = Some(format!("Delivery room for {name}"));
+        room.category = Some("project".into());
+        state
+            .rooms
+            .entry(company_id.to_string())
+            .or_default()
+            .push(CompanyRoom {
+                company_id: company_id.to_string(),
+                room,
+                messages: Vec::new(),
+            });
+        Ok(project)
+    }
+
+    /// The board, optionally filtered to one project.
+    pub fn board(
+        &self,
+        company_id: &str,
+        project: Option<&str>,
+    ) -> Result<KanbanBoard, WorkspaceError> {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let board = state
+            .boards
+            .get(company_id)
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+        let mut board = board.clone();
+        if let Some(project_id) = project {
+            board
+                .cards
+                .retain(|card| card.project_id.as_deref() == Some(project_id));
+        }
+        Ok(board)
+    }
+
+    /// Metrics for the board, optionally filtered to one project.
+    pub fn board_metrics(
+        &self,
+        company_id: &str,
+        project: Option<&str>,
+    ) -> Result<BoardMetrics, WorkspaceError> {
+        Ok(self.board(company_id, project)?.metrics())
+    }
+
+    /// Add a card.
+    pub fn create_card(
+        &self,
+        company_id: &str,
+        request: NewCard,
+    ) -> Result<KanbanCard, WorkspaceError> {
+        let title = request.title.trim().to_string();
+        if title.is_empty() {
+            return Err(WorkspaceError::Invalid("card title is empty".into()));
+        }
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let bots = state
+            .bots
+            .get(company_id)
+            .cloned()
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+        if let Some(assignee) = &request.assignee {
+            if !bots.iter().any(|bot| &bot.id == assignee) {
+                return Err(WorkspaceError::UnknownBot(assignee.clone()));
+            }
+        }
+        if let Some(project_id) = &request.project_id {
+            let owned = state
+                .projects
+                .get(company_id)
+                .map(|projects| projects.iter().any(|project| &project.id == project_id))
+                .unwrap_or(false);
+            if !owned {
+                return Err(WorkspaceError::ForeignResource {
+                    resource: "project",
+                    id: project_id.clone(),
+                    company: company_id.to_string(),
+                });
+            }
+        }
+        let sequence = {
+            state.sequence += 1;
+            state.sequence
+        };
+        let status = if request.status.trim().is_empty() {
+            CardStatus::Backlog
+        } else {
+            CardStatus::parse(&request.status)
+        };
+        if let Some(limits) = state.wip.get(company_id) {
+            if let Some(limit) = limits.get(status.as_str()) {
+                if status != CardStatus::Done {
+                    let current = state
+                        .boards
+                        .get(company_id)
+                        .map(|board| {
+                            board
+                                .cards
+                                .iter()
+                                .filter(|card| card.status == status)
+                                .count()
+                        })
+                        .unwrap_or(0);
+                    if current >= *limit {
+                        return Err(WorkspaceError::WipLimit {
+                            column: status.as_str().to_string(),
+                            limit: *limit,
+                        });
+                    }
+                }
+            }
+        }
+        let priority = if request.priority.trim().is_empty() {
+            CardPriority::Medium
+        } else {
+            CardPriority::parse(&request.priority)
+        };
+        let mut card = KanbanCard::new(format!("card-{sequence}"), title, status);
+        card.company_id = Some(company_id.to_string());
+        card.project_id = request.project_id;
+        card.assignee = request.assignee;
+        card.description = request.description;
+        card.priority = priority;
+        state
+            .boards
+            .get_mut(company_id)
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?
+            .cards
+            .push(card.clone());
+        drop(state);
+        self.recalculate_workload(company_id);
+        Ok(card)
+    }
+
+    /// Move a card to another status.
+    pub fn move_card(
+        &self,
+        company_id: &str,
+        card_id: &str,
+        status: CardStatus,
+    ) -> Result<KanbanCard, WorkspaceError> {
+        {
+            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            let board = state
+                .boards
+                .get(company_id)
+                .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+            let card = board
+                .cards
+                .iter()
+                .find(|card| card.id == card_id)
+                .ok_or_else(|| WorkspaceError::UnknownCard(card_id.to_string()))?;
+            let blockers: Vec<String> = card
+                .dependencies
+                .iter()
+                .filter(|dependency| {
+                    board.cards.iter().any(|other| {
+                        &other.id == *dependency && other.status != CardStatus::Done
+                    })
+                })
+                .cloned()
+                .collect();
+            if !blockers.is_empty() {
+                return Err(WorkspaceError::Blocked {
+                    card: card_id.to_string(),
+                    blockers,
+                });
+            }
+            if status != CardStatus::Done {
+                if let Some(limits) = state.wip.get(company_id) {
+                    if let Some(limit) = limits.get(status.as_str()) {
+                        let current = board
+                            .cards
+                            .iter()
+                            .filter(|other| other.status == status && other.id != card_id)
+                            .count();
+                        if current >= *limit {
+                            return Err(WorkspaceError::WipLimit {
+                                column: status.as_str().to_string(),
+                                limit: *limit,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let board = state
+            .boards
+            .get_mut(company_id)
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+        let card = board
+            .cards
+            .iter_mut()
+            .find(|card| card.id == card_id)
+            .ok_or_else(|| WorkspaceError::UnknownCard(card_id.to_string()))?;
+        card.move_to(status.clone(), Some("moved from the workspace board".into()));
+        let moved = card.clone();
+        drop(state);
+        self.recalculate_workload(company_id);
+        self.push_audit(
+            company_id,
+            SYSTEM,
+            "card.moved",
+            &moved.id,
+            Some(status.as_str().to_string()),
+        );
+        self.emit(
+            company_id,
+            Event::CardMoved {
+                card: moved.id.clone(),
+                status: status.as_str().to_string(),
+                actor: SYSTEM.to_string(),
+            },
+            EventContext {
+                card: Some(moved.id.clone()),
+                actor: Some(SYSTEM.to_string()),
+                ..EventContext::default()
+            },
+        );
+        Ok(moved)
+    }
+
+    /// Assign a card to a bot in the same company.
+    pub fn assign_card(
+        &self,
+        company_id: &str,
+        card_id: &str,
+        bot_id: &str,
+    ) -> Result<KanbanCard, WorkspaceError> {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let owns_bot = state
+            .bots
+            .get(company_id)
+            .map(|bots| bots.iter().any(|bot| bot.id == bot_id))
+            .unwrap_or(false);
+        if !owns_bot {
+            return Err(WorkspaceError::UnknownBot(bot_id.to_string()));
+        }
+        let board = state
+            .boards
+            .get_mut(company_id)
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+        let card = board
+            .cards
+            .iter_mut()
+            .find(|card| card.id == card_id)
+            .ok_or_else(|| WorkspaceError::UnknownCard(card_id.to_string()))?;
+        card.assignee = Some(bot_id.to_string());
+        card.updated_at = Utc::now();
+        let assigned = card.clone();
+        drop(state);
+        self.recalculate_workload(company_id);
+        Ok(assigned)
+    }
+
+    /// The rooms of one company.
+    pub fn rooms(&self, company_id: &str) -> Result<Vec<CompanyRoom>, WorkspaceError> {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state
+            .rooms
+            .get(company_id)
+            .cloned()
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
+    }
+
+    /// One room with its transcript.
+    pub fn room(&self, company_id: &str, name: &str) -> Result<CompanyRoom, WorkspaceError> {
+        self.rooms(company_id)?
+            .into_iter()
+            .find(|entry| entry.room.name == name)
+            .ok_or_else(|| WorkspaceError::UnknownRoom(name.to_string()))
+    }
+
+    /// Post one message.
+    pub fn post_message(
+        &self,
+        company_id: &str,
+        room_name: &str,
+        sender: &str,
+        content: &str,
+    ) -> Result<ChatMessage, WorkspaceError> {
+        let text = content.trim();
+        if text.is_empty() {
+            return Err(WorkspaceError::Invalid("message is empty".into()));
+        }
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let owns_sender = sender == HUMAN
+            || sender == SYSTEM
+            || state
+                .bots
+                .get(company_id)
+                .map(|bots| bots.iter().any(|bot| bot.id == sender))
+                .unwrap_or(false);
+        if !owns_sender {
+            return Err(WorkspaceError::UnknownBot(sender.to_string()));
+        }
+        let sequence = {
+            state.sequence += 1;
+            state.sequence
+        };
+        let rooms = state
+            .rooms
+            .get_mut(company_id)
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+        let entry = rooms
+            .iter_mut()
+            .find(|entry| entry.room.name == room_name)
+            .ok_or_else(|| WorkspaceError::UnknownRoom(room_name.to_string()))?;
+        let message = ChatMessage::new(
+            format!("msg-{sequence}"),
+            sender,
+            text,
+            "text",
+        )
+        .in_room(room_name);
+        entry.messages.push(message.clone());
+        entry.room.updated_at = Utc::now();
+        drop(state);
+        self.push_audit(company_id, sender, "message.posted", room_name, None);
+        self.emit(
+            company_id,
+            Event::MessagePosted {
+                room: room_name.to_string(),
+                author: sender.to_string(),
+            },
+            EventContext {
+                room: Some(room_name.to_string()),
+                actor: Some(sender.to_string()),
+                ..EventContext::default()
+            },
+        );
+        Ok(message)
+    }
+
+    /// Open a structured round-table over one room.
+    pub fn start_group_session(
+        &self,
+        company_id: &str,
+        room_name: &str,
+        agenda: &str,
+        participants: Vec<String>,
+    ) -> Result<GroupSession, WorkspaceError> {
+        let agenda = agenda.trim().to_string();
+        if agenda.is_empty() {
+            return Err(WorkspaceError::Invalid("agenda is empty".into()));
+        }
+        if participants.is_empty() {
+            return Err(WorkspaceError::Invalid("no participants".into()));
+        }
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let bots = state
+            .bots
+            .get(company_id)
+            .cloned()
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+        let room_exists = state
+            .rooms
+            .get(company_id)
+            .map(|rooms| rooms.iter().any(|entry| entry.room.name == room_name))
+            .unwrap_or(false);
+        if !room_exists {
+            return Err(WorkspaceError::UnknownRoom(room_name.to_string()));
+        }
+        let mut turns = Vec::new();
+        for (index, participant) in participants.iter().enumerate() {
+            if participant != HUMAN && !bots.iter().any(|bot| &bot.id == participant) {
+                return Err(WorkspaceError::UnknownBot(participant.clone()));
+            }
+            let title = bots
+                .iter()
+                .find(|bot| &bot.id == participant)
+                .map(|bot| bot.title.clone())
+                .unwrap_or_else(|| "Operator".into());
+            turns.push(GroupTurn {
+                index,
+                speaker: participant.clone(),
+                prompt: format!(
+                    "Agenda: {agenda}. You speak as {title}. Give your position, the evidence you rely on, and one risk you see."
+                ),
+                response: None,
+            });
+        }
+        let sequence = {
+            state.sequence += 1;
+            state.sequence
+        };
+        let session = GroupSession {
+            id: format!("gs-{sequence}"),
+            company_id: company_id.to_string(),
+            room: room_name.to_string(),
+            agenda,
+            turns,
+            status: "open".into(),
+            decision: None,
+        };
+        state.sessions.insert(session.id.clone(), session.clone());
+        Ok(session)
+    }
+
+    /// Record the next planned turn of a session.
+    pub fn record_turn(
+        &self,
+        session_id: &str,
+        response: &str,
+    ) -> Result<GroupSession, WorkspaceError> {
+        let text = response.trim();
+        if text.is_empty() {
+            return Err(WorkspaceError::Invalid("response is empty".into()));
+        }
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let session = state
+            .sessions
+            .get_mut(session_id)
+            .ok_or_else(|| WorkspaceError::Invalid(format!("session {session_id} is unknown")))?;
+        if session.status == "concluded" {
+            return Err(WorkspaceError::Invalid(
+                "this session is already concluded".into(),
+            ));
+        }
+        let (company_id, room, speaker) = {
+            let turn = session
+                .turns
+                .iter_mut()
+                .find(|turn| turn.response.is_none())
+                .ok_or_else(|| WorkspaceError::Invalid("every turn is already recorded".into()))?;
+            turn.response = Some(text.to_string());
+            (session.company_id.clone(), session.room.clone(), turn.speaker.clone())
+        };
+        let sequence = {
+            state.sequence += 1;
+            state.sequence
+        };
+        if let Some(rooms) = state.rooms.get_mut(&company_id) {
+            if let Some(entry) = rooms.iter_mut().find(|entry| entry.room.name == room) {
+                entry.messages.push(
+                    ChatMessage::new(format!("msg-{sequence}"), speaker, text, "session_turn")
+                        .in_room(room),
+                );
+            }
+        }
+        state
+            .sessions
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| WorkspaceError::Invalid(format!("session {session_id} is unknown")))
+    }
+
+    /// Close a session with its decision.
+    pub fn conclude_session(
+        &self,
+        session_id: &str,
+        decision: &str,
+    ) -> Result<GroupSession, WorkspaceError> {
+        let text = decision.trim();
+        if text.is_empty() {
+            return Err(WorkspaceError::Invalid("decision is empty".into()));
+        }
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let session = state
+            .sessions
+            .get_mut(session_id)
+            .ok_or_else(|| WorkspaceError::Invalid(format!("session {session_id} is unknown")))?;
+        if session.turns.iter().any(|turn| turn.response.is_none()) {
+            return Err(WorkspaceError::Invalid(
+                "every turn must be recorded before the session concludes".into(),
+            ));
+        }
+        session.status = "concluded".into();
+        session.decision = Some(text.to_string());
+        let (company_id, room) = (session.company_id.clone(), session.room.clone());
+        let sequence = {
+            state.sequence += 1;
+            state.sequence
+        };
+        if let Some(rooms) = state.rooms.get_mut(&company_id) {
+            if let Some(entry) = rooms.iter_mut().find(|entry| entry.room.name == room) {
+                entry.messages.push(
+                    ChatMessage::new(
+                        format!("msg-{sequence}"),
+                        "system",
+                        format!("Decision: {text}"),
+                        "session_decision",
+                    )
+                    .in_room(room.clone()),
+                );
+            }
+        }
+        let concluded = state
+            .sessions
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| WorkspaceError::Invalid(format!("session {session_id} is unknown")))?;
+        drop(state);
+        self.push_audit(
+            &company_id,
+            SYSTEM,
+            "session.concluded",
+            session_id,
+            Some(text.to_string()),
+        );
+        self.emit(
+            &company_id,
+            Event::SessionConcluded {
+                room: room.clone(),
+                decision: text.to_string(),
+                actor: SYSTEM.to_string(),
+            },
+            EventContext {
+                room: Some(room),
+                decision: Some(text.to_string()),
+                actor: Some(SYSTEM.to_string()),
+                ..EventContext::default()
+            },
+        );
+        Ok(concluded)
+    }
+
+    /// Recompute card load and utilisation for every bot.
+    fn recalculate_workload(&self, company_id: &str) {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let counts: BTreeMap<String, usize> = state
+            .boards
+            .get(company_id)
+            .map(|board| {
+                let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+                for card in &board.cards {
+                    if card.status == CardStatus::Done {
+                        continue;
+                    }
+                    if let Some(assignee) = &card.assignee {
+                        *counts.entry(assignee.clone()).or_default() += 1;
+                    }
+                }
+                counts
+            })
+            .unwrap_or_default();
+        if let Some(bots) = state.bots.get_mut(company_id) {
+            for bot in bots.iter_mut() {
+                let active = counts.get(&bot.id).copied().unwrap_or(0);
+                bot.active_cards = active;
+                bot.workload_percent = ((active * 100) / BOT_CAPACITY).min(100) as u8;
+                if bot.status != BotStatus::Offline {
+                    bot.status = if active == 0 {
+                        BotStatus::Available
+                    } else {
+                        BotStatus::Working
+                    };
+                }
+            }
+        }
+    }
+}
+
+fn parse_mode(value: &str) -> RoomMode {
+    match value {
+        "moderated" => RoomMode::Moderated,
+        "quorum" => RoomMode::Quorum,
+        "parallel" => RoomMode::Parallel,
+        "round_robin" => RoomMode::RoundRobin,
+        _ => RoomMode::Mention,
+    }
+}
+
+/// Lowercase, hyphenated, display-safe slug.
+pub fn slugify(name: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = true;
+    for character in name.chars() {
+        if character.is_ascii_alphanumeric() {
+            slug.push(character.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    let trimmed = slug.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "company".to_string()
+    } else {
+        trimmed.chars().take(40).collect()
+    }
+}
+
+fn slug_for(name: &str) -> String {
+    slugify(name)
+}
+
+fn bot_name(blueprint_key: &str, index: usize) -> String {
+    let roster: &[&str] = match blueprint_key {
+        "research_lab" => &[
+            "Iris", "Noah", "Mira", "Kenji", "Ada", "Ptolemy", "Hedy", "Ruth",
+        ],
+        "design_studio" => &[
+            "Juno", "Milo", "Sana", "Theo", "Nova", "Ezra", "Luna", "Cato",
+        ],
+        "growth_team" => &["Remy", "Quinn", "Ola", "Dax", "Vera", "Finn", "Zoe", "Bo"],
+        _ => &[
+            "Arden", "Bram", "Cyrus", "Delia", "Emil", "Faye", "Galen", "Hollis",
+        ],
+    };
+    let base = roster[index % roster.len()];
+    let generation = index / roster.len();
+    if generation == 0 {
+        base.to_string()
+    } else {
+        format!("{base} {}", generation + 1)
+    }
+}
+
+/// An in-memory company repository for demos and tests.
+#[derive(Debug, Default)]
+pub struct InMemoryCompanyRepository {
+    companies: Mutex<Vec<CompanySpec>>,
+    employees: Mutex<Vec<Employment>>,
+    directives: Mutex<Vec<ApexDirective>>,
+    releases: Mutex<Vec<ReleaseTracker>>,
+}
+
+impl InMemoryCompanyRepository {
+    /// Build an empty repository.
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[async_trait]
+impl CompanyPluginRepository for InMemoryCompanyRepository {
+    async fn list_companies(&self) -> phoenix_core::Result<Vec<CompanySpec>> {
+        Ok(self
+            .companies
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone())
+    }
+
+    async fn get_company(
+        &self,
+        id_or_slug: &str,
+    ) -> phoenix_core::Result<Option<CompanySpec>> {
+        Ok(self
+            .companies
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .find(|company| company.company_id == id_or_slug || company.slug == id_or_slug)
+            .cloned())
+    }
+
+    async fn save_company(&self, company: &CompanySpec) -> phoenix_core::Result<()> {
+        let mut companies = self
+            .companies
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        match companies
+            .iter_mut()
+            .find(|existing| existing.company_id == company.company_id)
+        {
+            Some(existing) => *existing = company.clone(),
+            None => companies.push(company.clone()),
+        }
+        Ok(())
+    }
+
+    async fn delete_company(&self, id_or_slug: &str) -> phoenix_core::Result<bool> {
+        let mut companies = self
+            .companies
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let before = companies.len();
+        companies.retain(|company| {
+            company.company_id != id_or_slug && company.slug != id_or_slug
+        });
+        Ok(companies.len() != before)
+    }
+
+    async fn list_employees(&self, company_id: &str) -> phoenix_core::Result<Vec<Employment>> {
+        let companies = self
+            .companies
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let Some(company) = companies
+            .iter()
+            .find(|company| company.company_id == company_id || company.slug == company_id)
+        else {
+            return Ok(Vec::new());
+        };
+        let departments: std::collections::BTreeSet<String> = company
+            .departments
+            .iter()
+            .map(|department| department.id.clone())
+            .collect();
+        Ok(self
+            .employees
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .filter(|employment| departments.contains(&employment.department_id))
+            .cloned()
+            .collect())
+    }
+
+    async fn hire_employee(&self, employment: &Employment) -> phoenix_core::Result<()> {
+        self.employees
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(employment.clone());
+        Ok(())
+    }
+
+    async fn list_directives(
+        &self,
+        company_id: &str,
+    ) -> phoenix_core::Result<Vec<ApexDirective>> {
+        Ok(self
+            .directives
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .filter(|directive| directive.company_id == company_id)
+            .cloned()
+            .collect())
+    }
+
+    async fn save_directive(&self, directive: &ApexDirective) -> phoenix_core::Result<()> {
+        self.directives
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(directive.clone());
+        Ok(())
+    }
+
+    async fn list_releases(
+        &self,
+        company_id: &str,
+    ) -> phoenix_core::Result<Vec<ReleaseTracker>> {
+        Ok(self
+            .releases
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .filter(|release| release.company_id == company_id)
+            .cloned()
+            .collect())
+    }
+
+    async fn save_release(&self, release: &ReleaseTracker) -> phoenix_core::Result<()> {
+        self.releases
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(release.clone());
+        Ok(())
+    }
+}
+
+/// The plugin (phoenix.company.workspace).
+pub struct WorkspacePlugin {
+    manifest: PluginManifest,
+    workspace: Arc<CompanyWorkspace>,
+}
+
+impl WorkspacePlugin {
+    /// The plugin identity.
+    pub const ID: &'static str = "phoenix.company.workspace";
+
+    /// Build the plugin over an in-memory company repository.
+    pub fn new() -> Self {
+        let repository = Arc::new(InMemoryCompanyRepository::new());
+        let workspace = Arc::new(CompanyWorkspace::new(repository));
+        Self::with_workspace(workspace)
+    }
+
+    /// Build the plugin with durable snapshots on the host store.
+    pub fn with_store(store: phoenix_storage_surrealdb::Store) -> Self {
+        let repository = Arc::new(InMemoryCompanyRepository::new());
+        let workspace = Arc::new(CompanyWorkspace::new(repository));
+        workspace.attach_store(Arc::new(persistence::KvSnapshotStore::new(store)));
+        Self::with_workspace(workspace)
+    }
+
+    /// Build the plugin over an existing workspace.
+    pub fn with_workspace(workspace: Arc<CompanyWorkspace>) -> Self {
+        let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
+        manifest.category = Some(PluginCategory::new("work", "company_workspace"));
+        manifest.capabilities.extend([
+            "company.multi_tenant".to_string(),
+            "company.bots".to_string(),
+            "company.projects".to_string(),
+            "company.board".to_string(),
+            "company.rooms".to_string(),
+        ]);
+        manifest.requested_permissions.extend([
+            "services.register".to_string(),
+            "routes.register".to_string(),
+            "tools.register".to_string(),
+        ]);
+        Self {
+            manifest,
+            workspace,
+        }
+    }
+
+    /// The shared workspace.
+    pub fn workspace(&self) -> Arc<CompanyWorkspace> {
+        self.workspace.clone()
+    }
+}
+
+impl Default for WorkspacePlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl PhoenixPlugin for WorkspacePlugin {
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
+    }
+
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        context
+            .register_service(WORKSPACE_SERVICE, self.workspace.clone())
+            .map_err(|error| error.to_string())?;
+        context
+            .register_tool(Arc::new(WorkspaceTool::new(self.workspace.clone())))
+            .map_err(|error| error.to_string())?;
+        // The HTTP surface is part of what this plugin is for: a host that cannot
+        // mount it fails activation instead of reporting a healthy plugin.
+        context
+            .register_required_route(
+                format!("/api/plugins/{}/v1", Self::ID),
+                crate::api::create_router(self.workspace.clone()),
+            )
+            .map_err(|error| error.to_string())?;
+        if self.workspace.has_store() {
+            match self.workspace.restore().await {
+                Ok(loaded) => tracing::info!(plugin = Self::ID, loaded, "workspace restored"),
+                Err(error) => tracing::warn!(plugin = Self::ID, %error, "workspace restore failed"),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The model-facing tool.
+pub struct WorkspaceTool {
+    workspace: Arc<CompanyWorkspace>,
+}
+
+impl WorkspaceTool {
+    /// Build the tool.
+    pub fn new(workspace: Arc<CompanyWorkspace>) -> Self {
+        Self { workspace }
+    }
+
+    fn spec() -> phoenix_core::ToolSpec {
+        phoenix_core::ToolSpec::new(
+            WORKSPACE_TOOL,
+            "Operate the multi-company workspace: list or create companies, inspect the roster, projects, board and rooms, create or move cards, post messages and run a group session. Every call is scoped to one company.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "list_companies", "get_workspace", "create_company", "seed_demo",
+                            "list_bots", "list_projects", "create_project",
+                            "get_board", "create_card", "move_card", "board_metrics",
+                            "list_rooms", "read_room", "post_message",
+                            "start_group_session", "record_turn", "conclude_session"
+                        ]
+                    },
+                    "company": {"type": "string"},
+                    "project": {"type": "string"},
+                    "card": {"type": "string"},
+                    "room": {"type": "string"},
+                    "session": {"type": "string"},
+                    "bot": {"type": "string"},
+                    "name": {"type": "string"},
+                    "title": {"type": "string"},
+                    "summary": {"type": "string"},
+                    "blueprint": {"type": "string"},
+                    "status": {"type": "string"},
+                    "priority": {"type": "string"},
+                    "assignee": {"type": "string"},
+                    "content": {"type": "string"},
+                    "agenda": {"type": "string"},
+                    "decision": {"type": "string"},
+                    "participants": {"type": "array", "items": {"type": "string"}}
+                },
+                "required": ["action"],
+                "additionalProperties": false
+            }),
+            phoenix_core::RiskLevel::Mutating,
+        )
+        .with_timeout_ms(20_000)
+        .with_max_output_bytes(256 * 1024)
+        .with_categories(&["company", "work"])
+        .with_source(phoenix_core::ToolSource::Plugin {
+            plugin: WorkspacePlugin::ID.to_string(),
+        })
+    }
+}
+
+#[async_trait]
+impl PhoenixTool for WorkspaceTool {
+    fn plugin_id(&self) -> &str {
+        WorkspacePlugin::ID
+    }
+
+    fn spec(&self) -> phoenix_core::ToolSpec {
+        Self::spec()
+    }
+
+    async fn execute(&self, arguments: &Value) -> phoenix_core::ToolOutput {
+        self.run(arguments).await
+    }
+
+    async fn execute_with_context(
+        &self,
+        arguments: &Value,
+        _context: &PhoenixToolContext,
+    ) -> phoenix_core::ToolOutput {
+        self.run(arguments).await
+    }
+}
+
+impl WorkspaceTool {
+    async fn run(&self, arguments: &Value) -> phoenix_core::ToolOutput {
+        use phoenix_core::ToolOutput;
+        let action = arguments
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("list_companies");
+        let company = arguments.get("company").and_then(Value::as_str);
+        let result = match action {
+            "list_companies" => match self.workspace.list_companies().await {
+                Ok(companies) => Ok(json!({"companies": companies})),
+                Err(error) => Err(error),
+            },
+            "create_company" => {
+                let Some(name) = arguments.get("name").and_then(Value::as_str) else {
+                    return ToolOutput::error("name is required");
+                };
+                let request = ProvisionRequest {
+                    name: name.to_string(),
+                    blueprint: arguments
+                        .get("blueprint")
+                        .and_then(Value::as_str)
+                        .unwrap_or("software_agency")
+                        .to_string(),
+                    tagline: None,
+                    autonomy_tier: None,
+                };
+                match self.workspace.provision(request).await {
+                    Ok(company) => Ok(json!({"company": company})),
+                    Err(error) => Err(error),
+                }
+            }
+            "seed_demo" => match seed::seed_demo(&self.workspace).await {
+                Ok(companies) => Ok(json!({"created": companies.len(), "companies": companies})),
+                Err(error) => Err(error),
+            },
+            "get_workspace" => {
+                let Some(company) = company else {
+                    return ToolOutput::error("company is required");
+                };
+                match self.workspace.workspace(company, None).await {
+                    Ok(view) => Ok(json!(view)),
+                    Err(error) => Err(error),
+                }
+            }
+            "list_bots" => {
+                let Some(company) = company else {
+                    return ToolOutput::error("company is required");
+                };
+                match self.workspace.resolve(company).await {
+                    Ok(company) => match self.workspace.bots(&company.company_id) {
+                        Ok(bots) => Ok(json!({"bots": bots})),
+                        Err(error) => Err(error),
+                    },
+                    Err(error) => Err(error),
+                }
+            }
+            "list_projects" => {
+                let Some(company) = company else {
+                    return ToolOutput::error("company is required");
+                };
+                match self.workspace.resolve(company).await {
+                    Ok(company) => match self.workspace.projects(&company.company_id) {
+                        Ok(projects) => Ok(json!({"projects": projects})),
+                        Err(error) => Err(error),
+                    },
+                    Err(error) => Err(error),
+                }
+            }
+            "create_project" => {
+                let (Some(company), Some(name)) = (
+                    company,
+                    arguments.get("name").and_then(Value::as_str),
+                ) else {
+                    return ToolOutput::error("company and name are required");
+                };
+                let resolved = match self.workspace.resolve(company).await {
+                    Ok(company) => company,
+                    Err(error) => return ToolOutput::error(error.to_string()),
+                };
+                match self.workspace.create_project(
+                    &resolved.company_id,
+                    NewProject {
+                        name: name.to_string(),
+                        summary: arguments
+                            .get("summary")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        lead_bot: None,
+                    },
+                ) {
+                    Ok(project) => Ok(json!({"project": project})),
+                    Err(error) => Err(error),
+                }
+            }
+            "get_board" => {
+                let Some(company) = company else {
+                    return ToolOutput::error("company is required");
+                };
+                let resolved = match self.workspace.resolve(company).await {
+                    Ok(company) => company,
+                    Err(error) => return ToolOutput::error(error.to_string()),
+                };
+                let project = arguments.get("project").and_then(Value::as_str);
+                match self.workspace.board(&resolved.company_id, project) {
+                    Ok(board) => Ok(json!({"board": board, "metrics": board.metrics()})),
+                    Err(error) => Err(error),
+                }
+            }
+            "create_card" => {
+                let (Some(company), Some(title)) = (
+                    company,
+                    arguments.get("title").and_then(Value::as_str),
+                ) else {
+                    return ToolOutput::error("company and title are required");
+                };
+                let resolved = match self.workspace.resolve(company).await {
+                    Ok(company) => company,
+                    Err(error) => return ToolOutput::error(error.to_string()),
+                };
+                match self.workspace.create_card(
+                    &resolved.company_id,
+                    NewCard {
+                        title: title.to_string(),
+                        description: arguments
+                            .get("summary")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                        project_id: arguments
+                            .get("project")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                        assignee: arguments
+                            .get("assignee")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                        status: arguments
+                            .get("status")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        priority: arguments
+                            .get("priority")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                    },
+                ) {
+                    Ok(card) => Ok(json!({"card": card})),
+                    Err(error) => Err(error),
+                }
+            }
+            "move_card" => {
+                let (Some(company), Some(card)) = (
+                    company,
+                    arguments.get("card").and_then(Value::as_str),
+                ) else {
+                    return ToolOutput::error("company and card are required");
+                };
+                let status = arguments
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("in_progress");
+                let resolved = match self.workspace.resolve(company).await {
+                    Ok(company) => company,
+                    Err(error) => return ToolOutput::error(error.to_string()),
+                };
+                match self.workspace.move_card(
+                    &resolved.company_id,
+                    card,
+                    CardStatus::parse(status),
+                ) {
+                    Ok(card) => Ok(json!({"card": card})),
+                    Err(error) => Err(error),
+                }
+            }
+            "board_metrics" => {
+                let Some(company) = company else {
+                    return ToolOutput::error("company is required");
+                };
+                let resolved = match self.workspace.resolve(company).await {
+                    Ok(company) => company,
+                    Err(error) => return ToolOutput::error(error.to_string()),
+                };
+                let project = arguments.get("project").and_then(Value::as_str);
+                match self.workspace.board_metrics(&resolved.company_id, project) {
+                    Ok(metrics) => Ok(json!({"metrics": metrics})),
+                    Err(error) => Err(error),
+                }
+            }
+            "list_rooms" => {
+                let Some(company) = company else {
+                    return ToolOutput::error("company is required");
+                };
+                let resolved = match self.workspace.resolve(company).await {
+                    Ok(company) => company,
+                    Err(error) => return ToolOutput::error(error.to_string()),
+                };
+                match self.workspace.rooms(&resolved.company_id) {
+                    Ok(rooms) => Ok(json!({"rooms": rooms})),
+                    Err(error) => Err(error),
+                }
+            }
+            "read_room" => {
+                let (Some(company), Some(room)) = (
+                    company,
+                    arguments.get("room").and_then(Value::as_str),
+                ) else {
+                    return ToolOutput::error("company and room are required");
+                };
+                let resolved = match self.workspace.resolve(company).await {
+                    Ok(company) => company,
+                    Err(error) => return ToolOutput::error(error.to_string()),
+                };
+                match self.workspace.room(&resolved.company_id, room) {
+                    Ok(room) => Ok(json!(room)),
+                    Err(error) => Err(error),
+                }
+            }
+            "post_message" => {
+                let (Some(company), Some(room), Some(content)) = (
+                    company,
+                    arguments.get("room").and_then(Value::as_str),
+                    arguments.get("content").and_then(Value::as_str),
+                ) else {
+                    return ToolOutput::error("company, room and content are required");
+                };
+                let resolved = match self.workspace.resolve(company).await {
+                    Ok(company) => company,
+                    Err(error) => return ToolOutput::error(error.to_string()),
+                };
+                let sender = arguments
+                    .get("assignee")
+                    .and_then(Value::as_str)
+                    .unwrap_or(HUMAN);
+                match self
+                    .workspace
+                    .post_message(&resolved.company_id, room, sender, content)
+                {
+                    Ok(message) => Ok(json!({"message": message})),
+                    Err(error) => Err(error),
+                }
+            }
+            "start_group_session" => {
+                let (Some(company), Some(room), Some(agenda)) = (
+                    company,
+                    arguments.get("room").and_then(Value::as_str),
+                    arguments.get("agenda").and_then(Value::as_str),
+                ) else {
+                    return ToolOutput::error("company, room and agenda are required");
+                };
+                let resolved = match self.workspace.resolve(company).await {
+                    Ok(company) => company,
+                    Err(error) => return ToolOutput::error(error.to_string()),
+                };
+                let participants: Vec<String> = arguments
+                    .get("participants")
+                    .and_then(Value::as_array)
+                    .map(|values| {
+                        values
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                match self.workspace.start_group_session(
+                    &resolved.company_id,
+                    room,
+                    agenda,
+                    participants,
+                ) {
+                    Ok(session) => Ok(json!({"session": session})),
+                    Err(error) => Err(error),
+                }
+            }
+            "record_turn" => {
+                let (Some(session), Some(content)) = (
+                    arguments.get("session").and_then(Value::as_str),
+                    arguments.get("content").and_then(Value::as_str),
+                ) else {
+                    return ToolOutput::error("session and content are required");
+                };
+                match self.workspace.record_turn(session, content) {
+                    Ok(session) => Ok(json!({"session": session})),
+                    Err(error) => Err(error),
+                }
+            }
+            "conclude_session" => {
+                let (Some(session), Some(decision)) = (
+                    arguments.get("session").and_then(Value::as_str),
+                    arguments.get("decision").and_then(Value::as_str),
+                ) else {
+                    return ToolOutput::error("session and decision are required");
+                };
+                match self.workspace.conclude_session(session, decision) {
+                    Ok(session) => Ok(json!({"session": session})),
+                    Err(error) => Err(error),
+                }
+            }
+            other => return ToolOutput::error(format!("unknown action {other}")),
+        };
+        match result {
+            Ok(value) => ToolOutput::ok(format!("{action} completed"))
+                .with_structured(value),
+            Err(error) => ToolOutput::error(error.to_string()),
+        }
+    }
+}
+
+/// One audit record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditEntry {
+    /// When it happened.
+    pub at: DateTime<Utc>,
+    /// Who did it.
+    pub actor: String,
+    /// What happened.
+    pub action: String,
+    /// What it happened to.
+    pub subject: String,
+    /// Optional extra detail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// One automation effect that was applied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppliedAction {
+    /// Rule family that produced it.
+    pub rule: String,
+    /// The applied action, rendered.
+    pub action: String,
+}
+
+/// Cross-company totals.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DashboardTotals {
+    /// Companies.
+    pub companies: usize,
+    /// Bots.
+    pub bots: usize,
+    /// Projects.
+    pub projects: usize,
+    /// Cards not done.
+    pub open_cards: usize,
+    /// Rooms.
+    pub rooms: usize,
+}
+
+/// The multi-company dashboard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompanyDashboard {
+    /// One row per company.
+    pub companies: Vec<CompanySummary>,
+    /// Totals across every company.
+    pub totals: DashboardTotals,
+}
+
+impl CompanyWorkspace {
+    /// Append one audit record.
+    pub(crate) fn push_audit(
+        &self,
+        company_id: &str,
+        actor: &str,
+        action: &str,
+        subject: &str,
+        detail: Option<String>,
+    ) {
+        {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            state
+                .audit
+                .entry(company_id.to_string())
+                .or_default()
+                .push(AuditEntry {
+                    at: Utc::now(),
+                    actor: actor.to_string(),
+                    action: action.to_string(),
+                    subject: subject.to_string(),
+                    detail,
+                });
+        }
+        self.autosave(company_id);
+    }
+
+    /// Apply every enabled rule that matches one event.
+    pub(crate) fn emit(
+        &self,
+        company_id: &str,
+        event: Event,
+        context: EventContext,
+    ) -> Vec<AppliedAction> {
+        let actions = {
+            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            state
+                .automation
+                .get(company_id)
+                .map(|set| set.evaluate(&event, &context))
+                .unwrap_or_default()
+        };
+        let mut applied = Vec::new();
+        for action in actions {
+            match action {
+                Action::PostMessage { room, text } => {
+                    if let Ok(message) = self.append_system_message(company_id, &room, &text) {
+                        applied.push(AppliedAction {
+                            rule: "automation".into(),
+                            action: format!("post_message {} {}", room, message.id),
+                        });
+                    }
+                }
+                Action::CreateCard { title, status } => {
+                    if let Ok(card) = self.append_automation_card(company_id, &title, &status) {
+                        applied.push(AppliedAction {
+                            rule: "automation".into(),
+                            action: format!("create_card {}", card.id),
+                        });
+                    }
+                }
+            }
+        }
+        if !applied.is_empty() {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            state.automation_runs += applied.len();
+            state.audit.entry(company_id.to_string()).or_default().push(AuditEntry {
+                at: Utc::now(),
+                actor: SYSTEM.to_string(),
+                action: "automation.applied".to_string(),
+                subject: company_id.to_string(),
+                detail: Some(format!("{} action(s)", applied.len())),
+            });
+        }
+        applied
+    }
+
+    fn append_system_message(
+        &self,
+        company_id: &str,
+        room: &str,
+        text: &str,
+    ) -> Result<ChatMessage, WorkspaceError> {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let sequence = {
+            state.sequence += 1;
+            state.sequence
+        };
+        let rooms = state
+            .rooms
+            .get_mut(company_id)
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+        let entry = rooms
+            .iter_mut()
+            .find(|entry| entry.room.name == room)
+            .ok_or_else(|| WorkspaceError::UnknownRoom(room.to_string()))?;
+        let message = ChatMessage::new(
+            format!("msg-{sequence}"),
+            SYSTEM,
+            text.to_string(),
+            "automation",
+        )
+        .in_room(room);
+        entry.messages.push(message.clone());
+        Ok(message)
+    }
+
+    fn append_automation_card(
+        &self,
+        company_id: &str,
+        title: &str,
+        status: &str,
+    ) -> Result<KanbanCard, WorkspaceError> {
+        let card = {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            let sequence = {
+                state.sequence += 1;
+                state.sequence
+            };
+            let mut card = KanbanCard::new(
+                format!("card-{sequence}"),
+                title.to_string(),
+                CardStatus::parse(status),
+            );
+            card.company_id = Some(company_id.to_string());
+            card.description = Some("Created by an automation rule.".into());
+            state
+                .boards
+                .get_mut(company_id)
+                .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?
+                .cards
+                .push(card.clone());
+            card
+        };
+        self.recalculate_workload(company_id);
+        Ok(card)
+    }
+
+    /// The company operating envelope.
+    pub fn policy(&self, company_id: &str) -> Result<CompanyPolicy, WorkspaceError> {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state
+            .policies
+            .get(company_id)
+            .cloned()
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
+    }
+
+    /// Replace the operating envelope.
+    pub fn set_policy(
+        &self,
+        company_id: &str,
+        actor: &str,
+        policy: CompanyPolicy,
+    ) -> Result<CompanyPolicy, WorkspaceError> {
+        policy.validate().map_err(WorkspaceError::Invalid)?;
+        {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            if !state.boards.contains_key(company_id) {
+                return Err(WorkspaceError::UnknownCompany(company_id.to_string()));
+            }
+            state.policies.insert(company_id.to_string(), policy.clone());
+        }
+        self.push_audit(company_id, actor, "policy.updated", company_id, None);
+        Ok(policy)
+    }
+
+    /// The company membership.
+    pub fn members(&self, company_id: &str) -> Result<Vec<Member>, WorkspaceError> {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state
+            .members
+            .get(company_id)
+            .cloned()
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
+    }
+
+    /// Add one member.
+    pub fn add_member(
+        &self,
+        company_id: &str,
+        actor: &str,
+        member: Member,
+    ) -> Result<Member, WorkspaceError> {
+        if member.id.trim().is_empty() || member.name.trim().is_empty() {
+            return Err(WorkspaceError::Invalid(
+                "member id and name are required".into(),
+            ));
+        }
+        {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            let members = state
+                .members
+                .get_mut(company_id)
+                .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+            if members.iter().any(|existing| existing.id == member.id) {
+                return Err(WorkspaceError::Invalid(format!(
+                    "member {} already exists",
+                    member.id
+                )));
+            }
+            members.push(member.clone());
+        }
+        self.push_audit(
+            company_id,
+            actor,
+            "member.added",
+            &member.id,
+            Some(member.role.as_str().to_string()),
+        );
+        Ok(member)
+    }
+
+    /// Check one capability for one member.
+    pub fn authorize(
+        &self,
+        company_id: &str,
+        member_id: &str,
+        capability: Capability,
+    ) -> Result<Member, WorkspaceError> {
+        let member = self
+            .members(company_id)?
+            .into_iter()
+            .find(|member| member.id == member_id)
+            .ok_or_else(|| WorkspaceError::UnknownMember(member_id.to_string()))?;
+        if !member.role.allows(capability) {
+            return Err(WorkspaceError::Denied {
+                member: member.id.clone(),
+                capability: capability.as_str(),
+                company: company_id.to_string(),
+            });
+        }
+        Ok(member)
+    }
+
+    /// The company WIP limits.
+    pub fn wip_limits(
+        &self,
+        company_id: &str,
+    ) -> Result<BTreeMap<String, usize>, WorkspaceError> {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state
+            .wip
+            .get(company_id)
+            .cloned()
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
+    }
+
+    /// Set one column's WIP limit.
+    pub fn set_wip_limit(
+        &self,
+        company_id: &str,
+        actor: &str,
+        column: &str,
+        limit: usize,
+    ) -> Result<BTreeMap<String, usize>, WorkspaceError> {
+        if column.trim().is_empty() {
+            return Err(WorkspaceError::Invalid("column is required".into()));
+        }
+        let limits = {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            if !state.boards.contains_key(company_id) {
+                return Err(WorkspaceError::UnknownCompany(company_id.to_string()));
+            }
+            let limits = state.wip.entry(company_id.to_string()).or_default();
+            if limit == 0 {
+                limits.remove(column);
+            } else {
+                limits.insert(column.to_string(), limit);
+            }
+            limits.clone()
+        };
+        self.push_audit(
+            company_id,
+            actor,
+            "wip.updated",
+            column,
+            Some(limit.to_string()),
+        );
+        Ok(limits)
+    }
+
+    /// Mark one card as blocking another.
+    pub fn link_cards(
+        &self,
+        company_id: &str,
+        actor: &str,
+        card_id: &str,
+        blocker_id: &str,
+    ) -> Result<KanbanCard, WorkspaceError> {
+        if card_id == blocker_id {
+            return Err(WorkspaceError::Invalid(
+                "a card cannot block itself".into(),
+            ));
+        }
+        let linked = {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            let board = state
+                .boards
+                .get(company_id)
+                .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+            if !board.cards.iter().any(|card| card.id == blocker_id) {
+                return Err(WorkspaceError::UnknownCard(blocker_id.to_string()));
+            }
+            let board = state
+                .boards
+                .get_mut(company_id)
+                .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+            let card = board
+                .cards
+                .iter_mut()
+                .find(|card| card.id == card_id)
+                .ok_or_else(|| WorkspaceError::UnknownCard(card_id.to_string()))?;
+            if !card.dependencies.iter().any(|entry| entry == blocker_id) {
+                card.dependencies.push(blocker_id.to_string());
+            }
+            card.clone()
+        };
+        self.push_audit(
+            company_id,
+            actor,
+            "card.linked",
+            card_id,
+            Some(blocker_id.to_string()),
+        );
+        Ok(linked)
+    }
+
+    /// The open cards held by one bot.
+    pub fn cards_for_bot(
+        &self,
+        company_id: &str,
+        bot_id: &str,
+    ) -> Result<Vec<KanbanCard>, WorkspaceError> {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let board = state
+            .boards
+            .get(company_id)
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+        Ok(board
+            .cards
+            .iter()
+            .filter(|card| card.assignee.as_deref() == Some(bot_id))
+            .filter(|card| card.status != CardStatus::Done)
+            .cloned()
+            .collect())
+    }
+
+    /// Move a card from one bot to another inside the same company.
+    pub fn handoff(
+        &self,
+        company_id: &str,
+        actor: &str,
+        card_id: &str,
+        to_bot: &str,
+    ) -> Result<KanbanCard, WorkspaceError> {
+        let card = {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            let owns_bot = state
+                .bots
+                .get(company_id)
+                .map(|bots| bots.iter().any(|bot| bot.id == to_bot))
+                .unwrap_or(false);
+            if !owns_bot {
+                return Err(WorkspaceError::UnknownBot(to_bot.to_string()));
+            }
+            let board = state
+                .boards
+                .get_mut(company_id)
+                .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+            let card = board
+                .cards
+                .iter_mut()
+                .find(|card| card.id == card_id)
+                .ok_or_else(|| WorkspaceError::UnknownCard(card_id.to_string()))?;
+            card.assignee = Some(to_bot.to_string());
+            card.updated_at = Utc::now();
+            card.history.push(phoenix_kanban::HistoryEntry {
+                at: Utc::now(),
+                text: format!("Handed off to {to_bot}."),
+            });
+            card.clone()
+        };
+        self.recalculate_workload(company_id);
+        self.push_audit(
+            company_id,
+            actor,
+            "card.handoff",
+            card_id,
+            Some(to_bot.to_string()),
+        );
+        Ok(card)
+    }
+
+    /// Pick the best bot for a capability set, preferring the least loaded.
+    pub fn best_match(
+        &self,
+        company_id: &str,
+        required: &[String],
+    ) -> Result<Bot, WorkspaceError> {
+        let bots = self.bots(company_id)?;
+        bots.into_iter()
+            .max_by_key(|bot| {
+                let overlap = bot
+                    .capabilities
+                    .iter()
+                    .filter(|capability| required.iter().any(|required| required == *capability))
+                    .count();
+                (overlap, 100u16.saturating_sub(u16::from(bot.workload_percent)))
+            })
+            .ok_or_else(|| WorkspaceError::Invalid("company has no bots".into()))
+    }
+
+    /// The company automation rules.
+    pub fn automation_rules(
+        &self,
+        company_id: &str,
+    ) -> Result<AutomationRuleSet, WorkspaceError> {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state
+            .automation
+            .get(company_id)
+            .cloned()
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))
+    }
+
+    /// Add one automation rule.
+    pub fn add_rule(
+        &self,
+        company_id: &str,
+        actor: &str,
+        rule: AutomationRule,
+    ) -> Result<AutomationRuleSet, WorkspaceError> {
+        let set = {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            let set = state
+                .automation
+                .get_mut(company_id)
+                .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+            set.add(rule.clone()).map_err(WorkspaceError::Invalid)?;
+            set.clone()
+        };
+        self.push_audit(company_id, actor, "rule.added", &rule.id, None);
+        Ok(set)
+    }
+
+    /// Enable or disable one rule.
+    pub fn set_rule_enabled(
+        &self,
+        company_id: &str,
+        actor: &str,
+        rule_id: &str,
+        enabled: bool,
+    ) -> Result<AutomationRuleSet, WorkspaceError> {
+        let set = {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            let set = state
+                .automation
+                .get_mut(company_id)
+                .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+            set.set_enabled(rule_id, enabled)
+                .map_err(|_| WorkspaceError::UnknownRule(rule_id.to_string()))?;
+            set.clone()
+        };
+        self.push_audit(
+            company_id,
+            actor,
+            "rule.updated",
+            rule_id,
+            Some(enabled.to_string()),
+        );
+        Ok(set)
+    }
+
+    /// Remove one rule.
+    pub fn remove_rule(
+        &self,
+        company_id: &str,
+        actor: &str,
+        rule_id: &str,
+    ) -> Result<AutomationRuleSet, WorkspaceError> {
+        let set = {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            let set = state
+                .automation
+                .get_mut(company_id)
+                .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+            if !set.remove(rule_id) {
+                return Err(WorkspaceError::UnknownRule(rule_id.to_string()));
+            }
+            set.clone()
+        };
+        self.push_audit(company_id, actor, "rule.removed", rule_id, None);
+        Ok(set)
+    }
+
+    /// The newest audit records for one company.
+    pub fn audit_log(
+        &self,
+        company_id: &str,
+        limit: usize,
+    ) -> Result<Vec<AuditEntry>, WorkspaceError> {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let entries = state
+            .audit
+            .get(company_id)
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+        let mut newest: Vec<AuditEntry> = entries.iter().rev().take(limit.max(1)).cloned().collect();
+        newest.reverse();
+        Ok(newest)
+    }
+
+    /// Measurements for one company.
+    pub fn analytics(&self, company_id: &str) -> Result<CompanyAnalytics, WorkspaceError> {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let board = state
+            .boards
+            .get(company_id)
+            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
+        let bots = state.bots.get(company_id).cloned().unwrap_or_default();
+        let wip = state.wip.get(company_id).cloned().unwrap_or_default();
+        Ok(analytics::analyze(board, &bots, &wip, state.automation_runs))
+    }
+
+    /// Cross-company totals.
+    pub async fn dashboard(&self) -> Result<CompanyDashboard, WorkspaceError> {
+        let companies = self.list_companies().await?;
+        let totals = DashboardTotals {
+            companies: companies.len(),
+            bots: companies.iter().map(|company| company.bots).sum(),
+            projects: companies.iter().map(|company| company.projects).sum(),
+            open_cards: companies.iter().map(|company| company.open_cards).sum(),
+            rooms: companies.iter().map(|company| company.rooms).sum(),
+        };
+        Ok(CompanyDashboard { companies, totals })
+    }
+
+    /// Export one company as a portable bundle.
+    pub async fn export(&self, id_or_slug: &str) -> Result<CompanyBundle, WorkspaceError> {
+        let company = self.resolve(id_or_slug).await?;
+        let company_id = company.company_id.clone();
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        Ok(CompanyBundle {
+            version: bundle::BUNDLE_VERSION,
+            company: company.clone(),
+            bots: state.bots.get(&company_id).cloned().unwrap_or_default(),
+            projects: state
+                .projects
+                .get(&company_id)
+                .cloned()
+                .unwrap_or_default(),
+            board: state
+                .boards
+                .get(&company_id)
+                .cloned()
+                .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.clone()))?,
+            rooms: state.rooms.get(&company_id).cloned().unwrap_or_default(),
+            policy: state
+                .policies
+                .get(&company_id)
+                .cloned()
+                .unwrap_or_default(),
+            rules: state
+                .automation
+                .get(&company_id)
+                .cloned()
+                .unwrap_or_else(|| AutomationRuleSet::shipped()),
+        })
+    }
+
+    /// Import one bundle as a new company.
+    pub async fn import(&self, bundle: CompanyBundle) -> Result<CompanySpec, WorkspaceError> {
+        bundle.validate().map_err(WorkspaceError::Invalid)?;
+        let mut company = bundle.company.clone();
+        let mut attempt = 0usize;
+        loop {
+            let slug = if attempt == 0 {
+                company.slug.clone()
+            } else {
+                format!("{}-copy{attempt}", company.slug)
+            };
+            let company_id = format!("co-{slug}");
+            if self
+                .repository
+                .get_company(&company_id)
+                .await
+                .map_err(storage)?
+                .is_none()
+            {
+                company.company_id = company_id;
+                company.slug = slug;
+                break;
+            }
+            attempt += 1;
+            if attempt > 90 {
+                return Err(WorkspaceError::DuplicateCompany(company.slug.clone()));
+            }
+        }
+        company.updated_at = Utc::now();
+        let company_id = company.company_id.clone();
+
+        // A copy carries new ids: the same card id in two companies would make
+        // every audit line and support request ambiguous.
+        let suffix = format!("-c{attempt}");
+        let mut bots = bundle.bots.clone();
+        let bot_map: BTreeMap<String, String> = bots
+            .iter()
+            .map(|bot| (bot.id.clone(), format!("{}{}", bot.id, suffix)))
+            .collect();
+        for bot in bots.iter_mut() {
+            let mapped = bot_map.get(&bot.id).cloned().unwrap_or_else(|| bot.id.clone());
+            bot.id = mapped;
+            bot.company_id = company_id.clone();
+        }
+        let mut projects = bundle.projects.clone();
+        let project_map: BTreeMap<String, String> = projects
+            .iter()
+            .map(|project| (project.id.clone(), format!("{}{}", project.id, suffix)))
+            .collect();
+        for project in projects.iter_mut() {
+            let mapped = project_map
+                .get(&project.id)
+                .cloned()
+                .unwrap_or_else(|| project.id.clone());
+            project.id = mapped;
+            project.company_id = company_id.clone();
+            project.lead_bot = project
+                .lead_bot
+                .as_ref()
+                .and_then(|bot| bot_map.get(bot).cloned());
+        }
+        let mut board = bundle.board.clone();
+        let card_map: BTreeMap<String, String> = board
+            .cards
+            .iter()
+            .map(|card| (card.id.clone(), format!("{}{}", card.id, suffix)))
+            .collect();
+        for card in board.cards.iter_mut() {
+            let mapped = card_map.get(&card.id).cloned().unwrap_or_else(|| card.id.clone());
+            card.id = mapped;
+            card.company_id = Some(company_id.clone());
+            card.assignee = card
+                .assignee
+                .as_ref()
+                .and_then(|bot| bot_map.get(bot).cloned());
+            card.project_id = card
+                .project_id
+                .as_ref()
+                .and_then(|project| project_map.get(project).cloned());
+            card.dependencies = card
+                .dependencies
+                .iter()
+                .filter_map(|dependency| card_map.get(dependency).cloned())
+                .collect();
+        }
+        let mut rooms = bundle.rooms.clone();
+        for room in rooms.iter_mut() {
+            room.company_id = company_id.clone();
+            room.room.members = room
+                .room
+                .members
+                .iter()
+                .filter_map(|bot| bot_map.get(bot).cloned())
+                .collect();
+        }
+
+        self.repository
+            .save_company(&company)
+            .await
+            .map_err(storage)?;
+        for employment in &company.employments {
+            let _ = self.repository.hire_employee(employment).await;
+        }
+        {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            state.companies.insert(company_id.clone(), company.clone());
+            state.boards.insert(company_id.clone(), board);
+            state.bots.insert(company_id.clone(), bots);
+            state.projects.insert(company_id.clone(), projects);
+            state.rooms.insert(company_id.clone(), rooms);
+            state
+                .policies
+                .insert(company_id.clone(), bundle.policy.clone());
+            state.members.insert(
+                company_id.clone(),
+                vec![Member {
+                    id: "owner".to_string(),
+                    name: "Operator".to_string(),
+                    role: Role::Owner,
+                }],
+            );
+            state
+                .automation
+                .insert(company_id.clone(), bundle.rules.clone());
+        }
+        self.recalculate_workload(&company_id);
+        self.push_audit(&company_id, SYSTEM, "company.imported", &company_id, None);
+        self.save_now(&company_id).await?;
+        self.register_in_index(&company_id).await?;
+        Ok(company)
+    }
+
+    /// Clone a company's structure and policy under a new name.
+    pub async fn clone_company(
+        &self,
+        source: &str,
+        new_name: &str,
+    ) -> Result<CompanySpec, WorkspaceError> {
+        let source = self.resolve(source).await?;
+        let policy = self
+            .policy(&source.company_id)
+            .unwrap_or_else(|_| CompanyPolicy::default());
+        let company = self
+            .provision(ProvisionRequest {
+                name: new_name.to_string(),
+                blueprint: source.archetype.clone(),
+                tagline: Some(source.description.clone()),
+                autonomy_tier: Some(policy.autonomy_tier.clone()),
+            })
+            .await?;
+        let _ = self.set_policy(&company.company_id, SYSTEM, policy);
+        self.push_audit(
+            &company.company_id,
+            SYSTEM,
+            "company.cloned",
+            &source.company_id,
+            None,
+        );
+        Ok(company)
+    }
+}
+

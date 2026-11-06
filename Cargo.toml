@@ -156,6 +156,7 @@ members = [
     "crates/plugins/work/phoenix-groupchat",
     "crates/compat/storage/phoenix-artifact",
     "crates/plugins/agents/phoenix-agent-eye",
+    "crates/plugins/work/phoenix-company-workspace",
 ]
 
 [workspace.package]
@@ -316,6 +317,7 @@ phoenix-workforce = { path = "crates/plugins/delegation/phoenix-workforce" }
 phoenix-bot = { path = "crates/plugins/work/phoenix-bot" }
 phoenix-fleet = { path = "crates/plugins/delegation/phoenix-fleet" }
 phoenix-company = { path = "crates/plugins/work/phoenix-company" }
+phoenix-company-workspace = { path = "crates/plugins/work/phoenix-company-workspace" }
 phoenix-codeintel = { path = "crates/compat/memory/graph/phoenix-codeintel" }
 phoenix-filesystem = { path = "crates/plugins/tools/phoenix-filesystem" }
 phoenix-bash = { path = "crates/plugins/tools/phoenix-bash" }

@@ -761,6 +761,14 @@ pub async fn build_tooling_with(
             )),
         )?;
     }
+    // Multi-company workspace: companies, bots, projects, board and rooms.
+    // It owns /api/plugins/phoenix.company.workspace/v1 and restores its
+    // snapshots from the primary store's key/value area on activation.
+    add_builtin_plugin(
+        &mut linked_plugins,
+        &mut plugin_config,
+        phoenix_company_workspace::WorkspacePlugin::with_store(store.clone()),
+    )?;
     if let Some(memory) = tool_policy.memory.clone() {
         for plugin in phoenix_memory::MemoryPlugin::builtin_plugins((*memory).clone())? {
             let manifest = phoenix_plugins::PhoenixPlugin::manifest(plugin.as_ref());
