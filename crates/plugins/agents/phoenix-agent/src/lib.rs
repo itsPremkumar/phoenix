@@ -7890,6 +7890,8 @@ impl AgentRunner {
                 system_text.push_str("\n\n");
                 system_text.push_str(&ide_context);
             }
+            system_text.push_str("\n\n");
+            system_text.push_str(&Self::runtime_tool_guidance(&tool_specs));
             if tool_specs.iter().any(|tool| tool.name == "skill_manage") {
                 system_text.push_str("\n\nWhen you solve a non-trivial workflow that is likely to recur, or the user corrects a reusable procedure, consider saving or updating an agent-managed skill with `skill_manage`. Keep it procedural, concise, and free of secrets or one-off personal data. Use `list` and read the skill before an update, then provide its current SHA-256 as `expected_sha256`; never overwrite a newer version. Do not adopt human-authored skills or curate/archive them unless the user asks.");
             }
@@ -7972,6 +7974,40 @@ impl AgentRunner {
             ) {
                 tracing::info!(%note, "model request hook");
             }
+            let requested_tool_names = request
+                .tools
+                .iter()
+                .map(|tool| tool.name.clone())
+                .collect::<Vec<_>>();
+            let tool_capabilities = runtime_tool_capabilities(&requested_tool_names);
+            tracing::debug!(
+                run_id = %run_id,
+                thread_id = %thread_id,
+                model = %model_id,
+                step,
+                tool_count = requested_tool_names.len(),
+                web_search = tool_capabilities["web_search"].as_bool().unwrap_or(false),
+                web_read = tool_capabilities["web_read"].as_bool().unwrap_or(false),
+                process_execution = tool_capabilities["process_execution"].as_bool().unwrap_or(false),
+                tool_search = tool_capabilities["tool_search"].as_bool().unwrap_or(false),
+                "agent model request prepared"
+            );
+            record_model_event(
+                self.runs(),
+                run_id,
+                EventKind::ModelRequest,
+                Severity::Info,
+                &model_id,
+                step,
+                json!({
+                    "tool_names": requested_tool_names.iter().take(256).collect::<Vec<_>>(),
+                    "tool_count": requested_tool_names.len(),
+                    "tool_names_truncated": requested_tool_names.len() > 256,
+                    "capabilities": tool_capabilities,
+                    "streaming": events.is_some(),
+                }),
+            )
+            .await;
             let response = if let Some(event_tx) = events.as_ref() {
                 let request_deadline = tokio::time::Instant::now()
                     + std::time::Duration::from_secs(
@@ -8063,6 +8099,48 @@ impl AgentRunner {
                 self.observe_route(run_id, &route_trace).await;
                 response
             };
+            let selected_tool_names = response
+                .tool_calls
+                .iter()
+                .map(|call| call.name.clone())
+                .collect::<Vec<_>>();
+            let response_kind = if selected_tool_names.is_empty() {
+                "text"
+            } else {
+                "tool_calls"
+            };
+            tracing::debug!(
+                run_id = %run_id,
+                thread_id = %thread_id,
+                model = %model_id,
+                step,
+                response_kind,
+                tool_call_count = selected_tool_names.len(),
+                tool_names = ?selected_tool_names,
+                input_tokens = response.usage.input_tokens,
+                output_tokens = response.usage.output_tokens,
+                latency_ms = response.latency_ms,
+                "agent model response received"
+            );
+            record_model_event(
+                self.runs(),
+                run_id,
+                EventKind::ModelResponse,
+                Severity::Info,
+                &model_id,
+                step,
+                json!({
+                    "response_kind": response_kind,
+                    "tool_names": selected_tool_names,
+                    "tool_call_count": response.tool_calls.len(),
+                    "finish_reason": format!("{:?}", response.finish_reason),
+                    "raw_finish": response.raw_finish.as_deref(),
+                    "input_tokens": response.usage.input_tokens,
+                    "output_tokens": response.usage.output_tokens,
+                    "latency_ms": response.latency_ms,
+                }),
+            )
+            .await;
             self.middleware
                 .on_model_response(&middleware_context, &response);
             self.record_step_hierarchy(&budget);
@@ -8302,6 +8380,18 @@ impl AgentRunner {
                     | ToolCallResult::ApprovalDenied
                     | ToolCallResult::ApprovalRequired { .. } => ToolCallStatus::Declined,
                 };
+                tracing::debug!(
+                    run_id = %run_id,
+                    thread_id = %thread_id,
+                    call_id = %call.id,
+                    tool = %call.name,
+                    decision = ?&outcome.decision,
+                    approval = ?&outcome.approval,
+                    status = ?status,
+                    is_error = output.is_error,
+                    duration_ms = output.duration_ms,
+                    "agent tool invocation finished"
+                );
                 let severity = if output.is_error {
                     Severity::Warn
                 } else {
@@ -9617,6 +9707,49 @@ impl AgentRunner {
         system_text
     }
 
+    /// Ground capability claims in the tools this turn can actually invoke.
+    ///
+    /// Models can otherwise turn an unavailable or forgotten tool into a platform-wide
+    /// limitation claim (for example, saying Phoenix has no internet access). This short,
+    /// per-request instruction distinguishes a tool that is available, discoverable, or
+    /// absent in this session without changing the host's permission policy.
+    fn runtime_tool_guidance(tools: &[ToolSpec]) -> String {
+        let has = |name: &str| tools.iter().any(|tool| tool.name == name);
+        let can_search_web = has("web_search") || has("deep_research");
+        let can_read_web = has("web_extract") || has("web_browse") || has("browser_navigate");
+        let can_run_process = has("shell_exec") || has("exec_command");
+        let can_discover = has("tool_search");
+
+        let mut guidance = String::from(
+            "Capability and action accuracy: use the tools supplied with this model request to do requested research or actions. Do not make a platform-wide claim such as ‘I have no internet access’ or ‘I cannot download or clone repositories’ based only on uncertainty. For web research, search first and use the available page-reading tool for a supplied URL; base claims on the returned evidence. For repository cloning, use an available process tool only when its path, approval, and execution policy permit the requested destination. Never claim an action succeeded without confirming tool output. If the needed tool is absent or the host denies it, state that it is unavailable in this session and identify the relevant limit; do not tell the user it is impossible for Phoenix generally.",
+        );
+        guidance.push_str("\nCurrent session capabilities: ");
+        guidance.push_str(if can_search_web {
+            "web search is available"
+        } else if can_discover {
+            "web search is not directly listed; use tool_search to check for an enabled web tool"
+        } else {
+            "no web search tool is enabled"
+        });
+        guidance.push_str("; ");
+        guidance.push_str(if can_read_web {
+            "web page reading is available"
+        } else if can_discover {
+            "web page reading may be discoverable with tool_search"
+        } else {
+            "no web page reading tool is enabled"
+        });
+        guidance.push_str("; ");
+        guidance.push_str(if can_run_process {
+            "a process tool is available, subject to its execution policy"
+        } else if can_discover {
+            "process tools may be discoverable with tool_search"
+        } else {
+            "no process execution tool is enabled"
+        });
+        guidance
+    }
+
     /// Load the curated `MEMORY.md` / `USER.md` working set.
     fn load_curated_memory(&self) -> String {
         if !self.config.learning.curated_memory_enabled {
@@ -9919,6 +10052,58 @@ fn audit_outcome_for(kind: &EventKind) -> phoenix_core::AuditOutcome {
         EventKind::ToolCallDenied => AuditOutcome::Blocked,
         EventKind::ToolCallFailed => AuditOutcome::Failed,
         _ => AuditOutcome::Unknown,
+    }
+}
+
+/// Summarize only capability presence for diagnostics; never include prompts or tool arguments.
+fn runtime_tool_capabilities(tool_names: &[String]) -> serde_json::Value {
+    let has = |name: &str| tool_names.iter().any(|tool| tool == name);
+    json!({
+        "web_search": has("web_search") || has("deep_research"),
+        "web_read": has("web_extract") || has("web_browse") || has("browser_navigate"),
+        "process_execution": has("shell_exec") || has("exec_command"),
+        "tool_search": has("tool_search"),
+    })
+}
+
+/// Persist a bounded, content-free model lifecycle event to the run event stream.
+///
+/// Run events are already owner-scoped and exposed by the existing run history API. Keeping
+/// model/tool-selection diagnostics there lets the operator distinguish a missing capability
+/// from a model that received the tool but chose not to call it.
+async fn record_model_event(
+    repository: Arc<dyn phoenix_storage_surrealdb::RunRepository>,
+    run_id: RunId,
+    kind: EventKind,
+    severity: Severity,
+    model: &str,
+    step: usize,
+    details: serde_json::Value,
+) {
+    let payload = json!({
+        "model": model,
+        "step": step,
+        "details": details,
+    });
+    if let Err(error) = repository
+        .append_event(&EventRow {
+            id: EventId::new().to_string(),
+            run_id: run_id.to_string(),
+            seq: 0,
+            kind: kind.as_str().into(),
+            severity: severity.as_str().into(),
+            message: format!("Model {} at step {step}", kind.as_str()),
+            payload: payload.to_string(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        })
+        .await
+    {
+        tracing::warn!(
+            run_id = %run_id,
+            event_kind = kind.as_str(),
+            %error,
+            "model lifecycle diagnostic could not be persisted"
+        );
     }
 }
 
