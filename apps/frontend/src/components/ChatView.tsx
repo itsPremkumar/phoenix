@@ -3810,6 +3810,7 @@ export default function ChatView({
                 <CompanySection
                   onOpenProjectDetails={openProjectDetails}
                   onOpenProjectBoard={openProjectBoard}
+                  onOpenRoom={openRoomDetail}
                   openCompanyRequest={companyOpenRequest}
                   onOpenCompanyRequestHandled={() => setCompanyOpenRequest(null)}
                 />
