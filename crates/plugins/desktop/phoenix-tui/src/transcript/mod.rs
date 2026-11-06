@@ -342,10 +342,8 @@ impl App {
 
     /// Apply the `[tui]` configuration.
     pub fn configure(&mut self, theme: Option<&str>, keymap: &[(String, String)]) {
-        if let Some(name) = theme {
-            if let Some(theme) = Theme::by_name(name) {
-                self.theme = theme;
-            }
+        if let Some(theme) = theme.and_then(Theme::by_name) {
+            self.theme = theme;
         }
         self.keymap.apply(keymap);
     }
@@ -408,12 +406,12 @@ impl App {
         match line {
             "/quit" | "/exit" => {
                 self.should_quit = true;
-                return None;
+                None
             }
             "/clear" => {
                 self.rows.clear();
                 self.rows.push(Row::Notice("Transcript cleared.".into()));
-                return None;
+                None
             }
             "/help" => {
                 self.rows.push(Row::Notice(
@@ -421,11 +419,11 @@ impl App {
                      /quit. Ctrl-C interrupts the active turn; y/n answers a pending approval."
                         .into(),
                 ));
-                return None;
+                None
             }
             "/insights" => {
                 self.insights_request = Some(None);
-                return None;
+                None
             }
             other if other.starts_with("/insights ") => {
                 let run = other.trim_start_matches("/insights ").trim();
@@ -434,12 +432,12 @@ impl App {
                 } else {
                     Some(run.to_string())
                 });
-                return None;
+                None
             }
             "/model" => {
                 self.rows
                     .push(Row::Notice(format!("model: {}", self.model)));
-                return None;
+                None
             }
             other if other.starts_with("/model ") => {
                 let name = other.trim_start_matches("/model ").trim();
@@ -449,7 +447,7 @@ impl App {
                         .push(Row::Notice(format!("model: {}", self.model))),
                     Err(error) => self.rows.push(Row::Error(error)),
                 }
-                return None;
+                None
             }
             "/diff" => {
                 self.rows.push(Row::Notice(match &self.diff {
@@ -461,23 +459,23 @@ impl App {
                     _ => "no diff recorded yet; the diff pane is empty".into(),
                 }));
                 self.show_diff = true;
-                return None;
+                None
             }
             "/approvals" => {
                 self.rows.push(Row::Notice(match &self.pending_approval {
                     Some(approval) => format!("pending: {} {}", approval.tool, approval.detail),
                     None => "no pending approval".into(),
                 }));
-                return None;
+                None
             }
             other if other.starts_with('/') => {
                 self.rows
                     .push(Row::Error(format!("unknown command `{other}`; try /help")));
-                return None;
+                None
             }
             other => {
                 self.rows.push(Row::User(other.to_string()));
-                return Some(other.to_string());
+                Some(other.to_string())
             }
         }
     }

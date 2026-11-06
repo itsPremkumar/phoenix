@@ -197,16 +197,13 @@ where
 }
 
 /// Run the app server until the client disconnects.
-pub fn run() -> Result<()> {
+///
+/// The dispatch is async: the CLI drives every command on one runtime, and a
+/// nested runtime here would panic (the serving loop is already async).
+pub async fn run() -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .context("cannot start the app-server runtime")?;
-    runtime.block_on(async {
-        let (store, _ephemeral) = open_store(&config, false).await?;
-        serve(config, store).await
-    })
+    let (store, _ephemeral) = open_store(&config, false).await?;
+    serve(config, store).await
 }
 
 /// Print the startup requirements as JSON without starting the server.

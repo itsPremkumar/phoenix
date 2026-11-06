@@ -204,7 +204,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             } else {
-                match app_server::run() {
+                match app_server::run().await {
                     Ok(()) => Ok(()),
                     Err(error) => {
                         eprintln!("error: {error}");
@@ -904,7 +904,10 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        Some(cli::Command::Tui) => match commands::tui::run() {
+        // The interface drives itself on this runtime: a nested `block_on` inside
+        // the async dispatch panics, and the turn tasks spawn onto the same
+        // worker threads (with the same generous stacks) as every other command.
+        Some(cli::Command::Tui) => match commands::tui::run().await {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");
@@ -922,14 +925,28 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
 fn init_tracing(cli: &cli::Cli) {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| "phoenix=info,tower_http=info".into());
-    let writer = match &cli.command {
-        Some(cli::Command::Service(_)) => service::TeeWriter::with_file(&supervisor_log_path()),
-        _ => service::TeeWriter::console(),
-    };
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(writer)
-        .init();
+    match &cli.command {
+        Some(cli::Command::Service(_)) => {
+            tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_writer(service::TeeWriter::with_file(&supervisor_log_path()))
+                .init();
+        }
+        // The app server's stdout is the JSON-RPC channel; its own logs must
+        // not interleave with the responses an editor is parsing.
+        Some(cli::Command::AppServer(_)) => {
+            tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_writer(std::io::stderr)
+                .init();
+        }
+        _ => {
+            tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_writer(service::TeeWriter::console())
+                .init();
+        }
+    }
 }
 
 /// The file the supervisor's own log is written to.

@@ -16,7 +16,9 @@
 //! working.
 
 use anyhow::Result;
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+#[cfg(unix)]
+use crossterm::event::KeyModifiers;
 use phoenix_config::Config;
 use phoenix_core::ThreadId;
 use phoenix_tui::transcript::KeyAction;
@@ -26,12 +28,14 @@ use ratatui::DefaultTerminal;
 pub use phoenix_tui::transcript::{App, Keymap, PendingApproval, Row, TerminalRestoreGuard, Theme};
 
 /// Run the terminal interface.
-pub fn run() -> Result<()> {
+///
+/// The dispatch is async: the CLI drives every command on one multi-thread
+/// runtime, so the interface and its turn tasks share it (a nested runtime
+/// here would panic, and the interface loop must own the terminal from the
+/// same context that spawns its turns).
+pub async fn run() -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
-    runtime.block_on(run_async(config))
+    run_async(config).await
 }
 
 async fn run_async(config: Config) -> Result<()> {
@@ -432,6 +436,7 @@ fn show_pending_approval(app: &mut App, request: &phoenix_tui_session::TuiApprov
 mod tests {
     use super::*;
     use async_trait::async_trait;
+    use crossterm::event::KeyModifiers;
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
@@ -585,12 +590,12 @@ mod tests {
             .is_some());
         assert_eq!(session.submitted.lock().unwrap().as_slice(), ["hello"]);
         assert!(app.composer.is_empty());
-        // A slash command is never submitted.
+        // A slash command is never submitted: the first prompt stays the only one.
         app.composer = "/clear".into();
         assert!(dispatch_send(&mut app, &mut session, ThreadId::new())
             .await
             .is_none());
-        assert!(session.submitted.lock().unwrap().is_empty());
+        assert_eq!(session.submitted.lock().unwrap().as_slice(), ["hello"]);
     }
 
     #[tokio::test]

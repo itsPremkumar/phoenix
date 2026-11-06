@@ -308,6 +308,10 @@ impl TuiSession for TuiRuntimeAdapter {
 
 #[cfg(test)]
 mod tests {
+    // The tests below execute real agent turns, and the turn pipeline requires
+    // a multi-thread runtime (a current-thread `#[tokio::test]` deadlocks it —
+    // the production driver and `phoenix exec` already run multi-threaded), so
+    // every turn-running test declares the multi-thread flavor explicitly.
     use super::*;
     use async_trait::async_trait;
     use phoenix_models::{ChatProvider, ChatRequest, ChatResponse, ChatStream, ModelRegistry};
@@ -416,7 +420,7 @@ mod tests {
         compose_session(store, provider)
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_turn_streams_through_the_contract_and_persists_a_terminal_run() {
         let mut session = session_with_responses(&["streamed answer"]);
         let thread_id = ThreadId::new();
@@ -444,7 +448,7 @@ mod tests {
         assert_eq!(snapshot.state, TuiRunState::Completed);
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancelling_the_active_turn_ends_it_cancelled() {
         // The provider's stream never yields, so the cancel is what ends the
         // turn; the agent's request loop selects on the cancellation token.
@@ -515,7 +519,7 @@ mod tests {
     /// The approval path is the store's policy path: create a pending
     /// approval, list it through the session, decide it as the TUI does, and
     /// verify the persisted decision.
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn approval_decisions_flow_through_the_store_policy_path() {
         let session = session_with_responses(&["unused"]);
         let thread_id = ThreadId::new();
@@ -525,6 +529,18 @@ mod tests {
         session
             .store
             .create_run(run_id, thread_id, "parked call")
+            .await
+            .unwrap();
+        // The store only parks an approval on an active, uncancelled run; the
+        // legal path there is created → ready → running.
+        session
+            .store
+            .update_run_state(run_id, phoenix_core::RunState::Ready)
+            .await
+            .unwrap();
+        session
+            .store
+            .update_run_state(run_id, phoenix_core::RunState::Running)
             .await
             .unwrap();
         let approval_id: phoenix_core::ApprovalId =
@@ -578,7 +594,7 @@ mod tests {
         assert!(pending.is_empty());
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn model_selection_validates_against_the_configuration() {
         let mut session = session_with_responses(&["answer"]);
         assert_eq!(
@@ -602,7 +618,7 @@ mod tests {
         assert_eq!(empty.kind, TuiSessionErrorKind::InvalidModel);
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_usage_report_renders_host_insights() {
         let session = session_with_responses(&["answer"]);
         // With no usage records the report is the host's empty-report text.
