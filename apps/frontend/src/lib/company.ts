@@ -453,7 +453,7 @@ export async function createCompany(payload: {
     archetype: payload.archetype ?? null,
     autonomy_tier: payload.autonomy_tier ?? "T1_advise",
     budget_daily_usd: payload.budget_daily_usd ?? null,
-    hire: payload.hire ?? true,
+    hire: payload.hire ?? false,
   });
   return {
     company: (d.company ?? {}) as CompanySummary,
