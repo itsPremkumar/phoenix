@@ -8153,6 +8153,7 @@ dependencies = [
  "phoenix-storage-surrealdb",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -8260,6 +8261,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-credentials"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "phoenix-cron"
 version = "0.1.0"
 dependencies = [
@@ -8278,6 +8292,21 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "phoenix-deliverables"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
  "tracing",
 ]
 
@@ -8711,6 +8740,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-guard"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "phoenix-harness"
 version = "0.1.0"
 dependencies = [
@@ -8845,6 +8887,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-jobs"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-journal"
 version = "0.1.0"
 dependencies = [
@@ -8957,6 +9014,20 @@ dependencies = [
  "serde_json",
  "unicode-segmentation",
  "unicode-width 0.2.0",
+]
+
+[[package]]
+name = "phoenix-lsp"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -9404,6 +9475,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-questions"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-rag"
 version = "0.1.0"
 dependencies = [
@@ -9605,6 +9691,87 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-session-format"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "phoenix-session-insight"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "phoenix-session-policy"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "phoenix-session-projection"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-plugin-sdk",
+ "phoenix-session-format",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "phoenix-session-query"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "phoenix-session-format",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "phoenix-settings"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "phoenix-skill-evolution"
 version = "0.1.0"
 dependencies = [
@@ -9627,6 +9794,22 @@ dependencies = [
  "toml 0.8.23",
  "uuid",
  "walkdir",
+]
+
+[[package]]
+name = "phoenix-spill"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -9653,6 +9836,21 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "phoenix-subagent-control"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -9805,6 +10003,20 @@ name = "phoenix-terminal-workspace"
 version = "0.1.0"
 dependencies = [
  "phoenix-tui",
+]
+
+[[package]]
+name = "phoenix-todo"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-core",
+ "phoenix-plugin-sdk",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

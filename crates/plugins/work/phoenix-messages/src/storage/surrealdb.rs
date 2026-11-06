@@ -10,15 +10,21 @@ use super::repository::MessagesPluginRepository;
 use crate::domain::{ChatMessage, DmThread, GroupRoom, MemberPresence, RoomActivity};
 
 pub struct SurrealMessagesStore {
-    #[allow(dead_code)]
     store: Store,
     rooms: Arc<RwLock<Vec<GroupRoom>>>,
     messages: Arc<RwLock<Vec<ChatMessage>>>,
     dm_messages: Arc<RwLock<Vec<ChatMessage>>>,
     activities: Arc<RwLock<Vec<RoomActivity>>>,
+    hydrated: std::sync::atomic::AtomicBool,
+    hydrate_lock: tokio::sync::Mutex<()>,
 }
 
 impl SurrealMessagesStore {
+    const ROOMS_KEY: &'static str = "plugin.messages.rooms.v1";
+    const MESSAGES_KEY: &'static str = "plugin.messages.messages.v1";
+    const DM_KEY: &'static str = "plugin.messages.dms.v1";
+    const ACTIVITY_KEY: &'static str = "plugin.messages.activity.v1";
+
     pub fn new(store: Store) -> Self {
         Self {
             store,
@@ -26,11 +32,73 @@ impl SurrealMessagesStore {
             messages: Arc::new(RwLock::new(Vec::new())),
             dm_messages: Arc::new(RwLock::new(Vec::new())),
             activities: Arc::new(RwLock::new(Vec::new())),
+            hydrated: std::sync::atomic::AtomicBool::new(false),
+            hydrate_lock: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    /// Load the persisted collections once. The vectors are a cache; the
+    /// primary store is the source of truth.
+    pub async fn hydrate(&self) -> Result<()> {
+        use std::sync::atomic::Ordering;
+        if self.hydrated.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let _guard = self.hydrate_lock.lock().await;
+        if self.hydrated.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        if let Ok(Some(raw)) = self.store.kv_get(Self::ROOMS_KEY).await {
+            if let Ok(parsed) = serde_json::from_str::<Vec<GroupRoom>>(&raw) {
+                *self.rooms.write().await = parsed;
+            }
+        }
+        if let Ok(Some(raw)) = self.store.kv_get(Self::MESSAGES_KEY).await {
+            if let Ok(parsed) = serde_json::from_str::<Vec<ChatMessage>>(&raw) {
+                *self.messages.write().await = parsed;
+            }
+        }
+        if let Ok(Some(raw)) = self.store.kv_get(Self::DM_KEY).await {
+            if let Ok(parsed) = serde_json::from_str::<Vec<ChatMessage>>(&raw) {
+                *self.dm_messages.write().await = parsed;
+            }
+        }
+        if let Ok(Some(raw)) = self.store.kv_get(Self::ACTIVITY_KEY).await {
+            if let Ok(parsed) = serde_json::from_str::<Vec<RoomActivity>>(&raw) {
+                *self.activities.write().await = parsed;
+            }
+        }
+        self.hydrated.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    async fn flush_rooms(&self, rooms: &[GroupRoom]) {
+        if let Ok(serialized) = serde_json::to_string(rooms) {
+            let _ = self.store.kv_set(Self::ROOMS_KEY, &serialized).await;
+        }
+    }
+
+    async fn flush_messages(&self, messages: &[ChatMessage]) {
+        if let Ok(serialized) = serde_json::to_string(messages) {
+            let _ = self.store.kv_set(Self::MESSAGES_KEY, &serialized).await;
+        }
+    }
+
+    async fn flush_dms(&self, messages: &[ChatMessage]) {
+        if let Ok(serialized) = serde_json::to_string(messages) {
+            let _ = self.store.kv_set(Self::DM_KEY, &serialized).await;
+        }
+    }
+
+    async fn flush_activity(&self, activity: &[RoomActivity]) {
+        if let Ok(serialized) = serde_json::to_string(activity) {
+            let _ = self.store.kv_set(Self::ACTIVITY_KEY, &serialized).await;
         }
     }
 
     /// Seed the standard starter group rooms shown in Alpha (e.g. merge-src, merge-dst, general).
     pub async fn ensure_seed_rooms(&self) -> Result<()> {
+        self.hydrate().await?;
         let mut rooms = self.rooms.write().await;
         if rooms.is_empty() {
             let r1 = GroupRoom::new("merge-src", vec!["phoenix".into(), "coder".into()]);
@@ -95,20 +163,30 @@ impl MessagesPluginRepository for SurrealMessagesStore {
     }
 
     async fn save_room(&self, room: &GroupRoom) -> Result<()> {
-        let mut rooms = self.rooms.write().await;
-        if let Some(idx) = rooms.iter().position(|r| r.name == room.name) {
-            rooms[idx] = room.clone();
-        } else {
-            rooms.push(room.clone());
-        }
+        self.hydrate().await?;
+        let snapshot = {
+            let mut rooms = self.rooms.write().await;
+            if let Some(idx) = rooms.iter().position(|r| r.name == room.name) {
+                rooms[idx] = room.clone();
+            } else {
+                rooms.push(room.clone());
+            }
+            rooms.clone()
+        };
+        self.flush_rooms(&snapshot).await;
         Ok(())
     }
 
     async fn delete_room(&self, name: &str) -> Result<bool> {
-        let mut rooms = self.rooms.write().await;
-        let prev_len = rooms.len();
-        rooms.retain(|r| r.name != name);
-        Ok(rooms.len() < prev_len)
+        self.hydrate().await?;
+        let (removed, snapshot) = {
+            let mut rooms = self.rooms.write().await;
+            let prev_len = rooms.len();
+            rooms.retain(|r| r.name != name);
+            (rooms.len() < prev_len, rooms.clone())
+        };
+        self.flush_rooms(&snapshot).await;
+        Ok(removed)
     }
 
     async fn list_room_messages(&self, room: &str, limit: usize) -> Result<Vec<ChatMessage>> {
@@ -123,6 +201,7 @@ impl MessagesPluginRepository for SurrealMessagesStore {
     }
 
     async fn get_message(&self, room: &str, message_id: &str) -> Result<Option<ChatMessage>> {
+        self.hydrate().await?;
         let msgs = self.messages.read().await;
         Ok(msgs
             .iter()
@@ -131,29 +210,43 @@ impl MessagesPluginRepository for SurrealMessagesStore {
     }
 
     async fn save_message(&self, message: &ChatMessage) -> Result<()> {
-        let mut msgs = self.messages.write().await;
-        if let Some(idx) = msgs.iter().position(|m| m.id == message.id) {
-            msgs[idx] = message.clone();
-        } else {
-            msgs.push(message.clone());
-        }
+        self.hydrate().await?;
+        let snapshot = {
+            let mut msgs = self.messages.write().await;
+            if let Some(idx) = msgs.iter().position(|m| m.id == message.id) {
+                msgs[idx] = message.clone();
+            } else {
+                msgs.push(message.clone());
+            }
+            msgs.clone()
+        };
+        self.flush_messages(&snapshot).await;
         Ok(())
     }
 
     async fn delete_message(&self, room: &str, message_id: &str) -> Result<bool> {
-        let mut msgs = self.messages.write().await;
-        if let Some(msg) = msgs
-            .iter_mut()
-            .find(|m| m.room_name.as_deref() == Some(room) && m.id == message_id)
-        {
-            msg.mark_deleted();
-            Ok(true)
-        } else {
-            Ok(false)
+        self.hydrate().await?;
+        let (found, snapshot) = {
+            let mut msgs = self.messages.write().await;
+            let found = if let Some(msg) = msgs
+                .iter_mut()
+                .find(|m| m.room_name.as_deref() == Some(room) && m.id == message_id)
+            {
+                msg.mark_deleted();
+                true
+            } else {
+                false
+            };
+            (found, msgs.clone())
+        };
+        if found {
+            self.flush_messages(&snapshot).await;
         }
+        Ok(found)
     }
 
     async fn list_dm_threads(&self, participant: &str) -> Result<Vec<DmThread>> {
+        self.hydrate().await?;
         let dms = self.dm_messages.read().await;
         let mut peers = std::collections::BTreeSet::new();
         for msg in dms.iter() {
@@ -186,8 +279,13 @@ impl MessagesPluginRepository for SurrealMessagesStore {
     }
 
     async fn save_dm_message(&self, message: &ChatMessage) -> Result<()> {
-        let mut dms = self.dm_messages.write().await;
-        dms.push(message.clone());
+        self.hydrate().await?;
+        let snapshot = {
+            let mut dms = self.dm_messages.write().await;
+            dms.push(message.clone());
+            dms.clone()
+        };
+        self.flush_dms(&snapshot).await;
         Ok(())
     }
 
@@ -201,15 +299,21 @@ impl MessagesPluginRepository for SurrealMessagesStore {
     }
 
     async fn log_activity(&self, activity: &RoomActivity) -> Result<()> {
-        let mut acts = self.activities.write().await;
-        acts.insert(0, activity.clone());
-        if acts.len() > 1000 {
-            acts.truncate(1000);
-        }
+        self.hydrate().await?;
+        let snapshot = {
+            let mut acts = self.activities.write().await;
+            acts.insert(0, activity.clone());
+            if acts.len() > 1000 {
+                acts.truncate(1000);
+            }
+            acts.clone()
+        };
+        self.flush_activity(&snapshot).await;
         Ok(())
     }
 
     async fn list_activity(&self, room: &str, limit: usize) -> Result<Vec<RoomActivity>> {
+        self.hydrate().await?;
         let acts = self.activities.read().await;
         Ok(acts
             .iter()
