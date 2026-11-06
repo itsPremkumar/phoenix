@@ -24,6 +24,7 @@ pub mod memory;
 pub mod outbox;
 pub mod plugins;
 pub mod policy;
+pub mod project_scope;
 pub mod prompts;
 pub mod receipts;
 pub mod replay;

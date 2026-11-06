@@ -44,6 +44,11 @@ import { Section, Btn, Badge, EmptyState, ErrorBox, Field, Notice, inputCls } fr
 import { serverReason } from "@/lib/server-reasons";
 import * as api from "@/lib/company";
 import type { CompanySummary, Overview, TickRecord } from "@/lib/company";
+import type {
+  CompanyWorkspaceDestination,
+  CompanyWorkspaceNavigationRequest,
+  CompanyWorkspaceOpenRequest,
+} from "@/lib/workspace-api";
 import { CompanyWorkspacePanel } from "@/components/workspace/CompanyWorkspacePanel";
 import type { BotProfile } from "@/types/bots";
 
@@ -102,6 +107,8 @@ export function CompanySection(props: {
   openCompanyRequest?: { companyId: string; nonce: number; panel?: Panel } | null;
   /** Acknowledge the request above, so it cannot re-fire on the next mount. */
   onOpenCompanyRequestHandled?: () => void;
+  /** Open this company's projects, board, or messages in the top workspace navigation. */
+  onOpenCompanyWorkspace?: (request: CompanyWorkspaceNavigationRequest) => void;
 }) {
   const [companies, setCompanies] = useState<CompanySummary[]>([]);
   const [listError, setListError] = useState<string | null>(null);
@@ -175,6 +182,7 @@ export function CompanySection(props: {
         <CompanyWorkspacePanel
           openCompanyRequest={props.openCompanyRequest}
           onOpenCompanyRequestHandled={props.onOpenCompanyRequestHandled}
+          onNavigate={props.onOpenCompanyWorkspace}
         />
       </Section>
     );
@@ -271,6 +279,33 @@ export function CompanySection(props: {
       )}
 
       {showCreate && <NewCompanyForm onCreated={async () => { setShowCreate(false); await loadList(); }} />}
+    </Section>
+  );
+}
+
+/** Company-scoped content hosted under the app's top-level Projects/Board/Messages navigation. */
+export function CompanyWorkspaceRoute({
+  request,
+  onRequestHandled,
+  onNavigate,
+}: {
+  request: CompanyWorkspaceOpenRequest | null;
+  onRequestHandled: () => void;
+  onNavigate: (request: CompanyWorkspaceNavigationRequest) => void;
+}) {
+  const labels: Record<CompanyWorkspaceDestination, { title: string; hint: string }> = {
+    projects: { title: "Projects", hint: "Projects in the selected company workspace." },
+    kanban: { title: "Board", hint: "Company kanban board, filtered to the selected project when requested." },
+    messages: { title: "Messages", hint: "Company group rooms and private bot conversations." },
+  };
+  const page = request ? labels[request.destination] : labels.projects;
+  return (
+    <Section title={page.title} hint={page.hint}>
+      <CompanyWorkspacePanel
+        openCompanyRequest={request}
+        onOpenCompanyRequestHandled={onRequestHandled}
+        onNavigate={onNavigate}
+      />
     </Section>
   );
 }

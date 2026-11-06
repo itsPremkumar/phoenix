@@ -22,11 +22,23 @@
 //!
 //! The engine stays pure (no I/O, no persistence) — matching how it stores
 //! decisions today (it does not): outcomes are returned to the caller, which
-//! logs and/or persists them. The policy bridge
-//! [`policy_snapshot_from_domain`] adapts the durable domain `Policy` into a
-//! [`crate::policy::PolicySnapshot`]; the mandate version is computed with
-//! [`crate::policy::PolicyVersion::compute`] (rules, accept modes, source
-//! parts — never model/router state).
+//! logs and/or persists them. Two additive, optional side channels exist and
+//! default to **off** (no construction site changes):
+//!
+//! * **E1 usage seam** — [`ModelCallObserver`]: the engine fires one
+//!   observation per semantic-assessment invocation (the router-model call of
+//!   plan §5.E E1). The seam carries turn-level counts with zero tokens
+//!   today — [`ModelAssessorFn`] returns only the reply text, so real usage
+//!   numbers require the model layer to report them; the observer
+//!   ([`crate::engine::cost_ledger::CostLedgerObserver`]) persists what it is
+//!   given and never fails the decision.
+//! * **E4 decision reuse** — [`crate::engine::decision_reuse::RouteReuse`]:
+//!   when wired, an inferred candidate's *deterministic* routing verdict (the
+//!   accept-mode gate's `ignore {mode_off}`, fully captured by the
+//!   policy-version fingerprint) is consulted before computing and recorded
+//!   after. Assessment-derived verdicts read the payload's content, which the
+//!   key does not capture — they are **never** recorded (see the
+//!   decision-reuse module docs).
 
 use async_trait::async_trait;
 use chrono::Utc;
@@ -90,6 +102,39 @@ pub type ModelAssessorFn = Arc<
         + Send
         + Sync,
 >;
+
+/// One model invocation observed at the E1 usage seam (turn-level today: the
+/// `ModelAssessorFn` adapter returns only the reply text, so token counts and
+/// provider/model identity stay zero/`None` until the model layer reports
+/// them — the documented fill point).
+#[derive(Debug, Clone)]
+pub struct ModelCallObservation {
+    /// Which role invoked the model (`"assessor"` today; the router/worker
+    /// roles report through their own adapters).
+    pub role: &'static str,
+    /// The idempotency request id: the trigger id for assessments (so
+    /// re-routing the same trigger never double-counts a cost row).
+    pub request_id: String,
+    /// The ticket served, when one exists (assessments precede any ticket).
+    pub ticket_id: Option<String>,
+    /// The provider, when the call site knows it. Never guessed.
+    pub provider: Option<String>,
+    /// The model identity, when the call site knows it. Never guessed.
+    pub model: Option<String>,
+    /// Prompt tokens (zero at the turn-level seam).
+    pub input_tokens: u64,
+    /// Completion tokens (zero at the turn-level seam).
+    pub output_tokens: u64,
+}
+
+/// The E1 usage seam: observers receive one call per semantic-assessment
+/// invocation. Implementations must treat this as accounting only — a
+/// persistence failure is logged by the observer and never fails the
+/// assessment ([`crate::engine::cost_ledger::CostLedgerObserver`] does this).
+#[async_trait]
+pub trait ModelCallObserver: Send + Sync {
+    async fn observe_model_call(&self, call: &ModelCallObservation);
+}
 
 /// LLM-backed semantic assessor. Failure and malformed output fail closed;
 /// they never fall back to a heuristic acceptance after a provider error.
@@ -170,6 +215,10 @@ pub struct EvalEngine {
     /// so this is engine configuration; it is always clamped against the
     /// caller's policy maximum. Defaults to the empty (deny-by-default) set.
     proposed_capabilities: Capabilities,
+    /// The E1 usage seam observer, when wired (default: none — pure engine).
+    model_call_observer: Option<Arc<dyn ModelCallObserver>>,
+    /// The E4 decision-reuse ring, when wired (default: none — pure engine).
+    route_reuse: Option<Arc<crate::engine::decision_reuse::RouteReuse>>,
 }
 
 impl Default for EvalEngine {
@@ -183,6 +232,8 @@ impl EvalEngine {
         Self {
             assessor,
             proposed_capabilities: Capabilities::default(),
+            model_call_observer: None,
+            route_reuse: None,
         }
     }
 
@@ -195,6 +246,46 @@ impl EvalEngine {
 
     pub fn proposed_capabilities(&self) -> &Capabilities {
         &self.proposed_capabilities
+    }
+
+    /// Wire the E1 usage observer (one observation per assessment call).
+    /// Additive builder; construction sites stay unchanged.
+    pub fn with_model_call_observer(mut self, observer: Arc<dyn ModelCallObserver>) -> Self {
+        self.model_call_observer = Some(observer);
+        self
+    }
+
+    /// Wire the E4 decision-reuse ring for deterministic routing verdicts.
+    /// Additive builder; construction sites stay unchanged.
+    pub fn with_route_reuse(
+        mut self,
+        reuse: Arc<crate::engine::decision_reuse::RouteReuse>,
+    ) -> Self {
+        self.route_reuse = Some(reuse);
+        self
+    }
+
+    /// The wired decision-reuse ring, when any (the panel's shadow stats).
+    pub fn route_reuse(&self) -> Option<&Arc<crate::engine::decision_reuse::RouteReuse>> {
+        self.route_reuse.as_ref()
+    }
+
+    /// Fire the E1 usage observer once per semantic-assessment invocation.
+    /// Accounting only: never fails the assessment path.
+    async fn observe_assessor_call(&self, request_id: &str) {
+        if let Some(observer) = &self.model_call_observer {
+            observer
+                .observe_model_call(&ModelCallObservation {
+                    role: "assessor",
+                    request_id: request_id.to_string(),
+                    ticket_id: None,
+                    provider: None,
+                    model: None,
+                    input_tokens: 0,
+                    output_tokens: 0,
+                })
+                .await;
+        }
     }
 
     /// Evaluates a trigger through both Gate and Assessor.
@@ -250,11 +341,12 @@ impl EvalEngine {
                     })
                     .cloned()
                     .collect();
-                let matched_rule = self
-                    .assessor
-                    .assess_candidate(trigger, &active_rules)
-                    .await
-                    .map_err(|e| Reason::new(ReasonCode::FailedExecution, e))?;
+                let assessment = self.assessor.assess_candidate(trigger, &active_rules).await;
+                // E1 usage seam: one observation per assessment call
+                // (turn-level; see the module docs for the fill point).
+                self.observe_assessor_call(&trigger.id).await;
+                let matched_rule =
+                    assessment.map_err(|e| Reason::new(ReasonCode::FailedExecution, e))?;
 
                 if let Some(rule_id) = matched_rule {
                     if policy.mode_for_rule(&rule_id) == AcceptMode::Observe {
@@ -343,11 +435,56 @@ impl EvalEngine {
                 // Accept-mode gating happens HERE, not in the gate (§5.A A5):
                 // `off` ignores without assessment, `observe` audits, `auto`
                 // accepts.
+                //
+                // E4 decision reuse: the ring is keyed by
+                // (policy_version, trigger_kind, actor_class, thread_shape).
+                // A `live` hit under the SAME policy version serves the stored
+                // deterministic verdict; a `shadow` hit is counted only. The
+                // reuse borrow is computed up front because the deterministic
+                // `mode_off` early return below is the verdict that may be
+                // recorded — assessment-derived outcomes read the payload's
+                // content (not captured by the key) and are never stored.
+                let reuse = self.route_reuse.clone();
+                let reuse_key = reuse.as_ref().map(|ring| {
+                    ring.route_key(
+                        &snapshot.version.0,
+                        &crate::engine::decision_reuse::trigger_kind(trigger),
+                        &crate::engine::decision_reuse::actor_class(admission),
+                        &crate::engine::decision_reuse::thread_shape(trigger),
+                    )
+                });
+                if let (Some(ring), Some(key)) = (&reuse, &reuse_key) {
+                    if let Some(verdict) = ring.served_verdict(&ring.lookup(key)) {
+                        if let Some(outcome) =
+                            served_route_outcome(&verdict, &snapshot.version.0)
+                        {
+                            info!(
+                                trigger_id = %trigger.id,
+                                outcome = %verdict.outcome,
+                                "route verdict served from the decision reuse ring (E4)"
+                            );
+                            return Ok(outcome);
+                        }
+                    }
+                }
                 if !snapshot.rules.enabled().any(|rule| rule.is_active(true)) {
                     info!(
                         trigger_id = %trigger.id,
                         "candidate ignored: every enabled rule is in off accept mode (no assessment runs)"
                     );
+                    // Deterministic-only: this verdict follows from the key
+                    // alone (the policy version captures every rule and mode),
+                    // so it is the one verdict the eval wiring records.
+                    if let (Some(ring), Some(key)) = (&reuse, &reuse_key) {
+                        ring.record(
+                            key.clone(),
+                            &crate::engine::decision_reuse::RouteVerdict::ignore_mode_off(),
+                        );
+                        info!(
+                            trigger_id = %trigger.id,
+                            "deterministic mode_off verdict recorded in the decision reuse ring (E4)"
+                        );
+                    }
                     return Ok(EvalOutcome::Ignore(Reason::new(
                         ReasonCode::Custom("mode_off".into()),
                         "no enabled rule is active (accept mode off)",
@@ -366,11 +503,12 @@ impl EvalEngine {
                     })
                     .cloned()
                     .collect();
-                let matched_rule = self
-                    .assessor
-                    .assess_candidate(trigger, &active_rules)
-                    .await
-                    .map_err(|e| Reason::new(ReasonCode::FailedExecution, e))?;
+                let assessment = self.assessor.assess_candidate(trigger, &active_rules).await;
+                // E1 usage seam: one observation per assessment call
+                // (turn-level; see the module docs for the fill point).
+                self.observe_assessor_call(&trigger.id).await;
+                let matched_rule =
+                    assessment.map_err(|e| Reason::new(ReasonCode::FailedExecution, e))?;
                 // The model can only narrow: a verdict naming a rule that is
                 // missing or disabled in the snapshot counts as no match.
                 let matched_rule = matched_rule.filter(|rule_id| {
@@ -452,6 +590,22 @@ impl EvalEngine {
                 }
             }
         }
+    }
+}
+
+/// Reconstruct an [`EvalOutcome`] from a served reuse-ring verdict (E4). Only
+/// verdict kinds the eval layer itself stores are reconstructable — today the
+/// deterministic `ignore:mode_off`; assessment-derived verdicts are never
+/// stored, so they can never be served either.
+fn served_route_outcome(verdict: &crate::engine::decision_reuse::RouteVerdict, policy_version: &str) -> Option<EvalOutcome> {
+    match verdict.outcome.as_str() {
+        "ignore:mode_off" => Some(EvalOutcome::Ignore(Reason::new(
+            ReasonCode::Custom("mode_off".into()),
+            format!(
+                "no enabled rule is active (accept mode off; deterministic verdict reused under policy {policy_version})"
+            ),
+        ))),
+        _ => None,
     }
 }
 
@@ -1145,6 +1299,267 @@ mod tests {
             Ok(EvalOutcome::Ignore(_))
         ));
         assert_eq!(assessor.calls.load(Ordering::SeqCst), 0);
+    }
+
+    // ------------------------------------------------------------------
+    // E4 decision reuse: hit/miss, invalidation, non-caching discipline
+    // ------------------------------------------------------------------
+
+    /// A live ring serves the deterministic `mode_off` verdict without
+    /// recomputing it; a miss computes and records it.
+    #[tokio::test]
+    async fn decision_reuse_serves_and_records_deterministic_mode_off_verdicts() {
+        let ring = Arc::new(crate::engine::decision_reuse::RouteReuse::new(
+            crate::engine::decision_reuse::RouteReuseConfig {
+                mode: phoenix_decisions::DecisionMode::Live,
+                ..Default::default()
+            },
+        ));
+        let engine = EvalEngine::new(Arc::new(CountingAssessor::matching("ci-fix")))
+            .with_route_reuse(ring.clone());
+        let t = trigger("bob");
+
+        // First pass: a miss computes the verdict AND records it (mode_off is
+        // fully determined by the policy version).
+        let first = engine
+            .evaluate_admitted_trigger(
+                &t,
+                "github",
+                &policy(AcceptMode::Off),
+                &inferred(),
+                &Capabilities::default(),
+            )
+            .await
+            .expect("off evaluates to an ignore");
+        match &first {
+            EvalOutcome::Ignore(reason) => assert_eq!(reason.code.as_str(), "mode_off"),
+            other => panic!("expected a mode_off ignore, got {other:?}"),
+        }
+        assert_eq!(ring.len(), 1, "the deterministic verdict was recorded");
+
+        // Second pass with the same key: live mode serves the stored verdict.
+        let second = engine
+            .evaluate_admitted_trigger(
+                &t,
+                "github",
+                &policy(AcceptMode::Off),
+                &inferred(),
+                &Capabilities::default(),
+            )
+            .await
+            .expect("served");
+        match &second {
+            EvalOutcome::Ignore(reason) => {
+                assert_eq!(reason.code.as_str(), "mode_off");
+                assert!(
+                    reason.description.contains("reused"),
+                    "the served verdict is recognizable: {}",
+                    reason.description
+                );
+            }
+            other => panic!("expected a served ignore, got {other:?}"),
+        }
+        let stats = ring.stats();
+        assert_eq!(stats.served, 1, "the second lookup was served");
+    }
+
+    /// A policy-version bump invalidates every cached verdict: the same
+    /// trigger recomputes under the new policy instead of serving.
+    #[tokio::test]
+    async fn decision_reuse_invalidates_on_a_policy_version_change() {
+        let ring = Arc::new(crate::engine::decision_reuse::RouteReuse::new(
+            crate::engine::decision_reuse::RouteReuseConfig {
+                mode: phoenix_decisions::DecisionMode::Live,
+                ..Default::default()
+            },
+        ));
+        let engine = EvalEngine::new(Arc::new(CountingAssessor::unmatched()))
+            .with_route_reuse(ring.clone());
+        let t = trigger("bob");
+
+        let old = policy(AcceptMode::Off);
+        let first = engine
+            .evaluate_admitted_trigger(&t, "github", &old, &inferred(), &Capabilities::default())
+            .await
+            .expect("evaluates");
+        assert!(matches!(first, EvalOutcome::Ignore(_)));
+        assert_eq!(ring.len(), 1);
+
+        // A different policy (content change → different computed version).
+        let mut changed = policy(AcceptMode::Off);
+        changed.rule_modes.insert("ci-fix".into(), AcceptMode::Off);
+        let new_version = policy_snapshot_from_domain(&changed).version.0.clone();
+        assert_ne!(
+            new_version,
+            policy_snapshot_from_domain(&old).version.0,
+            "a rule-mode change must change the policy version"
+        );
+        let second = engine
+            .evaluate_admitted_trigger(
+                &t,
+                "github",
+                &changed,
+                &inferred(),
+                &Capabilities::default(),
+            )
+            .await
+            .expect("evaluates");
+        match &second {
+            EvalOutcome::Ignore(reason) => {
+                assert_eq!(
+                    reason.code.as_str(),
+                    "mode_off",
+                    "the same outcome, recomputed"
+                );
+                assert!(
+                    !reason.description.contains("reused"),
+                    "the new policy's verdict was computed, not served from the ring"
+                );
+            }
+            other => panic!("expected an ignore, got {other:?}"),
+        }
+        assert_eq!(ring.len(), 2, "a second key for the second policy version");
+    }
+
+    /// The non-deterministic-inputs discipline: assessment-derived verdicts
+    /// (which read the payload's content and mutable context the key does not
+    /// capture) are NEVER recorded, in any mode.
+    #[tokio::test]
+    async fn assessment_derived_verdicts_are_never_cached() {
+        let ring = Arc::new(crate::engine::decision_reuse::RouteReuse::new(
+            crate::engine::decision_reuse::RouteReuseConfig {
+                mode: phoenix_decisions::DecisionMode::Live,
+                ..Default::default()
+            },
+        ));
+        let engine = EvalEngine::new(Arc::new(CountingAssessor::matching("ci-fix")))
+            .with_route_reuse(ring.clone());
+
+        // Auto + match: the verdict came from the assessor (payload content).
+        let outcome = engine
+            .evaluate_admitted_trigger(
+                &trigger("bob"),
+                "github",
+                &policy(AcceptMode::Auto),
+                &inferred(),
+                &Capabilities::default(),
+            )
+            .await
+            .expect("auto evaluates");
+        assert!(matches!(outcome, EvalOutcome::Accept(_)));
+        assert!(
+            ring.is_empty(),
+            "an assessment-derived verdict must never enter the ring"
+        );
+
+        // Observe + match: same discipline.
+        let outcome = engine
+            .evaluate_admitted_trigger(
+                &trigger("bob"),
+                "github",
+                &policy(AcceptMode::Observe),
+                &inferred(),
+                &Capabilities::default(),
+            )
+            .await
+            .expect("observe evaluates");
+        assert!(matches!(outcome, EvalOutcome::Observed(_)));
+        assert!(ring.is_empty(), "observe verdicts are assessment-derived too");
+        assert_eq!(ring.stats().stored, 0);
+    }
+
+    /// Without a wired ring everything behaves exactly as before (shadow-less
+    /// default; the wiring is additive).
+    #[tokio::test]
+    async fn decision_reuse_defaults_to_off_and_changes_nothing() {
+        let engine = EvalEngine::new(Arc::new(CountingAssessor::matching("ci-fix")));
+        assert!(engine.route_reuse().is_none(), "no ring by default");
+        let outcome = engine
+            .evaluate_admitted_trigger(
+                &trigger("bob"),
+                "github",
+                &policy(AcceptMode::Off),
+                &inferred(),
+                &Capabilities::default(),
+            )
+            .await
+            .expect("off evaluates");
+        match outcome {
+            EvalOutcome::Ignore(reason) => {
+                assert_eq!(reason.code.as_str(), "mode_off");
+                assert!(
+                    !reason.description.contains("reused"),
+                    "the plain computed message"
+                );
+            }
+            other => panic!("expected an ignore, got {other:?}"),
+        }
+    }
+
+    /// The E1 usage seam fires exactly once per assessment invocation — for
+    /// the admitted path AND the legacy path — and never on `mode_off`.
+    #[tokio::test]
+    async fn the_usage_seam_fires_once_per_assessment_call() {
+        #[derive(Default)]
+        struct CountingObserver {
+            calls: AtomicUsize,
+        }
+        #[async_trait]
+        impl ModelCallObserver for CountingObserver {
+            async fn observe_model_call(&self, _call: &ModelCallObservation) {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let observer = Arc::new(CountingObserver::default());
+        let engine = EvalEngine::new(Arc::new(CountingAssessor::matching("ci-fix")))
+            .with_model_call_observer(observer.clone());
+
+        // mode_off: no assessment, no observation.
+        engine
+            .evaluate_admitted_trigger(
+                &trigger("bob"),
+                "github",
+                &policy(AcceptMode::Off),
+                &inferred(),
+                &Capabilities::default(),
+            )
+            .await
+            .expect("off evaluates");
+        assert_eq!(observer.calls.load(Ordering::SeqCst), 0);
+
+        // One assessment invocation → exactly one observation, even though
+        // the assessor's verdict names a disabled rule.
+        let mut policy_with_ghost = policy(AcceptMode::Auto);
+        policy_with_ghost.rules.push(PolicyRule {
+            id: "ghost-rule".into(),
+            name: "Ghost".into(),
+            description: "disabled".into(),
+            prompt_instruction: "nothing".into(),
+            enabled: false,
+        });
+        engine
+            .evaluate_admitted_trigger(
+                &trigger("bob"),
+                "github",
+                &policy_with_ghost,
+                &inferred(),
+                &Capabilities::default(),
+            )
+            .await
+            .expect("evaluates");
+        assert_eq!(
+            observer.calls.load(Ordering::SeqCst),
+            1,
+            "one observation per assessment call"
+        );
+
+        // The legacy path observes too.
+        engine
+            .evaluate_trigger(&trigger("bob"), "github", &policy(AcceptMode::Auto))
+            .await
+            .expect("legacy path evaluates");
+        assert_eq!(observer.calls.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

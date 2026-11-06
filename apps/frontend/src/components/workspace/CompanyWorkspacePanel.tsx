@@ -6,11 +6,14 @@ import {
   type CompanyAnalytics,
   type CompanyRoom,
   type CompanySummary,
+  type CompanyWorkspaceNavigationRequest,
+  type CompanyWorkspaceOpenRequest,
+  type CompanyWorkspaceTab,
   type WorkspaceApi,
   type WorkspaceView,
 } from "../../lib/workspace-api";
 
-type Tab = "overview" | "bots" | "projects" | "board" | "rooms";
+type Tab = CompanyWorkspaceTab;
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -57,10 +60,12 @@ export function CompanyWorkspacePanel({
   api,
   openCompanyRequest,
   onOpenCompanyRequestHandled,
+  onNavigate,
 }: {
   api?: WorkspaceApi;
-  openCompanyRequest?: { companyId: string; nonce: number } | null;
+  openCompanyRequest?: CompanyWorkspaceOpenRequest | null;
   onOpenCompanyRequestHandled?: () => void;
+  onNavigate?: (request: CompanyWorkspaceNavigationRequest) => void;
 }) {
   const client = useMemo(() => api ?? createWorkspaceApi(), [api]);
   const [companies, setCompanies] = useState<CompanySummary[]>([]);
@@ -108,7 +113,7 @@ export function CompanyWorkspacePanel({
     const match = companies.find((company) => company.id === request.companyId);
     if (match) {
       setError(null);
-      void open(match.slug);
+      void open(match.slug, request);
     } else {
       setError(`Company ${request.companyId} is not available in the company workspace list.`);
     }
@@ -118,25 +123,29 @@ export function CompanyWorkspacePanel({
   }, [openCompanyRequest, companies, companiesLoaded]);
 
   const open = useCallback(
-    async (company: string) => {
+    async (company: string, request?: CompanyWorkspaceOpenRequest) => {
       setSelected(company);
-      setTab("overview");
+      setTab(request?.tab ?? "overview");
       setView(null);
       setBoard(null);
-      setBoardProject("");
+      setBoardProject(request?.projectId ?? "");
       setAnalytics(null);
       setRoom(null);
       setError(null);
       setBusy(true);
       try {
-        const [nextView, nextAnalytics] = await Promise.all([
+        const [nextView, nextAnalytics, nextBoard, nextRoom] = await Promise.all([
           client.workspace(company),
           client.analytics(company),
+          request?.tab === "board" ? client.board(company, request.projectId) : Promise.resolve(null),
+          request?.tab === "rooms" && request.roomName
+            ? client.readRoom(company, request.roomName)
+            : Promise.resolve(null),
         ]);
         setView(nextView);
-        setBoard(nextView.board);
+        setBoard(nextBoard?.board ?? nextView.board);
         setAnalytics(nextAnalytics);
-        setRoom(null);
+        setRoom(nextRoom);
         setError(null);
       } catch (failure) {
         setError(failure instanceof Error ? failure.message : "Could not load the workspace.");
@@ -275,6 +284,17 @@ export function CompanyWorkspacePanel({
     }
   }, [client, selected]);
 
+  const navigateToWorkspace = (destination: "projects" | "kanban" | "messages", targetTab: Tab, options?: { projectId?: string; roomName?: string }) => {
+    if (!view) return;
+    if (onNavigate) {
+      onNavigate({ companyId: view.company.company_id, destination, tab: targetTab, ...options });
+      return;
+    }
+    setTab(targetTab);
+    if (targetTab === "board" && options?.projectId) void filterBoard(options.projectId);
+    if (targetTab === "rooms" && options?.roomName) void openRoom(options.roomName);
+  };
+
   const send = useCallback(async () => {
     if (!selected || !room || draft.trim().length === 0) return;
     try {
@@ -408,6 +428,13 @@ export function CompanyWorkspacePanel({
         </button>
         <span style={styles.muted}>{view?.company.name ?? "Company details"}</span>
       </div>
+      {view && (
+        <nav aria-label="Open company workspace in top navigation" style={styles.tabs}>
+          <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("projects", "projects")}>Open Projects</button>
+          <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("kanban", "board", { projectId: boardProject || undefined })}>Open Board</button>
+          <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("messages", "rooms", { roomName: room?.room.name })}>Open Messages</button>
+        </nav>
+      )}
       <div style={styles.panel}>
         {error && (
           <p role="alert" style={{ color: "#b42318", fontSize: 13 }}>
@@ -536,8 +563,15 @@ export function CompanyWorkspacePanel({
                           <span key={milestone.id} style={styles.muted}>{milestone.done ? "✓" : "○"} {milestone.title}</span>
                         ))}
                       </div>
-                      <button type="button" disabled={busy} style={{ ...styles.tab(false), marginTop: 10, justifySelf: "start" }} onClick={() => void openProjectBoard(project.id)}>
-                        View project board
+                      <button
+                        type="button"
+                        disabled={busy}
+                        style={{ ...styles.tab(false), marginTop: 10, justifySelf: "start" }}
+                        onClick={() => onNavigate
+                          ? navigateToWorkspace("kanban", "board", { projectId: project.id })
+                          : void openProjectBoard(project.id)}
+                      >
+                        Open project in Board
                       </button>
                     </article>
                   ))}
@@ -616,17 +650,15 @@ export function CompanyWorkspacePanel({
               <div style={{ display: "grid", gap: 12 }}>
                 <div style={styles.grid}>
                   {view.rooms.map((entry) => (
-                    <button
-                      key={entry.name}
-                      type="button"
-                      style={styles.row(room?.room.name === entry.name)}
-                      onClick={() => void openRoom(entry.name)}
-                    >
-                      <span>#{entry.name}</span>
-                      <span style={styles.muted}>{entry.category ?? "room"} · {entry.members} members · {entry.messages} messages</span>
+                    <article key={entry.name} style={{ ...styles.card, display: "grid", gap: 8 }}>
+                      <strong>{entry.category === "direct" ? entry.name.replace(/^direct-/, "Direct · ") : `#${entry.name}`}</strong>
+                      <span style={styles.muted}>{entry.category ?? "room"} · {entry.members} members · {entry.messages} messages{entry.category === "direct" ? " · 1:1" : ""}</span>
                       <span style={styles.muted}>{entry.purpose} · {entry.mode}</span>
-                      {entry.category === "direct" && <span style={styles.muted}>1:1</span>}
-                    </button>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <button type="button" style={styles.tab(room?.room.name === entry.name)} onClick={() => void openRoom(entry.name)}>Open chat</button>
+                        <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("messages", "rooms", { roomName: entry.name })}>Open in Messages</button>
+                      </div>
+                    </article>
                   ))}
                 </div>
                 {room && (

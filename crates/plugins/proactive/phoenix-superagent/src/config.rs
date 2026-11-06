@@ -72,6 +72,13 @@ pub struct SuperagentConfig {
     pub projects: std::collections::BTreeMap<String, ProjectConfig>,
     #[serde(default)]
     pub intelligence: IntelligenceConfig,
+    /// The deployment's default scope (plan §5.D D3): the workspace/project
+    /// pair stamped on every record written outside an explicitly configured
+    /// project instance (`projects.*`). Defaults to the compatibility scope
+    /// `local`/`local` ([`crate::project_scope::ProjectScope::local`]), so
+    /// existing single-project deployments are unchanged.
+    #[serde(default)]
+    pub default_scope: crate::project_scope::ProjectScope,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,6 +171,13 @@ impl Default for ProjectConfig {
 }
 
 impl ProjectConfig {
+    /// The workspace/project pair this project's durable records are stamped
+    /// with (plan §5.D D3). The project key is the configuration map key;
+    /// the workspace comes from this project's `workspace` setting.
+    pub fn scope(&self, project: &str) -> crate::project_scope::ProjectScope {
+        crate::project_scope::ProjectScope::new(self.workspace.clone(), project)
+    }
+
     pub fn validate(&self, project: &str) -> Result<(), String> {
         if project.is_empty()
             || project.len() > 128
@@ -173,10 +187,12 @@ impl ProjectConfig {
         {
             return Err("project keys must be bounded canonical Phoenix project IDs".into());
         }
+        let scope = self.scope(project);
+        scope.validate()?;
         crate::engine::runtime::RuntimeScope {
             owner_id: self.owner_id.clone(),
-            workspace: self.workspace.clone(),
-            project: project.into(),
+            workspace: scope.workspace,
+            project: scope.project,
         }
         .validate()?;
         if self.cron_sources.len() + self.fs_watch_sources.len() > 64 {
@@ -315,6 +331,7 @@ impl Default for SuperagentConfig {
             execution: ExecutionConfig::default(),
             projects: Default::default(),
             intelligence: Default::default(),
+            default_scope: crate::project_scope::ProjectScope::default(),
         }
     }
 }
@@ -322,6 +339,7 @@ impl Default for SuperagentConfig {
 impl SuperagentConfig {
     pub fn validate(&self) -> Result<(), String> {
         self.execution.validate()?;
+        self.default_scope.validate()?;
         if !(512..=8192).contains(&self.intelligence.context_budget_bytes) {
             return Err("intelligence context budget must be in 512..=8192 bytes".into());
         }
@@ -374,6 +392,39 @@ mod tests {
             ..Default::default()
         };
         assert!(invalid.validate("proj-example").is_err());
+    }
+
+    #[test]
+    fn default_scope_defaults_to_the_compatibility_local_scope() {
+        use crate::project_scope::ProjectScope;
+        let config = SuperagentConfig::default();
+        assert_eq!(config.default_scope, ProjectScope::local());
+        config.validate().unwrap();
+
+        // A stored config written before the field existed lands in local.
+        let legacy: SuperagentConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.default_scope.workspace, "local");
+        assert_eq!(legacy.default_scope.project, "local");
+
+        // Per-project records are stamped with the project's workspace and
+        // the configuration map key.
+        let project = ProjectConfig::default();
+        assert_eq!(
+            project.scope("proj-alpha"),
+            ProjectScope::new("local", "proj-alpha")
+        );
+
+        // An invalid deployment default is refused at validation time.
+        let mut invalid = SuperagentConfig::default();
+        invalid.default_scope.project = "   ".into();
+        assert!(invalid.validate().is_err());
+
+        // The lowercase-kebab convention is documented, not enforced: the
+        // host's canonical project IDs (which also allow `_`) keep working.
+        let mut conventional = SuperagentConfig::default();
+        conventional.default_scope = ProjectScope::new("team-ws", "proj-alpha");
+        assert!(conventional.default_scope.is_canonical_kebab());
+        conventional.validate().unwrap();
     }
 
     #[test]

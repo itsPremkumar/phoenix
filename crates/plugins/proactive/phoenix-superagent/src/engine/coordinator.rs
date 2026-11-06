@@ -63,6 +63,7 @@ use crate::durable_store::DurableStore;
 use crate::effects::{EffectError, EffectRow, Effects, DEFAULT_BACKOFF};
 use crate::engine::worker::{InputDelivery, WorkerContext};
 use crate::engine::{
+    delegation::DelegationExecution,
     dispatch::SlotManager,
     eval::{mandate_view_from_domain, policy_snapshot_from_domain, EvalEngine, EvalOutcome},
     intake::{IntakeOutcome, TriggerIntake},
@@ -235,6 +236,11 @@ pub struct SuperagentCoordinator {
     /// router session; the router session host reads this via
     /// [`SuperagentCoordinator::eval_timeout_ms`].
     eval_timeout_ms: i64,
+    /// E5 delegation-ladder handles (plan §5.E E5). Every rung's handle
+    /// defaults to absent: without them the planner still runs but every rung
+    /// degrades to SelfRun with a documented log, so existing construction
+    /// sites compile and behave unchanged.
+    delegation: crate::engine::delegation::DelegationHandles,
 }
 
 impl SuperagentCoordinator {
@@ -270,6 +276,7 @@ impl SuperagentCoordinator {
             policy_max_capabilities: Capabilities::default(),
             max_workers: crate::config::DEFAULT_MAX_WORKERS,
             eval_timeout_ms: crate::config::DEFAULT_EVAL_TIMEOUT_MS,
+            delegation: crate::engine::delegation::DelegationHandles::new(),
         }
     }
 
@@ -548,6 +555,33 @@ impl SuperagentCoordinator {
     pub fn with_eval_timeout_ms(mut self, eval_timeout_ms: i64) -> Self {
         self.eval_timeout_ms = eval_timeout_ms;
         self
+    }
+
+    /// Wire the E5 delegation-ladder handles (plan §5.E E5). Additive builder;
+    /// without it every rung degrades to [`DelegationExecution::SelfRun`] and
+    /// launches behave exactly as before. Hosts construct the rungs they have
+    /// (a `phoenix-subagents` runtime, swarm store + config, a workforce
+    /// council registry) via the handle builders.
+    pub fn with_delegation_handles(
+        mut self,
+        handles: crate::engine::delegation::DelegationHandles,
+    ) -> Self {
+        self.delegation = handles;
+        self
+    }
+
+    /// The wired E5 delegation handles (absent rungs degrade to SelfRun).
+    pub fn delegation_handles(&self) -> &crate::engine::delegation::DelegationHandles {
+        &self.delegation
+    }
+
+    /// The E1 cost ledger over this coordinator's repository (plan §5.E E1:
+    /// per-ticket / per-role / per-day model cost). Host adapters record
+    /// `router`-role rows through it; the eval engine's assessor rows persist
+    /// via [`crate::engine::cost_ledger::CostLedgerObserver`] and worker rows
+    /// are written by the launch path.
+    pub fn cost_ledger(&self) -> crate::engine::cost_ledger::CostLedger {
+        crate::engine::cost_ledger::CostLedger::new(self.repo.clone())
     }
 
     pub fn repo(&self) -> &SuperagentRepository {
@@ -1254,6 +1288,84 @@ impl SuperagentCoordinator {
         Ok(ticket_id)
     }
 
+    /// The E5 ladder consultation for a ticket about to launch: plan from the
+    /// ticket's scope and budget state, then execute through the wired
+    /// handles. Purely additive — without handles every rung degrades. The
+    /// durable per-ticket delegation marker (stored by the delegated path)
+    /// makes repeat consultations idempotent.
+    async fn consult_delegation_ladder(
+        &self,
+        ticket: &Ticket,
+    ) -> crate::engine::delegation::DelegationExecution {
+        // Idempotency: the direct launch, the crash-recovery launch effect,
+        // and a person's resume all consult the same planner. A marker row
+        // (deterministic per-ticket effect key, carrying the delegated run
+        // id) means the ticket was already handed to a rung — never spawn a
+        // second child run.
+        let marker_key = ids::effect_key("notice", &format!("delegation:{}", ticket.id));
+        if let Some(effects) = self.effects.get() {
+            if let Ok(Some(row)) = effects.store().get_effect(&marker_key).await {
+                let run_id = row
+                    .payload
+                    .get("run_id")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                return crate::engine::delegation::DelegationExecution::AlreadyDelegated { run_id };
+            }
+        }
+        let scope_chars = crate::engine::eval::decode_scope(&ticket.mandate.authorized_scope)
+            .chars()
+            .count()
+            + ticket.title.chars().count();
+        let (budget_remaining, turns_used) = self.ticket_budget_state(&ticket.id).await;
+        let decision = crate::engine::delegation::plan(scope_chars, budget_remaining, turns_used);
+        info!(
+            ticket_id = %ticket.id,
+            scope_chars,
+            budget_remaining,
+            turns_used,
+            decision = ?decision,
+            "E5 delegation ladder consulted"
+        );
+        self.delegation
+            .execute(&decision, &ticket.id, &ticket.title, &ticket.mandate.authorized_scope)
+            .await
+    }
+
+    /// The delegation planner's budget inputs for a ticket: the remaining
+    /// budget as a percent (0–100) and the model turns already used. Derived
+    /// from the canonical runtime read model when the host wired one, capped
+    /// by the ticket's stored authority; without either, the defaults (full
+    /// budget, zero turns) keep the planner's self-run lane open — the
+    /// historical behavior.
+    async fn ticket_budget_state(&self, ticket_id: &str) -> (u64, u32) {
+        let usage = match self.ticket_usage(ticket_id).await {
+            Ok(usage) => usage,
+            Err(_) => return (100, 0),
+        };
+        let turns_used = usage.model_steps.min(u32::MAX as u64) as u32;
+        let Ok(Some(authority)) = self.repo.get_ticket_authority(ticket_id).await else {
+            return (100, turns_used);
+        };
+        let capabilities = &authority.mandate.capabilities;
+        if let (Some(cap), true) = (capabilities.spend_cap, usage.cost_is_known) {
+            if cap == 0 {
+                return (0, turns_used);
+            }
+            let spent = usage.cost_micros.min(cap);
+            return (((cap - spent) * 100) / cap, turns_used);
+        }
+        if capabilities.max_turns > 0 {
+            let used = usage.model_steps.min(capabilities.max_turns as u64);
+            return (
+                ((capabilities.max_turns as u64 - used) * 100) / capabilities.max_turns as u64,
+                turns_used,
+            );
+        }
+        (100, turns_used)
+    }
+
     /// Launches an execution assignment for a ticket.
     pub async fn launch_assignment(&self, ticket_id: &str) -> Result<String, String> {
         if self.worker_cancellation.is_cancelled() || self.executor.as_ref().is_some_and(|executor| !executor.is_ready()) {
@@ -1284,6 +1396,75 @@ impl SuperagentCoordinator {
         {
             return Ok(assignment.id);
         }
+
+        // E5 delegation ladder (plan §5.E E5): consult the planner before
+        // self-running. Without wired handles every rung degrades to SelfRun
+        // and the launch proceeds exactly as before — no behavior change for
+        // existing callers. The delegated path is idempotent through the
+        // durable per-ticket marker, so the crash-recovery launch effect and
+        // a person's resume never spawn a second child run.
+        match self.consult_delegation_ladder(&ticket).await {
+            DelegationExecution::Delegated { rung, run_id } => {
+                info!(
+                    ticket_id = %ticket_id,
+                    rung,
+                    run_id = %run_id,
+                    "ticket delegated by the E5 ladder; the rung's own service owns the run"
+                );
+                self.repo
+                    .update_ticket_stage(ticket_id, TicketStage::Working)
+                    .await?;
+                // Durable per-ticket delegation marker (deterministic effect
+                // key) recording the delegated run — the run state itself
+                // lives in the rung's store (V1 boundary, no duplicate run
+                // records). Deferral semantics match the other notices.
+                if let Some(effects) = self.effects.get() {
+                    let payload = serde_json::json!({
+                        "ticket_id": ticket_id,
+                        "rung": rung,
+                        "run_id": run_id,
+                    });
+                    if let Err(err) = effects
+                        .enqueue(
+                            "notice",
+                            &ids::effect_key("notice", &format!("delegation:{ticket_id}")),
+                            payload,
+                        )
+                        .await
+                    {
+                        warn!(ticket_id = %ticket_id, %err, "delegation marker effect not stored");
+                    }
+                }
+                // No local assignment holds a slot for a delegated run.
+                self.slots.release_slot(ticket_id).await;
+                return Ok(run_id);
+            }
+            DelegationExecution::AlreadyDelegated { run_id } if !run_id.is_empty() => {
+                info!(
+                    ticket_id = %ticket_id,
+                    run_id = %run_id,
+                    "ticket is already delegated; no second child run is spawned"
+                );
+                self.slots.release_slot(ticket_id).await;
+                return Ok(run_id);
+            }
+            DelegationExecution::AlreadyDelegated { .. } => {
+                warn!(
+                    ticket_id = %ticket_id,
+                    "delegation marker carries no run id; falling back to SelfRun"
+                );
+            }
+            DelegationExecution::Degraded { rung, reason } => {
+                warn!(
+                    ticket_id = %ticket_id,
+                    rung,
+                    %reason,
+                    "delegation rung degraded to SelfRun; the coordinator runs the ticket"
+                );
+            }
+            DelegationExecution::SelfRun => {}
+        }
+
         let assignment_id = uuid::Uuid::new_v4().to_string();
         let assignment = Assignment {
             id: assignment_id.clone(),
@@ -1304,6 +1485,26 @@ impl SuperagentCoordinator {
             self.slots.release_slot(ticket_id).await;
             return Err("ticket is no longer claimable for execution".into());
         }
+
+        // E1 cost ledger: one turn-level worker row per assignment (request
+        // id = the assignment id, so a relaunched ticket is a new row but a
+        // retried write of the same launch is not). Tokens are unknown at
+        // this seam — the host executor's model layer reports real usage;
+        // see the cost-ledger module docs. Accounting only: a failure logs.
+        if let Err(err) = self
+            .cost_ledger()
+            .record(crate::engine::cost_ledger::CostRecord {
+                ticket_id: ticket_id.to_string(),
+                role: crate::engine::cost_ledger::CostRole::Worker,
+                request_id: assignment_id.clone(),
+                at: Utc::now().to_rfc3339(),
+                ..Default::default()
+            })
+            .await
+        {
+            warn!(ticket_id = %ticket_id, %err, "worker cost row not recorded");
+        }
+
         self.repo
             .update_ticket_stage(ticket_id, TicketStage::Working)
             .await?;
@@ -2914,6 +3115,180 @@ mod tests {
         assert_eq!(
             audit.scope_summary.as_deref(),
             Some(format!("rule:{}", audit.rule_id).as_str())
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // E1 cost ledger wiring
+    // ------------------------------------------------------------------
+
+    /// Every worker assignment launch records one turn-level cost row
+    /// (request id = the assignment id; tokens zero at this seam), and a
+    /// relaunch of the same ticket does not duplicate it.
+    #[tokio::test]
+    async fn worker_launch_records_a_turn_level_cost_row() {
+        let repo = test_repo().await;
+        let (work, root) = tempdirs();
+        let coordinator = SuperagentCoordinator::new(
+            repo.clone(),
+            work.path(),
+            root.path(),
+            Arc::new(EvalEngine::default()),
+        );
+        let ledger = coordinator.cost_ledger();
+
+        let thread = repo
+            .get_or_create_thread("github", "issue:900", None)
+            .await
+            .expect("thread");
+        let ticket_id = coordinator
+            .accept_work(
+                "trigger-9",
+                "erin-0009",
+                "Costed work",
+                explicit_mandate("erin"),
+                &thread.id,
+            )
+            .await
+            .expect("accept work");
+
+        let rows = ledger.costs_for_ticket(&ticket_id).await.expect("rows");
+        assert_eq!(rows.len(), 1, "one worker row for the launch");
+        assert_eq!(rows[0].role, crate::engine::cost_ledger::CostRole::Worker);
+        assert_eq!(rows[0].ticket_id, ticket_id);
+        assert_eq!(rows[0].input_tokens, 0, "turn-level seam: no usage yet");
+        assert_eq!(rows[0].id, crate::engine::cost_ledger::CostLedger::record_id(
+            &ticket_id,
+            crate::engine::cost_ledger::CostRole::Worker,
+            &rows[0].request_id,
+        ), "deterministic id from (ticket, role, request)");
+
+        // The direct launch already created the assignment, so a resume that
+        // finds it active adds no second row.
+        coordinator
+            .launch_assignment(&ticket_id)
+            .await
+            .expect("relaunch is idempotent");
+        let rows = ledger.costs_for_ticket(&ticket_id).await.expect("rows");
+        assert_eq!(rows.len(), 1, "no double count for the same assignment");
+    }
+
+    // ------------------------------------------------------------------
+    // E5 delegation ladder wiring
+    // ------------------------------------------------------------------
+
+    /// Without wired handles (the default) the ladder consult is a no-op:
+    /// the ticket self-runs exactly as before, with a local assignment.
+    #[tokio::test]
+    async fn the_ladder_degrades_to_selfrun_without_handles() {
+        let repo = test_repo().await;
+        let (work, root) = tempdirs();
+        let coordinator = SuperagentCoordinator::new(
+            repo.clone(),
+            work.path(),
+            root.path(),
+            Arc::new(EvalEngine::default()),
+        );
+        assert!(
+            coordinator.delegation_handles().all_degraded(),
+            "no handles by default"
+        );
+
+        let thread = repo
+            .get_or_create_thread("github", "issue:901", None)
+            .await
+            .expect("thread");
+        let wide_scope = "x".repeat(30_000);
+        let mut mandate = explicit_mandate("frank");
+        mandate.authorized_scope = wide_scope;
+        let ticket_id = coordinator
+            .accept_work("trigger-10", "frank-0010", "Wide work", mandate, &thread.id)
+            .await
+            .expect("accept work");
+
+        assert!(
+            repo.get_active_assignment_for_ticket(&ticket_id)
+                .await
+                .expect("lookup")
+                .is_some(),
+            "the coordinator self-ran the ticket (historical behavior)"
+        );
+    }
+
+    /// With a wired subagent handle, a wide-scope ticket delegates instead of
+    /// self-running: the bounded child run is created in the rung's own
+    /// store, no local assignment is created, and the ticket is Working.
+    #[tokio::test]
+    async fn the_ladder_delegates_a_wide_ticket_through_the_wired_handle() {
+        let repo = test_repo().await;
+        let (work, root) = tempdirs();
+        let store = Arc::new(phoenix_subagents::InMemorySubagentStore::new());
+        let runtime = phoenix_subagents::SubagentRuntime::new(
+            phoenix_subagents::SubagentsConfig::default(),
+            store.clone(),
+            Arc::new(phoenix_subagents::InMemoryEventSink::new(256)),
+            Arc::new(phoenix_subagents::ClosureExecutor::new("fake", |ctx| {
+                Box::pin(async move {
+                    Ok(phoenix_subagents::ChildResult::simple(
+                        &ctx.run_id,
+                        "fake child done",
+                    ))
+                })
+            })),
+        )
+        .expect("fake subagent runtime");
+        let coordinator = SuperagentCoordinator::new(
+            repo.clone(),
+            work.path(),
+            root.path(),
+            Arc::new(EvalEngine::default()),
+        )
+        .with_delegation_handles(
+            crate::engine::delegation::DelegationHandles::new().with_subagents(runtime),
+        );
+
+        let thread = repo
+            .get_or_create_thread("github", "issue:902", None)
+            .await
+            .expect("thread");
+        let wide_scope = "y".repeat(30_000);
+        let mut mandate = explicit_mandate("gina");
+        mandate.authorized_scope = wide_scope;
+        let ticket_id = coordinator
+            .accept_work("trigger-11", "gina-0011", "Delegated work", mandate, &thread.id)
+            .await
+            .expect("accept work");
+
+        assert!(
+            repo.get_active_assignment_for_ticket(&ticket_id)
+                .await
+                .expect("lookup")
+                .is_none(),
+            "no local assignment: the rung owns the run (V1 boundary)"
+        );
+        let ticket = repo
+            .get_ticket(&ticket_id)
+            .await
+            .expect("ticket")
+            .expect("exists");
+        assert_eq!(ticket.stage, TicketStage::Working, "the work is not lost");
+
+        // Exactly one bounded child run, recorded in the subagent runtime's
+        // own store with the ticket correlation (live or already completed —
+        // the record persists either way).
+        use phoenix_subagents::SubagentRunStore;
+        let runs = store
+            .list_by_owner(
+                &phoenix_subagents::SubagentsConfig::default().default_owner,
+                10,
+            )
+            .await
+            .expect("store read");
+        assert_eq!(runs.len(), 1, "one bounded child run was created");
+        assert_eq!(
+            runs[0].metadata.get("ticket_id").and_then(|v| v.as_str()),
+            Some(ticket_id.as_str()),
+            "the child carries the ticket correlation"
         );
     }
 }

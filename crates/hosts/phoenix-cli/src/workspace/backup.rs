@@ -122,6 +122,7 @@ pub fn describe(path: String) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use phoenix_config::DatabaseEngine;
     use phoenix_storage_surrealdb::{SurrealCoreStore, ThreadRecord};
     use surrealdb::types::{Datetime, RecordId};
 

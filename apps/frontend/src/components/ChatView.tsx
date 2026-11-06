@@ -127,6 +127,11 @@ import {
   deleteThread,
 } from "@/lib/threads-ext";
 import { listProjects, Project } from "@/lib/projects";
+import type {
+  CompanyWorkspaceDestination,
+  CompanyWorkspaceNavigationRequest,
+  CompanyWorkspaceOpenRequest,
+} from "@/lib/workspace-api";
 import type { InspectorTab } from "@/components/sections/ProjectInspectorSection";
 import { fetchFreeCatalog, type FreeProviderHealth } from "@/lib/freeModels";
 import { freeCatalogTone, type FreeCatalogTone } from "@/lib/freeCatalogTone";
@@ -220,6 +225,13 @@ const CompanySection = dynamic(
   () =>
     import("@/components/sections/CompanySection").then((m) => ({
       default: m.CompanySection,
+    })),
+  { loading: () => <SectionFallback /> },
+);
+const CompanyWorkspaceRoute = dynamic(
+  () =>
+    import("@/components/sections/CompanySection").then((m) => ({
+      default: m.CompanyWorkspaceRoute,
     })),
   { loading: () => <SectionFallback /> },
 );

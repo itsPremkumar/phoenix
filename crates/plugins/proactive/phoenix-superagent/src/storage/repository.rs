@@ -287,6 +287,17 @@ impl SuperagentRepository {
         )
     }
 
+    /// Stamp a record for a `CONTENT` write with its physical identity and
+    /// scope keys (plan §5.D D3): the logical id, the derived `scope_id`, and
+    /// the `owner_id`/`workspace`/`project` triple of this repository's
+    /// [`crate::engine::runtime::RuntimeScope`]. Every repository write path
+    /// (`upsert_record`, `save_first_wins`, `save_policy`,
+    /// `create_ticket_with_authority`, `try_create_assignment`) funnels
+    /// through here, so no writer can forget the keys; the schema columns
+    /// themselves default to `local` (`storage::schema`, additive tenant
+    /// block). Records written by the unscoped repository land in the
+    /// compatibility scope and stay invisible to every project-scoped
+    /// repository, whose reads all filter `(scope_id ?? 'local') = $scope`.
     fn scoped_record<T: Serialize>(&self, logical_id: &str, record: &T) -> SuperagentResult<Value> {
         let mut record = serde_json::to_value(record).map_err(|error| error.to_string())?;
         let object = record
@@ -1287,6 +1298,70 @@ impl SuperagentRepository {
                 ("limit", value(limit.min(10_000) as i64)),
             ],
             "ORDER BY at DESC LIMIT $limit",
+        )
+        .await
+    }
+
+    // ------------------------------------------------------------------------
+    // E1 cost ledger (superagent_cost)
+    // ------------------------------------------------------------------------
+
+    /// Save one cost record (E1). The record id is deterministic from
+    /// `(ticket, role, request)`
+    /// (`crate::engine::cost_ledger::CostLedger::record_id`), so a retried
+    /// write of the same logical call UPSERTs onto the same row — first
+    /// writer wins (C3).
+    pub async fn save_cost_record(
+        &self,
+        record: &crate::engine::cost_ledger::CostRecord,
+    ) -> SuperagentResult<()> {
+        self.save_first_wins("superagent_cost", &record.id, record)
+            .await
+    }
+
+    /// One cost record by id.
+    pub async fn get_cost_record(
+        &self,
+        id: &str,
+    ) -> SuperagentResult<Option<crate::engine::cost_ledger::CostRecord>> {
+        self.record("superagent_cost", id).await
+    }
+
+    /// Every cost row of one ticket, oldest first (`at` ASC), capped at
+    /// `limit`.
+    pub async fn cost_records_for_ticket(
+        &self,
+        ticket_id: &str,
+        limit: usize,
+    ) -> SuperagentResult<Vec<crate::engine::cost_ledger::CostRecord>> {
+        self.rows(
+            "SELECT * FROM superagent_cost WHERE (scope_id ?? 'local') = $scope AND ticket_id = $ticket ORDER BY at ASC LIMIT $limit;",
+            vec![
+                ("ticket", value(ticket_id.to_string())),
+                ("limit", value(limit.min(10_000) as i64)),
+            ],
+        )
+        .await
+    }
+
+    /// Cost rows whose `at` RFC 3339 string falls in `[start, end)` — the
+    /// uniform-UTC-offset string range the writers guarantee (the documented
+    /// `superagent_shadow_audit` convention), backing the per-day totals.
+    pub async fn cost_records_between(
+        &self,
+        start_inclusive: &str,
+        end_exclusive: &str,
+        limit: usize,
+    ) -> SuperagentResult<Vec<crate::engine::cost_ledger::CostRecord>> {
+        self.select(
+            "superagent_cost",
+            "at >= $start AND at < $end",
+            vec![
+                ("start", value(start_inclusive.to_string())),
+                ("end", value(end_exclusive.to_string())),
+                ("limit", value(limit.min(10_000) as i64)),
+            ],
+            "ORDER BY at ASC LIMIT $limit",
         )
         .await
     }

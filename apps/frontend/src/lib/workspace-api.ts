@@ -103,6 +103,27 @@ export interface WorkspaceCompany {
   slug: string;
 }
 
+export type CompanyWorkspaceDestination = "projects" | "kanban" | "messages";
+export type CompanyWorkspaceTab = "overview" | "bots" | "projects" | "board" | "rooms";
+
+/** One-shot request that carries company context across the global workspace tabs. */
+export interface CompanyWorkspaceOpenRequest {
+  companyId: string;
+  nonce: number;
+  tab?: CompanyWorkspaceTab;
+  projectId?: string;
+  roomName?: string;
+}
+
+/** Navigation intent emitted by a company workspace surface. */
+export interface CompanyWorkspaceNavigationRequest {
+  companyId: string;
+  destination: CompanyWorkspaceDestination;
+  tab: CompanyWorkspaceTab;
+  projectId?: string;
+  roomName?: string;
+}
+
 export interface WorkspaceView {
   company: { company_id: string; name: string; slug: string; description: string };
   bots: Bot[];

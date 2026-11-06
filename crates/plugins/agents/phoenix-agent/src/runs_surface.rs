@@ -16,6 +16,7 @@
 use std::{str::FromStr, sync::Arc};
 
 use async_trait::async_trait;
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::{
     extract::{Path, State},
     http::{header, StatusCode},
@@ -23,7 +24,6 @@ use axum::{
     routing::get,
     Extension, Json, Router,
 };
-use axum::response::sse::{Event, KeepAlive, Sse};
 use phoenix_core::{NodeFailureClass, RunId};
 use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
 use phoenix_security::identity::{Action, Permission, Principal, RbacPolicy, Resource};
@@ -127,7 +127,10 @@ pub fn run_events_response(events: Vec<EventRow>) -> Response {
 }
 
 /// `200` with the run tool invocation ledger contract.
-pub fn run_tool_invocations_response(run_id: RunId, invocations: Vec<ToolInvocationRow>) -> Response {
+pub fn run_tool_invocations_response(
+    run_id: RunId,
+    invocations: Vec<ToolInvocationRow>,
+) -> Response {
     Json(json!({
         "run_id": run_id.to_string(),
         "data": invocations.into_iter().map(|invocation| json!({
@@ -228,9 +231,10 @@ pub async fn run_events_stream_response(
     let mut response = Sse::new(stream)
         .keep_alive(KeepAlive::default())
         .into_response();
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-cache"));
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-cache"),
+    );
     response.headers_mut().insert(
         "x-accel-buffering",
         axum::http::HeaderValue::from_static("no"),
@@ -346,7 +350,10 @@ fn require_authorized_principal(
     policy: &RbacPolicy,
 ) -> Result<Principal, Response> {
     let Some(Extension(principal)) = principal else {
-        return Err(surface_error(StatusCode::UNAUTHORIZED, "authentication required"));
+        return Err(surface_error(
+            StatusCode::UNAUTHORIZED,
+            "authentication required",
+        ));
     };
     if !policy.allows(&principal, Permission::new(Resource::Runs, Action::Read)) {
         return Err(surface_error(
@@ -412,10 +419,15 @@ async fn run_messages(
     match runs.get_run(run_id).await {
         Ok(Some(_)) => {}
         Ok(None) => return surface_error(StatusCode::NOT_FOUND, "run not found"),
-        Err(error) => return surface_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Err(error) => {
+            return surface_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+        }
     }
     let conversations = state.conversation_repository.scoped_to(&owner);
-    match conversations.list_run_messages(&run_id.to_string(), 5000).await {
+    match conversations
+        .list_run_messages(&run_id.to_string(), 5000)
+        .await
+    {
         Ok(rows) => run_messages_response(rows),
         Err(error) => surface_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
@@ -460,7 +472,9 @@ async fn run_events(
     match repository.get_run(run_id).await {
         Ok(Some(_)) => {}
         Ok(None) => return surface_error(StatusCode::NOT_FOUND, "run not found"),
-        Err(error) => return surface_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Err(error) => {
+            return surface_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+        }
     }
     match repository.list_events_after(run_id, 0, 200).await {
         Ok(rows) => run_events_response(rows),
@@ -510,7 +524,9 @@ async fn run_tools(
     match runs.get_run(run_id).await {
         Ok(Some(_)) => {}
         Ok(None) => return surface_error(StatusCode::NOT_FOUND, "run not found"),
-        Err(error) => return surface_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Err(error) => {
+            return surface_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+        }
     }
     let ledger = state.tool_ledger_repository.scoped_to(&owner);
     match ledger.list_tool_invocations(run_id).await {
@@ -851,7 +867,8 @@ mod tests {
             &self,
             _: RunId,
             _: &str,
-        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::ToolEffectReconciliation>> {
+        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::ToolEffectReconciliation>>
+        {
             unimplemented!()
         }
     }
@@ -892,7 +909,11 @@ mod tests {
             unimplemented!()
         }
 
-        async fn set_thread_bot(&self, _: phoenix_core::ThreadId, _: &str) -> phoenix_core::Result<bool> {
+        async fn set_thread_bot(
+            &self,
+            _: phoenix_core::ThreadId,
+            _: &str,
+        ) -> phoenix_core::Result<bool> {
             unimplemented!()
         }
 
@@ -1049,11 +1070,7 @@ mod tests {
             unimplemented!()
         }
 
-        async fn delete_thread_feedback(
-            &self,
-            _: &str,
-            _: &str,
-        ) -> phoenix_core::Result<bool> {
+        async fn delete_thread_feedback(&self, _: &str, _: &str) -> phoenix_core::Result<bool> {
             unimplemented!()
         }
 
@@ -1071,11 +1088,7 @@ mod tests {
             unimplemented!()
         }
 
-        async fn delete_thread_upload(
-            &self,
-            _: &str,
-            _: &str,
-        ) -> phoenix_core::Result<bool> {
+        async fn delete_thread_upload(&self, _: &str, _: &str) -> phoenix_core::Result<bool> {
             unimplemented!()
         }
 
@@ -1174,9 +1187,11 @@ mod tests {
         let ledger = MockToolLedgerRepository::default();
         let principal = owner_principal();
 
-        let response =
-            active_runs(State(surface(&runs, &ledger)), Some(Extension(principal.clone())))
-                .await;
+        let response = active_runs(
+            State(surface(&runs, &ledger)),
+            Some(Extension(principal.clone())),
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             runs.scoped_owner().as_deref(),
@@ -1205,8 +1220,7 @@ mod tests {
             "denied@example.test",
             BTreeSet::new(),
         );
-        let response =
-            active_runs(State(surface(&runs, &ledger)), Some(Extension(denied))).await;
+        let response = active_runs(State(surface(&runs, &ledger)), Some(Extension(denied))).await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
@@ -1227,10 +1241,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = body_json(response).await;
         assert_eq!(body["failure_class"], "timeout");
-        assert_eq!(
-            body["failure_rule"],
-            NodeFailureClass::Timeout.rule()
-        );
+        assert_eq!(body["failure_rule"], NodeFailureClass::Timeout.rule());
 
         let missing = run_detail(
             State(surface(&runs, &ledger)),
@@ -1273,7 +1284,10 @@ mod tests {
         let body = body_json(response).await;
         assert_eq!(body["data"][0]["id"], "run_child");
         assert_eq!(body["data"][0]["latest_progress"], "step 3 of 9");
-        assert_eq!(body["data"][0]["latest_progress_at"], "2026-01-01T00:00:02Z");
+        assert_eq!(
+            body["data"][0]["latest_progress_at"],
+            "2026-01-01T00:00:02Z"
+        );
     }
 
     #[tokio::test]
@@ -1322,7 +1336,13 @@ mod tests {
         let ledger = MockToolLedgerRepository::default();
         let repository: Arc<dyn RunRepository> = Arc::new(runs.clone());
 
-        let missing = run_events_stream_response(repository.clone(), RunId::from_str("run_absent").unwrap(), None, None).await;
+        let missing = run_events_stream_response(
+            repository.clone(),
+            RunId::from_str("run_absent").unwrap(),
+            None,
+            None,
+        )
+        .await;
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
         runs.set_run(run_row("run_04", "running"));
