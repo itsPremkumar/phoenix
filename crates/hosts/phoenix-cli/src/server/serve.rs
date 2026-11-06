@@ -647,6 +647,23 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         &["routes.register"],
     )
     .await?;
+    // The run read model (active runs, run detail, messages, children, events,
+    // the SSE stream, and the tool invocation ledger) is plugin-owned by the
+    // agent family. The legacy `/api/runs*` host routes stay as compatibility
+    // adapters that call the same plugin-owned response builders.
+    setup::mount_additional_plugin(
+        &mut plugin_host,
+        &mut plugin_statuses,
+        &config,
+        Arc::new(phoenix_agent::runs_surface::RunsSurfacePlugin::new(
+            phoenix_api::auth::build_policy(&config)?,
+            run_repository.clone(),
+            repos.conversations(),
+            tool_ledger_repository.clone(),
+        )),
+        &["routes.register"],
+    )
+    .await?;
     // The stateful-agent service is resolved from this host's plugin lifecycle on both
     // database paths. The plugin uses the primary SurrealDB connection where available; an
     // explicit plugin disable removes the feature from this host composition.

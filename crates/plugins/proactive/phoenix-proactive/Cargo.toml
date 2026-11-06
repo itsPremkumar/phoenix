@@ -12,7 +12,6 @@ axum.workspace = true
 chrono.workspace = true
 phoenix-config.workspace = true
 phoenix-core.workspace = true
-phoenix-events.workspace = true
 phoenix-plugin-sdk.workspace = true
 phoenix-storage-surrealdb.workspace = true
 serde.workspace = true

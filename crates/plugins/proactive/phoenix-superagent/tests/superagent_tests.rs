@@ -260,13 +260,20 @@ async fn test_end_to_end_coordinator_processing() {
         eval,
     ));
 
-    // Save active policy with Alice allowed
+    // Save active policy with Alice allowed. `save_policy` deliberately
+    // leaves `is_active` to the schema default (false) — see the lib test
+    // fixtures, which activate explicitly — so activate it here too, or the
+    // gate sees no active policy and refuses Alice as unlisted.
     let mut policy = Policy::default();
     policy
         .allowed_members
         .insert("github".into(), ["alice".to_string()].into());
     policy.accept_mode = AcceptMode::Auto;
     repo.save_policy(&policy).await.expect("save policy");
+    repo.engine()
+        .execute("UPDATE superagent_policy SET is_active = true;")
+        .await
+        .expect("activate policy");
 
     // Process event from Alice (Explicit request)
     let ticket_id = coordinator

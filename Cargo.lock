@@ -7546,7 +7546,9 @@ dependencies = [
 name = "phoenix-agent"
 version = "0.1.0"
 dependencies = [
+ "async-stream",
  "async-trait",
+ "axum",
  "chrono",
  "futures-util",
  "hex",
@@ -9310,7 +9312,6 @@ dependencies = [
  "chrono",
  "phoenix-config",
  "phoenix-core",
- "phoenix-events",
  "phoenix-plugin-sdk",
  "phoenix-storage-surrealdb",
  "serde",
@@ -9486,14 +9487,8 @@ dependencies = [
  "phoenix-apply-patch",
  "phoenix-config",
  "phoenix-core",
- "phoenix-mcp",
- "phoenix-memory",
- "phoenix-models",
  "phoenix-observability",
- "phoenix-python",
  "phoenix-security",
- "phoenix-skills",
- "phoenix-tools",
  "phoenix-utils-absolute-path",
  "phoenix-utils-home-dir",
  "semver",

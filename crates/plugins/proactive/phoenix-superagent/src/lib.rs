@@ -10,14 +10,28 @@ pub mod autopilot;
 pub mod autopilot_routes;
 pub mod config;
 pub mod domain;
+pub mod durable_store;
+pub mod effects;
 pub mod engine;
 pub mod evolution;
+pub mod gate;
 pub mod graph;
+pub mod ids;
+pub mod integrations;
+pub mod mandate;
 pub mod memory;
 pub mod outbox;
 pub mod plugins;
+pub mod policy;
 pub mod prompts;
+pub mod replay;
+pub mod receipts;
+pub mod retrospective;
 pub mod router;
+pub mod shadow;
+pub mod slots;
+pub mod sources;
+pub mod stage;
 pub mod storage;
 pub mod tools;
 
@@ -95,6 +109,81 @@ impl PhoenixPlugin for SuperagentPlugin {
         )));
         let _ = context.register_tool(Arc::new(tools::SuperagentWorkerFollowTool::new(
             self.coordinator.clone(),
+        )));
+
+        // 2b. Durable spine schema (effect queue + outbox receipts), built
+        // over the shared engine and attached to the coordinator (set-once,
+        // see `SuperagentCoordinator::attach_spine`). From here on the 2s
+        // pass cycle drains the real durable queue — no host composition
+        // change is required. A host that wired its own spine through
+        // `with_effects` / `with_outbox` re-attaching the same engine is a
+        // no-op; a genuinely different spine fails activation.
+        let spine_store = durable_store::DurableStore::new(
+            self.coordinator.repo().engine().clone(),
+        );
+        if self.config.auto_schema {
+            spine_store
+                .apply_schema()
+                .await
+                .map_err(|e| format!("Superagent durable spine schema failed: {e}"))?;
+        }
+        let spine_effects = effects::Effects::new(spine_store.clone());
+        let spine_outbox = Arc::new(receipts::Outbox::new(
+            spine_store,
+            spine_effects.clone(),
+        ));
+        self.coordinator
+            .attach_spine(spine_effects, (*spine_outbox).clone())
+            .map_err(|e| format!("Superagent durable spine attach failed: {e}"))?;
+
+        // 2c. Assessment context + policy snapshot for the eval tool family.
+        // The snapshot is the safe default (no enabled rules) until the
+        // policy table wave provides the live seal.
+        let read_model = Arc::new(tools::EngineEvalReadModel::new(
+            self.coordinator.repo().clone(),
+        ));
+        let policy_snapshot = Arc::new(policy::PolicySnapshot::default());
+
+        let _ = context.register_tool(Arc::new(tools::SuperagentEvalTool::new(
+            read_model.clone(),
+            policy_snapshot.clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentEvalReadTool::new(
+            read_model.clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentEvalDecideTool::new(
+            read_model.clone(),
+            self.coordinator.clone(),
+            policy_snapshot.clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentTicketRetryTool::new(
+            self.coordinator.repo().clone(),
+            self.coordinator.clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentTicketStatusTool::new(
+            self.coordinator.repo().clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentTicketNoteTool::new(
+            self.coordinator.repo().clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentTriggerRequeueTool::new(
+            read_model.clone(),
+            self.coordinator.repo().clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentReplyTool::new(
+            self.coordinator.repo().clone(),
+            Some(spine_outbox.clone()),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentWorkerAckTool::new(
+            self.coordinator.repo().clone(),
+            self.coordinator.clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentWorkerHandbackTool::new(
+            self.coordinator.repo().clone(),
+            self.coordinator.clone(),
+        )));
+        let _ = context.register_tool(Arc::new(tools::SuperagentWorkerUnrelatedTool::new(
+            self.coordinator.repo().clone(),
         )));
 
         // 3. Contribute the panel's HTTP surface through the `api.routes` seam. The surface is
