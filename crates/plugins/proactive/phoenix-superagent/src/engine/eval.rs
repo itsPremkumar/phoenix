@@ -30,9 +30,9 @@
 //!   plan §5.E E1). The seam carries turn-level counts with zero tokens
 //!   today — [`ModelAssessorFn`] returns only the reply text, so real usage
 //!   numbers require the model layer to report them; the observer
-//!   ([`crate::engine::cost_ledger::CostLedgerObserver`]) persists what it is
+//!   ([`crate::cost_ledger::CostLedgerObserver`]) persists what it is
 //!   given and never fails the decision.
-//! * **E4 decision reuse** — [`crate::engine::decision_reuse::RouteReuse`]:
+//! * **E4 decision reuse** — [`crate::decision_reuse::RouteReuse`]:
 //!   when wired, an inferred candidate's *deterministic* routing verdict (the
 //!   accept-mode gate's `ignore {mode_off}`, fully captured by the
 //!   policy-version fingerprint) is consulted before computing and recorded
@@ -130,7 +130,7 @@ pub struct ModelCallObservation {
 /// The E1 usage seam: observers receive one call per semantic-assessment
 /// invocation. Implementations must treat this as accounting only — a
 /// persistence failure is logged by the observer and never fails the
-/// assessment ([`crate::engine::cost_ledger::CostLedgerObserver`] does this).
+/// assessment ([`crate::cost_ledger::CostLedgerObserver`] does this).
 #[async_trait]
 pub trait ModelCallObserver: Send + Sync {
     async fn observe_model_call(&self, call: &ModelCallObservation);
@@ -218,7 +218,7 @@ pub struct EvalEngine {
     /// The E1 usage seam observer, when wired (default: none — pure engine).
     model_call_observer: Option<Arc<dyn ModelCallObserver>>,
     /// The E4 decision-reuse ring, when wired (default: none — pure engine).
-    route_reuse: Option<Arc<crate::engine::decision_reuse::RouteReuse>>,
+    route_reuse: Option<Arc<crate::decision_reuse::RouteReuse>>,
 }
 
 impl Default for EvalEngine {
@@ -259,14 +259,14 @@ impl EvalEngine {
     /// Additive builder; construction sites stay unchanged.
     pub fn with_route_reuse(
         mut self,
-        reuse: Arc<crate::engine::decision_reuse::RouteReuse>,
+        reuse: Arc<crate::decision_reuse::RouteReuse>,
     ) -> Self {
         self.route_reuse = Some(reuse);
         self
     }
 
     /// The wired decision-reuse ring, when any (the panel's shadow stats).
-    pub fn route_reuse(&self) -> Option<&Arc<crate::engine::decision_reuse::RouteReuse>> {
+    pub fn route_reuse(&self) -> Option<&Arc<crate::decision_reuse::RouteReuse>> {
         self.route_reuse.as_ref()
     }
 
@@ -448,9 +448,9 @@ impl EvalEngine {
                 let reuse_key = reuse.as_ref().map(|ring| {
                     ring.route_key(
                         &snapshot.version.0,
-                        &crate::engine::decision_reuse::trigger_kind(trigger),
-                        &crate::engine::decision_reuse::actor_class(admission),
-                        &crate::engine::decision_reuse::thread_shape(trigger),
+                        &crate::decision_reuse::trigger_kind(trigger),
+                        &crate::decision_reuse::actor_class(admission),
+                        &crate::decision_reuse::thread_shape(trigger),
                     )
                 });
                 if let (Some(ring), Some(key)) = (&reuse, &reuse_key) {
@@ -478,7 +478,7 @@ impl EvalEngine {
                     if let (Some(ring), Some(key)) = (&reuse, &reuse_key) {
                         ring.record(
                             key.clone(),
-                            &crate::engine::decision_reuse::RouteVerdict::ignore_mode_off(),
+                            &crate::decision_reuse::RouteVerdict::ignore_mode_off(),
                         );
                         info!(
                             trigger_id = %trigger.id,
@@ -597,7 +597,7 @@ impl EvalEngine {
 /// verdict kinds the eval layer itself stores are reconstructable — today the
 /// deterministic `ignore:mode_off`; assessment-derived verdicts are never
 /// stored, so they can never be served either.
-fn served_route_outcome(verdict: &crate::engine::decision_reuse::RouteVerdict, policy_version: &str) -> Option<EvalOutcome> {
+fn served_route_outcome(verdict: &crate::decision_reuse::RouteVerdict, policy_version: &str) -> Option<EvalOutcome> {
     match verdict.outcome.as_str() {
         "ignore:mode_off" => Some(EvalOutcome::Ignore(Reason::new(
             ReasonCode::Custom("mode_off".into()),
@@ -1309,8 +1309,8 @@ mod tests {
     /// recomputing it; a miss computes and records it.
     #[tokio::test]
     async fn decision_reuse_serves_and_records_deterministic_mode_off_verdicts() {
-        let ring = Arc::new(crate::engine::decision_reuse::RouteReuse::new(
-            crate::engine::decision_reuse::RouteReuseConfig {
+        let ring = Arc::new(crate::decision_reuse::RouteReuse::new(
+            crate::decision_reuse::RouteReuseConfig {
                 mode: phoenix_decisions::DecisionMode::Live,
                 ..Default::default()
             },
@@ -1367,8 +1367,8 @@ mod tests {
     /// trigger recomputes under the new policy instead of serving.
     #[tokio::test]
     async fn decision_reuse_invalidates_on_a_policy_version_change() {
-        let ring = Arc::new(crate::engine::decision_reuse::RouteReuse::new(
-            crate::engine::decision_reuse::RouteReuseConfig {
+        let ring = Arc::new(crate::decision_reuse::RouteReuse::new(
+            crate::decision_reuse::RouteReuseConfig {
                 mode: phoenix_decisions::DecisionMode::Live,
                 ..Default::default()
             },
@@ -1385,14 +1385,21 @@ mod tests {
         assert!(matches!(first, EvalOutcome::Ignore(_)));
         assert_eq!(ring.len(), 1);
 
-        // A different policy (content change → different computed version).
+        // A different policy (content change → different computed version):
+        // an added rule changes the snapshot's rule set, hence the version.
         let mut changed = policy(AcceptMode::Off);
-        changed.rule_modes.insert("ci-fix".into(), AcceptMode::Off);
+        changed.rules.push(PolicyRule {
+            id: "added-rule".into(),
+            name: "Added".into(),
+            description: "added after the first verdict".into(),
+            prompt_instruction: "nothing".into(),
+            enabled: true,
+        });
         let new_version = policy_snapshot_from_domain(&changed).version.0.clone();
         assert_ne!(
             new_version,
             policy_snapshot_from_domain(&old).version.0,
-            "a rule-mode change must change the policy version"
+            "a rule-set change must change the policy version"
         );
         let second = engine
             .evaluate_admitted_trigger(
@@ -1426,8 +1433,8 @@ mod tests {
     /// capture) are NEVER recorded, in any mode.
     #[tokio::test]
     async fn assessment_derived_verdicts_are_never_cached() {
-        let ring = Arc::new(crate::engine::decision_reuse::RouteReuse::new(
-            crate::engine::decision_reuse::RouteReuseConfig {
+        let ring = Arc::new(crate::decision_reuse::RouteReuse::new(
+            crate::decision_reuse::RouteReuseConfig {
                 mode: phoenix_decisions::DecisionMode::Live,
                 ..Default::default()
             },

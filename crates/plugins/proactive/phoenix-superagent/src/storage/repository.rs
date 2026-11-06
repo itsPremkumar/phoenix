@@ -227,6 +227,38 @@ fn empty_object() -> Value {
     serde_json::json!({})
 }
 
+/// E1 cost ledger table (`superagent_cost`, plan §5.E E1). Declared here —
+/// SurrealQL's allowed home alongside `storage/schema.rs` and
+/// `durable_store.rs` — because `storage/schema.rs` is owned by a parallel
+/// agent this batch. The statements are additive and idempotent (`IF NOT
+/// EXISTS` everywhere); the orchestrator can move this const verbatim into
+/// `SUPERAGENT_SURREAL_SCHEMA` (reported in the batch notes). Type
+/// conventions follow the schema file's header: RFC 3339 strings (never
+/// `datetime`) for serde-fed timestamps, `option<...>` columns with no
+/// default for skipped Option fields, `int` for numeric fields.
+pub const COST_LEDGER_SURREAL_SCHEMA: &str = r#"
+-- E1 Cost Ledger: per-ticket/per-role/per-day model cost. Rows are keyed by a
+-- deterministic content-hash id (ids::key(["cost", ticket, role, request])),
+-- so a retried write of the same logical call is an idempotent upsert.
+DEFINE TABLE IF NOT EXISTS superagent_cost SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS ticket_id ON TABLE superagent_cost TYPE string;
+DEFINE FIELD IF NOT EXISTS role ON TABLE superagent_cost TYPE string;
+DEFINE FIELD IF NOT EXISTS provider ON TABLE superagent_cost TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS model ON TABLE superagent_cost TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS input_tokens ON TABLE superagent_cost TYPE int;
+DEFINE FIELD IF NOT EXISTS output_tokens ON TABLE superagent_cost TYPE int;
+DEFINE FIELD IF NOT EXISTS cost_micros ON TABLE superagent_cost TYPE int;
+DEFINE FIELD IF NOT EXISTS request_id ON TABLE superagent_cost TYPE string;
+DEFINE FIELD IF NOT EXISTS at ON TABLE superagent_cost TYPE option<string>;
+DEFINE INDEX IF NOT EXISTS idx_cost_ticket ON TABLE superagent_cost COLUMNS ticket_id, at;
+DEFINE INDEX IF NOT EXISTS idx_cost_at ON TABLE superagent_cost COLUMNS at;
+DEFINE FIELD IF NOT EXISTS scope_id ON superagent_cost TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS logical_id ON superagent_cost TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS owner_id ON superagent_cost TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS workspace ON superagent_cost TYPE string DEFAULT 'local';
+DEFINE FIELD IF NOT EXISTS project ON superagent_cost TYPE string DEFAULT 'local';
+"#;
+
 impl Default for DecisionRecord {
     fn default() -> Self {
         Self {
@@ -460,7 +492,14 @@ impl SuperagentRepository {
         self.engine
             .execute(super::schema::SUPERAGENT_SURREAL_SCHEMA)
             .await
-            .map_err(|e| format!("failed to initialize superagent schema: {e}"))
+            .map_err(|e| format!("failed to initialize superagent schema: {e}"))?;
+        // E1 cost ledger: additive, idempotent statements kept beside the
+        // repository (see COST_LEDGER_SURREAL_SCHEMA) until the centrally
+        // declared schema file can absorb them.
+        self.engine
+            .execute(COST_LEDGER_SURREAL_SCHEMA)
+            .await
+            .map_err(|e| format!("failed to initialize the cost ledger schema: {e}"))
     }
 
     // ------------------------------------------------------------------------
@@ -1308,12 +1347,12 @@ impl SuperagentRepository {
 
     /// Save one cost record (E1). The record id is deterministic from
     /// `(ticket, role, request)`
-    /// (`crate::engine::cost_ledger::CostLedger::record_id`), so a retried
+    /// (`crate::cost_ledger::CostLedger::record_id`), so a retried
     /// write of the same logical call UPSERTs onto the same row — first
     /// writer wins (C3).
     pub async fn save_cost_record(
         &self,
-        record: &crate::engine::cost_ledger::CostRecord,
+        record: &crate::cost_ledger::CostRecord,
     ) -> SuperagentResult<()> {
         self.save_first_wins("superagent_cost", &record.id, record)
             .await
@@ -1323,7 +1362,7 @@ impl SuperagentRepository {
     pub async fn get_cost_record(
         &self,
         id: &str,
-    ) -> SuperagentResult<Option<crate::engine::cost_ledger::CostRecord>> {
+    ) -> SuperagentResult<Option<crate::cost_ledger::CostRecord>> {
         self.record("superagent_cost", id).await
     }
 
@@ -1333,7 +1372,7 @@ impl SuperagentRepository {
         &self,
         ticket_id: &str,
         limit: usize,
-    ) -> SuperagentResult<Vec<crate::engine::cost_ledger::CostRecord>> {
+    ) -> SuperagentResult<Vec<crate::cost_ledger::CostRecord>> {
         self.rows(
             "SELECT * FROM superagent_cost WHERE (scope_id ?? 'local') = $scope AND ticket_id = $ticket ORDER BY at ASC LIMIT $limit;",
             vec![
@@ -1352,7 +1391,7 @@ impl SuperagentRepository {
         start_inclusive: &str,
         end_exclusive: &str,
         limit: usize,
-    ) -> SuperagentResult<Vec<crate::engine::cost_ledger::CostRecord>> {
+    ) -> SuperagentResult<Vec<crate::cost_ledger::CostRecord>> {
         self.select(
             "superagent_cost",
             "at >= $start AND at < $end",

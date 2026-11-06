@@ -252,7 +252,12 @@ pub async fn compose_superagent(
                 phoenix_superagent::engine::eval::EvalEngine::new(Arc::new(
                     phoenix_superagent::engine::eval::LlmAssessor::new(call),
                 ))
-                .with_proposed_capabilities(settings.default_capabilities.clone()),
+                .with_proposed_capabilities(settings.default_capabilities.clone())
+                .with_model_call_observer(Arc::new(
+                    phoenix_superagent::cost_ledger::CostLedgerObserver::new(
+                        repository.clone(),
+                    ),
+                )),
             );
             let coordinator = Arc::new(
                 phoenix_superagent::SuperagentCoordinator::new(
@@ -264,7 +269,10 @@ pub async fn compose_superagent(
                 .with_policy_max_capabilities(settings.policy_max_capabilities.clone())
                 .with_max_workers(settings.clamped_max_workers())
                 .with_eval_timeout_ms(settings.eval_timeout_ms)
-                .with_executor(executor.clone()),
+                .with_executor(executor.clone())
+                .with_delegation_handles(
+                    phoenix_superagent::delegation::DelegationHandles::default(),
+                ),
             );
             coordinator.attach_runtime_read_model(executor.clone())?;
             Ok((coordinator, executor))

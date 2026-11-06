@@ -503,8 +503,9 @@ mod tests {
         let key = ring.route_key("v1", &trigger_kind(&t), "actor", "shape");
         ring.record(key.clone(), &RouteVerdict::ignore_mode_off());
         let lookup = ring.lookup(&key);
-        let fresh = Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap();
-        let stale = Utc.with_ymd_and_hms(2026, 1, 2, 12, 0, 0).unwrap();
+        // The entry was recorded "now"; instants are relative to that.
+        let fresh = Utc::now();
+        let stale = Utc::now() + chrono::Duration::seconds(3_600);
 
         // Within the 60-second window the verdict serves; past it, it does not.
         assert!(ring.served_verdict_at(&lookup, fresh).is_some());

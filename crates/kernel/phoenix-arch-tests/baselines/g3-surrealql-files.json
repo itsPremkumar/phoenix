@@ -8,6 +8,7 @@
       "src/loop_contract.rs",
       "src/recipes.rs",
       "src/runs_surface.rs",
+      "src/scoped.rs",
       "src/scorecard.rs"
     ],
     "phoenix-agent-terminal-ui": [
@@ -146,12 +147,15 @@
       "src/server/acp.rs",
       "src/server/app_server.rs",
       "src/server/serve.rs",
+      "src/server/superagent_intelligence.rs",
+      "src/server/superagent_runtime.rs",
       "src/workspace/backup.rs",
       "src/workspace/trace.rs"
     ],
     "phoenix-company": [
       "src/storage/mod.rs",
-      "src/storage/surrealdb.rs"
+      "src/storage/surrealdb.rs",
+      "tests/durability.rs"
     ],
     "phoenix-config": [
       "src/lib.rs"
@@ -346,7 +350,8 @@
     ],
     "phoenix-messages": [
       "src/storage/mod.rs",
-      "src/storage/surrealdb.rs"
+      "src/storage/surrealdb.rs",
+      "tests/durability.rs"
     ],
     "phoenix-models": [
       "src/embeddings.rs",
@@ -379,7 +384,8 @@
     ],
     "phoenix-projects": [
       "src/storage/mod.rs",
-      "src/storage/surrealdb.rs"
+      "src/storage/surrealdb.rs",
+      "tests/durability.rs"
     ],
     "phoenix-rig-agent": [
       "src/lib.rs",
@@ -401,11 +407,13 @@
     ],
     "phoenix-superagent": [
       "src/api/routes.rs",
+      "src/cost_ledger.rs",
       "src/durable_store.rs",
       "src/effects.rs",
       "src/engine/coordinator.rs",
       "src/engine/gitlab_source.rs",
       "src/engine/intake.rs",
+      "src/project_tests.rs",
       "src/receipts.rs",
       "src/replay.rs",
       "src/retrospective.rs",
@@ -443,6 +451,13 @@
     "phoenix-workforce": [
       "src/lib.rs",
       "src/router.rs"
+    ],
+    "phoenix-company-workspace": [
+      "src/lib.rs",
+      "src/persistence.rs"
+    ],
+    "phoenix-lsp": [
+      "src/lib.rs"
     ]
   }
 }

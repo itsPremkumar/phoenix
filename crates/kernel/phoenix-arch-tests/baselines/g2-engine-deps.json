@@ -9,6 +9,7 @@
     "phoenix-checkpoint",
     "phoenix-cli",
     "phoenix-company",
+    "phoenix-company-workspace",
     "phoenix-config",
     "phoenix-continuity",
     "phoenix-evals",

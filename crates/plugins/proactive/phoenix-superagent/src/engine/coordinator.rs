@@ -59,11 +59,11 @@ use crate::domain::{
     model::{Assignment, AssignmentReport, AssignmentStatus, Attention, Ticket, TicketDomain},
     stage::{compute_ticket_stage, ReportStatus, TicketStage},
 };
+use crate::delegation::DelegationExecution;
 use crate::durable_store::DurableStore;
 use crate::effects::{EffectError, EffectRow, Effects, DEFAULT_BACKOFF};
 use crate::engine::worker::{InputDelivery, WorkerContext};
 use crate::engine::{
-    delegation::DelegationExecution,
     dispatch::SlotManager,
     eval::{mandate_view_from_domain, policy_snapshot_from_domain, EvalEngine, EvalOutcome},
     intake::{IntakeOutcome, TriggerIntake},
@@ -240,7 +240,7 @@ pub struct SuperagentCoordinator {
     /// defaults to absent: without them the planner still runs but every rung
     /// degrades to SelfRun with a documented log, so existing construction
     /// sites compile and behave unchanged.
-    delegation: crate::engine::delegation::DelegationHandles,
+    delegation: crate::delegation::DelegationHandles,
 }
 
 impl SuperagentCoordinator {
@@ -276,7 +276,7 @@ impl SuperagentCoordinator {
             policy_max_capabilities: Capabilities::default(),
             max_workers: crate::config::DEFAULT_MAX_WORKERS,
             eval_timeout_ms: crate::config::DEFAULT_EVAL_TIMEOUT_MS,
-            delegation: crate::engine::delegation::DelegationHandles::new(),
+            delegation: crate::delegation::DelegationHandles::new(),
         }
     }
 
@@ -564,24 +564,24 @@ impl SuperagentCoordinator {
     /// council registry) via the handle builders.
     pub fn with_delegation_handles(
         mut self,
-        handles: crate::engine::delegation::DelegationHandles,
+        handles: crate::delegation::DelegationHandles,
     ) -> Self {
         self.delegation = handles;
         self
     }
 
     /// The wired E5 delegation handles (absent rungs degrade to SelfRun).
-    pub fn delegation_handles(&self) -> &crate::engine::delegation::DelegationHandles {
+    pub fn delegation_handles(&self) -> &crate::delegation::DelegationHandles {
         &self.delegation
     }
 
     /// The E1 cost ledger over this coordinator's repository (plan §5.E E1:
     /// per-ticket / per-role / per-day model cost). Host adapters record
     /// `router`-role rows through it; the eval engine's assessor rows persist
-    /// via [`crate::engine::cost_ledger::CostLedgerObserver`] and worker rows
+    /// via [`crate::cost_ledger::CostLedgerObserver`] and worker rows
     /// are written by the launch path.
-    pub fn cost_ledger(&self) -> crate::engine::cost_ledger::CostLedger {
-        crate::engine::cost_ledger::CostLedger::new(self.repo.clone())
+    pub fn cost_ledger(&self) -> crate::cost_ledger::CostLedger {
+        crate::cost_ledger::CostLedger::new(self.repo.clone())
     }
 
     pub fn repo(&self) -> &SuperagentRepository {
@@ -1296,7 +1296,7 @@ impl SuperagentCoordinator {
     async fn consult_delegation_ladder(
         &self,
         ticket: &Ticket,
-    ) -> crate::engine::delegation::DelegationExecution {
+    ) -> crate::delegation::DelegationExecution {
         // Idempotency: the direct launch, the crash-recovery launch effect,
         // and a person's resume all consult the same planner. A marker row
         // (deterministic per-ticket effect key, carrying the delegated run
@@ -1311,7 +1311,7 @@ impl SuperagentCoordinator {
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or_default()
                     .to_string();
-                return crate::engine::delegation::DelegationExecution::AlreadyDelegated { run_id };
+                return crate::delegation::DelegationExecution::AlreadyDelegated { run_id };
             }
         }
         let scope_chars = crate::engine::eval::decode_scope(&ticket.mandate.authorized_scope)
@@ -1319,7 +1319,7 @@ impl SuperagentCoordinator {
             .count()
             + ticket.title.chars().count();
         let (budget_remaining, turns_used) = self.ticket_budget_state(&ticket.id).await;
-        let decision = crate::engine::delegation::plan(scope_chars, budget_remaining, turns_used);
+        let decision = crate::delegation::plan(scope_chars, budget_remaining, turns_used);
         info!(
             ticket_id = %ticket.id,
             scope_chars,
@@ -1493,9 +1493,9 @@ impl SuperagentCoordinator {
         // see the cost-ledger module docs. Accounting only: a failure logs.
         if let Err(err) = self
             .cost_ledger()
-            .record(crate::engine::cost_ledger::CostRecord {
+            .record(crate::cost_ledger::CostRecord {
                 ticket_id: ticket_id.to_string(),
-                role: crate::engine::cost_ledger::CostRole::Worker,
+                role: crate::cost_ledger::CostRole::Worker,
                 request_id: assignment_id.clone(),
                 at: Utc::now().to_rfc3339(),
                 ..Default::default()
@@ -3154,12 +3154,12 @@ mod tests {
 
         let rows = ledger.costs_for_ticket(&ticket_id).await.expect("rows");
         assert_eq!(rows.len(), 1, "one worker row for the launch");
-        assert_eq!(rows[0].role, crate::engine::cost_ledger::CostRole::Worker);
+        assert_eq!(rows[0].role, crate::cost_ledger::CostRole::Worker);
         assert_eq!(rows[0].ticket_id, ticket_id);
         assert_eq!(rows[0].input_tokens, 0, "turn-level seam: no usage yet");
-        assert_eq!(rows[0].id, crate::engine::cost_ledger::CostLedger::record_id(
+        assert_eq!(rows[0].id, crate::cost_ledger::CostLedger::record_id(
             &ticket_id,
-            crate::engine::cost_ledger::CostRole::Worker,
+            crate::cost_ledger::CostRole::Worker,
             &rows[0].request_id,
         ), "deterministic id from (ticket, role, request)");
 
@@ -3244,7 +3244,7 @@ mod tests {
             Arc::new(EvalEngine::default()),
         )
         .with_delegation_handles(
-            crate::engine::delegation::DelegationHandles::new().with_subagents(runtime),
+            crate::delegation::DelegationHandles::new().with_subagents(runtime),
         );
 
         let thread = repo
@@ -3286,9 +3286,20 @@ mod tests {
             .expect("store read");
         assert_eq!(runs.len(), 1, "one bounded child run was created");
         assert_eq!(
-            runs[0].metadata.get("ticket_id").and_then(|v| v.as_str()),
+            runs[0].metadata.get("group").and_then(|v| v.as_str()),
+            Some(format!("superagent:{ticket_id}").as_str()),
+            "the child's fan-out group carries the ticket correlation"
+        );
+        assert_eq!(
+            runs[0]
+                .spawn_request
+                .as_ref()
+                .expect("verbatim request")
+                .metadata
+                .get("ticket_id")
+                .and_then(|v| v.as_str()),
             Some(ticket_id.as_str()),
-            "the child carries the ticket correlation"
+            "the request metadata carries the ticket id"
         );
     }
 }

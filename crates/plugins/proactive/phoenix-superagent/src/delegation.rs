@@ -565,9 +565,19 @@ mod tests {
             .expect("the delegated child run is recorded in the subagent store");
         assert_eq!(record.goal, "fix the flaky auth test");
         assert_eq!(
-            record.metadata.get("ticket_id").and_then(|value| value.as_str()),
+            record.metadata.get("group").and_then(|value| value.as_str()),
+            Some("superagent:ticket-e5"),
+            "the child's fan-out group carries the ticket correlation"
+        );
+        assert_eq!(
+            record
+                .spawn_request
+                .expect("verbatim request")
+                .metadata
+                .get("ticket_id")
+                .and_then(|value| value.as_str()),
             Some("ticket-e5"),
-            "the child carries the ticket correlation"
+            "the request metadata carries the ticket id"
         );
     }
 
