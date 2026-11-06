@@ -164,16 +164,41 @@ only once a Phoenix daemon exists (§3).
   diff-recording behavior of the first block), turn-end detection runs once,
   and approval pickup keeps the first block's any-thread acceptance plus the
   second block's clear-when-no-longer-pending rule.
+- **Approval decision failures surface.** The pre-consolidation loop swallowed
+  a failed `decide_tool_approval` call (`let _ = …`), cleared the prompt, and
+  still printed “approved …”. The consolidated loop records the decision
+  through the same store policy path and, when the decision cannot be
+  persisted, shows `approval: <reason>` and keeps the prompt up so the next
+  poll reflects the true persisted state. This is a deliberate safety
+  refinement: an operator must not see “approved” for a decision the store did
+  not record.
 - **Config fallback.** `Config::load().unwrap_or_default()` is preserved for
   `phoenix tui` (invalid configuration silently uses defaults on this path, as
   before). Changing that is a separately reviewed behavior change.
+- **Runtime dispatch.** Since the CLI moved every command into one async
+  command worker (`handle.block_on(cli_main())`), any command that built its
+  own nested runtime panicked at dispatch ("Cannot start a runtime from within
+  a runtime") — `phoenix tui` and `phoenix app-server` were both affected and
+  could not start at all. The interface and the app server now run on the
+  CLI's ambient runtime: the interface loop and its turn tasks share the
+  worker threads (with the same generous stacks), and the app-server serving
+  loop is awaited directly. The app server's tracing output goes to stderr so
+  its stdout stays a clean JSON-RPC channel for the scripted client.
+- **Test runtime flavor.** The turn pipeline requires a multi-thread tokio
+  runtime: under a default (current-thread) `#[tokio::test]` the run never
+  reaches a running state and the stream deadlocks — the agent crate's own
+  streaming and cancellation tests hang the same way, which is a pre-existing
+  issue upstream of this work. The TUI session tests declare
+  `#[tokio::test(flavor = "multi_thread")]` explicitly; production
+  (`phoenix tui`, `phoenix exec`) already ran multi-threaded.
 - **Terminal stack alignment.** `phoenix-cli` moves to ratatui 0.30 /
   crossterm 0.29 to match `phoenix-tui` and `phoenix-agent-terminal-ui`; no
   desktop crate is downgraded.
 
 ## 7. What is done here vs remaining
 
-Done in this migration (each with focused tests, old command intact):
+Landed on `main` (commits `e1e3ede`, `b2f03cd`, `df919e0`, integrated through
+`0e50b96` and `63885f3`; each with focused tests, the command contract intact):
 
 1. Inventory + decisions (this document).
 2. `phoenix-tui-session` contract crate, registered in the workspace and the
@@ -186,12 +211,36 @@ Done in this migration (each with focused tests, old command intact):
    duplicated blocks collapsed; approval/model/usage/streaming/cancellation
    covered by adapter and loop tests.
 
+Verified on `main` (this update): targeted `cargo check` and clippy for the
+touched crates, the architecture guard crate (all gates pass with the declared
+boundaries), the transcript test module (13 tests), the contract test module
+(5 tests), the CLI driver tests over the session contract, and the adapter's
+end-to-end tests (scripted-provider streaming turn to a terminal persisted
+run, cancellation to a `cancelled` run, the approval create→list→decide flow
+against a real SurrealDB store, model validation against the configuration,
+and the usage report). Manual smoke on this machine: `phoenix --help` lists
+the no-argument `tui` command, `phoenix tui` starts and runs its loop (a real
+TTY is not available in this environment, so an interactive keystroke session
+was not driven), and `phoenix app-server --client` completes the scripted
+JSON-RPC round-trip (initialize → newConversation → thread/read → shutdown).
+The smoke surfaced and fixed two pre-existing dispatch bugs that predate this
+work: `phoenix tui` and `phoenix app-server` could not start at all under the
+async command worker (nested runtime), and the app server's tracing output
+polluted its JSON-RPC stdout. A pre-existing `workspace/backup.rs` test
+compile error (missing `DatabaseEngine` import) blocked the `phoenix-cli`
+test target and was fixed to unblock it.
+
 Remaining (explicitly out of scope here, requires its own effort):
 
 - A Phoenix daemon implementing the `prime-agent.daemon` command/event surface
   the agent TUI requires (attach/create/prompt/model/session persistence…),
   plus approval events in that protocol and in the agent TUI, before
   `phoenix tui` can route through that UI without losing behavior.
+- The agent crate's turn-executing tests need the multi-thread test flavor (or
+  a turn path that tolerates current-thread runtimes); they currently deadlock
+  under a default `#[tokio::test]`, pre-existing and upstream of the TUI work.
+- `phoenix-durable-core` fails `cargo clippy` ("this loop never actually
+  loops"), which blocks clippy for dependents; pre-existing on `main`.
 - Adopting `phoenix-tui` `UiTheme` presets as additional CLI themes.
 - Retiring the `phoenix-tui-*` compatibility shims and the `server::tui`
   re-export after a caller inventory (separately scoped; none exist in-tree
