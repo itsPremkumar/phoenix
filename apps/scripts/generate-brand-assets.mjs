@@ -3,22 +3,19 @@
 /**
  * Generate every Phoenix brand mark from the one real logo.
  *
- * Source of truth: `frontend/src/assets/images/phoenix.png` (the lion poster).
+ * Source of truth: `frontend/src/assets/images/phoenix.png` (the Phoenix mark).
  * Nothing here draws a mark — every output is a crop/rescale of that file, so
  * the desktop app, the NSIS installer, the Windows shortcuts, the browser tab,
  * the Apple touch icon and the PWA icons cannot drift apart.
  *
  * Two crops, because one crop cannot serve both jobs:
  *
- *   - the mane circle is the mark (32px and up, plus every large surface), and
- *   - the face is the favicon (16px and 24px).
+ *   - the full flame-bird is the mark (32px and up, plus every large surface), and
+ *   - the bird's head is the favicon (16px and 24px).
  *
- * The poster is the lion plus the "PHOENIX" wordmark, so neither crop may include
- * the type. At 16px the whole mane averages out to a dark blob with no
- * readable feature; zoomed onto the face, the same pixels resolve into two
- * glowing eyes over a silver snout, which is the one part of the illustration
- * that still reads at that size. The full poster keeps its own job: it is what
- * `BrandLogo` renders in-app, where there is room to read it.
+ * At 16px the complete flame-bird is too detailed, so the favicon uses the
+ * head and upper chest. The full logo keeps its own job: it is what
+ * `BrandLogo` renders in-app, where the wings remain recognizable.
  *
  * Run:  node scripts/generate-brand-assets.mjs
  * Gate: node scripts/generate-brand-assets.mjs --check   (fails on drift)
@@ -40,25 +37,20 @@ const sharp = createRequire(path.join(repoRoot, "electron", "package.json"))("sh
 const SOURCE_LOGO = path.join(repoRoot, "frontend", "src", "assets", "images", "phoenix.png");
 
 /**
- * Crops as fractions of the source poster.
- *
- * Measured off the 1254x1254 source. The mane box stops above the wordmark
- * (y >= 950) and inside the loose side circuit traces (x 50..1192) so neither
- * the type nor the antenna lines enter the mark; it is square to within 4px.
- * The face box is a 340px square around the facial mask at x 506..752,
- * y 318..608, keeping a little mane for context. Fractions rather than pixels
- * so a re-export of the poster at another resolution crops the same picture.
+ * Crops as fractions of the square Phoenix source. The mark preserves the full
+ * wings and flame tail. The head crop keeps the bird recognizable at favicon
+ * sizes. Fractions keep the geometry stable if the source is re-exported.
  */
-const MANE_CROP = { left: 0.13716, top: 0.02233, width: 0.7177, height: 0.7177 };
-const FACE_CROP = { left: 0.36603, top: 0.23126, width: 0.27109, height: 0.27109 };
+const MARK_CROP = { left: 0, top: 0, width: 1, height: 1 };
+const HEAD_CROP = { left: 0.32, top: 0.10, width: 0.36, height: 0.36 };
 
-/** At or below this size the face reads and the mane does not. */
+/** At or below this size the head crop reads better than the full flame-bird. */
 const FACE_MAX_SIZE = 24;
 
 /**
- * The poster's own background, sampled from its corners (`rgb(0, 1, 4)`).
+ * The artwork's near-black blue background (`rgb(0, 1, 4)`).
  * Used only where a platform refuses transparency: iOS composites a
- * transparent touch icon on black, which would swallow this near-black lion.
+ * transparent touch icon on black, which would swallow this near-black mark.
  */
 const TILE = "#010409";
 
@@ -68,7 +60,7 @@ const TILE = "#010409";
  * `ico` entries are written as a real multi-resolution .ico (PNG-compressed
  * entries, which Windows 7+ and every current browser read). `tile` flattens
  * onto TILE first. `inset` letterboxes the mark into the canvas so a circular
- * launcher mask cannot clip the mane.
+ * launcher mask cannot clip the wings.
  */
 const TARGETS = [
   // Desktop shell: window/taskbar icon, and the PNG the splash screen shows.
@@ -95,7 +87,7 @@ const TARGETS = [
   // these from `docusaurus.config.ts` (`favicon` and the navbar `logo`) and
   // neither existed, so the build died on a missing static asset. Generated
   // here rather than hand-copied so the docs site cannot drift from the one
-  // real poster: `--check` covers it like every other surface.
+  // Phoenix source: `--check` covers it like every other surface.
   // The navbar renders the logo at ~32px, so 128 gives it retina headroom.
   { file: "docs-site/static/img/favicon.ico", ico: [16, 32, 48] },
   { file: "docs-site/static/img/logo.png", size: 128 },
@@ -249,11 +241,11 @@ async function main() {
 
   const poster = fs.readFileSync(SOURCE_LOGO);
   const meta = await sharp(poster).metadata();
-  const mane = await crop(poster, meta, MANE_CROP);
-  const face = await crop(poster, meta, FACE_CROP);
+  const mark = await crop(poster, meta, MARK_CROP);
+  const head = await crop(poster, meta, HEAD_CROP);
 
-  /** The face is the small-size mark; the mane is everything else. */
-  const sourceFor = (size) => (size <= FACE_MAX_SIZE ? face : mane);
+  /** The head is the small-size mark; the full flame-bird serves larger sizes. */
+  const sourceFor = (size) => (size <= FACE_MAX_SIZE ? head : mark);
 
   const drifted = [];
 
