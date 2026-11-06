@@ -266,19 +266,20 @@ pub fn parse_binding(
 ) -> Option<(crossterm::event::KeyCode, crossterm::event::KeyModifiers)> {
     use crossterm::event::{KeyCode, KeyModifiers};
     let mut modifiers = KeyModifiers::empty();
-    let mut named: Option<&str> = None;
+    let mut named: Option<String> = None;
     for part in binding.split('+') {
-        match part.trim().to_ascii_lowercase().as_str() {
+        let normalized = part.trim().to_ascii_lowercase();
+        match normalized.as_str() {
             "ctrl" | "control" => modifiers |= KeyModifiers::CONTROL,
             "alt" => modifiers |= KeyModifiers::ALT,
             "shift" => modifiers |= KeyModifiers::SHIFT,
             "super" | "cmd" | "meta" => modifiers |= KeyModifiers::SUPER,
-            name if named.is_none() => named = Some(name),
+            name if named.is_none() => named = Some(name.to_string()),
             _ => return None,
         }
     }
     let name = named?;
-    let code = match name {
+    let code = match name.as_str() {
         "enter" | "return" => KeyCode::Enter,
         "esc" | "escape" => KeyCode::Esc,
         "tab" => KeyCode::Tab,
