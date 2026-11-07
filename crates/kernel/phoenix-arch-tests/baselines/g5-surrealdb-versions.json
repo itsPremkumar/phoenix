@@ -3,7 +3,7 @@
     "3.3.4": [
       "phoenix-api"
     ],
-    "=3.3.5": [
+    "=4.0.0": [
       "phoenix-cli",
       "phoenix-graph-engine",
       "phoenix-memory",

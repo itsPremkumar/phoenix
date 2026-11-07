@@ -157,6 +157,10 @@
       "src/storage/surrealdb.rs",
       "tests/durability.rs"
     ],
+    "phoenix-company-workspace": [
+      "src/lib.rs",
+      "src/persistence.rs"
+    ],
     "phoenix-config": [
       "src/lib.rs"
     ],
@@ -220,6 +224,9 @@
       "src/kanban.rs",
       "src/storage/mod.rs",
       "src/storage/surrealdb.rs"
+    ],
+    "phoenix-lsp": [
+      "src/lib.rs"
     ],
     "phoenix-mcp": [
       "src/tasks.rs",
@@ -452,13 +459,6 @@
     "phoenix-workforce": [
       "src/lib.rs",
       "src/router.rs"
-    ],
-    "phoenix-company-workspace": [
-      "src/lib.rs",
-      "src/persistence.rs"
-    ],
-    "phoenix-lsp": [
-      "src/lib.rs"
     ]
   }
 }
