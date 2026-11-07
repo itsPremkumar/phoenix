@@ -98,18 +98,27 @@ impl CheckpointStore {
                 "the checkpoint message must be at most 512 bytes".into(),
             ));
         }
-        // The temporary index lives outside the repository: an index inside the working
-        // tree would be picked up by `git add --all` and land in the checkpoint itself.
-        // Every checkpoint uses its own temporary index, so two checkpoints never share a
-        // lock file and a parallel run cannot disturb another one.
+        // The temporary index lives outside the working tree: an index inside the tree
+        // would be picked up by `git add --all` and land in the checkpoint itself. It
+        // lives in the repository's own git directory (resolved by `git rev-parse
+        // --git-path`, which also handles linked worktrees) rather than the system temp
+        // folder, because on Windows the temp root can refuse file creation to
+        // restricted processes with `Permission denied` while the git directory is
+        // always writable — `git add` itself just wrote the object database there.
+        // Every checkpoint uses its own temporary index, so two checkpoints never share
+        // a lock file and a parallel run cannot disturb another one.
         let unique = format!(
             "{}-{}",
             std::process::id(),
             INDEX_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         );
-        let index = std::env::temp_dir().join(format!("phoenix-checkpoint-{unique}.index"));
-        let index_lock =
-            std::env::temp_dir().join(format!("phoenix-checkpoint-{unique}.index.lock"));
+        let scratch = format!("phoenix-checkpoint-{unique}.index");
+        let git_path = run_git(&self.root, &["rev-parse", "--git-path", &scratch])?;
+        let mut index = PathBuf::from(git_path.trim());
+        if index.is_relative() {
+            index = self.root.join(index);
+        }
+        let index_lock = index.with_file_name(format!("{scratch}.lock"));
         // A leftover index or lock from an interrupted run would make git refuse to
         // start, so both are cleared first.
         let _ = std::fs::remove_file(&index);

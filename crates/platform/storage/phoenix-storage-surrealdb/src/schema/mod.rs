@@ -74,6 +74,27 @@ pub const MEMORY_TRACE_TABLE: &str = "memory_recall_trace";
 pub const MEMORY_PROPOSAL_TABLE: &str = "memory_proposal";
 /// The table carrying a detected contradiction.
 pub const MEMORY_CONFLICT_TABLE: &str = "memory_conflict";
+/// The trace-layer relation (`session -> recalled -> memory_item`): one retrieval
+/// event, recorded as a graph edge the ranker and the decay job can count. Part of
+/// the agent-memory substrate (`docs/AGENTIC_MEMORY_SURREALDB_PLAN.md` §2.2).
+pub const MEMORY_RECALLED_EDGE_TABLE: &str = "recalled";
+/// The reconciliation relation (`memory_item -> uncertain_about -> memory_item`):
+/// an uncertainty record's edge to each of the conflicting assertions it links.
+/// Part of the agent-memory substrate (plan §2.3, the reconciliation pillar).
+pub const MEMORY_UNCERTAIN_EDGE_TABLE: &str = "uncertain_about";
+/// The substrate's association relation (`memory_item -> linked_to ->
+/// memory_item`, plan §2.2): the `elaborates`/`contradicts`/`supports`/
+/// `derives_from` edges the substrate recall walks as its graph signal.
+pub const MEMORY_LINKED_EDGE_TABLE: &str = "linked_to";
+/// The substrate's corroboration provenance relation (`memory_item ->
+/// corroborated_by -> memory_item`, plan §2.3): one edge per corroborating
+/// agent's provenance record, carrying `by_agent` — corroboration is never a
+/// merge, so the provenance stays countable per distinct agent.
+pub const MEMORY_CORROBORATION_EDGE_TABLE: &str = "corroborated_by";
+/// The trace-layer endpoint table for retrieval sessions. It stays intentionally
+/// empty: the `recalled` relation only needs the table to exist so the engine can
+/// type the edge's `in` ids; a session record itself is never written.
+pub const SESSION_TABLE: &str = "session";
 /// The table carrying a pending consolidation plan and its review state.
 pub const MEMORY_CONSOLIDATION_TABLE: &str = "memory_consolidation";
 /// The table holding engine and schema metadata.
@@ -500,6 +521,107 @@ pub const SCHEMA: &[&str] = &[
         FIELDS content
         FULLTEXT ANALYZER memory_text_analyzer
         BM25;
+    "#,
+    // ----------------------------- the agent-memory substrate (plan M1) -------
+    //
+    // `docs/AGENTIC_MEMORY_SURREALDB_PLAN.md` §2: the canonical record is the
+    // EXISTING `memory_item` table, extended in place with the Agent-Memory pillar /
+    // category / tri-temporal model. Every addition is `IF NOT EXISTS` idempotent, so
+    // a datastore created before this block keeps working untouched:
+    //
+    // * `pillar`   — the trust stream the record belongs to (SurrealDB's five
+    //   pillars). Legacy rows carry NONE, which the recall treats as "unclassified"
+    //   rather than as a filter miss.
+    // * `category` — the canonical memory category (episodic|identity|knowledge|
+    //   context|instructions|uncertainty). `uncertainty` is the reconciliation
+    //   category: a conflict is *stored*, never silently blended (plan §2.3).
+    // * `trust`    — the stream trust weight the plan's recall blend consumes.
+    // * `confidence` already exists on this table (`number DEFAULT 0` with a
+    //   `0..=1` ASSERT); the substrate keeps it and its calibration floor is applied
+    //   by the writer (`crate::memory_substrate`), which always stamps the value
+    //   explicitly — so no `OVERWRITE` of the existing definition is needed.
+    // * `asserted_at` / `valid_until` — the remaining tri-temporal stamps. They use
+    //   this table's house datetime type (like `valid_from`/`valid_to` already on
+    //   the table) so the engine compares them against `time::now()` natively; the
+    //   API layer in `crate::memory_substrate` speaks RFC3339 strings and parses
+    //   them at the boundary. `valid_from` already exists (datetime) and is reused.
+    // * `supersedes` — the forward tri-temporal chain (new record -> the record it
+    //   replaces). The existing `superseded_by` string stays the backward pointer;
+    //   writers keep both in step.
+    // * `source_span` — the verbatim episodic span (plan §2.1).
+    // * `about` — the optional subject key reconciliation matches on (plan §2.3:
+    //   "same subject, different content").
+    //
+    // The lifecycle `state` enum gains the two substrate states: `uncertain` (the
+    // calibration gate / reconciliation records) and `forgotten` (the soft forget:
+    // a record is never deleted, plan §2.4 Forgetter). The `OVERWRITE` only
+    // *extends* the allowed set — every previously valid state stays valid.
+    r#"
+    DEFINE FIELD IF NOT EXISTS pillar ON TABLE memory_item TYPE string DEFAULT 'experiential'
+        ASSERT $value IN [
+            'authoritative','experiential','elaboration','reflection','consolidation'
+        ];
+    // `category` gained the three substrate categories `procedural` (executable
+    // skill rows), `case` (problem->solution reuse) and `summary` (hierarchical
+    // summary nodes) on top of plan §2.1's six. The `OVERWRITE` only *widens* the
+    // accepted set — every previously valid category stays valid — which is the
+    // same additive treatment the `state` field below already has.
+    DEFINE FIELD OVERWRITE category ON TABLE memory_item TYPE string DEFAULT 'knowledge'
+        ASSERT $value IN [
+            'episodic','identity','knowledge','context','instructions','uncertainty',
+            'procedural','case','summary'
+        ];
+    DEFINE FIELD IF NOT EXISTS trust ON TABLE memory_item TYPE number DEFAULT 0.5
+        ASSERT $value >= 0 AND $value <= 1;
+    DEFINE FIELD IF NOT EXISTS asserted_at ON TABLE memory_item TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS valid_until ON TABLE memory_item TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS supersedes ON TABLE memory_item TYPE option<record>;
+    DEFINE FIELD IF NOT EXISTS source_span ON TABLE memory_item TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS about ON TABLE memory_item TYPE option<string>;
+    DEFINE FIELD OVERWRITE state ON TABLE memory_item TYPE string DEFAULT 'active'
+        ASSERT $value IN [
+            'active','dormant','superseded','refuted','expired','archived','candidate',
+            'uncertain','forgotten'
+        ];
+    "#,
+    // The substrate read paths: the pillar/category/state composite behind the
+    // recall's substrate filters, and the `valid_until` index behind the
+    // "what is still true" predicate. Reversible with REMOVE INDEX IF EXISTS.
+    r#"
+    DEFINE INDEX IF NOT EXISTS memory_item_substrate
+        ON TABLE memory_item FIELDS owner_id, pillar, category, state;
+    DEFINE INDEX IF NOT EXISTS memory_item_valid_until
+        ON TABLE memory_item FIELDS valid_until;
+    "#,
+    // The trace layer (plan §2.2): retrievals are graph edges, not log lines.
+    // `session -> recalled -> memory_item` carries the query text, the hit's rank
+    // and the moment; the count of a record's recent incoming edges is its
+    // reinforcement signal, and the count of records with none past their half-life
+    // is the Forgetter job's decay input. The `session` table is defined only so the
+    // relation's `in` endpoint is typed; sessions themselves are not stored here.
+    r#"
+    DEFINE TABLE IF NOT EXISTS session SCHEMAFULL PERMISSIONS NONE;
+    DEFINE TABLE IF NOT EXISTS recalled TYPE RELATION IN session OUT memory_item
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS at ON TABLE recalled TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS query ON TABLE recalled TYPE string;
+    DEFINE FIELD IF NOT EXISTS rank ON TABLE recalled TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE recalled TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE recalled TYPE string DEFAULT 'global';
+    DEFINE INDEX IF NOT EXISTS recalled_out ON TABLE recalled FIELDS out, at;
+    DEFINE INDEX IF NOT EXISTS recalled_in ON TABLE recalled FIELDS in;
+    "#,
+    // Reconciliation edges (plan §2.3): an uncertainty record points at EACH of the
+    // conflicting assertions it links (`supersedes` stays NONE on it — a conflict
+    // replaces nothing).
+    r#"
+    DEFINE TABLE IF NOT EXISTS uncertain_about TYPE RELATION IN memory_item OUT memory_item
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE uncertain_about TYPE string;
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE uncertain_about TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE uncertain_about TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS uncertain_about_out ON TABLE uncertain_about FIELDS out;
+    DEFINE INDEX IF NOT EXISTS uncertain_about_in ON TABLE uncertain_about FIELDS in;
     "#,
     // ------------------------------------------------------- the vector table
     r#"
@@ -3631,9 +3753,115 @@ pub const GRAPH_SCHEMA: &[&str] = &[
     "#,
 ];
 
+/// The agent-memory substrate's own DDL (`docs/AGENTIC_MEMORY_SURREALDB_PLAN.md`
+/// §2-§3, milestone M1), kept as one unit so
+/// `crate::memory_substrate::MemorySubstrate::apply_schema` can apply exactly
+/// this subset — and so the block reads as the plan's schema sketch, adapted to
+/// the EXISTING `memory_item` table rather than a parallel `memory_record` one.
+///
+/// Everything here is `IF NOT EXISTS` idempotent and additive over the
+/// substrate block inside `SCHEMA` (pillar/category/trust/tri-temporal
+/// fields, the `recalled` trace relation, `uncertain_about`):
+///
+/// * `trigger_when` — the prospective trigger object (`{ at: <datetime>, ... }`
+///   for time cues, free-form otherwise). `FLEXIBLE` because the shape is the
+///   caller's.
+/// * `steps` — the procedural step list. `FLEXIBLE` for the same reason.
+/// * `level` / `covers` — hierarchical summary nodes (`level` in the tree,
+///   `covers` the time range the node summarizes).
+/// * `embedding` — the substrate's OWN vector column. The house rule keeps the
+///   derived `memory_vector` table (and its index) in place so the pre-substrate
+///   reads keep working (plan M1's exit gate); the substrate additionally
+///   carries the embedding on the record so plan §3's one-query recall reads
+///   `vector::similarity::cosine(embedding, $qvec)` in the same statement as
+///   the BM25 half. The index matches the existing `memory_vector` HNSW —
+///   `DIMENSION 384` because that is what Phoenix's local embedder produces
+///   ([`EMBEDDING_DIMENSION`]; the plan sketch's `768` is the product's default,
+///   not Phoenix's).
+/// * `linked_to` / `corroborated_by` — the two plan §2.2/§2.3 relations the
+///   recall and the collective pillar walk.
+/// * `payload` on `memory_blackboard` — the structured half of a blackboard
+///   post. The substrate's `blackboard_post` writes the section into the
+///   existing `topic` column and the payload JSON into `content`, so the table
+///   stays ONE blackboard.
+///
+/// # PERMISSIONS (plan §2.1) — written but disabled, documented
+///
+/// The plan's tenant fence is:
+///
+/// ```surql
+/// DEFINE TABLE OVERWRITE memory_item
+///     PERMISSIONS FOR select, create, update, delete WHERE owner_id = $auth.owner;
+/// ```
+///
+/// `$auth` binds only under a record/`SIGNIN` session against a **SurrealDB
+/// server**. Phoenix's default datastore is the EMBEDDED SurrealKV engine,
+/// which has no authenticated user context (Phoenix fences owner partitions in
+/// Rust, via the `owner_id = $owner` predicate every query in
+/// `crate::memory_substrate` and `crate::repositories::memory` carries). That
+/// is exactly plan §7's open item — *"verify `PERMISSIONS` + `$auth` binding
+/// works on SurrealKV embedded (not just server mode) in M1"* — so the clause
+/// stays a comment until that audit lands. Enabling it on the embedded engine
+/// as-is would make every record invisible to every query, which is worse than
+/// an explicit, documented `PERMISSIONS NONE`.
+pub const SUBSTRATE_SCHEMA: &[&str] = &[
+    // The remaining substrate columns on the canonical record.
+    r#"
+    DEFINE FIELD IF NOT EXISTS trigger_when ON TABLE memory_item TYPE option<object> FLEXIBLE;
+    DEFINE FIELD IF NOT EXISTS steps ON TABLE memory_item TYPE option<array> FLEXIBLE;
+    DEFINE FIELD IF NOT EXISTS level ON TABLE memory_item TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS covers ON TABLE memory_item TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS embedding ON TABLE memory_item TYPE option<array<float>>;
+    "#,
+    // The substrate's own HNSW index — same style and dimension as the existing
+    // `memory_vector` index (384, cosine), because both serve the same embedder.
+    r#"
+    DEFINE INDEX IF NOT EXISTS memory_item_hnsw
+        ON TABLE memory_item
+        FIELDS embedding
+        HNSW DIMENSION 384 DIST COSINE;
+    "#,
+    // Associations (plan §2.2): `elaborates`/`contradicts`/`supports`/
+    // `derives_from` edges, graph-native like `memory_rel`.
+    r#"
+    DEFINE TABLE IF NOT EXISTS linked_to TYPE RELATION IN memory_item OUT memory_item;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE linked_to TYPE string DEFAULT 'elaborates'
+        ASSERT $value IN ['elaborates','contradicts','supports','derives_from'];
+    DEFINE FIELD IF NOT EXISTS confidence ON TABLE linked_to TYPE number DEFAULT 0.7
+        ASSERT $value >= 0 AND $value <= 1;
+    DEFINE FIELD IF NOT EXISTS at ON TABLE linked_to TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE linked_to TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE linked_to TYPE string DEFAULT 'global';
+    DEFINE INDEX IF NOT EXISTS linked_to_out ON TABLE linked_to FIELDS out, kind;
+    DEFINE INDEX IF NOT EXISTS linked_to_in ON TABLE linked_to FIELDS in, kind;
+    "#,
+    // Corroboration provenance (plan §2.3): the corroborating agent rides the
+    // edge, so the distinct-agent count is one indexed projection.
+    r#"
+    DEFINE TABLE IF NOT EXISTS corroborated_by TYPE RELATION IN memory_item OUT memory_item;
+    DEFINE FIELD IF NOT EXISTS by_agent ON TABLE corroborated_by TYPE string;
+    DEFINE FIELD IF NOT EXISTS at ON TABLE corroborated_by TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE corroborated_by TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE corroborated_by TYPE string DEFAULT 'global';
+    DEFINE INDEX IF NOT EXISTS corroborated_by_target ON TABLE corroborated_by FIELDS out, by_agent;
+    DEFINE INDEX IF NOT EXISTS corroborated_by_source ON TABLE corroborated_by FIELDS in;
+    "#,
+    // The blackboard's structured payload (the substrate posts land on the
+    // EXISTING `memory_blackboard` table: section -> `topic`, payload ->
+    // `payload`, writer -> `written_by`). A `LIVE SELECT` on this table is the
+    // realtime layer's feed (plan §2.4's changefeed-driven jobs read the same
+    // stream); it is opened by the runtime layer, not by the schema.
+    r#"
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE memory_blackboard TYPE option<object> FLEXIBLE;
+    DEFINE INDEX IF NOT EXISTS memory_blackboard_section
+        ON TABLE memory_blackboard FIELDS owner_id, swarm_id, topic, key, state;
+    "#,
+];
+
 pub fn all_statements() -> Vec<&'static str> {
     let mut out = Vec::new();
     out.extend_from_slice(SCHEMA);
+    out.extend_from_slice(SUBSTRATE_SCHEMA);
     out.extend_from_slice(COGNITION_SCHEMA);
     out.extend_from_slice(CORE_SCHEMA);
     out.extend_from_slice(MOD_SCHEMA);

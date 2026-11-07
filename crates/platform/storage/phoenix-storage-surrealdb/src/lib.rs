@@ -23,6 +23,7 @@ pub mod continuity;
 pub mod error;
 #[path = "schema/execution_schema.rs"]
 mod execution_schema;
+pub mod memory_substrate;
 pub mod persistence;
 pub mod recall;
 pub mod records;

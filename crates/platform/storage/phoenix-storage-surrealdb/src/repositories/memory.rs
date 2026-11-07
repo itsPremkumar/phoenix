@@ -628,6 +628,18 @@ impl SurrealMemoryStore {
         &self.engine
     }
 
+    /// The agent-memory substrate over this store's engine
+    /// ([`crate::memory_substrate`], `docs/AGENTIC_MEMORY_SURREALDB_PLAN.md`
+    /// §2-§3).
+    ///
+    /// Plugins reach the substrate through this constructor instead of opening
+    /// a second engine: the substrate shares this store's connection, namespace
+    /// and applied schema, so a substrate write and a repository read see the
+    /// same records.
+    pub fn substrate(&self) -> crate::memory_substrate::MemorySubstrate {
+        crate::memory_substrate::MemorySubstrate::new(self.engine.clone())
+    }
+
     /// Write Phoenix's canonical memory row into SurrealDB's native record table.
     ///
     /// The embedding remains derived data in `memory_vector`, where SurrealDB owns

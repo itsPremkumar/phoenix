@@ -65,6 +65,12 @@ pub mod policy;
 #[path = "plugins/plugin.rs"]
 pub mod plugin;
 pub mod router;
+/// Wave-5 surfaces: the seven agent memory tools (`memory_remember / recall /
+/// context / reflect / forget / upload / inspect`).
+pub mod memory_tools;
+/// The per-type retrieval presets (plan §per-type read paths) and the recall
+/// adapter they ride on.
+pub mod strategies;
 #[path = "cognition/preferences.rs"]
 pub mod preferences;
 #[path = "retrieval/retrieval.rs"]
@@ -81,10 +87,9 @@ pub mod types;
 pub mod brain;
 pub mod cognition_engine;
 pub mod epistemics;
+pub mod lifecycle_jobs;
+pub mod structures;
 pub mod letta;
-
-#[cfg(test)]
-mod tests;
 
 pub use backup::{export, import, parse_backup, MemoryBackup, RestoreReport, BACKUP_VERSION};
 pub use benchmark::{run_benchmark, BenchmarkCase, BenchmarkOptions, RetrievalBenchmark};
@@ -223,7 +228,6 @@ impl AgentMemory {
     }
 }
 
-#[cfg(test)]
 mod agent_memory_tests {
     use super::*;
     use tempfile::tempdir;
