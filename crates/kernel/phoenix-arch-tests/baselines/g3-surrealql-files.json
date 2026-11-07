@@ -414,6 +414,7 @@
       "src/engine/gitlab_source.rs",
       "src/engine/intake.rs",
       "src/project_tests.rs",
+      "src/realtime.rs",
       "src/receipts.rs",
       "src/replay.rs",
       "src/retrospective.rs",
