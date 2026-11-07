@@ -4,8 +4,7 @@
   "version": "0.1.0",
   "identifier": "com.phoenix.app",
   "build": {
-    "frontendDist": "../dist",
-    "devUrl": "http://localhost:3000",
+    "frontendDist": "http://127.0.0.1:8181",
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build"
   },
@@ -13,10 +12,11 @@
     "windows": [
       {
         "title": "Phoenix",
-        "width": 800,
-        "height": 600,
+        "width": 1400,
+        "height": 900,
         "resizable": true,
-        "fullscreen": false
+        "fullscreen": false,
+        "url": "http://127.0.0.1:8181"
       }
     ],
     "security": {
