@@ -5148,6 +5148,18 @@ impl Store {
     }
     #[allow(unused_variables)]
     pub fn new(path: &std::path::Path) -> phoenix_core::Result<Self> {
+        // A legacy file database (an existing regular file, such as an old SQLite
+        // `phoenix.db`) can never be opened by this backend: SurrealDB 4's
+        // `surrealkv` engine only opens directories, so refuse it before connecting.
+        // A path that does not exist yet is not a legacy database — SurrealDB 4
+        // bootstraps the datastore directory on demand, which is how fresh local
+        // installations (and the hosts' tests) open their store.
+        if path.is_file() {
+            return Err(phoenix_core::PhoenixError::Unavailable(format!(
+                "Store::new cannot open a legacy file database at {}; open SurrealRepositories and use store_for_owner instead",
+                path.display()
+            )));
+        }
         let endpoint = if path.as_os_str().is_empty() || path == std::path::Path::new(":memory:") {
             crate::config::SurrealEndpoint::Memory
         } else {

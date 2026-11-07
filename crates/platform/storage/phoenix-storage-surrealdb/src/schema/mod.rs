@@ -190,6 +190,18 @@ pub const SCHEMA: &[&str] = &[
         TOKENIZERS blank, class
         FILTERS lowercase, ascii
     "#,
+    // The stem-matching analyzer behind the hybrid recall's full-text half
+    // (`crates/platform/storage/phoenix-storage-surrealdb/src/recall.rs`). It shares
+    // the prose tokenizers but stems each token with Snowball, so `recalling` and
+    // `recalled` both hit `recall` under BM25. English is the corpus language of the
+    // memory content the recall serves today; a different corpus language is a new
+    // analyzer, not a change to this one (analyzers are append-only like the rest of
+    // the schema).
+    r#"
+    DEFINE ANALYZER IF NOT EXISTS memory_text_analyzer
+        TOKENIZERS blank, class
+        FILTERS lowercase, snowball(english)
+    "#,
     // ------------------------------------------------------------------- meta
     r#"
     DEFINE TABLE IF NOT EXISTS phoenix_meta SCHEMAFULL;
@@ -467,6 +479,27 @@ pub const SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS memory_item_owner ON TABLE memory_item FIELDS owner_id;
     DEFINE INDEX IF NOT EXISTS memory_item_key ON TABLE memory_item FIELDS scope, key;
     DEFINE INDEX IF NOT EXISTS memory_item_expiry ON TABLE memory_item FIELDS expires_at;
+    "#,
+    // The hybrid recall's own full-text half (`src/recall.rs`, integration plan §4
+    // Play 1 + Play 7). It is a *second* search index, deliberately distinct from
+    // `memory_item_fts` above: that one ranks `search_text` (content + summary +
+    // tags) with the `phoenix_prose` analyzer for the RRF recall, this one ranks the
+    // record's `content` alone with the stemming `memory_text_analyzer`, so the two
+    // recalls rank different corpora with different tokenizers and never pick up each
+    // other's index. The match predicate `content @0@ $q` in the recall resolves to
+    // this index because it is the only full-text index on `content`.
+    //
+    // `project` is the additive half of the workspace/project tenancy stamp the
+    // recall filters on. Records written before the stamp exist carry `NONE`, which
+    // the recall's `($project = NONE OR project = $project)` predicate treats as
+    // "unfiltered", so legacy records stay readable.
+    r#"
+    DEFINE FIELD IF NOT EXISTS project ON TABLE memory_item TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS memory_item_text_search
+        ON TABLE memory_item
+        FIELDS content
+        FULLTEXT ANALYZER memory_text_analyzer
+        BM25;
     "#,
     // ------------------------------------------------------- the vector table
     r#"

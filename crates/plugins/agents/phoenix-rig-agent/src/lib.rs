@@ -29,8 +29,8 @@ pub use agent::{PhoenixAgentBuilder, PhoenixProvider};
 pub use session_log::{RigSession, RigSessionLog, RigTurn};
 pub use tools::{ListDirTool, ReadFileTool, SearchFilesTool, SearchHit};
 pub use vector_store::{
-    PhoenixVectorStore, SurrealDistanceFunction, SurrealVectorStore, open_vector_store_from_url,
-    vector_store_from_engine,
+    CreateRecord, PhoenixVectorStore, SurrealDistanceFunction, SurrealSearchFilter,
+    SurrealVectorStore, open_vector_store_from_url, vector_store_from_engine,
 };
 
 /// Everything that can go wrong in this crate.
@@ -104,50 +104,66 @@ mod tests {
         let _ = agent;
     }
 
-    #[tokio::test]
-    async fn session_log_roundtrip_on_in_memory_engine() {
-        let engine = phoenix_storage_surrealdb::engine::SurrealEngine::open_in_memory()
-            .await
-            .expect("the in-memory datastore opens");
-        let log = RigSessionLog::new(engine)
-            .await
-            .expect("the session log schema applies");
-        // Idempotent: a second pass over the schema must not fail.
-        log.apply_schema().await.expect("the schema is idempotent");
+    // SurrealDB 4's SurrealQL parser overflows the default test stack (the
+    // same wall the storage crate's tests hit), so the body runs on a
+    // dedicated 64 MB-stack thread with its own single-thread runtime.
+    #[test]
+    fn session_log_roundtrip_on_in_memory_engine() {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("test runtime")
+                    .block_on(async {
+                        let engine = phoenix_storage_surrealdb::engine::SurrealEngine::open_in_memory()
+                            .await
+                            .expect("the in-memory datastore opens");
+                        let log = RigSessionLog::new(engine)
+                            .await
+                            .expect("the session log schema applies");
+                        // Idempotent: a second pass over the schema must not fail.
+                        log.apply_schema().await.expect("the schema is idempotent");
 
-        let session = log
-            .start_session("phoenix-rig")
-            .await
-            .expect("a session starts");
-        log.log_turn(&session, "assistant", "hello from rig", None)
-            .await
-            .expect("the assistant turn logs");
-        log.log_turn(
-            &session,
-            "tool",
-            "phoenix-port/Cargo.toml",
-            Some("read_file".to_string()),
-        )
-        .await
-        .expect("the tool turn logs");
+                        let session = log
+                            .start_session("phoenix-rig")
+                            .await
+                            .expect("a session starts");
+                        log.log_turn(&session, "assistant", "hello from rig", None)
+                            .await
+                            .expect("the assistant turn logs");
+                        log.log_turn(
+                            &session,
+                            "tool",
+                            "phoenix-port/Cargo.toml",
+                            Some("read_file".to_string()),
+                        )
+                        .await
+                        .expect("the tool turn logs");
 
-        let turns = log.list_turns(&session).await.expect("the turns list");
-        assert_eq!(turns.len(), 2);
-        assert_eq!(turns[0].role, "assistant");
-        assert_eq!(turns[0].content, "hello from rig");
-        assert_eq!(turns[0].tool_name, None);
-        assert_eq!(turns[1].role, "tool");
-        assert_eq!(turns[1].tool_name.as_deref(), Some("read_file"));
+                        let turns = log.list_turns(&session).await.expect("the turns list");
+                        assert_eq!(turns.len(), 2);
+                        assert_eq!(turns[0].role, "assistant");
+                        assert_eq!(turns[0].content, "hello from rig");
+                        assert_eq!(turns[0].tool_name, None);
+                        assert_eq!(turns[1].role, "tool");
+                        assert_eq!(turns[1].tool_name.as_deref(), Some("read_file"));
 
-        // A second session's turns do not leak into the first's.
-        let other = log.start_session("other-agent").await.expect("a session");
-        assert!(
-            log.list_turns(&other)
-                .await
-                .expect("the turns list")
-                .is_empty(),
-            "a fresh session has no turns"
-        );
+                        // A second session's turns do not leak into the first's.
+                        let other = log.start_session("other-agent").await.expect("a session");
+                        assert!(
+                            log.list_turns(&other)
+                                .await
+                                .expect("the turns list")
+                                .is_empty(),
+                            "a fresh session has no turns"
+                        );
+                    })
+            })
+            .expect("test thread")
+            .join()
+            .expect("test body panicked");
     }
 
     // The full vector round trip: write documents with their embeddings into

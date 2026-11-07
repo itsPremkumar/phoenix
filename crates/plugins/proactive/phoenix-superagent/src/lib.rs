@@ -30,6 +30,7 @@ pub mod policy;
 pub mod project_scope;
 pub mod prompts;
 pub mod receipts;
+pub mod realtime;
 pub mod replay;
 pub mod retrospective;
 pub mod router;
@@ -596,12 +597,15 @@ impl PreparedInstance {
             }).map_err(|e| format!("failed to supervise source task: {e}"))?;
         }
 
-        // 4. Spawn Background Passes Loop (2-second cycle)
+        // 4. Spawn Background Passes Loop (fallback tick: 2s while the
+        // realtime watcher is not live, 30s once LIVE SELECT push is up)
         let coord = self.coordinator.clone();
         let cancel = context.cancellation();
+        let cancel_watcher = cancel.clone();
         context
             .spawn_task(async move {
-                let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
+                let mut interval =
+                    tokio::time::interval(std::time::Duration::from_secs(coord.pass_interval_secs()));
                 loop {
                     tokio::select! {
                         _ = cancel.cancelled() => {
@@ -611,11 +615,33 @@ impl PreparedInstance {
                         }
                         _ = interval.tick() => {
                             coord.run_pass_cycle().await;
+                            let next = std::time::Duration::from_secs(coord.pass_interval_secs());
+                            if interval.period() != next {
+                                interval = tokio::time::interval(next);
+                            }
                         }
                     }
                 }
             })
             .map_err(|e| format!("Failed to spawn superagent background passes task: {e}"))?;
+
+        // 5. Realtime watcher (U3): LIVE SELECT push wakes the pass; the loop
+        //    above is the fallback when the watcher cannot subscribe.
+        let coord_wake = self.coordinator.clone();
+        let watcher = crate::realtime::RealtimeWatcher::new(self.coordinator.engine().db().clone())
+            .in_workspace(self.coordinator.repo().scope().workspace.clone())
+            .with_live_flag(self.coordinator.realtime_live_flag())
+            .on_change(std::sync::Arc::new(move || coord_wake.request_pass()));
+        context
+            .spawn_task(async move {
+                if let Err(error) = watcher.run_until(cancel_watcher).await {
+                    tracing::warn!(
+                        %error,
+                        "superagent realtime watcher could not subscribe; the pass loop keeps its fallback tick"
+                    );
+                }
+            })
+            .map_err(|e| format!("Failed to spawn superagent realtime watcher task: {e}"))?;
 
         Ok(())
     }

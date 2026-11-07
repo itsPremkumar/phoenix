@@ -24,6 +24,7 @@ pub mod error;
 #[path = "schema/execution_schema.rs"]
 mod execution_schema;
 pub mod persistence;
+pub mod recall;
 pub mod records;
 pub mod runtime;
 pub mod schema;
@@ -115,6 +116,14 @@ pub mod compat;
 pub mod contracts;
 pub mod repositories;
 pub use contracts::*;
+
+// The one-query hybrid recall (`src/recall.rs`, integration plan §4 Play 1 + Play 7).
+// Re-exported under distinct names because `repositories::memory` already owns the
+// unqualified `RecallQuery`/`RecallHit` names for the RRF recall.
+pub use recall::{
+    RecallHit as HybridRecallHit, RecallQuery as HybridRecallQuery,
+    RecallWeights as HybridRecallWeights, recall_hybrid,
+};
 
 // Unambiguous public native module paths remain available during caller migration.
 pub use repositories::{

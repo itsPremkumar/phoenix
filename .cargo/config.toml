@@ -8,3 +8,8 @@ incremental = false
 [profile.test]
 debug = 0
 incremental = false
+
+# SurrealDB 4's SurrealQL parser overflows the default 2 MiB test stack.
+# libtest honors RUST_MIN_STACK for every spawned test thread.
+[env]
+RUST_MIN_STACK = "67108864"

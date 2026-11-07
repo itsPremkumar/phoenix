@@ -120,13 +120,15 @@ pub fn create_router_with_projects(
     projects: Vec<(String, Arc<SuperagentPanelApi>)>,
     authorizer: Arc<dyn PanelAuthorizer>,
 ) -> Result<Router, String> {
-    let mut router = create_router(api.clone()).layer(middleware::from_fn_with_state(
-        PanelGuard {
-            scope: api.scope().clone(),
-            authorizer: authorizer.clone(),
-        },
-        authorize_panel,
-    ));
+    let mut router = create_router(api.clone())
+        .merge(crate::api::routes::realtime_router(api.clone()))
+        .layer(middleware::from_fn_with_state(
+            PanelGuard {
+                scope: api.scope().clone(),
+                authorizer: authorizer.clone(),
+            },
+            authorize_panel,
+        ));
     let mut ids = std::collections::HashSet::new();
     for (id, panel) in &projects {
         if id != &panel.scope().project

@@ -1479,6 +1479,37 @@ impl SurrealMemoryStore {
         Ok(RecallResult { hits, trace })
     }
 
+    /// Run the one-query hybrid recall (integration plan §4 Play 1).
+    ///
+    /// A single SurrealQL statement combines the HNSW KNN over `memory_vector`, the
+    /// BM25 full-text search over `memory_item`'s stemming `memory_text_analyzer`
+    /// index, and the `memory_rel` graph context, scoped by owner and the
+    /// workspace/project tenancy stamp, and returns one weighted, ranked hit list.
+    /// The statement shape and the scoring model live in [`crate::recall`]; this
+    /// method is the repository entry point so callers never need the engine handle.
+    ///
+    /// This is distinct from [`Self::recall`], which is the RRF-fused recall over the
+    /// `search_text` index: the two coexist because they rank different corpora with
+    /// different fusion models.
+    pub async fn recall_hybrid(
+        &self,
+        query: &crate::recall::RecallQuery,
+    ) -> SurrealResult<Vec<crate::recall::RecallHit>> {
+        crate::recall::recall_hybrid(self, query).await
+    }
+
+    /// Stamp the workspace/project tenancy axes onto one of the owner's memory
+    /// records. See [`crate::recall::stamp_memory_tenancy`].
+    pub async fn stamp_memory_tenancy(
+        &self,
+        owner: &str,
+        record_id: &str,
+        workspace: Option<&str>,
+        project: Option<&str>,
+    ) -> SurrealResult<()> {
+        crate::recall::stamp_memory_tenancy(self, owner, record_id, workspace, project).await
+    }
+
     /// Persist a retrieval trace.
     pub async fn write_trace(&self, trace: &RecallTrace) -> SurrealResult<()> {
         let id = RecordId::new(MEMORY_TRACE_TABLE, trace.trace_id.clone());

@@ -400,6 +400,19 @@ mod tests {
     #[test]
     fn a_directory_that_is_not_a_repository_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(CheckpointStore::open(dir.path()).is_err());
+        // The test runner points TMP below the Phoenix workspace, which is itself a
+        // git repository. `open` falls back to `git rev-parse --is-inside-work-tree`
+        // when the directory has no `.git`, and git's repository discovery walks
+        // upward from the working directory, so a bare temp directory was
+        // misdetected as part of the workspace's repository and `open` succeeded.
+        // Ceiling the discovery at the temp directory's parent: git still examines
+        // the directory itself (which has no `.git`), but cannot find any repository
+        // above it. The other checkpoint tests run `git init` inside their own
+        // directories, so this ceiling never affects them.
+        let ceiling = dir.path().parent().unwrap().to_string_lossy().to_string();
+        std::env::set_var("GIT_CEILING_DIRECTORIES", &ceiling);
+        let opened = CheckpointStore::open(dir.path());
+        std::env::remove_var("GIT_CEILING_DIRECTORIES");
+        assert!(opened.is_err());
     }
 }

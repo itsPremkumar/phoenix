@@ -51,6 +51,7 @@
 //! assignment is active.
 
 use chrono::Utc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tracing::{info, warn};
 
@@ -92,6 +93,15 @@ const EFFECTS_PER_KIND_PER_PASS: usize = 16;
 /// Deferral window for effects with no in-engine handler (`Later` does not
 /// count a failure — the row stays pending for a host-configured worker).
 const HOST_HANDLER_RETRY_MS: i64 = 60_000;
+
+/// The pass loop's fallback tick when no realtime watcher is live: the
+/// historical 2-second cycle. Unchanged behavior whenever the watcher is not
+/// attached (U3 realtime, plan §4 Play 3).
+pub const PASS_INTERVAL_FALLBACK_SECS: u64 = 2;
+
+/// The pass loop's tick while a realtime watcher delivers push wakeups
+/// (plan §4 Play 3: the loop "stays as the safety net (slowed to 30 s)").
+pub const PASS_INTERVAL_LIVE_SECS: u64 = 30;
 
 /// Whether two spine handles wrap the same underlying store (the shared
 /// engine is the spine identity — `attach_spine` idempotence check).
@@ -241,6 +251,16 @@ pub struct SuperagentCoordinator {
     /// degrades to SelfRun with a documented log, so existing construction
     /// sites compile and behave unchanged.
     delegation: crate::delegation::DelegationHandles,
+    /// U3 realtime (plan §4 Play 3): flipped by a live
+    /// [`crate::realtime::RealtimeWatcher`] (via `with_live_flag`, so the
+    /// watcher and this flag are one cell) to stretch the pass loop's
+    /// fallback tick from [`PASS_INTERVAL_FALLBACK_SECS`] to
+    /// [`PASS_INTERVAL_LIVE_SECS`]. Default `false` — unchanged 2s behavior
+    /// whenever no watcher is attached.
+    realtime_live: Arc<AtomicBool>,
+    /// Coalescing flag for push wakeups: at most one push-triggered pass in
+    /// flight at a time (see [`SuperagentCoordinator::request_pass`]).
+    push_pass_in_flight: Arc<AtomicBool>,
 }
 
 impl SuperagentCoordinator {
@@ -277,6 +297,8 @@ impl SuperagentCoordinator {
             max_workers: crate::config::DEFAULT_MAX_WORKERS,
             eval_timeout_ms: crate::config::DEFAULT_EVAL_TIMEOUT_MS,
             delegation: crate::delegation::DelegationHandles::new(),
+            realtime_live: Arc::new(AtomicBool::new(false)),
+            push_pass_in_flight: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -2263,7 +2285,11 @@ impl SuperagentCoordinator {
         }
     }
 
-    /// Runs the 2-second periodic evaluation and watchdog pass cycle.
+    /// Runs the periodic evaluation and watchdog pass cycle. The activation
+    /// loop drives it on [`SuperagentCoordinator::pass_interval_secs`] (2s
+    /// fallback, 30s while a realtime watcher is live) and pushes it early
+    /// through [`SuperagentCoordinator::request_pass`] on every LIVE SELECT
+    /// change (U3 realtime, plan §4 Play 3).
     pub async fn run_pass_cycle(&self) {
         if self.reconcile_retrospective_projections().await.is_err() {
             warn!("retrospective memory projection failed; durable pending records remain for retry");
@@ -2308,6 +2334,53 @@ impl SuperagentCoordinator {
         if self.effects.get().is_some() {
             if let Err(err) = self.run_pass().await {
                 warn!(%err, "durable effect pass failed");
+            }
+        }
+    }
+
+    /// The pass-loop tick the activation loop should use *right now* (U3
+    /// realtime, plan §4 Play 3): the historical 2-second fallback while no
+    /// realtime watcher is live, 30 seconds once one is (the push wakeups
+    /// make the tick a safety net). Reading it per iteration is what lets the
+    /// loop stretch and shrink as the watcher's liveness flag changes.
+    pub fn pass_interval_secs(&self) -> u64 {
+        if self.realtime_live.load(Ordering::Relaxed) {
+            PASS_INTERVAL_LIVE_SECS
+        } else {
+            PASS_INTERVAL_FALLBACK_SECS
+        }
+    }
+
+    /// The liveness flag a [`crate::realtime::RealtimeWatcher`] owns and
+    /// flips: the activation wiring passes it to the watcher with
+    /// `with_live_flag`, so the pass loop (through
+    /// [`SuperagentCoordinator::pass_interval_secs`]) and the watcher share
+    /// one bit. Starts `false`.
+    pub fn realtime_live_flag(&self) -> Arc<AtomicBool> {
+        self.realtime_live.clone()
+    }
+
+    /// Push wakeup path (U3 Play 3): the realtime watcher's callback runs
+    /// this pass now, exactly as the fallback tick would. Coalesces — while a
+    /// push-triggered pass is in flight, further notifications do not stack
+    /// concurrent cycles; anything the coalesced pass misses is picked up by
+    /// the next tick or the next notification after it settles. No-op
+    /// outside a tokio runtime (logged), so host threads cannot panic.
+    pub fn request_pass(&self) {
+        if self.push_pass_in_flight.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let this = self.clone();
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => {
+                handle.spawn(async move {
+                    this.run_pass_cycle().await;
+                    this.push_pass_in_flight.store(false, Ordering::Release);
+                });
+            }
+            Err(_) => {
+                this.push_pass_in_flight.store(false, Ordering::Release);
+                warn!("superagent push pass wakeup fired outside a tokio runtime; ignored");
             }
         }
     }

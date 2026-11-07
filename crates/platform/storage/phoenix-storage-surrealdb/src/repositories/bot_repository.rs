@@ -394,12 +394,21 @@ impl BotRepository for SurrealBotRepository {
         if let Some(row) = self.get_record(id).await?.map(Self::row) {
             return Ok(Some(row));
         }
+        // SurrealDB 4 binds record-id parameters as proper record values, so the
+        // `id = $id` arm of this fallback now matches the row it names. On SurrealDB 2
+        // the same comparison never matched, which silently hid that the fallback was
+        // missing its owner filter and let one owner fetch another owner's bot by id.
+        // The owner filter is now explicit so the lookup stays owner-scoped on v4.
         let records: Vec<BotRecord> = self
             .core
             .engine()
             .query_with(
-                "SELECT * FROM bot WHERE id = $id OR name = $name LIMIT 1;",
-                vec![("id", value(Self::id(id))), ("name", value(id))],
+                "SELECT * FROM bot WHERE owner_id = $owner AND (id = $id OR name = $name) LIMIT 1;",
+                vec![
+                    ("id", value(Self::id(id))),
+                    ("name", value(id)),
+                    ("owner", value(self.owner_id.clone())),
+                ],
             )
             .await
             .map_err(Self::storage_error)?;

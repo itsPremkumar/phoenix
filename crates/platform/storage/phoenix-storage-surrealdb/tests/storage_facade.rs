@@ -9,12 +9,22 @@ fn facade_is_send_sync_and_cannot_open_a_legacy_file_database() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Store>();
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("must-not-be-created.db");
+    // The legacy database must exist as a regular file to be detected: SurrealDB 4
+    // has no file-database engine, and `surrealkv` bootstraps its datastore
+    // directory on demand, so a path that does not exist yet is a fresh local
+    // installation, not a legacy database. (The old stub returned `Unavailable`
+    // unconditionally, which is why a bare path used to be refused.)
+    let path = directory.path().join("legacy-phoenix.db");
+    std::fs::write(&path, b"legacy sqlite bytes").unwrap();
     assert!(matches!(
         Store::new(&path),
         Err(PhoenixError::Unavailable(_))
     ));
-    assert!(!path.exists());
+    // The refusal must not consume or rewrite the legacy file.
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"legacy sqlite bytes".to_vec()
+    );
 }
 
 #[tokio::test]

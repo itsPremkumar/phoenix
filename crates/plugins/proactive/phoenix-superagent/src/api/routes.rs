@@ -1,5 +1,13 @@
 //! HTTP Management REST Endpoints for Phoenix Superagent Web Panel.
 
+use axum::extract::State;
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::Json;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::Router;
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -699,6 +707,64 @@ fn aggregate_rule_promotions(
         .collect()
 }
 
+// ---------------------------------------------------------------------------
+// U3 Realtime: the panel's SSE ticket-state stream (plan §4 Play 2)
+// ---------------------------------------------------------------------------
+
+/// `GET /realtime/tickets` (full surface path
+/// `/api/plugins/phoenix.superagent/v1/realtime/tickets`) — the panel's SSE
+/// stream of compact ticket-state events (id / stage / title / attention —
+/// exactly what [`crate::realtime::TicketEvent`] projects), pushed the
+/// instant the ticket table changes. Replaces the panel's poll with LIVE
+/// SELECT push; the poll stays as the host's fallback.
+///
+/// One LIVE SELECT subscription per client, scoped to the panel API's
+/// workspace. A client disconnect drops the SSE body, which drops the
+/// subscription and kills the live query (the SDK stream's `Drop`), so no
+/// subscription outlives its connection. Auth follows the file's convention:
+/// this file owns no per-route auth — the route inherits whatever guard the
+/// surface it is merged into carries (the router's panel middleware when the
+/// host wires one).
+///
+/// Merge this into the panel surface (the router wiring):
+/// `create_router(api.clone()).merge(api::routes::realtime_router(api))` —
+/// inside `create_router`, so the project-nested panels get their own
+/// workspace-scoped stream and the panel middleware covers the stream.
+pub fn realtime_router(api: Arc<SuperagentPanelApi>) -> Router {
+    Router::new()
+        .route("/realtime/tickets", get(get_realtime_tickets))
+        .with_state(api)
+}
+
+/// The SSE handler. A subscription setup failure is `500` over the file's
+/// `{"error": ...}` payload convention; everything after the handshake is the
+/// stream itself.
+async fn get_realtime_tickets(State(api): State<Arc<SuperagentPanelApi>>) -> Response {
+    let workspace = api.scope().workspace.clone();
+    let db = api.coordinator.engine().db().clone();
+    match crate::realtime::ticket_event_stream(db, Some(workspace)).await {
+        Ok(stream) => {
+            let mut response = Sse::new(stream.map(crate::realtime::ticket_sse_event))
+                .keep_alive(KeepAlive::default())
+                .into_response();
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("no-cache"),
+            );
+            response.headers_mut().insert(
+                "x-accel-buffering",
+                HeaderValue::from_static("no"),
+            );
+            response
+        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("realtime ticket subscription failed: {error}") })),
+        )
+            .into_response(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1242,6 +1308,33 @@ mod tests {
             let response = crate::router::render_panel_error(err).await;
             assert_eq!(response.status(), expected);
         }
+    }
+
+    /// The SSE endpoint hands back a `text/event-stream` response over the
+    /// panel's engine (U3 Play 2) — tested without HTTP by calling the
+    /// handler directly. Dropping the response (what a client disconnect does
+    /// to it) drops the stream and kills the live query behind it.
+    #[tokio::test]
+    async fn realtime_tickets_route_opens_an_sse_stream() {
+        let panel = panel().await;
+        let api = Arc::new(panel.api);
+        let response = get_realtime_tickets(State(api)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok()),
+            Some("text/event-stream"),
+            "the panel stream is SSE"
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|value| value.to_str().ok()),
+            Some("no-cache"),
+        );
     }
 
     /// The effective-stage label: a pending approval selects

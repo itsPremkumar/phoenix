@@ -19,8 +19,6 @@ rig-core = { version = "0.46.0-rc.1", default-features = false, features = [
 rig-agent = "0.46.0-rc.1"
 # The bundled reqwest transport behind `rig_core::http_client::DynHttpClient`.
 rig-reqwest = "0.46.0-rc.1"
-# SurrealDB vector store for rig.
-rig-surrealdb = "0.46.0-rc.1"
 # Phoenix's SurrealDB engine and its workspace SDK feature set.
 surrealdb = { workspace = true }
 phoenix-storage-surrealdb = { path = "../../../platform/storage/phoenix-storage-surrealdb" }
