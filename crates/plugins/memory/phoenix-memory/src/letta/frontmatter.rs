@@ -58,7 +58,7 @@ impl Frontmatter {
     pub fn allowed_keys(format: Format) -> &'static [&'static str] {
         match format {
             Format::V2 => &["name", "description"],
-            Format::Legacy => &["description", "read_only", "limit"],
+            Format::Legacy => &["name", "description", "read_only", "limit"],
         }
     }
 
@@ -78,6 +78,9 @@ impl Frontmatter {
                 }
             }
             Format::Legacy => {
+                if let Some(name) = &self.name {
+                    lines.push(format!("name: {name}"));
+                }
                 if let Some(description) = &self.description {
                     lines.push(format!("description: {description}"));
                 }
@@ -170,7 +173,9 @@ pub fn parse(path: &str, content: &str, format: Format) -> Parsed {
     let mut frontmatter = Frontmatter::default();
     let mut seen: Vec<String> = Vec::new();
 
-    for line in lines.iter().take(closing).skip(1) {
+    // `closing` is a position within the skip(1) iterator, so the closing `---`
+    // sits at absolute index `closing + 1`; the keys span indices 1..=closing.
+    for line in lines.iter().take(closing + 1).skip(1) {
         if line.is_empty() {
             continue;
         }
@@ -325,9 +330,10 @@ fn legacy_value(content: &str, key: &str) -> String {
     let Some(end) = lines.iter().skip(1).position(|line| *line == "---") else {
         return String::new();
     };
+    // `end` is relative to skip(1); the closing `---` is at absolute index end + 1.
     lines
         .iter()
-        .take(end)
+        .take(end + 1)
         .skip(1)
         .filter(|line| line.starts_with(&format!("{key}:")))
         .map(|line| line[key.len() + 1..].trim().to_string())

@@ -652,7 +652,9 @@ pub(crate) fn is_valid_at(valid_from: Option<&str>, valid_until: Option<&str>, a
         None => true,
     };
     let until_ok = match valid_until {
-        Some(until) => !instant_le(until, at) || until == at,
+        // Half-open window: valid_until is the instant the fact stopped being
+        // true, so the record is valid only while `at < valid_until`.
+        Some(until) => !instant_le(until, at),
         None => true,
     };
     from_ok && until_ok
@@ -1612,6 +1614,7 @@ pub(crate) mod mock {
                 record.state = states::SUPERSEDED.to_string();
                 record.valid_until = Some(super::now_rfc3339());
             });
+            state.log(format!("supersede:{existing_id}->{new_id}"));
             Ok(SubstrateReconcileOutcome {
                 mode: phoenix_storage_surrealdb::memory_substrate::ReconcileMode::Superseded,
                 new_record_id: new_id,
@@ -1956,6 +1959,12 @@ pub(crate) mod mock {
                 record.valid_until = Some(at.to_string());
                 record.supersedes = successor.map(|value| value.to_string());
             });
+            // The fact projection mirrors the record: closing the record must
+            // close its fact row too, or `facts` keeps reporting it as open.
+            for fact in state.fact_rows.iter_mut().filter(|fact| fact.record_id == record_id) {
+                fact.state = states::SUPERSEDED.to_string();
+                fact.valid_until = Some(at.to_string());
+            }
             state.log(format!("close:{record_id}->{}", successor.unwrap_or("")));
             Ok(changed)
         }

@@ -67,7 +67,7 @@ where
 /// that version does not implement this engine's `SurrealValue` trait. Going
 /// through this constructor keeps every binding on the engine's own type.
 pub fn record_id(table: &str, key: impl Into<String>) -> surrealdb::types::RecordId {
-    surrealdb::types::RecordId::new(table, key)
+    surrealdb::types::RecordId::new(table, key.into())
 }
 
 /// Turn an optional Rust value into a bound value.

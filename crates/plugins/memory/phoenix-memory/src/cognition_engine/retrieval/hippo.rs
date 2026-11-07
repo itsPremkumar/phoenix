@@ -32,7 +32,10 @@ pub struct PprConfig {
 impl Default for PprConfig {
     fn default() -> Self {
         Self {
-            damping: 0.85,
+            // Personalized retrieval, not web PageRank: the teleport back to the
+            // seed must dominate so the query cue outranks its neighbors (on a
+            // chain the seed stops being the top hit above a damping of ~0.78).
+            damping: 0.5,
             max_iterations: 24,
             tolerance: 1e-6,
             top_k_seeds: 8,

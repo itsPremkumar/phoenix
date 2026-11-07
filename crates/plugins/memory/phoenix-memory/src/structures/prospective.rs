@@ -72,6 +72,16 @@ impl TriggerWhen {
     }
 }
 
+/// An event_match / threshold payload carries nothing when it is null or an
+/// object with no keys.
+fn is_empty_object(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Null => true,
+        serde_json::Value::Object(object) => object.is_empty(),
+        _ => false,
+    }
+}
+
 /// Prospective memory over the substrate.
 #[derive(Clone)]
 pub struct ProspectiveMemory {
@@ -102,7 +112,15 @@ impl ProspectiveMemory {
             return Err(storage_error("prospective: the action must not be empty"));
         }
         let trigger = when.to_json()?;
-        if trigger.as_object().map(|object| object.is_empty()).unwrap_or(false) {
+        // The serialized form always carries one outer key (cron / event_match /
+        // threshold), so emptiness lives in the payload: a blank cron or an empty
+        // event_match / threshold object is a trigger that can never fire.
+        let empty_payload = match &when {
+            TriggerWhen::Cron { cron } => cron.trim().is_empty(),
+            TriggerWhen::EventMatch { event_match } => is_empty_object(event_match),
+            TriggerWhen::Threshold { threshold } => is_empty_object(threshold),
+        };
+        if empty_payload {
             return Err(storage_error(
                 "prospective: the trigger must carry one of cron / event_match / threshold",
             ));

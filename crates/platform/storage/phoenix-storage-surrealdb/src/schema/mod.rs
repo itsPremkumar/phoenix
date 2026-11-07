@@ -3867,8 +3867,10 @@ pub const SUBSTRATE_SCHEMA: &[&str] = &[
 pub fn all_statements() -> Vec<&'static str> {
     let mut out = Vec::new();
     out.extend_from_slice(SCHEMA);
-    out.extend_from_slice(SUBSTRATE_SCHEMA);
+    // COGNITION_SCHEMA defines memory_blackboard, which SUBSTRATE_SCHEMA
+    // extends (payload field + section index), so it must run first.
     out.extend_from_slice(COGNITION_SCHEMA);
+    out.extend_from_slice(SUBSTRATE_SCHEMA);
     out.extend_from_slice(CORE_SCHEMA);
     out.extend_from_slice(MOD_SCHEMA);
     out.extend_from_slice(COMPANY_OS_SCHEMA);

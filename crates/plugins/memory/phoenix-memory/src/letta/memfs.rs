@@ -221,17 +221,19 @@ pub fn project(blocks: &[MemoryBlock], layout: Layout) -> Vec<MemoryFile> {
 
     for block in blocks {
         let path = block_path(&block.label);
-        let Some((directory, _)) = path.rsplit_once('/') else {
-            continue;
-        };
-        let mut current = String::new();
-        for segment in directory.split('/') {
-            current = if current.is_empty() {
-                segment.to_string()
-            } else {
-                format!("{current}/{segment}")
-            };
-            directories.insert(current.clone());
+        // A nested block (`reference/notes`) registers its directories so each
+        // gets an index; a root-level block (`persona`) has none and still
+        // projects to its file.
+        if let Some((directory, _)) = path.rsplit_once('/') {
+            let mut current = String::new();
+            for segment in directory.split('/') {
+                current = if current.is_empty() {
+                    segment.to_string()
+                } else {
+                    format!("{current}/{segment}")
+                };
+                directories.insert(current.clone());
+            }
         }
         let frontmatter = frontmatter::Frontmatter {
             name: Some(block.label.clone()),

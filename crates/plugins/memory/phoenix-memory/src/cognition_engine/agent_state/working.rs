@@ -226,12 +226,12 @@ mod tests {
     #[test]
     fn push_evicts_oldest_unpinned_when_over_budget() {
         let mut set = WorkingSet::new("agent", "task");
-        let evicted = set.push("first", &"x".repeat(200), false, 1024);
+        let evicted = set.push("first", &"x".repeat(400), false, 1024);
         assert!(evicted.is_empty());
-        let evicted = set.push("second", &"y".repeat(200), false, 1024);
+        let evicted = set.push("second", &"y".repeat(400), false, 1024);
         assert!(evicted.is_empty());
         // This one crosses the budget; the oldest unpinned ("first") is evicted.
-        let evicted = set.push("third", &"z".repeat(200), false, 1024);
+        let evicted = set.push("third", &"z".repeat(400), false, 1024);
         assert_eq!(evicted.len(), 1);
         assert_eq!(evicted[0].key, "first");
         let keys: Vec<&str> = set

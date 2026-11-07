@@ -159,7 +159,8 @@ mod tests {
     #[test]
     fn repeated_success_converges_to_confident_or_positive() {
         let mut mood = from_turn_outcome(None, true, 0, 0.0);
-        for _ in 0..30 {
+        // Geometric convergence at a 0.7 carry needs ~36 turns to reach 1e-6.
+        for _ in 0..60 {
             mood = from_turn_outcome(Some(&mood), true, 0, 0.0);
         }
         // Valence converges to 0.4 with arousal resting at 0: positive.
@@ -171,7 +172,7 @@ mod tests {
     #[test]
     fn failures_drive_the_mood_negative_and_frustrated() {
         let mut mood = from_turn_outcome(None, false, 4, 0.0);
-        for _ in 0..30 {
+        for _ in 0..60 {
             mood = from_turn_outcome(Some(&mood), false, 4, 0.0);
         }
         // Valence converges to -0.5, arousal to min(1, 0.8)*0.3/0.3 = 0.8*... :

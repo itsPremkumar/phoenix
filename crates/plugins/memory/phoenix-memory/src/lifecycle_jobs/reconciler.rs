@@ -205,20 +205,12 @@ pub async fn run_reconciliation(
             existing_record_id: Some(existing),
             ..ReconcileOutcome::default()
         }),
-        ReconciliationPlan::Supersede { existing } => {
-            let new_id = substrate
-                .supersede(&existing, incoming)
-                .await
-                .map_err(|error| storage_error(format!("reconciler: supersede: {error}")))?;
-            Ok(ReconcileOutcome {
-                mode: ReconcileMode::Superseded,
-                existing_record_id: Some(existing.clone()),
-                new_record_id: Some(new_id),
-                uncertainty_record_id: None,
-                superseded_record_id: Some(existing),
-            })
-        }
-        ReconciliationPlan::Uncertainty { existing } => {
+        ReconciliationPlan::Supersede { existing }
+        | ReconciliationPlan::Uncertainty { existing } => {
+            // Both conflict routes defer to the substrate's canonical reconcile
+            // writer: it applies the calibration gate and the pillar logic, so a
+            // below-floor or cross-stream write the pre-screen mispredicted is
+            // still routed correctly (supersede / uncertainty / gated).
             let outcome = substrate
                 .reconcile(incoming, &existing)
                 .await

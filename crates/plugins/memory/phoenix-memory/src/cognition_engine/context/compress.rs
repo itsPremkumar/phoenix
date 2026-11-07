@@ -55,7 +55,7 @@ pub fn extractive(text: &str, query: &str, budget_bytes: usize) -> String {
         .map(str::trim)
         .filter(|sentence| !sentence.is_empty())
         .collect();
-    let mut scored: Vec<(usize, f64, &str)> = sentences
+    let mut scored: Vec<(usize, f64, usize, &str)> = sentences
         .iter()
         .enumerate()
         .map(|(index, sentence)| {
@@ -66,13 +66,18 @@ pub fn extractive(text: &str, query: &str, budget_bytes: usize) -> String {
                 .count();
             // Position matters a little: earlier sentences carry definitions.
             let score = hits as f64 + 0.1 / (index as f64 + 1.0);
-            (index, score, *sentence)
+            (index, score, hits, *sentence)
         })
         .collect();
     scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     let mut kept: Vec<(usize, &str)> = Vec::new();
     let mut used = 0usize;
-    for (index, _, sentence) in scored {
+    for (index, _, hits, sentence) in scored {
+        // With a query, irrelevant sentences are dropped rather than used to pad
+        // the budget; with no terms, position alone ranks the earliest first.
+        if !terms.is_empty() && hits == 0 {
+            continue;
+        }
         let cost = sentence.len() + 2;
         if used + cost > budget_bytes {
             continue;

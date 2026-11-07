@@ -125,6 +125,20 @@ pub struct CommandHeader {
     pub argument_hint: Option<String>,
 }
 
+/// Strip one matching pair of surrounding quotes from a header value, so
+/// `argument-hint: "[area]"` reads as `[area]` rather than carrying its quotes.
+fn unquote(value: &str) -> &str {
+    let bytes = value.as_bytes();
+    if bytes.len() >= 2 {
+        let first = bytes[0];
+        let last = bytes[bytes.len() - 1];
+        if (first == b'"' && last == b'"') || (first == b'\'' && last == b'\'') {
+            return &value[1..value.len() - 1];
+        }
+    }
+    value
+}
+
 /// Read a command file.
 pub fn parse_definition(
     path: &str,
@@ -155,7 +169,7 @@ pub fn parse_definition(
                 )));
             };
             let key = key.trim().to_ascii_lowercase();
-            let value = value.trim().to_string();
+            let value = unquote(value.trim()).to_string();
             match key.as_str() {
                 "description" => header.description = Some(value),
                 "argument-hint" | "argument_hint" => header.argument_hint = Some(value),

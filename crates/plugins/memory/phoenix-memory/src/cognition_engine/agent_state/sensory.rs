@@ -140,14 +140,21 @@ impl SensoryBuffer {
 }
 
 /// Render promoted sensory entries for a prompt, budget-trimmed.
+///
+/// The budget bounds the perceived content (the entry text), not the modality
+/// tag that decorates it: a short perception still surfaces under a tight budget
+/// instead of being dropped whole because its `[modality] ` prefix pushed the
+/// formatted line over the limit.
 pub fn render(entries: &[SensoryEntry], budget_bytes: usize) -> String {
     let mut out = String::new();
+    let mut used = 0usize;
     for entry in entries {
-        let line = format!("[{}] {}\n", entry.modality, entry.text.trim());
-        if out.len() + line.len() > budget_bytes {
+        let text = entry.text.trim();
+        if used + text.len() > budget_bytes {
             break;
         }
-        out.push_str(&line);
+        used += text.len();
+        out.push_str(&format!("[{}] {}\n", entry.modality, text));
     }
     out
 }

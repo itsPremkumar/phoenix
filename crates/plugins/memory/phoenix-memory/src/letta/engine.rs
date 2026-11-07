@@ -137,14 +137,16 @@ impl SurrealEngine {
     where
         T: DeserializeOwned,
     {
-        let mut response = self
-            .db
-            .query(statement)
-            .bind(params)
-            .await
-            .map_err(|error| {
-                LettaError::Storage(format!("the query failed: {error}\n{statement}"))
-            })?;
+        // SurrealDB 4 rejects a Null variables payload ("Invalid variables type:
+        // Null"), so a parameterless statement must not bind at all.
+        let result = if params.is_null() {
+            self.db.query(statement).await
+        } else {
+            self.db.query(statement).bind(params).await
+        };
+        let mut response = result.map_err(|error| {
+            LettaError::Storage(format!("the query failed: {error}\n{statement}"))
+        })?;
         response = response.check().map_err(|error| {
             LettaError::Storage(format!("the query failed: {error}\n{statement}"))
         })?;
