@@ -242,11 +242,15 @@ impl SurrealBotRepository {
     }
 
     async fn get_record(&self, id: &str) -> Result<Option<BotRecord>> {
+        // v4: `SELECT * FROM $id WHERE …` returned the record without
+        // evaluating the WHERE on a direct record-id fetch, leaking rows
+        // across owners. Table-scoped with `id = $id` evaluates the owner
+        // filter on both 3.3.5 and 4.0.0.
         let rows: Vec<BotRecord> = self
             .core
             .engine()
             .query_with(
-                "SELECT * FROM $id WHERE owner_id = $owner LIMIT 1;",
+                "SELECT * FROM bot WHERE id = $id AND owner_id = $owner LIMIT 1;",
                 vec![
                     ("id", value(Self::id(id))),
                     ("owner", value(self.owner_id.clone())),
