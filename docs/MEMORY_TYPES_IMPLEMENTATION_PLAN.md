@@ -10,6 +10,23 @@ source_span, confidence/trust, asserted_at/valid_from/valid_until, supersedes, s
 owner/workspace/project, embedding HNSW + BM25 FTS) + `RELATE` edges (`linked_to`,
 `recalled` trace edges) + owner `PERMISSIONS`. Everything below builds on it.
 
+> **Implementation note (canonical schema decision).** `memory_record` is the
+> *design sketch*, not a table that exists. The implementation keeps exactly one
+> canonical record — the **pre-existing `memory_item` table**, extended in place —
+> so the "no parallel schemas" rule below holds and every pre-substrate read
+> keeps working. The substrate fields (`pillar`, `category`, `trust`,
+> `asserted_at`, `valid_until`, `supersedes`, `about`, `source_span`,
+> `trigger_when`, `steps`, `level`, `covers`, `predicate`, `object`,
+> `tags`, `summary`, inline 384-dim `embedding` with HNSW) are added with
+> `IF NOT EXISTS`; the state enum is widened with `uncertain`, `forgotten` and
+> `derived`. Edges live in `linked_to`, `recalled`, `uncertain_about` and
+> `corroborated_by` relation tables. Owner scoping is `owner_id` enforced in the
+> storage crate on every query, because `$auth` PERMISSIONS do not bind on the
+> embedded SurrealKV engine (§8 risk). The durable write API is
+> `phoenix_storage_surrealdb::memory_substrate::MemorySubstrate`; the six
+> lifecycle jobs reach it through the single `lifecycle_jobs::bridge` adapter.
+> Wherever this document says `memory_record`, read `memory_item`.
+
 **Design rule:** the substrate is the only owner of durable memory rows. Existing
 plugins (`memory.cognition.*`) become **strategies** — weight presets, writers, and jobs
 over the substrate. No parallel schemas.

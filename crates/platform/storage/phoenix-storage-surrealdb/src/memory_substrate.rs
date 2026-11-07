@@ -258,6 +258,15 @@ pub struct MemoryRecord {
     /// The verbatim episodic span.
     #[serde(default)]
     pub source_span: Option<String>,
+    /// Free-form tags stamped by the job writers.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// The temporal-KG predicate, when the record carries a graph fact.
+    #[serde(default)]
+    pub predicate: Option<String>,
+    /// The temporal-KG object, when the record carries a graph fact.
+    #[serde(default)]
+    pub object: Option<String>,
     /// What was said, when (RFC3339).
     #[serde(default)]
     pub asserted_at: Option<String>,
@@ -342,6 +351,9 @@ impl Default for MemoryRecord {
             source_kind: None,
             source_ref: None,
             source_span: None,
+            tags: Vec::new(),
+            predicate: None,
+            object: None,
             asserted_at: None,
             valid_from: None,
             valid_until: None,
@@ -393,6 +405,19 @@ pub struct RememberRequest {
     /// The verbatim episodic span (plan §2.1's `source_span`).
     #[serde(default)]
     pub source_span: Option<String>,
+    /// A short summary of the record (the house `summary` column).
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// Free-form tags (the house `tags` column), used by the job writers to
+    /// classify their outputs without a second table.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// The temporal-KG predicate (plan W3.2: `entity --predicate--> object`).
+    #[serde(default)]
+    pub predicate: Option<String>,
+    /// The temporal-KG object (plan W3.2).
+    #[serde(default)]
+    pub object: Option<String>,
     /// Tri-temporal: when the assertion was made (defaults to write time).
     #[serde(default)]
     pub asserted_at: Option<String>,
@@ -454,6 +479,13 @@ impl Default for RememberRequest {
             source_kind: None,
             source_ref: None,
             source_span: None,
+            summary: None,
+            tags: Vec::new(),
+            predicate: None,
+            object: None,
+            asserted_at: None,
+            valid_from: None,
+            valid_until: None,
             confidence: default_confidence(),
             trust: default_trust(),
             salience: default_salience(),
@@ -572,6 +604,46 @@ pub struct BlackboardEntry {
     /// When the post was last changed (RFC3339).
     #[serde(default)]
     pub updated_at: Option<String>,
+}
+
+/// One `linked_to` association, as the lifecycle jobs read it back.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AssociationRow {
+    /// The source record id.
+    #[serde(default)]
+    pub from: String,
+    /// The target record id.
+    #[serde(default)]
+    pub to: String,
+    /// The edge kind (`elaborates` | `supports` | `contradicts` | `derives_from`).
+    #[serde(default)]
+    pub kind: String,
+    /// The association's confidence in `[0, 1]`.
+    #[serde(default)]
+    pub confidence: f64,
+    /// When the edge was written (RFC3339), when stamped.
+    #[serde(default)]
+    pub at: Option<String>,
+}
+
+/// One `recalled` trace edge, as the reflector and the metamemory job read it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RecallTraceRow {
+    /// The record the trace reached.
+    #[serde(default)]
+    pub record_id: String,
+    /// The query the record was recalled for.
+    #[serde(default)]
+    pub query: String,
+    /// The hit's rank in that recall (0 = best).
+    #[serde(default)]
+    pub rank: i64,
+    /// When the recall happened (RFC3339).
+    #[serde(default)]
+    pub at: Option<String>,
+    /// The session the recall belonged to.
+    #[serde(default)]
+    pub session: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -758,6 +830,30 @@ fn clean_record_key(raw: &str) -> String {
         .trim_end_matches('\u{27e9}')
         .trim_matches('`');
     key.to_string()
+}
+
+/// Pull Phoenix's own record key out of a projected `in`/`out` edge endpoint.
+/// Depending on the projection the engine returns either a stringified record
+/// id or a `{ tb, id }` object; both are normalised through
+/// [`clean_record_key`].
+fn record_key(raw: Option<&serde_json::Value>) -> String {
+    let Some(raw) = raw else {
+        return String::new();
+    };
+    match raw {
+        serde_json::Value::String(text) => clean_record_key(text),
+        serde_json::Value::Object(map) => {
+            let id = map
+                .get("id")
+                .map(|value| match value {
+                    serde_json::Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                })
+                .unwrap_or_default();
+            clean_record_key(&id)
+        }
+        other => clean_record_key(&other.to_string()),
+    }
 }
 
 /// The current time.
@@ -947,7 +1043,8 @@ fn record_body(
     body.insert("agent_id", optional(agent_id));
     body.insert("key", Option::<String>::None);
     body.insert("content", value(req.content.as_str()));
-    body.insert("tags", value(Vec::<String>::new()));
+    body.insert("summary", optional(req.summary.as_deref()));
+    body.insert("tags", value(req.tags.clone()));
     body.insert("source_kind", optional(req.source_kind.as_deref()));
     body.insert("source_ref", optional(req.source_ref.as_deref()));
     body.insert("confidence", value(req.confidence));
@@ -981,6 +1078,8 @@ fn record_body(
     body.insert("valid_until", valid_until);
     body.insert("supersedes", supersedes);
     body.insert("source_span", optional(req.source_span.as_deref()));
+    body.insert("predicate", optional(req.predicate.as_deref()));
+    body.insert("object", optional(req.object.as_deref()));
     body.insert("about", optional(req.about.as_deref()));
     body.insert("trigger_when", trigger_when_value(req.trigger_when.as_ref())?);
     body.insert("steps", req.steps.clone());
@@ -1057,9 +1156,9 @@ async fn write_record(
 /// pre-substrate rows decode with their columns defaulted instead of failing.
 const RECORD_PROJECTION: &str = "record_id AS id, owner_id AS owner, workspace, project, \
      content, summary, pillar, category, about, confidence, trust, salience, source_kind, \
-     source_ref, source_span, asserted_at, valid_from, valid_until, supersedes, state, \
-     trigger_when, steps, success_count, failure_count AS fail_count, level, covers, \
-     embedding, created_at";
+     source_ref, source_span, tags, predicate, object, asserted_at, valid_from, valid_until, \
+     supersedes, state, trigger_when, steps, success_count, failure_count AS fail_count, \
+     level, covers, embedding, created_at";
 
 /// Decode one probed row into a [`MemoryRecord`], cleaning the engine's
 /// stringified record ids on the link fields.
@@ -2282,6 +2381,360 @@ impl MemorySubstrate {
             )
             .await?;
         probed.into_iter().map(decode_record).collect()
+    }
+
+    // -- the lifecycle-job surface -------------------------------------------
+    //
+    // The six Wave-4 jobs are pure decision functions over a small read/write
+    // surface. These methods keep that surface in the storage crate, where the
+    // canonical rows live; every statement is owner-scoped and bounded.
+
+    /// List the owner's records under optional filters (one generic listing for
+    /// the jobs). Empty/`None` axes are unfiltered; results are oldest first.
+    pub async fn list_records(
+        &self,
+        owner: &str,
+        workspace: &str,
+        project: &str,
+        pillar: Option<&str>,
+        category: Option<&str>,
+        state: Option<&str>,
+        about: Option<&str>,
+        limit: usize,
+    ) -> SurrealResult<Vec<MemoryRecord>> {
+        let mut filters = String::from("owner_id = $owner");
+        if !workspace.trim().is_empty() {
+            filters.push_str(" AND workspace = $workspace");
+        }
+        if !project.trim().is_empty() {
+            filters.push_str(" AND project = $project");
+        }
+        if pillar.is_some() {
+            filters.push_str(" AND pillar = $pillar");
+        }
+        if category.is_some() {
+            filters.push_str(" AND category = $category");
+        }
+        if state.is_some() {
+            filters.push_str(" AND state = $state");
+        }
+        if about.is_some() {
+            filters.push_str(" AND about = $about");
+        }
+        // Only fixed SQL fragments are interpolated; every value rides a bind.
+        let statement = format!(
+            "SELECT {RECORD_PROJECTION} FROM memory_item WHERE {filters} \
+             ORDER BY created_at ASC LIMIT $limit;"
+        );
+        let probed: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                &statement,
+                vec![
+                    ("owner", value(owner)),
+                    ("workspace", value(workspace)),
+                    ("project", value(project)),
+                    ("pillar", value(pillar.unwrap_or(""))),
+                    ("category", value(category.unwrap_or(""))),
+                    ("state", value(state.unwrap_or(""))),
+                    ("about", value(about.unwrap_or(""))),
+                    ("limit", value(limit.clamp(1, SCAN_LIMIT as usize) as i64)),
+                ],
+            )
+            .await?;
+        probed.into_iter().map(decode_record).collect()
+    }
+
+    /// Stamp a record's lifecycle state (the consolidator's `derived` mark).
+    /// Returns whether a row was updated.
+    pub async fn set_state(
+        &self,
+        owner: &str,
+        record_id: &str,
+        state: &str,
+    ) -> SurrealResult<bool> {
+        let rows: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                "UPDATE memory_item SET state = $state, updated_at = time::now() \
+                 WHERE record_id = $rid AND owner_id = $owner RETURN AFTER;",
+                vec![
+                    ("state", value(state)),
+                    ("rid", value(record_id)),
+                    ("owner", value(owner)),
+                ],
+            )
+            .await?;
+        Ok(!rows.is_empty())
+    }
+
+    /// Close a record tri-temporally without writing a replacement:
+    /// `state = 'superseded'`, `valid_until`/`valid_to = at`, and the house
+    /// `superseded_by` back-pointer when a successor is named.
+    pub async fn close_record(
+        &self,
+        owner: &str,
+        record_id: &str,
+        successor: Option<&str>,
+        at: &str,
+    ) -> SurrealResult<bool> {
+        let at = parse_datetime(at)?;
+        let rows: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                "UPDATE memory_item SET state = 'superseded', valid_until = $at, \
+                 valid_to = $at, superseded_by = $successor, updated_at = time::now() \
+                 WHERE record_id = $rid AND owner_id = $owner AND state != 'forgotten' \
+                 RETURN AFTER;",
+                vec![
+                    ("at", value(at)),
+                    ("successor", optional(successor)),
+                    ("rid", value(record_id)),
+                    ("owner", value(owner)),
+                ],
+            )
+            .await?;
+        Ok(!rows.is_empty())
+    }
+
+    /// Write one `linked_to` edge with an explicit confidence, returning a
+    /// stable edge key. Both endpoints must belong to the owner.
+    pub async fn link_records(
+        &self,
+        owner: &str,
+        from_id: &str,
+        to_id: &str,
+        kind: &str,
+        confidence: f64,
+    ) -> SurrealResult<String> {
+        if !ASSOCIATION_KINDS.contains(&kind) {
+            return Err(SurrealError::Record(format!(
+                "unknown association kind `{kind}` (expected one of {})",
+                ASSOCIATION_KINDS.join(", ")
+            )));
+        }
+        self.engine
+            .execute_with(
+                "RELATE $from->linked_to->$to \
+                 SET kind = $kind, confidence = $confidence, at = time::now(), \
+                     owner_id = $owner, scope = $scope;",
+                vec![
+                    ("from", value(memory_id(from_id))),
+                    ("to", value(memory_id(to_id))),
+                    ("kind", value(kind)),
+                    ("confidence", value(confidence.clamp(0.0, 1.0))),
+                    ("owner", value(owner)),
+                    ("scope", value("global")),
+                ],
+            )
+            .await?;
+        Ok(format!("{from_id}->{kind}->{to_id}"))
+    }
+
+    /// The `linked_to` edges leaving one record, newest first.
+    pub async fn links_from(
+        &self,
+        owner: &str,
+        record_id: &str,
+        kind: Option<&str>,
+    ) -> SurrealResult<Vec<AssociationRow>> {
+        let statement = if kind.is_some() {
+            "SELECT in, out, kind, confidence, at FROM linked_to \
+             WHERE in = $from AND owner_id = $owner AND kind = $kind \
+             ORDER BY at DESC LIMIT 256;"
+        } else {
+            "SELECT in, out, kind, confidence, at FROM linked_to \
+             WHERE in = $from AND owner_id = $owner ORDER BY at DESC LIMIT 256;"
+        };
+        let rows: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                statement,
+                vec![
+                    ("from", value(memory_id(record_id))),
+                    ("owner", value(owner)),
+                    ("kind", value(kind.unwrap_or(""))),
+                ],
+            )
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| AssociationRow {
+                from: record_key(row.get("in")),
+                to: record_key(row.get("out")),
+                kind: row
+                    .get("kind")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                confidence: row
+                    .get("confidence")
+                    .and_then(|value| value.as_f64())
+                    .unwrap_or(0.7),
+                at: row
+                    .get("at")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_string),
+            })
+            .collect())
+    }
+
+    /// A record's recent recall traces, newest first (the reflector's inputs
+    /// and the metamemory "what have I been thinking about" aggregation).
+    pub async fn recent_traces(
+        &self,
+        owner: &str,
+        record_id: &str,
+        limit: usize,
+    ) -> SurrealResult<Vec<RecallTraceRow>> {
+        let rows: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                "SELECT query, rank, at, in AS session FROM recalled \
+                 WHERE out = $item AND owner_id = $owner ORDER BY at DESC LIMIT $limit;",
+                vec![
+                    ("item", value(memory_id(record_id))),
+                    ("owner", value(owner)),
+                    ("limit", value(limit.clamp(1, SCAN_LIMIT as usize) as i64)),
+                ],
+            )
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| RecallTraceRow {
+                record_id: record_id.to_string(),
+                query: row
+                    .get("query")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                rank: row
+                    .get("rank")
+                    .and_then(|value| value.as_i64())
+                    .unwrap_or(0),
+                at: row
+                    .get("at")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_string),
+                session: row.get("session").map(|value| record_key(Some(value))),
+            })
+            .collect())
+    }
+
+    /// Refresh a record's decay anchor (the forgetter's "keep + refresh").
+    pub async fn touch(&self, owner: &str, record_id: &str) -> SurrealResult<bool> {
+        let rows: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                "UPDATE memory_item SET last_reinforced_at = time::now(), \
+                 accessed_at = time::now(), access_count += 1, updated_at = time::now() \
+                 WHERE record_id = $rid AND owner_id = $owner RETURN AFTER;",
+                vec![("rid", value(record_id)), ("owner", value(owner))],
+            )
+            .await?;
+        Ok(!rows.is_empty())
+    }
+
+    /// Write one hierarchical summary by its *named* level
+    /// (`turn-set` / `session` / `week` / `project`), keeping the numeric
+    /// `level` column for ordered range queries and the name in `about`.
+    pub async fn write_summary_named(
+        &self,
+        owner: &str,
+        level_name: &str,
+        covers: &str,
+        content: &str,
+        embedding: Option<Vec<f32>>,
+    ) -> SurrealResult<String> {
+        let level: i64 = match level_name {
+            "turn-set" | "turn_set" => 0,
+            "session" => 1,
+            "week" => 2,
+            "project" => 3,
+            _ => 1,
+        };
+        let req = RememberRequest {
+            owner: owner.to_string(),
+            content: content.to_string(),
+            category: "summary".to_string(),
+            about: Some(level_name.to_string()),
+            level: Some(level),
+            covers: Some(covers.to_string()),
+            embedding,
+            ..RememberRequest::default()
+        };
+        self.remember(&req).await
+    }
+
+    /// The decay candidates as full canonical records (the Forgetter needs
+    /// `salience` and `created_at`, which the compact [`Self::stale`] listing
+    /// omits). Same one-round-trip LET-chain, filtered in Rust, owner-scoped.
+    pub async fn stale_records(
+        &self,
+        owner: &str,
+        older_than: &str,
+        min_reinforcement: i64,
+        limit: usize,
+    ) -> SurrealResult<Vec<MemoryRecord>> {
+        let older_than = parse_datetime(older_than)?;
+        let window = parse_duration(DEFAULT_REINFORCEMENT_WINDOW)?;
+        #[derive(Debug, Default, Deserialize)]
+        struct Envelope {
+            #[serde(default)]
+            candidates: Vec<serde_json::Value>,
+            #[serde(default)]
+            recent: Vec<serde_json::Value>,
+        }
+        let statement = format!(
+            "LET $cands = (SELECT {RECORD_PROJECTION} FROM memory_item \
+             WHERE owner_id = $owner AND state = 'active' AND created_at < $older_than \
+             LIMIT {SCAN_LIMIT}); \
+             LET $recent = (SELECT out AS item FROM {recalled} \
+             WHERE owner_id = $owner AND at > time::now() - $window LIMIT {SCAN_LIMIT}); \
+             RETURN {{ candidates: $cands, recent: $recent }};",
+            recalled = MEMORY_RECALLED_EDGE_TABLE,
+        );
+        let probed: Vec<serde_json::Value> = self
+            .engine
+            .query_with_at(
+                &statement,
+                vec![
+                    ("owner", value(owner)),
+                    ("older_than", value(older_than)),
+                    ("window", value(window)),
+                ],
+                2,
+            )
+            .await?;
+        let envelope: Envelope = probed
+            .first()
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| {
+                SurrealError::Query(format!("cannot decode the stale listing: {error}"))
+            })?
+            .unwrap_or_default();
+        let mut reinforcements: std::collections::HashMap<String, i64> =
+            std::collections::HashMap::new();
+        for row in &envelope.recent {
+            let key = record_key(row.get("item"));
+            if !key.is_empty() {
+                *reinforcements.entry(key).or_insert(0) += 1;
+            }
+        }
+        let mut records = Vec::new();
+        for row in envelope.candidates {
+            let record = decode_record(row)?;
+            let hits = reinforcements.get(&record.id).copied().unwrap_or(0);
+            if hits < min_reinforcement {
+                records.push(record);
+            }
+            if records.len() >= limit {
+                break;
+            }
+        }
+        Ok(records)
     }
 }
 

@@ -189,21 +189,21 @@ mod tests {
     fn candidates_promote_after_enough_successes() {
         // The ledger math lives in `maintain`'s thresholds; verify the constants
         // through the status transitions a caller would see.
-        let skill = skill(SkillStatus::Candidate, 3, 0);
-        assert!(skill.success_count >= 3);
-        let skill = skill(SkillStatus::Candidate, 2, 2);
-        assert!(skill.failure_count >= 2, "two consecutive failures retire a candidate");
+        let promoted = skill(SkillStatus::Candidate, 3, 0);
+        assert!(promoted.success_count >= 3);
+        let retired = skill(SkillStatus::Candidate, 2, 2);
+        assert!(retired.failure_count >= 2, "two consecutive failures retire a candidate");
     }
 
     #[test]
     fn active_skills_get_one_extra_chance() {
-        let skill = skill(SkillStatus::Active, 0, 2);
+        let surviving = skill(SkillStatus::Active, 0, 2);
         assert!(
-            skill.failure_count < 2 + 1,
+            surviving.failure_count < 2 + 1,
             "an active skill is not retired at the candidate threshold"
         );
-        let skill = skill(SkillStatus::Active, 0, 3);
-        assert!(skill.failure_count >= 2 + 1);
+        let retired = skill(SkillStatus::Active, 0, 3);
+        assert!(retired.failure_count >= 2 + 1);
     }
 
     #[test]

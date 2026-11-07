@@ -2242,6 +2242,35 @@ impl ToolRegistry {
         Ok(())
     }
 
+    /// Register the seven canonical agent-memory tools
+    /// (`memory_remember / recall / context / reflect / forget / upload / inspect`)
+    /// over the host's configured memory service.
+    ///
+    /// These are the Wave-5 surface of the SurrealDB substrate: one owner-scoped
+    /// [`phoenix_memory::MemoryService`] handle is shared by all seven, so a model
+    /// can never name another principal as a tool argument. A name already
+    /// claimed by an earlier registration is kept (compatibility shim) and
+    /// skipped rather than causing composition to fail; the returned vector is
+    /// the list of tools actually added.
+    pub fn register_substrate_memory_tools(
+        &mut self,
+        service: std::sync::Arc<phoenix_memory::MemoryService>,
+    ) -> Result<Vec<String>, String> {
+        let owned = (*service).clone();
+        let mut registered = Vec::new();
+        for tool in phoenix_memory::memory_tools::memory_tools(owned) {
+            let name = tool.spec().name.clone();
+            if self.specs.iter().any(|spec| spec.name == name)
+                || self.plugins.contains_key(&name)
+            {
+                continue;
+            }
+            self.register_plugin_tool(tool)?;
+            registered.push(name);
+        }
+        Ok(registered)
+    }
+
     /// Read a text file inside a configured workspace root.
     ///
     /// This is the same jailed read the `fs_read` tool performs, exposed so a *client* of
@@ -8023,6 +8052,42 @@ mod tests {
     use phoenix_plugins::{PhoenixPlugin, PluginActivation, PluginHost};
     use std::collections::{BTreeMap, BTreeSet};
     use tokio_util::sync::CancellationToken;
+
+    #[test]
+    fn substrate_memory_tools_register_the_seven_canonical_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            phoenix_storage_surrealdb::Store::new(&dir.path().join("memory.db")).unwrap(),
+        );
+        let service = Arc::new(phoenix_memory::MemoryService::new(store));
+        let mut registry = ToolRegistry::plugin_host(&ToolPolicyConfig::default()).unwrap();
+        let registered = registry
+            .register_substrate_memory_tools(service.clone())
+            .unwrap();
+        assert_eq!(
+            registered,
+            vec![
+                "memory_remember".to_string(),
+                "memory_recall".to_string(),
+                "memory_context".to_string(),
+                "memory_reflect".to_string(),
+                "memory_forget".to_string(),
+                "memory_upload".to_string(),
+                "memory_inspect".to_string(),
+            ]
+        );
+        for name in &registered {
+            assert!(
+                registry.plugins.contains_key(name),
+                "the substrate tool {name} must be dispatchable"
+            );
+        }
+        // Re-registering is idempotent: no duplicate names, no composition error.
+        assert!(registry
+            .register_substrate_memory_tools(service)
+            .unwrap()
+            .is_empty());
+    }
 
     #[test]
     fn tool_registry_reuses_the_configured_memory_service_instance() {

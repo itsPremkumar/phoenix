@@ -2143,6 +2143,10 @@ fn conflict_row(record: ConflictRecord) -> crate::MemoryConflictRow {
 
 #[async_trait]
 impl crate::MemoryRepository for SurrealMemoryStore {
+    fn memory_substrate(&self) -> Option<crate::memory_substrate::MemorySubstrate> {
+        Some(self.substrate())
+    }
+
     fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn crate::MemoryRepository> {
         let mut scoped = self.clone();
         scoped.repository_owner = Some(owner_id.to_string());

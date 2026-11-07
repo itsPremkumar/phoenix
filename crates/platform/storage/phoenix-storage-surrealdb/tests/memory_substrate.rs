@@ -394,7 +394,7 @@ fn corroborate_writes_separate_provenance_and_promotes() {
         // the corroboration stamp.
         let provenance = substrate.get_record(OWNER, &first).await.unwrap().unwrap();
         assert_eq!(provenance.content, "the incident bridge is on channel 7");
-        assert_eq!(provenance.source_kind, "corroboration");
+        assert_eq!(provenance.source_kind.as_deref(), Some("corroboration"));
         assert_eq!(provenance.source_ref.as_deref(), Some(target_id.as_str()));
 
         // Promotion to `authoritative` happens only when DISTINCT-agent

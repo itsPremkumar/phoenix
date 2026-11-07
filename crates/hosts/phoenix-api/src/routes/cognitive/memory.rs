@@ -75,6 +75,95 @@ pub fn router() -> Router<AppState> {
         .route("/api/memory/cognitive/consolidate", post(consolidate))
         .route("/api/memory/cognitive/recall", post(recall))
         .route("/api/memory/cognitive/reconcile", post(reconcile))
+        // Wave-5 panel surface: browse the canonical substrate by pillar /
+        // category / state, and inspect one record's provenance, recall traces
+        // and association edges.
+        .route("/api/memory/substrate", get(substrate_records))
+        .route("/api/memory/substrate/{record_id}", get(substrate_record))
+}
+
+/// Filters for `GET /api/memory/substrate`.
+#[derive(Debug, Default, Deserialize)]
+pub struct SubstrateQuery {
+    #[serde(default)]
+    pub pillar: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub about: Option<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+async fn substrate_records(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<SubstrateQuery>,
+) -> Response {
+    let Some(substrate) = state.memory.substrate() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the canonical memory substrate is unavailable on this backend",
+        );
+    };
+    let owner = state.store.owner_id().to_string();
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    match substrate
+        .list_records(
+            &owner,
+            "",
+            "",
+            query.pillar.as_deref(),
+            query.category.as_deref(),
+            query.state.as_deref(),
+            query.about.as_deref(),
+            limit,
+        )
+        .await
+    {
+        Ok(records) => Json(json!({
+            "owner": owner,
+            "count": records.len(),
+            "records": records,
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn substrate_record(
+    ScopedAppState(state): ScopedAppState,
+    Path(record_id): Path<String>,
+) -> Response {
+    let Some(substrate) = state.memory.substrate() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the canonical memory substrate is unavailable on this backend",
+        );
+    };
+    let owner = state.store.owner_id().to_string();
+    let record = match substrate.get_record(&owner, &record_id).await {
+        Ok(record) => record,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+    let Some(record) = record else {
+        return api_error(StatusCode::NOT_FOUND, "memory record not found");
+    };
+    let traces = substrate
+        .recent_traces(&owner, &record_id, 20)
+        .await
+        .unwrap_or_default();
+    let associations = substrate
+        .links_from(&owner, &record_id, None)
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "record": record,
+        "recent_traces": traces,
+        "associations": associations,
+    }))
+    .into_response()
 }
 
 /// Body of `POST /api/memory/cognitive/episodic`.

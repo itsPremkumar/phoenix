@@ -1250,6 +1250,21 @@ pub async fn build_tooling_with(
         phoenix_agent::SubagentExtensionRegistry::SERVICE,
     )?;
     let mut tools = phoenix_tools::ToolRegistry::plugin_host(&tool_policy)?;
+    // Wave-5 surface: the seven canonical substrate memory tools ride the SAME
+    // hosted MemoryService instance the rest of the runtime uses, so there is no
+    // parallel memory service behind them.
+    if let Some(memory) = tool_policy.memory.clone() {
+        match tools.register_substrate_memory_tools(memory) {
+            Ok(registered) => tracing::info!(
+                count = registered.len(),
+                "the substrate memory tools are available"
+            ),
+            Err(error) => tracing::warn!(
+                %error,
+                "the substrate memory tools could not be registered"
+            ),
+        }
+    }
     tools = tools.with_runtime_service(plugin_host.service::<phoenix_storage_surrealdb::AuditRecorder>(
         phoenix_storage_surrealdb::AuditRecorder::SERVICE,
     )?)?;

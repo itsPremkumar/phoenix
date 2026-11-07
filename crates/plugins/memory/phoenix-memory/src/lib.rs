@@ -228,13 +228,16 @@ impl AgentMemory {
     }
 }
 
+#[cfg(test)]
 mod agent_memory_tests {
     use super::*;
     use tempfile::tempdir;
 
     async fn svc() -> MemoryService {
         let dir = tempdir().unwrap();
-        let store = Arc::new(Store::new(&dir.path().join("m.db")).unwrap());
+        let store = Arc::new(
+            phoenix_storage_surrealdb::Store::new(&dir.path().join("m.db")).unwrap(),
+        );
         MemoryService::new(store)
     }
 

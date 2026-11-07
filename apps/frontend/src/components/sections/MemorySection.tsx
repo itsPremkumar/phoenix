@@ -35,6 +35,10 @@ import {
   ConsolidationResult,
   ReconciliationResult,
   SemanticConflictEvidence,
+  fetchSubstrateRecords,
+  fetchSubstrateDetail,
+  SubstrateRecord,
+  SubstrateDetail,
 } from "@/lib/memory";
 import {
   Section,
@@ -62,9 +66,18 @@ import {
   Zap,
   Moon,
   CheckCircle2,
+  Database,
 } from "lucide-react";
 
-type ActiveTab = "overview" | "recall" | "beliefs" | "skills" | "working" | "facts" | "prospective";
+type ActiveTab =
+  | "overview"
+  | "recall"
+  | "beliefs"
+  | "skills"
+  | "working"
+  | "facts"
+  | "prospective"
+  | "substrate";
 
 function countText(value: number | null | undefined): string {
   return typeof value === "number" ? String(value) : "not reported";
@@ -290,6 +303,13 @@ export function MemorySection() {
   const [skillsError, setSkillsError] = useState<string | null>(null);
   const [prospectiveError, setProspectiveError] = useState<string | null>(null);
 
+  const [substrateRecords, setSubstrateRecords] = useState<SubstrateRecord[]>([]);
+  const [substrateDetail, setSubstrateDetail] = useState<SubstrateDetail | null>(null);
+  const [substrateError, setSubstrateError] = useState<string | null>(null);
+  const [substratePillar, setSubstratePillar] = useState("");
+  const [substrateCategory, setSubstrateCategory] = useState("");
+  const [inspectingSubstrate, setInspectingSubstrate] = useState<string | null>(null);
+
   const flash = (message: string) => {
     setNotice(message);
     window.setTimeout(() => setNotice(null), 4500);
@@ -330,6 +350,41 @@ export function MemorySection() {
       setSkillsError(errMsg(e));
     }
   };
+
+  const loadSubstrate = async () => {
+    try {
+      setSubstrateRecords(
+        await fetchSubstrateRecords({
+          pillar: substratePillar || undefined,
+          category: substrateCategory || undefined,
+          limit: 100,
+        }),
+      );
+      setSubstrateError(null);
+    } catch (e) {
+      setSubstrateError(errMsg(e));
+    }
+  };
+
+  const inspectSubstrate = async (recordId: string) => {
+    setInspectingSubstrate(recordId);
+    try {
+      setSubstrateDetail(await fetchSubstrateDetail(recordId));
+      setSubstrateError(null);
+    } catch (e) {
+      setSubstrateDetail(null);
+      setSubstrateError(errMsg(e));
+    }
+  };
+
+  // The panel watches the canonical rows and their traces land: a bounded
+  // 5-second refresh while the tab is open, stopped as soon as it closes.
+  useEffect(() => {
+    if (tab !== "substrate") return;
+    void loadSubstrate();
+    const timer = window.setInterval(() => void loadSubstrate(), 5000);
+    return () => window.clearInterval(timer);
+  }, [tab, substratePillar, substrateCategory]);
 
   const loadProspective = async () => {
     try {
@@ -671,6 +726,14 @@ export function MemorySection() {
           }`}
         >
           Facts ({factsError ? "?" : facts.length})
+        </button>
+        <button
+          onClick={() => setTab("substrate")}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-colors ${
+            tab === "substrate" ? "bg-primary text-primary-foreground" : "hover:bg-muted text-muted-foreground"
+          }`}
+        >
+          <Database className="size-3.5" /> Substrate ({substrateError ? "?" : substrateRecords.length})
         </button>
         <button
           onClick={() => {
@@ -1123,6 +1186,110 @@ export function MemorySection() {
                   ))
                 )}
               </div>
+            </div>
+          )}
+
+          {tab === "substrate" && (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-medium">Canonical memory substrate</h3>
+                    <p className="text-[11px] text-muted-foreground">
+                      One memory_item table · pillar / category · tri-temporal rows · auto-refresh every 5s
+                    </p>
+                  </div>
+                  <Badge tone="blue">{substrateRecords.length} records</Badge>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    value={substratePillar}
+                    onChange={(e) => setSubstratePillar(e.target.value)}
+                    className={inputCls}
+                    aria-label="Filter by trust pillar"
+                  >
+                    <option value="">All pillars</option>
+                    {["authoritative", "experiential", "elaboration", "reflection", "consolidation"].map((pillar) => (
+                      <option key={pillar} value={pillar}>{pillar}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={substrateCategory}
+                    onChange={(e) => setSubstrateCategory(e.target.value)}
+                    className={inputCls}
+                    aria-label="Filter by memory category"
+                  >
+                    <option value="">All categories</option>
+                    {["episodic", "identity", "knowledge", "context", "instructions", "uncertainty", "procedural", "case", "summary"].map((category) => (
+                      <option key={category} value={category}>{category}</option>
+                    ))}
+                  </select>
+                  <Btn onClick={() => void loadSubstrate()}>Refresh</Btn>
+                </div>
+              </div>
+
+              {substrateError ? (
+                <ErrorBox message={`Substrate unavailable — failed to load, not empty. (${substrateError})`} onRetry={loadSubstrate} />
+              ) : substrateRecords.length === 0 ? (
+                <EmptyState title="No canonical records" hint="Remember something through the memory tools and it will appear here." />
+              ) : (
+                <div className="space-y-2">
+                  {substrateRecords.map((record) => (
+                    <button
+                      type="button"
+                      key={record.id}
+                      onClick={() => void inspectSubstrate(record.id)}
+                      className={`w-full rounded-xl border px-4 py-2.5 text-left transition-colors ${
+                        inspectingSubstrate === record.id
+                          ? "border-primary bg-primary/5"
+                          : "border-border/60 bg-card hover:bg-muted"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Badge tone="blue">{record.pillar}</Badge>
+                        <Badge tone="gray">{record.category}</Badge>
+                        <Badge tone={record.state === "active" ? "green" : "gray"}>{record.state}</Badge>
+                        {record.about && <span className="text-[11px] text-muted-foreground">about: {record.about}</span>}
+                      </div>
+                      <p className="mt-1.5 text-xs line-clamp-2">{record.content || "Content not reported"}</p>
+                      <p className="mt-1 text-[10px] text-muted-foreground">
+                        {record.source_kind ? `source: ${record.source_kind}` : "source: unstamped"}
+                        {record.source_ref ? ` · ${record.source_ref}` : ""}
+                        {record.created_at ? ` · ${timeText(record.created_at)}` : ""}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {substrateDetail && (
+                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2">
+                  <h3 className="text-sm font-medium">Provenance &amp; trace layer</h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    {substrateDetail.recent_traces.length} recent recall traces · {substrateDetail.associations.length} linked_to edges
+                  </p>
+                  {substrateDetail.recent_traces.length > 0 ? (
+                    <ul className="space-y-1">
+                      {substrateDetail.recent_traces.slice(0, 8).map((trace, index) => (
+                        <li key={`${trace.at}-${index}`} className="text-[11px] text-muted-foreground">
+                          #{trace.rank} “{trace.query}” {trace.at ? `· ${timeText(trace.at)}` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-[11px] text-muted-foreground">No recall traces for this record yet.</p>
+                  )}
+                  {substrateDetail.associations.length > 0 && (
+                    <ul className="space-y-1">
+                      {substrateDetail.associations.slice(0, 8).map((edge, index) => (
+                        <li key={`${edge.to}-${index}`} className="text-[11px] text-muted-foreground">
+                          {edge.kind} → {edge.to} ({edge.confidence.toFixed(2)})
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

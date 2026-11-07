@@ -213,6 +213,7 @@ pub async fn run_dream(
     run_dream_with(substrate, owner, workspace, policy, |level, old, recent| {
         rebuild_summary_text(level, old, recent)
     })
+    .await
 }
 
 /// The sleep-time pass with a caller-supplied summary text builder — the hook a
@@ -320,7 +321,7 @@ where
 mod tests {
     use std::sync::Arc;
 
-    use super::mock::MockSubstrate;
+    use crate::lifecycle_jobs::mock::MockSubstrate;
     use super::*;
     use crate::lifecycle_jobs::states;
 

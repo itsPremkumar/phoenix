@@ -10779,6 +10779,10 @@ impl crate::McpTaskRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::MemoryRepository for Store {
+    fn memory_substrate(&self) -> Option<crate::memory_substrate::MemorySubstrate> {
+        self.repositories.memory.memory_substrate()
+    }
+
     fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn MemoryRepository> {
         self.repositories.memory.scoped_to(owner_id)
     }

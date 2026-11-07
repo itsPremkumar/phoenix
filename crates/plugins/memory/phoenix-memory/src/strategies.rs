@@ -265,9 +265,9 @@ pub fn compare_by(order: RecallOrder, a: &SortKey, b: &SortKey) -> std::cmp::Ord
 /// Sort `(item, key)` pairs under one order, best first. Pure.
 pub fn order_hits<T, F>(order: RecallOrder, items: &mut [(T, SortKey)], mut key: F)
 where
-    F: FnMut(&T) -> SortKey,
+    F: FnMut(&(T, SortKey)) -> SortKey,
 {
-    items.sort_by(|(a, _), (b, _)| compare_by(order, &key(a), &key(b)));
+    items.sort_by(|a, b| compare_by(order, &key(a), &key(b)));
 }
 
 /// `true` when an instant falls inside a window; a missing bound is unbounded and
@@ -684,11 +684,17 @@ impl StrategyRecaller for MemoryServiceRecaller {
         // The similarity half's embedding: the caller's vector, or the service
         // embedder's embedding of the text when the caller sent none.
         let embedding: Option<Vec<f32>> = if query.query_vector.is_empty() {
-            self.service
-                .embedder()
-                .filter(|_| !query.query_text.trim().is_empty())
-                .and_then(|embedder| embedder.embed(&query.query_text).ok())
-                .filter(|vector| !vector.is_empty())
+            if query.query_text.trim().is_empty() {
+                None
+            } else if let Some(embedder) = self.service.embedder() {
+                embedder
+                    .embed(&query.query_text)
+                    .await
+                    .ok()
+                    .filter(|vector| !vector.is_empty())
+            } else {
+                None
+            }
         } else {
             Some(query.query_vector.clone())
         };

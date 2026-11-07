@@ -162,9 +162,9 @@ pub fn plan_edges(
         let mut overlap = token_overlap(&record.content, &candidate.content);
         if let (Some(mine), Some(theirs)) = (record.embedding.as_deref(), candidate.embedding.as_deref())
         {
-            let similarity = cosine_similarity(mine, theirs);
+            let similarity = f64::from(cosine_similarity(mine, theirs));
             if similarity >= 0.8 {
-                overlap = (overlap + 0.2 * (similarity - 0.8) / 0.2).min(1.0);
+                overlap = (overlap + (similarity - 0.8)).min(1.0);
             }
         }
         let same_about = record.about.is_some()
@@ -259,7 +259,7 @@ pub async fn run_elaboration(
 mod tests {
     use std::sync::Arc;
 
-    use super::mock::MockSubstrate;
+    use crate::lifecycle_jobs::mock::MockSubstrate;
     use super::*;
     use crate::lifecycle_jobs::link_kinds;
 
@@ -313,7 +313,8 @@ mod tests {
             "knowledge",
             "2026-01-03T10:00:00+00:00",
         );
-        state
+        drop(state);
+        mock
     }
 
     fn record_of(mock: &MockSubstrate, id: &str) -> MemoryRecord {

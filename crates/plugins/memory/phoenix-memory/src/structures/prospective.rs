@@ -190,7 +190,7 @@ fn is_actionable_intention(record: &MemoryRecord, now: &str) -> bool {
 mod tests {
     use std::sync::Arc;
 
-    use super::mock::MockSubstrate;
+    use crate::lifecycle_jobs::mock::MockSubstrate;
     use super::*;
     use serde_json::json;
 
@@ -260,23 +260,25 @@ mod tests {
         {
             let mut state = mock.lock();
             // A genuine due intention.
-            state.due_rows.push(state.insert(
+            let due_intention = state.insert(
                 "int_1",
                 "wake the on-call",
                 Some("ops"),
                 "experiential",
                 "instructions",
                 "2026-01-01T00:00:00+00:00",
-            ));
+            );
+            state.due_rows.push(due_intention);
             // Wrong category.
-            state.due_rows.push(state.insert(
+            let plain_fact = state.insert(
                 "int_2",
                 "a plain fact",
                 Some("ops"),
                 "experiential",
                 "knowledge",
                 "2026-01-01T00:00:00+00:00",
-            ));
+            );
+            state.due_rows.push(plain_fact);
             // Already superseded (cancelled elsewhere).
             let cancelled = state.insert(
                 "int_3",

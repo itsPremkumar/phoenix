@@ -24,6 +24,11 @@ macro_rules! memory_contract {
                 )))
             })*
 
+            /// The canonical agent-memory substrate sharing this repository's
+            /// engine, when the backend has one. `None` on backends that do not
+            /// own a SurrealDB engine (the SQLite compat store and test doubles),
+            /// so callers can degrade visibly instead of opening a second store.
+            fn memory_substrate(&self) -> Option<crate::memory_substrate::MemorySubstrate> { None }
             fn has_native_memory_recall(&self) -> bool { false }
             async fn native_memory_recall(
                 &self, query: &str, scope: Option<&str>, embedding: Option<&[f32]>, candidate_limit: usize,

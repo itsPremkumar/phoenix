@@ -240,6 +240,9 @@ mod tests {
             communities: 2,
             forgotten: 7,
             profiles_updated: 3,
+            skills_promoted: 0,
+            skills_retired: 0,
+            hierarchy_nodes: 0,
             notes: vec!["extracted 4 facts".into()],
         };
         let text = render(&report);

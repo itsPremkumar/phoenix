@@ -581,7 +581,7 @@ pub const SCHEMA: &[&str] = &[
     DEFINE FIELD OVERWRITE state ON TABLE memory_item TYPE string DEFAULT 'active'
         ASSERT $value IN [
             'active','dormant','superseded','refuted','expired','archived','candidate',
-            'uncertain','forgotten'
+            'uncertain','forgotten','derived'
         ];
     "#,
     // The substrate read paths: the pillar/category/state composite behind the
@@ -3808,10 +3808,16 @@ pub const SUBSTRATE_SCHEMA: &[&str] = &[
     // The remaining substrate columns on the canonical record.
     r#"
     DEFINE FIELD IF NOT EXISTS trigger_when ON TABLE memory_item TYPE option<object> FLEXIBLE;
-    DEFINE FIELD IF NOT EXISTS steps ON TABLE memory_item TYPE option<array> FLEXIBLE;
+    DEFINE FIELD IF NOT EXISTS steps ON TABLE memory_item TYPE option<array>;
     DEFINE FIELD IF NOT EXISTS level ON TABLE memory_item TYPE option<int>;
     DEFINE FIELD IF NOT EXISTS covers ON TABLE memory_item TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS embedding ON TABLE memory_item TYPE option<array<float>>;
+    // Temporal-KG facts (plan W3.2): the predicate/object pair rides on the
+    // canonical record, so a bi-temporal fact needs no parallel table.
+    DEFINE FIELD IF NOT EXISTS predicate ON TABLE memory_item TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS object ON TABLE memory_item TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS memory_item_fact
+        ON TABLE memory_item FIELDS owner_id, about, predicate, state;
     "#,
     // The substrate's own HNSW index — same style and dimension as the existing
     // `memory_vector` index (384, cosine), because both serve the same embedder.

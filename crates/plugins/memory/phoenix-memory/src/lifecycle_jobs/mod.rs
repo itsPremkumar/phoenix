@@ -44,15 +44,210 @@ use serde::{Deserialize, Serialize};
 // `phoenix-storage-surrealdb::memory_substrate`. If a name drifts, fix it here
 // and in `bridge` — nowhere else in this crate.
 
-pub use phoenix_storage_surrealdb::memory_substrate::{
-    MemoryRecord, RememberRequest, SubstrateCategory, SubstratePillar,
-};
 /// The substrate's own reconciliation outcome (its `reconcile` writer's result).
 /// Aliased so the reconciler job's [`reconciler::ReconcileOutcome`] stays distinct.
 pub use phoenix_storage_surrealdb::memory_substrate::ReconcileOutcome as SubstrateReconcileOutcome;
 /// The hybrid recall types (`docs/AGENTIC_MEMORY_SURREALDB_PLAN.md` §3), as
 /// implemented by the substrate's recall path.
 pub use phoenix_storage_surrealdb::recall::{RecallHit, RecallWeights};
+
+// ---------------------------------------------------------------------------
+// The job-facing contract (thin, in-memory projection)
+// ---------------------------------------------------------------------------
+//
+// The substrate owns the durable rows; these are the shapes the jobs' PURE
+// decision functions and the in-memory test double need. Keeping them local is
+// what makes every job unit-testable without a database. `bridge` is the single
+// place that translates them to/from `phoenix_storage_surrealdb::memory_substrate`
+// — no job file names the storage types.
+
+/// The five trust streams of the canonical record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubstratePillar {
+    /// Uploaded documents and other ground truth.
+    Authoritative,
+    /// What the agent observed in conversation.
+    Experiential,
+    /// Background enrichment of an existing record.
+    Elaboration,
+    /// A synthesized insight.
+    Reflection,
+    /// A belief distilled from repeated observations.
+    Consolidation,
+}
+
+impl SubstratePillar {
+    /// The schema string the canonical `pillar` column stores.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Authoritative => "authoritative",
+            Self::Experiential => "experiential",
+            Self::Elaboration => "elaboration",
+            Self::Reflection => "reflection",
+            Self::Consolidation => "consolidation",
+        }
+    }
+}
+
+/// The canonical memory categories.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubstrateCategory {
+    /// A verbatim experience.
+    Episodic,
+    /// Who the user/agent is.
+    Identity,
+    /// A distilled fact.
+    Knowledge,
+    /// The active task context.
+    Context,
+    /// An intention with a trigger.
+    Instructions,
+    /// A stored conflict or below-floor assertion.
+    Uncertainty,
+    /// An executable skill / playbook.
+    Procedural,
+    /// A past problem and its resolution.
+    Case,
+    /// A hierarchical summary node.
+    Summary,
+}
+
+impl SubstrateCategory {
+    /// The schema string the canonical `category` column stores.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Episodic => "episodic",
+            Self::Identity => "identity",
+            Self::Knowledge => "knowledge",
+            Self::Context => "context",
+            Self::Instructions => "instructions",
+            Self::Uncertainty => "uncertainty",
+            Self::Procedural => "procedural",
+            Self::Case => "case",
+            Self::Summary => "summary",
+        }
+    }
+}
+
+/// One canonical memory row, in the shape the job decision functions read.
+/// All timestamps are RFC3339 strings so the pure logic never parses a DB type.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MemoryRecord {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub pillar: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub about: Option<String>,
+    #[serde(default)]
+    pub confidence: f64,
+    #[serde(default)]
+    pub trust: f64,
+    #[serde(default)]
+    pub salience: f64,
+    #[serde(default)]
+    pub asserted_at: String,
+    #[serde(default)]
+    pub valid_from: String,
+    #[serde(default)]
+    pub valid_until: Option<String>,
+    #[serde(default)]
+    pub supersedes: Option<String>,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub workspace: String,
+    #[serde(default)]
+    pub project: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub embedding: Option<Vec<f32>>,
+    #[serde(default)]
+    pub trigger_when: Option<serde_json::Value>,
+    #[serde(default)]
+    pub success_count: i64,
+    #[serde(default)]
+    pub fail_count: i64,
+}
+
+/// One write request, in the shape the job writers build. Optional fields map
+/// onto the substrate's defaults at the bridge boundary.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RememberRequest {
+    #[serde(default)]
+    pub owner_id: String,
+    #[serde(default)]
+    pub workspace: Option<String>,
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub pillar: Option<SubstratePillar>,
+    #[serde(default)]
+    pub category: Option<SubstrateCategory>,
+    #[serde(default)]
+    pub confidence: Option<f64>,
+    #[serde(default)]
+    pub trust: Option<f64>,
+    #[serde(default)]
+    pub salience: Option<f64>,
+    #[serde(default)]
+    pub about: Option<String>,
+    #[serde(default)]
+    pub source_kind: Option<String>,
+    #[serde(default)]
+    pub source_ref: Option<String>,
+    #[serde(default)]
+    pub source_span: Option<String>,
+    #[serde(default)]
+    pub asserted_at: Option<String>,
+    #[serde(default)]
+    pub valid_from: Option<String>,
+    #[serde(default)]
+    pub valid_until: Option<String>,
+    #[serde(default)]
+    pub supersedes: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub embedding: Option<Vec<f32>>,
+    #[serde(default)]
+    pub trigger_when: Option<serde_json::Value>,
+    #[serde(default)]
+    pub steps: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub level: Option<i64>,
+    #[serde(default)]
+    pub covers: Option<String>,
+    #[serde(default)]
+    pub predicate: Option<String>,
+    #[serde(default)]
+    pub object: Option<String>,
+}
+
+impl RememberRequest {
+    /// A request bound to an owner and workspace.
+    pub fn new(owner: &str, workspace: &str, content: &str) -> Self {
+        Self {
+            owner_id: owner.to_string(),
+            workspace: Some(workspace.to_string()),
+            content: content.to_string(),
+            ..Self::default()
+        }
+    }
+}
 
 use crate::MemoryError;
 
@@ -685,38 +880,132 @@ pub(crate) fn job_request(owner: &str, workspace: &str, content: &str) -> Rememb
 /// Bridge module documenting each mapping (kept separate so the diff surface
 /// stays obvious at integration).
 pub mod bridge {
-    use super::{
-        BlackboardRow, FactRow, FactSelector, JobResult, LinkEdge, MemoryError, RecallSpec,
-        RecallTrace, RecordSelector, RememberRequest, SubstrateApi, SubstrateReconcileOutcome,
-    };
-    use async_trait::async_trait;
+    //! The ONE integration point with the durable substrate.
+    //!
+    //! The jobs speak the local, testable contract above; the storage crate owns
+    //! the rows. Everything below is translation: request shapes, record shapes,
+    //! owner scoping, and the handful of extension operations the Wave-4 jobs
+    //! need. No other module may name `phoenix_storage_surrealdb` types.
 
-    /// The engine-backed substrate adapter.
-    ///
-    /// Construct it over the substrate crate's `MemorySubstrate` (engine-backed,
-    /// owner-scoped) and hand [`super::Substrate::new`] the result.
+    use async_trait::async_trait;
+    use phoenix_storage_surrealdb::memory_substrate::{
+        MemoryRecord as EngineRecord, MemorySubstrate, RecallHit as EngineRecallHit,
+        RecallQuery as EngineRecallQuery, RecallWeights as EngineRecallWeights,
+        RememberRequest as EngineRequest,
+    };
+    use phoenix_storage_surrealdb::recall::RecallHit as LegacyRecallHit;
+
+    use super::{
+        BlackboardRow, FactRow, FactSelector, JobResult, LinkEdge, MemoryError, MemoryRecord,
+        RecallSpec, RecallTrace, RecordSelector, RememberRequest, SubstrateApi, SubstrateCategory,
+        SubstratePillar, SubstrateReconcileOutcome, JOB_DEFAULT_CONFIDENCE,
+    };
+
+    /// The engine-backed substrate adapter, bound to one owner partition.
     pub struct EngineSubstrate {
-        inner: phoenix_storage_surrealdb::memory_substrate::MemorySubstrate,
+        inner: MemorySubstrate,
+        owner: String,
     }
 
     impl EngineSubstrate {
-        /// Wrap the engine-backed substrate.
-        pub fn new(inner: phoenix_storage_surrealdb::memory_substrate::MemorySubstrate) -> Self {
-            Self { inner }
+        /// Wrap the engine-backed substrate for one owner.
+        pub fn new(inner: MemorySubstrate, owner: impl Into<String>) -> Self {
+            Self {
+                inner,
+                owner: owner.into(),
+            }
         }
 
-        /// Flatten a substrate error into the memory crate's error type.
+        /// The owner a trait call applies to: an explicit owner wins, otherwise
+        /// the bound partition. Jobs pass one explicitly when they have it.
+        fn owner_of(&self, explicit: &str) -> String {
+            if explicit.trim().is_empty() {
+                self.owner.clone()
+            } else {
+                explicit.to_string()
+            }
+        }
+
         fn error(error: phoenix_storage_surrealdb::SurrealError) -> MemoryError {
             MemoryError::Storage(error.to_string())
+        }
+
+        /// Translate a job write request into the substrate's own request. The
+        /// substrate's defaults are applied here so the calibration gate sees
+        /// exactly what the job intended.
+        fn to_engine(req: &RememberRequest) -> EngineRequest {
+            EngineRequest {
+                owner: req.owner_id.clone(),
+                workspace: req.workspace.clone(),
+                project: req.project.clone(),
+                content: req.content.clone(),
+                pillar: req
+                    .pillar
+                    .map(|pillar| pillar.as_str().to_string())
+                    .unwrap_or_else(|| SubstratePillar::Experiential.as_str().to_string()),
+                category: req
+                    .category
+                    .map(|category| category.as_str().to_string())
+                    .unwrap_or_else(|| SubstrateCategory::Knowledge.as_str().to_string()),
+                about: req.about.clone(),
+                source_kind: req.source_kind.clone(),
+                source_ref: req.source_ref.clone(),
+                source_span: req.source_span.clone(),
+                summary: req.summary.clone(),
+                tags: req.tags.clone(),
+                predicate: req.predicate.clone(),
+                object: req.object.clone(),
+                asserted_at: req.asserted_at.clone(),
+                valid_from: req.valid_from.clone(),
+                valid_until: req.valid_until.clone(),
+                confidence: req.confidence.unwrap_or(JOB_DEFAULT_CONFIDENCE),
+                trust: req.trust.unwrap_or(0.5),
+                salience: req.salience.unwrap_or(0.5),
+                embedding: req.embedding.clone(),
+                trigger_when: req.trigger_when.clone(),
+                steps: req.steps.clone(),
+                level: req.level,
+                covers: req.covers.clone(),
+            }
+        }
+
+        /// Translate a durable row into the job-facing record projection.
+        fn from_engine(row: EngineRecord) -> MemoryRecord {
+            MemoryRecord {
+                id: row.id,
+                content: row.content,
+                summary: row.summary,
+                pillar: row.pillar,
+                category: row.category,
+                about: row.about,
+                confidence: row.confidence,
+                trust: row.trust,
+                salience: row.salience,
+                asserted_at: row.asserted_at.unwrap_or_default(),
+                valid_from: row.valid_from.unwrap_or_default(),
+                valid_until: row.valid_until,
+                supersedes: row.supersedes,
+                state: row.state,
+                workspace: row.workspace.unwrap_or_default(),
+                project: row.project.unwrap_or_default(),
+                created_at: row.created_at.unwrap_or_default(),
+                embedding: row.embedding,
+                trigger_when: row.trigger_when,
+                success_count: row.success_count,
+                fail_count: row.fail_count,
+            }
         }
     }
 
     #[async_trait]
     impl SubstrateApi for EngineSubstrate {
-        // -- contract ------------------------------------------------------
+        // -- the documented substrate contract --------------------------------
 
         async fn remember(&self, req: &RememberRequest) -> JobResult<String> {
-            self.inner.remember(req).await.map_err(Self::error)
+            self.inner
+                .remember(&Self::to_engine(req))
+                .await
+                .map_err(Self::error)
         }
 
         async fn reconcile(
@@ -725,26 +1014,32 @@ pub mod bridge {
             existing_id: &str,
         ) -> JobResult<SubstrateReconcileOutcome> {
             self.inner
-                .reconcile(req, existing_id)
+                .reconcile(&Self::to_engine(req), existing_id)
                 .await
                 .map_err(Self::error)
         }
 
         async fn supersede(&self, old_id: &str, req: &RememberRequest) -> JobResult<String> {
-            self.inner.supersede(old_id, req).await.map_err(Self::error)
+            self.inner
+                .supersede(old_id, &Self::to_engine(req))
+                .await
+                .map(|outcome| outcome.new_record_id)
+                .map_err(Self::error)
         }
 
         async fn corroborate(&self, record_id: &str, by_agent: &str) -> JobResult<()> {
             self.inner
-                .corroborate(record_id, by_agent)
+                .corroborate(&self.owner, record_id, by_agent)
                 .await
+                .map(|_| ())
                 .map_err(Self::error)
         }
 
         async fn corroboration_count(&self, record_id: &str) -> JobResult<u32> {
             self.inner
-                .corroboration_count(record_id)
+                .corroboration_count(&self.owner, record_id)
                 .await
+                .map(|count| count.max(0) as u32)
                 .map_err(Self::error)
         }
 
@@ -754,7 +1049,7 @@ pub mod bridge {
             threshold: u32,
         ) -> JobResult<bool> {
             self.inner
-                .promote_if_corroborated(record_id, threshold)
+                .promote_if_corroborated(&self.owner, record_id, i64::from(threshold))
                 .await
                 .map_err(Self::error)
         }
@@ -767,20 +1062,26 @@ pub mod bridge {
             rank: u32,
         ) -> JobResult<()> {
             self.inner
-                .trace_recall(record_id, session, query, rank)
+                .trace_recall(&self.owner, record_id, Some(session), query, rank as usize)
                 .await
+                .map(|_| ())
                 .map_err(Self::error)
         }
 
         async fn reinforcement(&self, record_id: &str, window_days: u32) -> JobResult<u32> {
+            let window = format!("{}d", window_days.max(1));
             self.inner
-                .reinforcement(record_id, window_days)
+                .reinforcement(&self.owner, record_id, &window)
                 .await
+                .map(|count| count.max(0) as u32)
                 .map_err(Self::error)
         }
 
         async fn forget(&self, record_id: &str) -> JobResult<bool> {
-            self.inner.forget(record_id).await.map_err(Self::error)
+            self.inner
+                .forget(&self.owner, record_id)
+                .await
+                .map_err(Self::error)
         }
 
         async fn stale(
@@ -790,33 +1091,18 @@ pub mod bridge {
             min_reinforcement: u32,
             limit: usize,
         ) -> JobResult<Vec<MemoryRecord>> {
-            // The engine-backed substrate is owner-scoped; `owner` rides the
-            // trait for job testability and is forwarded once the substrate's
-            // stale scan grows an explicit tenancy argument. The limit applies
-            // here either way.
-            let _ = owner;
-            let mut rows = self
-                .inner
-                .stale(older_than, min_reinforcement)
+            let owner = self.owner_of(owner);
+            self.inner
+                .stale_records(&owner, older_than, i64::from(min_reinforcement), limit)
                 .await
-                .map_err(Self::error)?;
-            rows.truncate(limit);
-            Ok(rows)
+                .map(|rows| rows.into_iter().map(Self::from_engine).collect())
+                .map_err(Self::error)
         }
 
-        async fn recall(
-            &self,
-            spec: &RecallSpec,
-        ) -> JobResult<Vec<phoenix_storage_surrealdb::recall::RecallHit>> {
-            use phoenix_storage_surrealdb::schema::EMBEDDING_DIMENSION;
-            // A text-only recall still passes the substrate's dimension check:
-            // the zero vector contributes no semantic signal.
-            let vector = spec
-                .query_vector
-                .clone()
-                .unwrap_or_else(|| vec![0.0_f32; EMBEDDING_DIMENSION]);
-            let mut query = phoenix_storage_surrealdb::recall::RecallQuery::new(
-                &spec.owner,
+        async fn recall(&self, spec: &RecallSpec) -> JobResult<Vec<LegacyRecallHit>> {
+            let vector = spec.query_vector.clone().unwrap_or_default();
+            let mut query = EngineRecallQuery::new(
+                &self.owner_of(&spec.owner),
                 &spec.query_text,
                 vector,
             );
@@ -824,29 +1110,52 @@ pub mod bridge {
             query.project = spec.project.clone().unwrap_or_default();
             query.limit = spec.limit;
             if let Some(weights) = spec.weights {
-                query.weights = weights;
+                query.weights = EngineRecallWeights {
+                    vector: weights.vector,
+                    text: weights.text,
+                    graph: weights.graph,
+                };
             }
-            self.inner.recall_hybrid(&query).await.map_err(Self::error)
+            let hits: Vec<EngineRecallHit> = self
+                .inner
+                .recall_hybrid(&query)
+                .await
+                .map_err(Self::error)?;
+            Ok(hits
+                .into_iter()
+                .map(|hit| LegacyRecallHit {
+                    record_id: hit.record_id,
+                    text: hit.text,
+                    score: hit.score,
+                    source: hit.source,
+                    at: hit.at,
+                    graph_context: hit.associations,
+                })
+                .collect())
         }
 
         async fn due_intentions(&self, owner: &str, now: &str) -> JobResult<Vec<MemoryRecord>> {
-            // Owner scoping mirrors the substrate's bound owner; forwarded once
-            // the substrate's signature grows the tenancy argument.
-            let _ = owner;
-            self.inner.due_intentions(now).await.map_err(Self::error)
+            let owner = self.owner_of(owner);
+            self.inner
+                .due_intentions(&owner, now)
+                .await
+                .map(|rows| rows.into_iter().map(Self::from_engine).collect())
+                .map_err(Self::error)
         }
 
         async fn mark_intention_done(&self, record_id: &str) -> JobResult<()> {
             self.inner
-                .mark_intention_done(record_id)
+                .mark_intention_done(&self.owner, record_id)
                 .await
+                .map(|_| ())
                 .map_err(Self::error)
         }
 
         async fn record_procedure_outcome(&self, record_id: &str, success: bool) -> JobResult<()> {
             self.inner
-                .record_procedure_outcome(record_id, success)
+                .record_procedure_outcome(&self.owner, record_id, success)
                 .await
+                .map(|_| ())
                 .map_err(Self::error)
         }
 
@@ -859,9 +1168,9 @@ pub mod bridge {
             content: &str,
             embedding: Option<Vec<f32>>,
         ) -> JobResult<String> {
-            let _ = (owner, workspace);
+            let _ = workspace;
             self.inner
-                .write_summary(level, covers, content, embedding)
+                .write_summary_named(&self.owner_of(owner), level, covers, content, embedding)
                 .await
                 .map_err(Self::error)
         }
@@ -875,9 +1184,9 @@ pub mod bridge {
             payload: serde_json::Value,
             by: &str,
         ) -> JobResult<String> {
-            let _ = (owner, workspace);
+            let _ = workspace;
             self.inner
-                .blackboard_post(section, key, payload, by)
+                .blackboard_post(&self.owner_of(owner), section, key, payload, by)
                 .await
                 .map_err(Self::error)
         }
@@ -888,32 +1197,35 @@ pub mod bridge {
             workspace: &str,
             section: &str,
         ) -> JobResult<Vec<BlackboardRow>> {
-            let _ = (owner, workspace);
+            let _ = workspace;
             self.inner
-                .blackboard_read(section)
+                .blackboard_read(&self.owner_of(owner), section)
                 .await
-                .map_err(Self::error)
                 .map(|rows| {
                     rows.into_iter()
-                        .map(|(key, payload, by)| BlackboardRow {
-                            key,
-                            payload,
-                            by,
-                            at: None,
+                        .map(|row| BlackboardRow {
+                            key: row.key,
+                            payload: row.payload.unwrap_or(serde_json::Value::Null),
+                            by: row.written_by,
+                            at: row.created_at,
                         })
                         .collect()
                 })
+                .map_err(Self::error)
         }
 
-        // -- extensions ----------------------------------------------------
+        // -- the documented job extensions ------------------------------------
 
         async fn remember_prospective(
             &self,
             req: &RememberRequest,
             trigger_when: &serde_json::Value,
         ) -> JobResult<String> {
+            let mut engine_request = Self::to_engine(req);
+            engine_request.category = SubstrateCategory::Instructions.as_str().to_string();
+            engine_request.trigger_when = Some(trigger_when.clone());
             self.inner
-                .remember_prospective(req, trigger_when)
+                .remember(&engine_request)
                 .await
                 .map_err(Self::error)
         }
@@ -924,30 +1236,79 @@ pub mod bridge {
             predicate: &str,
             object: &str,
         ) -> JobResult<String> {
+            let mut engine_request = Self::to_engine(req);
+            engine_request.category = SubstrateCategory::Knowledge.as_str().to_string();
+            engine_request.source_kind = Some("temporal_fact".to_string());
+            engine_request.predicate = Some(predicate.to_string());
+            engine_request.object = Some(object.to_string());
             self.inner
-                .remember_fact(req, predicate, object)
+                .remember(&engine_request)
                 .await
                 .map_err(Self::error)
         }
 
         async fn facts(&self, selector: &FactSelector) -> JobResult<Vec<FactRow>> {
-            self.inner.facts(selector).await.map_err(Self::error)
+            let owner = self.owner_of(&selector.owner);
+            let rows = self
+                .inner
+                .list_records(
+                    &owner,
+                    &selector.workspace,
+                    "",
+                    None,
+                    Some(SubstrateCategory::Knowledge.as_str()),
+                    None,
+                    Some(&selector.about),
+                    selector.limit,
+                )
+                .await
+                .map_err(Self::error)?;
+            Ok(rows
+                .into_iter()
+                .filter(|row| row.predicate.is_some() && row.object.is_some())
+                .map(|row| FactRow {
+                    record_id: row.id,
+                    about: row.about.unwrap_or_default(),
+                    predicate: row.predicate.unwrap_or_default(),
+                    object: row.object.unwrap_or_default(),
+                    asserted_at: row.asserted_at,
+                    valid_from: row.valid_from,
+                    valid_until: row.valid_until,
+                    state: row.state,
+                    confidence: row.confidence,
+                })
+                .collect())
         }
 
         async fn active_records(&self, selector: &RecordSelector) -> JobResult<Vec<MemoryRecord>> {
+            let owner = self.owner_of(&selector.owner);
             self.inner
-                .active_records(selector)
+                .list_records(
+                    &owner,
+                    &selector.workspace,
+                    &selector.project,
+                    selector.pillar.as_deref(),
+                    selector.category.as_deref(),
+                    selector.state.as_deref(),
+                    selector.about.as_deref(),
+                    selector.limit,
+                )
                 .await
+                .map(|rows| rows.into_iter().map(Self::from_engine).collect())
                 .map_err(Self::error)
         }
 
         async fn record(&self, record_id: &str) -> JobResult<Option<MemoryRecord>> {
-            self.inner.record(record_id).await.map_err(Self::error)
+            self.inner
+                .get_record(&self.owner, record_id)
+                .await
+                .map(|row| row.map(Self::from_engine))
+                .map_err(Self::error)
         }
 
         async fn set_state(&self, record_id: &str, state: &str) -> JobResult<bool> {
             self.inner
-                .set_state(record_id, state)
+                .set_state(&self.owner, record_id, state)
                 .await
                 .map_err(Self::error)
         }
@@ -959,7 +1320,7 @@ pub mod bridge {
             at: &str,
         ) -> JobResult<bool> {
             self.inner
-                .close_record(record_id, successor, at)
+                .close_record(&self.owner, record_id, successor, at)
                 .await
                 .map_err(Self::error)
         }
@@ -972,15 +1333,26 @@ pub mod bridge {
             confidence: f64,
         ) -> JobResult<String> {
             self.inner
-                .link(from_id, to_id, kind, confidence)
+                .link_records(&self.owner, from_id, to_id, kind, confidence)
                 .await
                 .map_err(Self::error)
         }
 
         async fn links_from(&self, record_id: &str, kind: Option<&str>) -> JobResult<Vec<LinkEdge>> {
             self.inner
-                .links_from(record_id, kind)
+                .links_from(&self.owner, record_id, kind)
                 .await
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(|row| LinkEdge {
+                            from: row.from,
+                            to: row.to,
+                            kind: row.kind,
+                            confidence: row.confidence,
+                            at: row.at,
+                        })
+                        .collect()
+                })
                 .map_err(Self::error)
         }
 
@@ -990,16 +1362,31 @@ pub mod bridge {
             limit: usize,
         ) -> JobResult<Vec<RecallTrace>> {
             self.inner
-                .recent_traces(record_id, limit)
+                .recent_traces(&self.owner, record_id, limit)
                 .await
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(|row| RecallTrace {
+                            record_id: row.record_id,
+                            query: row.query,
+                            rank: row.rank.max(0) as u32,
+                            at: row.at,
+                            session: row.session,
+                        })
+                        .collect()
+                })
                 .map_err(Self::error)
         }
 
         async fn touch(&self, record_id: &str) -> JobResult<bool> {
-            self.inner.touch(record_id).await.map_err(Self::error)
+            self.inner
+                .touch(&self.owner, record_id)
+                .await
+                .map_err(Self::error)
         }
     }
 }
+
 
 // ---------------------------------------------------------------------------
 // Test mock
@@ -1325,7 +1712,7 @@ pub(crate) mod mock {
             min_reinforcement: u32,
             limit: usize,
         ) -> JobResult<Vec<MemoryRecord>> {
-            let state = self.lock();
+            let mut state = self.lock();
             state.log(format!("stale:{owner}:{older_than}:{min_reinforcement}"));
             Ok(state
                 .stale_rows
@@ -1340,13 +1727,13 @@ pub(crate) mod mock {
             &self,
             spec: &RecallSpec,
         ) -> JobResult<Vec<phoenix_storage_surrealdb::recall::RecallHit>> {
-            let state = self.lock();
+            let mut state = self.lock();
             state.log(format!("recall:{}", spec.query_text));
             Ok(state.recall_hits.clone())
         }
 
         async fn due_intentions(&self, owner: &str, now: &str) -> JobResult<Vec<MemoryRecord>> {
-            let state = self.lock();
+            let mut state = self.lock();
             state.log(format!("due:{owner}:{now}"));
             Ok(state.due_rows.clone())
         }
@@ -1444,7 +1831,7 @@ pub(crate) mod mock {
             workspace: &str,
             section: &str,
         ) -> JobResult<Vec<BlackboardRow>> {
-            let state = self.lock();
+            let mut state = self.lock();
             state.log(format!("bb_read:{owner}:{workspace}:{section}"));
             Ok(state.blackboard.get(section).cloned().unwrap_or_default())
         }
@@ -1490,7 +1877,7 @@ pub(crate) mod mock {
         }
 
         async fn facts(&self, selector: &FactSelector) -> JobResult<Vec<FactRow>> {
-            let state = self.lock();
+            let mut state = self.lock();
             state.log(format!("facts:{}", selector.about));
             Ok(state
                 .fact_rows
@@ -1502,7 +1889,7 @@ pub(crate) mod mock {
         }
 
         async fn active_records(&self, selector: &RecordSelector) -> JobResult<Vec<MemoryRecord>> {
-            let state = self.lock();
+            let mut state = self.lock();
             state.log(format!(
                 "active_records:{}:{}",
                 selector.owner, selector.workspace
@@ -1543,17 +1930,17 @@ pub(crate) mod mock {
         }
 
         async fn record(&self, record_id: &str) -> JobResult<Option<MemoryRecord>> {
-            let state = self.lock();
+            let mut state = self.lock();
             state.log(format!("record:{record_id}"));
             Ok(state.find(record_id).cloned())
         }
 
         async fn set_state(&self, record_id: &str, state: &str) -> JobResult<bool> {
-            let mut state = self.lock();
-            let changed = state.mutate(record_id, |record| {
+            let mut guard = self.lock();
+            let changed = guard.mutate(record_id, |record| {
                 record.state = state.to_string();
             });
-            state.log(format!("set_state:{record_id}={state}"));
+            guard.log(format!("set_state:{record_id}={state}"));
             Ok(changed)
         }
 

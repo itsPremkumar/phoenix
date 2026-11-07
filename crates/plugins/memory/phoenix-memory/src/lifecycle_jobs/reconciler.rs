@@ -267,7 +267,7 @@ pub async fn run_bulk_reconciliation(
 mod tests {
     use std::sync::Arc;
 
-    use super::mock::MockSubstrate;
+    use crate::lifecycle_jobs::mock::MockSubstrate;
     use super::*;
     use crate::lifecycle_jobs::states;
 

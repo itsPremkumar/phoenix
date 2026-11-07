@@ -527,3 +527,138 @@ export async function deleteProceduralSkill(skillId: string): Promise<void> {
 export async function deleteEpisodicTrace(traceId: string): Promise<void> {
   await send(`/memory/cognitive/episodic/${encodeURIComponent(traceId)}`, "DELETE");
 }
+
+/* -------------------------------------------------------------------------- */
+/* The canonical agent-memory substrate (Wave 5 panel surface).                */
+/* -------------------------------------------------------------------------- */
+
+export interface SubstrateRecord {
+  id: string;
+  content: string;
+  pillar: string;
+  category: string;
+  state: string;
+  confidence: number | null;
+  trust: number | null;
+  salience: number | null;
+  about: string | null;
+  source_kind: string | null;
+  source_ref: string | null;
+  asserted_at: string | null;
+  valid_from: string | null;
+  valid_until: string | null;
+  supersedes: string | null;
+  created_at: string | null;
+  [key: string]: unknown;
+}
+
+export interface SubstrateTrace {
+  record_id: string;
+  query: string;
+  rank: number;
+  at: string | null;
+  session: string | null;
+}
+
+export interface SubstrateAssociation {
+  from: string;
+  to: string;
+  kind: string;
+  confidence: number;
+  at: string | null;
+}
+
+export interface SubstrateDetail {
+  record: SubstrateRecord | null;
+  recent_traces: SubstrateTrace[];
+  associations: SubstrateAssociation[];
+}
+
+export interface SubstrateFilters {
+  pillar?: string;
+  category?: string;
+  state?: string;
+  about?: string;
+  limit?: number;
+}
+
+function asNullableText(value: unknown): string | null {
+  return typeof value === "string" && value.trim() !== "" ? value : null;
+}
+
+function asNullableNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** Browse canonical `memory_item` rows, optionally filtered by pillar/category. */
+export async function fetchSubstrateRecords(filters: SubstrateFilters = {}): Promise<SubstrateRecord[]> {
+  const params = new URLSearchParams();
+  for (const key of ["pillar", "category", "state", "about"] as const) {
+    const value = filters[key];
+    if (value) params.set(key, value);
+  }
+  if (filters.limit) params.set("limit", String(filters.limit));
+  const suffix = params.toString() ? `?${params.toString()}` : "";
+  const body = await get<Record<string, unknown>>(`/memory/substrate${suffix}`);
+  return asList(body, ["records"]).map((row) => ({
+    id: asTrimmedText(row.id) ?? "",
+    content: text(row.content),
+    pillar: text(row.pillar),
+    category: text(row.category),
+    state: text(row.state),
+    confidence: asNullableNumber(row.confidence),
+    trust: asNullableNumber(row.trust),
+    salience: asNullableNumber(row.salience),
+    about: asNullableText(row.about),
+    source_kind: asNullableText(row.source_kind),
+    source_ref: asNullableText(row.source_ref),
+    asserted_at: asNullableText(row.asserted_at),
+    valid_from: asNullableText(row.valid_from),
+    valid_until: asNullableText(row.valid_until),
+    supersedes: asNullableText(row.supersedes),
+    created_at: asNullableText(row.created_at),
+  }));
+}
+
+/** Provenance, recall traces and association edges for one canonical record. */
+export async function fetchSubstrateDetail(recordId: string): Promise<SubstrateDetail> {
+  const body = await get<Record<string, unknown>>(`/memory/substrate/${encodeURIComponent(recordId)}`);
+  const raw = body.record;
+  const record = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  return {
+    record: record
+      ? {
+          id: asTrimmedText(record.id) ?? recordId,
+          content: text(record.content),
+          pillar: text(record.pillar),
+          category: text(record.category),
+          state: text(record.state),
+          confidence: asNullableNumber(record.confidence),
+          trust: asNullableNumber(record.trust),
+          salience: asNullableNumber(record.salience),
+          about: asNullableText(record.about),
+          source_kind: asNullableText(record.source_kind),
+          source_ref: asNullableText(record.source_ref),
+          asserted_at: asNullableText(record.asserted_at),
+          valid_from: asNullableText(record.valid_from),
+          valid_until: asNullableText(record.valid_until),
+          supersedes: asNullableText(record.supersedes),
+          created_at: asNullableText(record.created_at),
+        }
+      : null,
+    recent_traces: asList(body, ["recent_traces"]).map((row) => ({
+      record_id: text(row.record_id),
+      query: text(row.query),
+      rank: asFiniteNumber(row.rank) ?? 0,
+      at: asNullableText(row.at),
+      session: asNullableText(row.session),
+    })),
+    associations: asList(body, ["associations"]).map((row) => ({
+      from: text(row.from),
+      to: text(row.to),
+      kind: text(row.kind),
+      confidence: asFiniteNumber(row.confidence) ?? 0,
+      at: asNullableText(row.at),
+    })),
+  };
+}

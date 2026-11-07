@@ -290,7 +290,7 @@ fn retain_active_candidates(candidates: &mut Vec<MemoryRecord>) {
 mod tests {
     use std::sync::Arc;
 
-    use super::mock::MockSubstrate;
+    use crate::lifecycle_jobs::mock::MockSubstrate;
     use super::*;
 
     const NOW: &str = "2026-03-01T00:00:00+00:00";
@@ -316,6 +316,7 @@ mod tests {
             project: "test".to_string(),
             created_at: created,
             embedding: None,
+            trigger_when: None,
             success_count: 0,
             fail_count: 0,
         };

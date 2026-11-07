@@ -563,6 +563,16 @@ impl MemoryService {
         self.store.clone()
     }
 
+    /// The canonical agent-memory substrate sharing this service's engine, when
+    /// the underlying repository owns a SurrealDB engine.
+    ///
+    /// This is the Wave-5 seam for the panel and the HTTP surface: it never opens
+    /// a second datastore, so a substrate write and a service read see the same
+    /// `memory_item` rows.
+    pub fn substrate(&self) -> Option<phoenix_storage_surrealdb::memory_substrate::MemorySubstrate> {
+        self.store.memory_substrate()
+    }
+
     /// Return a service view whose repository is restricted to one owner.
     ///
     /// Database adapters must enforce the owner at the storage boundary. The API uses

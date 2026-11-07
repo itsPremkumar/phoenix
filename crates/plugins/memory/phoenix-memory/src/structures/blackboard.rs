@@ -201,7 +201,7 @@ pub struct SectionSnapshot {
 mod tests {
     use std::sync::Arc;
 
-    use super::mock::MockSubstrate;
+    use crate::lifecycle_jobs::mock::MockSubstrate;
     use super::*;
     use serde_json::json;
 

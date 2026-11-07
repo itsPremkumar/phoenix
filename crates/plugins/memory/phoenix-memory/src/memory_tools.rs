@@ -345,7 +345,7 @@ impl PhoenixTool for MemoryRememberTool {
             .filter(|value| !value.is_empty());
         if let Some(about) = about {
             if about.len() > 128 {
-                return ToolOutput::error("about must be at most 128 bytes".into());
+                return ToolOutput::error("about must be at most 128 bytes");
             }
         }
         let source_kind = pillar

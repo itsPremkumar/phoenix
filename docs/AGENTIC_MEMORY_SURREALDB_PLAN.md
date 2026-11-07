@@ -10,6 +10,31 @@ plugins** — what's missing is not memory types but (a) a **canonical substrate
 them, (b) the trust/reconciliation/corroboration pillars SurrealDB's framework adds, and
 (c) pushing retrieval into the engine's **hybrid single-query** (v4).
 
+> **Implementation note (canonical schema decision).** The schema sketches below
+> name the canonical table `memory_record` with a 768-dimension inline embedding
+> and `$auth`-based `PERMISSIONS`. The implementation deliberately **does not**
+> create a second table: it extends the pre-existing `memory_item` table in place,
+> additively and idempotently (`crates/platform/storage/phoenix-storage-surrealdb/src/schema/mod.rs`,
+> the `agent-memory substrate` block and `SUBSTRATE_SCHEMA`). Rationale: a second
+> canonical table would have been a parallel schema, would have broken every
+> pre-substrate read, and would have contradicted the design rule at the top of
+> the per-type plan. Concretely:
+>
+> * canonical record = `memory_item`; tenancy is `owner_id` + optional
+>   `workspace` / `project`, fenced in Rust on every query (`PERMISSIONS NONE`
+>   on the embedded SurrealKV engine, because `$auth` only binds against a
+>   server session — the plan's own §7 open item);
+> * embedding = 384 dimensions (`EMBEDDING_DIMENSION`, Phoenix's local
+>   embedder), carried both on `memory_item.embedding` (HNSW) and on the
+>   pre-existing derived `memory_vector` table so old reads keep working;
+> * edges = `linked_to`, `recalled`, `uncertain_about`, `corroborated_by` tables
+>   defined with `TYPE RELATION`, plus the pre-existing `memory_rel`;
+> * the substrate write API is `phoenix_storage_surrealdb::memory_substrate::MemorySubstrate`.
+>
+> The rest of this document remains the design rationale; where it names
+> `memory_record`, read `memory_item`. The per-type plan
+> (`docs/MEMORY_TYPES_IMPLEMENTATION_PLAN.md`) carries the same note.
+
 ---
 
 ## 1. The canonical agentic memory taxonomy → Phoenix coverage matrix

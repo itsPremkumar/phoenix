@@ -269,9 +269,9 @@ pub async fn run_reflection(
 mod tests {
     use std::sync::Arc;
 
-    use super::mock::MockSubstrate;
+    use crate::lifecycle_jobs::mock::MockSubstrate;
     use super::*;
-    use crate::lifecycle_jobs::RecallHit;
+    use crate::lifecycle_jobs::{RecallHit, RecallTrace};
 
     fn hit(record_id: &str, text: &str) -> RecallHit {
         RecallHit {

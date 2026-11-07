@@ -30,6 +30,8 @@ pub mod computercontroller;
 pub mod mcp_server_runner;
 #[cfg(feature = "memory-server")]
 mod memory;
+#[cfg(feature = "memory-server")]
+pub mod memory_substrate;
 #[cfg(all(target_os = "macos", feature = "computer-controller"))]
 pub mod peekaboo;
 #[cfg(feature = "computer-controller")]
@@ -43,6 +45,8 @@ pub use autovisualiser::AutoVisualiserRouter;
 pub use computercontroller::ComputerControllerServer;
 #[cfg(feature = "memory-server")]
 pub use memory::MemoryServer;
+#[cfg(feature = "memory-server")]
+pub use memory_substrate::SubstrateMemoryServer;
 #[cfg(feature = "tutorial-server")]
 pub use tutorial::TutorialServer;
 
@@ -95,6 +99,10 @@ pub static BUILTIN_EXTENSIONS: Lazy<HashMap<&'static str, SpawnServerFn>> = Lazy
     extensions.extend([builtin!(computercontroller, ComputerControllerServer)]);
     #[cfg(feature = "memory-server")]
     extensions.extend([builtin!(memory, MemoryServer)]);
+    // The Wave-5 substrate surface: seven MCP tools over the SAME canonical
+    // `memory_item` table (not the file-based goose memory above).
+    #[cfg(feature = "memory-server")]
+    extensions.extend([builtin!(memory_substrate, SubstrateMemoryServer)]);
     #[cfg(feature = "tutorial-server")]
     extensions.extend([builtin!(tutorial, TutorialServer)]);
     extensions

@@ -226,7 +226,7 @@ impl TemporalGraph {
 mod tests {
     use std::sync::Arc;
 
-    use super::mock::MockSubstrate;
+    use crate::lifecycle_jobs::mock::MockSubstrate;
     use super::*;
 
     fn setup() -> (Substrate, Arc<MockSubstrate>) {
