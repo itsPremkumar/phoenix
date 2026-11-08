@@ -59,7 +59,7 @@ Keep this table updated as each runtime path is traced. Promote a capability to 
 
 **Follow-up runtime probe (2026-11-08 15:39 UTC):** `GET http://127.0.0.1:8181/api/health` timed out after two seconds. The API was therefore not responsive for UI acceptance at this probe; do not treat the earlier health response as current readiness evidence.
 
-**Follow-up runtime probe (2026-11-08 15:51 UTC):** connection attempts to both `http://127.0.0.1:8181/api/health` and `http://127.0.0.1:3000` were actively refused. Neither the API nor frontend was listening, so UI-to-runtime acceptance could not be run in this environment at this probe.
+**Follow-up runtime probe (2026-11-08 16:02 UTC):** connection attempts to both `http://127.0.0.1:8181/api/health` and `http://127.0.0.1:3000` were actively refused. Neither the API nor frontend was listening, so UI-to-runtime acceptance could not be run in this environment at this probe.
 
 ### 1. UI task-to-result vertical slice
 
