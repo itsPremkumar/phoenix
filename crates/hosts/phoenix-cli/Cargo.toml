@@ -89,6 +89,7 @@ phoenix-messages.workspace = true
 phoenix-workforce.workspace = true
 phoenix-fleet.workspace = true
 phoenix-company.workspace = true
+phoenix-company-workspace.workspace = true
 phoenix-codeintel.workspace = true
 phoenix-supervisor.workspace = true
 phoenix-subagents = { workspace = true, features = ["surreal"] }

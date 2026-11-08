@@ -8094,6 +8094,7 @@ dependencies = [
  "phoenix-codeintel",
  "phoenix-cognition",
  "phoenix-company",
+ "phoenix-company-workspace",
  "phoenix-concurrency",
  "phoenix-config",
  "phoenix-continuity",

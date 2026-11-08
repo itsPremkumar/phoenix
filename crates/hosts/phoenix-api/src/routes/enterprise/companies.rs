@@ -23,7 +23,7 @@
 //! default rather than Alpha's authority vocabulary, and ritual stamps are
 //! computed per call rather than persisted, exactly as Alpha's read path does.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 use axum::extract::{Path, Query, State};
@@ -76,7 +76,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/companies/{slug}/loop/rituals", get(loop_rituals))
         .route("/api/companies/{slug}/projects", post(attach_project))
         .route("/api/companies/{slug}/projects/index", post(index_projects))
-        .route("/api/companies/{slug}/groups", post(create_company_group))
+        .route(
+            "/api/companies/{slug}/groups",
+            get(list_company_groups).post(create_company_group),
+        )
         .route(
             "/api/companies/{slug}/announce",
             post(announce_to_company_group),
@@ -2928,6 +2931,73 @@ async fn loop_rituals(
         "cadence": cadence,
     }))
     .into_response()
+}
+
+/// List a company's rooms.
+///
+/// The aggregate's `groups` field is an index of real room ids, so this reads
+/// the rooms themselves rather than echoing the link back: a room renamed,
+/// archived or deleted in the group store must be reported as such, not as the
+/// name the index last saw. A link whose room no longer exists is returned with
+/// `missing: true` so the operator can see the orphan instead of losing the
+/// company's own record of it.
+async fn list_company_groups(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    principal: Principal,
+) -> Response {
+    let owner = owner_of(&principal);
+    let doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    let repository = match company_group_repository(&state) {
+        Ok(repository) => repository,
+        Err(error) => return respond(error),
+    };
+    let rooms = match repository.list_groups(None, 10_000).await {
+        Ok(rooms) => rooms,
+        Err(error) => {
+            return respond(fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("The group store could not be read: {error}"),
+            ))
+        }
+    };
+    let live: HashMap<String, GroupRow> = rooms
+        .into_iter()
+        .filter(|room| room.owner_id.as_deref() == Some(owner.as_str()))
+        .map(|room| (room.id.clone(), room))
+        .collect();
+    let items: Vec<Value> = doc
+        .groups
+        .iter()
+        .map(|link| match live.get(&link.room_id) {
+            Some(room) => json!({
+                "room_id": room.id,
+                "name": room.name,
+                "purpose": link.purpose,
+                "state": room.state,
+                "parent_id": room.parent_id,
+                "project_id": room.project_id,
+                "member_agent_handles": link.member_agent_handles,
+                "created_at": room.created_at,
+                "missing": false,
+            }),
+            None => json!({
+                "room_id": link.room_id,
+                "name": link.name,
+                "purpose": link.purpose,
+                "state": Value::Null,
+                "parent_id": Value::Null,
+                "project_id": Value::Null,
+                "member_agent_handles": link.member_agent_handles,
+                "created_at": Value::Null,
+                "missing": true,
+            }),
+        })
+        .collect();
+    Json(json!({ "company": doc.company_id, "data": items, "count": items.len() })).into_response()
 }
 
 async fn create_company_group(
