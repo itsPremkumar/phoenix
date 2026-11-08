@@ -222,7 +222,12 @@ pub async fn run_events_stream_response(
                     tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                 }
                 Err(_) => {
-                    yield Ok(Event::default().event("error").data("{\"message\":\"event replay temporarily unavailable; reconnect with Last-Event-ID\"}"));
+                    // This is a transient read-model failure, not a terminal
+                    // run failure. Tell SSE clients when to rejoin, then close
+                    // cleanly so they resume from their last durable cursor.
+                    // Emitting `event: error` here makes clients treat a
+                    // temporary database read outage as a failed agent run.
+                    yield Ok(Event::default().retry(std::time::Duration::from_millis(500)));
                     break;
                 }
             }
@@ -542,6 +547,7 @@ mod tests {
     use phoenix_security::identity::{Role, UserId};
     use phoenix_storage_surrealdb::ToolInvocationStatus;
     use std::collections::BTreeSet;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     fn owner_principal() -> Principal {
         let mut roles = BTreeSet::new();
@@ -585,6 +591,7 @@ mod tests {
         run: std::sync::Mutex<Option<RunRow>>,
         events: std::sync::Mutex<Vec<EventRow>>,
         children: std::sync::Mutex<Vec<ChildRunActivity>>,
+        fail_next_event_read: AtomicBool,
     }
 
     #[derive(Clone, Default)]
@@ -607,6 +614,12 @@ mod tests {
                 .run
                 .lock()
                 .unwrap_or_else(|error| error.into_inner()) = Some(run);
+        }
+
+        fn fail_next_event_read(&self) {
+            self.shared
+                .fail_next_event_read
+                .store(true, Ordering::SeqCst);
         }
     }
 
@@ -712,6 +725,15 @@ mod tests {
             _: i64,
             _: usize,
         ) -> phoenix_core::Result<Vec<EventRow>> {
+            if self
+                .shared
+                .fail_next_event_read
+                .swap(false, Ordering::SeqCst)
+            {
+                return Err(phoenix_core::PhoenixError::Storage(
+                    "simulated transient event read failure".into(),
+                ));
+            }
             Ok(self
                 .shared
                 .events
@@ -1363,6 +1385,29 @@ mod tests {
         )
         .await;
         assert_eq!(negative.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn transient_event_read_failure_closes_with_retry_instead_of_run_error() {
+        let runs = MockRunRepository::default();
+        runs.set_run(run_row("run_stream_retry", "running"));
+        runs.fail_next_event_read();
+        let repository: Arc<dyn RunRepository> = Arc::new(runs);
+
+        let response = run_events_stream_response(
+            repository,
+            RunId::from_str("run_stream_retry").unwrap(),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+
+        assert!(body.contains("retry: 500"), "stream must tell the client when to rejoin: {body:?}");
+        assert!(!body.contains("event: error"), "a temporary repository read failure is not a failed run: {body:?}");
+        assert!(!body.contains("simulated transient"), "internal storage errors must not leak into SSE: {body:?}");
     }
 
     #[tokio::test]

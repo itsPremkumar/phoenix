@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use async_trait::async_trait;
-use crate::grounding::{ClaimGrounder, Evidence, Grounding};
 use crate::context::UNTRUSTED_PREFIX;
+use crate::grounding::{ClaimGrounder, Evidence, Grounding};
 use crate::storage_backend::MemoryRepository;
+use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -248,11 +248,17 @@ pub async fn run_owner_pass_with_synthesizer(
                 tw.get("cooldown_secs")
                     .and_then(|v| v.as_u64())
                     .or_else(|| tw.get("min_interval_secs").and_then(|v| v.as_u64()))
-                    .or_else(|| tw.get("cron").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).map(|_| 3600))
+                    .or_else(|| {
+                        tw.get("cron")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.trim().is_empty())
+                            .map(|_| 3600)
+                    })
             })
             .filter(|&secs| secs > 0);
         let handled = if let Some(secs) = interval_secs {
-            let next_at = (chrono::Utc::now() + chrono::Duration::seconds(secs as i64)).to_rfc3339();
+            let next_at =
+                (chrono::Utc::now() + chrono::Duration::seconds(secs as i64)).to_rfc3339();
             substrate
                 .reschedule_intention(owner, &intention.id, &next_at)
                 .await

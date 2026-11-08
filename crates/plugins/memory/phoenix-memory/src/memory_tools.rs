@@ -405,6 +405,7 @@ impl PhoenixTool for MemoryRememberTool {
             let sub_request = crate::storage_backend::memory_substrate::RememberRequest {
                 workspace: Some(TOOL_SCOPE.to_string()),
                 content: args.content.clone(),
+                memory_type: Some(memory_type.as_str().to_string()),
                 pillar: resolved_pillar.to_string(),
                 category: canonical_category.to_string(),
                 about: about.map(str::to_string),

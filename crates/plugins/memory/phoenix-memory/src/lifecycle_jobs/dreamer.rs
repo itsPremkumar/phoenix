@@ -30,11 +30,11 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use super::forgetter::{run_forgetting, ForgettingPolicy, ForgettingReport};
 use super::{
     cosine_similarity, now_rfc3339, storage_error, truncate_chars, JobResult, MemoryRecord,
     RecordSelector, Substrate, DEDUPE_COSINE_THRESHOLD, SCAN_LIMIT,
 };
-use super::forgetter::{run_forgetting, ForgettingReport, ForgettingPolicy};
 
 /// How many newer records make a summary stale.
 pub const SUMMARY_STALENESS_FLOOR: usize = 5;
@@ -171,8 +171,15 @@ pub fn stale_summaries(
     summaries
         .iter()
         .filter(|summary| {
-            let newer = recent.iter().filter(|record| record.created_at > summary.created_at).count();
-            newer >= floor || summary.created_at.parse::<chrono::DateTime<chrono::Utc>>().is_err()
+            let newer = recent
+                .iter()
+                .filter(|record| record.created_at > summary.created_at)
+                .count();
+            newer >= floor
+                || summary
+                    .created_at
+                    .parse::<chrono::DateTime<chrono::Utc>>()
+                    .is_err()
         })
         .cloned()
         .collect()
@@ -259,10 +266,7 @@ where
     // ---- step 2: re-level summaries ---------------------------------------
     if policy.rebuild_summaries {
         let summaries = substrate
-            .active_records(
-                &RecordSelector::active(owner, workspace)
-                    .with_limit(SCAN_LIMIT),
-            )
+            .active_records(&RecordSelector::active(owner, workspace).with_limit(SCAN_LIMIT))
             .await
             .map_err(|error| storage_error(format!("dreamer: summary scan: {error}")))?;
         let summaries: Vec<MemoryRecord> = summaries
@@ -321,8 +325,8 @@ where
 mod tests {
     use std::sync::Arc;
 
-    use crate::lifecycle_jobs::mock::MockSubstrate;
     use super::*;
+    use crate::lifecycle_jobs::mock::MockSubstrate;
     use crate::lifecycle_jobs::states;
 
     const T1: &str = "2026-01-01T00:00:00+00:00";
@@ -337,9 +341,30 @@ mod tests {
         let mock_state = MockSubstrate::new();
         {
             let mut state = mock_state.lock();
-            let mut a = state.insert("a", "the same sentence", Some("topic"), "experiential", "knowledge", T1);
-            let mut b = state.insert("b", "the same sentence", Some("topic"), "experiential", "knowledge", T2);
-            let mut c = state.insert("c", "a different sentence entirely", Some("other"), "experiential", "knowledge", T2);
+            let mut a = state.insert(
+                "a",
+                "the same sentence",
+                Some("topic"),
+                "experiential",
+                "knowledge",
+                T1,
+            );
+            let mut b = state.insert(
+                "b",
+                "the same sentence",
+                Some("topic"),
+                "experiential",
+                "knowledge",
+                T2,
+            );
+            let mut c = state.insert(
+                "c",
+                "a different sentence entirely",
+                Some("other"),
+                "experiential",
+                "knowledge",
+                T2,
+            );
             with_embedding(&mut a, vec![1.0, 0.0, 0.0]);
             with_embedding(&mut b, vec![0.99, 0.01, 0.0]);
             with_embedding(&mut c, vec![0.0, 1.0, 0.0]);
@@ -351,7 +376,10 @@ mod tests {
         let state = mock_state.lock();
         let groups = dedupe_groups(&state.records, DEDUPE_COSINE_THRESHOLD);
         assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].canonical.id, "a", "higher confidence, earlier on ties");
+        assert_eq!(
+            groups[0].canonical.id, "a",
+            "higher confidence, earlier on ties"
+        );
         assert_eq!(groups[0].duplicates.len(), 1);
         assert_eq!(groups[0].duplicates[0].id, "b");
     }
@@ -361,8 +389,22 @@ mod tests {
         let mock_state = MockSubstrate::new();
         {
             let mut state = mock_state.lock();
-            let mut a = state.insert("a", "identical text", Some("topic"), "experiential", "knowledge", T1);
-            let mut b = state.insert("b", "identical text", Some("topic"), "experiential", "knowledge", T2);
+            let mut a = state.insert(
+                "a",
+                "identical text",
+                Some("topic"),
+                "experiential",
+                "knowledge",
+                T1,
+            );
+            let mut b = state.insert(
+                "b",
+                "identical text",
+                Some("topic"),
+                "experiential",
+                "knowledge",
+                T2,
+            );
             with_embedding(&mut a, vec![1.0, 0.0]);
             // b has no embedding on purpose.
             state.records.clear();
@@ -378,7 +420,14 @@ mod tests {
         let mock_state = MockSubstrate::new();
         {
             let mut state = mock_state.lock();
-            state.insert("sum", "week 1 recap", Some("week"), "experiential", "summary", T1);
+            state.insert(
+                "sum",
+                "week 1 recap",
+                Some("week"),
+                "experiential",
+                "summary",
+                T1,
+            );
             for index in 0..4 {
                 state.insert(
                     &format!("r{index}"),
@@ -417,8 +466,22 @@ mod tests {
         let mock = Arc::new(MockSubstrate::new());
         {
             let mut state = mock.lock();
-            let mut a = state.insert("a", "the same sentence", Some("topic"), "experiential", "knowledge", T1);
-            let mut b = state.insert("b", "the same sentence", Some("topic"), "experiential", "knowledge", T2);
+            let mut a = state.insert(
+                "a",
+                "the same sentence",
+                Some("topic"),
+                "experiential",
+                "knowledge",
+                T1,
+            );
+            let mut b = state.insert(
+                "b",
+                "the same sentence",
+                Some("topic"),
+                "experiential",
+                "knowledge",
+                T2,
+            );
             with_embedding(&mut a, vec![1.0, 0.0, 0.0]);
             with_embedding(&mut b, vec![0.99, 0.01, 0.0]);
             state.records.clear();
@@ -437,7 +500,11 @@ mod tests {
         let state = mock.lock();
         assert_eq!(state.state_of("a").as_deref(), Some(states::ACTIVE));
         assert_eq!(state.state_of("b").as_deref(), Some(states::SUPERSEDED));
-        let closed = state.records.iter().find(|record| record.id == "b").unwrap();
+        let closed = state
+            .records
+            .iter()
+            .find(|record| record.id == "b")
+            .unwrap();
         assert_eq!(closed.supersedes.as_deref(), Some("a"));
     }
 
@@ -446,7 +513,14 @@ mod tests {
         let mock = Arc::new(MockSubstrate::new());
         {
             let mut state = mock.lock();
-            state.insert("sum", "week 1 recap", Some("week"), "experiential", "summary", T1);
+            state.insert(
+                "sum",
+                "week 1 recap",
+                Some("week"),
+                "experiential",
+                "summary",
+                T1,
+            );
             for index in 0..6 {
                 state.insert(
                     &format!("r{index}"),
@@ -508,12 +582,17 @@ mod tests {
             },
             ..DreamPolicy::default()
         };
-        let report = run_dream(&substrate, "owner-a", "test", &policy).await.unwrap();
+        let report = run_dream(&substrate, "owner-a", "test", &policy)
+            .await
+            .unwrap();
 
         assert_eq!(report.forgetting.forgotten, 1);
         assert_eq!(report.forgetting.forgotten_ids, vec!["ancient".to_string()]);
         let state = mock.lock();
-        assert_eq!(state.state_of("ancient").as_deref(), Some(states::FORGOTTEN));
+        assert_eq!(
+            state.state_of("ancient").as_deref(),
+            Some(states::FORGOTTEN)
+        );
     }
 
     #[test]
@@ -521,10 +600,31 @@ mod tests {
         let mock_state = MockSubstrate::new();
         {
             let mut state = mock_state.lock();
-            let summary = state.insert("sum", "old week recap", Some("week"), "experiential", "summary", T1);
+            let summary = state.insert(
+                "sum",
+                "old week recap",
+                Some("week"),
+                "experiential",
+                "summary",
+                T1,
+            );
             let mut recent = Vec::new();
-            recent.push(state.insert("r1", "oldest event", Some("t"), "experiential", "knowledge", T1));
-            recent.push(state.insert("r2", "newest event", Some("t"), "experiential", "knowledge", T2));
+            recent.push(state.insert(
+                "r1",
+                "oldest event",
+                Some("t"),
+                "experiential",
+                "knowledge",
+                T1,
+            ));
+            recent.push(state.insert(
+                "r2",
+                "newest event",
+                Some("t"),
+                "experiential",
+                "knowledge",
+                T2,
+            ));
             let _ = summary;
             let text = rebuild_summary_text("week", state.find("sum").unwrap(), &recent);
             assert!(text.starts_with("week summary (rebuilt):"));

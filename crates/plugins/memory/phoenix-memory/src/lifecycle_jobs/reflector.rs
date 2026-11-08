@@ -142,7 +142,11 @@ fn in_window(at: Option<&str>, window: &ReflectionWindow) -> bool {
 /// trimmed), and the recurring traced queries. Deterministic — same inputs,
 /// same text — so the caller's model has a stable scaffold to rewrite and the
 /// committed record always cites real material.
-pub fn assemble_draft(topic: &str, inputs: &[ReflectionInput], traced_queries: &[String]) -> String {
+pub fn assemble_draft(
+    topic: &str,
+    inputs: &[ReflectionInput],
+    traced_queries: &[String],
+) -> String {
     let mut lines: Vec<String> = Vec::new();
     lines.push(format!("Reflection on {}", topic));
     if !inputs.is_empty() {
@@ -269,8 +273,8 @@ pub async fn run_reflection(
 mod tests {
     use std::sync::Arc;
 
-    use crate::lifecycle_jobs::mock::MockSubstrate;
     use super::*;
+    use crate::lifecycle_jobs::mock::MockSubstrate;
     use crate::lifecycle_jobs::{RecallHit, RecallTrace};
 
     fn hit(record_id: &str, text: &str) -> RecallHit {
@@ -360,8 +364,16 @@ mod tests {
             .await
             .unwrap();
 
-        let ids: Vec<&str> = draft.inputs.iter().map(|input| input.record_id.as_str()).collect();
-        assert_eq!(ids, vec!["rec_1", "rec_2"], "the out-of-window record is excluded");
+        let ids: Vec<&str> = draft
+            .inputs
+            .iter()
+            .map(|input| input.record_id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            vec!["rec_1", "rec_2"],
+            "the out-of-window record is excluded"
+        );
         assert_eq!(
             draft.traced_queries,
             vec![

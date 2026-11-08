@@ -32,6 +32,8 @@ pub struct RecallRequest {
     #[serde(default)]
     pub category: Option<String>,
     #[serde(default)]
+    pub memory_type: Option<String>,
+    #[serde(default)]
     pub about: Option<String>,
     #[serde(default)]
     pub include_uncertain: bool,
@@ -142,7 +144,8 @@ async fn remember_handler(
         .or(payload.kind.as_deref())
         .unwrap_or("semantic");
     let scope = payload.scope.as_deref().unwrap_or("default");
-    let mem_type = crate::strategies::parse_category(kind_str)
+    let mem_type = payload.memory_type.as_deref().and_then(MemoryType::parse)
+        .or_else(|| crate::strategies::parse_category(kind_str))
         .unwrap_or_else(|| MemoryKind::parse(kind_str).memory_type());
 
     if state.service.substrate().is_some() {
@@ -160,6 +163,7 @@ async fn remember_handler(
         let req = crate::storage_backend::memory_substrate::RememberRequest {
             workspace: Some(scope.to_string()),
             content: payload.content.clone(),
+            memory_type: Some(mem_type.as_str().to_string()),
             pillar,
             category,
             about: payload.about.clone(),

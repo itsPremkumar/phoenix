@@ -21,11 +21,11 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use super::link_kinds::{CONTRADICTS, ELABORATES, SUPPORTS};
 use super::{
     clamp01, cosine_similarity, storage_error, JobResult, LinkEdge, MemoryRecord, RecallSpec,
     Substrate, MAX_EDGES_PER_RECORD,
 };
-use super::link_kinds::{CONTRADICTS, ELABORATES, SUPPORTS};
 
 /// How many recall candidates the pass hydrates at most.
 pub const RECALL_CANDIDATE_LIMIT: usize = 24;
@@ -43,15 +43,7 @@ pub const SUPPORT_OVERLAP_FLOOR: f64 = 0.60;
 /// ("isn't", "can't") never survive alphanumeric tokenization, so the list
 /// spells out what it can actually match.
 pub const NEGATION_CUES: &[&str] = &[
-    "not",
-    "no",
-    "never",
-    "none",
-    "nothing",
-    "cannot",
-    "without",
-    "nor",
-    "neither",
+    "not", "no", "never", "none", "nothing", "cannot", "without", "nor", "neither",
 ];
 
 /// Stopwords excluded from the overlap token set (small, fixed, house list).
@@ -112,7 +104,9 @@ pub fn token_overlap(a: &str, b: &str) -> f64 {
 
 /// Whether the text carries a negation cue (negative polarity).
 pub fn has_negation(text: &str) -> bool {
-    tokens(text).iter().any(|token| NEGATION_CUES.contains(&token.as_str()))
+    tokens(text)
+        .iter()
+        .any(|token| NEGATION_CUES.contains(&token.as_str()))
 }
 
 /// The pure classifier: which edge (if any) connects the record to the
@@ -160,16 +154,16 @@ pub fn plan_edges(
             continue;
         }
         let mut overlap = token_overlap(&record.content, &candidate.content);
-        if let (Some(mine), Some(theirs)) = (record.embedding.as_deref(), candidate.embedding.as_deref())
+        if let (Some(mine), Some(theirs)) =
+            (record.embedding.as_deref(), candidate.embedding.as_deref())
         {
             let similarity = f64::from(cosine_similarity(mine, theirs));
             if similarity >= 0.8 {
                 overlap = (overlap + (similarity - 0.8)).min(1.0);
             }
         }
-        let same_about = record.about.is_some()
-            && candidate.about.is_some()
-            && record.about == candidate.about;
+        let same_about =
+            record.about.is_some() && candidate.about.is_some() && record.about == candidate.about;
         let polarity_differs = has_negation(&candidate.content) != record_negative;
         let Some(kind) = classify_link(same_about, overlap, polarity_differs) else {
             continue;
@@ -259,9 +253,9 @@ pub async fn run_elaboration(
 mod tests {
     use std::sync::Arc;
 
-    use crate::lifecycle_jobs::mock::MockSubstrate;
     use super::*;
     use crate::lifecycle_jobs::link_kinds;
+    use crate::lifecycle_jobs::mock::MockSubstrate;
 
     fn hit(record_id: &str, text: &str) -> crate::storage_backend::recall::RecallHit {
         crate::storage_backend::recall::RecallHit {
@@ -330,7 +324,10 @@ mod tests {
         {
             let mut state = mock.lock();
             state.recall_hits = vec![
-                hit("cand_1", "atlas deploy pipeline stages were retried manually"),
+                hit(
+                    "cand_1",
+                    "atlas deploy pipeline stages were retried manually",
+                ),
                 hit("cand_3", "quarterly budget review moved to thursday"),
             ];
         }
@@ -341,10 +338,7 @@ mod tests {
         assert_eq!(edges[0].kind, link_kinds::ELABORATES);
         // The unrelated candidate was neither linked nor logged as an edge.
         let state = mock.lock();
-        assert!(state
-            .links
-            .iter()
-            .all(|edge| edge.to != "cand_3"));
+        assert!(state.links.iter().all(|edge| edge.to != "cand_3"));
     }
 
     #[tokio::test]
@@ -408,7 +402,10 @@ mod tests {
         let edges = run_elaboration(&substrate, &record).await.unwrap();
         assert_eq!(edges.len(), MAX_EDGES_PER_RECORD, "bounded at the cap");
         assert!(edges.iter().all(|edge| edge.from == "rec_self"));
-        assert!(edges.iter().all(|edge| edge.to != "rec_self"), "no self edge");
+        assert!(
+            edges.iter().all(|edge| edge.to != "rec_self"),
+            "no self edge"
+        );
         assert!(edges.iter().all(|edge| edge.to != "cand_1"), "no re-link");
 
         let state = mock.lock();
@@ -430,7 +427,10 @@ mod tests {
         // Strong overlap, same polarity: supports.
         assert_eq!(classify_link(true, 0.9, false), Some(link_kinds::SUPPORTS));
         // Same subject, moderate overlap: elaborates.
-        assert_eq!(classify_link(true, 0.4, false), Some(link_kinds::ELABORATES));
+        assert_eq!(
+            classify_link(true, 0.4, false),
+            Some(link_kinds::ELABORATES)
+        );
         // Below the floor, no shared subject: nothing.
         assert_eq!(classify_link(false, 0.2, false), None);
         // Opposing polarity but no textual association: nothing (conservative).
@@ -439,7 +439,14 @@ mod tests {
 
     #[test]
     fn overlap_and_negation_heuristics_behave() {
-        assert!((token_overlap("atlas deploy pipeline failed", "atlas deploy pipeline failed again") - 4.0 / 5.0).abs() < 1e-9);
+        assert!(
+            (token_overlap(
+                "atlas deploy pipeline failed",
+                "atlas deploy pipeline failed again"
+            ) - 4.0 / 5.0)
+                .abs()
+                < 1e-9
+        );
         assert_eq!(token_overlap("", "something"), 0.0);
         // Stopwords never count as overlap.
         assert_eq!(token_overlap("the of to", "the of to"), 0.0);

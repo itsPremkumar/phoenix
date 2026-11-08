@@ -138,6 +138,8 @@ pub struct MemoryRecord {
     #[serde(default)]
     pub id: String,
     #[serde(default)]
+    pub memory_type: String,
+    #[serde(default)]
     pub content: String,
     #[serde(default)]
     pub summary: Option<String>,
@@ -191,6 +193,8 @@ pub struct RememberRequest {
     pub project: Option<String>,
     #[serde(default)]
     pub content: String,
+    #[serde(default)]
+    pub memory_type: Option<String>,
     #[serde(default)]
     pub summary: Option<String>,
     #[serde(default)]
@@ -942,6 +946,7 @@ pub mod bridge {
                 workspace: req.workspace.clone(),
                 project: req.project.clone(),
                 content: req.content.clone(),
+                memory_type: req.memory_type.clone(),
                 pillar: req
                     .pillar
                     .map(|pillar| pillar.as_str().to_string())
@@ -977,6 +982,7 @@ pub mod bridge {
         fn from_engine(row: EngineRecord) -> MemoryRecord {
             MemoryRecord {
                 id: row.id,
+                memory_type: row.memory_type,
                 content: row.content,
                 summary: row.summary,
                 pillar: row.pillar,

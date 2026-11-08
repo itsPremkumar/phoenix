@@ -27,8 +27,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    storage_error, JobResult, MemoryRecord, RecordSelector, RememberRequest, Substrate,
-    SubstratePillar, SubstrateReconcileOutcome, states,
+    states, storage_error, JobResult, MemoryRecord, RecordSelector, RememberRequest, Substrate,
+    SubstratePillar, SubstrateReconcileOutcome,
 };
 
 /// How many same-subject actives the pre-screen considers at most (the newest
@@ -146,7 +146,10 @@ pub fn decide_reconciliation(
     incoming: &RememberRequest,
     existing: &[MemoryRecord],
 ) -> ReconciliationPlan {
-    let Some(about) = incoming.about.as_deref().filter(|about| !about.trim().is_empty())
+    let Some(about) = incoming
+        .about
+        .as_deref()
+        .filter(|about| !about.trim().is_empty())
     else {
         // No subject key: the pre-screen cannot match anything; the write
         // commits and the substrate's own gates apply.
@@ -154,9 +157,7 @@ pub fn decide_reconciliation(
     };
     let head = existing
         .iter()
-        .filter(|record| {
-            record.state == states::ACTIVE && record.about.as_deref() == Some(about)
-        })
+        .filter(|record| record.state == states::ACTIVE && record.about.as_deref() == Some(about))
         .max_by(|a, b| a.created_at.cmp(&b.created_at));
     let Some(head) = head else {
         return ReconciliationPlan::Commit;
@@ -197,9 +198,12 @@ pub async fn run_reconciliation(
     let about = incoming.about.clone().unwrap_or_default();
     let existing = substrate
         .active_records(
-            &RecordSelector::active(&incoming.owner_id, incoming.workspace.as_deref().unwrap_or(""))
-                .with_about(&about)
-                .with_limit(RECONCILIATION_FANOUT),
+            &RecordSelector::active(
+                &incoming.owner_id,
+                incoming.workspace.as_deref().unwrap_or(""),
+            )
+            .with_about(&about)
+            .with_limit(RECONCILIATION_FANOUT),
         )
         .await
         .map_err(|error| storage_error(format!("reconciler: subject scan: {error}")))?;
@@ -271,8 +275,8 @@ pub async fn run_bulk_reconciliation(
 mod tests {
     use std::sync::Arc;
 
-    use crate::lifecycle_jobs::mock::MockSubstrate;
     use super::*;
+    use crate::lifecycle_jobs::mock::MockSubstrate;
     use crate::lifecycle_jobs::states;
 
     const T1: &str = "2026-01-01T09:00:00+00:00";
@@ -447,7 +451,10 @@ mod tests {
 
         let state = mock.lock();
         assert_eq!(state.state_of("head").as_deref(), Some(states::SUPERSEDED));
-        assert!(state.calls.iter().any(|call| call.starts_with("supersede:")));
+        assert!(state
+            .calls
+            .iter()
+            .any(|call| call.starts_with("supersede:")));
     }
 
     #[tokio::test]
@@ -460,9 +467,16 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(outcome.mode, ReconcileMode::Superseded, "the mock defaults to same-stream supersession");
+        assert_eq!(
+            outcome.mode,
+            ReconcileMode::Superseded,
+            "the mock defaults to same-stream supersession"
+        );
         let state = mock.lock();
-        assert!(state.calls.iter().any(|call| call.starts_with("reconcile:")));
+        assert!(state
+            .calls
+            .iter()
+            .any(|call| call.starts_with("reconcile:")));
     }
 
     #[tokio::test]
@@ -501,7 +515,9 @@ mod tests {
 
         let mut subjectless = request("a fact with no subject", SubstratePillar::Experiential);
         subjectless.about = None;
-        let error = run_reconciliation(&substrate, &subjectless).await.unwrap_err();
+        let error = run_reconciliation(&substrate, &subjectless)
+            .await
+            .unwrap_err();
         assert!(error.to_string().contains("about"));
     }
 

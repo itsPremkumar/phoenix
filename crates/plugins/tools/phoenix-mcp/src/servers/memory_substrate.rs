@@ -81,6 +81,9 @@ pub struct RememberParams {
     /// Canonical category: episodic | identity | knowledge | context | instructions | uncertainty | procedural | case | summary.
     #[serde(default = "default_category")]
     pub category: String,
+    /// Optional fine-grained Phoenix memory taxonomy type.
+    #[serde(default)]
+    pub memory_type: Option<String>,
     /// Subject key used for reconciliation matching ("same subject, different content").
     #[serde(default)]
     pub about: Option<String>,
@@ -205,6 +208,7 @@ impl SubstrateMemoryServer {
         let request = RememberRequest {
             owner: self.state.owner.clone(),
             content: content.to_string(),
+            memory_type: params.memory_type,
             pillar: params.pillar,
             category: params.category,
             about: params.about,

@@ -203,10 +203,9 @@ pub async fn run_forgetting(
     policy: &ForgettingPolicy,
 ) -> JobResult<ForgettingReport> {
     let now = now_rfc3339();
-    let scan_days = (SCAN_HALF_LIVES
-        * effective_half_life_days(policy, 1.0))
-    .ceil()
-    .max(1.0) as i64;
+    let scan_days = (SCAN_HALF_LIVES * effective_half_life_days(policy, 1.0))
+        .ceil()
+        .max(1.0) as i64;
     let cutoff = shift_days(&now, -scan_days);
 
     let mut candidates = substrate
@@ -290,8 +289,8 @@ fn retain_active_candidates(candidates: &mut Vec<MemoryRecord>) {
 mod tests {
     use std::sync::Arc;
 
-    use crate::lifecycle_jobs::mock::MockSubstrate;
     use super::*;
+    use crate::lifecycle_jobs::mock::MockSubstrate;
 
     const NOW: &str = "2026-03-01T00:00:00+00:00";
 
@@ -378,7 +377,10 @@ mod tests {
             ..ForgettingPolicy::default()
         };
         // NaN extension behaves like no extension.
-        assert!((effective_half_life_days(&nan_policy, 1.0) - policy.half_life_days.max(30.0)).abs() < 1e-9);
+        assert!(
+            (effective_half_life_days(&nan_policy, 1.0) - policy.half_life_days.max(30.0)).abs()
+                < 1e-9
+        );
     }
 
     #[tokio::test]
@@ -392,7 +394,9 @@ mod tests {
             let recent = record_created_days_ago("recent", 5, 0.0);
             state.records.push(ancient.clone());
             state.records.push(recent.clone());
-            state.records.push(record_created_days_ago("anchor", 1, 0.0));
+            state
+                .records
+                .push(record_created_days_ago("anchor", 1, 0.0));
             state.stale_rows = vec![ancient, recent];
             state.reinforcement_counts.insert("recent".to_string(), 3);
         }
@@ -401,7 +405,9 @@ mod tests {
             min_keep: 0,
             ..ForgettingPolicy::default()
         };
-        let report = run_forgetting(&substrate, "owner-a", &policy).await.unwrap();
+        let report = run_forgetting(&substrate, "owner-a", &policy)
+            .await
+            .unwrap();
 
         assert_eq!(report.candidates, 2);
         assert_eq!(report.forgotten, 1);
@@ -426,16 +432,24 @@ mod tests {
                 record_created_days_ago("stale_high", 120, 0.9),
             ];
             state.records.push(record_created_days_ago("fresh", 1, 0.5));
-            state.records.push(record_created_days_ago("stale_low", 120, 0.0));
-            state.records.push(record_created_days_ago("stale_mid", 120, 0.4));
-            state.records.push(record_created_days_ago("stale_high", 120, 0.9));
+            state
+                .records
+                .push(record_created_days_ago("stale_low", 120, 0.0));
+            state
+                .records
+                .push(record_created_days_ago("stale_mid", 120, 0.4));
+            state
+                .records
+                .push(record_created_days_ago("stale_high", 120, 0.9));
         }
         let substrate: Substrate = mock.clone();
         let policy = ForgettingPolicy {
             min_keep: 3,
             ..ForgettingPolicy::default()
         };
-        let report = run_forgetting(&substrate, "owner-a", &policy).await.unwrap();
+        let report = run_forgetting(&substrate, "owner-a", &policy)
+            .await
+            .unwrap();
 
         // Active count 4, floor 3: exactly one forget, the least salient one.
         assert_eq!(report.forgotten, 1);

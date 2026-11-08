@@ -184,16 +184,20 @@ impl MemoryService {
         &self,
         mut request: phoenix_storage_surrealdb::memory_substrate::RememberRequest,
     ) -> Result<phoenix_storage_surrealdb::memory_substrate::RememberRequest> {
-        let memory_type = match request.category.as_str() {
-            "episodic" => MemoryType::Episodic,
-            "context" => MemoryType::Working,
-            "instructions" => MemoryType::Prospective,
-            "procedural" => MemoryType::Procedural,
-            "summary" => MemoryType::Summary,
-            "identity" => MemoryType::Agent,
-            "case" => MemoryType::Knowledge,
-            _ => MemoryType::Semantic,
-        };
+        let memory_type = request
+            .memory_type
+            .as_deref()
+            .and_then(MemoryType::parse)
+            .unwrap_or_else(|| match request.category.as_str() {
+                "episodic" => MemoryType::Episodic,
+                "context" => MemoryType::Working,
+                "instructions" => MemoryType::Prospective,
+                "procedural" => MemoryType::Procedural,
+                "summary" => MemoryType::Summary,
+                "identity" => MemoryType::Agent,
+                "case" => MemoryType::Knowledge,
+                _ => MemoryType::Semantic,
+            });
         if !self.capture_enabled(memory_type) {
             return Err(PhoenixError::Unavailable(format!(
                 "capture is disabled for {} memory by policy",
@@ -238,6 +242,7 @@ impl MemoryService {
             &self.redactor,
         )?;
         request.content = screened.content.clone();
+        request.memory_type = Some(memory_type.as_str().to_string());
         request.source_span = explicit_span.or(Some(screened.content));
         request.summary = screened.summary;
         request.tags = screened.tags;

@@ -118,6 +118,33 @@ test("reconnects from the beginning when the initial stream drops before its fir
   assert.equal(updates.at(-1)[0].content, "Recovered");
 });
 
+test("a server retry hint followed by a clean close resumes from the last durable event", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const requests = [];
+  const pending = consumeChatStream(
+    response(`retry: 500\n\n${chunk("100-1", "Partial")}`),
+    {
+      threadId: "thread-1",
+      signal: new AbortController().signal,
+      onUpdate: () => {},
+      reconnect: async (path, options) => {
+        requests.push({ path, options });
+        return response(`${chunk("100-2", " recovered")}${frame("end", "100-3", null)}`);
+      },
+    },
+  );
+
+  await flush();
+  assert.equal(requests.length, 0, "the stream must honor the server retry hint");
+  t.mock.timers.tick(500);
+  const result = await pending;
+
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].path, "/threads/thread-1/runs/run-1/join");
+  assert.equal(requests[0].options.headers["Last-Event-ID"], "100-1");
+  assert.equal(result.messages[0].content, "Partial recovered");
+});
+
 test("retry delay is capped and retained across connections", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let requests = 0;

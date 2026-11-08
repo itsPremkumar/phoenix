@@ -214,6 +214,9 @@ pub struct MemoryRecord {
     /// `memory_item:<id>`).
     #[serde(default)]
     pub id: String,
+    /// Fine-grained taxonomy discriminator, independent of the retrieval category.
+    #[serde(default)]
+    pub memory_type: String,
     /// The owner the record belongs to.
     #[serde(default)]
     pub owner: String,
@@ -341,6 +344,7 @@ impl Default for MemoryRecord {
     fn default() -> Self {
         Self {
             id: String::new(),
+            memory_type: String::new(),
             owner: String::new(),
             workspace: None,
             project: None,
@@ -391,6 +395,10 @@ pub struct RememberRequest {
     /// The fact or experience, verbatim. Required (non-blank).
     #[serde(default)]
     pub content: String,
+    /// Optional fine-grained type from Phoenix's memory taxonomy. Older callers
+    /// omit it and retain category-derived behavior.
+    #[serde(default)]
+    pub memory_type: Option<String>,
     /// The trust stream. Defaults to `experiential`.
     #[serde(default = "default_pillar")]
     pub pillar: String,
@@ -481,6 +489,7 @@ impl Default for RememberRequest {
     fn default() -> Self {
         Self {
             content: String::new(),
+            memory_type: None,
             pillar: default_pillar(),
             category: default_category(),
             about: None,
@@ -1115,6 +1124,39 @@ fn validate_request(req: &RememberRequest) -> SurrealResult<()> {
             CATEGORIES.join(", ")
         )));
     }
+    if let Some(memory_type) = req.memory_type.as_deref() {
+        const MEMORY_TYPES: &[&str] = &[
+            "working",
+            "episodic",
+            "semantic",
+            "procedural",
+            "prospective",
+            "short_term",
+            "long_term",
+            "conversational",
+            "summary",
+            "goal",
+            "task",
+            "preference",
+            "project",
+            "workspace",
+            "agent",
+            "shared",
+            "knowledge",
+            "temporal",
+            "event",
+            "sensory",
+            "parametric",
+            "reflective",
+            "note",
+            "declarative",
+        ];
+        if !MEMORY_TYPES.contains(&memory_type) {
+            return Err(SurrealError::Record(format!(
+                "unknown memory type `{memory_type}`"
+            )));
+        }
+    }
     for (name, weight) in [
         ("confidence", req.confidence),
         ("trust", req.trust),
@@ -1195,7 +1237,10 @@ fn record_body(
     embedding: &[f32],
 ) -> SurrealResult<Object> {
     let timestamp = now();
-    let memory_type = default_memory_type(category);
+    let memory_type = req
+        .memory_type
+        .as_deref()
+        .unwrap_or_else(|| default_memory_type(category));
     let asserted_at = match &req.asserted_at {
         Some(asserted_at) => Some(parse_datetime(asserted_at)?),
         None => Some(timestamp),
@@ -1352,7 +1397,7 @@ async fn write_record(
 /// becomes serde JSON) and then through `MemoryRecord`'s serde defaults, so
 /// pre-substrate rows decode with their columns defaulted instead of failing.
 const RECORD_PROJECTION: &str = "record_id AS id, owner_id AS owner, workspace, project, \
-     content, summary, pillar, category, about, confidence, trust, salience, source_kind, \
+     memory_type, content, summary, pillar, category, about, confidence, trust, salience, source_kind, \
      source_ref, source_span, tags, predicate, object, spatial, asserted_at, valid_from, \
      valid_until, supersedes, state, trigger_when, steps, success_count, \
      failure_count AS fail_count, level, covers, embedding, created_at";

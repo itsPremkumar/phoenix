@@ -23,11 +23,11 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{
-    job_request, storage_error, truncate_chars, JobResult, MemoryRecord, RecordSelector,
-    Substrate, SubstrateCategory, SubstratePillar, states, JOB_DEFAULT_CONFIDENCE, SCAN_LIMIT,
-};
 use super::link_kinds::DERIVES_FROM;
+use super::{
+    job_request, states, storage_error, truncate_chars, JobResult, MemoryRecord, RecordSelector,
+    Substrate, SubstrateCategory, SubstratePillar, JOB_DEFAULT_CONFIDENCE, SCAN_LIMIT,
+};
 
 /// The `source_kind` stamp every consolidation belief carries.
 pub const CONSOLIDATION_SOURCE_KIND: &str = "consolidation";
@@ -118,11 +118,7 @@ pub fn merged_summary(about: &str, sources: &[MemoryRecord]) -> String {
             parts.push(line);
         }
     }
-    format!(
-        "Consolidated belief about {}: {}",
-        about,
-        parts.join("; ")
-    )
+    format!("Consolidated belief about {}: {}", about, parts.join("; "))
 }
 
 /// The pure decision: which `about` groups earn a belief this pass.
@@ -200,7 +196,10 @@ pub async fn run_consolidation(
     for record in &experiential {
         if let Some(about) = record.about.as_deref() {
             if !about.trim().is_empty() {
-                groups.entry(about.to_string()).or_default().push(record.clone());
+                groups
+                    .entry(about.to_string())
+                    .or_default()
+                    .push(record.clone());
             }
         }
     }
@@ -237,8 +236,7 @@ pub async fn run_consolidation(
         }
     }
 
-    let candidates =
-        plan_consolidation(&groups, &corroborated, &already, min_observations);
+    let candidates = plan_consolidation(&groups, &corroborated, &already, min_observations);
     report.groups_eligible = candidates.len();
 
     for candidate in candidates {
@@ -262,9 +260,7 @@ pub async fn run_consolidation(
             substrate
                 .link(&belief_id, &source.id, DERIVES_FROM, candidate.confidence)
                 .await
-                .map_err(|error| {
-                    storage_error(format!("consolidator: linking source: {error}"))
-                })?;
+                .map_err(|error| storage_error(format!("consolidator: linking source: {error}")))?;
             report.sources_linked += 1;
         }
 
@@ -286,9 +282,9 @@ pub async fn run_consolidation(
 mod tests {
     use std::sync::Arc;
 
-    use crate::lifecycle_jobs::mock::MockSubstrate;
     use super::*;
     use crate::lifecycle_jobs::link_kinds::DERIVES_FROM as DERIVES_KIND;
+    use crate::lifecycle_jobs::mock::MockSubstrate;
 
     const T1: &str = "2026-01-01T09:00:00+00:00";
     const T2: &str = "2026-01-02T09:00:00+00:00";
@@ -348,7 +344,9 @@ mod tests {
             .iter()
             .find(|record| record.pillar == "consolidation")
             .expect("belief written");
-        assert!(belief.content.contains("Consolidated belief about deploy-pipeline"));
+        assert!(belief
+            .content
+            .contains("Consolidated belief about deploy-pipeline"));
         assert_eq!(belief.category, "knowledge");
         assert_eq!(belief.about.as_deref(), Some("deploy-pipeline"));
         // Every source got its derives_from edge and its derived stamp.
@@ -403,7 +401,11 @@ mod tests {
         assert_eq!(report.beliefs_written, 0);
         let state = mock.lock();
         assert_eq!(
-            state.records.iter().filter(|r| r.pillar == "consolidation").count(),
+            state
+                .records
+                .iter()
+                .filter(|r| r.pillar == "consolidation")
+                .count(),
             1,
             "no second belief"
         );
@@ -424,27 +426,30 @@ mod tests {
     fn plan_is_deterministic_and_respects_the_floor() {
         let mut groups: BTreeMap<String, Vec<MemoryRecord>> = BTreeMap::new();
         let mock_state = MockSubstrate::new();
-        let _ = mock_state.lock().insert(
-            "a",
-            "one",
-            Some("alpha"),
-            "experiential",
-            "knowledge",
-            T1,
-        );
-        let _ = mock_state.lock().insert(
-            "b",
-            "two",
-            Some("beta"),
-            "experiential",
-            "knowledge",
-            T1,
-        );
+        let _ =
+            mock_state
+                .lock()
+                .insert("a", "one", Some("alpha"), "experiential", "knowledge", T1);
+        let _ = mock_state
+            .lock()
+            .insert("b", "two", Some("beta"), "experiential", "knowledge", T1);
         let record = mock_state.lock().find("a").cloned().unwrap();
-        groups.entry("alpha".to_string()).or_default().push(record.clone());
-        groups.entry("beta".to_string()).or_default().push(record.clone());
-        groups.entry("beta".to_string()).or_default().push(record.clone());
-        groups.entry("beta".to_string()).or_default().push(record.clone());
+        groups
+            .entry("alpha".to_string())
+            .or_default()
+            .push(record.clone());
+        groups
+            .entry("beta".to_string())
+            .or_default()
+            .push(record.clone());
+        groups
+            .entry("beta".to_string())
+            .or_default()
+            .push(record.clone());
+        groups
+            .entry("beta".to_string())
+            .or_default()
+            .push(record.clone());
 
         let plan = plan_consolidation(&groups, &HashSet::new(), &HashSet::new(), 3);
         // Sorted about order, only the group at or above the floor.
@@ -465,9 +470,30 @@ mod tests {
         let mock_state = MockSubstrate::new();
         {
             let mut state = mock_state.lock();
-            state.insert("a", "first observation", Some("alpha"), "experiential", "knowledge", T1);
-            state.insert("b", "first observation", Some("alpha"), "experiential", "knowledge", T2);
-            state.insert("c", "second observation", Some("alpha"), "experiential", "knowledge", T3);
+            state.insert(
+                "a",
+                "first observation",
+                Some("alpha"),
+                "experiential",
+                "knowledge",
+                T1,
+            );
+            state.insert(
+                "b",
+                "first observation",
+                Some("alpha"),
+                "experiential",
+                "knowledge",
+                T2,
+            );
+            state.insert(
+                "c",
+                "second observation",
+                Some("alpha"),
+                "experiential",
+                "knowledge",
+                T3,
+            );
         }
         let state = mock_state.lock();
         let sources: Vec<MemoryRecord> = ["a", "b", "c"]
@@ -476,7 +502,11 @@ mod tests {
             .collect();
         let summary = merged_summary("alpha", &sources);
         assert!(summary.starts_with("Consolidated belief about alpha:"));
-        assert_eq!(summary.matches("first observation").count(), 1, "deduplicated");
+        assert_eq!(
+            summary.matches("first observation").count(),
+            1,
+            "deduplicated"
+        );
         assert!(summary.contains("second observation"));
     }
 }

@@ -134,6 +134,24 @@ fn remember_stamps_the_plan_defaults() {
 }
 
 #[test]
+fn remember_preserves_fine_grained_type_separately_from_category() {
+    substrate_test(|| async {
+        let substrate = substrate().await;
+        let mut req = request("the user prefers short technical answers");
+        req.category = "knowledge".to_string();
+        req.memory_type = Some("preference".to_string());
+        let id = substrate.remember(&req).await.unwrap();
+        let record = substrate
+            .get_record(OWNER, &id)
+            .await
+            .unwrap()
+            .expect("the typed record must be readable");
+        assert_eq!(record.category, "knowledge");
+        assert_eq!(record.memory_type, "preference");
+    });
+}
+
+#[test]
 fn calibration_gate_writes_uncertainty_and_never_overwrites() {
     substrate_test(|| async {
         let substrate = substrate().await;
