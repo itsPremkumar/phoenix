@@ -7,8 +7,9 @@ use thiserror::Error;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use phoenix_storage_surrealdb::engine::{value, Param, SurrealEngine};
+use phoenix_storage_surrealdb::engine::{value, SurrealEngine};
 use phoenix_storage_surrealdb::{SurrealConfig, SurrealEndpoint, SurrealRepositories};
+use surrealdb::types::SurrealValue;
 
 use crate::skill_evolution::MetricScore;
 
@@ -54,7 +55,7 @@ pub struct CandidateRecord {
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, SurrealValue)]
 struct RunRow {
     id: String,
     target: String,
@@ -63,7 +64,7 @@ struct RunRow {
     report_json: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, SurrealValue)]
 struct CandidateRow {
     id: String,
     run_id: String,

@@ -149,7 +149,7 @@ async fn remember_handler(
         .unwrap_or("semantic");
     let scope = payload.scope.as_deref().unwrap_or("default");
     let mem_type = payload
-        .memory_type
+        .kind
         .as_deref()
         .and_then(MemoryType::parse)
         .or_else(|| crate::strategies::parse_category(kind_str))
