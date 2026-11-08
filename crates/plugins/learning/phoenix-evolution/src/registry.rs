@@ -434,7 +434,7 @@ fn candidate_from_row(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_storage_surrealdb::Store;
+    use phoenix_storage_surrealdb::{Store, SurrealConfig, SurrealEndpoint, SurrealRepositories};
     use tempfile::tempdir;
 
     async fn registry() -> (tempfile::TempDir, CandidateRegistry) {
@@ -497,6 +497,19 @@ mod tests {
     async fn a_version_is_pushed_and_rolled_back() {
         let (_dir, registry) = registry().await;
         let target = EvolutionTarget::new(TargetKind::Skill, "release");
+        registry
+            .create_experiment("exp-1", &target, "{}", None, None)
+            .await
+            .unwrap();
+        let candidate = Candidate::proposed(
+            "cand-1",
+            "exp-1",
+            0,
+            TargetKind::Skill,
+            "release",
+            "body two",
+        );
+        registry.store_candidate(&candidate).await.unwrap();
         registry
             .push_version("v-1", &target, "body one", None, Some("initial"))
             .await
@@ -626,9 +639,16 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = dir.path().join("evolution.db");
         let target = EvolutionTarget::new(TargetKind::Skill, "release");
+        let config = SurrealConfig {
+            endpoint: SurrealEndpoint::Local { path: path.clone() },
+            namespace: "phoenix".into(),
+            database: "phoenix".into(),
+            username: None,
+            password: None,
+        };
         {
-            let store = Arc::new(Store::new(&path).unwrap());
-            let registry = CandidateRegistry::new(store);
+            let repositories = SurrealRepositories::open(&config, "local").await.unwrap();
+            let registry = CandidateRegistry::new(Arc::new(repositories.store_for_owner("local")));
             registry
                 .create_experiment("exp-1", &target, "{}", None, None)
                 .await
@@ -637,13 +657,16 @@ mod tests {
                 .push_version("v-1", &target, "body one", None, None)
                 .await
                 .unwrap();
+            drop(registry);
+            repositories.engine.shutdown().await.unwrap();
         }
-        let store = Arc::new(Store::new(&path).unwrap());
-        let registry = CandidateRegistry::new(store);
+        let repositories = SurrealRepositories::open(&config, "local").await.unwrap();
+        let registry = CandidateRegistry::new(Arc::new(repositories.store_for_owner("local")));
         let record = registry.experiment("exp-1").await.unwrap().unwrap();
         assert_eq!(record.target.name, "release");
         let versions = registry.versions(&target).await.unwrap();
         assert_eq!(versions.len(), 1);
         assert_eq!(versions[0].body, "body one");
+        repositories.engine.shutdown().await.unwrap();
     }
 }

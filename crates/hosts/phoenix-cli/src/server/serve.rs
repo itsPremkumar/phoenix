@@ -1198,8 +1198,10 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let plugin_shutdown = plugin_host.shutdown().await;
+    let storage_shutdown = repos.shutdown().await;
     server_result??;
     plugin_shutdown?;
+    storage_shutdown?;
     Ok(())
 }
 
@@ -2292,6 +2294,12 @@ impl EngineRepos {
                 extras.run_recovery_repository = self.run_recovery();
                 extras.overnight_run_repository = self.overnight_runs();
             }
+        }
+    }
+
+    async fn shutdown(&self) -> Result<(), phoenix_storage_surrealdb::SurrealError> {
+        match self {
+            Self::Surreal(repositories) => repositories.engine.shutdown().await,
         }
     }
 }

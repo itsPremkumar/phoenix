@@ -534,6 +534,18 @@ impl SurrealEngine {
         }
     }
 
+    /// Gracefully shut down this datastore connection.
+    ///
+    /// Embedded SurrealKV keeps an exclusive lock on its directory until shutdown
+    /// completes. Call this during host shutdown before another Phoenix process
+    /// opens the same local store, or before tests exercise restart/recovery.
+    pub async fn shutdown(&self) -> SurrealResult<()> {
+        self.db
+            .shutdown()
+            .await
+            .map_err(|error| SurrealError::Connect(format!("cannot shut down datastore: {error}")))
+    }
+
     /// Check that the datastore answers.
     pub async fn health_check(&self) -> SurrealResult<()> {
         let result = self
