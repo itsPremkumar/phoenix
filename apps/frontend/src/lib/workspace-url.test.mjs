@@ -98,3 +98,39 @@ test("the shared target builders spell the keys the resolver reads", () => {
     "/?view=company&company=co-1&panel=workforce",
   );
 });
+
+// ------------------------------------------------ the wiring, pinned in source
+
+const CHAT = read("../components/ChatView.tsx");
+const NAV = read("../components/NavTabs.tsx");
+
+test("the shell writes the section into the URL on navigation", () => {
+  assert.match(CHAT, /workspaceViewUrlFor/);
+  assert.match(CHAT, /window\.history\.pushState/, "a section change is a history entry");
+  assert.match(
+    CHAT,
+    /window\.history\.replaceState/,
+    "the post-hydration seed must not add an entry",
+  );
+});
+
+test("the shell restores a section from Back/Forward", () => {
+  assert.match(CHAT, /addEventListener\("popstate"/);
+  assert.match(CHAT, /removeEventListener\("popstate"/);
+  // Back/Forward has to restore the deep-linked target too, not just the
+  // section, or a project link steps back to the empty Projects list.
+  assert.match(CHAT, /applyUrlTargets\(\)/);
+});
+
+test("the shell resolves every target a link can carry", () => {
+  for (const key of ["project", "company", "room"]) {
+    assert.match(CHAT, new RegExp(`\\.get\\("${key}"\\)`), `?${key}= must be resolved`);
+  }
+});
+
+test("nav tabs are real links, not buttons that cannot be shared", () => {
+  assert.match(NAV, /href=\{workspaceViewUrl\(t\.id\)\}/);
+  // A modifier click has to fall through to the browser's new-tab handling.
+  assert.match(NAV, /event\.metaKey/);
+  assert.match(NAV, /event\.preventDefault\(\)/);
+});
