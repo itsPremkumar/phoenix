@@ -27,14 +27,14 @@ below with the benefit level.
 
 | # | Place today | Bun swap | Benefit | Verdict |
 |---|---|---|---|---|
-| 1 | `node --test src/lib/*.test.mjs` (+ `test:branding`, `test:extra`, `test:phoenix`) | `bun test …` | ~2–3× faster test wall-clock; same test files; nicer output | ✅ try first — lowest risk, real gain |
-| 2 | `pnpm run dev/build/preview` (Vite) | `bun run …` | faster CLI startup; Vite itself unchanged | ✅ fine |
-| 3 | `typecheck: tsc --noEmit` | `bunx tsc` | slightly faster spawn | ✅ fine |
+| 1 | `node --test src/lib/*.test.mjs` (+ `test:branding`, `test:extra`, `test:phoenix`) | `bun test …` | faster, **but the suite loads TS via `data:text/javascript` URLs, which Bun's dynamic import does not expose as named exports → hundreds of fails** | ⚠️ blocked by Bun loader limitation; kept on Node until fixed upstream |
+| 2 | `pnpm run dev/build/preview` (Vite) | `bun run …` | faster CLI startup; Vite itself unchanged | ✅ implemented (scripts run via `bun run`) |
+| 3 | `typecheck: tsc --noEmit` | `bunx tsc` | slightly faster spawn; verified (`TSC_EXIT=0`) | ✅ implemented |
 | 4 | `pnpm` install | `bun install` | faster cold install; changes lockfile to `bun.lockb`; needs CI parity | ⚠️ optional — pnpm already fast |
 | 5 | root `scripts/*.mjs` (verify-production, package-production, frontend-artifact, surrealdb-audit, …) | `bun <file>.mjs` | faster startup; mostly drop-in | ⚠️ verify each script; keep `node` fallback |
 | 6 | `test:e2e` Playwright | `bunx playwright test` | works, but Playwright still needs its Node-based runner/browsers | ⚠️ can keep Node |
 | 7 | `coverage:phoenix` (node scripts/…) | `bun` | same as #5 | ⚠️ |
-| 8 | `npx` one-shot tools | `bunx` | faster | ✅ |
+| 8 | `npx` one-shot tools | `bunx` | faster | ✅ implemented |
 
 **What Bun cannot replace:** Rust backend (axum/tokio), SurrealDB, Tauri
 desktop, Cargo build/test, and the Rust-side scheduler (`phoenix-cron`,
