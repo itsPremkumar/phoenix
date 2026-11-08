@@ -12,7 +12,10 @@ test("ChatView mounts the batch board only for the selected persisted thread", (
   assert.match(chat, /<ThreadBatchRunBoard\s+threadId=\{networkWaitThreadId\}/);
   const component = read("../components/ThreadBatchRunBoard.tsx");
   assert.ok(component.includes("listBatches(threadId)"));
+  assert.ok(component.includes("batchItems(threadId, batchId)"));
   assert.ok(component.includes("threadIdRef.current !== threadId"), "stale thread replies cannot replace current rows");
+  assert.ok(component.includes("{item.resultPreview}"), "task output is visible in chat batch details");
+  assert.ok(component.includes("{item.error}"), "task failure detail is visible in chat batch details");
 });
 
 test("batch progress polls only while work is active or the last read failed", () => {

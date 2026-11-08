@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { listBatches, type Batch } from "@/lib/batches";
+import { batchItems, listBatches, type Batch, type BatchItem } from "@/lib/batches";
 
 const ACTIVE_BATCH_STATES = new Set(["queued", "running", "cancelling"]);
 
@@ -15,13 +15,44 @@ export function ThreadBatchRunBoard(props: {
   onOpenTeamOps?: () => void;
 }) {
   const [batches, setBatches] = useState<Batch[]>([]);
+  const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
+  const [itemsByBatch, setItemsByBatch] = useState<Record<string, BatchItem[]>>({});
+  const [itemErrors, setItemErrors] = useState<Record<string, string | null>>({});
+  const [loadingItemBatch, setLoadingItemBatch] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const inFlight = useRef<string | null>(null);
   const threadIdRef = useRef(props.threadId);
   threadIdRef.current = props.threadId;
+  const expandedBatchRef = useRef<string | null>(expandedBatchId);
+  expandedBatchRef.current = expandedBatchId;
+  const itemReads = useRef(new Set<string>());
   const hasActiveRef = useRef(false);
   const hasErrorRef = useRef(false);
+
+  const readBatchItems = useCallback(async (threadId: string, batchId: string) => {
+    const requestKey = `${threadId}\0${batchId}`;
+    if (itemReads.current.has(requestKey)) return;
+    itemReads.current.add(requestKey);
+    setLoadingItemBatch(batchId);
+    try {
+      const items = await batchItems(threadId, batchId);
+      if (threadIdRef.current !== threadId || expandedBatchRef.current !== batchId) return;
+      setItemsByBatch((previous) => ({ ...previous, [batchId]: items }));
+      setItemErrors((previous) => ({ ...previous, [batchId]: null }));
+    } catch (cause) {
+      if (threadIdRef.current !== threadId || expandedBatchRef.current !== batchId) return;
+      setItemErrors((previous) => ({
+        ...previous,
+        [batchId]: cause instanceof Error ? cause.message : String(cause),
+      }));
+    } finally {
+      itemReads.current.delete(requestKey);
+      if (threadIdRef.current === threadId && expandedBatchRef.current === batchId) {
+        setLoadingItemBatch(null);
+      }
+    }
+  }, []);
 
   const load = useCallback(async () => {
     const threadId = props.threadId;
@@ -34,6 +65,10 @@ export function ThreadBatchRunBoard(props: {
       hasActiveRef.current = result.some(isActiveBatch);
       hasErrorRef.current = false;
       setError(null);
+      const expanded = expandedBatchRef.current;
+      if (expanded && result.some((batch) => batch.id === expanded && isActiveBatch(batch))) {
+        void readBatchItems(threadId, expanded);
+      }
     } catch (cause) {
       if (threadIdRef.current !== threadId) return;
       // Preserve previous rows and disclose the failed refresh instead of
@@ -44,10 +79,28 @@ export function ThreadBatchRunBoard(props: {
       if (inFlight.current === threadId) inFlight.current = null;
       if (threadIdRef.current === threadId) setLoaded(true);
     }
-  }, [props.threadId]);
+  }, [props.threadId, readBatchItems]);
+
+  const toggleBatch = (batchId: string) => {
+    const threadId = props.threadId;
+    if (!threadId) return;
+    if (expandedBatchRef.current === batchId) {
+      expandedBatchRef.current = null;
+      setExpandedBatchId(null);
+      return;
+    }
+    expandedBatchRef.current = batchId;
+    setExpandedBatchId(batchId);
+    void readBatchItems(threadId, batchId);
+  };
 
   useEffect(() => {
     setBatches([]);
+    setExpandedBatchId(null);
+    expandedBatchRef.current = null;
+    setItemsByBatch({});
+    setItemErrors({});
+    setLoadingItemBatch(null);
     setError(null);
     setLoaded(false);
     hasActiveRef.current = false;
@@ -90,16 +143,55 @@ export function ThreadBatchRunBoard(props: {
         </p>
       )}
       {batches.map((batch) => (
-        <div key={batch.id} className="mt-1 flex items-center gap-2 text-[10px]">
-          <span className="min-w-0 flex-1 truncate" title={batch.title || batch.id}>
-            {batch.title || batch.id}
-          </span>
-          <span
-            className="rounded border border-border/70 px-1.5 py-0.5 font-mono"
-            data-batch-status={batch.status}
-          >
-            {batch.status || "status unavailable"}
-          </span>
+        <div key={batch.id} className="mt-1 rounded border border-border/50 px-2 py-1 text-[10px]">
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate" title={batch.title || batch.id}>
+              {batch.title || batch.id}
+            </span>
+            <span
+              className="rounded border border-border/70 px-1.5 py-0.5 font-mono"
+              data-batch-status={batch.status}
+            >
+              {batch.status || "status unavailable"}
+            </span>
+            <button
+              type="button"
+              aria-expanded={expandedBatchId === batch.id}
+              onClick={() => toggleBatch(batch.id)}
+              className="text-muted-foreground underline underline-offset-2 hover:text-foreground"
+            >
+              {expandedBatchId === batch.id ? "Hide details" : "Details"}
+            </button>
+          </div>
+          {expandedBatchId === batch.id && (
+            <div className="mt-1 border-t border-border/50 pt-1">
+              {itemErrors[batch.id] ? (
+                <p role="status" className="text-amber-600">
+                  Task details could not be read ({itemErrors[batch.id]}).
+                </p>
+              ) : !itemsByBatch[batch.id] ? (
+                <p className="text-muted-foreground">
+                  {loadingItemBatch === batch.id ? "Loading task details…" : "No task details loaded."}
+                </p>
+              ) : itemsByBatch[batch.id].length === 0 ? (
+                <p className="text-muted-foreground">The server reported no task items.</p>
+              ) : (
+                itemsByBatch[batch.id].map((item) => (
+                  <div key={item.id} className="py-1">
+                    <p className="font-medium">
+                      {item.label || item.id} · {item.status || "status unavailable"}
+                    </p>
+                    {item.resultPreview && (
+                      <p className="mt-0.5 whitespace-pre-wrap break-words text-muted-foreground">
+                        {item.resultPreview}
+                      </p>
+                    )}
+                    {item.error && <p className="mt-0.5 break-words text-destructive">{item.error}</p>}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
         </div>
       ))}
     </section>
