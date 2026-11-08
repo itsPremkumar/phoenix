@@ -748,7 +748,10 @@ async fn existing_bot_profile(
             false,
         ));
     }
-    match state.bots().scoped_to(&doc.owner_id).get_bot_by_name(&handle).await {
+    // Same roster as `/api/bots` (see `workforce_drift`): scoping by the
+    // company document's owner id hides every profile whose row carries a
+    // different owner tag and makes existing bots unassignable.
+    match state.store.get_bot_by_name(&handle).await {
         Ok(Some(bot)) if bot.state != "archived" => Ok(()),
         Ok(Some(_)) => Err(hire_outcome(
             &handle,
@@ -895,13 +898,14 @@ async fn hire_into(state: &AppState, doc: &mut CompanyDoc, planned: &Planned) ->
 async fn workforce_drift(state: &AppState, doc: &CompanyDoc) -> Result<Value, RouteError> {
     let mut missing_profiles: Vec<String> = Vec::new();
     let mut status_counts = Map::new();
+    // Resolve profiles against the same store `/api/bots` reads. Scoping the
+    // bot repository by the company document's owner id makes every bot look
+    // missing when the roster rows carry a different owner tag (the company
+    // docs use `local-user`; the shared store answers for the installation's
+    // roster owner) — which rendered every employee as "no profile" and every
+    // bot as assigned. One roster, one answer.
     for employment in &doc.employments {
-        match state
-            .bots()
-            .scoped_to(&doc.owner_id)
-            .get_bot_by_name(&employment.agent_handle)
-            .await
-        {
+        match state.store.get_bot_by_name(&employment.agent_handle).await {
             Ok(Some(bot)) => {
                 let entry = status_counts
                     .entry(bot.state.clone())
@@ -924,17 +928,12 @@ async fn workforce_drift(state: &AppState, doc: &CompanyDoc) -> Result<Value, Ro
         .iter()
         .map(|employment| employment.agent_handle.trim().to_lowercase())
         .collect();
-    let bots = state
-        .bots()
-        .scoped_to(&doc.owner_id)
-        .list_bots(None, None, 500)
-        .await
-        .map_err(|error| {
-            fail(
-                StatusCode::SERVICE_UNAVAILABLE,
-                format!("The bot registry could not be read: {error}"),
-            )
-        })?;
+    let bots = state.store.list_bots(None, None, 500).await.map_err(|error| {
+        fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("The bot registry could not be read: {error}"),
+        )
+    })?;
     let mut unassigned: Vec<String> = bots
         .iter()
         .map(|bot| bot.name.clone())
@@ -990,12 +989,7 @@ async fn employee_detail(
             format!("'{handle}' is not an employee of this company."),
         ));
     };
-    let profile = match state
-        .bots()
-        .scoped_to(&doc.owner_id)
-        .get_bot_by_name(&employment.agent_handle)
-        .await
-    {
+    let profile = match state.store.get_bot_by_name(&employment.agent_handle).await {
         Ok(bot) => bot.as_ref().map(bot_profile),
         Err(error) => {
             return respond(fail(
