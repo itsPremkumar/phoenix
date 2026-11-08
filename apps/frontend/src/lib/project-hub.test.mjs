@@ -624,7 +624,7 @@ test("the bot's own page reaches back to the projects it is on", () => {
   );
   assert.match(
     botDetailView,
-    /workspaceViewUrl\("projects",\s*"\/",\s*\{ project: row\.id \}\)/,
+    /projectViewUrl\(row\.id\)/,
     "the shared URL builder lands on the project drill-down",
   );
   assert.match(
