@@ -1257,6 +1257,88 @@ impl MemorySubstrate {
             .await
     }
 
+    /// Replace the active working-context snapshot for one owner and thread.
+    ///
+    /// Working context is a rolling snapshot, so unlike ordinary `remember`
+    /// writes this method closes the previous active `context` record and
+    /// links the new snapshot to it through `supersedes`. `thread_id` is used
+    /// as the subject key (`about`); callers should pass an explicit expiry in
+    /// `request.valid_until` when the context must be bounded to a session.
+    ///
+    /// The request's owner is authoritative and must match `owner`; its
+    /// category is set to `context` and its source defaults to `turn`.
+    pub async fn replace_working_context(
+        &self,
+        owner: &str,
+        thread_id: &str,
+        request: &RememberRequest,
+    ) -> SurrealResult<String> {
+        let owner = owner.trim();
+        let thread_id = thread_id.trim();
+        if owner.is_empty() || thread_id.is_empty() {
+            return Err(SurrealError::Record(
+                "working context requires a non-blank owner and thread id".to_string(),
+            ));
+        }
+        if request.owner.trim() != owner {
+            return Err(SurrealError::Record(
+                "working context request owner does not match the owner scope".to_string(),
+            ));
+        }
+
+        let mut next = request.clone();
+        next.category = "context".to_string();
+        next.about = Some(thread_id.to_string());
+        next.source_kind.get_or_insert_with(|| "turn".to_string());
+
+        let active = self
+            .list_records(owner, "", "", None, Some("context"), Some("active"), Some(thread_id), 256)
+            .await?;
+        if let Some(previous) = active.last() {
+            let outcome = self.supersede(&previous.id, &next).await?;
+            if outcome.chained {
+                // Repair any duplicate active snapshots left by an interrupted
+                // older writer. The newest prior snapshot is the chain parent.
+                let at = chrono::Utc::now().to_rfc3339();
+                for duplicate in active.iter().take(active.len().saturating_sub(1)) {
+                    self.close_record(owner, &duplicate.id, Some(&outcome.new_record_id), &at)
+                        .await?;
+                }
+            }
+            Ok(outcome.new_record_id)
+        } else {
+            self.remember(&next).await
+        }
+    }
+
+    /// Return the newest unexpired working-context snapshot for an owner and
+    /// thread. Expired or superseded snapshots are never returned.
+    pub async fn latest_working_context(
+        &self,
+        owner: &str,
+        thread_id: &str,
+    ) -> SurrealResult<Option<MemoryRecord>> {
+        if owner.trim().is_empty() || thread_id.trim().is_empty() {
+            return Err(SurrealError::Record(
+                "working context lookup requires a non-blank owner and thread id".to_string(),
+            ));
+        }
+        let statement = format!(
+            "SELECT {RECORD_PROJECTION} FROM memory_item \\
+             WHERE owner_id = $owner AND category = 'context' AND about = $thread \\
+               AND state = 'active' AND (valid_until IS NONE OR valid_until > time::now()) \\
+             ORDER BY created_at DESC LIMIT 1;"
+        );
+        let rows: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                &statement,
+                vec![("owner", value(owner)), ("thread", value(thread_id))],
+            )
+            .await?;
+        rows.into_iter().next().map(decode_record).transpose()
+    }
+
     /// Reconcile a new assertion against an existing active record with the
     /// same subject (plan §2.3's reconciliation pillar).
     ///
