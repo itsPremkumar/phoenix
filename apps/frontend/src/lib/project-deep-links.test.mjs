@@ -231,14 +231,23 @@ test("a project id in the URL is an entry point — the cross-route case", () =>
     "and hands it to the same handler every other surface uses",
   );
 
-  // Declared after `openProjectDetails`, so the effect body closes over an
+  // Declared after `openProjectDetails`, so the resolver closes over an
   // initialised binding, and it runs post-hydration for the reason the view
   // seed documents: reading `window` during the first render is the SSR
   // mismatch that discarded the server-rendered tree.
   const declared = chat.indexOf("const openProjectDetails = ");
-  const seed = chat.indexOf('get("project")');
+  const resolver = chat.indexOf("const applyUrlTargets = ");
   assert.notEqual(declared, -1, "the handler must exist");
-  assert.ok(declared !== -1 && seed > declared, "the seed must be declared after the handler");
+  assert.ok(
+    resolver > declared,
+    "the URL resolver must be declared after the handler it calls",
+  );
+  const resolverBody = chat.slice(resolver, chat.indexOf("useEffect(applyUrlTargets"));
+  assert.match(
+    resolverBody,
+    /\.get\("project"\)/,
+    "the resolver reads the project parameter",
+  );
 });
 
 // ---------------------------------------- the third pass: navigation is not a mutation

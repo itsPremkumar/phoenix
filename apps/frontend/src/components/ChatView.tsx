@@ -884,11 +884,19 @@ export default function ChatView({
   // `replace`: seeding the view from the URL is not a navigation.
   useEffect(() => {
     if (initialView) return;
-    const params: Record<string, string> = {};
-    for (const [key, value] of new URLSearchParams(window.location.search)) {
-      params[key] = value;
+    const params = new URLSearchParams(window.location.search);
+    // A deep-link target owns the initial section: `?project=`, `?company=` and
+    // `?room=` are resolved by `applyUrlTargets` below, which also writes the
+    // matching `?view=`. Seeding here first would rewrite the URL to the bare
+    // section and destroy the target before the resolver could read it.
+    if (params.get("project") || params.get("company") || params.get("room")) {
+      return;
     }
-    applyView(workspaceViewFromSearch(window.location.search), params, "replace");
+    applyView(
+      workspaceViewFromSearch(window.location.search),
+      Object.fromEntries(params),
+      "replace",
+    );
   }, [initialView, applyView]);
   /**
    * Who is operating this workspace.
